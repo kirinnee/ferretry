@@ -174,7 +174,11 @@ export class HostedSupervisor {
   private move(next: ProcessState): void {
     if (this.current === next) return;
     this.current = next;
-    this.options.onState?.(next);
+    try {
+      this.options.onState?.(next);
+    } catch {
+      // A listener that throws is its own bug: it never stops the supervisor's own bookkeeping (a start, a restart, a park).
+    }
   }
 
   status(): HostedStatus {

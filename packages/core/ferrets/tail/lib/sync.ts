@@ -1,50 +1,59 @@
 /**
- * TAIL SYNC, the Tail host's side: what a daemon's mirror reads over the link. It owns one {@link TailWindow} per attached
- * ferret and serves each as a bus stream (`tail.<ferret>`), always from COMMITTED rows: the window only ever takes rows the
- * log has answered back, so a replay can never run ahead of what a crash would keep (S4: "head must mean committed"; a first
- * version of the spike replayed uncommitted records and produced 5 duplicates).
+ * TAIL SYNC, the Tail host's side: what a daemon's mirror reads over the link. The log is the truth and is read BY VERSION
+ * (`read`: a page of committed rows after a version); the live stream only tells a mirror, as it happens, that rows were
+ * committed, so a mirror that was away, fell behind or never held a ferret catches up from the log and never from memory.
  *
- * LAZY. Attaching a ferret loads nothing. Its window is read from the log when something first asks (`warm`), and the
- * only thing needed to serve again after a restart is the log's own newest version (S4, M: restart of 300 tails 0.10 s).
- * A window nobody warmed is not maintained either: `refresh` of a cold ferret does no work at all.
+ * ONE LIVE STREAM FOR ALL TAILS. A bus lets one caller hold 128 streams; one host serves 300 tails (S4). So the host publishes
+ * every ferret's newly committed rows, in commit order, on one stream (`tails.live`) from a small ring. The ring is bounded by
+ * count and by bytes. A follower that lags past what the ring still holds is NOT left waiting on an empty read: it is handed a
+ * `lost` marker in its place, and recovers every ferret from the log. The ring only ever takes rows the log has answered back, so
+ * a replay can never run ahead of what a crash would keep (S4: "head must mean committed"; a first version of the spike replayed
+ * uncommitted records and produced 5 duplicates).
+ *
+ * LAZY. Attaching a ferret loads nothing, and no window is kept here at all: the only thing a restart needs to serve again is the
+ * log's own newest version (S4, M: restart of 300 tails 0.10 s).
  */
 import type { TailRecord, TailRecordKind, TailVersion } from '../../contract/index.ts';
 import type { TailLogReader, TailLogRow } from '../../daemon/lib/tail-log/reader.ts';
-import { PAGE_RECORDS } from '../../daemon/lib/tail-log/schema.ts';
 import { z } from 'zod';
 import {
   type HeadWire,
+  LIVE_TOPIC,
+  type LiveWire,
   type ReadWire,
   type TailStreamItem as StreamItem,
   type TailStreamSource as StreamSource,
   type TailStreamStart as StreamStart,
-  tailTopic,
   toWire,
 } from './api.ts';
-import { type TailWindow, type WindowLimits, WINDOW_LIMITS, createTailWindow } from './window.ts';
 
-/** A reset page is one bus answer: at most 256 KiB, less a margin for its frame. */
-export const RESET_PAGE_BYTES = 240 * 1024;
+/** How many published rows the ring keeps for a follower that is a little behind, and how many bytes they may weigh. */
+export const RING_ITEMS = 4_096;
+export const RING_BYTES = 4 * 1024 * 1024;
 
 export interface TailSyncDeps {
   readonly reader: Pick<TailLogReader, 'page' | 'head'>;
-  readonly limits?: WindowLimits;
+  /** Names this start of the host: a number that differs on every start, so a version of another start is never mistaken. */
+  readonly epoch: number;
+  readonly ring?: { readonly items: number; readonly bytes: number };
 }
 
 export interface TailSync {
-  /** The stream sources, by topic. The bus engine holds THIS object, so an attach is seen by it at once. */
+  /** The stream sources, by topic. The bus engine holds THIS object. */
   readonly sources: Record<string, StreamSource>;
-  attach(ferret: string): void;
+  /** `from`: the newest version already committed; everything newer is published as it is found. */
+  attach(ferret: string, from: TailVersion | undefined): void;
   detach(ferret: string): void;
-  /** Loads the ferret's window from the log if it is cold, and says its newest committed version. */
-  warm(ferret: string): Promise<HeadWire | undefined>;
-  /** Takes the rows the log committed since the window's head (a cold window is left alone). */
+  /**
+   * Publishes the rows the log committed since the last one published for this ferret. Calls that arrive while it runs are one
+   * more pass, never a queue; it never rejects: a read that fails leaves the ferret `stale` for a later try.
+   */
   refresh(ferret: string): Promise<void>;
-  /** The log's newest committed version for a ferret, without loading anything. */
+  /** The ferrets whose last refresh could not read the log (the host's sweep tries them again). */
+  stale(): readonly string[];
+  /** The log's newest committed version for a ferret. */
   head(ferret: string): Promise<HeadWire | undefined>;
   read(ferret: string, epoch: number, after: number): Promise<ReadWire | undefined>;
-  window(ferret: string): TailWindow | undefined;
-  /** Whether the ferret is attached. */
   has(ferret: string): boolean;
 }
 
@@ -74,67 +83,37 @@ export function recordOfRow(row: TailLogRow): TailRecord {
 }
 
 interface Entry {
-  readonly window: TailWindow;
-  warmed: boolean;
-  /** One load or refresh at a time per ferret. */
-  chain: Promise<unknown>;
-  readonly wakers: Set<() => void>;
+  /** The newest version published on the ring (or already committed when the ferret was attached). */
+  emitted: TailVersion | undefined;
+  running: Promise<void> | undefined;
+  again: boolean;
+  stale: boolean;
 }
 
-const sizeOf = (record: TailRecord): number => JSON.stringify(toWire(record)).length;
-
-/** The newest records that fit one reset page, oldest first. */
-function pageOf(records: readonly TailRecord[]): readonly TailRecord[] {
-  const kept: TailRecord[] = [];
-  let bytes = 0;
-  for (const record of [...records].reverse()) {
-    bytes += sizeOf(record);
-    // The newest record always goes, however large (the log caps one at 128 KiB, so it fits).
-    if (kept.length > 0 && bytes > RESET_PAGE_BYTES) break;
-    kept.unshift(record);
-  }
-  return kept;
+interface Slot {
+  readonly body: LiveWire;
+  readonly bytes: number;
 }
 
 export function createTailSync(deps: TailSyncDeps): TailSync {
-  const limits = deps.limits ?? WINDOW_LIMITS;
+  const limits = deps.ring ?? { items: RING_ITEMS, bytes: RING_BYTES };
   const entries = new Map<string, Entry>();
-  const sources: Record<string, StreamSource> = Object.create(null) as Record<string, StreamSource>;
+  const wakers = new Set<() => void>();
+  /** `slots[i]` is the item whose version is `first + i`; `first - 1` items have been dropped off the front. */
+  const slots: Slot[] = [];
+  let first = 1;
+  let weight = 0;
+  const top = (): number => first + slots.length - 1;
 
-  const serial = <T>(entry: Entry, work: () => Promise<T>): Promise<T> => {
-    const next = entry.chain.then(work, work);
-    entry.chain = next.catch(() => undefined);
-    return next;
-  };
-
-  /** Reads the newest `limits.records` committed rows of `head`'s epoch into the window, which starts over. */
-  const load = async (ferret: string, entry: Entry, head: TailVersion): Promise<void> => {
-    const rows: TailRecord[] = [];
-    let after = Math.max(0, head.seq - limits.records);
-    for (;;) {
-      const page = await deps.reader.page(ferret as never, head.epoch, after);
-      if (!page.ok || page.value.rows.length === 0) break;
-      rows.push(...page.value.rows.map(recordOfRow));
-      after = page.value.rows.at(-1)?.version.seq ?? after;
-      if (page.value.rows.length < PAGE_RECORDS) break;
+  const publish = (body: LiveWire): void => {
+    const bytes = JSON.stringify(body).length;
+    slots.push({ body, bytes });
+    weight += bytes;
+    while (slots.length > 1 && (slots.length > limits.items || weight > limits.bytes)) {
+      weight -= (slots.shift() as Slot).bytes;
+      first += 1;
     }
-    entry.window.reset(rows);
-  };
-
-  const refreshNow = async (ferret: string, entry: Entry): Promise<void> => {
-    const head = await headOf(ferret);
-    if (head === undefined) return;
-    const held = entry.window.head();
-    if (held === undefined || held.epoch !== head.epoch || held.seq > head.seq) return await load(ferret, entry, head);
-    let after = held.seq;
-    while (after < head.seq) {
-      const page = await deps.reader.page(ferret as never, head.epoch, after);
-      if (!page.ok || page.value.rows.length === 0) return;
-      // Rows swept from under the window (retention): what it holds is no longer a run of the log, so it starts over.
-      if (page.value.gapBefore) return await load(ferret, entry, head);
-      for (const row of page.value.rows) entry.window.push(recordOfRow(row));
-      after = page.value.rows.at(-1)?.version.seq ?? head.seq;
-    }
+    for (const wake of [...wakers]) wake();
   };
 
   const headOf = async (ferret: string): Promise<HeadWire | undefined> => {
@@ -142,69 +121,102 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
     return head.ok ? head.value?.version : undefined;
   };
 
-  const start = (entry: Entry, from: Parameters<StreamSource['start']>[0]): StreamStart => {
-    const win = entry.window;
-    const head = win.head();
-    if (head === undefined) return { kind: 'resume', after: null };
-    if (from !== 'none' && from.epoch === head.epoch && from.seq <= head.seq && win.after(from, 0) !== 'below')
-      return { kind: 'resume', after: from };
-    const page = pageOf(win.all());
-    const first = page[0]?.version.seq ?? 1;
-    return { kind: 'reset', version: head, page: { records: page.map(toWire) }, more: first > 1 };
+  /** One pass: every committed row after what was published, up to the head found at the start, page by page. */
+  const pass = async (ferret: string, entry: Entry): Promise<void> => {
+    try {
+      await publishNew(ferret, entry);
+    } catch {
+      // A reader that throws is a log that did not answer: the ferret waits for the next try.
+      entry.stale = true;
+    }
   };
 
-  const sourceOf = (entry: Entry): StreamSource => ({
-    start: from => start(entry, from),
+  const publishNew = async (ferret: string, entry: Entry): Promise<void> => {
+    const head = await deps.reader.head(ferret as never);
+    if (!head.ok) {
+      entry.stale = true;
+      return;
+    }
+    const target = head.value?.version;
+    if (target === undefined) return;
+    let after = entry.emitted?.epoch === target.epoch ? entry.emitted.seq : 0;
+    while (after < target.seq) {
+      const page = await deps.reader.page(ferret as never, target.epoch, after);
+      // A failed read, or one that finds nothing though the head says there is more, is tried again later: never marked done.
+      if (!page.ok || page.value.rows.length === 0) {
+        entry.stale = true;
+        return;
+      }
+      for (const row of page.value.rows) {
+        if (!entries.has(ferret)) return;
+        publish({ ferretId: ferret, record: toWire(recordOfRow(row)) });
+        entry.emitted = row.version;
+        after = row.version.seq;
+      }
+    }
+    entry.stale = false;
+  };
+
+  const start = (from: Parameters<StreamSource['start']>[0]): StreamStart => {
+    const now = { epoch: deps.epoch, seq: top() };
+    if (from === 'none') return { kind: 'resume', after: now };
+    if (from.epoch === deps.epoch && from.seq <= now.seq && from.seq >= first - 1)
+      return { kind: 'resume', after: from };
+    // Another start of the host, a follower from the future, or one that fell below the ring: it missed items.
+    return { kind: 'reset', version: now, page: { records: [] }, more: false };
+  };
+
+  const live: StreamSource = {
+    start: from => start(from),
     read: (after, max): readonly StreamItem[] => {
-      const records = after === null ? entry.window.all().slice(0, max) : entry.window.after(after, max);
-      return records === 'below' ? [] : records.map(record => ({ version: record.version, body: toWire(record) }));
+      const seq = after === null ? first - 1 : after.seq;
+      if (after !== null && after.epoch !== deps.epoch) return [];
+      if (seq >= top()) return [];
+      // Fell below the ring while streaming: one marker takes the place of what was dropped, so the follower is never left
+      // waiting for items that will not come (it catches up from the log).
+      if (seq < first - 1) return [{ version: { epoch: deps.epoch, seq: first }, body: { lost: true } }];
+      return slots.slice(seq + 1 - first, seq + 1 - first + max).map((slot, i) => ({
+        version: { epoch: deps.epoch, seq: seq + 1 + i },
+        body: slot.body,
+      }));
     },
     watch: wake => {
-      entry.wakers.add(wake);
-      return () => void entry.wakers.delete(wake);
+      wakers.add(wake);
+      return () => void wakers.delete(wake);
     },
-  });
+  };
 
   return {
-    sources,
-    attach: ferret => {
+    sources: Object.assign(Object.create(null) as Record<string, StreamSource>, { [LIVE_TOPIC]: live }),
+    attach: (ferret, from) => {
       if (entries.has(ferret)) return;
-      const window = createTailWindow(limits);
-      const entry: Entry = { window, warmed: false, chain: Promise.resolve(), wakers: new Set() };
-      window.subscribe(() => {
-        for (const wake of [...entry.wakers]) wake();
-      });
-      entries.set(ferret, entry);
-      sources[tailTopic(ferret)] = sourceOf(entry);
+      entries.set(ferret, { emitted: from, running: undefined, again: false, stale: false });
     },
-    detach: ferret => {
-      entries.delete(ferret);
-      delete sources[tailTopic(ferret)];
-    },
-    warm: async ferret => {
+    detach: ferret => void entries.delete(ferret),
+    refresh: ferret => {
       const entry = entries.get(ferret);
-      if (entry === undefined) return undefined;
-      return await serial(entry, async () => {
-        if (!entry.warmed) {
-          const head = await headOf(ferret);
-          if (head !== undefined) await load(ferret, entry, head);
-          entry.warmed = true;
-        }
-        return entry.window.head() ?? (await headOf(ferret));
+      if (entry === undefined) return Promise.resolve();
+      if (entry.running !== undefined) {
+        entry.again = true;
+        return entry.running;
+      }
+      entry.running = (async () => {
+        do {
+          entry.again = false;
+          await pass(ferret, entry);
+        } while (entry.again && entries.has(ferret));
+      })().finally(() => {
+        entry.running = undefined;
       });
+      return entry.running;
     },
-    refresh: async ferret => {
-      const entry = entries.get(ferret);
-      if (entry === undefined || !entry.warmed) return;
-      await serial(entry, () => refreshNow(ferret, entry));
-    },
+    stale: () => [...entries].filter(([, entry]) => entry.stale).map(([ferret]) => ferret),
     head: headOf,
     read: async (ferret, epoch, after) => {
       const page = await deps.reader.page(ferret as never, epoch, after);
       if (!page.ok) return undefined;
       return { records: page.value.rows.map(row => toWire(recordOfRow(row))), gapBefore: page.value.gapBefore };
     },
-    window: ferret => entries.get(ferret)?.window,
     has: ferret => entries.has(ferret),
   };
 }

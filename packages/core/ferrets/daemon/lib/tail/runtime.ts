@@ -52,6 +52,14 @@ export const MAX_TRANSCRIPT_SOURCES = 16;
 export const CHECKPOINT_COALESCE_MS = 250;
 
 const isTranscriptKey = (key: string): boolean => key.startsWith('transcript:');
+const transcriptKey = (file: string): string => `transcript:${requestDigest(file)}`;
+
+/**
+ * What the saved envelope may weigh, serialized. The safety check refuses an envelope past 64 KiB, and one cursor may be 16 KiB,
+ * so a COUNT of entries does not bound it (five 14 KiB cursors pass the count and fail the check, for ever). Older transcript
+ * entries are dropped, oldest first, until the envelope fits; the file being read is never one of them.
+ */
+export const ENVELOPE_BUDGET_BYTES = 60 * 1024;
 
 /** `key` moves to the newest end, and only the newest {@link MAX_TRANSCRIPT_SOURCES} transcript entries stay. */
 function withSource(
@@ -68,6 +76,19 @@ function withSource(
       .slice(-MAX_TRANSCRIPT_SOURCES),
   );
   return Object.fromEntries(moved.filter(([held]) => !isTranscriptKey(held) || kept.has(held)));
+}
+
+/** The envelope with the oldest transcript entries (never `keep`) dropped until it weighs no more than the budget. */
+function withinBudget(envelope: Checkpoint, keep: string): Checkpoint {
+  const entries = Object.entries(envelope.sources);
+  const weight = (): number => JSON.stringify({ ...envelope, sources: Object.fromEntries(entries) }).length;
+  while (weight() > ENVELOPE_BUDGET_BYTES) {
+    const oldest = entries.findIndex(([held]) => isTranscriptKey(held) && held !== keep);
+    // Only what cannot be dropped is left (the protocol and pane entries, the file being read): the safety check then refuses it.
+    if (oldest < 0) break;
+    entries.splice(oldest, 1);
+  }
+  return { ...envelope, sources: Object.fromEntries(entries) };
 }
 
 export interface TailRuntimeDeps<E> {
@@ -108,8 +129,12 @@ export type EffectLane = Exclude<LaneName, 'translate' | 'send'>;
 export interface TailRuntime<E> extends SendPort {
   ingest(input: TranslatorInput<E>): Promise<Result<Ingested, IngestFailure>>;
   registers(): RegisterSnapshot;
-  /** The transcript byte the next read starts at: the checkpoint's own progress, which a late-finishing ingest may have moved. */
-  position(): number;
+  /**
+   * The byte of `file` the next read starts at: the checkpoint's own progress for THAT file, which a late-finishing ingest may
+   * have moved. A file the checkpoint never read starts at 0 (and its translator is handed the previous file's cursor, so it says
+   * `source-rotated`); only a checkpoint that knows no transcript file at all answers its bare offset, the log's resume point.
+   */
+  position(file: string): number;
   /** Saves progress an ingest left waiting (see {@link CHECKPOINT_COALESCE_MS}); answers when the log has it or refused it. */
   flush(): Promise<void>;
   run<T>(lane: EffectLane, task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>>;
@@ -223,7 +248,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const source = input.input;
     const via = source.source;
     const file = source.source === 'transcript' ? source.file : undefined;
-    const key = source.source === 'transcript' ? `transcript:${requestDigest(source.file)}` : via;
+    const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
     const held = checkpoint.sources[key];
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
@@ -258,6 +283,19 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         offset: end,
       });
     };
+    // The envelope this input would save is judged BEFORE a row is written: a refusal after the rows would leave them stored with
+    // no progress to match, and every later input of this file refused the same way.
+    const next: Checkpoint = withinBudget(
+      {
+        version: 1,
+        transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
+        sources: withSource(checkpoint.sources, key, { offset: end, cursor: out.cursor }),
+      },
+      key,
+    );
+    const serialized = JSON.stringify(next);
+    if (!safeCursor(deps.masker, serialized, 64 * 1024))
+      return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const staged = table.fork();
     const changed = staged.apply(maskOps(deps.masker, out.registers));
     const anchor = JSON.stringify([key, source.source === 'transcript' ? start : (input.cursor ?? start)]);
@@ -279,14 +317,6 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       if (result.ok && result.value.outcome === 'appended') stored += 1;
       else duplicates += 1;
     }
-    const next: Checkpoint = {
-      version: 1,
-      transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
-      sources: withSource(checkpoint.sources, key, { offset: end, cursor: out.cursor }),
-    };
-    const serialized = JSON.stringify(next);
-    if (!safeCursor(deps.masker, serialized, 64 * 1024))
-      return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
     if (fresh.length === 0 && merged.length === 0 && (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0) {
       table = staged;
@@ -307,7 +337,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     });
     if (!saved.ok) return logFailure();
     // The log HAS this state now, so memory takes it even when the deadline fell during the save: durable state must never
-    // be ahead of memory. The caller (a timed-out lane) has already been answered; its tap re-reads `position()`.
+    // be ahead of memory. The caller (a timed-out lane) has already been answered; its tap re-reads `position(file)`.
     dirty = false;
     table = staged;
     checkpoint = next;
@@ -329,7 +359,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),
-    position: () => checkpoint.transcriptOffset,
+    position: file => {
+      const held = checkpoint.sources[transcriptKey(file)];
+      if (held !== undefined) return held.offset;
+      return Object.keys(checkpoint.sources).some(isTranscriptKey) ? 0 : checkpoint.transcriptOffset;
+    },
     flush,
     run: (lane, task) => lanes.run(lane, task),
     deliver: request => {

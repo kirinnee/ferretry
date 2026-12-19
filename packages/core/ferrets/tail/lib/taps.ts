@@ -5,9 +5,12 @@
  *
  *   - One pass at a time per tap, and at most ONE more waiting: a burst of file events is one re-read, never a queue (S4: the
  *     hot case writes 40 lines/s; one pass ingests everything written since the last).
- *   - The read starts at the RUNTIME's position, never the tap's own count. An ingest that outlived its deadline may still
- *     have saved its progress, and the tap must not read those bytes twice.
- *   - A file shorter than that position was written over from the start: it is read from 0, and the translator says
+ *   - The read starts at the RUNTIME's position FOR THIS FILE, never the tap's own count. An ingest that outlived its deadline
+ *     may still have saved its progress, and the tap must not read those bytes twice. A file the runtime never read starts at 0.
+ *   - A pass is pinned to the file it began on and to its identity (device and inode): bytes are labelled with the file they
+ *     were read from, a read that finishes after the tap moved to another file is thrown away, and a path that now names
+ *     another object is read from its start.
+ *   - A file shorter than the position was written over from the start: it is read from 0, and the translator says
  *     `source-rotated` because the offset it holds no longer matches.
  *   - A line longer than the chunk is read again with a larger chunk, up to {@link MAX_LINE_BYTES}; past that the tap says it is
  *     `stuck` rather than skip bytes silently.
@@ -25,6 +28,8 @@ export interface TranscriptRead {
   readonly bytes: Uint8Array;
   /** The file's size when it was read. */
   readonly size: number;
+  /** Which object was read (device and inode), from the same open descriptor as the bytes: a replaced file reads differently. */
+  readonly identity: string;
 }
 
 /** Reading a transcript, and being told it changed. The adapter fences the path; the tap never sees a directory. */
@@ -61,21 +66,39 @@ export function createTap(deps: TapDeps): Tap {
   let running: Promise<void> | undefined;
   let again = false;
   let stopped = false;
-  /** Where the next read starts when it is not the runtime's position: a new file, or one written over. */
+  /** Counts the files this tap has been pointed at: a pass that began under an earlier one is over. */
+  let generation = 0;
+  /** Where the next read starts when it is not the runtime's position: a file written over, or replaced. */
   let fromHere: number | undefined;
+  /** Which object the file's path named when it was last read. */
+  let seen: string | undefined;
   let unwatch: Cancel = deps.files.watch(file, () => poke());
 
   const failed = (error: IngestFailure): TapState => (error.kind === 'translator' ? 'stuck' : 'waiting');
 
   const pass = async (): Promise<void> => {
+    const mine = generation;
+    const target = file;
+    // A stop lets the pass in flight finish (what was read is still committed); being pointed at another file does not.
+    const current = (): boolean => generation === mine;
     let chunk = READ_CHUNK_BYTES;
-    while (!stopped) {
-      const from = fromHere ?? deps.runtime.position();
-      const read = await deps.files.read(file, from, chunk);
+    while (!stopped && current()) {
+      const from = fromHere ?? deps.runtime.position(target);
+      const read = await deps.files.read(target, from, chunk);
+      // The tap was pointed elsewhere while this read was out: what it found belongs to a file nobody follows now.
+      if (!current()) return;
       if (!read.ok) {
         state = read.error === 'missing' ? 'missing' : 'stuck';
         return;
       }
+      const { identity } = read.value;
+      if (seen !== undefined && seen !== identity) {
+        // The path names another object than the one this tap was reading: nothing it held applies to it.
+        seen = identity;
+        fromHere = 0;
+        continue;
+      }
+      seen = identity;
       if (read.value.size < from) {
         fromHere = 0;
         continue;
@@ -85,11 +108,13 @@ export function createTap(deps: TapDeps): Tap {
         state = 'idle';
         return;
       }
-      const before = deps.runtime.position();
-      const result = await deps.runtime.ingest({ input: { source: 'transcript', bytes, from, file } });
+      const before = deps.runtime.position(target);
+      const result = await deps.runtime.ingest({ input: { source: 'transcript', bytes, from, file: target } });
       deps.onIngest();
+      // Pointed at another file while this ingest ran: the runtime has its progress, and the new file starts clean.
+      if (!current()) return;
       // An ingest that timed out may still have saved its progress: once the runtime has moved, its position rules again.
-      if (result.ok || deps.runtime.position() !== before) fromHere = undefined;
+      if (result.ok || deps.runtime.position(target) !== before) fromHere = undefined;
       if (!result.ok) {
         state = failed(result.error);
         return;
@@ -131,7 +156,9 @@ export function createTap(deps: TapDeps): Tap {
       if (next === file) return;
       unwatch();
       file = next;
-      fromHere = 0;
+      generation += 1;
+      fromHere = undefined;
+      seen = undefined;
       state = 'idle';
       unwatch = deps.files.watch(file, () => poke());
       poke();

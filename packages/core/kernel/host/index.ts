@@ -6,6 +6,7 @@
 export * from './act.ts';
 export { systemClock } from './adapters/clock.ts';
 export { type HostFs, nodeFs } from './adapters/node-fs.ts';
+export { platformRootPinner } from './adapters/pinned/index.ts';
 export {
   bunSpawn,
   bunWebSockets,

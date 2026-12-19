@@ -184,13 +184,14 @@ describe('Forwarder', () => {
     const { inner, outer } = setup();
 
     // Act
+    inner.hear(req('1'));
     outer.hear(res('h1.i/1'));
     outer.hear(req('h1.i/9'));
     inner.hear(res('9'));
 
     // Assert
     expect(inner.sent).toEqual([res('1'), req('9')]);
-    expect(outer.sent).toEqual([res('h1.i/9')]);
+    expect(outer.sent).toEqual([req('h1.i/1'), res('h1.i/9')]);
   });
 
   test('only exchange frames cross: a hello or a beat belongs to one bus', () => {
@@ -214,6 +215,7 @@ describe('Forwarder', () => {
     const { inner, outer } = setup();
 
     // Act
+    inner.hear(req('2'));
     outer.hear(res('h2.i/1'));
     outer.hear(res('h1.i/2'));
 
@@ -274,9 +276,12 @@ describe('Forwarder', () => {
 
     // Act
     inner.hear(req('1'));
+    outer.answer = 'sent';
+    outer.hear(res('h1.i/1'));
 
     // Assert
     expect(outer.sent).toEqual([]);
+    expect(inner.sent).toEqual([]);
   });
 
   test('a name with a slash, or none, is refused at construction', () => {
@@ -364,6 +369,7 @@ describe('shared forwarding regressions', () => {
     const outer = new Port();
     new Forwarder('h1', inner, outer, SCOPE);
     const destination = direction === 'outward' ? outer : inner;
+    if (direction === 'inward') inner.hear(req('1'));
     destination.answer = 'full';
     // Act
     if (direction === 'outward') inner.hear(req('1'));
@@ -838,7 +844,28 @@ describe('who an id belongs to (host incarnation, connection)', () => {
     expect(after.sent).toEqual([res('7')]);
   });
 
-  test('the same host process reconnecting still gets the answer to the id it repeats: that is what exactly-once is', () => {
+  test('a reconnect drops an old answer until it repeats the request, then receives exactly one answer', () => {
+    const outer = new Port();
+    const first = new Port();
+    new Forwarder('h1', first, outer, scope('boot1', 1));
+    first.hear(req('7'));
+    first.close();
+    const second = new Port();
+    new Forwarder('h1', second, outer, scope('boot1', 2));
+    outer.hear(res('h1.boot1/7'));
+    expect(second.sent).toEqual([]);
+    second.hear(req('7'));
+    outer.hear(res('h1.boot1/7'));
+    outer.hear(res('h1.boot1/7'));
+    expect(second.sent).toEqual([res('7')]);
+    expect(first.sent).toEqual([]);
+    expect(outer.sent.filter(frame => (frame as { t: string }).t === 'req')).toEqual([
+      req('h1.boot1/7'),
+      req('h1.boot1/7'),
+    ]);
+  });
+
+  test('a reconnect awaiting the retry accepts the first in-flight answer and drops its duplicate', () => {
     const outer = new Port();
     const first = new Port();
     new Forwarder('h1', first, outer, scope('boot1', 1));
@@ -848,11 +875,73 @@ describe('who an id belongs to (host incarnation, connection)', () => {
     new Forwarder('h1', second, outer, scope('boot1', 2));
     second.hear(req('7'));
     outer.hear(res('h1.boot1/7'));
+    outer.hear(res('h1.boot1/7'));
     expect(second.sent).toEqual([res('7')]);
-    expect(outer.sent.filter(frame => (frame as { t: string }).t === 'req')).toEqual([
-      req('h1.boot1/7'),
-      req('h1.boot1/7'),
-    ]);
+    expect(first.sent).toEqual([]);
+    expect(outer.sent).toEqual([req('h1.boot1/7'), req('h1.boot1/7')]);
+  });
+
+  test('an unsolicited or cancelled answer is dropped without ending the link', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    outer.hear(res('h1.i/unsolicited'));
+    inner.hear(req('7'));
+    inner.hear({ t: 'cancel', id: '7', caller: 'work' });
+    outer.hear(res('h1.i/7'));
+    expect(inner.sent).toEqual([]);
+    expect(inner.closedWith).toBeUndefined();
+    expect(outer.closedWith).toBeUndefined();
+  });
+
+  test('duplicate answers are dropped while the first answer waits for the inner drain', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    inner.hear(req('7'));
+    inner.answer = 'full';
+    outer.hear(res('h1.i/7'));
+    outer.hear(res('h1.i/7'));
+    inner.answer = 'sent';
+    inner.drain();
+    expect(inner.sent).toEqual([res('7')]);
+  });
+
+  test('an answer is stale until the request reaches the outer transport', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    outer.answer = 'full';
+    inner.hear(req('7'));
+    outer.hear(res('h1.i/7'));
+    expect(inner.sent).toEqual([]);
+    outer.answer = 'sent';
+    outer.drain();
+    outer.hear(res('h1.i/7'));
+    expect(inner.sent).toEqual([res('7')]);
+  });
+
+  test('a request cancelled while queued does not await an answer when the outer drains', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    outer.answer = 'full';
+    inner.hear(req('7'));
+    inner.hear({ t: 'cancel', id: '7', caller: 'work' });
+    outer.answer = 'sent';
+    outer.drain();
+    outer.hear(res('h1.i/7'));
+    expect(inner.sent).toEqual([]);
+  });
+
+  test('an answer delivered synchronously during the outward send reaches its asker once', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    outer.duringSend = () => outer.hear(res('h1.i/7'));
+    inner.hear(req('7'));
+    outer.hear(res('h1.i/7'));
+    expect(inner.sent).toEqual([res('7')]);
   });
 
   test('streams a reconnect opens never reuse the id of its earlier connection, whatever else is the same', () => {
@@ -923,17 +1012,48 @@ describe('what an ended link leaves behind on a shared transport that never drai
     expect(outer.listeners).toEqual({ drains: 0, closers: 0 });
   });
 
-  test('what is held for one shared transport is bounded', () => {
+  test('settlements at the shared bound all arrive once after drain, without closing the transport', () => {
     const outer = new Port();
-    outer.answer = 'full';
-    for (let link = 0; link < FORWARD_HELD_FRAMES + 5; link += 1) {
+    const inners = Array.from({ length: FORWARD_HELD_FRAMES }, (_, connection) => {
       const inner = new Port();
-      new Forwarder('h1', inner, outer, { incarnation: 'i', connection: link });
-      inner.close();
-    }
+      new Forwarder('h1', inner, outer, { incarnation: 'i', connection });
+      inner.hear(stream);
+      return inner;
+    });
+    const expected = outer.sent.map(frame => ({ t: 'stream-close', stream: (frame as { stream: string }).stream }));
+    outer.sent.length = 0;
+    outer.answer = 'full';
+    for (const inner of inners) inner.close();
+    expect(outer.closedWith).toBeUndefined();
+    expect(outer.listeners).toEqual({ drains: 1, closers: 1 });
     outer.answer = 'sent';
     outer.drain();
-    expect(outer.sent.length).toBeLessThanOrEqual(FORWARD_HELD_FRAMES);
+    outer.drain();
+    expect(outer.sent).toEqual(expected);
+    expect(outer.closedWith).toBeUndefined();
+    expect(outer.listeners).toEqual({ drains: 0, closers: 0 });
+  });
+
+  test('too many settlements on a never-draining shared transport close it overflow without eviction', () => {
+    const outer = new Port();
+    const inners = Array.from({ length: FORWARD_HELD_FRAMES + 1 }, (_, connection) => {
+      const inner = new Port();
+      new Forwarder('h1', inner, outer, { incarnation: 'i', connection });
+      inner.hear(stream);
+      return inner;
+    });
+    // The engine holds every stream before its shared transport stops accepting frames.
+    expect(outer.sent).toHaveLength(FORWARD_HELD_FRAMES + 1);
+    outer.sent.length = 0;
+    outer.answer = 'full';
+    for (const inner of inners.slice(0, FORWARD_HELD_FRAMES)) inner.close();
+    expect(outer.closedWith).toBeUndefined();
+    inners.at(-1)!.close();
+    expect(outer.closedWith?.code).toBe('overflow');
+    expect(outer.listeners).toEqual({ drains: 0, closers: 0 });
+    outer.answer = 'sent';
+    outer.drain();
+    expect(outer.sent).toEqual([]);
   });
 });
 

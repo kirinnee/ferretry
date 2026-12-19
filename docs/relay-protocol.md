@@ -4339,15 +4339,18 @@ The crossing is the name and an **incarnation**, joined by a dot: the name is ch
 START of the host process behind it (its hello epoch), both by the caller that constructs the crossing, never from an exchange frame. A host
 that restarts reuses its name and gets a new incarnation, so a reply meant for the process before it can never reach the one after, even when both
 chose the same id. The same process reconnecting keeps its incarnation, so an id it repeats after a drop is still answered from the ledger (exactly
-once). A stream the inner side opens is known to the engine as `<name>.<incarnation>/<connection>.<n>`: the **connection** number (the caller's, one per
+once). Each connection accepts an answer only for a request it has forwarded and still awaits: answers before a retry, after cancellation,
+or after the first answer are dropped. Ending the connection forgets its outstanding requests; retrying on a new connection keeps the same
+ledger identity and permits exactly one answer there, including an answer already in flight. A stream the inner side opens is known to the engine as `<name>.<incarnation>/<connection>.<n>`: the **connection** number (the caller's, one per
 connection of that process) keeps a reconnect's streams apart from frames still in flight from its earlier connection. The forwarder keeps no counter of
 its own. Name and incarnation together are 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen; the incarnation is at most 24). The first slash ends it; raw ids may contain any characters, including slashes.
 The bus parser keeps the complete raw budgets of **128 characters for request ids and 64 for stream ids**, plus one bounded namespace;
 the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. The spelling is stable across a reconnect of one host process, which is what answer-ledger replay needs.
 
 A stream the engine served for a link must not outlive the link, and the frames that settle it are not allowed to pile up: they wait on the shared
-transport's own drain, ONE pair of listeners per shared transport however many links end, bounded by the same 256 frames (past it the oldest are
-dropped; an engine that has not read that many frames is about to close the shared bus `overflow` itself). A stream the engine took while its link was
+transport's own drain, ONE pair of listeners per shared transport however many links end, bounded by the same 256 frames. If adding settlements would
+exceed that bound, the forwarder closes the shared transport `overflow`, settling every stream on it; no settlement is silently evicted while the
+transport could recover. A stream the engine took while its link was
 ending is closed the same way.
 
 ### What a relay can see

@@ -177,7 +177,7 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       pkg: 'ferrets',
       folder: 'tail/adapters/transcript-files.ts',
       reason:
-        "the Tail host's transcript reader: the Tail host is its own process (fyd tails, possibly on another machine), outside any kernel; it opens a harness transcript O_NOFOLLOW behind its own fence guard and reads it by position",
+        "the Tail host's transcript reader: the Tail host is its own process (fyd tails, possibly on another machine), outside any kernel; it reads a harness transcript by position through the kernel's descriptor walk over its own harness homes, and watches the file with fs.watch",
     },
     {
       pkg: 'connections',

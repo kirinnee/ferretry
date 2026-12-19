@@ -78,7 +78,10 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
           told.clear();
           return;
         }
-        if (await deps.mirror.link(deps.peer())) await reconcile();
+        // Whole or not, the link is up: a ferret the roster names is attached either way, and one that could not be caught up is
+        // tried again by the mirror itself.
+        await deps.mirror.link(deps.peer());
+        await reconcile();
       }),
     settled: () => chain,
     stop: () => {

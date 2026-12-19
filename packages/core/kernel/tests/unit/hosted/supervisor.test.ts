@@ -705,6 +705,29 @@ describe('a declaration that cannot be read', () => {
 });
 
 describe('the state hook', () => {
+  test('a hook that throws changes nothing: the process still starts, serves and stops', async () => {
+    const clock = clockAt();
+    const spawn = new FakeSpawn(wellBehaved(clock));
+    const supervisor = new HostedSupervisor({
+      kind: TAILS,
+      owner: OWNER,
+      instance: INSTANCE,
+      build: BUILD,
+      clock,
+      spawn,
+      planFor,
+      declaration: () => ({ hostMethods: ['state.read'] }),
+      onState: () => {
+        throw new Error('the listener failed');
+      },
+    });
+    await supervisor.start();
+    await settle(8);
+    expect(states(supervisor)).toBe('up');
+    await supervisor.stop();
+    expect(states(supervisor)).toBe('stopped');
+  });
+
   test('hears each move once, in order, through a crash, a restart and a stop', async () => {
     const clock = clockAt();
     const spawn = new FakeSpawn(started => {

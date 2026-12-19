@@ -82,11 +82,11 @@ describe('the mirror and the Tail host over a real bus', () => {
 
     expect(reading.heard).toEqual(Array.from({ length: 20 }, (_, i) => wire(i + 1)));
     // It asked for what was newer than what it held, not for everything.
-    const opened = second.daemonT.sent.filter(frame => frame.t === 'stream-open');
-    expect(opened).toHaveLength(1);
-    const from = (opened[0] as { from: { epoch: number; seq: number } | 'none' }).from;
-    expect(from).not.toBe('none');
-    expect((from as { seq: number }).seq).toBeGreaterThanOrEqual(5);
+    const reads = second.daemonT.sent
+      .filter(frame => frame.t === 'req' && frame.method === 'tails.read')
+      .map(frame => (frame as unknown as { body: { after: number } }).body.after);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(Math.min(...reads)).toBeGreaterThanOrEqual(5);
   });
 
   test('H15: a host that crashed rebuilds every tail from the log, reads on from the saved offset and loses nothing', async () => {
@@ -118,6 +118,34 @@ describe('the mirror and the Tail host over a real bus', () => {
     await catchUp();
     await reading.stop();
     expect(reading.heard).toEqual(['r1', 'r2', 'r3', 'r4', 'r5', 'r6']);
+  });
+
+  test('H15, abruptly: a host killed outright with progress it had not saved loses no record and doubles none', async () => {
+    const { rig, mirror, first } = await wired();
+    await mirror.attach('oak', 'fake', FILE);
+    // The second line repeats a record: it stores no row, so the progress it made waits to be saved (and is never flushed).
+    rig.files.append(FILE, line('a') + line('a'));
+    await catchUp();
+    const ids = (): string[] =>
+      (rig.db.raw.query('SELECT record_id AS id FROM tail_log ORDER BY g').all() as { id: string }[]).map(
+        row => row.id,
+      );
+    expect(ids()).toEqual(['a']);
+
+    first.daemonT.close();
+    mirror.unlink();
+    const host = rig.crash('boot-2'); // no stop, no flush
+    host.start();
+    rig.files.append(FILE, line('b'));
+    const again = await rig.connect(host);
+    expect(await mirror.link(again.peer)).toBe(true);
+    await catchUp();
+
+    expect(ids()).toEqual(['a', 'b']);
+    const reading = listen(mirror.feed);
+    await catchUp();
+    await reading.stop();
+    expect(reading.heard).toEqual(['a', 'b']);
   });
 
   test('a daemon that restarts finds the host still running: its first resume rebuilds the window in one reset page, so a reader hears the whole run', async () => {
