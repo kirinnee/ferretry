@@ -207,7 +207,7 @@ describe('a secret limited to programs', () => {
     should(runner.spec).be.undefined();
   });
 
-  it('refuses a loader variable in the request env for a proven program, by variable name, before anything runs', async () => {
+  it('refuses any variable outside the allowlist (loader, interpreter, PATH, anything else) for a proven program, by name, before anything runs', async () => {
     for (const variable of [
       'LD_PRELOAD',
       'LD_LIBRARY_PATH',
@@ -215,6 +215,14 @@ describe('a secret limited to programs', () => {
       'GCONV_PATH',
       'LOCPATH',
       'NLSPATH',
+      'BASH_ENV',
+      'ENV',
+      'NODE_OPTIONS',
+      'PYTHONPATH',
+      'PERL5OPT',
+      'RUBYOPT',
+      'PATH',
+      'HTTPS_PROXY',
     ]) {
       const { events, refusals } = sink();
       const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'), refusals);
@@ -234,7 +242,7 @@ describe('a secret limited to programs', () => {
     }
   });
 
-  it('also refuses a loader variable that an operator recipe merges in', async () => {
+  it('also refuses an injection variable that an operator recipe merges in', async () => {
     const documents = new MemorySecretDocuments();
     const cipher = new FakeSecretCipher();
     await new SecretDirectory(documents, cipher, CLOCK).put(NAME, VALUE);
@@ -243,7 +251,7 @@ describe('a secret limited to programs', () => {
       new SecretVault(documents, cipher),
       runner,
       environments,
-      { read: async () => ({ LD_PRELOAD: '${secret:' + NAME + '}' }) },
+      { read: async () => ({ BASH_ENV: '${secret:' + NAME + '}', NODE_OPTIONS: 'literal' }) },
       undefined,
       { limits: curlOnly, proof: proving('/usr/bin/curl'), refusals: sink().refusals },
     );
@@ -257,10 +265,88 @@ describe('a secret limited to programs', () => {
     should(runner.spec).be.undefined();
   });
 
+  it('allows locale and terminal variables, and still delivers the secret itself', async () => {
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+    await uses.run(run(['curl'], { LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TERM: 'dumb', NO_COLOR: '1' }));
+
+    should(runner.spec?.command).deepEqual(['/usr/bin/curl']);
+    should(runner.opened).deepEqual({
+      [NAME]: VALUE,
+      LANG: 'C.UTF-8',
+      LC_ALL: 'C',
+      TZ: 'UTC',
+      TERM: 'dumb',
+      NO_COLOR: '1',
+    });
+    should(runner.spec?.path).be.undefined();
+  });
+
+  it('allows a variable that carries only a reference to a secret the run asked for', async () => {
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+    await uses.run(run(['curl'], { GROQ_AUTH: '${secret:' + NAME + '}' }));
+
+    should(runner.opened?.GROQ_AUTH).equal(VALUE);
+  });
+
+  it('refuses an injection variable even when its value is only a reference, and a reference mixed with text', async () => {
+    const envs: readonly Record<string, string>[] = [
+      { BASH_ENV: '${secret:' + NAME + '}' },
+      { GROQ_AUTH: 'Bearer ${secret:' + NAME + '}' },
+    ];
+    for (const env of envs) {
+      const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+      const failure = await uses.run(run(['curl'], env)).then(
+        () => undefined,
+        error => error,
+      );
+
+      should((failure as SecretUseError).refusal).equal('secret_limited');
+      should(runner.spec).be.undefined();
+    }
+  });
+
+  it('names every limited secret in the refusal audit, and every refused variable in the sentence', async () => {
+    const other = 'OTHER_KEY' as SecretName;
+    const documents = new MemorySecretDocuments();
+    const cipher = new FakeSecretCipher();
+    const directory = new SecretDirectory(documents, cipher, CLOCK);
+    await directory.put(NAME, VALUE);
+    await directory.put(other, 'other-value-0123456789');
+    const { events, refusals } = sink();
+    const runner = new EchoSecretChildRunner(environments, () => 'ok');
+    const uses = new SecretUseService(new SecretVault(documents, cipher), runner, environments, NO_RECIPES, undefined, {
+      limits: limitsOf({ [NAME]: { hosts: [], programs: ['curl'] }, [other]: { hosts: [], programs: ['curl'] } }),
+      proof: proving('/usr/bin/curl'),
+      refusals,
+    });
+
+    const failure = await uses
+      .run(
+        SecretUseRequestSchema.parse({
+          command: ['curl'],
+          cwd: '/srv/app',
+          secrets: [NAME, other],
+          env: { BASH_ENV: '/x.sh', PATH: '/evil' },
+        }),
+      )
+      .then(
+        () => undefined,
+        error => error,
+      );
+
+    should((failure as Error).message)
+      .containEql('BASH_ENV')
+      .and.containEql('PATH');
+    should(events.map(event => event.secret)).deepEqual([NAME, other]);
+  });
+
   it('leaves a loader variable alone for a secret with no program limit (empty = any)', async () => {
     const { uses, runner } = await service(limitsOf({}), proving('/usr/bin/curl'));
 
-    await uses.run(run(['curl'], { LD_LIBRARY_PATH: '/opt/lib' }));
+    await uses.run(run(['curl'], { LD_LIBRARY_PATH: '/opt/lib', PATH: '/opt/bin' }));
 
     should(runner.spec?.command).deepEqual(['curl']);
   });

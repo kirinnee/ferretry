@@ -128,7 +128,7 @@ export function refuseUnnamedHost(
 
 /** What admitting one run answered: go ahead (running `path` when a program was proven), or the sentence that refuses. */
 export type UseAdmission =
-  | { readonly kind: 'admitted'; readonly proven?: ProvenProgram }
+  | { readonly kind: 'admitted'; readonly proven?: ProvenProgram; readonly limited?: readonly SecretName[] }
   | { readonly kind: 'refused'; readonly why: string };
 
 /**
@@ -166,7 +166,9 @@ export async function admitUse(
         why: programRefusal(name, proven.path, own),
       });
   }
-  return proven === undefined ? { kind: 'admitted' } : { kind: 'admitted', proven };
+  return proven === undefined
+    ? { kind: 'admitted' }
+    : { kind: 'admitted', proven, limited: limited.map(item => item.name) };
 }
 
 /** What setting limits answered: the limits now in effect (and what still waits for the owner), or why it was refused. */

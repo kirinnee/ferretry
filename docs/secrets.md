@@ -1580,10 +1580,16 @@ programs: [curl]
 - A program on the list that can reach any host can still send the value anywhere. A program limit decides who is
   _given_ the value, not where it then goes; pair it with a host limit and a program that is itself limited.
 - A host limit covers the machine's own web calls (the three paths above), not a child program's own network use.
-- **A program limit does not stop what the config can do.** A run of a proven program is refused when it sets a loader
-  variable (`LD_*`, `DYLD_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `GLIBC_TUNABLES`), whether the caller or an operator
-  recipe set it, because the caller could otherwise inject a library into the listed program. Config files and `HOME`
-  still reach the program (a `.curlrc`, a `.npmrc`): proving WHICH file runs does not prove WHAT it reads.
+- **A program limit allowlists the run's environment; it does not stop what config files can do.** Proving WHICH file
+  runs says nothing once the caller can make that file run other code (`LD_PRELOAD`, a shell's `BASH_ENV`, `NODE_OPTIONS`,
+  `PYTHONPATH`, `PERL5OPT`, `RUBYOPT`, a different `PATH` for a `#!/usr/bin/env` script: many "programs" in `/nix/store` are
+  wrapper scripts), and that list never ends. So a run of a proven program may set only: the secrets it asked for (and
+  variables whose value is only `${secret:…}` references to them, except `PATH`, `HOME`, `ENV`, `BASH_ENV`, loader, `NODE_OPTIONS`,
+  `NODE_PATH`, `PYTHON*`, `PERL*` and `RUBY*`), and `LANG`, `LC_*`, `TZ`, `TERM`, `NO_COLOR`, `COLUMNS`, `LINES`. Any other key,
+  from the caller or from an operator recipe, refuses the run with `secret_limited`, naming the variable (never a value) and
+  recording one security-log entry per limited secret. `PATH` is never the caller's: the child inherits the daemon's own,
+  the one the program was proven against. **GAP:** config files and `HOME` still reach the program (a `.curlrc`, a
+  `.npmrc`, a file in the working directory): proving WHICH file runs does not prove WHAT it reads.
 - A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
   secret can stop that secret from being used until the file is fixed. It cannot widen one.
 - **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
