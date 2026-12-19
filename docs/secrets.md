@@ -1583,13 +1583,18 @@ programs: [curl]
 - **A program limit allowlists the run's environment; it does not stop what config files can do.** Proving WHICH file
   runs says nothing once the caller can make that file run other code (`LD_PRELOAD`, a shell's `BASH_ENV`, `NODE_OPTIONS`,
   `PYTHONPATH`, `PERL5OPT`, `RUBYOPT`, a different `PATH` for a `#!/usr/bin/env` script: many "programs" in `/nix/store` are
-  wrapper scripts), and that list never ends. So a run of a proven program may set only: the secrets it asked for (and
-  variables whose value is only `${secret:…}` references to them, except `PATH`, `HOME`, `ENV`, `BASH_ENV`, loader, `NODE_OPTIONS`,
-  `NODE_PATH`, `PYTHON*`, `PERL*` and `RUBY*`), and `LANG`, `LC_*`, `TZ`, `TERM`, `NO_COLOR`, `COLUMNS`, `LINES`. Any other key,
+  wrapper scripts), and that list never ends. So a run of a proven program may set only: a secret it LISTED (never an
+  injection variable, even one named like a listed secret), a variable whose value is only REQUIRED `${secret:…}`
+  references (never `PATH`, `HOME`, `ENV`, `BASH_ENV`, `BASH_FUNC_*`, loader, `NODE_OPTIONS`, `NODE_PATH`, `PYTHON*`, `PERL*`
+  or `RUBY*`), and `LANG`, `LC_*`, `TZ`, `TERM`, `NO_COLOR` (letters, digits and `_ . @ : + -` only, so no path) and
+  `COLUMNS`, `LINES` (digits only). An optional `${secret?:…}` refuses the run, since a use never expands it. A recipe that
+  composes a value (`Bearer ${secret:X}`) refuses program-limited runs by design. Any other key,
   from the caller or from an operator recipe, refuses the run with `secret_limited`, naming the variable (never a value) and
   recording one security-log entry per limited secret. `PATH` is never the caller's: the child inherits the daemon's own,
   the one the program was proven against. **GAP:** config files and `HOME` still reach the program (a `.curlrc`, a
-  `.npmrc`, a file in the working directory): proving WHICH file runs does not prove WHAT it reads.
+  `.npmrc`, a file in the working directory): proving WHICH file runs does not prove WHAT it reads. A listed program's
+  ARGUMENTS can also make it run other code (`git -c core.sshCommand=…`, `curl -K file`): the same class as "a listed
+  program can send it anywhere".
 - A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
   secret can stop that secret from being used until the file is fixed. It cannot widen one.
 - **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the

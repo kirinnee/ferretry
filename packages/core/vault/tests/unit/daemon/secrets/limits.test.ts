@@ -308,6 +308,83 @@ describe('a secret limited to programs', () => {
     }
   });
 
+  it('refuses an optional reference that would vouch for an injection variable (the round-3 probe)', async () => {
+    for (const key of ['BASH_ENV', 'NODE_OPTIONS', 'LD_PRELOAD', 'HOME']) {
+      const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+      const failure = await uses.run(run(['curl'], { [key]: '/tmp/evil', X: '${secret?:' + key + '}' })).then(
+        () => undefined,
+        error => error,
+      );
+
+      should((failure as SecretUseError).refusal).equal('secret_limited');
+      should((failure as SecretUseError).message)
+        .containEql(key)
+        .and.containEql('X');
+      should(runner.spec).be.undefined();
+    }
+  });
+
+  it('refuses any whole-value optional reference for a proven program', async () => {
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+    const failure = await uses.run(run(['curl'], { GROQ_AUTH: '${secret?:' + NAME + '}' })).then(
+      () => undefined,
+      error => error,
+    );
+
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should(runner.spec).be.undefined();
+  });
+
+  it('refuses an injection variable even when it is named like a secret the run listed', async () => {
+    for (const key of ['BASH_ENV', 'NODE_OPTIONS', 'LD_PRELOAD', 'HOME']) {
+      const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+      const failure = await uses
+        .run(
+          SecretUseRequestSchema.parse({
+            command: ['curl'],
+            cwd: '/srv/app',
+            secrets: [NAME, key],
+            env: { [key]: '/tmp/evil' },
+          }),
+        )
+        .then(
+          () => undefined,
+          error => error,
+        );
+
+      should((failure as SecretUseError).refusal).equal('secret_limited');
+      should(runner.spec).be.undefined();
+    }
+  });
+
+  it('refuses a locale value that is a path, and a non-numeric size, but allows a plain locale', async () => {
+    const envs: readonly Record<string, string>[] = [
+      { LC_ALL: '/tmp/x' },
+      { LANG: '/tmp/x' },
+      { TZ: '/tmp/x' },
+      { COLUMNS: '80x' },
+    ];
+    for (const env of envs) {
+      const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+      const failure = await uses.run(run(['curl'], env)).then(
+        () => undefined,
+        error => error,
+      );
+
+      should((failure as SecretUseError).refusal).equal('secret_limited');
+      should(runner.spec).be.undefined();
+    }
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+    await uses.run(run(['curl'], { LANG: 'en_US.UTF-8', COLUMNS: '80', LC_ALL: 'de_DE@euro' }));
+
+    should(runner.opened?.LANG).equal('en_US.UTF-8');
+  });
+
   it('names every limited secret in the refusal audit, and every refused variable in the sentence', async () => {
     const other = 'OTHER_KEY' as SecretName;
     const documents = new MemorySecretDocuments();

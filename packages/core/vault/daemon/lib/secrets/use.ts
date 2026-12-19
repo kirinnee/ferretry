@@ -97,24 +97,33 @@ const NO_USE_LIMITS: UseLimits = { limits: NO_LIMITS, proof: NO_PROOF, refusals:
  */
 const SAFE_VARIABLE = /^(?:LANG|LC_[A-Z_]+|TZ|TERM|NO_COLOR|COLUMNS|LINES)$/u;
 
-/** Keys that stay refused even when their value is only a secret reference: they make a program load code. */
-const INJECTION_VARIABLE =
-  /^(?:ENV|BASH_ENV|LD_.*|DYLD_.*|GCONV_PATH|LOCPATH|NLSPATH|GLIBC_TUNABLES|NODE_OPTIONS|NODE_PATH|PYTHON.*|PERL.*|RUBY.*|HOME)$/u;
+/** A locale or terminal VALUE: no `/`, because glibc reads a `LANG`/`LC_*` value that starts with one as a directory the caller wrote. */
+const SAFE_TEXT = /^[A-Za-z0-9_.@:+-]*$/u;
+const SAFE_NUMBER = /^[0-9]*$/u;
+const safeValue = (key: string, value: string): boolean =>
+  (key === 'COLUMNS' || key === 'LINES' ? SAFE_NUMBER : SAFE_TEXT).test(value);
 
-/** Whether a value is nothing but `${secret:NAME}` references (the way an agent hands a secret to a variable of its own). */
-const onlyReferences = (value: string): boolean =>
-  optionalSecretReferenceOf(value) !== undefined ||
-  (secretReferencesIn(value).length > 0 && value.replace(secretReferencePattern(), '') === '');
+/** Keys that are never allowed, not even by name or carrying a reference: they make a program load code. */
+const INJECTION_VARIABLE =
+  /^(?:ENV|BASH_ENV|BASH_FUNC_.*|LD_.*|DYLD_.*|GCONV_PATH|LOCPATH|NLSPATH|GLIBC_TUNABLES|NODE_OPTIONS|NODE_PATH|PYTHON.*|PERL.*|RUBY.*|HOME)$/u;
+
+/** Whether a value is nothing but REQUIRED `${secret:NAME}` references (an optional `${secret?:NAME}` is never expanded by a use). */
+const onlyRequiredReferences = (value: string): boolean =>
+  secretReferencesIn(value).length > 0 && value.replace(secretReferencePattern(), '') === '';
 
 /**
- * Every key of `env` a PROVEN program may NOT be given. Allowed: a secret the run asked for, a locale or terminal
- * variable, and a variable carrying only references to them (unless it is an injection variable). `PATH` is never
- * the caller's: the child inherits the daemon's own, the one the program was proven against. NAMES only, never a value.
+ * Every key of `env` a PROVEN program may NOT be given, failing closed. `requested` is exactly the names the run lists in
+ * `secrets` (the ones that must exist and are exported). Allowed, and never an injection variable: a requested secret by
+ * name, a variable carrying only required references, or a locale/terminal variable with a safe value. Any optional
+ * `${secret?:…}` refuses (it names nothing real, so it would only vouch for a key), and `PATH` is never the caller's:
+ * the child inherits the daemon's own, the one the program was proven against. NAMES only, never a value.
  */
-function unsafeVariables(env: Readonly<Record<string, string>>, asked: ReadonlySet<string>): readonly string[] {
+function unsafeVariables(env: Readonly<Record<string, string>>, requested: ReadonlySet<string>): readonly string[] {
   const allowed = (key: string, value: string): boolean =>
     key !== 'PATH' &&
-    (asked.has(key) || SAFE_VARIABLE.test(key) || (onlyReferences(value) && !INJECTION_VARIABLE.test(key)));
+    !INJECTION_VARIABLE.test(key) &&
+    optionalSecretReferenceOf(value) === undefined &&
+    (requested.has(key) || (SAFE_VARIABLE.test(key) && safeValue(key, value)) || onlyRequiredReferences(value));
   return Object.entries(env)
     .filter(([key, value]) => !allowed(key, value))
     .map(([key]) => key);
@@ -173,10 +182,9 @@ export class SecretUseService {
     // A PROVEN program is only the program the owner listed while the caller cannot make it run other code: the run's
     // environment (the recipes merged in first, so one cannot smuggle a variable in either) is an allowlist, and PATH is
     // always the daemon's own (the one the program was proven against), never the caller's.
-    const unsafe =
-      admission.proven === undefined ? [] : unsafeVariables(asked, new Set<string>(secretsNamedBy(request)));
+    const unsafe = admission.proven === undefined ? [] : unsafeVariables(asked, new Set<string>(request.secrets));
     if (unsafe.length > 0) {
-      const why = `${unsafe.join(', ')} cannot be set for a program-limited secret: only the secrets asked for and locale variables may be, because anything else can make the program run code the caller chose, so nothing was run`;
+      const why = `${unsafe.join(', ')} cannot be set for a program-limited secret: only the secrets asked for, required secret references and plain locale variables may be, because anything else can make the program run code the caller chose, so nothing was run`;
       for (const secret of admission.limited ?? [])
         this.limited.refusals.refused({ secret, kind: 'program', target: unsafe[0] ?? '', why });
       throw new SecretUseError('secret_limited', why);
