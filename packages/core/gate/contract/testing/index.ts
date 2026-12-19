@@ -29,6 +29,7 @@ import type {
   CredentialProvider,
   DeviceHolderStanding,
   FerretBearerDirectory,
+  HolderPlatform,
   HolderStanding,
 } from '../credentials.ts';
 import { asksStepUpPerAction, DEFAULT_GATE_CONFIG, type GateConfig } from '../gate-config.ts';
@@ -80,11 +81,17 @@ export class FakeDeviceProvider implements CredentialProvider<DeviceHolderStandi
     }
   }
 
-  enrol(id: HolderId, grants: CapabilityGrants = FULL_DEVICE_GRANTS, unlockedUntil?: Instant): void {
+  enrol(
+    id: HolderId,
+    grants: CapabilityGrants = FULL_DEVICE_GRANTS,
+    unlockedUntil?: Instant,
+    platform: HolderPlatform = 'browser',
+  ): void {
     this.#holders.set(id, {
       kind: 'device',
       holder: id,
       grants,
+      platform,
       ...(unlockedUntil === undefined ? {} : { unlockedUntil }),
     });
     this.#moved();

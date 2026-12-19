@@ -342,6 +342,25 @@ export async function transcriptDigest(conversation: ConversationApi, ferret: Fe
 }
 
 /**
+ * What the MODEL has written, from the transcript's structured tail by AUTHOR: when its newest assistant message or tool call
+ * was written. The Warden's own message and the harness's "Request interrupted" echo are user-role events and are never read as
+ * the ferret answering. Total: a tail that cannot be read, is empty, or whose newest model event carries no instant is
+ * `undefined` — no evidence either way, and never counted as silence. A tail with no model event at all is `{}`.
+ */
+export async function modelEvidence(
+  conversation: ConversationApi,
+  ferret: FerretId,
+): Promise<{ readonly at?: string } | undefined> {
+  const tail = await conversation.transcriptEvents(ferret, { limit: LIVENESS_TAIL_EVENTS }).catch(() => undefined);
+  if (tail?.ok !== true || tail.value.events.length === 0) return undefined;
+  const newest = tail.value.events.findLast(
+    event => event.role === 'assistant' && (event.kind === 'message' || event.kind === 'tool-call'),
+  );
+  if (newest === undefined) return {};
+  return newest.timestamp === undefined ? undefined : { at: newest.timestamp };
+}
+
+/**
  * The fleet with every ferret that sits on a usage limit read as `rate_limited` (today's session status). Ferrets' own
  * summary has four states and none of them is a limit; the one place a limit is found is the pane limits it publishes
  * (`FerretsApi.paneLimits`, one row per live ferret whose session says it is parked on one). A ferret that has
