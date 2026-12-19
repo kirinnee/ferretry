@@ -338,20 +338,23 @@ describe('the guards on a hit', () => {
     r.port.next = STOP;
     await r.hear(LOUD);
     expect(r.heard).toHaveLength(0);
-    // …and a spotter-only stop in a turn that is open or finishing is not published either while locked (the page cuts on words before
-    // the gate's verdict): the same hit with the lock unlocked is.
+    // …and a spotter-only stop in a turn that is open or finishing is not published as live words while locked (the page cuts on words
+    // before the gate's verdict), but it is kept for the final words.
     for (const phase of ['hearing', 'working'] as const) {
       const open = await rig({ phase });
       open.state.locked = true;
       open.port.next = STOP;
       await open.hear(LOUD);
       expect(open.heard).toHaveLength(0);
+      // The hit is KEPT for the turn's final words (the lock's gate judges it there like any stop), never shown as live words.
       expect(open.keywords.withKeyword('.')).toBe('.');
-      // A rejected hit does not start the quiet window: the unlocked next one is heard.
-      open.state.locked = false;
-      open.port.next = STOP;
-      await open.hear(LOUD);
-      expect(open.heard.map(item => item.words)).toEqual(['Stop.']);
+      expect(open.keywords.withKeyword('S.', true)).toBe('Stop.');
+      expect(open.keywords.withKeyword('Check the build.', true)).toBe('Check the build.');
+      // Unlocked, the same hit is published as live words at once.
+      const free = await rig({ phase });
+      free.port.next = STOP;
+      await free.hear(LOUD);
+      expect(free.heard.map(item => item.words)).toEqual(['Stop.']);
     }
   });
 

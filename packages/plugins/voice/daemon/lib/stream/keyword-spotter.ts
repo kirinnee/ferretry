@@ -153,6 +153,7 @@ export class ReplyKeywords {
     const hit = this.hit;
     return hit === undefined ||
       hit.turn !== this.host.turn() ||
+      (!final && this.host.speakerLocked()) || // while locked the hit is only the FINAL words' (the lock's gate vouches for it there)
       hasStopWord(text) ||
       carriesMessage(text) ||
       (final && !isStopWordOnly(hit.words))
@@ -187,12 +188,12 @@ export class ReplyKeywords {
     if (!quiet.loud || echo) return;
     // A turn finishing ('working') takes the keyword too: its final words are read through withKeyword after the decode.
     if (phase === 'hearing' || phase === 'working') {
-      // While the speaker lock is locked a spotter-only stop is not published at all: the page cuts on words before the gate has judged
-      // the voice, and base lets only the caller's own recognised words do that.
-      if (host.speakerLocked() || !this.inTurn(onsetUnit, unit)) return;
+      if (!this.inTurn(onsetUnit, unit)) return;
       this.quietUntil = host.clock.nowMs() + QUIET_MS;
       this.hit = { turn: host.turn(), words, onsetUnit };
-      host.keyword(words, onsetUnit);
+      // While the speaker lock is locked the hit is kept but not published as interim words (the page cuts on words before the gate has
+      // judged the voice): it is the turn's FINAL words, so it is judged like any decoder-written stop (the caller's windows must vouch).
+      if (!host.speakerLocked()) host.keyword(words, onsetUnit);
       return;
     }
     // With none open only a stop-class word is a turn of its own ("no" is an answer, never a cut by itself), never while the speaker
