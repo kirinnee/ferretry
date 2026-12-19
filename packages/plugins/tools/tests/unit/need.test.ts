@@ -1,0 +1,174 @@
+import { describe, expect, test } from 'bun:test';
+import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import type { ProjectToolsFile } from '../../contract/index.ts';
+import { NeedApply } from '../../daemon/lib/need-apply.ts';
+import { MAX_NEED_ROUNDS, needKey, parseNeedKey } from '../../daemon/lib/need-key.ts';
+import { ToolNeedService } from '../../daemon/lib/need-service.ts';
+import { type NeedRaised, type NeedRequest, ToolsRefused } from '../../daemon/lib/ports.ts';
+import { addRequest, ID_A, manifest, world } from './support.ts';
+
+describe('the raise key', () => {
+  test('carries the project, the tool and the round, and reads back only its own shape', () => {
+    const key = needKey(ID_A, 'jq', 2);
+    expect(key).toBe(`tools.need:${ID_A}:jq:2`);
+    expect(parseNeedKey(key)).toEqual({ project: ID_A, tool: 'jq' });
+    for (const other of [undefined, '', 'mcp.repo-files:abc', `tools.need:not-a-uuid:jq:1`, `tools.need:${ID_A}:jq:0`])
+      expect(parseNeedKey(other)).toBeUndefined();
+    expect(MAX_NEED_ROUNDS).toBeGreaterThan(1);
+  });
+});
+
+/** A service on the real `ToolsService` fakes: the folder of a ferret, and an agenda that records what it was asked. */
+function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = {}) {
+  const w = world();
+  const raised: NeedRequest[] = [];
+  const need = new ToolNeedService({
+    projects: async () => [{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }],
+    packages: w.packages,
+    installs: w.installs,
+    workFolder: async () => ('folder' in over ? over.folder : '/work/ferretry/src'),
+    asks: {
+      raise: async request => (raised.push(request), over.raised ?? { ask: 'A3', repeat: false }),
+    },
+  });
+  return { ...w, need, raised };
+}
+
+describe('a ferret needs a tool', () => {
+  test('a known tool the project lacks raises one ask naming the ferret, the project and the reason', async () => {
+    const w = needWorld();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    expect(await w.need.need('f1', { tool: 'aws', why: 'list buckets' })).toEqual({ ask: 'A3', repeat: false });
+    expect(w.raised).toHaveLength(1);
+    expect(w.raised[0]).toMatchObject({ tool: 'aws', ferret: 'f1', why: 'list buckets', project: { id: ID_A } });
+    expect(w.raised[0]?.about.join(' ')).toContain('AWS (aws)');
+    expect(w.raised[0]?.about.join(' ')).toContain('AWS_SSO_START_URL');
+    expect(w.raised[0]?.about.join(' ')).toContain('signs in with oauth');
+    expect(w.installs.files.has(ID_A)).toBe(false);
+  });
+
+  test('a tool with no secrets says so, and a repeat is whatever the agenda answered', async () => {
+    const w = needWorld({ raised: { ask: 'A3', repeat: true } });
+    await w.packages.put(
+      manifest({ name: 'jq', secrets: [], setup: { kind: 'none' }, title: undefined, describe: undefined }),
+      [],
+    );
+    expect(await w.need.need('f1', { tool: 'jq', why: 'x' })).toEqual({ ask: 'A3', repeat: true });
+    expect(w.raised[0]?.about.join(' ')).toContain('needs no secrets');
+    expect(w.raised[0]?.about.join(' ')).toContain('works as soon as it is installed');
+    expect(w.raised[0]?.about[0]).toBe('jq (jq)');
+  });
+
+  test('a refusal of the agenda is passed on in its own sentence', async () => {
+    const w = needWorld({ raised: { refused: 'that ferret already has the most open asks it may (20)' } });
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    expect(await w.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({
+      refused: 'that ferret already has the most open asks it may (20)',
+    });
+  });
+
+  test('a tool that is not a package on this machine is refused with a sentence, and nothing is asked', async () => {
+    const w = needWorld();
+    const answer = await w.need.need('f1', { tool: 'ghost', why: 'x' });
+    expect(answer).toMatchObject({ refused: expect.stringContaining('no tool ghost is known on this machine') });
+    expect(w.raised).toEqual([]);
+  });
+
+  test('a tool the project has installed already is said so; a person, an unplaced ferret or a folder in no project is refused', async () => {
+    const w = needWorld();
+    await w.service.add(addRequest());
+    expect(await w.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({
+      installed: true,
+      tool: 'aws',
+      project: { id: ID_A, name: 'ferretry' },
+    });
+    expect(await w.need.need(undefined, { tool: 'aws', why: 'x' })).toMatchObject({
+      refused: expect.stringContaining('fy tool add'),
+    });
+    expect(await needWorld({ folder: undefined }).need.need('f1', { tool: 'aws', why: 'x' })).toMatchObject({
+      refused: expect.stringContaining('no registered project'),
+    });
+    expect(await needWorld({ folder: '/elsewhere' }).need.need('f1', { tool: 'aws', why: 'x' })).toMatchObject({
+      refused: expect.stringContaining('no registered project'),
+    });
+    expect(w.raised).toEqual([]);
+  });
+});
+
+const owner = 'host';
+const answerOf = (over: Partial<ApplyingAnswer> & { effect?: string } = {}): ApplyingAnswer =>
+  ({
+    answerId: 'an_000000000000000000000000',
+    ask: 'A3',
+    by: owner,
+    at: '2026-12-19T12:00:00.000Z',
+    raiseKey: needKey(ID_A, 'aws', 1),
+    ...over,
+    answer: { effect: over.effect ?? 'approve' },
+  }) as unknown as ApplyingAnswer;
+
+function applyWorld() {
+  const w = world();
+  const apply = new NeedApply({
+    packages: w.packages,
+    installs: w.installs,
+    add: async request => await w.service.add(request),
+  });
+  return { ...w, apply };
+}
+
+describe('the owner answers a tool request', () => {
+  test('Allow installs the tool into the ferret’s project under its own name, through the add path', async () => {
+    const w = applyWorld();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    const before = w.installs.writes;
+    expect(await w.apply.apply(answerOf())).toBe('applied');
+    const file = w.installs.files.get(ID_A) as ProjectToolsFile;
+    expect(Object.keys(file.tools.aws?.installs ?? {})).toEqual(['aws']);
+    // Answering twice installs nothing a second time.
+    expect(await w.apply.apply(answerOf())).toBe('applied');
+    expect(w.installs.writes).toBe(before + 1);
+  });
+
+  test('Not now installs nothing', async () => {
+    const w = applyWorld();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    for (const effect of ['reject', 'dismiss']) expect(await w.apply.apply(answerOf({ effect }))).toBe('applied');
+    expect(w.installs.files.has(ID_A)).toBe(false);
+  });
+
+  test('only the owner allows: a lead ferret, another effect or another ask is refused in a sentence', async () => {
+    const w = applyWorld();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    expect(await w.apply.apply(answerOf({ by: 'lead-ferret' }))).toEqual({ refused: 'only you can allow a tool' });
+    expect(await w.apply.apply(answerOf({ by: 'device:abc' }))).toBe('applied');
+    expect(await w.apply.apply(answerOf({ effect: 'good' }))).toEqual({ refused: 'answer Allow or Not now' });
+    expect(await w.apply.apply(answerOf({ raiseKey: 'mcp.repo-files:x' }))).toEqual({
+      refused: 'this ask is not a request for a tool',
+    });
+  });
+
+  test('a tool that is gone, a held write and a refused add leave the ask open with a sentence', async () => {
+    const w = applyWorld();
+    expect(await w.apply.apply(answerOf())).toMatchObject({ refused: expect.stringContaining('no longer a tool') });
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    w.installs.holdNext.add(ID_A);
+    expect(await w.apply.apply(answerOf())).toMatchObject({ refused: expect.stringContaining('waits for the owner') });
+    const otherProject = answerOf({ raiseKey: needKey('33333333-3333-4333-8333-333333333333', 'aws', 1) });
+    expect(await w.apply.apply(otherProject)).toMatchObject({ refused: expect.stringContaining('no project') });
+    w.installs.heldProjects.clear();
+    w.installs.refuse = new ToolsRefused(409, 'the file changed');
+    expect(await w.apply.apply(answerOf())).toEqual({ refused: 'the file changed' });
+  });
+
+  test('a fault that is not a refusal is not hidden', async () => {
+    const w = applyWorld();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    const broken = new NeedApply({
+      packages: w.packages,
+      installs: w.installs,
+      add: async () => Promise.reject(new Error('disk gone')),
+    });
+    await expect(broken.apply(answerOf())).rejects.toThrow('disk gone');
+  });
+});

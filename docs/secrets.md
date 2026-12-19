@@ -3013,6 +3013,11 @@ a ferret goes through the daemon, and **the ferret's own shell never holds a val
 - **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
   and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
   lost, so the cap stays under that limit.
+- **A ferret asks, the owner allows.** `fy tool need <tool> --why "<reason>"` raises ONE permission ask on the owner's agenda (about
+  that ferret; a repeat while it is open is the same ask) and installs nothing. Allowing it reaches the Tools plugin before Asks marks
+  it answered (`registerSource`): only the owner's answer counts (not a lead ferret's), and it installs the tool into the ferret's
+  project under the tool's own name through the same add as `fy tool add`. A tool that is not a package on this machine is refused at
+  `need` time, so the owner is never asked to allow what would do nothing. The ferret needs no new grant: the install is the owner's.
 - **Known print commands are refused**, best effort, in a sentence before anything starts, whether or not the install has secrets:
   `aws configure export-credentials`, `aws sts get-session-token`, `aws ecr get-login-password`, `gcloud auth print-access-token`,
   `gcloud auth print-identity-token`, `gh auth token`, `az account get-access-token` and `kubectl config view --raw` (a short list of
