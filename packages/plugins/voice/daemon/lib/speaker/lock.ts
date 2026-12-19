@@ -179,7 +179,8 @@ export class SpeakerLock {
   /** Counts every change of WHICH print is held: locked, thrown, discarded, learned again, a voice let in. */
   private epoch = 0;
   private nextAsk = 0;
-  private ignored = false;
+  /** The voices the person said to ignore (their rejected windows' mean): a question about one of them is never asked again. */
+  private ignored: Float32Array[] = [];
   /**
    * The levels of the windows of the voiceprint held (the `me` windows, while it is not being learned again), and then of the
    * windows that match a voice thrown away: what the WRONG voice sounds like, for the loudness rule of re-learning. `other`
@@ -390,7 +391,8 @@ export class SpeakerLock {
     if (this.askEpoch !== this.epoch) return false;
     this.epoch += 1;
     this.coolUntil = nowMs + this.t.askCooldownMs;
-    if (answer === 'ignore') this.ignored = true;
+    if (answer === 'ignore')
+      this.ignored = [...this.ignored, ...this.rejectedVoice(nowMs)].slice(-this.t.voiceprintsMax);
     else if (answer === 'me') {
       // The dropped windows are never learned from, and a window that matches the thrown-away print is the TV that enrolled first.
       // (Every LOCKED voice thrown away stays recognised: a second `me` in one call must not let the first one back in.) A print
@@ -426,9 +428,13 @@ export class SpeakerLock {
       this.droppedTurns = [...this.droppedTurns.filter(at => at >= atMs - t.askWindowMs), atMs].slice(-TURNS_KEPT);
     const turns = this.droppedTurns.filter(at => at >= atMs - t.askWindowMs).length;
     const seconds = this.rejectedSince(atMs).reduce((sum, each) => sum + each.seconds, 0);
-    if (this.ignored || this.openAsk !== undefined || this.voiceprints.length >= t.voiceprintsMax) return undefined;
+    if (this.openAsk !== undefined || this.voiceprints.length >= t.voiceprintsMax) return undefined;
     if (this.coolUntil !== undefined && atMs < this.coolUntil) return undefined;
     if (turns < t.askTurns && seconds < t.askSeconds) return undefined;
+    // Ignore is for the voice that was asked about: a different one asks, and an ignored one never does.
+    const voice = this.rejectedVoice(atMs)[0];
+    if (voice !== undefined ? this.ignored.some(each => cosine(each, voice) >= t.thrownScore) : this.ignored.length > 0)
+      return undefined;
     this.openAsk = this.nextAsk;
     this.askEpoch = this.epoch;
     this.nextAsk += 1;
@@ -479,6 +485,13 @@ export class SpeakerLock {
     into.adapt = into.adapt.map((value, index) => value * keep + (unit[index] ?? 0) * weight);
     into.adaptWeight = into.adaptWeight * keep + weight;
     into.unit = normalised(into.base.map((value, index) => value + (into.adapt[index] ?? 0)));
+  }
+
+  /** The mean voice of the `other` windows of the last minute (none: nothing to tell it by). */
+  private rejectedVoice(nowMs: number): Float32Array[] {
+    const recent = this.rejectedSince(nowMs);
+    const unit = weightedMean(recent.map(each => ({ vector: each.embedding, weight: each.seconds })));
+    return unit === undefined ? [] : [normalised(unit)];
   }
 
   /** The `other` windows of the last `askWindowMs` before `nowMs`. */
