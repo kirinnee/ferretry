@@ -353,11 +353,11 @@ What it finds is then compared on its **binding**, the part of the facts that na
   subdomain or another port is another site), https, and a form that sends what is typed to the same origin as when the
   owner was asked; **the same step**: every field is, by what it is for, a code box (never a password or an ordinary
   field), in the page's own frame (the same DevTools frame as shown), visible, uncovered and fully read, with no new
-  challenge; and **only the site moved the page** (`InputRequestService.pageMovedBy`, [No hold on a page](#no-hold-on-a-page)):
-  a move the ferret made, or that cannot be told from one, is never re-found by itself.
+  challenge; and **the site moved the page, or the page did not move** (`InputRequestService.pageMovedBy`, [No hold on a page](#no-hold-on-a-page)):
+  a move the ferret made, or that cannot be told from one, is never re-found by itself. Hidden inputs are not counted against the search's candidate cap.
   Browsers finds the box when no look-alike is left, by scoring every visible input of the page's own frame, strongest
   reason first: (1) `autocomplete="one-time-code"`; (2) its role: a label, `name` or `id` that says code, OTP or
-  verification (not a post, zip or promo code, written as one word or separated); (3) its attributes: a numeric `inputmode`, a
+  verification (not a post, postal, zip or promo code, however it is spelled: `zipcode`, `zip_code`; and not a bare `token`); (3) its attributes: a numeric `inputmode`, a
   `maxlength` of 4 to 8, the same as shown; (4) the form's action. A box is a candidate only when it ITSELF says it is for a
   code (its purpose, or a code word in its label, `name` or `id`; never a password box, in any case of `type`): sharing an `id`, `name` or
   label with the box shown is only extra weight, so a phone or email field that reuses a redrawn page's id is no candidate. **Two equally good boxes are ambiguous**: the page is shown and nothing is typed. A different host is a

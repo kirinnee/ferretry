@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { bestCodeBoxes, codeBoxScore, isCodeBox, type PageFieldAttributes } from '../../../contract/code-box.ts';
+import { bestCodeBoxes, codeBoxScore, isCodeBox } from '../../../contract/index.ts';
+import type { PageFieldAttributes } from '../../../contract/code-box.ts';
 
 const input = (rest: Omit<PageFieldAttributes, 'tag'> = {}): PageFieldAttributes => ({
   tag: 'input',
@@ -8,32 +9,52 @@ const input = (rest: Omit<PageFieldAttributes, 'tag'> = {}): PageFieldAttributes
   ...rest,
 });
 
-describe('isCodeBox: whether a field says it is for a code', () => {
-  it('should say yes for a box whose purpose, label, name or id is a code', () => {
-    should(isCodeBox(input({ autocomplete: 'one-time-code' }))).be.true();
-    should(isCodeBox(input({ label: 'Verification code' }))).be.true();
-    should(isCodeBox(input({ name: 'otp' }))).be.true();
-    should(isCodeBox(input({ id: 'mfa-token' }))).be.true();
+describe('isCodeBox', () => {
+  it('should be true for a box whose purpose is a one-time code', () => {
+    should(isCodeBox(input({ autocomplete: 'one-time-code', name: 'x9' }))).equal(true);
   });
 
-  it('should say no for an ordinary labelled input, however it is named: sharing its own label is not being a code', () => {
-    should(isCodeBox(input({ label: 'Your username', name: 'who', id: 'who' }))).be.false();
-    should(isCodeBox(input({ label: 'Email', name: 'email', id: 'email', autocomplete: 'email' }))).be.false();
-    should(isCodeBox(input({ label: 'Postcode', name: 'zip', id: 'zip' }))).be.false();
+  it.each([
+    ['name', 'otp'],
+    ['id', 'verification_code'],
+    ['label', 'Enter the code'],
+    ['name', 'mfa'],
+    ['name', 'securityCode'],
+  ])('should be true for a %s that says %s', (key, word) => {
+    should(isCodeBox(input({ [key]: word }))).equal(true);
   });
 
-  it('should say no for a password field or anything that is not an input', () => {
-    should(isCodeBox({ ...input({ autocomplete: 'one-time-code' }), type: 'password' })).be.false();
-    should(isCodeBox({ ...input({ label: 'Verification code' }), tag: 'textarea' })).be.false();
+  it.each(['email', 'username', 'csrf_token', 'token', 'postal_code', 'zip-code', 'zipcode', 'promo_code', 'postcode'])(
+    'should be false for %s, though it is named and so equals itself',
+    name => {
+      should(isCodeBox(input({ name }))).equal(false);
+    },
+  );
+
+  it('should be false for a password field and for anything that is not an input', () => {
+    should(isCodeBox({ tag: 'input', type: 'password', autocomplete: 'one-time-code', name: 'otp' })).equal(false);
+    should(isCodeBox({ tag: 'textarea', name: 'otp' })).equal(false);
+  });
+});
+
+describe('codeBoxScore and bestCodeBoxes', () => {
+  const shown = input({ name: 'otp', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: '6' });
+
+  it('should not take a separated postal, zip or promo code, or a CSRF token, for a code box', () => {
+    for (const name of ['postal_code', 'zip-code', 'promo_code', 'csrf_token']) {
+      should(codeBoxScore(shown, input({ name, inputmode: 'numeric', maxlength: '5' }))).equal(undefined);
+    }
   });
 
-  it('should agree with the scoring: a code box scores against a redrawn copy, an ordinary field is never picked', () => {
-    const shown = input({ autocomplete: 'one-time-code', label: 'Verification code', maxlength: '6' });
-    should(
-      codeBoxScore(shown, input({ autocomplete: 'one-time-code', label: 'Verification code' })),
-    ).not.be.undefined();
-    const username = input({ label: 'Your username', name: 'who' });
-    should(bestCodeBoxes(shown, [{ field: username }])).eql([]);
+  it('should still take a verification code written with a separator', () => {
+    should(codeBoxScore(shown, input({ name: 'verification_code' }))?.[1]).equal(1);
+    should(codeBoxScore(shown, input({ name: 'sms-code' }))?.[1]).equal(1);
+  });
+
+  it('should pick the one-time-code box over a postal-code box', () => {
+    const otp = { field: input({ name: 'x9', autocomplete: 'one-time-code' }) };
+    const postal = { field: input({ name: 'postal_code', inputmode: 'numeric', maxlength: '5' }) };
+    should(bestCodeBoxes(shown, [postal, otp])).eql([otp]);
   });
 
   describe('a CANDIDATE must itself say it is for a code', () => {

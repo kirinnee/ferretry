@@ -991,7 +991,7 @@ async function refindField(
   const { matches, disturbed } =
     exact.matches.length === 0 && isCodeBox(want.field)
       ? await codeBoxes({
-          inputs: subject.page.locator('css=input'),
+          inputs: subject.page.locator('css=input:not([type="hidden"])'),
           want,
           maxCandidates: INPUT_REFIND_MAX_CANDIDATES,
           observe: input => observeLocated(subject, want.fieldId, input),

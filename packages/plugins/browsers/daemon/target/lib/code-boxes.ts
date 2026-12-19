@@ -16,7 +16,7 @@ export interface CodeBoxSearch {
 }
 
 /**
- * Every visible input of the page's own frame that could be the code box the card showed, found by what it is FOR
+ * Every visible, non-hidden input of the page's own frame (a hidden one, a CSRF field, is not counted) that could be the code box the card showed, found by what it is FOR
  * (`bestCodeBoxes`: purpose, then role, then attributes, then form) and not by being the same element: a page that redrew its
  * code box with other attributes is still found. Those tied for the best score are returned; one is a clear winner. The search
  * is `disturbed` as a look-alike search is: too many inputs, or one that could not be proved.
