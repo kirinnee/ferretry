@@ -11,12 +11,16 @@ export const AGENDA_PLUGIN = 'agenda';
 /** The one consumer that may speak as the loops runner (a round's wake or nudge). */
 export const LOOPS_PLUGIN = 'loops';
 
+/** The one consumer that may send Terminals' notice (a terminal the owner closed). */
+export const TERMINALS_PLUGIN = 'terminals';
+
 /**
  * Conversation as ONE consumer sees it (§7.4): the kernel builds this once per plugin that needs the port
  * (`perNeeder`), from that plugin's manifest id, so the id is not something a caller passes or can swap for another's.
  *
  * - `{ kind: 'agenda' }` on `send` is accepted only from Agenda's own plugin, by the same rule.
  * - `{ kind: 'loops' }` on `send` is accepted only from the loops plugin, by the same rule.
+ * - `{ kind: 'terminals' }` on `send` is accepted only from the terminals plugin, by the same rule.
  * - `{ kind: 'warden' }` on `send` and `resubmitStuck` is accepted only from the Warden's own plugin. Any other
  *   consumer naming it is refused `forbidden` BEFORE the core is called, so nothing is typed, recorded or read, and a
  *   plugin can never have its words ledgered as the daemon's.
@@ -32,6 +36,7 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
   const warden = consumer === WARDEN_PLUGIN;
   const agenda = consumer === AGENDA_PLUGIN;
   const loops = consumer === LOOPS_PLUGIN;
+  const terminals = consumer === TERMINALS_PLUGIN;
   const resubmit = core.resubmitStuck?.bind(core);
   // A tool call's input is the Warden's alone: any other consumer's view has no `pendingToolUse` at all.
   const { pendingToolUse: _pending, ...shared } = core;
@@ -49,7 +54,9 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
             ? Promise.resolve(
                 err({ code: 'forbidden', message: 'only the loops plugin may speak as the loops runner' }),
               )
-            : core.send(ferret, caller, request),
+            : caller.kind === 'terminals' && !terminals
+              ? Promise.resolve(err({ code: 'forbidden', message: 'only the terminals plugin may speak as Terminals' }))
+              : core.send(ferret, caller, request),
     ...(resubmit === undefined
       ? {}
       : {

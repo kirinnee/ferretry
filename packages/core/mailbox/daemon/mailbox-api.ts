@@ -86,6 +86,8 @@ export function sendApi({
             ...(caller.kind === 'warden' ? { warden: true as const } : {}),
             ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
             ...(caller.kind === 'loops' ? { loops: true as const } : {}),
+            // Terminals' one notice rides the daemon-notice path (the failed-send notice's): recorded as the daemon's.
+            ...(caller.kind === 'terminals' ? { notice: true as const } : {}),
           }),
         );
       } catch (error) {
