@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, SpawnOptions } from '@ferretry/kernel/contract';
+import { BrowserControlError } from '../../../daemon/worker/control/index.ts';
 import type { BrowserProfileLease, BrowserProfilePort } from '../../../daemon/worker/control/profile.ts';
 import type { StartWorker } from '../../../daemon/worker/client.ts';
 import {
   type LauncherPorts,
+  type MachineState,
+  machineRefusal,
   NodeSessionBrowserLauncher,
   PIPE_TRANSPORT_REFUSAL,
   type SessionBrowserModeOptions,
@@ -224,6 +227,53 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     expect(w.acquired).toEqual([]);
     expect(w.spawned).toEqual([]);
     expect(w.workerStarts).toEqual([]);
+  });
+
+  describe('an identity whose profile lives on another machine', () => {
+    const remote = (state?: MachineState) =>
+      world({
+        modes: {
+          machine: identity => (identity === 'work' ? 'mac-mini' : undefined),
+          ...(state === undefined ? {} : { machineState: () => state }),
+        },
+      });
+
+    test.each([
+      ['unknown', undefined, /"mac-mini", which this daemon does not know/u],
+      ['unknown (named by the registry)', 'unknown' as const, /"mac-mini", which this daemon does not know/u],
+      ['offline', 'offline' as const, /"mac-mini", which is offline/u],
+      ['online', 'online' as const, /"mac-mini", which is online, but remote browsers are not built yet/u],
+    ])(
+      'refuses a launch on a machine that is %s, naming it, before leasing or starting anything',
+      async (_name, state, sentence) => {
+        // Arrange
+        const w = remote(state);
+
+        // Act + Assert — no silent fallback to this machine: nothing leased, spawned or started.
+        await expect(w.launcher.launch(VIEWPORT, 'work')).rejects.toThrow(sentence);
+        expect(w.acquired).toEqual([]);
+        expect(w.spawned).toEqual([]);
+        expect(w.workerStarts).toEqual([]);
+      },
+    );
+
+    test('refuses with a launch_failed control error that names the identity and the way back to local', async () => {
+      // Act
+      const error = await remote('offline')
+        .launcher.launch(VIEWPORT, 'work')
+        .catch((caught: unknown) => caught);
+
+      // Assert
+      expect(error).toBeInstanceOf(BrowserControlError);
+      expect((error as BrowserControlError).message).toContain('The work browser identity');
+      expect((error as BrowserControlError).message).toContain('machine: local');
+    });
+
+    test('does not touch an identity whose machine is local, absent or another identity', () => {
+      // Act + Assert
+      expect(machineRefusal('agent', undefined, 'unknown')).toBeUndefined();
+      expect(machineRefusal('agent', 'local', 'offline')).toBeUndefined();
+    });
   });
 
   test('refuses before leasing when this host has no worker to start, naming the fix', async () => {

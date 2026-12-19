@@ -245,6 +245,23 @@ export const DEFAULT_BROWSER_ENGINE: BrowserEngine = 'chromium';
 export const DEFAULT_MAX_RUNNING_IDENTITIES = 4;
 export const MAX_RUNNING_IDENTITIES_CEILING = 16;
 
+/** The machine an identity's profile lives on when the file says nothing: the one the daemon runs on. */
+export const LOCAL_BROWSER_MACHINE = 'local';
+/**
+ * Where an identity's profile lives: `local`, or a worker's name as the Machines list shows it (its hello `name`: 1 to 64
+ * characters, no control characters). A profile lives on exactly ONE machine, so this is one value, never a list.
+ */
+export const BrowserMachineSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'a machine name has no control characters');
+export type BrowserMachine = z.infer<typeof BrowserMachineSchema>;
+/** Whether a written machine means another computer (anything but `local`, which is also what an absent field means). */
+export const isRemoteBrowserMachine = (machine: string | undefined): machine is string =>
+  machine !== undefined && machine !== LOCAL_BROWSER_MACHINE;
+
 /**
  * An identity's own entry. `stealth: false` is the opt-out: turning stealth ON is the one machine-wide switch, so no
  * identity can opt itself in on its own. `proxy` is the identity's own egress (the machine's proxy when absent), and
@@ -254,6 +271,8 @@ export const BrowserIdentitySettingSchema = z.strictObject({
   stealth: z.literal(false).optional(),
   engine: BrowserEngineSchema.optional(),
   proxy: BrowserProxySettingSchema.optional(),
+  /** Which machine holds this identity's profile (`local` when absent). Moving it onto another machine is held for the owner. */
+  machine: BrowserMachineSchema.optional(),
 });
 
 /** Whether stealth is in effect for one identity (`undefined`: the machine-wide answer, with no identity named). */

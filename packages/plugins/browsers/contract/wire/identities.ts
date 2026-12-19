@@ -1,6 +1,6 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { BrowserEngineSchema, BrowserIdentityKeySchema } from '../wire.ts';
+import { BrowserEngineSchema, BrowserIdentityKeySchema, BrowserMachineSchema } from '../wire.ts';
 
 /**
  * The proxy an identity's browser goes through, by NAME only: the host and port the owner wrote. A proxy's credentials
@@ -20,6 +20,8 @@ export const BrowserIdentityRowSchema = z.strictObject({
   /** The built-in identity (`agent`): it needs no entry in the file and cannot be removed. */
   builtIn: z.boolean(),
   engine: BrowserEngineSchema,
+  /** The worker that holds this identity's profile; absent means this machine. */
+  machine: BrowserMachineSchema.optional(),
   /** Whether this identity's Chrome runs right now: a launch still in progress is `starting`, never this. */
   running: z.boolean(),
   /** Present (`true`) only while a launch is in progress: where its traffic goes is not known yet. */

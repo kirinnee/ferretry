@@ -56,6 +56,8 @@ export interface BrowserLoginWindowOptions {
   readonly closeAgentBrowsers?: (identity: string) => Promise<void>;
   /** Whether `browsers.yaml` names this identity, read at every call: a retired one, whose profile may still be on disk, gets no window. The built-in `agent` needs no entry. */
   readonly configured: (identity: string) => boolean;
+  /** Why this identity's profile cannot be opened here (it lives on another machine), or `undefined` when it can: asked before anything is closed or leased. */
+  readonly machineRefusal?: (identity: string) => string | undefined;
   readonly password?: () => string;
 }
 
@@ -169,6 +171,9 @@ class IdentityLoginWindow {
   async start(options: { readonly minutes?: number } = {}): Promise<BrowserLoginStatus> {
     const minutes = loginWindowMinutes(options.minutes);
     return await this.serial(async () => {
+      // A profile lives on exactly one machine, and a sign-in never quietly opens a second copy here: refused before any state changes.
+      const elsewhere = this.options.machineRefusal?.(this.identity);
+      if (elsewhere !== undefined) throw new BrowserControlError('launch_failed', elsewhere);
       if (this.state === 'open') return await this.status();
       if (this.options.runtime.platform !== 'linux') {
         throw new BrowserControlError('launch_failed', 'the human browser login window is available only on Linux');

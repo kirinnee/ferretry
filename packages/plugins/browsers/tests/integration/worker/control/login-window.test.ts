@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { BrowserLoginStatusSchema } from '../../../../contract/index.ts';
 import should from 'should';
 import { BrowserControlError } from '../../../../daemon/worker/control/policy.ts';
+import { machineRefusal } from '../../../../daemon/worker/launcher.ts';
 import type { BrowserLoginStatus } from '../../../../contract/index.ts';
 import type { BrowserProfileLease, BrowserProfilePort } from '../../../../daemon/worker/control/profile.ts';
 import {
@@ -570,5 +571,43 @@ describe('BrowserLoginWindowService, an identity retired while the daemon runs',
     }
     should(events).deepEqual([]);
     should(profiles.held.size).equal(0);
+  });
+});
+
+describe('BrowserLoginWindowService, an identity whose profile lives on another machine', () => {
+  const remote = (identity: string): string | undefined => machineRefusal(identity, 'mac-mini', 'unknown');
+
+  it('should refuse the sign-in window with the launch sentence and lease, close and spawn nothing', async () => {
+    // Arrange — `work` lives on mac-mini; `home` has no machine, so it is here
+    const events: string[] = [];
+    const profiles = new IdentityProfiles();
+    const subject = new BrowserLoginWindowService({
+      configured: () => true,
+      profile: profiles,
+      runtime: identityRuntime(events),
+      closeAgentBrowsers: async identity => {
+        events.push(`agents-closed:${identity}`);
+      },
+      machineRefusal: identity => (identity === 'work' ? remote(identity) : undefined),
+    });
+
+    // Act
+    const refusal = await subject.start({ identity: 'work' }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Assert — the very sentence a launch gives, naming the machine; no lease, no agent browser closed, nothing spawned
+    should(refusal).be.instanceOf(BrowserControlError);
+    should(refusal).match({ code: 'launch_failed' });
+    should((refusal as Error).message).equal(remote('work'));
+    should((refusal as Error).message).containEql('mac-mini');
+    should(events).deepEqual([]);
+    should(profiles.held.size).equal(0);
+    should(onTheWire(await subject.status('work')).state).equal('closed');
+
+    // Assert — an identity that lives here still opens its window
+    await subject.start({ identity: 'home' });
+    should(profiles.held.has('home')).equal(true);
   });
 });
