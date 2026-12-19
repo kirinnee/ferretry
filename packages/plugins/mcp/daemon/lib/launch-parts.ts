@@ -13,6 +13,7 @@ import {
   type SecretName,
   secretReferencesIn,
 } from '@ferretry/core-vault/contract';
+import type { Log } from '@ferretry/kernel/contract';
 import { createHash } from 'node:crypto';
 import type { JsonValue } from '@ferretry/std';
 import {
@@ -149,6 +150,12 @@ export interface McpLaunchPartsDeps {
    * server with no wrapper here (an `/sse` address) keeps the token variable and header of {@link signedInConfig}.
    */
   readonly wrappers?: McpLaunchWrappers;
+  /**
+   * The host's own log. A launch refusal for an unexpected failure says only that the servers could not be checked (its
+   * text can carry launch values), so this is where the host learns WHICH failure it was: the error's type and the
+   * ferret and harness, never the error's text.
+   */
+  readonly log?: Pick<Log, 'warn'>;
 }
 
 /**
@@ -198,6 +205,12 @@ export class McpLaunchParts implements LaunchPartSource {
       // A refusal carries its own plain sentence; any other error is the catalog's or a port's, whose text can carry launch
       // values, so the sentence names MCP and no error text.
       if (error instanceof LaunchRefusal) throw error;
+      this.deps.log?.warn('mcp: the launch servers could not be checked; the launch was refused', {
+        ferret: spec.ferret,
+        harness: spec.harness,
+        error: errorKind(error),
+        at: errorSite(error),
+      });
       throw new LaunchPartsRefusal('The MCP servers for this launch could not be checked, so it was not started.');
     }
   }
@@ -394,4 +407,18 @@ function withEnvVariables(part: McpLaunchPart, bound: Record<string, string>): M
     } else rewritten[key] = value;
   }
   return { ...part, config: { ...config, env: rewritten } };
+}
+
+/** The error's type name, never its text (an error's text can carry a launch value). */
+function errorKind(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+/** Where it was thrown: the stack's first frame (a function and a path, no values), so the host log points at the cause. */
+function errorSite(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  return error.stack
+    ?.split('\n')
+    .find(line => line.trimStart().startsWith('at '))
+    ?.trim();
 }

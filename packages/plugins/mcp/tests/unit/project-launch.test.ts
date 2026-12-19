@@ -775,4 +775,53 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
     );
     expect((caught as Error).message).not.toContain('fixture-private-text');
   });
+
+  test('the host log names the swallowed failure: its type, ferret, harness and throw site, never its text', async () => {
+    const lines: Array<{ message: string; fields: Record<string, unknown> | undefined }> = [];
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw new TypeError('read fixture-private-text failed');
+        },
+      },
+      log: { warn: (message, fields) => void lines.push({ message, fields }) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.message).toBe('mcp: the launch servers could not be checked; the launch was refused');
+    expect(lines[0]?.fields).toMatchObject({ harness: 'codex', error: 'TypeError' });
+    expect(String(lines[0]?.fields?.at)).toStartWith('at ');
+    expect(JSON.stringify(lines)).not.toContain('fixture-private-text');
+  });
+
+  test('a thrown non-Error is logged by its type alone, with no throw site', async () => {
+    const lines: Array<Record<string, unknown> | undefined> = [];
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw 'fixture-private-text';
+        },
+      },
+      log: { warn: (_message, fields) => void lines.push(fields) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toEqual([expect.objectContaining({ error: 'string', at: undefined })]);
+    expect(JSON.stringify(lines)).not.toContain('fixture-private-text');
+  });
 });

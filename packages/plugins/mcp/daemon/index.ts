@@ -320,6 +320,7 @@ export default implementDaemon(manifest, {
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       client: kernel.identity.binaries.client,
       wrappers,
+      log: kernel.log,
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
