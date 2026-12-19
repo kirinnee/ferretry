@@ -1,0 +1,108 @@
+import type { SocketListeners, TransportSocket } from '@ferretry/app/pair-client';
+import { LINK_CLOSES, REMOTES_PROTOCOL, WelcomeSchema, type Counts, type RemoteCapability } from '../contract/index.ts';
+
+/**
+ * ONE LINK, from the stream opening to its end: say hello, wait for the welcome, then hold the link until it ends.
+ *
+ * It decides nothing about what happens next: it reports HOW the link ended and `reconnect.ts` decides. What crosses the link
+ * afterwards (the process bus) belongs to the pieces that use it, so binary frames are accepted and ignored here.
+ */
+
+/** The link route the worker dials. A worker is admitted nowhere else. */
+export const LINK_PATH = '/v1/remotes/link';
+
+/** A daemon that has not welcomed us this long after the stream opened is not going to. */
+export const WELCOME_WAIT_MS = 15_000;
+
+/** The port a link needs from the session layer: open one stream. The app's `SessionTransport` is exactly this. */
+export interface LinkTransport {
+  socket(path: string, listeners: SocketListeners): TransportSocket;
+}
+
+export interface LinkPorts {
+  readonly transport: LinkTransport;
+  readonly name: string;
+  readonly offers: readonly RemoteCapability[];
+  /** How many of each, for the offers that come in numbers (`android` × 3). */
+  readonly counts?: Counts;
+  readonly now: () => number;
+  /** Called once the daemon has welcomed this worker. */
+  readonly onWelcome?: () => void;
+  /** Runs `run` after `delayMs`; the returned function cancels it. */
+  readonly after: (delayMs: number, run: () => void) => () => void;
+}
+
+/** How a link ended. `code` is the close the daemon (or the carrier) ended it with; absent when the stream never opened. */
+export interface LinkEnd {
+  /** Whether the daemon welcomed this worker before the end. */
+  readonly welcomed: boolean;
+  /** How long the link was up (welcome to end), 0 when it never was. */
+  readonly upMs: number;
+  readonly code?: number;
+  readonly reason: string;
+}
+
+/** The link's end, plus a way to leave it on purpose. */
+export interface RunningLink {
+  readonly ended: Promise<LinkEnd>;
+  readonly leave: () => void;
+}
+
+const hello = (ports: LinkPorts): string =>
+  JSON.stringify({
+    t: 'hello',
+    protocol: REMOTES_PROTOCOL,
+    name: ports.name,
+    capabilities: ports.offers,
+    ...(ports.counts === undefined || Object.keys(ports.counts).length === 0 ? {} : { counts: ports.counts }),
+  });
+
+export function openLink(ports: LinkPorts): RunningLink {
+  let socket: TransportSocket | undefined;
+  let welcomedAt: number | undefined;
+  let settle: (end: LinkEnd) => void = () => undefined;
+  const ended = new Promise<LinkEnd>(resolve => {
+    settle = resolve;
+  });
+  const finish = (reason: string, code?: number): void => {
+    cancelWait();
+    settle({
+      welcomed: welcomedAt !== undefined,
+      upMs: welcomedAt === undefined ? 0 : Math.max(0, ports.now() - welcomedAt),
+      reason,
+      ...(code === undefined ? {} : { code }),
+    });
+  };
+  const cancelWait = ports.after(WELCOME_WAIT_MS, () => {
+    if (welcomedAt === undefined) {
+      socket?.close(LINK_CLOSES.helloLate.code, 'no welcome arrived in time');
+      finish('the daemon did not welcome this worker in time');
+    }
+  });
+  socket = ports.transport.socket(LINK_PATH, {
+    onOpen: () => socket?.send(hello(ports)),
+    onFrame: frame => {
+      if (typeof frame !== 'string') return;
+      if (welcomedAt !== undefined) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(frame);
+      } catch {
+        parsed = undefined;
+      }
+      if (WelcomeSchema.safeParse(parsed).success) {
+        welcomedAt = ports.now();
+        cancelWait();
+        ports.onWelcome?.();
+      }
+    },
+    onClose: (reason, code) => finish(reason, code),
+  });
+  return {
+    ended,
+    leave: () => {
+      socket?.close(1000, 'this worker stopped');
+      finish('this worker stopped', 1000);
+    },
+  };
+}

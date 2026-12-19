@@ -88,6 +88,24 @@ describe('the dispatcher (§7.1, §7.6 step 6)', () => {
     expect(body(refused).code).toBe('admission_unavailable');
   });
 
+  test('without admission bound, a route declaring a principal is refused even at minimum none (fail closed)', async () => {
+    let ran = false;
+    const worker = mounted('/v1/link', {
+      minimum: 'none',
+      principal: 'worker',
+      handle: async () => {
+        ran = true;
+        return jsonResponse({});
+      },
+    });
+    const refused = await dispatcher([worker, mounted('/v1/health', { minimum: 'none' })], null).dispatch(
+      request('GET', '/v1/link'),
+    );
+    expect(refused.status).toBe(503);
+    expect(body(refused).code).toBe('admission_unavailable');
+    expect(ran).toBe(false);
+  });
+
   test('an admission that throws refuses the call', async () => {
     const broken = {
       ...recordingAdmission(),

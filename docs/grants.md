@@ -20,6 +20,25 @@ that gated the command line would add friction and no safety — and it would sl
 feature cannot brick a machine. `fy` authenticates with the admin token, and reading that file already
 requires being on the host.
 
+## A worker machine reaches only its own route
+
+A **worker** ([pairing.md](pairing.md#workers-another-machine-that-dials-in)) is a paired record with `platform: "worker"` and every
+grant off. Gate answers what it is from `credentials:device` (`DeviceHolderStanding.platform`, required, so a provider cannot
+leave a worker looking like a browser by omission) and applies one rule, **before the unlock, the grants and any handler**:
+
+- **A route declares `principal: 'worker'` to admit a worker.** A worker session is admitted ONLY there, and refused on EVERY
+  other route — the `unlockExempt` ones (`/v1/unlock`, `/v1/step-up`, `GET /v1/plugins`), the pairing mint (`POST /v1/pair/code`),
+  every passkey route and the public reads alike — `403 worker_not_admitted`. A route that declares nothing is not a worker route,
+  so a route nobody thought about fails closed.
+- **A worker route admits ONLY a worker.** A browser device, the admin token, a ferret, a warden and a connector get
+  `403 worker_only` there, and `minimum: 'none'` does not make it public. The route asks no unlock for a worker: a worker holds no
+  passkey and could never open one, and no other caller reaches it. An added plugin cannot declare `principal` (as it cannot
+  declare `unlockExempt`).
+- **It holds for streams.** A re-ask of an open stream runs the same rule, so a worker link ends the moment its record does.
+- **Declared gap.** A route with `privilegedOnly` or `minimum: 'admin-token'` answers its own `403 forbidden` to a worker first;
+  the outcome is the same refusal, only the code differs. One shipped route declares `principal: 'worker'`: `GET /v1/remotes/link`
+  ([remotes.md](remotes.md)). Its accept checks the session proved a device again, so the route does not trust the table above it.
+
 ## A browser on the host is an ordinary device
 
 A **browser is a paired device wherever it runs**, including on the machine itself, and it is **governed like
@@ -946,7 +965,7 @@ fresh proof for any act**: it opens the machine and holds the step-up for ordina
 pairing code, widening a device, agent control, a daemon update and an install each ask for a passkey even
 right after an unlock. **A fresh proof is stamped with the act it was proved for** (the app names the act when
 it asks for the passkey), and a claim for one act takes only a proof stamped for that act, so a leftover proof
-for another act (loosening a configuration file, say) never buys an install. The proof is claimed atomically
+for another act (loosening a configuration file, say) never buys an install. **The same holds the other way: a claim that names no act takes only a proof stamped for none**, so a proof stamped for `register-worker` (or any named act) never confirms an act that asks for "a passkey" without naming one; every route that demands an act claims it by name. The proof is claimed atomically
 at admission, so one passkey buys one install. At the machine, nothing is asked — **except saving a 2FA seed**
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste

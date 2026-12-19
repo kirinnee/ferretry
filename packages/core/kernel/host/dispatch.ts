@@ -118,9 +118,13 @@ const UNROUTED: Omit<ScopedRoute, 'method' | 'path'> = Object.freeze({
 const ADMISSION_UNAVAILABLE = (): PlainApiResponse =>
   errorResponse(503, 'The daemon cannot check who is calling right now, so it refuses.', 'admission_unavailable');
 
-/** A route `minimum: 'none'` without a warden remedy is the only thing served while admission is missing (§7.1). */
+/**
+ * A route `minimum: 'none'` without a warden remedy is the only thing served while admission is missing (§7.1). A route
+ * declaring a `principal` is never one of them: only Gate can tell a worker from anyone else, so without it the call
+ * fails closed (`minimum: 'none'` does not make a worker route public).
+ */
 const servableWithoutAdmission = (descriptor: ScopedRoute): boolean =>
-  descriptor.minimum === 'none' && descriptor.wardenRemedy === undefined;
+  descriptor.minimum === 'none' && descriptor.wardenRemedy === undefined && descriptor.principal === undefined;
 
 /** The withheld answer `late` chooses when a hold began after the body was built (§7.3). */
 const withheld = (): PlainApiResponse => errorResponse(409, WITHHELD_SENTENCE, 'withheld');
