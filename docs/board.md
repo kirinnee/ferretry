@@ -1585,17 +1585,27 @@ Owner decision (17 Dec): **each task merges into the branch its spec names under
   head of a merged or closed PR is no base). A branch two open tasks hold is refused with a sentence naming both: say which is the
   base. **Never a base:** a shared branch (`main`, `master`, `trunk`, `develop`) and a task above this one in the tree (a child merging
   into its parent's epic branch is not stacked on the parent).
+- **One predicate decides it** (`stackedOn`, `daemon/lib/work/stack.ts`): the open lower tasks the base branches of the task's OWN spec
+  name. The sweep's add, the sweep's remove and the merge gate all call it and nothing else decides "is stacked", so they cannot
+  disagree. A row is taken out only when no repo line names a branch its lower task works on any more (a lower task found by its PR head
+  only is taken out the same way it was put in; a linked branch that differs from the PR head stays while either is named); one whose
+  lower task merged is the retarget note's, not removed here.
 - **The stack is a stored block**, not a second rule: a `stack-after` dependency on the lower task, freed by the event `merged`
   (the lower task's PR merged). The spec owns it: the keeper (`daemon/lib/work/stack-keeper.ts`) writes it on
   every sweep tick, and takes it out when the spec stops naming the base. A `stack-after` a person wrote (no `stack:` note) is never
   touched. **One wait per (task, target)** is the board's rule, so the row cannot sit beside another wait on the same target: the
   daemon's **claim-time wait** on it is REPLACED by the stack wait (merged is the stronger event, and the gate derives the clash
   order live anyway), while a wait a person wrote (a `build-after`, `release-after` or `conflict`) stays, is reported once as
-  standing in the way, and the stack wait is written as soon as it is freed. (A typed block of a kind replaces a claim-time wait on its
+  standing in the way, and the stack wait is written as soon as it is freed, which includes a wait whose own event already happened
+  (a `build-after` once the task below is `built`): the sweep frees it and writes the stack wait in its place. (A typed block of a kind replaces a claim-time wait on its
   target for anyone; `unblock` of one is still refused.) `blockedBy` shows it, `undepend` waives it (and a later save never writes a waived wait back), and a lower task that
   is dropped, superseded or failed leaves it **dangling**, never silently open.
-- **The merge gate** lists the wait on the stacked task's PR, so a stack of any depth merges only bottom up. It needs no gate rule
-  of its own: the wait is a stored row, so the clash queue and the gate read it through `queueView` like every other.
+- **The merge gate decides the stack LIVE.** It holds a stacked task's PR while `stackedOn` names a lower task that has not merged,
+  computed when the gate answers, not only from the stored row: a person freeing a wait by hand, a `build-after` freed by `built`, a
+  flap or a row the sweep has not written yet can never open it early, so a stack of any depth merges only bottom up. (The list read of
+  the board carries no spec text, so the gate reads the text of the PR's merge unit by id before it asks.) The stored row stays the board's
+  visible record and the retarget marker, and the sweep keeps it in line with the same answer; `undepend` and an owner override of the
+  stack wait waive the live hold too. A row the spec stopped naming keeps holding until the sweep takes it out (the safe direction).
 - **When the lower task merges** the stacked task's lead gets one note on the task, `Retarget <PR> onto <base>: &F1 merged.`
   (once per merge, keyed by the merge). The base is decided **when the note is sent**, never kept in the row (the row's note is a
   marker): the merged PR's real base (`baseRefName`, which the watcher keeps on the PR link), else the base the lower task's
@@ -1606,7 +1616,8 @@ Owner decision (17 Dec): **each task merges into the branch its spec names under
   **not a claim-time wait**: only a SHIP wait the daemon wrote counts as one (`claimWaits`).
 - **Declared gaps.** A project's own integration branch is not recorded on the board, so a base equal to it is ignored only when it
   is one of the shared names above. A branch name is told apart by repo for a PR head but not for `links.branch`: two repos of one
-  project that use one branch name need distinct names. The wait is per task, not per repo.
+  project that use one branch name need distinct names. The wait is per task, not per repo: a two-repo lower task is stacked (and
+  retargeted) as one task. A lead and a helper that link the same PR head make the base ambiguous, so no stack is written.
 
 ## Dependencies
 

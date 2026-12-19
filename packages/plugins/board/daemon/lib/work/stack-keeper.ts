@@ -30,7 +30,8 @@ import {
   ownedStackRows,
   retargetBase,
   stackChange,
-  stackTargets,
+  stackedOn,
+  worksOn,
   type StackedOn,
 } from './stack.ts';
 
@@ -91,12 +92,10 @@ export class StackKeeper {
     const task = await this.ports.store.get(id);
     const markdown = task?.work?.spec?.markdown;
     if (task === undefined || !isLive(task) || markdown === undefined) return NOTHING;
-    const read = parseRepos(markdown);
-    if (!read.ok) return { ...NOTHING, problems: [`${formatTaskRef(task)}: ${read.problem}`] };
     const index = board ?? (await openIndex(this.ports.store, this.ports.machineId()));
-    const found = stackTargets(task, read.repos, index);
+    const found = stackedOn(task, index);
     if (!found.ok) return { ...NOTHING, problems: [found.problem] };
-    const change = stackChange(task, found.targets, read.repos, index, factsOf(task).released);
+    const change = stackChange(task, found, index, factsOf(task).released);
     const removed: TaskId[] = [];
     const added: TaskId[] = [];
     const problems: string[] = change.shadowed.map(
@@ -114,7 +113,22 @@ export class StackKeeper {
             ),
         );
     }
-    for (const target of change.add) {
+    // A wait a person wrote whose event already happened holds nothing: free it so the row can take its place.
+    const freed = new Set<TaskId>();
+    for (const { on, kind } of change.spent) {
+      await this.ports
+        .act(id, { action: 'unblock', kind, on, reason: 'its event happened: the stack wait replaces it' })
+        .then(
+          () => freed.add(on.id),
+          (error: unknown) =>
+            problems.push(
+              `${formatTaskRef(task)} could not free its ${kind} wait on ${formatTaskRef(on)}: ${messageOf(error)}`,
+            ),
+        );
+    }
+    for (const target of change.add.filter(
+      each => !change.spent.some(wait => wait.on.id === each.on.id) || freed.has(each.on.id),
+    )) {
       await this.ports
         .act(task.id, {
           action: 'block',
@@ -144,11 +158,7 @@ export class StackKeeper {
     for (const row of ownedStackRows(task)) {
       const lower = await this.ports.store.get(row.task.id);
       if (lower === undefined) continue;
-      const line = repos.find(
-        each =>
-          each.base !== null &&
-          (lower.links.branch === each.base || lower.links.prs.some(pr => pr.headRefName === each.base)),
-      );
+      const line = repos.find(each => each.base !== null && worksOn(lower, each.repo, each.base));
       const repo = line?.repo ?? null;
       stacked.push({ task: row.task, retarget: retargetBase(lower, repo, await this.baseOfLower(lower, repo)) });
     }

@@ -156,6 +156,40 @@ describe('StackKeeper.reconcile', () => {
     expect(same.calls).toEqual([]);
   });
 
+  test('a wait of the lead’s whose event already happened is freed first and the stack wait takes its place', async () => {
+    const built = workTask({ milestones: { builtAt: '2026-12-01T00:00:00.000Z' } }, { id: 'F1', links: links('b') });
+    const waiting = withSpec('o/r into b', {
+      dependsOn: [{ task: { id: 'F1' }, until: 'build-after', freedBy: 'built' } as BoardDependency],
+    });
+    const { keeper, calls } = rig([built, waiting]);
+    expect(await keeper.reconcile('F2' as never)).toEqual({ added: ['F1'], removed: [], problems: [] });
+    expect(calls.map(call => [call.request.action, (call.request as { kind?: string }).kind])).toEqual([
+      ['unblock', 'build-after'],
+      ['block', 'stack-after'],
+    ]);
+  });
+
+  test('a spent wait that cannot be freed is reported, and the stack wait is not written beside it', async () => {
+    const built = workTask({ milestones: { builtAt: '2026-12-01T00:00:00.000Z' } }, { id: 'F1', links: links('b') });
+    const waiting = withSpec('o/r into b', {
+      dependsOn: [{ task: { id: 'F1' }, until: 'build-after', freedBy: 'built' } as BoardDependency],
+    });
+    const { keeper, calls } = rig([built, waiting], call => call.request.action === 'unblock');
+    expect(await keeper.reconcile('F2' as never)).toEqual({
+      added: [],
+      removed: [],
+      problems: ['&F2 could not free its build-after wait on &F1: refused'],
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('takes out the row of a lower task found by its PR head only, once the spec stops naming it', async () => {
+    const byHead = workTask({}, { id: 'F1', links: links(null, pr(1, 'open', undefined, 'feature/a')) });
+    const { keeper, calls } = rig([byHead, withSpec('o/r', { dependsOn: [row('F1')] })]);
+    expect(await keeper.reconcile('F2' as never)).toEqual({ added: [], removed: ['F1'], problems: [] });
+    expect(calls).toHaveLength(1);
+  });
+
   test('a refused write is reported for that task and the others still go on', async () => {
     const tasks = [
       workTask({}, { id: 'F1', links: links('b') }),
@@ -341,6 +375,24 @@ describe('StackKeeper.mergeTarget', () => {
     ]);
     const specced = withSpec('o/r into feature/z', { links: links('feature/a') }, 'F1');
     expect((await rig([specced, upper]).keeper.mergeTarget('F2' as never)).stacked[0]?.retarget).toBe('feature/z');
+  });
+
+  test('names the base of the repo the lower task really works in, not the first line any of its PR heads matches', async () => {
+    const lower = workTask(
+      {},
+      {
+        id: 'F1',
+        links: links(null, pr(1, 'open', 'release/r', 'feature/a'), {
+          ...pr(2, 'open', 'release/s', 'other'),
+          repo: 'o/s',
+          url: 'https://github.com/o/s/pull/2',
+        }),
+      },
+    );
+    const upper = withSpec('o/s into feature/a\no/r into feature/a', { dependsOn: [row('F1')] });
+    expect((await rig([lower, upper]).keeper.mergeTarget('F2' as never)).stacked).toEqual([
+      { task: { id: 'F1' }, retarget: 'release/r' },
+    ]);
   });
 
   test('tells nothing of a row that is not the keeper’s, a task below that is gone, or a task that is gone', async () => {

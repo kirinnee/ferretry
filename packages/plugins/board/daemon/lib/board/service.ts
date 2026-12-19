@@ -69,7 +69,7 @@ import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
-import { mergeGateOf, repoOrdersOf } from './merge-gate.ts';
+import { mergeGateReading, repoOrdersOf } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
 import { gateEntry, nothingToTryReason, stageGateLanes, tryItVerdict } from './gate-policy.ts';
 import { BoardIndex, blockedBy, taskCategory, type LaneSets, stillBuilding } from './graph.ts';
@@ -557,7 +557,7 @@ export class BoardService {
     const index = new BoardIndex(snapshot.cards, this.requireMachine());
     const unreadable = snapshot.quarantined.map(task => task.id);
     const repoOrders = await repoOrdersOf(snapshot.cards, async project => await this.ports.lanes.repoOrder(project));
-    const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
+    const answer = await mergeGateReading(pr, { index, laneSets, unreadable, repoOrders }, this.ports.store);
     if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
     return answer;
   }

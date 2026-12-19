@@ -420,3 +420,100 @@ describe('where a stacked PR is retargeted', () => {
     should((await view('F3')).dependsOn).eql([]);
   });
 });
+
+describe('the merge gate decides the stack live, whatever rows the sweep has written', () => {
+  const held = [['F2', 'F1', 'stack-after']];
+
+  it('should take the row out when the spec stops naming a base the task below holds only by its PR head', async () => {
+    // Arrange
+    const { service, seed, saveSpec, view, gate } = await open();
+    await seed(made('F1', 'o/r', null, 41, 'open', { head: 'feature/a', base: 'main' }));
+    await seed(made('F2', 'o/r', null, 42, 'open', { head: 'feature/b', base: 'feature/a' }));
+    should(await saveSpec('F2', 'o/r into feature/a', 2)).containEql({ added: ['F1'] });
+    should(await gate(42)).eql(held);
+
+    // Act
+    const report = await saveSpec('F2', 'o/r', 3);
+
+    // Assert: no wait left on a stack the spec no longer names, and dropping F1 later strands nothing
+    should(report).eql({ added: [], removed: ['F1'], problems: [] });
+    should(await gate(42)).eql([]);
+    await service.act('F1', act({ action: 'drop', reason: 'not needed' }), owner);
+    const upper = await view('F2');
+    should(upper.blockedBy).eql([]);
+    should(upper.badges).not.containEql('dangling');
+  });
+
+  it('should not flap when the linked branch differs from the head of the open PR: the gate holds on every reconcile', async () => {
+    // Arrange
+    const { keeper, seed, saveSpec, view, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41, 'open', { head: 'feature/a-2', base: 'main' }));
+    await seed(made('F2', 'o/r', null, 42, 'open', { head: 'feature/b', base: 'feature/a-2' }));
+
+    // Act
+    const first = await saveSpec('F2', 'o/r into feature/a-2', 2);
+    const heldFirst = await gate(42);
+    const second = await keeper.reconcile('F2' as TaskId);
+    const heldSecond = await gate(42);
+    const third = await keeper.reconcile('F2' as TaskId);
+    const heldThird = await gate(42);
+
+    // Assert
+    should(first.added).eql(['F1']);
+    should(second).eql({ added: [], removed: [], problems: [] });
+    should(third).eql({ added: [], removed: [], problems: [] });
+    should([heldFirst, heldSecond, heldThird]).eql([held, held, held]);
+    should((await view('F2')).history.filter(event => event.type === 'depended')).have.length(1);
+  });
+
+  it('should hold the PR until the task below MERGES when a hand-written build-after is freed by built', async () => {
+    // Arrange
+    const { service, keeper, seed, saveSpec, built, merge, view, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await service.act('F2', act({ action: 'block', kind: 'build-after', on: { id: 'F1' }, reason: 'by hand' }), owner);
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act: the build passes, and the gate is read before the sweep ran, then after one tick, then after another
+    await built('F1');
+    const beforeTick = await gate(42);
+    await keeper.tick();
+    const afterTick = await gate(42);
+    await keeper.tick();
+
+    // Assert: the stack wait replaced the spent build-after (one wait per target) and holds, whatever the state of the rows
+    should(beforeTick).eql(held);
+    should(afterTick).eql(held);
+    should((await view('F2')).dependsOn.map(each => [each.until, each.freedAt === undefined])).eql([
+      ['stack-after', true],
+    ]);
+    should(await gate(42)).eql(held);
+
+    // Act: the task below merges
+    await merge('F1', 41);
+
+    // Assert
+    should(await gate(42)).eql([]);
+  });
+
+  it('should hold the PR in the very read after the owner unblocks a wait the stack wait was waiting behind', async () => {
+    // Arrange
+    const { service, keeper, seed, saveSpec, view, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await service.act('F2', act({ action: 'block', kind: 'conflict', on: { id: 'F1' }, reason: 'by hand' }), owner);
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act: no sweep tick between the unblock and the read
+    await service.act('F2', act({ action: 'unblock', kind: 'conflict', on: { id: 'F1' } }), owner);
+    const immediately = await gate(42);
+    await keeper.tick();
+
+    // Assert
+    should(immediately).eql(held);
+    should(await gate(42)).eql(held);
+    should((await view('F2')).dependsOn.map(each => [each.until, each.freedAt === undefined])).eql([
+      ['stack-after', true],
+    ]);
+  });
+});

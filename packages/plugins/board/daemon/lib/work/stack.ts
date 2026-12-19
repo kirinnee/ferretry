@@ -19,6 +19,11 @@
  * task's base moves as the stack merges (the top task of a three-task stack goes to what the middle one was retargeted to, not to
  * what the middle one named when this row was written).
  *
+ * ONE PREDICATE decides "is this task stacked": {@link stackedOn}. The sweep's add, the sweep's remove and the MERGE GATE all call it
+ * and nothing else decides it, so they cannot disagree. The gate reads it LIVE, when it answers, so a row that is missing (a
+ * person's wait shadows it, a person just freed that wait, the sweep has not run yet) or stale never opens the gate early: the
+ * stored row is the board's visible record and the retarget marker, and the sweep keeps it in line with the same answer.
+ *
  * ONE wait per (task, target) is the board's rule (the schema, the `card_links` key and `depend` all say it), so the row cannot sit
  * BESIDE another wait on the same target. A claim-time wait (`factsOf(task).claimWaits`: the daemon's placeholder for the live clash
  * order) is REPLACED by it (merged is the stronger event, and the gate derives the clash order live anyway); a wait a person wrote is
@@ -29,12 +34,13 @@ import {
   factsOf,
   formatTaskRef,
   kindOfUntil,
+  parseRepos,
   type BoardDependency,
   type RepoLine,
   type Task,
   type TaskRef,
 } from '../../../contract/index.ts';
-import type { BoardIndex } from '../board/graph.ts';
+import { type BoardIndex, dependencyStatus, type LaneSets } from '../board/graph.ts';
 import { SHARED_BRANCHES } from '../github/plan.ts';
 
 /** The block kind of a stacked task's wait on the task below it. */
@@ -47,7 +53,7 @@ const STACK_NOTE = 'stack:';
 export const INTEGRATION_BRANCH = 'the integration branch';
 
 /** One task the spec's repos say this one is stacked on. */
-export interface StackTarget {
+interface StackTarget {
   readonly on: TaskRef;
   readonly repo: string;
   /** The branch the spec names: the lower task's work branch. */
@@ -55,24 +61,32 @@ export interface StackTarget {
 }
 
 export type StackRead =
-  | { readonly ok: true; readonly targets: readonly StackTarget[] }
+  | {
+      readonly ok: true;
+      /** The OPEN lower tasks the spec's base branches name: what the task is stacked on now. */
+      readonly targets: readonly StackTarget[];
+      /** Every task (open, merged or ended) whose work is on a branch the spec names: a row waiting on one of them is still the spec's. */
+      readonly named: ReadonlySet<string>;
+    }
   | { readonly ok: false; readonly problem: string };
 
 /** Whether a task can still hold up a merge: not dropped, not ended unbuilt, not finished, and its change not merged yet. */
 const isOpenBelow = (task: Task): boolean =>
-  task.dropped === null &&
-  !endedUnbuilt(task) &&
-  task.work?.stage !== 'done' &&
-  !task.links.prs.some(pr => pr.state === 'merged');
+  task.dropped === null && !endedUnbuilt(task) && task.work?.stage !== 'done' && !hasMerged(task);
 
 const ref = (task: Pick<Task, 'id'>): string => `&${task.id}`;
 
 const sameRepo = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase();
 
-/** Whether the task's work is on this branch of this repo: its recorded work branch, or the head of one of its OPEN PRs there. */
-const worksOn = (task: Task, repo: string, branch: string): boolean =>
+const onBranch = (task: Task, repo: string, branch: string, openOnly: boolean): boolean =>
   task.links.branch === branch ||
-  task.links.prs.some(pr => pr.state === 'open' && pr.headRefName === branch && sameRepo(pr.repo, repo));
+  task.links.prs.some(pr => (!openOnly || pr.state === 'open') && pr.headRefName === branch && sameRepo(pr.repo, repo));
+
+/** Whether the task's work is on this branch of this repo: its recorded work branch, or the head of one of its OPEN PRs there. */
+export const worksOn = (task: Task, repo: string, branch: string): boolean => onBranch(task, repo, branch, true);
+
+/** Whether the task's change merged: the stack wait on it is spent, and the sweep's retarget note frees it. */
+const hasMerged = (task: Task): boolean => task.links.prs.some(pr => pr.state === 'merged');
 
 const parentOf = (task: Task, index: BoardIndex): Task | undefined =>
   task.parent === null || task.parent === undefined ? undefined : index.get(task.parent);
@@ -86,20 +100,25 @@ const ancestorsOf = (task: Task, index: BoardIndex): ReadonlySet<string> => {
 };
 
 /**
- * The open tasks of this task's project whose work a repo line's branch names as its base. A branch two open tasks hold is
+ * THE one predicate: the open tasks of this task's project whose work the base branches of ITS OWN spec's repo lines name (the lower
+ * task `worksOn` that branch: its recorded work branch or the head of its open PR in that repo). A branch two open tasks hold is
  * no base to stack on (which one?): it is refused with a sentence naming both, never picked. Never a base: a shared branch
  * (`main`, `develop`: the integration branch, which every task merges into), and a task above this one in the tree (the
  * epic-branch pattern: a child merging into its parent's branch is not stacked on the parent, whose own PR merges last).
+ * A task with no spec text names nothing; a `Repos` section that cannot be read is refused with its sentence.
  */
-export const stackTargets = (task: Task, repos: readonly RepoLine[], index: BoardIndex): StackRead => {
+export const stackedOn = (task: Task, index: BoardIndex): StackRead => {
+  const markdown = task.work?.spec?.markdown;
+  const read = markdown === undefined ? undefined : parseRepos(markdown);
+  if (read !== undefined && !read.ok) return { ok: false, problem: `${formatTaskRef(task)}: ${read.problem}` };
   const targets: StackTarget[] = [];
+  const named = new Set<string>();
   const above = ancestorsOf(task, index);
-  for (const { repo, base } of repos) {
+  for (const { repo, base } of read?.repos ?? []) {
     if (base === null || SHARED_BRANCHES.has(base)) continue;
-    const holders = index.cards.filter(
-      other =>
-        !above.has(other.id) && other.projectId === task.projectId && isOpenBelow(other) && worksOn(other, repo, base),
-    );
+    const others = index.cards.filter(other => !above.has(other.id) && other.projectId === task.projectId);
+    for (const other of others) if (onBranch(other, repo, base, false)) named.add(other.id);
+    const holders = others.filter(other => isOpenBelow(other) && worksOn(other, repo, base));
     const [only, second] = holders;
     if (only === undefined) continue;
     if (second !== undefined)
@@ -109,7 +128,7 @@ export const stackTargets = (task: Task, repos: readonly RepoLine[], index: Boar
       };
     if (!targets.some(target => target.on.id === only.id)) targets.push({ on: { id: only.id }, repo, branch: base });
   }
-  return { ok: true, targets };
+  return { ok: true, targets, named };
 };
 
 /** The note of a row the keeper writes: a marker only (where the PR goes is decided when the lead is told). */
@@ -148,45 +167,55 @@ interface ShadowedTarget {
 export interface StackChange {
   readonly add: readonly StackTarget[];
   readonly remove: readonly TaskRef[];
+  /** Waits a person wrote on a target whose freeing event already happened (a `build-after` after `built`): freed first, so the row can replace them. */
+  readonly spent: readonly { readonly on: TaskRef; readonly kind: string }[];
   /** Targets a person's own wait stands on (a build-after, a release-after, a conflict): the row cannot be written beside it, so it is reported. */
   readonly shadowed: readonly ShadowedTarget[];
 }
 
+/** Lane sets the board's dependency reads need only for a task with no Work facts; every task a stack names is Work. */
+const NO_LANES: LaneSets = new Map();
+
 /**
- * The rows to add and take out. A target is added unless its lead waived it on purpose (`undepend` leaves `released` in the
- * task's facts, and a waiver is never undone by an edit) or the task already holds a stack wait on it. The daemon's claim-time
- * wait on the target does not stop it: the row replaces that wait. Any other open wait on the target is a person's: it stays,
- * and the target is reported as shadowed. A row goes only when the spec no longer names the branch of the task it waits on: a
- * lower task that merged is no target any more, and its freed row stays as history.
+ * The rows to add and take out, from {@link stackedOn}'s answer. A target is added unless its lead waived it on purpose
+ * (`undepend` leaves `released` in the task's facts, and a waiver is never undone by an edit) or the task already holds a stack
+ * wait on it. The daemon's claim-time wait on the target does not stop it: the row replaces that wait. A wait a person wrote that
+ * is still holding is theirs: it stays, and the target is reported as shadowed (the gate holds the PR anyway, live). One whose
+ * event already happened (`build-after` once `built`) is spent: it is freed and the row takes its place. A row goes only when
+ * the spec no longer names a branch its lower task works on: a lower task that merged is the retarget note's, and its freed
+ * row stays as history.
  */
 export const stackChange = (
   task: Task,
-  targets: readonly StackTarget[],
-  repos: readonly RepoLine[],
+  found: Extract<StackRead, { readonly ok: true }>,
   index: BoardIndex,
   waived: readonly TaskRef[],
 ): StackChange => {
-  const named = new Set(repos.flatMap(({ base }) => (base === null ? [] : [base])));
   const open = new Map(
     task.dependsOn.filter(dependency => dependency.freedAt === undefined).map(each => [each.task.id, each] as const),
   );
   const claimTime = new Set(factsOf(task).claimWaits.map(wait => wait.id));
   const add: StackTarget[] = [];
+  const spent: { on: TaskRef; kind: string }[] = [];
   const shadowed: ShadowedTarget[] = [];
-  for (const target of targets) {
+  for (const target of found.targets) {
     if (waived.some(released => released.id === target.on.id)) continue;
     const standing = open.get(target.on.id);
     if (standing === undefined || claimTime.has(target.on.id)) add.push(target);
-    else if (kindOfUntil(standing.until) !== STACK_KIND) shadowed.push({ target, kind: kindOfUntil(standing.until) });
+    else if (kindOfUntil(standing.until) === STACK_KIND) continue;
+    else if (dependencyStatus(standing, index, NO_LANES) === 'freed') {
+      spent.push({ on: target.on, kind: kindOfUntil(standing.until) });
+      add.push(target);
+    } else shadowed.push({ target, kind: kindOfUntil(standing.until) });
   }
   const remove = ownedStackRows(task)
     .filter(row => {
       const lower = index.get(row.task);
-      // A lower task the board cannot read, or one that records no branch, says nothing: the row stays.
-      return lower !== undefined && lower.links.branch !== null && !named.has(lower.links.branch);
+      // A lower task the board cannot read says nothing, and one that merged is the retarget note's: the row stays.
+      return lower !== undefined && !hasMerged(lower) && !found.named.has(lower.id);
     })
     .map(row => row.task);
-  return { add, remove, shadowed };
+  return { add, remove, spent, shadowed };
 };
 
 /** A stacked task's wait on the task below, with where its PR goes once that one merged. */
