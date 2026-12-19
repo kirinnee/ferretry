@@ -1,7 +1,7 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { InstantSchema } from '@ferretry/std';
-import { FerretTitleSchema, FerretTitleSourceSchema, FerretWaitingSchema } from '../ids.ts';
+import { FerretTitleSchema, FerretTitleSourceSchema, FerretWaitingSchema, FerretWorkingSchema } from '../ids.ts';
 import { StartOptionsSchema } from '../port.ts';
 import { AgentPinsDocumentSchema, FerretPinsDocumentSchema } from '../pins.ts';
 import { LAUNCH_SWITCH_VARIABLES } from '../instructions-report.ts';
@@ -197,6 +197,8 @@ export const FerretWaitFiles = defineState({
   format: 1,
   schema: z.strictObject({
     waiting: FerretWaitingSchema.optional(),
+    /** Long work the ferret declared (`signal working --for`); beside the wait, since it does not park the ferret. */
+    working: FerretWorkingSchema.optional(),
     creditSeconds: z.number().int().nonnegative().optional(),
     /** When the ferret said `signal done` (see `FerretSummary.finishedAt`). */
     finishedAt: InstantSchema.optional(),

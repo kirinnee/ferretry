@@ -54,6 +54,29 @@ const REMOTES: readonly ProjectRemote[] = [
   { id: OTHER_PROJECT, name: 'Docs', repo: 'kirinnee/docs' },
 ];
 
+describe('archived Unfiled destinations', () => {
+  it.each(['pr', 'folder'] as const)(
+    'skips a %s target before proposing lanes, then refiles after unarchive',
+    async source => {
+      // Arrange
+      let archived = true;
+      const subject = rig({
+        cards: [source === 'pr' ? withPrs([merged(940)]) : unfiled()],
+        sessions: new Boards({ lead: PROJECT }),
+        archived: async () => (archived ? 'Ferretry' : undefined),
+      });
+      subject.sets.delete(PROJECT);
+      // Act / Assert
+      should(await subject.refiler.run(REMOTES)).be.empty();
+      should(subject.proposals).be.empty();
+      should(subject.store.writes).be.empty();
+      archived = false;
+      should(await subject.refiler.run(REMOTES)).deepEqual(['F1']);
+      should(subject.proposals).have.length(1);
+    },
+  );
+});
+
 /** A session-board source that counts how often each session is asked. */
 class Boards implements FerretBoards {
   readonly asked: string[] = [];
@@ -67,6 +90,7 @@ class Boards implements FerretBoards {
 }
 
 interface RigOptions {
+  readonly archived?: UnfiledRefilerPorts['archived'];
   readonly cards: readonly Task[];
   readonly sessions?: Boards;
   readonly board?: (service: BoardService) => UnfiledRefilerPorts['board'];
@@ -93,6 +117,7 @@ const rig = (options: RigOptions) => {
   const clock = { ms: Date.parse(NOW) };
   const sessions = options.sessions ?? new Boards();
   const refiler = new UnfiledRefiler({
+    archived: options.archived,
     board: options.board?.(service) ?? service,
     sessions,
     lanes: {

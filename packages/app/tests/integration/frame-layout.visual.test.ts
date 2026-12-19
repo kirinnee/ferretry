@@ -419,10 +419,10 @@ describe('the ferret page', () => {
       await tab.click('[data-side-toggle]');
       await tab.waitForSelector('[data-ferret-side] [data-side-panel]', { state: 'attached' });
       const groups = await tab.locator('[data-ferret-side] [data-tab-groups] [data-tab-group]').count();
-      expect(groups, 'the first row names the groups').toBeGreaterThan(1);
+      expect(groups, 'the kind/group row is removed').toBe(0);
       expect(
         await tab.locator('[data-ferret-side] [role="tab"]').count(),
-        'the second row holds ONE group, not all 15',
+        'only opened instances are tabs',
       ).toBeLessThan(15);
       expect(await tab.locator('[data-ferret-side] [data-phone-more]').count(), 'no More menu').toBe(0);
       expect(await tab.locator('[data-side-panel]:visible').count(), 'one panel on screen at a time').toBe(1);
@@ -436,8 +436,9 @@ describe('the ferret page', () => {
       expect(await width(tab, '[data-chat]'), 'the chat keeps the row').toBeGreaterThanOrEqual(400);
       if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '1280-ferret-side-panels.png') });
       // The last panel is reachable: its group is opened, its tab pressed, and the panel is on screen.
-      await tab.click('[data-ferret-side] [data-tab-group="Stats"]');
-      await tab.click('[data-ferret-side] [data-phone-chip="stubs.insights"]');
+      await tab.click('[data-phone-new-tab]');
+      await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
+      await tab.getByRole('menuitem', { name: 'Insights', exact: true }).click();
       expect((await hitsItself(tab, '[data-side-panel="insights"]')).hit, 'the last panel can be reached').toBe(true);
       expect(await tab.locator('[data-side-panel]:visible').count(), 'still one panel').toBe(1);
       if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '1280-ferret-side-panels-last.png') });
@@ -453,7 +454,7 @@ describe('the ferret page', () => {
       await tab.click('[data-side-toggle]');
       await tab.waitForSelector('[data-ferret-side] [data-phone-tab-row]');
       expect(await tab.locator('[data-phone-tab-row]').count()).toBe(1);
-      expect(await tab.locator('[data-phone-chip="chat"]').count(), 'no Chat tab beside the chat').toBe(0);
+      expect(await tab.locator('[data-phone-chip="chat"]').count(), 'Chat is consistent across layouts').toBe(1);
     } finally {
       await close();
     }
@@ -542,7 +543,7 @@ const scrolledToEnd = async (tab: Page) => {
   await tab.evaluate(() => {
     window.scrollTo(0, document.documentElement.scrollHeight);
     for (const element of document.querySelectorAll<HTMLElement>(
-      'body, #root, .fy-frame, .fy-body, .fy-columns, .fy-main, [data-chat]',
+      'body, #root, .fy-frame, .fy-body, .fy-columns, .fy-main, [data-chat], [data-transcript]',
     ))
       element.scrollTop = element.scrollHeight;
   });
@@ -602,40 +603,53 @@ describe('the drawer and the body stay put while a tall page scrolls', () => {
       });
 });
 
-/** THE PHONE'S FERRET PAGE (v4's PhoneWorkspace): every `ferret.side` panel is one tap away, full width, one at a time. */
+/** The phone keeps Chat, then only opened instances; providers remain reachable through +. */
 describe('the ferret page on a phone (390)', () => {
   const PHONE = VIEWPORTS[1];
   const READY = '[data-phone-tab-row] [data-phone-chip]';
-  /** The row shows whole chips only, so a tab past the row's room is chosen from "More tabs" (O11 R7); either way it becomes the chip on show. */
   const pick = async (tab: Page, key: string): Promise<void> => {
     const chip = tab.locator(`[data-phone-tab-row] [data-phone-chip="${key}"]`);
-    if ((await chip.count()) > 0) await chip.click();
-    else {
-      await tab.click('[data-phone-more]');
-      await tab.click(`[role="menuitem"][data-menu-key="${key}"]`);
+    if ((await chip.count()) > 0) {
+      await chip.click();
+      return;
     }
+    const id = (key.split(':', 1)[0] ?? key).split('.')[1] ?? key;
+    const names: Readonly<Record<string, string>> = {
+      terminals: 'Terminal',
+      browser: 'Browser',
+      files: 'Files',
+      console: 'Console',
+      processes: 'Processes',
+      insights: 'Insights',
+      instructions: 'Instructions',
+    };
+    await tab.click('[data-phone-new-tab]');
+    if (!['terminals', 'browser', 'files'].includes(id))
+      await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
+    await tab.getByRole('menuitem', { name: names[id] ?? id, exact: true }).click();
   };
   const CHIPS = [
-    ['Chat', 'chat'],
     ['Console', 'stubs.console'],
     ['Processes', 'stubs.processes'],
-    ['Terminals', 'stubs.terminals'],
-    ['Browser', 'stubs.browser'],
-    ['Files', 'stubs.files'],
+    ['Terminal 1', 'stubs.terminals:one'],
+    ['Browser 1', 'stubs.browser:one'],
+    ['Browse files', 'stubs.files'],
   ] as const;
 
-  it('offers v4’s chips in v4’s order: Chat, Console, Processes, Terminals, Browser, Files', async () => {
+  it('starts with only Chat and offers the six surface choices through +', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
-      const shown = await tab.locator('[data-phone-tab-row] [role="tab"]').allInnerTexts();
-      await tab.click('[data-phone-more]');
-      const more = (await tab.locator('[role="menuitem"]').allInnerTexts()).map(text => text.trim());
-      const labels = [...shown, ...more];
-      expect(labels.slice(0, 6), 'the chips that fit, then "More tabs", in v4’s order').toEqual(
-        CHIPS.map(([label]) => label),
-      );
-      expect(labels.length, 'one tab per panel the default layout places, and Chat').toBe(18);
-      expect(more.length, 'what does not fit whole is in the menu, not cut').toBeGreaterThan(0);
+      expect(await tab.locator('[data-phone-tab-row] [role="tab"]').allInnerTexts()).toEqual(['Chat']);
+      await tab.click('[data-phone-new-tab]');
+      expect((await tab.getByRole('menuitem').allInnerTexts()).map(text => text.trim())).toEqual([
+        'Terminal',
+        'Browser',
+        'Files',
+        'Queue',
+        'Warden',
+        'MCP',
+        'More panels…',
+      ]);
       await tab.keyboard.press('Escape');
       await shotOf(tab, '390-ferret-chip-chat');
     } finally {
@@ -643,32 +657,29 @@ describe('the ferret page on a phone (390)', () => {
     }
   });
 
-  it('reaches terminals, browser and files (and the rest): each chip shows its panel full width, alone', async () => {
+  it('reaches terminals, browser and files: each instance shows its panel full width, alone', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
-      for (const [label, key] of CHIPS.slice(1)) {
+      for (const [label, key] of CHIPS) {
         await pick(tab, key);
-        expect(await tab.getAttribute(`[data-phone-chip="${key}"]`, 'aria-selected'), `${label} is selected`).toBe(
-          'true',
-        );
-        const id = key.split('.')[1] as string;
-        const own = await hitsItself(tab, `[data-side-panel="${id}"]`);
-        expect(own.hit, `${label}: its panel is on screen and takes a tap`).toBe(true);
-        expect(await width(tab, `[data-panel="${key}"]`), `${label}: full width`).toBeGreaterThanOrEqual(340);
-        const shown = await tab.locator('[data-side-panel]:visible').count();
-        expect(shown, `${label}: one panel at a time`).toBe(1);
-        expect(await tab.locator('[data-chat]:visible').count(), `${label}: the chat is behind it`).toBe(0);
-        await shotOf(tab, `390-ferret-chip-${label.toLowerCase()}`);
+        expect(await tab.getAttribute(`[data-phone-chip="${key}"]`, 'aria-selected'), label).toBe('true');
+        const panel = key.split(':', 1)[0] ?? key;
+        const id = panel.split('.')[1] as string;
+        expect((await hitsItself(tab, `[data-side-panel="${id}"]`)).hit, label).toBe(true);
+        expect(await width(tab, `[data-panel="${panel}"]`)).toBeGreaterThanOrEqual(340);
+        expect(await tab.locator('[data-side-panel]:visible').count()).toBe(1);
+        expect(await tab.locator('[data-chat]:visible').count()).toBe(0);
+        await shotOf(tab, `390-ferret-chip-${id}`);
       }
       await tab.click('[data-phone-chip="chat"]');
-      expect(await tab.locator('[data-chat]:visible').count(), 'back on the chat').toBe(1);
-      expect(await tab.locator('[data-side-panel]:visible').count(), 'no panel beside the chat').toBe(0);
+      expect(await tab.locator('[data-chat]:visible').count()).toBe(1);
+      expect(await tab.locator('[data-side-panel]:visible').count()).toBe(0);
     } finally {
       await close();
     }
   });
 
-  it('every other panel the layout places is reachable too (from "More tabs")', async () => {
+  it('keeps other providers reachable from + then More panels', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
       await pick(tab, 'stubs.insights');
@@ -678,53 +689,38 @@ describe('the ferret page on a phone (390)', () => {
     }
   });
 
-  it('S-0075 a press in the Instructions list brings Files on screen: the workspace moves the chip, alone and full width', async () => {
+  it('S-0075 Instructions brings Files on screen, alone and full width', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
       await pick(tab, 'stubs.instructions');
       expect(await tab.getAttribute('[data-phone-chip="stubs.instructions"]', 'aria-selected')).toBe('true');
-      expect(await tab.locator('[data-side-panel="files"]:visible').count(), 'Files is behind Instructions').toBe(0);
+      expect(await tab.locator('[data-side-panel="files"]:visible').count()).toBe(0);
       await tab.click('[data-open-in-files]');
-      expect(
-        await tab.getAttribute('[data-phone-chip="stubs.files"]', 'aria-selected'),
-        'Files is the chip on show',
-      ).toBe('true');
-      expect(
-        await tab.locator('[data-phone-chip="stubs.instructions"][aria-selected="true"]').count(),
-        'Instructions is no longer the one on show',
-      ).toBe(0);
-      expect((await hitsItself(tab, '[data-side-panel="files"]')).hit, 'Files is on screen and takes a tap').toBe(true);
-      expect(await tab.locator('[data-side-panel]:visible').count(), 'one panel at a time').toBe(1);
+      expect(await tab.getAttribute('[data-phone-chip="stubs.files"]', 'aria-selected')).toBe('true');
+      expect(await tab.locator('[data-phone-chip="stubs.instructions"][aria-selected="true"]').count()).toBe(0);
+      expect((await hitsItself(tab, '[data-side-panel="files"]')).hit).toBe(true);
+      expect(await tab.locator('[data-side-panel]:visible').count()).toBe(1);
     } finally {
       await close();
     }
   });
 
-  it('the + menu lists New terminal, New browser, Open file; each takes you to the panel that owns it', async () => {
+  it('+ routes each creation action once to the provider that owns it', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
       await tab.click('[data-phone-new-tab]');
-      await tab.waitForSelector('[role="menu"] [role="menuitem"]');
-      const items = await tab.locator('[role="menu"] [role="menuitem"]').allInnerTexts();
-      expect(items.map(text => text.trim())).toEqual(['New terminal', 'New browser', 'Open file']);
       for (const key of ['new-terminal', 'new-browser', 'open-file'])
-        expect((await hitsItself(tab, `[data-menu-key="${key}"]`)).hit, `${key} takes a tap`).toBe(true);
+        expect((await hitsItself(tab, `[data-menu-key="${key}"]`)).hit).toBe(true);
       await shotOf(tab, '390-ferret-plus-menu');
-
-      await tab.click('[role="menuitem"]:has-text("New terminal")');
-      expect(await tab.getAttribute('[data-phone-chip="stubs.terminals"]', 'aria-selected')).toBe('true');
-      expect(
-        await tab.getAttribute('[data-side-panel="terminals"]', 'data-intent'),
-        'the terminals panel was asked',
-      ).toBe('new-terminal#1');
-
+      await tab.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
+      expect(await tab.getAttribute('[data-phone-chip="stubs.terminals:one"]', 'aria-selected')).toBe('true');
+      expect(await tab.getAttribute('[data-side-panel="terminals"]', 'data-intent')).toBe('new-terminal#1');
       await tab.click('[data-phone-new-tab]');
-      await tab.click('[role="menuitem"]:has-text("New browser")');
-      expect(await tab.getAttribute('[data-phone-chip="stubs.browser"]', 'aria-selected')).toBe('true');
+      await tab.getByRole('menuitem', { name: 'Browser', exact: true }).click();
+      expect(await tab.getAttribute('[data-phone-chip="stubs.browser:one"]', 'aria-selected')).toBe('true');
       expect(await tab.getAttribute('[data-side-panel="browser"]', 'data-intent')).toBe('new-page#2');
-
       await tab.click('[data-phone-new-tab]');
-      await tab.click('[role="menuitem"]:has-text("Open file")');
+      await tab.getByRole('menuitem', { name: 'Files', exact: true }).click();
       expect(await tab.getAttribute('[data-phone-chip="stubs.files"]', 'aria-selected')).toBe('true');
       expect((await hitsItself(tab, '[data-side-panel="files"]')).hit).toBe(true);
     } finally {
@@ -732,9 +728,11 @@ describe('the ferret page on a phone (390)', () => {
     }
   });
 
-  it('is a keyboard tablist: arrows move focus and selection', async () => {
+  it('is a keyboard tablist: arrows move focus and selection between open instances', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
+      await pick(tab, 'stubs.console');
+      await pick(tab, 'stubs.insights');
       await tab.focus('[data-phone-chip="chat"]');
       await tab.keyboard.press('ArrowRight');
       expect(await tab.getAttribute('[data-phone-chip="stubs.console"]', 'aria-selected')).toBe('true');

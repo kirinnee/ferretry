@@ -82,6 +82,19 @@ describe('a deleted project over the API', () => {
     expect((await host.request('GET', `/v1/projects/${record.id}/folder`, { as: owner() })).status).toBe(200);
   });
 
+  test('a deleted id sent for another folder is refused (422) and the board stays where it was', async () => {
+    const host = await start();
+    const record = await register(host);
+    await host.request('DELETE', `/v1/projects/${record.id}`, { as: owner() });
+    const refused = await host.request('POST', '/v1/projects', {
+      body: { kind: 'existing-folder', path: '/work/beta', restore: record.id },
+      as: owner(),
+    });
+    expect(refused.status).toBe(422);
+    expect((await host.request('GET', '/v1/projects', { as: owner() })).json()).toEqual([]);
+    expect((await host.request('GET', `/v1/projects/${record.id}/folder`, { as: owner() })).status).toBe(410);
+  });
+
   test('starting fresh makes a new id and the old one stays gone', async () => {
     const host = await start();
     const record = await register(host);

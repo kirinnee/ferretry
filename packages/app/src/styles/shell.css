@@ -51,18 +51,24 @@
   justify-content: space-around;
   border-top-width: var(--border-width);
 }
-/* THE PHONE'S BOTTOM BAR: every place the wide bar has (up to six), in equal cells that share the width, so the last label is never
-   clipped at 360px. A cell is the full 44px tall, its label centred and cut short with an ellipsis before it can touch the
-   next one, and its count sits in the cell's corner instead of widening the label. */
+/* THE PHONE'S BOTTOM BAR: destinations and pinned shortcuts share equal cells, with the same icon above a centred label.
+   A cell is at least 44px tall; its label ends with an ellipsis before touching the next, and its count sits in the corner.
+   More cells than fit at 44px scroll inside the bar. */
 .fy-nav--bottom {
   gap: 0;
   padding-inline: 4px;
+  overflow-x: auto;
 }
 .fy-nav--bottom .fy-nav__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gap-xs);
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 44px;
   overflow: hidden;
-  padding: 14px 2px 6px; /* the label sits under the count's corner, never beside it */
+  padding: var(--gap-sm) var(--pad-cell-x);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -77,6 +83,9 @@
   padding: 0 4px;
   font-size: calc(var(--fy-text-scale, 1) * 0.6875rem);
   line-height: 1.4;
+}
+.fy-nav--bottom .fy-nav__label {
+  max-width: 100%;
 }
 
 .fy-nav__item {

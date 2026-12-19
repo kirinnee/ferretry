@@ -802,12 +802,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
-    // A stopped ferret holds no declared wait; the credit it banked stays.
+    // A stopped ferret holds no declared wait and no declared long work; the credit it banked stays.
     endWait: async ferret => {
-      if (registry.waitingOf(ferret) === undefined) return;
-      const { waiting: _ended, ...kept } = await parkedFile(ferret);
+      if (registry.waitingOf(ferret) === undefined && registry.workingOf(ferret) === undefined) return;
+      const { waiting: _ended, working: _over, ...kept } = await parkedFile(ferret);
       await kernel.state.write(FerretWaitFiles, kept, ferret);
       registry.putWaiting(ferret, undefined);
+      registry.putWorking(ferret, undefined);
     },
     history: appendHistory,
     limits: () => kernel.config.file(LimitsConfigFile),
@@ -841,6 +842,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.model === undefined ? {} : { model: options.model }),
         allowContextDowngrade: options.allowContextDowngrade ?? false,
         forceInflight: options.forceInflight ?? false,
+        ...(options.expectedAgent === undefined ? {} : { expectedAgent: options.expectedAgent }),
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),

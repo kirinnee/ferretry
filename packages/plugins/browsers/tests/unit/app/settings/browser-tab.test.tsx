@@ -308,12 +308,10 @@ describe('the Browser tab', () => {
     await view.unmount();
   });
 
-  it('E-265 removes the credentials a failed Save and test just filed', async () => {
+  it('E-265 removes the credentials a Save and test filed when the save is refused, and never tries the unsaved sign-in first', async () => {
     const USER = 'synthetic-proxy-user-0003';
     const PASS = 'synthetic-proxy-pass-0004';
-    const { calls, view } = await tab({
-      test: { reachable: false, tested: 'unsaved', errorClass: 'auth', message: 'The proxy asked for a sign-in.' },
-    });
+    const { calls, view } = await tab({ put: new Error('the file did not take it') });
     await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'http://proxy.example.test:8080');
     await typeInto(view.container.querySelector('[data-browser-proxy-credential-value="username"]'), USER);
     await typeInto(view.container.querySelector('[data-browser-proxy-credential-value="password"]'), PASS);
@@ -322,14 +320,38 @@ describe('the Browser tab', () => {
       .filter(call => call.route === 'DELETE /v1/secrets/:name')
       .map(call => call.init?.params?.name);
     expect(removed).toEqual(['PROXY_USER', 'PROXY_PASSWORD']);
-    expect(calls.some(call => call.route === CONFIG_PUT)).toBe(false);
+    // The daemon reads only what the saved settings name, so the draft is not tried: it is saved first.
+    expect(calls.some(call => call.route === PROXY_TEST)).toBe(false);
     await view.unmount();
   });
 
-  it('E-265 removes the credentials a failed Test proxy just filed', async () => {
+  it('first-time credentials: files the values, saves the proxy first, and keeps them for the held setting', async () => {
     const { calls, view } = await tab({
-      test: { reachable: false, tested: 'unsaved', errorClass: 'auth', message: 'The proxy asked for a sign-in.' },
+      put: { path: 'browsers.yaml', etag: 'etag-2', outcome: 'pending' },
+      readsBackWhatWasWritten: true,
     });
+    await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'http://proxy.example.test:8080');
+    await typeInto(
+      view.container.querySelector('[data-browser-proxy-credential-value="username"]'),
+      'synthetic-proxy-user-0007',
+    );
+    await typeInto(
+      view.container.querySelector('[data-browser-proxy-credential-value="password"]'),
+      'synthetic-proxy-pass-0007',
+    );
+    await click(view.container.querySelector('[data-browser-proxy-save-panel] [data-change-submit]'), 'Save and test');
+    const order = calls
+      .map(call => call.route)
+      .filter(route => ['POST /v1/secrets', CONFIG_PUT, PROXY_TEST, 'DELETE /v1/secrets/:name'].includes(route));
+    expect(order).toEqual(['POST /v1/secrets', 'POST /v1/secrets', CONFIG_PUT]);
+    expect(text(view.container, '[data-setup-note="browser-proxy-held"]')).toBe(
+      'Saved, but not in effect until you confirm it.',
+    );
+    await view.unmount();
+  });
+
+  it('first-time credentials: Test proxy says it cannot try the sign-in before it is saved, and files nothing', async () => {
+    const { calls, view } = await tab();
     await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'socks5://proxy.example.test:1080');
     await typeInto(
       view.container.querySelector('[data-browser-proxy-credential-value="username"]'),
@@ -340,15 +362,35 @@ describe('the Browser tab', () => {
       'synthetic-proxy-pass-0005',
     );
     await click(view.container.querySelector('[data-browser-proxy-test]'), 'Test proxy');
-    expect(calls.filter(call => call.route === 'POST /v1/secrets')).toHaveLength(2);
-    expect(
-      calls.filter(call => call.route === 'DELETE /v1/secrets/:name').map(call => call.init?.params?.name),
-    ).toEqual(['PROXY_USER', 'PROXY_PASSWORD']);
+    expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
+    expect(calls.some(call => call.route === PROXY_TEST)).toBe(false);
+    expect(view.container.textContent).toContain(
+      'PROXY_USER and PROXY_PASSWORD, which the saved settings do not name yet',
+    );
     await view.unmount();
   });
 
-  it('E-265 keeps the filed credentials when the test works', async () => {
+  it('replacing a stored proxy password is refused before anything is filed or saved, saying what to do instead', async () => {
     const { calls, view } = await tab({
+      text: 'mode: headless\nproxy:\n  url: socks5://proxy.example.test:1080\n  username: ${secret:PROXY_USER}\n  password: ${secret:PROXY_PASSWORD}\n',
+    });
+    await click(view.container.querySelector('[data-browser-proxy-credential-replace="password"]'), 'Replace');
+    await typeInto(
+      view.container.querySelector('[data-browser-proxy-credential-value="password"]'),
+      'synthetic-proxy-pass-0009',
+    );
+    await click(view.container.querySelector('[data-browser-proxy-save-panel] [data-change-submit]'), 'Save and test');
+    expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
+    expect(calls.some(call => call.route === CONFIG_PUT)).toBe(false);
+    expect(calls.some(call => call.route === PROXY_TEST)).toBe(false);
+    expect(view.container.textContent).toContain('Browsers reads only PROXY_USER and PROXY_PASSWORD');
+    expect(view.container.textContent).toContain('fy secret set PROXY_PASSWORD');
+    await view.unmount();
+  });
+
+  it('tries an edited address with the stored sign-in the saved settings already name', async () => {
+    const { calls, view } = await tab({
+      text: 'mode: headless\nproxy:\n  url: socks5://proxy.example.test:1080\n  username: ${secret:PROXY_USER}\n  password: ${secret:PROXY_PASSWORD}\n',
       test: {
         reachable: true,
         tested: 'unsaved',
@@ -357,18 +399,12 @@ describe('the Browser tab', () => {
         message: 'The proxy answered.',
       },
     });
-    await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'socks5://proxy.example.test:1080');
-    await typeInto(
-      view.container.querySelector('[data-browser-proxy-credential-value="username"]'),
-      'synthetic-proxy-user-0006',
-    );
-    await typeInto(
-      view.container.querySelector('[data-browser-proxy-credential-value="password"]'),
-      'synthetic-proxy-pass-0006',
-    );
+    await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'socks5://other.example.test:1080');
     await click(view.container.querySelector('[data-browser-proxy-test]'), 'Test proxy');
-    expect(calls.filter(call => call.route === 'POST /v1/secrets')).toHaveLength(2);
-    expect(calls.some(call => call.route === 'DELETE /v1/secrets/:name')).toBe(false);
+    expect(body(calls, PROXY_TEST)).toEqual({
+      proxy: expect.objectContaining({ url: 'socks5://other.example.test:1080', username: '${secret:PROXY_USER}' }),
+    });
+    expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
     await view.unmount();
   });
 

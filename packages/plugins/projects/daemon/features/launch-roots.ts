@@ -1,8 +1,7 @@
 import path from 'node:path';
 import { type LaunchRootsSource, projectGroup } from '@ferretry/core-ferrets/contract';
-import { type ProjectId, type ProjectSettings, secureBrowserOf } from '../../contract/index.ts';
+import { type ProjectId, type ProjectSettings, projectHoldingFolder, secureBrowserOf } from '../../contract/index.ts';
 import type { ProjectRegistry } from '../lib/registry.ts';
-import { projectHoldingFolder } from './archive/start.ts';
 
 /**
  * What Ferrets reads of the registered projects (`launch.roots:projects`): the folders a governed device may start in, the
