@@ -368,6 +368,12 @@ export const StealthAuditDetailSchemas = {
   captchaCapReached: z.strictObject({ vendor: AuditNameSchema, capMicros: NonNegativeIntegerSchema }),
 } as const;
 
+/** The `detail` of `browser.proxy-credential.sent`: which identity's sign-in went to which worker (its device id). No value has a field. */
+export const ProxyCredentialSentDetailSchema = z.strictObject({
+  identity: AuditIdentitySchema,
+  worker: z.string().regex(/^fy_device_id_[A-Za-z0-9_-]{1,64}$/u),
+});
+
 // ─── handing a link to this computer's own browser (today's `protocol/src/lib/open-url.ts`) ─────────────────────────
 
 /** The longest address the daemon will hand to the operating system. */

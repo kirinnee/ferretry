@@ -9,6 +9,7 @@ import {
   type HostFrame,
   type RemoteEnd,
   type RemoteMachineState,
+  type RemoteOpenOptions,
   type RemoteOpen,
   type RemoteProcess,
   type RemotesApi,
@@ -69,25 +70,27 @@ class LinkChannels {
     return this.#pending.size + this.#live.size;
   }
 
-  open(kind: ChannelKind, launch: string): Promise<RemoteOpen> {
+  async open(kind: ChannelKind, launch: string, before?: RemoteOpenOptions['before']): Promise<RemoteOpen> {
     const name = this.worker.name;
     if (!this.worker.capabilities.includes(kind))
-      return Promise.resolve({
+      return {
         ok: false,
         sentence: `The machine "${name}" does not offer ${kind}. Start its worker with --offer ${kind}.`,
-      });
+      };
     if (this.count >= MAX_CHANNELS)
-      return Promise.resolve({
-        ok: false,
-        sentence: `The machine "${name}" is already running as many ${kind}s as it may.`,
-      });
+      return { ok: false, sentence: `The machine "${name}" is already running as many ${kind}s as it may.` };
     if (launch.length > LAUNCH_MAX_CHARS)
-      return Promise.resolve({
+      return { ok: false, sentence: `The ${kind} launch for "${name}" is larger than the link allows.` };
+    try {
+      if (before !== undefined) await before(this.worker.id);
+    } catch {
+      return {
         ok: false,
-        sentence: `The ${kind} launch for "${name}" is larger than the link allows.`,
-      });
+        sentence: `Nothing was sent to "${name}": the record of what would be sent could not be written.`,
+      };
+    }
     const ch = this.#next++;
-    return new Promise<RemoteOpen>(resolve => {
+    return await new Promise<RemoteOpen>(resolve => {
       const cancel = this.clock.after(milliseconds(OPEN_DEADLINE_MS), () => {
         this.#pending.delete(ch);
         this.#frames.send({ t: 'close', ch });
@@ -187,6 +190,7 @@ export class RemoteChannels implements RemotesApi {
         if (oldest !== undefined) this.#seen.delete(oldest);
       }
       this.#seen.add(worker.name);
+      this.#seen.add(worker.id);
       const link: LinkChannels = new LinkChannels(worker, this.clock, this.log, () => {
         // Only this link's own entry: a newer link of the same worker is already there.
         if (this.#links.get(worker.id) === link) this.#links.delete(worker.id);
@@ -200,19 +204,30 @@ export class RemoteChannels implements RemotesApi {
     return this.#seen.has(machine) ? 'offline' : 'unknown';
   }
 
-  async open(machine: string, kind: ChannelKind, launch: string): Promise<RemoteOpen> {
-    const named = this.#named(machine);
+  async open(machine: string, kind: ChannelKind, launch: string, options: RemoteOpenOptions = {}): Promise<RemoteOpen> {
+    const named =
+      options.byId === true
+        ? [...this.#links.values()].filter(link => link.worker.id === machine)
+        : this.#named(machine);
     const [only] = named;
-    if (only === undefined) return { ok: false, sentence: `The machine "${machine}" is not linked right now.` };
+    if (only === undefined)
+      return {
+        ok: false,
+        sentence:
+          options.byId === true && this.#named(machine).length > 0
+            ? `"${machine}" is a worker's name, and a name is only what that worker calls itself. A proxy sign-in is sent only to a worker named by its device id: set machine: to the id shown in Settings › Machines.`
+            : `The machine "${machine}" is not linked right now.`,
+      };
     if (named.length > 1)
       return {
         ok: false,
         sentence: `Two workers call themselves "${machine}". Rename one (FYW_NAME), then try again.`,
       };
-    return await only.open(kind, launch);
+    return await only.open(kind, launch, options.before);
   }
 
+  /** The links a machine reference names: a worker's device id, or what it calls itself. */
   #named(machine: string): LinkChannels[] {
-    return [...this.#links.values()].filter(link => link.worker.name === machine);
+    return [...this.#links.values()].filter(link => link.worker.id === machine || link.worker.name === machine);
   }
 }

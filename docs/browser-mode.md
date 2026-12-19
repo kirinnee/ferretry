@@ -318,8 +318,10 @@ sentence and **never falls back to this one** (that would make a second copy of 
 - **The daemon decides, the worker machine carries out.** Mode, proxy (and its sign-in), stealth and the page-id prefix are decided here
   from the same reads as a local launch and sent as one `launch` document (`RemoteBrowserLaunchSchema`). Chrome, its DevTools port and
   the proxy sign-in relay all stay on the far machine; the DevTools port is never exposed over the link or the network.
-- **The proxy's sign-in does cross the link**, inside the end-to-end encrypted session to a worker the owner registered, in that one
-  document, and is not stored there: the relay that answers the proxy's challenge runs on the worker so Chrome never holds it.
+- **The proxy's sign-in does cross the link** (the declared gap in [secrets.md](secrets.md#a-proxys-sign-in-on-a-worker-machine-a-declared-gap)):
+  only for an identity the owner placed on that worker, only to the worker whose **device id** `machine:` names (a name is refused), only
+  after `browser.proxy-credential.sent` (identity and worker id, no value) is written, inside the end-to-end encrypted session, in that one
+  document. The relay that answers the proxy's challenge runs on the worker, in memory, so Chrome never holds it.
 - **What is not carried yet:** downloads, PDFs and uploads (their files are on the worker's disk) refuse in a sentence naming the machine,
   and the sign-in window does not open for a remote identity.
 - **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the
