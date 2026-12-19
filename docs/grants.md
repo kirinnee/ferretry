@@ -36,8 +36,8 @@ leave a worker looking like a browser by omission) and applies one rule, **befor
   declare `unlockExempt`).
 - **It holds for streams.** A re-ask of an open stream runs the same rule, so a worker link ends the moment its record does.
 - **Declared gap.** A route with `privilegedOnly` or `minimum: 'admin-token'` answers its own `403 forbidden` to a worker first;
-  the outcome is the same refusal, only the code differs. No shipped route declares `principal: 'worker'` yet; the link route
-  arrives with the Remotes plugin.
+  the outcome is the same refusal, only the code differs. One shipped route declares `principal: 'worker'`: `GET /v1/remotes/link`
+  ([remotes.md](remotes.md)). Its accept checks the session proved a device again, so the route does not trust the table above it.
 
 ## A browser on the host is an ordinary device
 
