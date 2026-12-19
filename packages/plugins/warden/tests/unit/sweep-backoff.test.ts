@@ -148,7 +148,7 @@ describe('leftover browsers', () => {
 
   it('should only recommend it, once, when the owner has not let the Warden close leftovers alone', async () => {
     // Arrange
-    const config = enabled({ mayActAlone: { ...enabled().mayActAlone, closeLeftovers: false } });
+    const config = enabled({ mayActAlone: { ...enabled().mayActAlone, closeLeftovers: false, kill: true } });
     const subject = harness({ config, fleet: [finished()] });
 
     // Act

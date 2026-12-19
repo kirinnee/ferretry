@@ -42,21 +42,32 @@ async function burstProblems(burst: () => Promise<{ slices: number[]; lags: numb
   return [...holdProblems(slices, 1), ...holdProblems(lags, 20)];
 }
 
-/** Event-loop lag: how much later than asked a 1 ms timer fires, sampled until stopped. */
+/**
+ * Event-loop lag: how much later than asked a 1 ms timer fires, sampled until stopped. `stop()` keeps the tick still
+ * pending as a final sample (how late it already is), because on a fast runner a whole burst can settle before any
+ * tick fires, and that late tick is the one sample that shows whether the burst blocked the loop.
+ */
 function lagProbe(): { stop(): number[] } {
   const lags: number[] = [];
   let last = performance.now();
   let live = true;
-  const tick = (): void => {
+  const sample = (): void => {
     const now = performance.now();
     lags.push(Math.max(0, now - last - 1));
     last = now;
-    if (live) setTimeout(tick, 1);
+  };
+  const tick = (): void => {
+    if (!live) return;
+    sample();
+    setTimeout(tick, 1);
   };
   setTimeout(tick, 1);
   return {
     stop: () => {
-      live = false;
+      if (live) {
+        live = false;
+        sample();
+      }
       return [...lags];
     },
   };

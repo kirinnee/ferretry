@@ -155,7 +155,7 @@ export default definePlugin({
         args: [
           {
             name: 'capability',
-            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets, sharing or voice',
+            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets, sharing, voice or device',
           },
         ],
         options: [

@@ -103,6 +103,8 @@ export interface WorldOptions {
   readonly scripts?: { scriptedOrigins(): ScriptedOriginsView };
   /** Whether the ferret ran a page script / acted since (the login observer's `tainted`); never by default. */
   readonly tainted?: boolean;
+  /** What the login observer says of the card's page (`pageSteer`): the ferret acted or scripted, or nothing. Absent: it cannot be asked. */
+  readonly pageSteer?: (since: number) => 'scripted' | 'acted' | undefined;
   readonly history?: readonly InputEvent[];
   readonly sessions?: readonly string[];
   readonly withObserver?: boolean;
@@ -372,7 +374,18 @@ export function world(options: WorldOptions = {}) {
               delivered.push(delivery);
             },
             tainted: () => state.tainted,
-            pageSteer: () => (state.tainted ? ('acted' as const) : undefined),
+            // Absent unless a test gives one (or says whether the ferret acted): an observer that cannot be asked is
+            // read as the ferret having moved the page.
+            ...(options.pageSteer === undefined && options.tainted === undefined
+              ? {}
+              : {
+                  pageSteer: (_session: string, _page: unknown, since: number) =>
+                    options.pageSteer === undefined
+                      ? state.tainted
+                        ? ('acted' as const)
+                        : undefined
+                      : options.pageSteer(since),
+                }),
             codeTyped: async (typed: unknown) => {
               codesChecked.push(typed);
               await state.codeGate;

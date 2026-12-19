@@ -1,0 +1,192 @@
+/**
+ * `fy task triage` and `fy task stage` (Work wiring E2): the two Work writes, as a person or a ferret types them.
+ *
+ * A triage record is the fixed set of answers triage gives (`TriageRecordSchema`): it comes whole from `--file` (YAML or
+ * JSON), or is built from flags, where every clarity question is yes unless `--no <question>` says otherwise. The builders
+ * here only SHAPE the request: every rule (the six questions, the bucket, which route, which moves) is the daemon's, and a
+ * request the rules refuse comes back as a sentence the caller reads.
+ */
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import {
+  CLARITY_QUESTIONS,
+  type ClarityQuestion,
+  formatTaskRef,
+  readWorkMove,
+  type WorkMoveResponse,
+  type WorkStageRequestInput,
+  type WorkTriageRequestInput,
+  WorkStageRequestSchema,
+  WorkTriageRequestSchema,
+  workWire,
+} from '../../contract/index.ts';
+import { explainingRefusals } from './board-refusal.ts';
+import { requireTaskRef } from './board-request.ts';
+import { refuse } from './errors.ts';
+import { patchProblems, readPatchText } from './patch-document.ts';
+import type { BoardOutput, TextFiles } from './ports.ts';
+
+/** What the Work controller needs from the daemon: the two writes. */
+interface WorkGateway {
+  triage(id: string, request: WorkTriageRequestInput): Promise<WorkMoveResponse>;
+  stage(id: string, request: WorkStageRequestInput): Promise<WorkMoveResponse>;
+}
+
+export class ClientWorkGateway implements WorkGateway {
+  constructor(private readonly client: PluginClient) {}
+
+  async triage(id: string, request: WorkTriageRequestInput) {
+    return readWorkMove(
+      await this.client.call<unknown>('POST /v1/board/tasks/:taskId/triage', { params: { taskId: id }, body: request }),
+    );
+  }
+
+  async stage(id: string, request: WorkStageRequestInput) {
+    return readWorkMove(
+      await this.client.call<unknown>('POST /v1/board/tasks/:taskId/stage', { params: { taskId: id }, body: request }),
+    );
+  }
+}
+
+export interface TriageFlags {
+  readonly json?: boolean | undefined;
+  readonly file?: string | undefined;
+  readonly kind?: string | undefined;
+  readonly size?: string | undefined;
+  readonly risk?: string | undefined;
+  readonly tag: readonly string[];
+  /** The clarity questions answered NO (every other one is yes). */
+  readonly no: readonly string[];
+  readonly goalUnclear?: boolean | undefined;
+  readonly assume: readonly string[];
+  readonly assumeBlocking: readonly string[];
+  readonly discovery: readonly string[];
+  readonly emergency?: boolean | undefined;
+  readonly perf: readonly string[];
+  readonly perfMode?: string | undefined;
+}
+
+export interface StageFlags {
+  readonly json?: boolean | undefined;
+  readonly reason?: string | undefined;
+  readonly discoveryFile?: string | undefined;
+  /** `--clear`: discovery ended clear. */
+  readonly clear?: boolean | undefined;
+  /** `--settle <assumption text>`: assumptions discovery settled. */
+  readonly settle: readonly string[];
+}
+
+const QUESTIONS = Object.keys(CLARITY_QUESTIONS) as readonly ClarityQuestion[];
+
+const isQuestion = (value: string): value is ClarityQuestion => (QUESTIONS as readonly string[]).includes(value);
+
+/** The six questions as `--no` names them. */
+const clarityQuestionNames = (): string => QUESTIONS.join(' | ');
+
+/**
+ * A record from flags. Nothing is validated here beyond the shape of the flags themselves (a `--no` that names no question
+ * is refused so a typo is never silently "yes"); the daemon's schema is the one judge of the record.
+ */
+const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
+  for (const name of flags.no) {
+    if (!isQuestion(name)) refuse(`"${name}" is not a clarity question; --no takes one of ${clarityQuestionNames()}`);
+  }
+  if (flags.kind === undefined) refuse('say what kind of task it is: --kind find-out | make | act | watch');
+  if (flags.size === undefined) refuse('say how big it is: --size tiny | small | medium | large');
+  if (flags.risk === undefined) refuse('say how risky it is: --risk low | medium | high');
+  const answers = Object.fromEntries(QUESTIONS.map(question => [question, !flags.no.includes(question)]));
+  const perf =
+    flags.perf.length === 0 ? {} : { performance: { params: [...flags.perf], mode: flags.perfMode ?? 'absolute' } };
+  return {
+    triage: {
+      kind: flags.kind,
+      size: flags.size,
+      clarity: { answers, goalUnclear: flags.goalUnclear === true },
+      assumptions: [
+        ...flags.assume.map(text => ({ text, blocking: false })),
+        ...flags.assumeBlocking.map(text => ({ text, blocking: true })),
+      ],
+      discovery: flags.discovery.length === 0 ? null : [...flags.discovery],
+      risk: { level: flags.risk, tags: [...flags.tag] },
+      emergency: flags.emergency === true,
+      ...perf,
+    },
+  } as WorkTriageRequestInput;
+};
+
+/** A triage record from a file: `triage:` and the record under it, or the record itself. */
+const triageRequestFromText = (text: string, source: string): WorkTriageRequestInput => {
+  const read = readPatchText(text, source);
+  if (!read.ok) return refuse(read.problem);
+  const document = 'triage' in read.value ? read.value : { triage: read.value };
+  const parsed = WorkTriageRequestSchema.safeParse(document);
+  if (!parsed.success) return refuse(patchProblems(parsed.error, ['triage']).join('\n'));
+  return document as WorkTriageRequestInput;
+};
+
+/** A stage request: the stage, why, and what discovery found (a file, or `--clear` and `--settle`). */
+const stageRequestFrom = (stage: string, flags: StageFlags, file: string | undefined): WorkStageRequestInput => {
+  const fromFile = (() => {
+    if (file === undefined) return undefined;
+    const read = readPatchText(file, flags.discoveryFile ?? 'the discovery file');
+    return read.ok ? read.value : refuse(read.problem);
+  })();
+  const flagged =
+    flags.clear === true || flags.settle.length > 0
+      ? { ...(flags.clear === true ? { outcome: { outcome: 'clear' } } : {}), settle: [...flags.settle] }
+      : undefined;
+  if (fromFile !== undefined && flagged !== undefined)
+    refuse('give discovery either as --discovery-file or as --clear / --settle, not both');
+  const discovery = fromFile ?? flagged;
+  const request = {
+    stage,
+    ...(flags.reason === undefined ? {} : { reason: flags.reason }),
+    ...(discovery === undefined ? {} : { discovery }),
+  };
+  const parsed = WorkStageRequestSchema.safeParse(request);
+  if (!parsed.success) return refuse(patchProblems(parsed.error, ['stage', 'reason', 'discovery']).join('\n'));
+  return request as WorkStageRequestInput;
+};
+
+const asJson = (value: unknown): string => JSON.stringify(value, null, 2);
+
+export interface WorkDeps {
+  readonly gateway: WorkGateway;
+  readonly output: BoardOutput;
+  readonly files: TextFiles;
+  readonly binary: string;
+}
+
+export class WorkController {
+  constructor(private readonly deps: WorkDeps) {}
+
+  async triage(idText: string, flags: TriageFlags): Promise<void> {
+    const ref = requireTaskRef(idText);
+    const request =
+      flags.file === undefined
+        ? triageRequestFromFlags(flags)
+        : triageRequestFromText(await this.deps.files.readText(flags.file), flags.file);
+    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+      return await this.deps.gateway.triage(ref.id, request);
+    });
+    if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
+    const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;
+    this.deps.output.success(
+      `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\``,
+    );
+  }
+
+  async stage(idText: string, stageText: string, flags: StageFlags): Promise<void> {
+    const ref = requireTaskRef(idText);
+    if (stageText.trim() === '') refuse(`name the stage to move to: ${this.deps.binary} task stage ${idText} <stage>`);
+    const file = flags.discoveryFile === undefined ? undefined : await this.deps.files.readText(flags.discoveryFile);
+    const request = stageRequestFrom(stageText.trim(), flags, file);
+    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+      return await this.deps.gateway.stage(ref.id, request);
+    });
+    if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
+    const lane = response.card.lane === undefined ? '' : ` (lane ${response.card.lane})`;
+    this.deps.output.success(
+      `${formatTaskRef(response.card)} is at ${response.card.work?.stage ?? request.stage}${lane}`,
+    );
+  }
+}

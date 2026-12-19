@@ -166,6 +166,12 @@ describe('the header line', () => {
     expect(headerLine(phoneFacts(stranger))).toBe("lizzette · an account Ferretry doesn't know · in a terminal");
   });
 
+  it('names the account alone when no username is known, and leaves out a site whose origin does not read', () => {
+    // The daemon's facts are trusted, but an origin that is not a URL must leave the site out, never guess it.
+    const unnamed = { ...approval, username: undefined, origin: 'not a url' } as typeof approval;
+    expect(headerLine(phoneFacts(unnamed))).toBe('lizzette · ClickUp');
+  });
+
   it('draws only the three cards the modal answers', () => {
     expect(requestCardOf(keys.phone)?.kind).toBe('phone-approval');
     expect(requestCardOf(keys.recipe)?.kind).toBe('recipe-proposal');

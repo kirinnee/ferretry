@@ -26,7 +26,7 @@ export interface DeclaredKind extends ConfigDeclaration {
  * A collection keyed by project id reads only a uuid or `unfiled`; a file under any other name is ignored with a warning
  * and never parsed, which would leave the sweep proving nothing about its schema.
  */
-const SWEEP_NAMES: readonly string[] = ['sweep', 'unfiled', '00000000-0000-4000-8000-000000000000'];
+const SWEEP_NAMES: readonly string[] = ['sweep', 'unfiled', '00000000-0000-4000-8000-000000000000', 'SWEEP'];
 
 /** The name `def` reads a swept file under; refuses a collection none of {@link SWEEP_NAMES} fits, so it cannot go unswept. */
 function sweepNameOf(def: Extract<ConfigDeclaration['def'], { readonly shape: 'collection' }>): string {
