@@ -31,6 +31,7 @@ import { openAnalyticsIndexStore } from './adapters/analytics/sqlite-analytics-s
 import { StatePricingConfiguration } from './adapters/pricing/pricing-state.ts';
 import { CachedUsageFeed } from './adapters/usage/cached-usage-feed.ts';
 import { StateCompactionHistory } from './adapters/usage/state-compaction-history.ts';
+import { StateReminderZone } from './adapters/usage/state-reminder-zone.ts';
 import { AnalyticsTranscriptSpend } from './adapters/usage/provider-quota/analytics-spend.ts';
 import { endedStatus, type WatchedOutcome } from './lib/analytics/ended-status.ts';
 import { JscStackSampler } from './adapters/performance/jsc-stack-sampler.ts';
@@ -61,6 +62,7 @@ import {
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
 import { performanceHandlers } from './routes/performance.ts';
+import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
 
@@ -173,6 +175,7 @@ export default implementDaemon(manifest, {
     const sessions = new FerretBudgetSessions(needs.ferrets);
     const compactionHistory = new StateCompactionHistory(kernel.state);
     const pauses = new PausesStore(kernel.state);
+    const reminderZone = new StateReminderZone(kernel.state, hostTimeZone);
     const told = new ToldStore(kernel.state);
     const meter = new SpendMeter({
       ferrets: async sinceMs => await sessions.metered(sinceMs),
@@ -458,6 +461,7 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
+        'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
           publicFeed()
             ? jsonResponse(
@@ -501,6 +505,7 @@ export default implementDaemon(manifest, {
       },
       provides: {
         usage: {
+          reminderTimeZone: () => reminderZone.current(),
           headroomPercent: async login => headroomOf((await feedView(feed)).accounts.find(row => row.agent === login)),
           feed: async read => await feedView(read.watched ? feed : scraped),
           paneLimits,

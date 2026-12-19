@@ -9,7 +9,7 @@
  * daemon already masked, and an input request is raised through the Vault, not here.
  */
 
-import { useFullscreen, usePanelIntent } from '@ferretry/app';
+import { useFullscreen, usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
@@ -48,23 +48,41 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const pages = useSessionBrowser(scope, daemon);
   const control = useBrowserControl(scope, daemon);
   const fullscreen = useFullscreen<HTMLDivElement>();
-  const status = pages.status;
-  const activeId = remoteBrowserPage(status)?.activePageId;
-  const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
-  const key = page === undefined ? undefined : (page.name ?? page.id);
-
-  const newPage = useCallback((): void => void pages.act({ action: 'new-page' }), [pages]);
-  usePanelIntent(intent, 'new-page', newPage);
+  const owner = useWorkspaceInstances();
+  const [focused, setFocused] = useState<{ readonly request: number; readonly pageId: string }>();
   // The agent opened a page and the workspace brought this panel on screen: the surface goes to the real browser and selects
   // that page for this viewer. Read from the intent itself, so a panel that mounts WITH the request (the column was never
   // opened) still acts on it.
-  const showPage = useMemo(
+  const intentPage = useMemo(
     () =>
       intent?.action === 'show-page' && intent.target !== undefined
         ? { request: intent.id, pageId: intent.target }
         : undefined,
     [intent],
   );
+  // Selecting an instance must enter the live browser, including from the preview reader's home.
+  const showPage = focused !== undefined && focused.request > (intentPage?.request ?? -1) ? focused : intentPage;
+  const status = pages.status;
+  const activeId = showPage?.pageId ?? remoteBrowserPage(status)?.activePageId;
+  const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
+  const key = page === undefined ? undefined : (page.name ?? page.id);
+  const workspace = useWorkspaceInstanceList(
+    'browsers.browser',
+    (status?.pages ?? [])
+      .filter(candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId)
+      .map(candidate => ({ id: candidate.id, label: browserPageLabel(candidate) })),
+    {
+      select: pageId => setFocused({ request: owner?.nextRequest() ?? 0, pageId }),
+      close: async id => {
+        const result = await pages.act({ action: 'close-page', pageId: id });
+        if (result === null) throw new Error('Could not close the browser page. Try again.');
+      },
+    },
+    status !== null,
+  );
+
+  const newPage = useCallback((): void => void pages.act({ action: 'new-page' }), [pages]);
+  usePanelIntent(intent, 'new-page', newPage);
 
   return (
     <div
@@ -90,17 +108,18 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
             onHandBack: () => key !== undefined && control.handBack(key),
             onDismissAsk: () => key !== undefined && control.dismissAsk(key),
           },
-          pages: (
-            <BrowserSurfaceList
-              driverFor={candidate => control.driverFor(candidate.name ?? candidate.id)}
-              onClosePage={candidate => void pages.act({ action: 'close-page', pageId: candidate.id })}
-              onNewPage={newPage}
-              onOpenPage={candidate => pages.activatePage(candidate.id)}
-              status={status}
-              takenOver={candidate => control.takenOver(candidate.name ?? candidate.id)}
-              {...(page === undefined ? {} : { selectedPageId: page.id })}
-            />
-          ),
+          pages:
+            workspace !== null ? null : (
+              <BrowserSurfaceList
+                driverFor={candidate => control.driverFor(candidate.name ?? candidate.id)}
+                onClosePage={candidate => void pages.act({ action: 'close-page', pageId: candidate.id })}
+                onNewPage={newPage}
+                onOpenPage={candidate => pages.activatePage(candidate.id)}
+                status={status}
+                takenOver={candidate => control.takenOver(candidate.name ?? candidate.id)}
+                {...(page === undefined ? {} : { selectedPageId: page.id })}
+              />
+            ),
         }}
         {...(dependencies === undefined ? {} : { dependencies })}
         {...(showPage === undefined ? {} : { showPage })}

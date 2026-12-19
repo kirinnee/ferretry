@@ -40,6 +40,7 @@ describe('the Codex pane draft', () => {
     });
     expect(await draft.replyDraft!(FERRET, live)).toEqual({
       id: '2026-12-17T10:00:00.000Z:1',
+      turn: '2026-12-17T10:00:00.000Z',
       text: 'Let me look at the files.',
     });
   });
@@ -53,9 +54,14 @@ describe('the Codex pane draft', () => {
   test('two blocks of one turn are two drafts, and a new short block that opens the landed one is still drafted', async () => {
     const turn = { turn: 't0', landed: 1, newest: 'Let me check the file first.' };
     const short = '› go\n\n• Let me\n\n› Ask Codex to do anything';
-    expect(await part(pane(short), turn).part.replyDraft!(FERRET, live)).toEqual({ id: 't0:1', text: 'Let me' });
+    expect(await part(pane(short), turn).part.replyDraft!(FERRET, live)).toEqual({
+      id: 't0:1',
+      turn: 't0',
+      text: 'Let me',
+    });
     expect(await part(pane(short), { ...turn, landed: 2 }).part.replyDraft!(FERRET, live)).toEqual({
       id: 't0:2',
+      turn: 't0',
       text: 'Let me',
     });
   });
