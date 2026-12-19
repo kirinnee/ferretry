@@ -5,6 +5,7 @@
 import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { BrowserPageIdSchema, type BrowserStateView, type SurfaceNameSchema } from './wire.ts';
+import type { BrowserStepReading } from './step.ts';
 import type { BrowserElementTarget } from './wire/target.ts';
 
 export interface BrowserPageRef {
@@ -149,6 +150,8 @@ export interface BrowserLoginFacts {
   readonly verify: boolean;
   readonly login: boolean;
   readonly chooser: boolean;
+  /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
+  readonly step?: BrowserStepReading;
 }
 
 /** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
