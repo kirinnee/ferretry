@@ -2,9 +2,9 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { bestCodeBoxes, codeBoxScore, isCodeBox, type PageFieldAttributes } from '../../../contract/code-box.ts';
 
-const input = (rest: Omit<PageFieldAttributes, 'tag' | 'type'> = {}): PageFieldAttributes => ({
+const input = (rest: Omit<PageFieldAttributes, 'tag'> = {}): PageFieldAttributes => ({
   tag: 'input',
-  type: 'text',
+  type: 'text', // overridden by `rest.type`
   ...rest,
 });
 
@@ -34,5 +34,34 @@ describe('isCodeBox: whether a field says it is for a code', () => {
     ).not.be.undefined();
     const username = input({ label: 'Your username', name: 'who' });
     should(bestCodeBoxes(shown, [{ field: username }])).eql([]);
+  });
+
+  describe('a CANDIDATE must itself say it is for a code', () => {
+    const shown = input({ autocomplete: 'one-time-code', id: ':r3:', name: 'value', label: 'Verification code' });
+
+    it("should never take an ordinary field that only shares the shown box's id, name or label", () => {
+      should(codeBoxScore(shown, input({ type: 'tel', id: ':r3:', label: 'Phone number' }))).equal(undefined);
+      should(codeBoxScore(shown, input({ type: 'text', name: 'value', label: 'Email' }))).equal(undefined);
+      should(codeBoxScore(shown, input({ type: 'text', label: 'Verification code' }))).not.equal(undefined);
+    });
+
+    it('should leave such a field out of the best boxes, so a lone one is not "found"', () => {
+      const phone = { field: input({ type: 'tel', id: ':r3:', label: 'Phone number' }) };
+      const email = { field: input({ name: 'value', label: 'Email' }) };
+      should(bestCodeBoxes(shown, [phone, email])).eql([]);
+    });
+
+    it('should still use a shared name as extra weight between two boxes that both say code', () => {
+      const same = { field: input({ name: 'value', label: 'Enter code' }) };
+      const other = { field: input({ name: 'x', label: 'Enter code' }) };
+      should(bestCodeBoxes(shown, [other, same])).eql([same]);
+    });
+
+    it('should never take a password box in any case of its type, as shown or as a candidate', () => {
+      for (const type of ['password', 'PASSWORD', 'Password']) {
+        should(isCodeBox(input({ type, autocomplete: 'one-time-code', name: 'otp' }))).equal(false);
+        should(codeBoxScore(shown, input({ type, autocomplete: 'one-time-code', name: 'otp' }))).equal(undefined);
+      }
+    });
   });
 });

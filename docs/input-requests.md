@@ -357,9 +357,10 @@ What it finds is then compared on its **binding**, the part of the facts that na
   a move the ferret made, or that cannot be told from one, is never re-found by itself.
   Browsers finds the box when no look-alike is left, by scoring every visible input of the page's own frame, strongest
   reason first: (1) `autocomplete="one-time-code"`; (2) its role: a label, `name` or `id` that says code, OTP or
-  verification, or is the one shown (not a post, zip or promo code); (3) its attributes: a numeric `inputmode`, a
-  `maxlength` of 4 to 8, the same as shown; (4) the form's action. A box with neither a purpose nor a role is no
-  candidate. **Two equally good boxes are ambiguous**: the page is shown and nothing is typed. A different host is a
+  verification (not a post, zip or promo code, written as one word or separated); (3) its attributes: a numeric `inputmode`, a
+  `maxlength` of 4 to 8, the same as shown; (4) the form's action. A box is a candidate only when it ITSELF says it is for a
+  code (its purpose, or a code word in its label, `name` or `id`; never a password box, in any case of `type`): sharing an `id`, `name` or
+  label with the box shown is only extra weight, so a phone or email field that reuses a redrawn page's id is no candidate. **Two equally good boxes are ambiguous**: the page is shown and nothing is typed. A different host is a
   failed check, counted as before: nothing is typed and the owner is told.
 - **Any other page field re-rendered as ONE element that is provably the same field** is typed into **at once**, with no
   second Send: a React-style page swaps its input while the owner reads the input, often with the old text still in
