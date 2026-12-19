@@ -55,6 +55,6 @@ test('fyd closes core dumps SECOND in main(): after the yaml switches, before th
   const text = readFileSync(file, 'utf8');
   const closing = text.indexOf('closeCoreDumpsAtStart(');
   expect(closing).toBeGreaterThan(text.indexOf('clearYamlLogSwitches();'));
-  expect(closing).toBeLessThan(text.indexOf('runPluginChild(process.argv'));
+  expect(closing).toBeLessThan(text.indexOf('runChildWord(process.argv'));
   expect(closing).toBeLessThan(text.indexOf('settingsForRun('));
 });

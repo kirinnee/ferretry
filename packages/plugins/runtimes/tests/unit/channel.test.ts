@@ -18,6 +18,18 @@ const NO_STREAM_WITH_PANE: HarnessProtocolFact = {
 };
 
 describe('resolveChannel', () => {
+  test('an offered protocol can keep the normal route as default until consumers are wired', () => {
+    const protocol = { ...CODEX, defaultChannel: 'typed' as const };
+    for (const asked of [undefined, 'default'] as const) {
+      for (const liveRepliesOn of [false, true]) {
+        expect(resolveChannel(asked, protocol, liveRepliesOn)).toEqual({ channel: 'typed' });
+        expect(
+          channelViewOf({ asked, protocol, liveRepliesOn, harnessKey: 'codex', displayName: 'Codex' }).replies,
+        ).toEqual({ control: 'choice', protocol: 'app-server', defaultsTo: 'typed', liveRepliesOn });
+      }
+    }
+    expect(resolveChannel('protocol', protocol, false)).toEqual({ channel: 'protocol' });
+  });
   test('typed is always typed where the harness has a normal route', () => {
     expect(resolveChannel('typed', CODEX, true)).toEqual({ channel: 'typed' });
     expect(resolveChannel('typed', CODEX, false)).toEqual({ channel: 'typed' });

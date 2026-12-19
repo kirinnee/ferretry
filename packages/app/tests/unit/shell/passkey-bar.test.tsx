@@ -7,6 +7,7 @@ import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import type { PasskeyHandler, PasskeyNeed, PasskeyProvision, PromptOrigin } from '../../../src/passkey/passkey.ts';
 import { App } from '../../../src/shell/app.tsx';
+import { BannerQueue, BannerQueueProvider } from '../../../src/shell/banner-queue.ts';
 import type { ShellWindow } from '../../../src/shell/context.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
@@ -187,6 +188,22 @@ describe('A555 r7 one press for a passkey nobody asked for', () => {
       expect(page()).toBe('the cards');
       expect(bar()).toBeNull();
       expect(transport.paths().filter(path => path === 'GET /v1/board').length).toBeGreaterThanOrEqual(2);
+      await view.unmount();
+    });
+
+  for (const [kind, refusal, place] of [
+    ['unlock', UNLOCK, 'unlock'],
+    ['step-up', STEP_UP, 'confirm'],
+  ] as const)
+    test(`${kind}: only a machine that locks this device takes the unlock place in the banner queue (owner ruling 2026-12-17)`, async () => {
+      go('/d/d1/board');
+      const { made } = provision();
+      const queue = new BannerQueue(() => undefined);
+      const { app } = setup(made, refusal);
+      const view = await mount(<BannerQueueProvider value={queue}>{app}</BannerQueueProvider>);
+      await settle();
+      expect(bar()?.dataset.passkeyBar).toBe(kind);
+      expect(queue.current('d1')).toBe(place);
       await view.unmount();
     });
 

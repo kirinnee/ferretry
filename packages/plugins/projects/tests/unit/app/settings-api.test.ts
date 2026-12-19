@@ -4,6 +4,7 @@ import {
   readProjectSettings,
   renderSettingsText,
   SETTINGS_FILE_NOT_UNDERSTOOD,
+  saveHomeProfile,
   saveMergeSetting,
   saveProjectSettings,
 } from '../../../app/lib/settings-api.ts';
@@ -250,5 +251,24 @@ describe('the repo order in the settings text', () => {
     const settings = parseSettingsText(TEXT).settings;
     const text = renderSettingsText({ ...settings, defaults: { runtime: 'y' } }, TEXT);
     expect(text).toBe(TEXT.replace('runtime: x', 'runtime: "y"'));
+  });
+});
+
+describe('the home profile (a browser profile name)', () => {
+  test('is written under browser, beside the rest, read back, and taken away by an empty name', async () => {
+    const { client, state } = fileClient({ exists: true, text: 'defaults:\n  runtime: claude-opus\n' });
+    expect(await saveHomeProfile(client, ID, ' work ')).toBe('applied');
+    expect(state.text).toBe('defaults:\n  runtime: claude-opus\nbrowser:\n  homeProfile: "work"\n');
+    expect((await readProjectSettings(client, ID)).settings.browser).toEqual({ homeProfile: 'work' });
+    expect(await saveHomeProfile(client, ID, 'other')).toBe('applied');
+    expect(state.text).toContain('homeProfile: "other"');
+    expect(await saveHomeProfile(client, ID, '')).toBe('applied');
+    expect(state.text).toBe('defaults:\n  runtime: claude-opus\n');
+    expect((await readProjectSettings(client, ID)).settings.browser).toBeUndefined();
+  });
+  test('an empty name on a file with no browser section writes nothing new', async () => {
+    const { client, state } = fileClient();
+    await saveHomeProfile(client, ID, '');
+    expect(state.text).toBe('{}\n');
   });
 });
