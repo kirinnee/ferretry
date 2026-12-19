@@ -171,6 +171,26 @@ describe('the ferret-why panel', () => {
     expect(await readFerretWhy(daemon({ 'GET /v1/ferrets': [ferret(OTHER, 'working')] }), MINE)).toBeNull();
   });
 
+  it('is plain status text, never a chip: no Badge element inside it, stopped or checking', async () => {
+    const stopped = await draw(
+      daemon({
+        'GET /v1/ferrets': [ferret(MINE, 'stopped')],
+        'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'warden' }, 'no answer after a nudge'),
+      }),
+    );
+    expect(stopped.querySelector('[data-stopped-by="warden"]')).not.toBeNull();
+    expect(stopped.querySelector('.kt-badge, [data-tone]'), 'no chip when the Warden stopped it').toBeNull();
+    await view?.unmount();
+    const checking = await draw(
+      daemon({
+        'GET /v1/ferrets': [ferret(MINE, 'working')],
+        'GET /v1/warden/status': status([{ ferret: MINE, step: 'checking' }]),
+      }),
+    );
+    expect(checking.querySelector('[data-warden-why="checking"]')).not.toBeNull();
+    expect(checking.querySelector('.kt-badge, [data-tone]'), 'no chip while it is checking').toBeNull();
+  });
+
   it('draws nothing without a subject', async () => {
     expect((await draw(daemon({}), '')).textContent).toBe('');
   });
