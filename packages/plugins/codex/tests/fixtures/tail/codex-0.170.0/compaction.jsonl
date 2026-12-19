@@ -1,0 +1,13 @@
+{"ordinal":52,"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"sess-0.170.0","session_id":"sess-0.170.0","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/demo/project","originator":"codex-tui","cli_version":"0.170.0","source":"cli","model_provider":"demo"}}
+{"ordinal":53,"timestamp":"2026-12-01T10:00:00.100Z","type":"event_msg","payload":{"type":"task_started","turn_id":"0000demo-01700-turn-a","model_context_window":200000,"root_turn_id":"0000demo-01700-turn-a","collaboration_mode_kind":"default"}}
+{"ordinal":54,"timestamp":"2026-12-01T10:00:00.110Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Demo developer note."}]}}
+{"ordinal":55,"timestamp":"2026-12-01T10:00:00.120Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>demo</environment_context>"}]}}
+{"ordinal":56,"timestamp":"2026-12-01T10:00:00.130Z","type":"turn_context","payload":{"turn_id":"0000demo-01700-turn-a","cwd":"/demo/project","model":"demo-model","effort":"medium"}}
+{"ordinal":57,"timestamp":"2026-12-01T10:00:00.140Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Keep going with the long demo."}]}}
+{"ordinal":58,"timestamp":"2026-12-01T10:00:00.141Z","type":"event_msg","payload":{"type":"user_message","message":"Keep going with the long demo.","images":[],"local_images":[],"text_elements":[]}}
+{"ordinal":59,"timestamp":"2026-12-01T10:00:02.000Z","type":"response_item","payload":{"type":"function_call","id":"fc_demo_k","call_id":"call_demo_k","name":"shell","arguments":"{\"command\":[\"ls\"]}"}}
+{"ordinal":60,"timestamp":"2026-12-01T10:00:03.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_demo_k","output":"one.txt"}}
+{"ordinal":61,"timestamp":"2026-12-01T10:00:04.000Z","type":"compacted","payload":{"message":"Demo summary of the earlier turns.","window_id":"win-demo-2","window_number":2,"replacement_history":[]}}
+{"ordinal":62,"timestamp":"2026-12-01T10:00:04.001Z","type":"event_msg","payload":{"type":"context_compacted"}}
+{"ordinal":63,"timestamp":"2026-12-01T10:00:05.000Z","type":"response_item","payload":{"type":"message","id":"msg_demo_k","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Carried on after the compaction."}]}}
+{"ordinal":64,"timestamp":"2026-12-01T10:00:05.100Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"0000demo-01700-turn-a","last_agent_message":null,"duration_ms":1000}}
