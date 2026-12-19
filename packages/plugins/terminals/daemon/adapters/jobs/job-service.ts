@@ -18,6 +18,8 @@ import {
   type JobMeta,
   type JobOutputView,
   type JobStartedBy,
+  type JobStoppedBy,
+  type JobStop,
   type JobView,
 } from '../../../contract/index.ts';
 import type { KeptJob } from '@ferretry/core-ferrets/contract';
@@ -78,6 +80,7 @@ interface Row {
   readonly meta: JobMeta;
   readonly exit: JobExit | undefined;
   readonly running: RunningJob | undefined;
+  readonly stop: JobStop | undefined;
 }
 
 /** How long `stop` waits for the wrapper's own TERM → KILL before it takes the pane down itself. */
@@ -121,6 +124,7 @@ export class JobService {
         owner: folder.owner,
         meta,
         exit: await this.files.readExit(folder.owner, folder.id),
+        stop: await this.files.readStop(folder.owner, folder.id),
         running: alive.get(`${folder.owner}\n${folder.id}`),
       });
     }
@@ -138,6 +142,7 @@ export class JobService {
       state,
       startedAt: row.meta.startedAt,
       startedBy: row.meta.startedBy,
+      ...(row.stop === undefined ? {} : { stoppedBy: row.stop.stoppedBy }),
       ...(row.exit === undefined ? {} : { exitCode: row.exit.code, endedAt: row.exit.endedAt }),
       ...(row.exit?.signal === undefined ? {} : { signal: row.exit.signal }),
       outputBytes: await this.files.outputSize(owner, row.meta.id),
@@ -323,11 +328,14 @@ export class JobService {
    * once none of them is alive. A process that survives even SIGKILL is said plainly, as an error, and the job stays running: an
    * exit is never recorded over a live descendant. A job already ended is answered as it is.
    */
-  async stop(reference: string, key: string): Promise<JobView> {
+  async stop(reference: string, key: string, stoppedBy: JobStoppedBy): Promise<JobView> {
     const session = await this.session(reference);
     const row = await this.row(session.id, key);
     if (row.exit !== undefined || row.running === undefined) return await this.get(session.id, row.meta.id);
-    await this.files.requestStop(session.id, row.meta.id);
+    await this.files.requestStop(session.id, row.meta.id, {
+      stoppedBy,
+      at: instantFromEpochMs(this.clock.now()),
+    });
     for (let waited = 0; waited < STOP_WAIT_MS; waited += STOP_POLL_MS) {
       await this.options.sleep(STOP_POLL_MS);
       if ((await this.files.readExit(session.id, row.meta.id)) !== undefined) break;
