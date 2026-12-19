@@ -77,13 +77,13 @@ export function SiteDetail(props: SiteDetailProps): ReactNode {
         label="Sign-in sections"
         onSelect={onTab}
         selected={tab}
-        tabs={props.rules === undefined ? TABS : [...TABS, RULE_TAB]}
+        tabs={props.rules === undefined || signIn.place.kind !== 'terminal' ? TABS : [...TABS, RULE_TAB]}
       />
       {tab === 'method' ? <MethodTab {...props} /> : null}
       {tab === 'recipe' ? <RecipeTab {...props} /> : null}
       {tab === 'seen' ? <SeenTab {...props} /> : null}
       {tab === 'defaults' ? <DefaultsTab {...props} /> : null}
-      {tab === 'rule' && props.rules !== undefined ? (
+      {tab === 'rule' && props.rules !== undefined && signIn.place.kind === 'terminal' ? (
         <SignInRulePanel account={account} rules={props.rules} signIn={signIn} />
       ) : null}
     </section>
@@ -306,6 +306,11 @@ function RecipeTab({ signIn, ops, busy, error, rules }: SiteDetailProps): ReactN
                   </p>
                 ) : (
                   <RecipeDiff base={proposal.base} recipe={proposal.recipe} />
+                )}
+                {proposal.hosts === undefined ? null : (
+                  <p className="m-0 min-w-0 break-words text-cell text-fg" data-accounts-proposal-hosts="">
+                    Approving binds it to exactly: {proposal.hosts.join(', ')}
+                  </p>
                 )}
                 <div className="flex flex-wrap gap-2">
                   {proposal.unreadable === true ? null : (

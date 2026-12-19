@@ -72,7 +72,7 @@ G70	removed	access	-	-	grants	-
 G71	removed	access	-	-	grants	-
 G72	removed	access	-	-	grants	-
 G73	kept	repo-tooling	-	`scripts/validate/conflict-markers.sh`	grants	G73
-G74	kept	gate	access	behaviour as written	grants	G74
+G74	kept	gate	access	`unlockRequired(device)` (the device's own `unlock`)	grants	G74
 G75	kept	gate	access	`unlockValidityHours`	grants	G75
 G76	kept	access	gate	`state/unlocks.json`	grants	G76
 G77	kept	gate	access	behaviour as written	grants	G77
@@ -551,7 +551,7 @@ I226	kept	accounts	-	behaviour as written	input-requests	I226
 I227	kept	accounts	-	behaviour as written	input-requests	I227
 I228	kept	accounts	-	`grantMissLineFor`, `grantFilledLineFor`	input-requests	I228
 I229	kept	accounts	-	`sign-in-rules-terminal.1`, `program-changed`, `tool-not-covered`	input-requests	I229
-I230	kept	accounts	-	`preapprove`, `unavailable`	input-requests	I230
+I230	removed	accounts	-	-	input-requests	-
 I231	kept	accounts	-	`input.delivered`, `sign-in-rule-suspended`	input-requests	I231
 I232	kept	accounts	-	`code-without-sign-in`	input-requests	I232
 I233	kept	accounts	-	`no-history`	input-requests	I233
@@ -697,7 +697,7 @@ S127	kept	terminals	accounts,vault	behaviour as written	secrets	S127
 S128	kept	accounts	-	`sign-in-rules-damaged`, `sign-in-rules.json.damaged-<stamp>`	secrets	S128
 S129	kept	accounts	-	behaviour as written	secrets	S129
 S130	kept	accounts	-	behaviour as written	secrets	S130
-S131	kept	accounts	-	`account_propose` with `preapprove`	secrets	S131
+S131	removed	accounts	-	-	secrets	-
 S132	kept	accounts	-	`fy rules`	secrets	S132
 S133	removed	accounts	-	-	secrets	-
 S134	kept	accounts	-	behaviour as written	secrets	S134

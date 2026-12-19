@@ -11,7 +11,7 @@ import { SWITCH_OPTIONS } from '../../../app/lib/account-switch.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { type Call, fakeClient } from '../../support/app/fake-client.ts';
-import { RULE_ID, STAGE_ID, stagedRule, pageRule } from '../../support/app/sign-in-rule-fixtures.ts';
+import { RULE_ID, STAGE_ID, stagedRule, handRule } from '../../support/app/sign-in-rule-fixtures.ts';
 import { DAEMON, installShellAsk, onMachine, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 
 installShellAsk();
@@ -48,7 +48,7 @@ const draw = async (world: World = {}) => {
       return world.stage?.(call) ?? stagedRule({ fields: ['username', 'password'] });
     if (call.route === 'POST /v1/sign-in-rules/stages/:stage/commit') {
       seen.current = 'auto';
-      return pageRule({ id: RULE_ID as never });
+      return handRule({ id: RULE_ID as never });
     }
     if (call.route === 'DELETE /v1/sign-in-rules/stages/:stage') return { stage: STAGE_ID, dropped: true };
     if (call.route === 'PUT /v1/accounts/:id/switch')

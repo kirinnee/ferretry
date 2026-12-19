@@ -3,6 +3,7 @@ import {
   DEFAULT_WARDEN_CONFIG,
   WARDEN_CONFIG,
   WARDEN_JEV_KEY_REFERENCE,
+  wardenNamesJevKey,
   effectiveWardenConfig,
   type WardenFile,
 } from '../../contract/index.ts';
@@ -109,7 +110,7 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
 
   /** Whether the version in effect names the Jev key. A fact about a reference; the value is never read. */
   jevKeyNamed(): boolean {
-    return ((this.config.file(WARDEN_CONFIG) ?? {}) as WardenFile).jev?.key === WARDEN_JEV_KEY_REFERENCE;
+    return wardenNamesJevKey((this.config.file(WARDEN_CONFIG) ?? {}) as WardenFile);
   }
 
   /**

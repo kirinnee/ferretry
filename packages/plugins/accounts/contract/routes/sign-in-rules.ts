@@ -8,8 +8,6 @@ import {
   SignInRuleRevisionSchema,
   type SignInRuleStageId,
   SignInRuleStageIdSchema,
-  type SignInRuleSuggestionId,
-  SignInRuleSuggestionIdSchema,
   TwoFactorIdSchema,
 } from './account-ids.ts';
 import {
@@ -49,14 +47,18 @@ export {
   SignInRuleRevisionSchema,
   type SignInRuleStageId,
   SignInRuleStageIdSchema,
-  type SignInRuleSuggestionId,
-  SignInRuleSuggestionIdSchema,
 };
 
 /**
  * STANDING SIGN-IN RULES (docs/input-requests.md, "Standing rule fills"): one owner-signed permission for Ferretry to
  * fill ONE sign-in, for any ferret (unless the owner narrowed its scope), until it expires — at most 90 days for a page,
  * at most 7 for sudo, su or doas in a terminal.
+ *
+ * ## SINCE W1-12b ONLY SUDO, SU AND DOAS ARE MADE BY HAND
+ *
+ * A website sign-in's one automatic fill is the account switch (Use automatically): the daemon builds that rule itself
+ * ({@link SIGN_IN_SWITCH_LIFETIME_SECONDS}) and no route takes a page draft, so a page rule is never made, edited or
+ * revoked here. The page shapes below stay because the switch's own record is one.
  *
  * ## THE BODY IS SIGNED; EVERYTHING ELSE MAY ONLY NARROW
  *
@@ -82,8 +84,7 @@ export {
  *
  * ## THE FERRET LEARNS NOTHING ABOUT RULES
  *
- * Every shape here is the owner's. A ferret may only suggest one (`account.propose` with `preapprove`), which raises a
- * card that opens the owner's create sheet with nothing ticked.
+ * Every shape here is the owner's. A ferret cannot suggest a rule either (W1-12b): the tool that did is gone.
  */
 
 // ── Limits (one owner each) ─────────────────────────────────────────────────────────────────────────
@@ -122,10 +123,6 @@ export const SIGN_IN_RULE_CLOCK_SKEW_SECONDS = 300;
 export const SIGN_IN_RULE_MAX_USES = 1_000;
 /** How long a staged rule waits for its passkey: as long as the challenge it is answered with. */
 export const SIGN_IN_RULE_STAGE_TTL_SECONDS = PASSKEY_CHALLENGE_TTL_SECONDS;
-/** A ferret's suggestions: per session an hour, at most one pending per sign-in, each gone after a day. */
-export const SIGN_IN_RULE_SUGGESTIONS_PER_HOUR = 3;
-const SIGN_IN_RULE_SUGGESTION_TTL_DAYS = 1;
-export const SIGN_IN_RULE_SUGGESTION_TTL_SECONDS = SIGN_IN_RULE_SUGGESTION_TTL_DAYS * DAY_SECONDS;
 /** How many of the owner's own device taps that went through a sign-in needs before a rule can be made for it. */
 export const SIGN_IN_RULE_HISTORY_TAPS = 2;
 /** The most own-hand sign-ins an eligibility answer counts (it is a tally for the owner to read, not a limit). */
@@ -948,12 +945,6 @@ export const SignInRuleAccountRevokedSchema = z.strictObject({
   revoked: z.number().int().min(0).max(SIGN_IN_RULE_MAX),
 });
 
-/** `DELETE /v1/sign-in-rules/suggestions/:sid`: whether a waiting suggestion was there to dismiss. */
-export const SignInRuleSuggestionDismissedSchema = z.strictObject({
-  id: SignInRuleSuggestionIdSchema,
-  dismissed: z.boolean(),
-});
-
 // ── The link that opens a waiting rule (`fy rules add`) ──────────────────────────────────────────────
 
 const RULE_LINK_MACHINE_PARAMETER = 'machine';
@@ -991,33 +982,6 @@ export const ruleDeepLinkFromFragment = (
   const machine = DaemonIdSchema.safeParse(named);
   return machine.success ? { stage: stage.data, machine: machine.data } : null;
 };
-
-/** The longest reason of a ferret's suggestion the owner's sheet shows (redacted, one line). */
-export const SIGN_IN_RULE_SUGGESTION_WHY_MAX_CHARS = 300;
-
-/**
- * ONE FERRET'S SUGGESTION of a standing rule, as the owner's sheet reads it: the HOST the daemon drew from the
- * sign-in's own place (never a label or a username), the card it rides, and the ferret's reason, redacted and quoted.
- * It holds no stage, no proof and no field that could become a rule by itself.
- */
-export const SignInRuleSuggestionViewSchema = z.strictObject({
-  id: SignInRuleSuggestionIdSchema,
-  signIn: SignInIdSchema,
-  surface: z.enum(['page', 'terminal']),
-  host: z.string().min(1).max(200),
-  /** The ferret's own words, redacted by the vault redactor: faint, quoted, never the card's text. */
-  why: z.string().max(SIGN_IN_RULE_SUGGESTION_WHY_MAX_CHARS),
-  agenda: z.string().regex(/^A[1-9][0-9]*$/u),
-  raisedAt: InstantSchema,
-  expiresAt: InstantSchema,
-});
-export type SignInRuleSuggestionView = z.infer<typeof SignInRuleSuggestionViewSchema>;
-
-/** `GET /v1/sign-in-rules/suggestions`: the suggestions still waiting on the owner. */
-export const SignInRuleSuggestionListSchema = z.strictObject({
-  suggestions: z.array(SignInRuleSuggestionViewSchema).max(100),
-});
-export type SignInRuleSuggestionList = z.infer<typeof SignInRuleSuggestionListSchema>;
 
 /**
  * `POST /v1/sign-in-rules/:id/narrow`: drop the code, end earlier, or lower the cap. Needs no passkey, because it only
@@ -1157,6 +1121,8 @@ export const SIGN_IN_RULE_ERROR_CODES = {
   toolNotCovered: 'tool_not_covered',
   /** sudo, su or doas, on a machine that does not offer terminal rules ({@link terminalRulesOffered}). */
   terminalOff: 'terminal_off',
+  /** A page sign-in: its only automatic fill is the account switch (Use automatically), never a rule of its own (W1-12b). */
+  useSwitch: 'use_the_switch',
   /** The code was ticked, but the account has no 2FA key Ferretry makes codes for. */
   noCodeKey: 'no_code_key',
   /**
@@ -1207,6 +1173,7 @@ const SIGN_IN_RULE_INELIGIBLE = [
   'not-password',
   'tool-not-covered',
   'terminal-off',
+  'use-switch',
   'no-passkey',
 ] as const;
 export const SignInRuleIneligibleSchema = z.enum(SIGN_IN_RULE_INELIGIBLE);
@@ -1219,6 +1186,7 @@ export const SIGN_IN_RULE_INELIGIBLE_CODES = {
   'not-password': SIGN_IN_RULE_ERROR_CODES.notPassword,
   'tool-not-covered': SIGN_IN_RULE_ERROR_CODES.toolNotCovered,
   'terminal-off': SIGN_IN_RULE_ERROR_CODES.terminalOff,
+  'use-switch': SIGN_IN_RULE_ERROR_CODES.useSwitch,
   'no-passkey': SIGN_IN_RULE_ERROR_CODES.passkeyRequired,
 } as const satisfies Record<SignInRuleIneligible, string>;
 
@@ -1229,6 +1197,7 @@ export const SIGN_IN_RULE_INELIGIBLE_WORDS = {
   'not-password': 'Only a password sign-in can be pre-approved',
   'tool-not-covered': 'A standing rule covers a page sign-in, or sudo, su or doas in a terminal; not this program',
   'terminal-off': 'This machine does not offer standing rules for sudo, su or doas',
+  'use-switch': 'A website sign-in has no standing rule: turn on Use automatically for its account instead',
   'no-passkey': 'Add a passkey in Settings › Security first',
 } as const satisfies Record<SignInRuleIneligible, string>;
 

@@ -9,6 +9,7 @@
 import type { SavedLoginsProvider } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
 import {
+  OWNER_ONLY_SUMMARY_KEYS,
   AccountIdSchema,
   type AccountList,
   LoginEntryIdSchema,
@@ -50,11 +51,38 @@ export interface SavedLoginsDeps {
   readonly identities?: Pick<IdentityObserver, 'noticed'>;
 }
 
+/**
+ * What a sign-in's summary says that the Vault's own strict copy of the listing does not read: the hosts its recipe is bound to
+ * (W1-15). The Vault refuses a listing with a key it does not know ("Accounts answered a listing Ferretry cannot read"), and
+ * a card needs none of these, so they are left behind here and the Vault's schema stays as strict as it was.
+ */
+const SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ: ReadonlySet<string> = new Set(['recipeHosts', 'recipeNeedsApproval']);
+
 export class AccountsSavedLogins implements SavedLoginsProvider {
   constructor(private readonly deps: SavedLoginsDeps) {}
 
+  /**
+   * What the Vault is told of the saved accounts: names, sign-ins and which fields exist, and NOTHING of how the owner keeps
+   * them (kind, extra fields, recovery codes, a note: {@link OWNER_ONLY_SUMMARY_KEYS}). The Vault reads the list through its
+   * own strict copy of the shape, so those owner-only parts are left behind here.
+   */
   async listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>> {
-    return await this.deps.logins.accounts.list();
+    const { accounts, signIns } = await this.deps.logins.accounts.list();
+    const owned = new Set(OWNER_ONLY_SUMMARY_KEYS);
+    return {
+      accounts: accounts.map(
+        account =>
+          Object.fromEntries(
+            Object.entries(account).filter(([key]) => !owned.has(key)),
+          ) as unknown as AccountList['accounts'][number],
+      ),
+      signIns: signIns.map(
+        signIn =>
+          Object.fromEntries(
+            Object.entries(signIn).filter(([key]) => !SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ.has(key)),
+          ) as unknown as AccountList['signIns'][number],
+      ),
+    };
   }
 
   async fill(

@@ -24,6 +24,7 @@ import {
   SignInRuleNarrowSchema,
   type SignInRuleRecord,
   SignInRuleRecordSchema,
+  type SignInRuleSurface,
   type SignInRuleStaged,
   type SignInRuleStageId,
   type SignInRuleStageState,
@@ -222,6 +223,10 @@ function requireOwner(caller: PasteRuleCaller): Owner {
 const isSwitchRule = (record: SignInRuleRecord): boolean =>
   Date.parse(record.body.expiresAt) - Date.parse(record.body.createdAt) === SIGN_IN_SWITCH_LIFETIME_SECONDS * 1_000;
 
+/** A page rule that is not the account switch's own: no 5.0 path makes one, so one on disk is a leftover to retire (W1-12b). */
+const isHandMadePageRule = (record: SignInRuleRecord): boolean =>
+  record.body.surface === 'page' && !isSwitchRule(record);
+
 const randomRuleId = (): SignInRuleId => `sr_${randomBytes(12).toString('hex')}`;
 const randomStageId = (): SignInRuleStageId => `srs_${randomBytes(12).toString('hex')}`;
 /** 32 bytes from the system CSPRNG, as canonical unpadded base64url (43 characters). */
@@ -300,10 +305,46 @@ export class SignInRuleService {
         return;
       }
       // Still `loading` while every record is checked, so no list shows a rule as active before it was (secrev-1274a N3).
-      this.#records = document?.rules ?? [];
+      // A page rule that is not the account switch's own (W1-12b) is never taken into memory: nothing can fill from it, not
+      // even for the moment its removal is being written.
+      const all = document?.rules ?? [];
+      const handMade = all.filter(isHandMadePageRule);
+      this.#records = all.filter(each => !isHandMadePageRule(each));
       await this.#settle();
       this.#health = 'ok';
+      if (handMade.length > 0) await this.#retireHandMade(handMade);
     });
+  }
+
+  /**
+   * RETIRES THE HAND-MADE PAGE RULES a file still holds (W1-12b; 0 were in use). Fail closed: they were never loaded, and a
+   * file that cannot be written leaves memory without them and the file dirty, so the sweep and {@link flush} write the
+   * removal again. Each is audited, and the owner is told once, per account, what to turn on to keep signing in.
+   */
+  async #retireHandMade(handMade: readonly SignInRuleRecord[]): Promise<void> {
+    await this.#write(this.#records).catch(() => {
+      this.#dirty = true;
+      this.ports.warn(
+        'the standing rules file could not be rewritten; the removed page rules are retried at the next sweep',
+      );
+    });
+    for (const record of handMade) {
+      await this.#auditRule(record, 'sign-in-rule-revoked', { handMade: true }, { kind: 'host' }, 'daemon');
+      this.ports.warn(
+        `a standing rule for ${auditText(record.body.pins.account)} was removed; turn on Use automatically to keep signing in`,
+      );
+    }
+  }
+
+  /** The surface of one rule the file holds, or nothing: the routes refuse a page rule's edit (the switch owns it). */
+  surfaceOfRule(id: SignInRuleId): SignInRuleSurface | undefined {
+    return this.#records.find(each => each.body.id === id)?.body.surface;
+  }
+
+  /** The surface of one sign-in the accounts hold, or nothing when there is none (the stage then says not found). */
+  async surfaceOfSignIn(signIn: SignInId): Promise<SignInRuleSurface | undefined> {
+    const found = (await this.#listing()).signIns.find(each => each.id === signIn);
+    return found === undefined ? undefined : ruleSurfaceOf(found);
   }
 
   /**
@@ -600,11 +641,12 @@ export class SignInRuleService {
     if (this.#health !== 'ok') return undefined;
     const now = this.ports.clock.now();
     const pages = this.#records.filter(each => each.body.surface === 'page' && each.body.pins.account === account);
-    // EVERY page record of the account is looked at, not the first: any one paused pauses the switch, and only an active
-    // rule that is the switch's own (signed for its no-end lifetime, which a hand-made rule can't be) turns it on.
+    // The switch sees only its own record (W1-12b): a hand-made page rule is never made (the routes refuse it) and a leftover
+    // is retired at load. Still EVERY page record is looked at and only one signed for the switch's lifetime turns it on,
+    // so a record that slipped past both reads as no switch.
     const suspended = pages.find(each => each.suspended !== undefined)?.suspended;
     if (suspended !== undefined) return { kind: 'paused', because: suspended.because };
-    // An ended rule (a hand-made one that reached its end) is no switch: it reads as none, with nothing to say.
+    // An ended rule is no switch: it reads as none, with nothing to say.
     const active = pages.filter(each => signInRuleEffective(each, now).status === 'active');
     if (active.some(each => this.#idle(each))) return { kind: 'paused', because: 'unused' };
     return active.some(isSwitchRule) ? { kind: 'auto' } : undefined;
@@ -895,14 +937,25 @@ export class SignInRuleService {
     });
   }
 
-  /** Revokes every rule of one account (pinned to it, or on a sign-in it holds now), in one write. */
-  async revokeAccount(caller: PasteRuleCaller, account: AccountId): Promise<{ readonly revoked: number }> {
+  /**
+   * Revokes every rule of one account (pinned to it, or on a sign-in it holds now), in one write. `only` names the surface
+   * the caller may end: the route passes `terminal`, since a page rule is the switch's and ends only through it.
+   */
+  async revokeAccount(
+    caller: PasteRuleCaller,
+    account: AccountId,
+    only?: SignInRuleSurface,
+  ): Promise<{ readonly revoked: number }> {
     const owner = requireOwner(caller);
     this.#ready();
     const listing = await this.ports.accounts.listing().catch(() => undefined);
     return await this.#checked(async () => {
       const held = new Set(listing?.signIns.filter(each => each.account === account).map(each => each.id) ?? []);
-      const ending = this.#records.filter(each => each.body.pins.account === account || held.has(each.body.signIn));
+      const ending = this.#records.filter(
+        each =>
+          (each.body.pins.account === account || held.has(each.body.signIn)) &&
+          (only === undefined || each.body.surface === only),
+      );
       if (ending.length === 0) return { revoked: 0 };
       const ids = new Set(ending.map(each => each.body.id));
       await this.#write(this.#records.filter(each => !ids.has(each.body.id))).catch(this.#unsaved);
