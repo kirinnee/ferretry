@@ -17,7 +17,8 @@
     "./fy-render": "./src/fy-render/index.ts",
     "./references/grammar": "./src/references/grammar.ts",
     "./testing/browser": "./tests/support/browser/index.ts",
-    "./testing/settings-shell": "./tests/support/browser/settings-shell.tsx"
+    "./testing/settings-shell": "./tests/support/browser/settings-shell.tsx",
+    "./pair-client": "./src/connect/pair-client.ts"
   },
   "scripts": {
     "dev": "bun run build:fy-render-shell && vite",

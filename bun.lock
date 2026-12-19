@@ -903,10 +903,15 @@
     "packages/plugins/remotes": {
       "name": "@ferretry/plugin-remotes",
       "version": "5.0.0",
+      "bin": {
+        "fyw": "./agent/main.ts",
+      },
       "dependencies": {
+        "@ferretry/app": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-access": "workspace:*",
+        "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
       },
