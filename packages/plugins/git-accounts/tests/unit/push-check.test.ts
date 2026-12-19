@@ -583,3 +583,36 @@ describe('the push nudge (P10 poke)', () => {
     expect(await verbWith([], 0, true, async () => await new Promise(() => undefined))(invocation)).toBe(0);
   });
 });
+
+describe('a repository added from elsewhere', () => {
+  const withExtra = {
+    ...project,
+    extraRepos: [
+      {
+        path: '/srv/zinc',
+        commonDirectory: '/srv/zinc/.git',
+        addedAt: account.createdAt,
+        remote: 'https://github.com/acme/zinc',
+      },
+      { path: '/srv/bare', commonDirectory: '/srv/bare/.git', addedAt: account.createdAt },
+    ],
+  } as ProjectInfo;
+  test('pushes under the project’s account, and the policy allows it', async () => {
+    expect(projectWriteRefusal('acme/zinc', withExtra, account, [account])).toBeUndefined();
+    expect(
+      await check([withExtra]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/zinc'"] }),
+    ).toHaveProperty('argv');
+  });
+  test('a gh write to it is allowed too', () => {
+    expect(
+      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, withExtra, account, [account]),
+    ).toBeUndefined();
+  });
+  test('another remote is still refused, and so is one whose own remote was never read', async () => {
+    expect(projectWriteRefusal('acme/other', withExtra, account, [account])).toBe(refused);
+    expect(projectWriteRefusal('acme/bare', withExtra, account, [account])).toContain('not a repo of project app');
+    expect(
+      await check([withExtra]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/other'"] }),
+    ).toEqual({ refused });
+  });
+});

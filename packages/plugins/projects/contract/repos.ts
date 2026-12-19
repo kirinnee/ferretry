@@ -95,6 +95,18 @@ export const ExtraRepoSchema = z.strictObject({
    */
   commonDirectory: absoluteFolder,
   addedAt: InstantSchema,
+  /**
+   * Where `origin` pointed when it was added, as `https://<host>/<owner>/<name>` (never the remote as written: it may carry a
+   * token). Absent when the repository had no remote Ferretry can read: such a repository matches no remote.
+   */
+  remote: z.string().min(1).max(2048).optional(),
+  provider: z.enum(GIT_PROVIDERS).optional(),
+  /** The SSH nickname the remote was written with, when it resolves to GitHub (as on a scanned repository). */
+  via: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u, 'an SSH host is letters, digits, dots, hyphens and underscores')
+    .optional(),
+  viaPort: z.number().int().min(1).max(65_535).optional(),
 });
 export type ExtraRepo = z.infer<typeof ExtraRepoSchema>;
 

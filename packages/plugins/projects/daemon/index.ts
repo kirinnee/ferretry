@@ -21,6 +21,7 @@ import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
 import { reposRoutes } from './features/repos/index.ts';
+import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
@@ -53,6 +54,7 @@ export const implementProjects = (
         store: kernelStore(kernel.state),
         folders: machine,
         clock: kernel.clock,
+        hostOf: sshHostOf(kernel.spawn),
         newId: () => crypto.randomUUID(),
         registered: id => kernel.events.publish(ProjectRegistered, { id }),
         accountsChanged: id => kernel.events.publish(ProjectAccountsChanged, { id }),
@@ -104,27 +106,14 @@ export const implementProjects = (
         // One answer for every route about a project: a deleted one is "gone" (410), not "not found" (404).
         routes: goneRoutes(registry, {
           'GET /v1/projects': listRoute(registry),
-          'POST /v1/projects': registerRoute(registry, jobs, {
-            home: () => machine.home(),
-            record: () => {
-              const gate = uses.gate.current();
-              return gate === undefined ? undefined : async draft => await gate.audit(draft);
-            },
-            log: kernel.log,
-          }),
+          'POST /v1/projects': registerRoute(registry, jobs, { home: () => machine.home(), ...audited }),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'PATCH /v1/projects/:id': renameRoute(registry),
           'POST /v1/projects/:id/archive': archiveRoute(registry, audited, true),
           'POST /v1/projects/:id/unarchive': archiveRoute(registry, audited, false),
           'GET /v1/projects/:id/folder': folderRoute(registry, machine),
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
-          'DELETE /v1/projects/:id': removeRoute(removal, {
-            record: () => {
-              const gate = uses.gate.current();
-              return gate === undefined ? undefined : async draft => await gate.audit(draft);
-            },
-            log: kernel.log,
-          }),
+          'DELETE /v1/projects/:id': removeRoute(removal, audited),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
           'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
