@@ -1,6 +1,9 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   PutSecretBodySchema,
+  type PutSecretLimitsBody,
+  type SecretLimitsResult,
+  SecretLimitsResultSchema,
   RemovedSecretSchema,
   type SecretList,
   SecretListSchema,
@@ -36,6 +39,12 @@ export class RouteSecretGateway implements SecretGateway {
 
   async remove(name: string): Promise<void> {
     RemovedSecretSchema.parse(await this.client.call('DELETE /v1/secrets/:name', { params: { name } }));
+  }
+
+  async setLimits(name: string, body: PutSecretLimitsBody): Promise<SecretLimitsResult> {
+    return SecretLimitsResultSchema.parse(
+      await this.client.call('PUT /v1/secrets/:name/limits', { params: { name }, body }),
+    );
   }
 
   async use(request: SecretUseRequest): Promise<SecretUseResult> {

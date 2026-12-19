@@ -73,6 +73,7 @@ export default definePlugin({
   api: 5,
   core: false,
   chatSet: true,
+  simpleModeUi: 'hidden',
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
 

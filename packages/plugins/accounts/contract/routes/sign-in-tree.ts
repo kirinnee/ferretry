@@ -73,3 +73,13 @@ export type SignInChainRefusal = z.infer<typeof SignInChainRefusalSchema>;
 export type SignInChainResult =
   | { readonly ok: true; readonly chain: SignInChain }
   | { readonly ok: false; readonly refusal: SignInChainRefusal };
+
+/**
+ * `GET /v1/accounts/sign-in-trees` (W1-7): the owner's read of every profile's sign-in tree, one per browser profile that
+ * holds at least one sign-in, in profile key order. The same names, ids, places and times as the tree itself.
+ */
+export const SignInTreesViewSchema = z.strictObject({
+  v: z.literal(1),
+  trees: z.array(SignInTreeSchema).max(MAX_SIGN_IN_TREE_NODES).readonly(),
+});
+export type SignInTreesView = z.infer<typeof SignInTreesViewSchema>;

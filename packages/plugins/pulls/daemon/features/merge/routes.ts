@@ -30,6 +30,7 @@ import { actorOf, addressOf } from '../post/index.ts';
 import type { PostRefusal, Settled } from '../post/send.ts';
 import { sendEnqueue, type Queued } from './enqueue.ts';
 import { type Merged, sendMerge } from './send.ts';
+import { type MergeGateReader, readMergeOrder } from './order.ts';
 import { readMergeState } from './state.ts';
 
 const BODY_LIMIT = { maxBytes: 4 * 1024 } as const;
@@ -48,11 +49,18 @@ export interface MergeServices {
   readonly log: Pick<Log, 'error'>;
   /** The edge (P10): a merge went out (or may have), so look at the repository now. Fire and forget; it never throws. */
   readonly poke: (request: PokeRequest) => void;
+  /** Board's merge gate, for the project's repo order; nothing when Board is not there. */
+  readonly board: () => MergeGateReader | undefined;
 }
 
 /** What differs between the two writes this file makes; everything else (the guards and the audit) is shared. */
 interface Job<Done> {
-  readonly request: { readonly sha: string; readonly account: { readonly id: string; readonly login: string } };
+  readonly request: {
+    readonly sha: string;
+    readonly account: { readonly id: string; readonly login: string };
+    /** The person chose to go on although the project's repo order holds this pull request back. */
+    readonly anyway?: boolean | undefined;
+  };
   /** What the audit lines say besides the common ids. */
   readonly detail: Detail;
   readonly send: (
@@ -74,10 +82,13 @@ async function guarded<Done>(services: MergeServices, call: CallContext, job: Jo
   const { target, repo, number } = await addressOf(services, call);
   const record = services.record();
   const requestId = headerValue(call.request, 'x-fy-request-id')?.trim() ?? '';
+  // Set when the person went on although an earlier repo's PR was still open: every line after it says so.
+  let overrode = false;
   const detailOf = (extra: Detail) => ({
     repo: `${repo.owner}/${repo.name}`,
     number,
     ...job.detail,
+    ...(overrode ? { repoOrder: 'overridden' } : {}),
     requestId,
     account: target.account,
     ...extra,
@@ -112,6 +123,16 @@ async function guarded<Done>(services: MergeServices, call: CallContext, job: Jo
       `the account for this project changed to @${target.login}; check and merge again`,
       POST_CODES.accountChanged,
     );
+  }
+  // The project's repo order (#3576): a PR of a later repo waits while an earlier repo's PR of the same card is open. The person
+  // may go on anyway (they are the authority); a board that cannot be read does not stop them, since they could say so anyway.
+  const order = await readMergeOrder(services.board(), repo, number).catch(() => undefined);
+  if (order !== undefined) {
+    if (job.request.anyway !== true) {
+      await audit('refused', { reason: 'repo-order', waitsOn: order.waitsOn.join(', ') });
+      throw new NoEffectError(409, order.words, MERGE_CODES.repoOrder);
+    }
+    overrode = true;
   }
   try {
     await record({
@@ -251,7 +272,15 @@ export function mergeRoutes(services: MergeServices) {
       const { target, repo, number } = await addressOf(services, call);
       const read = await readMergeState(services.github, target.account, repo, number);
       if (!read.ok) throw new ApiError(read.error.status, read.error.message, read.error.code);
-      return jsonResponse(MergeStateSchema.parse({ ...read.value.state, fetchedAt: services.nowIso() }));
+      // What holds it back is shown beside the button (and asked about before merging anyway); an unreadable board shows nothing.
+      const order = await readMergeOrder(services.board(), repo, number).catch(() => undefined);
+      return jsonResponse(
+        MergeStateSchema.parse({
+          ...read.value.state,
+          ...(order === undefined ? {} : { order: { waitsOn: order.waitsOn, words: order.words } }),
+          fetchedAt: services.nowIso(),
+        }),
+      );
     }) satisfies RouteHandler,
   } satisfies Record<string, RouteHandler>;
 }
