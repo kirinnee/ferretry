@@ -69,9 +69,9 @@ import {
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, localChecks, runCheckpoint } from './checkpoint.ts';
-import { tripAsk, tripOutcome } from './breaker.ts';
+import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
-import { verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
+import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent } from './ledger.ts';
 import type {
   RoundBoard,
@@ -377,7 +377,7 @@ export class RoundRunner {
     const board = moved.moved
       ? `${entry.task} is now ${message.stage}.`
       : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
-    return `Rounds stopped after round ${String(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
+    return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
   }
 
   private passText(
@@ -636,12 +636,14 @@ export class RoundRunner {
           recipient: role.ferret,
           message: { type: 'text', text: headMovedLine(run.task, head, open), note: false, wake: true },
         });
-    await this.write(
+    const landed = await this.write(
       step,
       'moved',
       { headSha: head, visit: moved.visit, checkpoint: moved, state: 'reviewing' },
       wakes,
     );
+    // A verifier read the commit that is gone: it holds a loop slot for nothing, and the finding is verified afresh on the new visit.
+    if (landed !== undefined) await this.stopVerifiers(step, `round ${String(round.n)}: the head moved`);
   }
 
   // ── reviewing ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -734,6 +736,13 @@ export class RoundRunner {
         intent => intent.role === 'verifier' && intent.visit === visit && intent.ferret === null,
       ),
     };
+  }
+
+  /** Asks every live verifier of the round to stop (they are never judged by an old head). */
+  private async stopVerifiers(step: Step, why: string): Promise<void> {
+    for (const role of await this.deps.rounds.roles(step.run.task, step.round.n))
+      if (role.role === 'verifier' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
+        await this.deps.ferrets.stop(role.ferret, why);
   }
 
   /** True when no verifier is unfinished and none is still to start; otherwise starts the next (one a tick) and waits. */
@@ -860,10 +869,15 @@ export class RoundRunner {
     const plan = reviewPlanOf(facts);
     if (!plan.ok || !performance.ok)
       return await this.end(run, 'stopped', plan.ok ? 'the performance spec is not usable' : plan.error);
-    // An unfinished verify is a pending review: nothing is judged while one runs, and the judge is told so all the same.
-    const pending = (await this.verifiers(step, checkpoint.visit)).pending;
-    if (pending.length > 0)
+    // An unfinished verify is a pending review: nothing is judged while one runs, and the judge is told so all the same. A code-reading
+    // finding that has no verifier YET (it landed after the verifiers were counted) is just as pending: the round goes back to
+    // reviewing, where the next verifier is started, rather than judging it as a note.
+    const queue = await this.verifiers(step, checkpoint.visit);
+    const pending = [...queue.pending, ...queue.toStart.map(finding => pendingName(verifySlot(finding.id)))];
+    if (pending.length > 0) {
+      if (queue.toStart.length > 0) await this.write(step, 'verify-due', { state: 'reviewing' });
       return await this.waiting(step, checkpoint.visit, `verification is not finished: ${pending.join(', ')}`);
+    }
     const ledger = await this.ledgerOf(run, facts);
     const judgement = judgeRound({
       head,

@@ -64,6 +64,10 @@ export interface TripAsk {
   readonly options: readonly { readonly label: string; readonly description: string; readonly choice: OwnerChoice }[];
 }
 
+/** When a trip happened, in words: a trip before any round opened (a deadline that passed first) is "before its first round", never "after round 0". */
+export const stoppedWhen = (round: number): string =>
+  round === 0 ? 'before its first round' : `after round ${String(round)}`;
+
 export const tripAsk = (input: {
   readonly task: string;
   readonly generation: number;
@@ -73,7 +77,7 @@ export const tripAsk = (input: {
 }): TripAsk => ({
   task: input.task,
   key: `loops.trip:${input.task}:g${String(input.generation)}:${String(input.round)}`,
-  title: `${input.task} stopped after round ${String(input.round)}`,
+  title: `${input.task} stopped ${stoppedWhen(input.round)}`,
   why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.`,
   context: `Reasons: ${input.outcome.reasons.join(', ')}. The task is ${input.outcome.stage}. Read the rounds with \`fy round show ${input.task}\`.`,
   options: input.choices.map(choice => ({ choice, ...CHOICE_WORDS[choice] })),

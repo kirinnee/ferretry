@@ -726,6 +726,16 @@ export class RoundStore {
     )[0]?.issue;
   }
 
+  /** Every finding raised under an issue of this task, in the order raised (what a ruling on the issue weighs). */
+  async findingsOfIssue(task: string, issue: string): Promise<readonly Finding[]> {
+    return unwrap(
+      await this.db.read<FindingRow>(
+        `SELECT ${FINDING_COLUMNS} FROM findings WHERE task = ? AND issue = ? ORDER BY seq`,
+        [task, issue],
+      ),
+    ).map(findingOf);
+  }
+
   /** The latest finding raised under an issue of this task (what a ruling on the issue is built from), or `undefined`. */
   async latestFindingOf(task: string, issue: string): Promise<string | undefined> {
     return unwrap(
@@ -913,7 +923,8 @@ export class RoundStore {
       );
     const finding = await this.finding(task, request.findingId);
     if (finding === undefined) return err('stale');
-    const ruling = buildRuling({ finding, ...request });
+    const siblings = (await this.findingsOfIssue(task, finding.issue)).filter(other => other.id !== finding.id);
+    const ruling = buildRuling({ finding, siblings, ...request });
     const written = await this.store.write(
       { caller, requestId, payload: { op: 'ruling', task, ruling } },
       [
