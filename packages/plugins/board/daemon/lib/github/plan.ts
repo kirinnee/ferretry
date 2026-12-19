@@ -41,6 +41,16 @@ export const PROJECT_REMOTES_TTL_MS = 10 * 60_000;
 /** Branches no task's work is on: a session sitting on one of them names no PR. */
 export const SHARED_BRANCHES: ReadonlySet<string> = new Set(['main', 'master', 'trunk', 'develop', 'HEAD']);
 
+/** A GitHub issue's address: what `ask.source` is on a card the person made from an issue. */
+const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/u;
+
+/**
+ * Whether the person made this card from a GitHub issue. Such a card is only HELD by whichever ferret the board gave it
+ * to (Board needs a ferret to own a card), so that ferret's checked-out branch and `gh pr create` URLs are not this
+ * card's work: the watcher's "that session's one card" rule neither counts nor links it.
+ */
+export const isIssueCard = (task: Task): boolean => ISSUE_URL.test(task.ask.source);
+
 /** A delay moved by up to {@link WATCH_JITTER} either way; `random` is in [0, 1). */
 export const jittered = (ms: number, random: number): number => Math.round(ms * (1 + (random * 2 - 1) * WATCH_JITTER));
 

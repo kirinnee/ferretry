@@ -130,6 +130,7 @@ export default implementDaemon(manifest, {
       heldBy: world.heldBy,
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.lanes.projectOf(ferret),
+      mergeGate: async pr => await service.mergeGate(pr),
     };
 
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────

@@ -39,6 +39,7 @@ import {
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   taskCategory,
+  isIssueCard,
   isLinkable,
   isSettled,
   isWatched,
@@ -238,6 +239,8 @@ export class GitHubWatcher {
     const linkable = watched.filter(task => isLinkable(task, laneSets));
     const assigned = new Map<string, number>();
     for (const task of linkable) {
+      // A card made from an issue is held by a ferret that is working on something else: it never counts toward that ferret's cards.
+      if (isIssueCard(task)) continue;
       const session = effectiveAssignee(task);
       assigned.set(session, (assigned.get(session) ?? 0) + 1);
     }
@@ -257,7 +260,7 @@ export class GitHubWatcher {
               because: `its head branch ${task.links.branch as string} is the task's branch`,
             }));
       // A task that already has its PR needs no guess at one: its ferret's folder and transcript are not looked at.
-      const own = assigned.get(session) === 1 && task.links.prs.length === 0;
+      const own = !isIssueCard(task) && assigned.get(session) === 1 && task.links.prs.length === 0;
       if (own) looked.add(task.id);
       const work = own ? await this.ferretWork(task.id, session) : NO_WORK;
       if (work.branch !== null) {

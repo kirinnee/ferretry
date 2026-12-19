@@ -390,6 +390,41 @@ describe('GitHubWatcher: auto-link', () => {
     should(shared.gh.calls).be.empty();
   });
 
+  it("should not link the holder's branch to a card made from an issue, and keep the holder's own card linkable", async () => {
+    const answerWith = repoAnswer({ branches: [[prNode(960, { head: 'feat/w' })]] });
+    const issue = withLinks([], {
+      id: 'F9',
+      assignee: 'worker',
+      ask: { text: 'Look at GitHub issue o/r#40', source: 'https://github.com/o/r/issues/40' },
+    });
+    const subject = rig({
+      cards: [withLinks([], { assignee: 'worker' }), issue],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+      gh: new FakeGh(answerWith),
+    });
+    await subject.watcher.tick();
+    // The holder has two cards, yet only the real one counts: its PR is linked, the issue card gets nothing.
+    should(subject.stored().links.prs.map(pr => pr.number)).deepEqual([960]);
+    should(subject.stored('F9').links.prs).be.empty();
+  });
+
+  it('should look at no work for a card made from an issue even when it is its holder’s only card', async () => {
+    const subject = rig({
+      cards: [
+        withLinks([], {
+          assignee: 'worker',
+          ask: { text: 'Look at GitHub issue o/r#40', source: 'https://github.com/o/r/issues/40' },
+        }),
+      ],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+    });
+    await subject.watcher.tick();
+    should(subject.gh.calls).be.empty();
+    should(subject.asked).deepEqual({ tails: 0, git: 0 });
+  });
+
   it('should look for no branch where the session sits on a shared branch, has no folder, or cannot be read', async () => {
     const subject = rig({
       cards: [
