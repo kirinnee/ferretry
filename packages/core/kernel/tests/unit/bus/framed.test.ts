@@ -113,6 +113,25 @@ describe('reading frames', () => {
 });
 
 describe('writing frames', () => {
+  test('a link closing during a failed write releases the outbox instead of reconstructing it after close', () => {
+    // Arrange: a caught synchronous pipe failure can report close from inside write.
+    const { link, transport, closed } = make();
+    link.write = () => {
+      link.end();
+      return 0;
+    };
+
+    // Act
+    const actual = transport.send({ text: 'a pending write' });
+
+    // Assert: this white-box tier checks the bounded outbox is released on every close path.
+    expect(actual).toBe('closed');
+    expect(closed).toHaveLength(1);
+    const outbox = transport as unknown as { queue: readonly Uint8Array[]; queued: number };
+    expect(outbox.queue).toHaveLength(0);
+    expect(outbox.queued).toBe(0);
+  });
+
   test('a frame goes out with its length in front, and measuring first does not encode twice', () => {
     const { link, transport } = make();
     const frame = { hello: 'world' };

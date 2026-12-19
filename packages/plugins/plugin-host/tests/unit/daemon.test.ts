@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
-import { device, ferret, fixedClock, owner, testHost } from '@ferretry/kernel/testing';
+import { device, ferret, fixedClock, owner, ownerWithPasskey, testHost } from '@ferretry/kernel/testing';
 import { PluginListChanged, PluginListSchema } from '../../contract/index.ts';
 import { PLUGIN_HOST_BOOT_JOB, PLUGIN_HOST_SCAN_JOB, pluginHostDaemon } from '../../daemon/index.ts';
 import { FakeBundler, FakeLauncher, manifestText, MemoryCopies, MemoryFolders } from './support.ts';
@@ -80,10 +81,70 @@ describe('the routes', () => {
     const review = await host.request('GET', '/v1/plugins/added/standup/review', { as: owner() });
     expect(review.status).toBe(200);
     expect((review.json() as { stat: unknown[] }).stat).toHaveLength(2);
-    const approved = await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash } });
+    const approved = await host.request('POST', '/v1/plugins/added/standup/approve', {
+      as: ownerWithPasskey(),
+      body: { hash },
+    });
     expect(approved.status).toBe(200);
     expect(launcher.started).toHaveLength(1);
     expect(host.published.some(entry => entry.event === PluginListChanged.name)).toBe(true);
+    await host.stop();
+  });
+
+  test('approving asks a fresh approve-plugin passkey of EVERY caller, bound to the plugin and the hash read (owner ruling 2026-12-17)', async () => {
+    const { host, launcher, add } = await boot();
+    await add(DAEMON_FILES);
+    await host.runJob(PLUGIN_HOST_SCAN_JOB);
+    await host.settle();
+    const added = (await host.request('GET', '/v1/plugins/added', { as: owner() })).json() as {
+      plugins: { pending?: { hash: string } }[];
+    };
+    const hash = added.plugins[0]!.pending!.hash;
+
+    // The machine's own token, with no proof: told which act to confirm, and nothing was built or started.
+    const bare = await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash } });
+    expect(bare.status).toBe(403);
+    expect(bare.json()).toMatchObject({
+      code: STEP_UP_REQUIRED_CODE,
+      demand: { capability: 'fleet', axis: 'configure', act: 'approve-plugin' },
+    });
+    expect(launcher.started).toHaveLength(0);
+
+    // A caller whose claim is refused is refused the same way.
+    const refused = await host.request('POST', '/v1/plugins/added/standup/approve', {
+      as: ownerWithPasskey(() => false),
+      body: { hash },
+    });
+    expect(refused.status).toBe(403);
+    expect(launcher.started).toHaveLength(0);
+
+    // With the proof, the route claims exactly this act, for exactly this plugin at exactly this hash.
+    const claims: (readonly unknown[])[] = [];
+    const approved = await host.request('POST', '/v1/plugins/added/standup/approve', {
+      as: ownerWithPasskey((...claim) => {
+        claims.push(claim);
+        return true;
+      }),
+      body: { hash },
+    });
+    expect(approved.status).toBe(200);
+    expect(claims).toEqual([[STEP_UP_ACTS.approvePlugin, `standup@${hash}`]]);
+    expect(launcher.started).toHaveLength(1);
+    await host.stop();
+  });
+
+  test('rejecting and removing take away, so they ask no passkey', async () => {
+    const { host, add } = await boot();
+    await add(DAEMON_FILES);
+    await host.runJob(PLUGIN_HOST_SCAN_JOB);
+    await host.settle();
+    const added = (await host.request('GET', '/v1/plugins/added', { as: owner() })).json() as {
+      plugins: { pending?: { hash: string } }[];
+    };
+    const hash = added.plugins[0]!.pending!.hash;
+    expect(
+      (await host.request('POST', '/v1/plugins/added/standup/reject', { as: owner(), body: { hash } })).status,
+    ).toBe(200);
     await host.stop();
   });
 
@@ -96,7 +157,7 @@ describe('the routes', () => {
         plugins: { pending: { hash: string } }[];
       }
     ).plugins[0]!.pending.hash;
-    await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash } });
+    await host.request('POST', '/v1/plugins/added/standup/approve', { as: ownerWithPasskey(), body: { hash } });
     launcher.started[0]!.channel.autoReady = true;
     const call = host.request('GET', '/v1/standup/hello', { as: owner() });
     await host.settle();
@@ -123,7 +184,7 @@ describe('the routes', () => {
         plugins: { pending: { hash: string } }[];
       }
     ).plugins[0]!.pending.hash;
-    await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash } });
+    await host.request('POST', '/v1/plugins/added/standup/approve', { as: ownerWithPasskey(), body: { hash } });
     const posted = host.request('POST', '/v1/standup/note', { as: owner(), body: { text: 'hello' } });
     await host.settle();
     const sent = launcher.started[0]!.channel.sent.find(message => message.t === 'req');
@@ -212,7 +273,7 @@ describe('the routes', () => {
     const second = (
       (await host.request('GET', '/v1/plugins/added/standup', { as: owner() })).json() as { pending: { hash: string } }
     ).pending.hash;
-    await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash: second } });
+    await host.request('POST', '/v1/plugins/added/standup/approve', { as: ownerWithPasskey(), body: { hash: second } });
     const list = PluginListSchema.parse(
       (await host.request('GET', '/v1/plugins/list', { as: device('phone') })).json(),
     );
@@ -233,7 +294,7 @@ describe('the routes', () => {
         plugins: { pending: { hash: string } }[];
       }
     ).plugins[0]!.pending.hash;
-    await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash } });
+    await host.request('POST', '/v1/plugins/added/standup/approve', { as: ownerWithPasskey(), body: { hash } });
     const hanging = host.request('GET', '/v1/standup/hello', { as: owner() });
     await host.settle();
     launcher.started[0]!.channel.end('killed mid-request');
@@ -252,7 +313,7 @@ describe('the routes', () => {
       }
     ).plugins[0]!.pending.hash;
     launcher.failWith = 'boom';
-    await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash } });
+    await host.request('POST', '/v1/plugins/added/standup/approve', { as: ownerWithPasskey(), body: { hash } });
     expect(gate.audits.filter(line => (line.event as string).endsWith('parked')).length).toBeLessThanOrEqual(1);
     await host.stop();
   });

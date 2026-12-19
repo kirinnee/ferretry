@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { keeper, type Keeper } from './job-keeper.ts';
 import { waitForValue } from './wait-for.ts';
 
+const owner = { by: 'owner' } as const;
+
 /** Whether the process is a live one (a zombie waiting to be reaped is already dead). */
 export const alive = async (pid: number): Promise<boolean> => {
   const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
@@ -74,7 +76,7 @@ export async function stopThreeDeepTree(kept: Keeper[], homes: string[]): Promis
   })();
   try {
     const began = performance.now();
-    const stopped = await jobs.stop('ferret-a', job.id);
+    const stopped = await jobs.stop('ferret-a', job.id, owner);
     const tookMs = performance.now() - began;
     return {
       stoppedState: stopped.state,

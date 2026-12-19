@@ -68,7 +68,7 @@ describe('export stops the ferret politely, and complete turns the source into a
     const result = await w.relocation.export(FERRET, (await w.offer()).offer);
     await w.relocation.complete(result.exportId, { to: { daemonId: w.targetIdentity.daemonId, ferretId: 'f-on-b' } });
     expect(() => w.relocation.chunk(result.exportId, 0)).toThrow();
-    expect((await refusal(w.relocation.preflight(FERRET, w.targetIdentity.daemonId)))?.code).toBe('already_moved');
+    expect((await refusal(w.relocation.preflight(FERRET, (await w.offer()).offer)))?.code).toBe('already_moved');
   });
 
   test('complete for another machine than the one the export was sealed for is refused', async () => {
