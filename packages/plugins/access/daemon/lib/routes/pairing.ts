@@ -227,7 +227,7 @@ export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSu
         // what it holds itself, by the same rule a device widen reads (`mayWiden`), so a remote device
         // that does not hold everything mints a `limited` code or none. At the machine anything goes.
         const presentation = presentationIn(context);
-        if (grantSet === 'full' && !holdsEverything(grants.mayWiden(presentation)))
+        if (grantSet !== 'limited' && !holdsEverything(grants.mayWiden(presentation)))
           return errorResponse(
             403,
             'this device does not hold every capability, so it cannot pair a device with full access; pair it with limited access, or run `pair` at the machine',

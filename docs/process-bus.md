@@ -45,7 +45,7 @@ So an approval covers exactly one hash.
 
 | `t`             | Direction         | Carries                                                                                  |
 | --------------- | ----------------- | ---------------------------------------------------------------------------------------- |
-| `hello`         | process → host    | protocol, build hash, identity                                                           |
+| `hello`         | process → host    | protocol, build hash, identity (a linked host's instance must be the id its key proved)  |
 | `welcome`       | host → process    | grants, host methods it may call, limits (beat per kind), crash budget                   |
 | `refused`       | host → process    | code + sentence, then close                                                              |
 | `req`           | both              | **id + caller (required)**, method, body, deadline, `fence` on a fenced method           |

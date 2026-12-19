@@ -144,6 +144,17 @@ describe('pair --open', () => {
   });
 });
 
+describe('pair --host', () => {
+  it('should mint the host set under --host', async () => {
+    // Arrange + Act
+    const { code, gateway } = run(['--host', '--no-wait']);
+    await code;
+
+    // Assert
+    should(gateway.mintedWith).eql(['host']);
+  });
+});
+
 describe('pair --limited', () => {
   it('should mint the full set unless asked', async () => {
     // Arrange + Act

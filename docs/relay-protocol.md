@@ -4314,7 +4314,8 @@ more legible than a request session's; nothing about a frame's content, kind or 
   key at the engine; the reconnecting link, the carrier walk and the id forwarder are the next change.
 - **GAP — no relay dial.** The direct carrier exists; a relay carrier for a host (claim-less client side of §5) is not written, so today a link
   reaches the daemon only where the direct address does.
-- **GAP — who a host is.** The daemon's `link` mode answers for no key until the gate provides one: pairing a host, its principal, its audit
-  rows and the key's storage at rest are the Tail host identity's, not this section's.
-- **GAP — nothing mounts it yet.** No process opens a link and the daemon wires no link service at boot; hosted processes and the Tail host
-  are what do.
+- **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
+  `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
+  folder (a declared gap against a phone's non-extractable key).
+- **GAP — nothing mounts the dispatch yet.** The daemon serves the `link` mode but builds no link dispatch at boot, and `fyd` has no `tails link`
+  command: the Tail host in `fyd` (FT-7b) wires both. Until then a `link` credential is refused like an unknown holder.

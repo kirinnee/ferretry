@@ -36,6 +36,9 @@ export default implementDaemon(manifest, {
     const access = new AccessRuntime({
       kernel: ctx.kernel,
       gate: ctx.needs.gate,
+      hosts: {
+        enroll: async input => (await ctx.uses.hosts.current()?.enroll(input)) ?? { ok: false, refusal: 'not-saved' },
+      },
       connections: () => ctx.uses.connections.current(),
       host: pendingHost,
       stages: act => {

@@ -306,11 +306,12 @@ export type PairingResponse = z.infer<typeof PairingResponseSchema>;
  *   Minting one remotely needs a device that holds every capability itself, so no device can mint a
  *   code that gives a new device more than it holds.
  * - `limited` — `LIMITED_DEVICE_GRANTS`, `fleet.use` only (`fy pair --limited`), widened later per device.
+ * - `host` — NOT a device: the redeeming key is paired as a linked Tail host (`fy pair --host`), holding `tails.link` only, kept by Gate.
  *
  * It travels with the CODE, held by the daemon. The QR and the link carry nothing extra, so the fragment
  * stays the one-version `v1` shape and a code says nothing about what it grants to whoever reads it.
  */
-export const PAIRING_GRANT_SETS = ['full', 'limited'] as const;
+export const PAIRING_GRANT_SETS = ['full', 'limited', 'host'] as const;
 export type PairingGrantSet = (typeof PAIRING_GRANT_SETS)[number];
 export const PairingGrantSetSchema = z.enum(PAIRING_GRANT_SETS);
 

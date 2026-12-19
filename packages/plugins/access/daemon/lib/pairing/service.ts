@@ -1,3 +1,5 @@
+import type { HostEnroller } from '@ferretry/core-gate/contract';
+import { pairHost } from './host-grant.ts';
 import {
   type Advertisement,
   type CapabilityGrants,
@@ -398,6 +400,8 @@ interface PairingServiceOptions {
   readonly connections?: DeviceConnectionRevoker;
   /** See {@link PairingGrantObserver}. */
   readonly onGranted?: PairingGrantObserver;
+  /** Gate's host registry: where a `--host` code's redemption pairs the host instead of a device. */
+  readonly hosts?: HostEnroller;
   /**
    * Where a revocation somebody ASKED for is written down, in the owner's grant journal.
    *
@@ -912,6 +916,8 @@ export class PairingService {
     // concurrent call therefore sees no active code and cannot enter the successful branch.
     this.active = undefined;
     this.liveWindow.close(active.pairingId);
+    const hostId = active.grants === 'host' ? await pairHost(this.options.hosts, deviceName, publicKey) : undefined;
+    if (active.grants === 'host' && hostId === undefined) return REFUSED;
     const createdAt = instant(now);
     const record: PairingDeviceRecord = {
       id: this.options.cryptography.deviceId(),
@@ -928,8 +934,8 @@ export class PairingService {
     };
 
     try {
-      await this.options.devices.add(record);
-      this.options.credentials.add(record);
+      if (hostId === undefined) await this.options.devices.add(record);
+      if (hostId === undefined) this.options.credentials.add(record);
     } catch {
       this.expire(active);
       return REFUSED;
@@ -944,21 +950,18 @@ export class PairingService {
     });
     // After the grant is persisted, and unable to undo it: see {@link PairingGrantObserver}.
     try {
-      await this.options.onGranted?.({ deviceId: record.id, deviceName, carrier, createdAt });
+      if (hostId === undefined) await this.options.onGranted?.({ deviceId: record.id, deviceName, carrier, createdAt });
     } catch {
       // The observer reports its own failures; the device is paired either way.
     }
     return {
       kind: 'paired',
       response: PairingResponseSchema.parse({
-        deviceId: record.id,
+        deviceId: hostId ?? record.id,
         daemonId: this.daemonId,
         daemonName: this.daemonName,
         capabilities: this.capabilities,
-        // The one set this daemon resolved at boot, projected for the wire — the same reference the
-        // refresh route holds, so a device's first answer and its next one cannot disagree. It cannot
-        // fail this parse: the constructor already refused a set this schema would reject, which is
-        // what keeps a bad carrier from being discovered after the code has been spent.
+        // The one set resolved at boot, the same reference the refresh route holds; the constructor already checked it.
         carriers: this.options.carriers.current(),
         idleExpiryDays: this.options.idleExpiryDays?.() ?? DEVICE_IDLE_EXPIRY_DAYS,
       }),

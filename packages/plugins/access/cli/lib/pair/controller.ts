@@ -6,6 +6,7 @@ import {
   pairingMintOutcome,
 } from '../../../contract/index.ts';
 import { localOnlyNotice, refusalNotice } from '../../shell.ts';
+import { renderHostInvitation } from './host-invitation.ts';
 import { checkedPairUrl, pairingDaemonHost } from './link.ts';
 import type {
   IBrowserOpener,
@@ -63,6 +64,8 @@ export interface PairOptions {
   readonly open?: boolean;
   /** Mint a code whose device can only read the fleet and chat — `fy pair --limited`. */
   readonly limited?: boolean;
+  /** Mint a code that pairs a Tail host, not a device — `fy pair --host`. */
+  readonly host?: boolean;
 }
 
 export interface PairDeps {
@@ -103,9 +106,10 @@ export class PairController {
   async pair(options: PairOptions): Promise<void> {
     // First, before anything can fail: a pairing that cannot reach its daemon should still leave the host clean.
     await this.deps.redirectSweeper.sweep();
-    const requestedGrants = options.limited === true ? 'limited' : 'full';
+    const requestedGrants = options.host === true ? 'host' : options.limited === true ? 'limited' : 'full';
     const mint = await this.deps.gateway.mint(requestedGrants);
     const remainingMs = this.#lifespan(mint);
+    if (options.host === true) return await this.#pairHost(mint, remainingMs, options);
     const outcome = pairingMintOutcome(mint);
     const offer = await this.#offer(outcome, options);
     this.deps.screen.write(
@@ -133,7 +137,18 @@ export class PairController {
     }
     // `--no-wait` is for a script that wants the screen and nothing else; there is no one to tell.
     if (options.wait === false) return;
-    await this.#watch(mint, offer, outcome.kind === 'invitation' ? pairingDaemonHost(outcome.daemonUrl) : undefined);
+    await this.#watch(
+      mint,
+      offer.kind,
+      outcome.kind === 'invitation' ? pairingDaemonHost(outcome.daemonUrl) : undefined,
+    );
+  }
+
+  /** A host code: the code and the command to type on the other machine, no QR and no link. */
+  async #pairHost(mint: PairingCodeMintResponse, remainingMs: number, options: PairOptions): Promise<void> {
+    this.deps.screen.write(renderHostInvitation(mint, remainingMs));
+    if (options.wait === false) return;
+    await this.#watch(mint, 'local-only', undefined);
   }
 
   /**
@@ -199,11 +214,15 @@ export class PairController {
   }
 
   /** Count the code down, and say which of the three endings happened. */
-  async #watch(mint: PairingCodeMintResponse, offer: PairingOffer, daemonHost: string | undefined): Promise<void> {
+  async #watch(
+    mint: PairingCodeMintResponse,
+    offerKind: PairingOffer['kind'],
+    daemonHost: string | undefined,
+  ): Promise<void> {
     const deadline = Date.parse(mint.expiresAt);
     let unanswered: string | undefined;
     while (this.deps.clock.now() < deadline) {
-      this.deps.progress.start(renderWaiting(deadline - this.deps.clock.now(), offer.kind));
+      this.deps.progress.start(renderWaiting(deadline - this.deps.clock.now(), offerKind));
       try {
         const status = await this.deps.gateway.status(mint.pairingId);
         if (status.status === 'redeemed') {

@@ -1,4 +1,4 @@
-import { type ConfigDef, defineState } from '@ferretry/kernel/contract';
+import { type ConfigDef, defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import {
   AdminTokenFile,
@@ -13,6 +13,8 @@ import {
   GatePolicyChanged,
   GatePort,
   GrantAuditEntryViewSchema,
+  HostsFile,
+  HostsPort,
   StepUp,
   WardenTokenFile,
 } from './contract/index.ts';
@@ -77,7 +79,7 @@ export default definePlugin({
     { word: 'local', means: "arrived through this machine's own listener", insteadOf: ['loopback'] },
     { word: 'audit', means: 'the record of security acts', insteadOf: ['security log'] },
   ],
-  provides: { gate: GatePort, admission: AdmissionPort },
+  provides: { gate: GatePort, admission: AdmissionPort, hosts: HostsPort },
   actions: {
     routes: [
       // The log is not only the device list: it says which secrets were used and which terminals were typed into, so
@@ -136,6 +138,35 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT_KINDS['grants.changed'] },
         guard: { none: 'capability names, booleans and refusal reasons only' },
+      }),
+      // Linked Tail hosts (FT-5). The registry records host.paired / host.linked / host.revoked itself, with the host as
+      // the actor for a link and the credential's actor for a revoke, so no route-table row would be a second record.
+      route('GET /v1/hosts', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('pairing', 'configure'),
+        noStore: true,
+        audit: { skip: 'reading the paired hosts is not itself a security act' },
+        guard: { none: 'host ids, names and times only; never a host key' },
+      }),
+      route('DELETE /v1/hosts/:id', {
+        naturallyIdempotent: 'revoking a host already revoked answers 404 and changes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('pairing', 'configure'),
+        noStore: true,
+        audit: { skip: 'the host registry records host.revoked itself' },
+        guard: { none: 'the host id only' },
+      }),
+      // At the machine only: the Tail host on THIS machine pairs itself with the admin token, decided by how the call arrived.
+      route('POST /v1/hosts/local', {
+        naturallyIdempotent: 'the same key again answers the host already paired; another key replaces it',
+        minimum: 'admin-token',
+        caller: 'any',
+        privilegedOnly: true,
+        noStore: true,
+        audit: { skip: 'the host registry records host.paired and host.revoked itself' },
+        guard: { none: 'a host name and its PUBLIC key; the answer carries neither a secret nor the key' },
       }),
     ],
     cli: [
@@ -202,6 +233,7 @@ export default definePlugin({
       AuditKeptFile,
       AuditKeptRotatedFile,
       GrantAuditFile,
+      HostsFile,
     ],
     // Cast: the leaf's `DataSection.config` is `ConfigDef<unknown>[]`, contravariant in `loosens`, so no typed config
     // fits it. Reported to the lead (a leaf change: `ConfigDef<any>`); drop the cast when it lands.
@@ -210,5 +242,6 @@ export default definePlugin({
   },
   hooks: {
     offers: [{ hook: Credentials }, { hook: StepUp }, { hook: Bearers }],
+    takes: [{ hook: SessionModes, key: 'link' }],
   },
 });

@@ -22,6 +22,9 @@ type AuditRecordView = AuditView['records'][number];
 const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'device.paired': 'A device was paired',
   'device.revoked': 'A device was removed',
+  'host.paired': 'A Tail host was paired',
+  'host.linked': 'A paired Tail host opened its link',
+  'host.revoked': 'A paired Tail host was revoked, and its link ended',
   'device.expired': 'A device’s access expired',
   'device.key-rotated': 'A device’s key was replaced',
   'pairing.code-minted': 'A pairing code was made',
@@ -110,12 +113,19 @@ function localTime(at: string): string {
   return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+/** A linked Tail host on another machine: named as one, never as this computer, with its short id. */
+function describeLinkedHost(actor: AuditActor): string {
+  const id = actor.deviceId === undefined ? '' : ` (${auditShortId(actor.deviceId)})`;
+  return actor.deviceName === undefined ? `a linked host${id}` : `linked host “${actor.deviceName}”${id}`;
+}
+
 /** Who did it, in words. A device's name is untrusted text: quoted, marked as a device, with a short id. */
 export function describeActor(actor: AuditActor): string {
   if (actor.kind === 'host') return 'this computer';
   if (actor.kind === 'connector') return 'a remote MCP connector';
   if (actor.kind === 'warden') return 'a supervising agent';
   if (actor.kind === 'anonymous') return 'someone who is not paired';
+  if (actor.kind === 'linked-host') return describeLinkedHost(actor);
   const id = actor.deviceId === undefined ? '' : ` (${auditShortId(actor.deviceId)})`;
   if (actor.deviceName !== undefined) return `device “${actor.deviceName}”${id}`;
   return actor.deviceId === undefined ? 'a paired device' : `device ${auditShortId(actor.deviceId)}`;

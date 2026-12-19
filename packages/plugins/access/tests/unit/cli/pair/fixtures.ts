@@ -272,6 +272,9 @@ export const LIMITED_MINT: PairingCodeMintResponse = PairingCodeMintResponseSche
   grants: 'limited',
 });
 
+/** A mint whose daemon echoes that the code pairs a Tail host, and so carries a link for the host's machine. */
+export const HOST_MINT: PairingCodeMintResponse = PairingCodeMintResponseSchema.parse({ ...MINT, grants: 'host' });
+
 /** A sweeper that counts how often it was asked, and records what the pairing had done by then. */
 export class RecordingRedirectSweeper implements IPairRedirectSweeper {
   sweeps = 0;
