@@ -88,9 +88,7 @@ describe("a fail reads only the task's own row: a deadline overrides every wait"
     const report = await r.planner.tick();
     expect(report.failed).toEqual(['F2']);
     // a fresh plan, from the ferrets as they are now, says the same
-    expect((await rig([named('F1'), overdue({ assignee: 'a' })]).planner.preview()).plan?.failed).toEqual([
-      { card: 'F2', why: 'deadline passed' },
-    ]);
+    expect((await rig([named('F1'), overdue({ assignee: 'a' })]).planner.preview()).failed).toEqual(['F2']);
   });
 
   test('a lane file damaged between the read and the commit changes nothing for a task in P (GPT #3 probe)', async () => {
@@ -368,7 +366,7 @@ describe('the preview shows what the next tick does, and writes nothing', () => 
     const report = await r.planner.preview();
     expect(report.failed).toEqual(['F1', 'F2']);
     // Part D judges only a task waiting for a slot or running: F2 returns to the spec, which is not its phase
-    expect(report.plan?.failed).toEqual([{ card: 'F1', why: 'deadline passed' }]);
+    expect(report.plan?.failed).toEqual([]);
     expect(r.writes).toEqual([]);
     expect(stageOf(r, 'F1')).toBe('work');
   });

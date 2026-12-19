@@ -10,6 +10,7 @@ import {
   BoardChanged,
   type BoardConfig,
   DEFAULT_WORK_CONFIG,
+  type RoundRole,
   RoundRoleSchema,
   type RoundRolesSource,
   type Task,
@@ -76,20 +77,12 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanJob => {
       ),
     laneSets: async projects => await needs.service.laneSetsFor(projects),
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
-    // The live round ferrets of each task, read from every source with the tick's ONE roster. A source that throws (or answers
+    // The live round ferrets, one row each, read from every source with the tick's ONE roster. A source that throws (or answers
     // a row that is no `{task, ferret, project}`) is not skipped: it throws here, and the planner then takes capacity as unknown.
     roles: async live => {
-      const seen = new Set<string>();
-      const roles = new Map<string, number>();
-      for (const source of needs.roundRoles()) {
-        for (const row of await source.liveRoles(live)) {
-          const role = RoundRoleSchema.parse(row);
-          const key = `${role.task}\u0000${role.ferret}`;
-          if (!live.has(role.ferret) || seen.has(key)) continue;
-          seen.add(key);
-          roles.set(role.task, (roles.get(role.task) ?? 0) + 1);
-        }
-      }
+      const roles: RoundRole[] = [];
+      for (const source of needs.roundRoles())
+        for (const row of await source.liveRoles(live)) roles.push(RoundRoleSchema.parse(row));
       return roles;
     },
     asks: async () => {

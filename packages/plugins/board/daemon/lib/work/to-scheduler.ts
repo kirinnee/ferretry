@@ -1,6 +1,6 @@
 /**
  * From the stored tasks to what the scheduler reads (Work wiring E5). Pure: the caller hands over the tasks, the index
- * they sit in and the facts the board cannot see (live ferrets, round roles, open asks, the day's spend, the settings).
+ * they sit in and the facts the board cannot see (the occupancy list of who works what, open asks, the day's spend, the settings).
  *
  * Each rule has a reason:
  * - The STATE is derived from the stage, and never `blocked` (B1). A stored "blocked" would drift from the blocks; the
@@ -14,6 +14,11 @@
  * - A project LEFT ALONE (lanes unreadable, a money figure the scheduler cannot hold) starts nothing, but its running tasks
  *   still hold their slots: they stay in the occupancy every ceiling counts, and are named `notPreemptible` so no emergency
  *   takes a slot from them (a slot is never freed by a pass that could not read that project).
+ * - OCCUPANCY is ONE list of `{ferret, task, project}` holdings (`occupancyOf`), and a task with any holder is running whatever its
+ *   assignee's state. Each holder is one entry of its card: a round ferret is a helper on a leaf or a parent alike (a worker, never a lead that
+ *   lends its slot), an assignee is a helper on a leaf and a lead on a parent. A holding whose task is no card in that project (closed,
+ *   archived, unmarked) is a stand-in card placed in the project the holding names: its ferret keeps its slot there.
+ * - A task that must STAY stalled (`keep`) is read as parked and lifts no emergency: it is as if it were not there.
  * - SPEND is read only where a limit is set. A scope with no `usdPerDay` is passed no limit and no spent figure, and a
  *   task's cost is the configured minimum only where a limit applies, so with nothing limited nothing ever stalls for money.
  */
@@ -31,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import { dependencyStatus, type BoardIndex, type LaneSets } from '../board/graph.ts';
 import { isFinished } from './finished.ts';
+import type { Holding } from './occupancy.ts';
 import { freedEventOf } from './open.ts';
 import { effectiveTopicOf } from './view-facts.ts';
 import { isOwnerDecisionKind } from './blocks.ts';
@@ -57,10 +63,13 @@ export interface SpentToday {
 export interface PlanFacts {
   readonly index: BoardIndex;
   readonly laneSets: LaneSets;
-  /** The ferrets that are not stopped. */
-  readonly live: ReadonlySet<string>;
-  /** How many ferrets the rounds of a task run right now (reviewers and fixer), by task id; absent is none. */
-  readonly roles: ReadonlyMap<string, number>;
+  /** Who works what right now: the ONE occupancy list of the tick (`occupancyOf`), one row per live ferret and task. */
+  readonly holdings: readonly Holding[];
+  /**
+   * The stalled tasks that must STAY stalled this tick (a spend limit applies and today's spend is unknown). They are read as if
+   * they were not there: they neither reserve a slot nor name a victim. Absent is none.
+   */
+  readonly keep?: ReadonlySet<string>;
   /** The open ask of a task, by task id: what a decision block waits on. */
   readonly asks: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
@@ -107,6 +116,9 @@ export const stateOfTask = (task: WorkTask, running: boolean): SchedulerState =>
       return work.resumeTo === 'work' ? (running ? 'running' : 'stalled') : 'parked';
   }
 };
+
+/** When a stand-in card was made: it has no age (nothing ranks it). */
+const STAND_IN_CREATED = InstantSchema.parse('1970-01-01T00:00:00.000Z');
 
 /** Which machine-wide money figure (a limit, today's spend, a task's minimum cost) the scheduler cannot hold, in words; none when all can be. */
 const machineFault = (facts: PlanFacts): string | undefined => {
@@ -196,35 +208,33 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
   const parents = new Set(
     workTasks.flatMap(task => (task.parent !== null && index.isLocal(task.parent) ? [task.parent.id] : [])),
   );
-  const running: { card: TaskId; as: 'helper' | 'lead'; ferrets: number; ferret?: string }[] = [];
+  const running: { card: TaskId; as: 'helper' | 'lead'; ferret: string }[] = [];
+  // A holding is placed in the project it works in (the round runner's, else its task's). Its task is a card when the board shows
+  // that task in that project; otherwise (closed, archived, unmarked) the ferret still holds its slot there, as a stand-in card.
+  const projectOf = new Map(workTasks.map(task => [task.id, task.projectId]));
+  const strays = facts.holdings.filter(row => projectOf.get(row.task) !== row.project);
+  const held = new Map<TaskId, Holding[]>();
+  for (const row of facts.holdings.filter(each => projectOf.get(each.task) === each.project))
+    held.set(row.task, [...(held.get(row.task) ?? []), row]);
   const cards = workTasks.map(task => {
     const leaf = !parents.has(task.id);
-    // The LIVE ROUND FERRETS of this task (the builder, the fixer, the reviewers): a task with any is running, whoever its assignee is
-    // and whatever state that assignee is in (the round runner never assigns them on the board).
-    const roleFerrets = facts.roles.get(task.id) ?? 0;
-    const inRound = roleFerrets > 0;
-    const holder = task.assignee !== null && facts.live.has(task.assignee) ? task.assignee : undefined;
-    const held = inRound || holder !== undefined;
-    const state = stateOfTask(task, held);
+    const holders = held.get(task.id) ?? [];
+    const kept = facts.keep?.has(task.id) === true;
+    // A task kept stalled is read as parked: nothing assigns it, nothing is paused for it, and its emergency lifts nothing.
+    const state = kept ? 'parked' : stateOfTask(task, holders.length > 0);
     // ONE RULE: every card a LIVE ferret works is listed, whatever its stage (work, stalled, failed, dropped, superseded, a spec, a
-    // build). The scheduler counts FERRETS, not cards: a ferret on two cards is one slot, and the slot belongs to the ferret until
-    // it stops, never to the stage of its task. A task in a round weighs ITS OWN role ferrets and names none: two rounds under one
-    // assignee are two weights, never one merged by the assignee's name. Any other task names its live assignee, weight one.
-    if (held) {
-      running.push({
-        card: task.id,
-        as: leaf ? 'helper' : 'lead',
-        ferrets: Math.max(1, roleFerrets),
-        ...(holder === undefined || inRound ? {} : { ferret: holder }),
-      });
-    }
+    // build), one entry per ferret. The scheduler counts the DISTINCT ferrets of each project and of the machine, so a ferret on
+    // two cards is one slot, and the slot belongs to the ferret until it stops, never to the stage of its task. A round ferret is a
+    // worker (a helper, weight one) on a leaf or a parent alike; only an assignee of a parent is a lead that may lend its slot.
+    for (const holder of holders)
+      running.push({ card: task.id, as: leaf || holder.round ? 'helper' : 'lead', ferret: holder.ferret });
     const topic = effectiveTopicOf(task, index);
     return {
       id: task.id,
       parent: task.parent !== null && index.isLocal(task.parent) ? task.parent.id : null,
       project: task.projectId,
       priority: task.work.priority ?? null,
-      emergency: !isFinished({ state }) && task.work.emergency === true,
+      emergency: !kept && !isFinished({ state }) && task.work.emergency === true,
       state,
       leaf,
       ...(topic === null ? {} : { topic: topicKey(topic) }),
@@ -238,9 +248,24 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
         : {}),
     };
   });
-  const projects = [...new Set(cards.map(card => card.project))].sort();
+  const stand = (row: Holding): string => `held:${row.task}@${row.project}`;
+  const standIns = [...new Map(strays.map(row => [stand(row), row])).values()].map(row => ({
+    id: stand(row),
+    parent: null,
+    project: row.project,
+    priority: null,
+    emergency: false,
+    // Its task is no card of this board in this project: it only holds a slot, and nothing is ever assigned to it.
+    state: 'failed' as const,
+    leaf: true,
+    deadline: null,
+    blocks: [],
+    createdAt: STAND_IN_CREATED,
+  }));
+  for (const row of strays) running.push({ card: stand(row), as: 'helper', ferret: row.ferret });
+  const projects = [...new Set([...cards, ...standIns].map(card => card.project))].sort();
   return parseScheduleInput({
-    cards,
+    cards: [...cards, ...standIns],
     projects: Object.fromEntries(
       projects.map(project => {
         const limit = projectUsdPerDay(work, project);
@@ -267,6 +292,6 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
           }),
     },
     running,
-    notPreemptible: cards.filter(card => closed.has(card.project)).map(card => card.id),
+    notPreemptible: [...cards, ...standIns].filter(card => closed.has(card.project)).map(card => card.id),
   });
 };

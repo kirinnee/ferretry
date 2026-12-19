@@ -12,7 +12,8 @@ describe('the plan, as a reading', () => {
     const r = rig([named('F1'), named('F2', { deadline: NOW })]);
     const report = await r.planner.preview();
     expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
-    expect(report.plan?.failed).toEqual([{ card: 'F2', why: 'deadline passed' }]);
+    expect(report.failed).toEqual(['F2']);
+    expect(report.plan?.failed).toEqual([]);
     expect(r.writes).toEqual([]);
     expect(stageOf(r, 'F2')).toBe('work');
     // the next tick would fail F2: the report says so, and nothing was written
@@ -88,9 +89,13 @@ describe('over capacity: stalled, not failed', () => {
       capacity: { defaultProject: { maxRunning: 3 } },
     });
     r.set.live.add('a');
+    // F1's round (3 ferrets) and its assignee are four distinct ferrets under a cap of 3
     r.set.roles.set('F1', 3);
     expect((await r.planner.tick()).stalled).toEqual(['F2']);
+    // the round shrinks to 2: with the assignee that is the cap exactly, so F2 still waits
     r.set.roles.set('F1', 2);
+    expect((await r.planner.tick()).resumed).toEqual([]);
+    r.set.roles.set('F1', 1);
     expect((await r.planner.tick()).resumed).toEqual(['F2']);
   });
 });
@@ -388,10 +393,10 @@ describe('what cannot be planned or written is said, never thrown', () => {
       [named('F1', { deadline: NOW }), named('F2', { deadline: NOW })],
       {},
       {
-        write: async id => {
+        write: (async id => {
           if (id === 'F1') throw new Error('database is locked');
           return 'same';
-        },
+        }) as PlannerPorts['write'],
       },
     );
     const report = await r.planner.tick();

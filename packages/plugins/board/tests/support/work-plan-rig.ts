@@ -1,4 +1,4 @@
-import { type Task, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../contract/index.ts';
+import { type RoundRole, type Task, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../contract/index.ts';
 import { BoardError, BoardIndex, type WriteGuard } from '../../daemon/lib/board/index.ts';
 import { WorkPlanJob } from '../../daemon/lib/work/plan-job.ts';
 import { DeadlineSweep, type DeadlineSweepPorts } from '../../daemon/lib/work/deadline-sweep.ts';
@@ -54,6 +54,12 @@ export const rig = (
     revision: 1,
     beforeWrite: undefined as (() => void) | undefined,
   };
+  // `set.roles` says how many round ferrets a task runs: each is a distinct live ferret working that task in the rig's project
+  const roundRows = (): RoundRole[] =>
+    [...set.roles].flatMap(([task, count]) =>
+      Array.from({ length: count }, (_, each) => ({ task, ferret: `${task}-round-${each}`, project: PROJECT })),
+    );
+  const roundFerrets = (): string[] => roundRows().map(row => row.ferret);
   const ports: PlannerPorts & Pick<DeadlineSweepPorts, 'candidates'> = {
     // the open rows and nothing else: what a deadline fail is decided from
     candidates: async () => [...map.values()],
@@ -63,13 +69,13 @@ export const rig = (
       revision: set.revision,
     }),
     laneSets: async () => new Map([[PROJECT, lanes(PROJECT)]]),
-    // a COPY: the planner's snapshot must not move when the test changes the roster afterwards
-    live: async () => new Set(set.live),
-    roles: async () => set.roles,
+    // a COPY: the planner's snapshot must not move when the test changes the roster afterwards; a round ferret is a live ferret
+    live: async () => new Set([...set.live, ...roundFerrets()]),
+    roles: async () => roundRows(),
     asks: async () => new Map(),
     spent: async () => ({ machineMicros: 1_000_000, byProjectMicros: new Map([[PROJECT, 1_000_000]]) }),
     work: () => set.work,
-    write: async (id, decide, guard) => {
+    write: async (id, decide, guard = {}) => {
       writes.push(id);
       guards.push(guard);
       const hook = set.beforeWrite;
@@ -98,7 +104,7 @@ export const rig = (
     planner: new WorkPlanJob(
       new DeadlineSweep({
         ...ports,
-        write: async (id, decide) =>
+        write: (async (id, decide) =>
           await ports.write(
             id,
             async current => {
@@ -106,7 +112,7 @@ export const rig = (
               return { ...next, result: next.result ? 'write' : 'same' };
             },
             {},
-          ),
+          )) as DeadlineSweepPorts['write'],
       }),
       new WorkPlanner(ports),
     ),

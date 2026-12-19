@@ -1578,7 +1578,7 @@ piece). Two things ARE written onto the tasks, both only by this job:
 
 **Deadline sweep.** Before any planning read, the same job reads the open Work rows once and fails each overdue task in triage, discovery, spec, plans, work or stalled (whatever its resume target). Built, proven, done, parked, failed, dropped and superseded tasks stay unchanged. Each independent write rechecks the current row and its deadline, uses the shared move table without requiring triage, and records `Deadline <deadline> passed; failed as of <now>.` A finished task or postponed deadline is skipped; one write error is reported and the sweep continues. Roster, asks, lanes, holdings and spend cannot delay these commits. The stage route still refuses `failed`.
 
-**An overdue task plans nothing.** The plan still reads each task's deadline: the scheduler (Part D) owns "an overdue row plans nothing" and lists the task in `plan.failed` (`deadline passed`), so a task past its deadline is never assigned, stalled or resumed, even when the sweep's fail was refused or the deadline lapsed between the sweep's clock and the planner's. The planner writes no fail. A stall or a resume also re-checks the CURRENT row at write time and refuses an overdue one. The preview (`GET /v1/board/work/plan`, `fy board plan`) reports what the next tick does, by the SAME decisions the tick makes and with no write: `plan.failed` from the scheduler, a dry run of the sweep (the rows it would fail) in `failed`, the stalls and resumes it would write in `stalled` and `resumed`, and the stalls it would leave under unknown spend in `kept`. `fy board plan` prints every one of those lists (a plan that starts a task the tick keeps stalled would be a lie).
+**An overdue task plans nothing.** The plan still reads each task's deadline: the scheduler (Part D) owns "an overdue row plans nothing" and lists the task in `plan.failed` (`deadline passed`), so a task past its deadline is never assigned, stalled or resumed, even when the sweep's fail was refused or the deadline lapsed between the sweep's clock and the planner's. The planner writes no fail. A stall or a resume also re-checks the CURRENT row at write time and refuses an overdue one. **The preview IS the tick**, run with a recording instead of a store (`GET /v1/board/work/plan`, `fy board plan`): the same pipeline (the deadline sweep, then the plan with its stalls and resumes) on the same clock and roster, its writes kept in memory and read back by the plan that follows, so it returns exactly the report the next tick would: the sweep's fails in `failed` (the plan then sees them as finished, so `plan.failed` lists only an overdue row the sweep did not fail), the stalls and resumes it would write in `stalled` and `resumed`, and the stalls it would leave under unknown spend in `kept`. `fy board plan` prints every one of those lists whether or not the capacity plan exists, and the capacity problem beside them (a plan that hides a fail or starts a task the tick keeps stalled would be a lie).
 
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
@@ -1628,17 +1628,21 @@ stalled task a ferret was started on returns to `work` in the same tick. A long-
 slot until it stops. A running task is never one an emergency may pause unless it is really running. A topic shared across projects counts as a new lead in each project (accepted,
 B14). A dependency cycle is refused when it is written (E4), so the plan has no cycle badge to show.
 
-**Capacity counts every ferret.** Each live ferret is one entry per scope (`oneEntryPerFerret`; a helper task outranks a lead task, the heaviest
-round weight wins, a working parent outranks a waiting one). Then `usage(tree) = max(L, H + W)`: L the leads in the tree (two different ferrets are two
-leads; one ferret holding several parents is one), H the **ferrets** its helpers run, W the leads that are working. A running task carries a weight
-`ferrets` (an integer of at least 1, 1 when absent): a make task in a round weighs its builder or fixer and its reviewers, read from the board's own hook
-`board.round-roles` (Board declares it, Loops contributes it from the roles its round runner has not seen end; Board never imports Loops). The source is
-handed the tick's ONE roster and answers `{task, ferret, project}` rows for the role ferrets in it, never a bare count. **A task with live round
-ferrets is running whatever its assignee's state, and its weight is its OWN role ferrets**, so two rounds under one assignee are two weights,
-never one. **A source that throws, answers a malformed row, or names a task the board cannot place makes capacity UNKNOWN for the tick**
-(`problem`: nothing assigned, stalled or resumed): the weight never falls back to 1. A ferret in two projects counts once on
-the machine and once in each project. Loops' own `concurrentRuns` stays an extra ceiling. Every end in `UNBUILT_ENDS` (failed, dropped,
-superseded) counts as finished, so an emergency flag on a failed ancestor lifts nothing.
+**Capacity counts every ferret, from ONE occupancy list.** Each tick builds one list of `{ferret, task, project}` rows from the tick's ONE roster:
+every live ferret that works a task, that is the task's assignee (a lead or a helper, whatever state its task is in) and each live ferret of a round
+(the builder or fixer and the reviewers). The rounds are read from the board's own hook `board.round-roles` (Board declares it, Loops contributes it
+from the roles its round runner has not seen end; Board never imports Loops): the source is handed the roster and answers `{task, ferret, project}`
+rows for the role ferrets in it, never a bare count. The scheduler counts the DISTINCT ferrets of the list: a ferret in two projects counts once on the
+machine and once in each project, a ferret named by two sources, or by an assignment and a round, counts once. Then `usage(tree) = max(L, H + W)`: L
+the leads in the tree (two different ferrets are two leads), H the ferrets its helpers run, W the leads that are working. **A round ferret is a
+worker (weight 1, a helper) on a leaf or a parent alike; only the assignee of a parent is a lead that may lend its slot.** A task with ANY live
+holder in the list is running (a leaf or a parent, whatever its assignee's state), and a stalled task that holder works RESUMES even when spend is unknown
+(one fact, read by the plan, the stage label and the resume rule). **A holder of a closed or archived task counts** (placed in the project the hook's
+row names; fix-8: a live holder counts whatever state its project is in). **Capacity is UNKNOWN for the tick** (`problem`: nothing assigned,
+stalled or resumed; the weight never falls back to 1) only when a source throws or answers a row that is no `{task, ferret, project}`. Loops' own
+`concurrentRuns` stays an extra ceiling. Every end in `UNBUILT_ENDS` (failed, dropped, superseded) counts as finished, so an emergency flag on a
+failed ancestor lifts nothing. A stalled task that must STAY stalled (a spend limit applies, today's spend is unknown, and nobody works it) is read as
+absent before any task is assigned or paused for: it reserves no slot and nominates no victim.
 
 ```yaml
 # config/board.yaml

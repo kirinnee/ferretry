@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, WorkBlock } from '../../../contract/index.ts';
 import { DeadlineSweep, type DeadlineSweepPorts } from '../../../daemon/lib/work/deadline-sweep.ts';
+import { Recording } from '../../../daemon/lib/work/effects.ts';
 import { MemoryBoardStore, NOW } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -124,11 +125,11 @@ describe('the independent deadline sweep', () => {
       named('F3', { deadline: '2026-12-01T00:00:00.000Z' }),
       named('F4', { stage: 'done' }),
     ]);
-    expect(await r.sweep.preview()).toEqual({ failed: ['F1', 'F2'], refused: [] });
+    expect(await r.sweep.run(new Recording())).toEqual({ failed: ['F1', 'F2'], refused: [] });
     expect(r.store.cards.get('F1')?.work?.stage).toBe('work');
     expect(r.changes).toEqual([]);
     expect((await r.sweep.tick()).failed).toEqual(['F1', 'F2']);
-    expect(await r.sweep.preview()).toEqual({ failed: [], refused: [] });
+    expect(await r.sweep.run(new Recording())).toEqual({ failed: [], refused: [] });
   });
 
   test('a preview of an unreadable board says why and fails nothing', async () => {
@@ -137,6 +138,9 @@ describe('the independent deadline sweep', () => {
         throw new Error('rows unavailable');
       },
     });
-    expect(await r.sweep.preview()).toMatchObject({ failed: [], problem: expect.stringContaining('rows unavailable') });
+    expect(await r.sweep.run(new Recording())).toMatchObject({
+      failed: [],
+      problem: expect.stringContaining('rows unavailable'),
+    });
   });
 });

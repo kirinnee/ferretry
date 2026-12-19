@@ -89,7 +89,8 @@ const CapacitySchema = z.object({
 export type Capacity = z.infer<typeof CapacitySchema>;
 
 /**
- * One card that a ferret is working right now. A helper holds one card. A lead holds every parent card of its
+ * One ferret working a card right now: a card several ferrets work (its assignee, its round ferrets) has one entry each, and the same
+ * ferret on the same card is one entry. A helper holds one card. A lead holds every parent card of its
  * topic under ONE lead ferret; capacity counts slots per tree (see scheduler.ts), not per card.
  */
 const RunningEntrySchema = z.object({
@@ -133,8 +134,10 @@ const ScheduleInputSchema = z
     for (const entry of input.running) {
       if (!ids.has(entry.card))
         ctx.addIssue({ code: 'custom', message: `running task ${entry.card} is not a task in this input` });
-      if (running.has(entry.card)) ctx.addIssue({ code: 'custom', message: `duplicate running task ${entry.card}` });
-      running.add(entry.card);
+      // A card is held by several ferrets (its assignee and its round roles), one entry each; one ferret twice on a card is a mistake.
+      const key = `${entry.card}\u0000${entry.ferret ?? ''}`;
+      if (running.has(key)) ctx.addIssue({ code: 'custom', message: `duplicate running task ${entry.card}` });
+      running.add(key);
     }
   });
 export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;

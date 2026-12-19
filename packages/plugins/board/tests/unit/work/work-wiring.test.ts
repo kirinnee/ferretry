@@ -87,7 +87,6 @@ test.each([
   ['a source throws', () => Promise.reject(new Error('round error')), 'round error'],
   ['a source throws a bare value', () => Promise.reject('plain error'), 'plain error'],
   ['a row is no {task, ferret, project}', () => Promise.resolve([{ task: 'F1' }] as never), 'ferret'],
-  ['a role names a task the board cannot place', () => Promise.resolve(rows('F9', 'a')), 'F9'],
 ])('capacity is unknown when %s: nothing is planned, never a weight of one', async (_name, answer, why) => {
   const r = world([named('F1'), named('F2')], {
     ferrets: { list: async () => [{ id: 'a' }] as never },
@@ -156,4 +155,27 @@ test('the wired job retains guarded stalls and resumes after the sweep', async (
   const roomy = workPlanner({ ...r.needs, config: () => undefined });
   expect((await roomy.tick()).resumed).toEqual(['F2']);
   expect(r.store.cards.get('F2')?.work?.stage).toBe('work');
+});
+
+test('a round ferret of a task the board does not list holds its slot in the project the row names (r12 2)', async () => {
+  const r = world([named('F1'), named('F2')], {
+    config: () => CAP5,
+    ferrets: { list: async () => ['x', 'y', 'z', 'w', 'v'].map(id => ({ id })) as never },
+    // F9 is no task of this board (closed, archived or gone): its five round ferrets still occupy five slots
+    roundRoles: () => [{ liveRoles: async () => rows('F9', 'x', 'y', 'z', 'w', 'v') }],
+  });
+  const report = await r.job.preview();
+  expect(report.problem).toBeUndefined();
+  expect(report.plan?.assign).toEqual([]);
+  expect(report.stalled).toEqual(['F1', 'F2']);
+});
+
+test('the same ferret named by two sources and by an assignment is ONE slot, in the project and on the machine', async () => {
+  const r = world([{ ...named('F1'), assignee: 'x' }, named('F2')], {
+    config: () => BoardConfigSchema.parse({ work: { capacity: { defaultProject: { maxRunning: 2 } } } }),
+    ferrets: { list: async () => [{ id: 'x' }] as never },
+    roundRoles: () => [{ liveRoles: async () => rows('F1', 'x') }, { liveRoles: async () => rows('F9', 'x') }],
+  });
+  const report = await r.job.preview();
+  expect(report.plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
 });

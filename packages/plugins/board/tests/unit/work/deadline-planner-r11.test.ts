@@ -40,9 +40,9 @@ describe('r11: an overdue row the sweep did not fail is never moved by the plann
     const r = rig([named('F1', { stage: 'work', deadline: DUE })]);
     const report = await r.planner.preview();
     expect(report.plan?.assign.map(a => a.card)).not.toContain('F1');
-    expect(report.plan?.failed).toEqual([{ card: 'F1', why: 'deadline passed' }]);
-    // and the report says what the next tick does: the sweep would fail it
+    // the report says what the next tick does: the sweep fails it, and the plan that follows no longer sees it as unfinished
     expect(report.failed).toEqual(['F1']);
+    expect(report.plan?.failed).toEqual([]);
     expect(r.writes).toEqual([]);
   });
 

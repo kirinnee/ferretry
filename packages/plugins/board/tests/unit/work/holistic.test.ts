@@ -97,20 +97,21 @@ describe('H3: capacity is unknown when the round roles are', () => {
     expect(r.warnings).toEqual(Array(2).fill('the planner could not read the round roles: loops is busy'));
   });
 
-  test('a role of a task the board does not show is part of an answer: capacity is unknown', async () => {
+  test('a role of a task the board does not show still holds its slot (it is placed by the project the row names)', async () => {
     const r = rig([named('F1'), named('F2')], CAP3);
     r.set.roles.set('F9', 2);
     const preview = await r.planner.preview();
-    expect(preview.plan).toBeNull();
-    expect(preview.problem).toContain('F9');
+    expect(preview.problem).toBeUndefined();
+    expect(preview.plan?.assign.map(a => a.card)).toEqual(['F1']);
+    expect(preview.plan?.stalled.map(a => a.card)).toEqual(['F2']);
   });
 
-  test('a task in a round is running whoever holds it: its roles are its own weight, and the cap of 3 still holds', async () => {
+  test('a task in a round is running whoever holds it: its roles and its assignee are distinct ferrets, and the cap of 3 holds', async () => {
     const r = rig([named('F1', {}, { assignee: 'a' }), named('F2')], CAP3);
     r.set.live.add('a');
-    r.set.roles.set('F1', 2);
+    r.set.roles.set('F1', 1);
     expect((await r.planner.preview()).plan?.assign.map(a => a.card)).toEqual(['F2']);
-    r.set.roles.set('F1', 3);
+    r.set.roles.set('F1', 2);
     expect((await r.planner.preview()).plan?.assign.map(a => a.card)).toEqual([]);
   });
 });

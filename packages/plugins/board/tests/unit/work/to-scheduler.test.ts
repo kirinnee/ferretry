@@ -7,6 +7,7 @@ import {
   WorkConfigSchema,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
+import { occupancyOf } from '../../../daemon/lib/work/occupancy.ts';
 import {
   closedProjects,
   isWorkTask,
@@ -22,23 +23,36 @@ const id = (task: Task, name: string): Task => ({ ...task, id: name });
 const make = (name: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
   id(workTask(work, over), name);
 
-const facts = (tasks: readonly Task[], over: Partial<PlanFacts> = {}): PlanFacts => ({
-  index: new BoardIndex(tasks, MACHINE),
-  laneSets: new Map([[PROJECT, lanes(PROJECT)]]),
-  live: new Set(),
-  roles: new Map(),
-  asks: new Map(),
-  work: WorkConfigSchema.parse({}),
-  spent: { machineMicros: undefined, byProjectMicros: new Map() },
-  ...over,
-});
+/** What a test says about who is alive: the live ferrets, and the round ferrets each task runs (distinct ferrets, in the task's project). */
+interface Alive {
+  readonly live?: ReadonlySet<string>;
+  readonly roles?: ReadonlyMap<string, number>;
+}
+const rounds = (roles: ReadonlyMap<string, number>) =>
+  [...roles].flatMap(([task, count]) =>
+    Array.from({ length: count }, (_, each) => ({ task, ferret: `${task}-r${each}`, project: PROJECT })),
+  );
 
-const input = (tasks: readonly Task[], over: Partial<PlanFacts> = {}) => {
+const facts = (tasks: readonly Task[], over: Partial<PlanFacts> & Alive = {}): PlanFacts => {
+  const { live = new Set<string>(), roles = new Map<string, number>(), ...rest } = over;
+  const everyone = new Set([...live, ...rounds(roles).map(row => row.ferret)]);
+  return {
+    index: new BoardIndex(tasks, MACHINE),
+    laneSets: new Map([[PROJECT, lanes(PROJECT)]]),
+    holdings: occupancyOf(tasks, rounds(roles), everyone),
+    asks: new Map(),
+    work: WorkConfigSchema.parse({}),
+    spent: { machineMicros: undefined, byProjectMicros: new Map() },
+    ...rest,
+  };
+};
+
+const input = (tasks: readonly Task[], over: Partial<PlanFacts> & Alive = {}) => {
   const result = toScheduleInput(tasks, facts(tasks, over));
   if (!result.ok) throw new Error(result.error);
   return result.value;
 };
-const cardOf = (tasks: readonly Task[], name: string, over: Partial<PlanFacts> = {}) =>
+const cardOf = (tasks: readonly Task[], name: string, over: Partial<PlanFacts> & Alive = {}) =>
   input(tasks, over).cards.find(card => card.id === name)!;
 
 describe('the state of a Work task, derived from its stage and never stored', () => {
@@ -176,14 +190,12 @@ describe('what runs now', () => {
     const tasks = [make('F1', {}, { assignee: 'ferret-1' })];
     const result = input(tasks, { live: new Set(['ferret-1']) });
     expect(result.cards[0]!.state).toBe('running');
-    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
+    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferret: 'ferret-1' }]);
   });
 
   test('a parent that is running is a lead', () => {
     const tasks = [make('F1', {}, { assignee: 'lead-1' }), make('F2', {}, { parent: { id: 'F1' } })];
-    expect(input(tasks, { live: new Set(['lead-1']) }).running).toEqual([
-      { card: 'F1', as: 'lead', ferrets: 1, ferret: 'lead-1' },
-    ]);
+    expect(input(tasks, { live: new Set(['lead-1']) }).running).toEqual([{ card: 'F1', as: 'lead', ferret: 'lead-1' }]);
   });
 
   test('a stopped ferret, or none, holds nothing', () => {
@@ -197,7 +209,7 @@ describe('what runs now', () => {
       const tasks = [make('F1', { stage }, { assignee: 'ferret-1' })];
       const result = input(tasks, { live: new Set(['ferret-1']) });
       expect(result.cards[0]!.state).toBe(stage);
-      expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
+      expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferret: 'ferret-1' }]);
       expect(input(tasks, { live: new Set() }).running).toEqual([]);
     },
   );
@@ -206,7 +218,7 @@ describe('what runs now', () => {
     const tasks = [make('F1', {}, { assignee: 'ferret-1', dropped: { reason: 'no', at: NOW } as never })];
     const result = input(tasks, { live: new Set(['ferret-1']) });
     expect(result.cards[0]!.state).toBe('dropped');
-    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
+    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferret: 'ferret-1' }]);
   });
 
   test.each(['triage', 'discovery', 'spec', 'plans', 'built', 'proven', 'parked', 'done'] as const)(
@@ -214,7 +226,7 @@ describe('what runs now', () => {
     stage => {
       const tasks = [make('F1', { stage }, { assignee: 'ferret-1' })];
       expect(input(tasks, { live: new Set(['ferret-1']) }).running).toEqual([
-        { card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' },
+        { card: 'F1', as: 'helper', ferret: 'ferret-1' },
       ]);
       expect(input(tasks, { live: new Set() }).running).toEqual([]);
     },
@@ -224,66 +236,108 @@ describe('what runs now', () => {
     const tasks = [make('F1', { stage: 'stalled', resumeTo: 'work' }, { assignee: 'ferret-1' })];
     const live = input(tasks, { live: new Set(['ferret-1']) });
     expect(live.cards[0]!.state).toBe('running');
-    expect(live.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
+    expect(live.running).toEqual([{ card: 'F1', as: 'helper', ferret: 'ferret-1' }]);
     const gone = input(tasks, { live: new Set() });
     expect(gone.cards[0]!.state).toBe('stalled');
     expect(gone.running).toEqual([]);
   });
 
-  test('the weight is the live round ferrets of the task, at least one', () => {
+  test('a task with a round is held by each of its round ferrets, one entry each', () => {
     const tasks = [
       make('F1', {}, { assignee: 'a' }),
       make('F2', {}, { assignee: 'b' }),
       make('F3', {}, { assignee: 'c' }),
     ];
-    const roles = new Map([
-      ['F1', 3],
-      ['F2', 0],
-    ]);
-    const result = input(tasks, { live: new Set(['a', 'b', 'c']), roles });
-    expect(result.running.map(entry => [entry.card, entry.ferrets])).toEqual([
-      ['F1', 3],
-      ['F2', 1],
-      ['F3', 1],
+    const result = input(tasks, { live: new Set(['a', 'b', 'c']), roles: new Map([['F1', 3]]) });
+    expect(result.running.map(entry => [entry.card, entry.ferret])).toEqual([
+      ['F1', 'F1-r0'],
+      ['F1', 'F1-r1'],
+      ['F1', 'F1-r2'],
+      ['F1', 'a'],
+      ['F2', 'b'],
+      ['F3', 'c'],
     ]);
   });
 });
 
 describe('live round ferrets', () => {
   const entries = (tasks: readonly Task[], live: string[], roles: [string, number][]) =>
-    input(tasks, { live: new Set(live), roles: new Map(roles) }).running;
+    input(tasks, { live: new Set(live), roles: new Map(roles) }).running.map(
+      ({ card, as, ferret }) => `${card} ${as} ${ferret}`,
+    );
 
-  test('a task in a round is running whoever its assignee is, and weighs its own role ferrets', () => {
+  test('a task in a round is running whoever its assignee is, and each round ferret is its own holder', () => {
     const tasks = [make('F1', {}, { assignee: 'gone' }), make('F2')];
     const result = input(tasks, { roles: new Map([['F1', 3]]) });
     expect(result.cards.map(card => [card.id, card.state])).toEqual([
       ['F1', 'running'],
       ['F2', 'ready'],
     ]);
-    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 3 }]);
+    expect(entries(tasks, [], [['F1', 3]])).toEqual(['F1 helper F1-r0', 'F1 helper F1-r1', 'F1 helper F1-r2']);
   });
 
-  test('two rounds under one assignee are two weights: neither names the assignee', () => {
+  test('a PARENT in a round holds its round ferrets as helpers (workers), never as a lead that lends its slot', () => {
+    const tasks = [make('F1'), make('F2', { stage: 'spec' }, { parent: { id: 'F1' } })];
+    expect(entries(tasks, [], [['F1', 3]])).toEqual(['F1 helper F1-r0', 'F1 helper F1-r1', 'F1 helper F1-r2']);
+  });
+
+  test('a parent that a live lead holds beside its rounds keeps the lead a lead', () => {
+    const tasks = [make('F1', {}, { assignee: 'lead' }), make('F2', {}, { parent: { id: 'F1' } })];
+    expect(entries(tasks, ['lead'], [['F1', 1]])).toEqual(['F1 helper F1-r0', 'F1 lead lead']);
+  });
+
+  test('a ferret that is both the assignee and a round ferret of one task is one holder, the worker', () => {
+    const tasks = [make('F1', {}, { assignee: 'F1-r0' })];
+    expect(entries(tasks, ['F1-r0'], [['F1', 1]])).toEqual(['F1 helper F1-r0']);
+  });
+
+  test('two rounds under one assignee are distinct ferrets beside it', () => {
     const tasks = [make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'a' })];
     expect(
       entries(
         tasks,
         ['a'],
         [
-          ['F1', 3],
-          ['F2', 3],
+          ['F1', 1],
+          ['F2', 1],
         ],
       ),
-    ).toEqual([
-      { card: 'F1', as: 'helper', ferrets: 3 },
-      { card: 'F2', as: 'helper', ferrets: 3 },
-    ]);
+    ).toEqual(['F1 helper F1-r0', 'F1 helper a', 'F2 helper F2-r0', 'F2 helper a']);
   });
 
   test('a task with no round still names its live assignee, one ferret', () => {
-    expect(entries([make('F1', {}, { assignee: 'a' })], ['a'], [])).toEqual([
-      { card: 'F1', as: 'helper', ferrets: 1, ferret: 'a' },
-    ]);
+    expect(entries([make('F1', {}, { assignee: 'a' })], ['a'], [])).toEqual(['F1 helper a']);
+  });
+
+  test('a holder whose task the board does not show in that project stands in as a failed card there, and holds its slot', () => {
+    const tasks = [make('F2')];
+    const held = [{ ferret: 'r1', task: 'F1', project: OTHER_PROJECT, round: true }];
+    const result = input(tasks, { holdings: held });
+    expect(result.cards.find(card => card.id === 'held:F1@' + OTHER_PROJECT)).toMatchObject({
+      project: OTHER_PROJECT,
+      state: 'failed',
+      leaf: true,
+      emergency: false,
+    });
+    expect(result.running).toEqual([{ card: 'held:F1@' + OTHER_PROJECT, as: 'helper', ferret: 'r1' }]);
+    expect(result.projects[OTHER_PROJECT]?.maxRunning).toBeGreaterThan(0);
+    // one stand-in per task and project, however many ferrets
+    const two = [...held, { ferret: 'r2', task: 'F1', project: OTHER_PROJECT, round: true }];
+    expect(input(tasks, { holdings: two }).cards.filter(card => card.id.startsWith('held:'))).toHaveLength(1);
+  });
+
+  test("a holder in a project other than its task card's is placed in the project it works in", () => {
+    const tasks = [make('F1')];
+    const result = input(tasks, { holdings: [{ ferret: 'r1', task: 'F1', project: OTHER_PROJECT, round: true }] });
+    expect(result.cards.find(card => card.id === 'F1')?.state).toBe('ready');
+    expect(result.running).toEqual([{ card: 'held:F1@' + OTHER_PROJECT, as: 'helper', ferret: 'r1' }]);
+  });
+
+  test('a task kept stalled is read as parked and lifts no emergency: it is as if it were not there', () => {
+    const kept = make('F1', { stage: 'stalled', resumeTo: 'work', emergency: true });
+    const result = input([kept], { keep: new Set(['F1']) });
+    expect(result.cards[0]).toMatchObject({ state: 'parked', emergency: false });
+    expect(input([kept]).cards[0]).toMatchObject({ state: 'stalled', emergency: true });
   });
 });
 
@@ -518,7 +572,7 @@ describe('a project the scheduler is told to leave alone, and the others plan on
     const work = WorkConfigSchema.parse({ capacity: { projects: { [OTHER_PROJECT]: { usdPerDay: 5 } } } });
     const spent = { machineMicros: undefined, byProjectMicros: new Map([[OTHER_PROJECT, 1.5]]) };
     const result = input(tasks, { work, spent, live: new Set(['a']) });
-    expect(result.running).toEqual([{ card: 'F5', as: 'helper', ferrets: 1, ferret: 'a' }]);
+    expect(result.running).toEqual([{ card: 'F5', as: 'helper', ferret: 'a' }]);
     expect(result.notPreemptible).toEqual(['F5']);
     expect(result.projects[OTHER_PROJECT]).toEqual({ maxRunning: 0 });
     // nothing is closed: nothing is named

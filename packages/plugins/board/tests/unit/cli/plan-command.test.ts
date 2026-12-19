@@ -81,6 +81,40 @@ describe('fy board plan', () => {
     expect(planLines(report({ plan: null }))).toEqual(['no plan: the board could not be read']);
   });
 
+  test('every list is printed whether or not the capacity plan exists: the problem is said beside them (r12 5)', () => {
+    expect(
+      planLines(
+        report({
+          plan: null,
+          problem: 'round roles unknown, so nothing was planned: loops is busy',
+          failed: ['F1'],
+          refused: [{ task: 'F4', why: 'it could not be written' }],
+          kept: ['F7'],
+          stalled: ['F2'],
+          resumed: ['F3'],
+          spendUnread: true,
+          closed: [{ project: 'P', why: 'its lanes could not be read (damaged)' }],
+        }),
+      ),
+    ).toEqual([
+      'no plan: round roles unknown, so nothing was planned: loops is busy',
+      "spend unknown: today's spend could not be read, so the plan has no spend limit applied",
+      'project P was left alone: its lanes could not be read (damaged)',
+      'would fail &F1: deadline passed',
+      'would stall &F2',
+      'would resume &F3',
+      '&F4 refused: it could not be written',
+      '&F7 stays stalled: spend unknown',
+    ]);
+  });
+
+  test('a problem that came beside a plan (a sweep that could not read) is said too, and the plan is not called empty by it', () => {
+    expect(planLines(report({ problem: 'the deadlines could not be read: rows unavailable' }))).toEqual([
+      'problem: the deadlines could not be read: rows unavailable',
+      'nothing to start, nothing waiting',
+    ]);
+  });
+
   test('reads the route, parses it, and prints the lines or the JSON', async () => {
     const calls: string[] = [];
     const client = {
