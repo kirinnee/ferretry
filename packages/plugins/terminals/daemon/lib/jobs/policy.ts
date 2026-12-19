@@ -10,6 +10,7 @@ import {
   JOB_RETENTION_FINISHED_PER_FERRET,
   type JobExit,
   type JobState,
+  type JobStoppedBy,
 } from '../../../contract/index.ts';
 
 export const JOB_TMUX_PREFIX = 'fy-job-';
@@ -93,6 +94,22 @@ export function jobsToDelete(
   const cutoff = nowMs - retention.days * 86_400_000;
   const newestFirst = finished.toSorted((a, b) => b.endedAtMs - a.endedAtMs);
   return newestFirst.filter((job, index) => job.endedAtMs < cutoff || index >= retention.perFerret).map(job => job.id);
+}
+
+/**
+ * Who a stop is BY, from facts Gate already decided about the caller (never a request value): the Warden's own credential is the
+ * Warden; a ferret acting through its own token is that ferret; any other agent (an admin token standing in for one, with no ferret
+ * behind it) is the ferret whose job it is; a person or a device of theirs is the owner. Only an OWNER stop reads as "stopped by you".
+ */
+export function jobStoppedBy(caller: {
+  readonly warden: boolean;
+  readonly ferret: string | undefined;
+  readonly agent: boolean;
+  readonly jobOwner: string;
+}): JobStoppedBy {
+  if (caller.warden) return { by: 'warden' };
+  if (caller.ferret !== undefined) return { by: 'ferret', sessionId: caller.ferret };
+  return caller.agent ? { by: 'ferret', sessionId: caller.jobOwner } : { by: 'owner' };
 }
 
 // ─── state and exit ───────────────────────────────────────────────────────────────────────────────────────────────

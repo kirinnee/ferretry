@@ -386,6 +386,28 @@ describe('speaker lock: a continuation is not a second dropped turn', () => {
 describe('speaker lock: stage 2, the turn as one stretch against the current print', () => {
   const stretched = (score: number, seconds: number) => ({ stretch: { seconds, embedding: scoring(score) } });
 
+  test.each([
+    [0.39, 1.5],
+    [0.44, 3],
+  ])('joined evidence cannot override a failing embedded stretch at %s for %s seconds', (score, seconds) => {
+    const lock = locked();
+    expect(lock.judge(turn({ ...stretched(score, seconds), joined: { seconds: 0.6, best: 0.42 } }))).toMatchObject({
+      verdict: 'other',
+      code: 'other_speaker',
+      stage: expect.closeTo(score, 5),
+    });
+  });
+
+  test.each([undefined, { seconds: 0.6 }, { seconds: 3 }])(
+    'joined evidence without a usable stretch requires a strong score (%j)',
+    stretch => {
+      const lock = locked();
+      const summary = { stretch, seconds: 0.6, best: 0.41, joined: { seconds: 0.6, best: 0.41 }, atMs: 1_000_000 };
+      expect(lock.judge(turn(summary))).not.toMatchObject({ verdict: 'me' });
+      expect(lock.judge(turn({ ...summary, best: 0.46 }))).toMatchObject({ verdict: 'me' });
+    },
+  );
+
   test('a stretch of 3 s or more must score 0.47: a lookalike that passed window by window is dropped', () => {
     const lock = locked();
     expect(lock.judge(turn(stretched(0.46, 3)))).toEqual({

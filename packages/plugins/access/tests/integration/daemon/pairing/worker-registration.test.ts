@@ -70,7 +70,7 @@ describe('registering a worker through the real devices file', () => {
     const folder = new MemoryStateFolder();
     const now = { ms: Date.parse('2026-12-18T12:00:00.000Z') };
     const first = await boot(folder, now);
-    first.service.mint('full', 'worker');
+    first.service.mint('full', 'laptop', 'worker');
 
     const redeemed = await first.service.redeemInSession(
       { code: '7F3K-Q2ND', deviceName: 'build box', deviceKey: DEVICE_KEY, prove: async () => true },
@@ -92,7 +92,7 @@ describe('registering a worker through the real devices file', () => {
     const folder = new MemoryStateFolder();
     const now = { ms: Date.parse('2026-12-18T12:00:00.000Z') };
     const booted = await boot(folder, now);
-    booted.service.mint('full', 'worker');
+    booted.service.mint('full', 'laptop', 'worker');
     await booted.service.redeemInSession(
       { code: '7F3K-Q2ND', deviceName: 'build box', deviceKey: DEVICE_KEY, prove: async () => true },
       { kind: 'relay' },
