@@ -21,7 +21,8 @@ import type { TransportAnswer, TransportRequest } from '../../../src/client/tran
 import { type DaemonlessPorts, registeredDaemonless } from '../../../src/connect/provides.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { generated } from '../../../src/generated/surfaces.ts';
-import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import { DeviceLayoutStore, storedOverrides } from '../../../src/layout/device-layout.ts';
+import type { LayoutOverrides } from '../../../src/layout/layout.ts';
 import type { PasskeyHandler, PasskeyProvision } from '../../../src/passkey/passkey.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
@@ -29,7 +30,8 @@ import { ShellContext } from '../../../src/shell/context.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { ShapeMemory } from '../../../src/shell/shape-memory.ts';
 import { WithViewPlace } from '../../../src/shell/view-place.tsx';
-import { memoryStore } from '../../../src/storage/records.ts';
+import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
+import { APP_STORAGE } from '../../../src/storage/names.ts';
 import type { PlacedPanel } from '../../../src/testing/slot-panels.tsx';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { AddressTaker } from '../../../src/router/address.ts';
@@ -118,6 +120,8 @@ export function renderSettingsShell({
 }
 
 export interface ShellOptions {
+  /** Device layout for a scene that measures a particular navigation form. */
+  readonly deviceLayout?: LayoutOverrides;
   /** The fake machine's answer to a request, asked BEFORE the defaults; `undefined` falls through to them. */
   readonly answer?:
     | ((request: TransportRequest) => TransportAnswer | undefined | Promise<TransportAnswer | undefined>)
@@ -188,6 +192,8 @@ export function renderSettingsShellOf(
     },
   });
   const storage = memoryStore();
+  if (options.deviceLayout !== undefined)
+    writeRecord(storage, APP_STORAGE.layout, storedOverrides(options.deviceLayout));
   const themes = new ThemePreferenceStore(storage);
   if (options.style !== undefined) themes.setStyle(options.style as never);
   const rendered = root === null ? null : createRoot(root);

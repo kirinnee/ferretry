@@ -268,6 +268,22 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     should(await w.typedTo('f1')).eql([]);
   });
 
+  it('should record the owner’s No, move nothing, and not ask again on the next sweeps', async () => {
+    // Arrange
+    const w = world({ held: false });
+    await w.sweep();
+    const [asked] = await w.proposals();
+
+    // Act
+    await w.reject(asked!.ref);
+    await w.sweep();
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.moves).eql([]);
+    should(await w.proposals()).eql([]);
+  });
+
   it('should refuse an approval from anyone but the owner, and leave the ferret where it is', async () => {
     // Arrange
     const w = world({ held: false });

@@ -424,8 +424,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       ),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
-    movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
     lead: async request => await leadTeller.tell(request),
+    approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
@@ -471,6 +471,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         actor: 'warden',
         movedBy: 'warden',
         note: request.note,
+        expectedAgent: request.from,
       });
       if (!moved.ok) throw new Error(moved.error.reason);
     },
@@ -521,7 +522,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       // No commits immediately. Its report is recovered from the durable answer feed by the separate drain.
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
-      const moved = await autoMove.approve(proposal, config, nowMs());
+      const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
       return moved === 'moved' ? 'applied' : moved;
     },
   });
