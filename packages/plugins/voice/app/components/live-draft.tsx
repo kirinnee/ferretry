@@ -28,21 +28,35 @@ import { HELD_LABEL, notSentLabel } from '../features/speaker-lock/speaker-view.
 import type { LiveDraft } from '../lib/voice-mode/draft.ts';
 import { Button } from '../shell-voice.ts';
 
-/** The drafts still to draw: those whose message has not landed in the chat yet. */
+/** What the bubble needs of a chat row: whether it is the send, and (to know a reply began) its id and kind. */
+type DraftRow = Pick<ConversationRowEntry, 'send'> & Partial<Pick<ConversationRowEntry, 'id' | 'kind'>>;
+
+/**
+ * The drafts still to draw: those whose message has not landed in the chat yet.
+ *
+ * THE SPOKEN TURN IS ALWAYS BEFORE ITS REPLY. This bubble sits under the whole chat, so a SENT turn leaves it the moment the
+ * chat can draw that turn in its own place (the chat's rows carry it, or the daemon's ledger has the send: `sends`).
+ * A reply re-keying from draft to transcript is not proof this send arrived: keep its only copy until the handoff.
+ */
 const pendingDrafts = (
   drafts: readonly LiveDraft[],
-  rows: readonly Pick<ConversationRowEntry, 'send'>[],
+  rows: readonly DraftRow[],
+  sends: readonly { readonly sendId: string }[],
 ): readonly LiveDraft[] =>
-  drafts.filter(
-    draft =>
-      // A not-sent turn with no words yet has nothing to grey: its label waits for them.
-      (draft.notSent === undefined || draft.text !== '') &&
-      (draft.sendId === undefined || !rows.some(row => row.send?.sendId === draft.sendId)),
-  );
+  drafts.filter(draft => {
+    // A not-sent turn with no words yet has nothing to grey: its label waits for them.
+    if (draft.notSent !== undefined && draft.text === '') return false;
+    if (draft.sendId === undefined) return true;
+    const { sendId } = draft;
+    if (rows.some(row => row.send?.sendId === sendId) || sends.some(send => send.sendId === sendId)) return false;
+    return true;
+  });
 
 export interface LiveDraftProps {
   readonly drafts: readonly LiveDraft[];
-  readonly rows: readonly Pick<ConversationRowEntry, 'send'>[];
+  readonly rows: readonly DraftRow[];
+  /** The daemon's send ledger (`ConversationAboveComposerProps.sends`): a turn it holds is drawn by the chat, in place. */
+  readonly sends?: readonly { readonly sendId: string }[];
   /** The ferret whose stream is open: "That was me" asks that stream (`claim.ts`) to claim a turn. Without it the button is not drawn. */
   readonly ferretId?: string;
 }
@@ -105,8 +119,8 @@ function HeldBubble({ draft }: { readonly draft: LiveDraft }) {
   );
 }
 
-export function LiveDraftBubbles({ drafts, rows, ferretId }: LiveDraftProps) {
-  const shown = pendingDrafts(drafts, rows);
+export function LiveDraftBubbles({ drafts, rows, sends = [], ferretId }: LiveDraftProps) {
+  const shown = pendingDrafts(drafts, rows, sends);
   if (shown.length === 0) return null;
   return (
     <>
