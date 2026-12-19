@@ -21,6 +21,6 @@ export const draftPart: HarnessPart<'replyDraft'> = ({ options, rollouts }) => (
     // No turn is known (no proved transcript, or its newest window holds no turn start): no id that is distinct per turn and
     // block can be built and a landed reply cannot be told from a new one, so there is no draft (nothing streams as before).
     if (turn === undefined || draftIsCovered(text, turn.newest)) return undefined;
-    return { id: `${turn.turn}:${turn.landed}`, text };
+    return { id: `${turn.turn}:${turn.landed}`, turn: turn.turn, text };
   },
 });

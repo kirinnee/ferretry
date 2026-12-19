@@ -1,6 +1,7 @@
 /**
  * The projects registered on THIS machine, as the install sheets offer them (the folder an item installs into): Projects'
  * own list (`GET /v1/projects`, read through the client the shell built this half with), reduced to a name and a folder.
+ * An archived project is not offered: it is hidden from the main list and takes no new ferret.
  * A list that cannot be read offers none, and the sheet then says it has no project to offer.
  */
 import { ProjectListSchema } from '@ferretry/plugin-projects/contract';
@@ -15,10 +16,9 @@ export interface OfferedProject {
 const NONE: readonly OfferedProject[] = [];
 
 export const readRegisteredProjects = async (client: Pick<PluginClient, 'call'>): Promise<readonly OfferedProject[]> =>
-  ProjectListSchema.parse(await client.call('GET /v1/projects')).map(project => ({
-    name: project.name,
-    path: project.path,
-  }));
+  ProjectListSchema.parse(await client.call('GET /v1/projects'))
+    .filter(project => project.archivedAt === undefined)
+    .map(project => ({ name: project.name, path: project.path }));
 
 export function useRegisteredProjects(client: Pick<PluginClient, 'call'>): readonly OfferedProject[] {
   const [projects, setProjects] = useState<readonly OfferedProject[]>(NONE);

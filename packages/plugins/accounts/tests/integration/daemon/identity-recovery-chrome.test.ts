@@ -10,7 +10,6 @@ import { SavedLoginsThroughHook } from '../../../../../core/vault/daemon/adapter
 import { SignInGrantsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/grants.ts';
 import { LoginObserver } from '../../../../../core/vault/daemon/lib/inputs/login-observer.ts';
 import { EphemeralValues } from '../../../../../core/vault/daemon/lib/inputs/ephemeral-values.ts';
-import { QuarantineRegistry } from '../../../../../core/vault/daemon/lib/inputs/quarantine.ts';
 import {
   type AccountKey,
   type AccountList,
@@ -494,8 +493,6 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
           transcript.push(JSON.stringify(event));
         },
         history: async () => [],
-        quarantine: async () => undefined,
-        quarantines: async () => [],
       },
       audit: {
         record: async entry => {
@@ -509,7 +506,6 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
       timers: { after: async () => await new Promise<void>(() => undefined) },
       sessions: { ended: async session => session !== SESSION, all: async () => [SESSION] },
       values,
-      quarantine: new QuarantineRegistry(clock),
       redact: async text => values.scrubAll(text),
       logins: saved,
       choice: saved,

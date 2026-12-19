@@ -81,6 +81,8 @@ import {
   WardenLivenessMonitor,
   WardenReviveService,
   WardenSweepLoop,
+  type StuckAskerPorts,
+  WardenStuckAsker,
   WardenSweepService,
   type WardenSpawner,
   type WardenReadScope,
@@ -235,6 +237,22 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         ]);
         return { ...sample, ...(transcriptHash === undefined ? {} : { transcriptHash }) };
       },
+      // The model step (Surfaces S2): one question about a quiet ferret whose signals are mixed, before it is nudged.
+      // The call is made outside the sweep's exclusive section; only counting it in is done inside.
+      judge: async (target, look) => {
+        const asked = await stuckAsker.ask({
+          sessionId: target.id,
+          assessment: look.assessment,
+          ledger: look.ledger,
+          nowMs: look.nowMs,
+          ...(look.sample.pane === undefined ? {} : { pane: look.sample.pane }),
+        });
+        if (asked.judgement !== undefined) {
+          const { judgement } = asked;
+          await loop.exclusive(async () => await stuckAsker.note(judgement));
+        }
+        return asked.verdict;
+      },
       nowMs,
     },
     WARDEN_LIVENESS_TICK_SECONDS,
@@ -373,7 +391,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     failed: async (sessionId, detail, quiet) => await autoMoveFailures.note(sessionId, detail, quiet),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
-    movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
+    approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
@@ -419,6 +437,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         actor: 'warden',
         movedBy: 'warden',
         note: request.note,
+        expectedAgent: request.from,
       });
       if (!moved.ok) throw new Error(moved.error.reason);
     },
@@ -468,11 +487,21 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       if (!isOwner(answer.by)) return { refused: 'Only you can approve moving a ferret to another login.' };
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
-      const moved = await autoMove.approve(proposal, config, nowMs());
+      const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
       return moved === 'moved' ? 'applied' : moved;
     },
   });
 
+  // What the sweep and the stuck ladder's model step (`stuck-asker.ts`) share: one guard, one redactor, one state.
+  const stuckPorts: StuckAskerPorts = {
+    guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
+    redactor: maskedRedactor(kernel.redaction),
+    state: new StateWardenStateStore(kernel.state),
+    config: configStore,
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    nowMs,
+  };
+  const stuckAsker = new WardenStuckAsker(stuckPorts);
   const service = new WardenSweepService(
     {
       orphans: {
@@ -495,9 +524,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       // GAP(warden): this one line is untested through a sweep (5.0 Ferrets reports no state a Jev-triaged flag comes
       // from); the guard over `kernelSecretSender` is tested on a host with the Warden's own manifest
       // (tests/unit/jev-kernel-secret.test.ts).
-      guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
+      guard: stuckPorts.guard,
       evidence: { evidence: async () => ({ recentTurns: [] }) },
-      redactor: maskedRedactor(kernel.redaction),
+      redactor: stuckPorts.redactor,
       remedies,
       // An investigation is priced from its OWN analytics row — one keyed read per investigation, never a read of the
       // whole history per item. Unpriced (or Usage off) is `undefined`, and the sweep asks again for a day.
@@ -520,13 +549,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       },
       spawner,
       artifacts: onceFiled(artifacts),
-      state: new StateWardenStateStore(kernel.state),
+      state: stuckPorts.state,
       config: configStore,
       agents,
       usage: { accounts: async () => [] },
       verdicts: { recent: async scope => await reader.readVerdicts(undefined, scope).catch(() => undefined) },
       attention: agenda,
-      journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+      journal: stuckPorts.journal,
       jevChecks: new StateWardenJevCheckLog(kernel.state, nowMs),
       revive,
       autoMove,

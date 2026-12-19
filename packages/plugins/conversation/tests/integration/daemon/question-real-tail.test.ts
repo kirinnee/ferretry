@@ -311,3 +311,69 @@ describe('a stored Codex question and the NATIVE conversation id (real byte read
     expect(w.state.current?.toolUseId).toBe('call_live');
   });
 });
+
+describe('a safety read of the tail (integrity required) through the real byte reader', () => {
+  /**
+   * The same production reader over a real fenced root. `failing` breaks the reader's clock from the first byte read on,
+   * so the tail read itself throws after the transcript was located (a fault no read result can describe).
+   */
+  async function integrityReader(failing: boolean) {
+    const parent = await mkdtemp('question-integrity-');
+    folders.push(parent);
+    const { root } = await diskRoot(parent);
+    await writeFile(join(parent, 'files', 'rollout-a.jsonl'), `${header('conv-a')}${chatter(3)}`);
+    const resolved = root.resolve('rollout-a.jsonl');
+    if (!resolved.ok) throw new Error('fixture path');
+    const nowMs = Date.now();
+    const state = { broken: false };
+    const reads = new FileTranscriptReads(
+      async (_ferret: FerretId) => {
+        const opened = await openTranscriptBytes(root, resolved.value as FencedPath, 'codex', text =>
+          createHash('sha256').update(text).digest('hex'),
+        );
+        if (!failing || opened === undefined) return opened;
+        return {
+          format: opened.format,
+          file: opened.file,
+          size: opened.size,
+          mtimeMs: opened.mtimeMs,
+          read: async (offset: number, length: number) => {
+            state.broken = true;
+            return await opened.read(offset, length);
+          },
+          stat: async () => await opened.stat(),
+          close: async () => await opened.close(),
+        };
+      },
+      {
+        now: () => {
+          if (state.broken) throw new Error('synthetic clock fault');
+          return new Date(nowMs).toISOString();
+        },
+        pacing: { now: () => nowMs, yieldToLoop: async () => undefined },
+        sleep: async () => undefined,
+      },
+    );
+    readers.push(reads);
+    return reads;
+  }
+
+  it('reads the newest events with their integrity from the same read', async () => {
+    const reads = await integrityReader(false);
+
+    const actual = await reads.tail('cody', 2, true);
+
+    expect(actual.kind).toBe('read');
+    if (actual.kind !== 'read') return;
+    expect(actual.events).toHaveLength(2);
+    expect(actual.integrity).toMatchObject({ issues: 0, pendingBytes: 0, complete: true });
+  });
+
+  it('answers unreadable, never a shorter tail, when the tail read itself fails', async () => {
+    const reads = await integrityReader(true);
+
+    const actual = await reads.tail('cody', 2, true);
+
+    expect(actual).toEqual({ kind: 'unreadable' });
+  });
+});

@@ -55,17 +55,10 @@ describe('an input event in Gate’s audit', () => {
     expect(JSON.stringify(drafts)).not.toContain(VALUE);
   });
 
-  test('a refusal is a refused outcome, and a hold’s two events keep Gate’s spelling of a hold', async () => {
+  test('a refusal is a refused outcome', async () => {
     const { audit, drafts } = audited();
     await audit.record(entry({ event: 'input.refused' }));
-    await audit.record(entry({ event: 'input.quarantine_ended', requestId: undefined }));
-    await audit.record(entry({ event: 'input.quarantine_revealed' }));
-    expect(drafts.map(draft => [draft.event, draft.outcome])).toEqual([
-      ['input.refused', 'refused'],
-      ['input.hold-ended', 'succeeded'],
-      ['input.hold-revealed', 'succeeded'],
-    ]);
-    expect(drafts[1]?.detail).toEqual({ targetKind: 'terminal' });
+    expect(drafts.map(draft => [draft.event, draft.outcome])).toEqual([['input.refused', 'refused']]);
   });
 
   test('an owner’s device is the actor as it is; every other actor is the host, with a detail saying which', async () => {

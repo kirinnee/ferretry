@@ -50,6 +50,7 @@ describe('speaker lock: the verdict follows the turn', () => {
     expect(open.at(-1)?.verdict).toBe('me');
     await r.talk(4_000);
     expect(r.sent).toHaveLength(before + 1);
+    expect(r.sent[before]).toContain('[interrupted:');
     await r.talk(6_000);
     expect(r.sent).toHaveLength(before + 1);
   });

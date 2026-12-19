@@ -5,6 +5,7 @@
     "contract/app-server/generated/*/index.ts"
   ],
   "project": ["**/*.{ts,tsx}"],
+  "ignore": ["tail/index.ts"],
   "allowed": {
     "entry:contract/app-server/generated/*/index.ts": "the generated Codex app-server wire types (scripts/local/codex-wire.ts) are the one flat index.ts of the pinned version and the files it re-exports; the client that imports it lands in the next pull requests of the protocol route, so until then nothing imports the index. Not a pending-port gap."
   }

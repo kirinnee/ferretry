@@ -52,7 +52,7 @@ const VERSION_PAGE_MAX = 50;
 const READ_CHUNK = LIST_ROWS_PER_READ;
 
 /** A list row as the reader reads it: the stored columns and the head of `why` its summary is made from. */
-type FoundDb = AskListDb & { readonly why_head: string };
+export type FoundDb = AskListDb & { readonly why_head: string };
 
 export interface FindReaderDeps {
   /** What a read needs of the database: the version, the indexed reads and the change log. */
@@ -357,7 +357,7 @@ export class FindReader {
  * values only). `WHY_HEAD` is at least `MAX_WHY` (asserted in `plans.ts`), so the head is the whole `why` and a whole-value mask sees
  * the whole text; a secret longer than `why` can be is never whole inside one (the vault-wide rule, not this reader's).
  */
-const maskRow = (row: FoundDb, scope: RedactionScope): FoundDb => ({
+export const maskRow = (row: FoundDb, scope: RedactionScope): FoundDb => ({
   ...row,
   title: scope.text(row.title),
   summary: summaryOf(scope.text(row.why_head)),

@@ -1,7 +1,7 @@
 /**
  * "Folder not found" in a real browser, over fake data: the recovery panel a project page shows when its folder was moved.
- * Four states, at 390 and 1280 px, light and dark: the panel, the picker it opens, the daemon's refusal and the home-folder
- * question. Each must sit inside the viewport with no sideways scroll and read at WCAG AA. Set `FY_FOLDER_MISSING_SHOTS_DIR` to
+ * Five states, at 390 and 1280 px, light and dark: the panel, the picker it opens, the daemon's refusal, the home-folder
+ * question, and the different-repository question. Each must sit inside the viewport with no sideways scroll and read at WCAG AA. Set `FY_FOLDER_MISSING_SHOTS_DIR` to
  * keep `<viewport>-<scheme>-<state>.png`.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -65,6 +65,9 @@ const READY: Readonly<Record<string, string>> = {
   picker: '[data-explorer-state="ready"]',
   refused: '[data-folder-missing-refusal]',
   home: '[data-home-folder-warning]',
+  different: '[data-folder-different-repo]',
+  report: '[data-moved-note]',
+  uncertain: '[data-moved-note]',
 };
 
 describe('"Folder not found" on a project page', () => {
@@ -89,20 +92,45 @@ describe('"Folder not found" on a project page', () => {
             await tab.waitForSelector(READY[state] as string, { timeout: 15_000 });
             await tab.waitForTimeout(300);
             const m = await tab.evaluate(() => {
-              const panel = document.querySelector('[data-folder-missing]') as HTMLElement;
+              const panel = document.querySelector('[data-folder-missing], [data-moved-note]') as HTMLElement;
               const box = panel.getBoundingClientRect();
               return {
                 left: box.left,
                 right: box.right,
                 viewportWidth: window.innerWidth,
                 scrollWidth: document.documentElement.scrollWidth,
-                title: panel.querySelector('h2')?.textContent ?? '',
+                title: panel.querySelector('h2')?.textContent ?? panel.textContent ?? '',
+                proseWordBreak: getComputedStyle(panel.querySelector('p') ?? panel).wordBreak,
+                pathWrap:
+                  panel.querySelector('[data-moved-path]') === null
+                    ? ''
+                    : getComputedStyle(panel.querySelector('[data-moved-path]') as Element).overflowWrap,
+                commands: panel.querySelectorAll('pre code').length,
+                copyButtons: panel.querySelectorAll('button[aria-label^="Copy repair command"]').length,
               };
             });
-            expect(m.title).toContain('Folder not found');
+            expect(m.title).toContain(state === 'report' || state === 'uncertain' ? 'Moved.' : 'Folder not found');
+            if (state === 'uncertain') {
+              expect(m.title).toContain('belongs to another repository');
+              expect(m.title).not.toContain('git --git-dir');
+            }
+            if (state === 'report' || state === 'uncertain') {
+              expect(m.proseWordBreak).toBe('normal');
+              expect(m.pathWrap).toBe('anywhere');
+              expect(m.commands).toBe(state === 'report' ? 1 : 0);
+              expect(m.copyButtons).toBe(state === 'report' ? 1 : 0);
+            }
             expect(m.left).toBeGreaterThanOrEqual(0);
             expect(m.right).toBeLessThanOrEqual(m.viewportWidth + 0.5);
             expect(m.scrollWidth).toBeLessThanOrEqual(viewport.width);
+            if (state === 'report') {
+              const command = tab.locator('[data-moved-note] pre');
+              expect(await command.evaluate(node => getComputedStyle(node).overflowX)).toBe('auto');
+              expect(await command.getAttribute('tabindex')).toBe('0');
+              await command.focus();
+              await tab.keyboard.press('ArrowRight');
+              await tab.waitForFunction(() => (document.querySelector('[data-moved-note] pre')?.scrollLeft ?? 0) > 0);
+            }
             console.info(
               `[move] ${state} ${viewport.name} ${scheme}: x ${m.left.toFixed(1)}..${m.right.toFixed(1)} of ${m.viewportWidth}, scrollWidth ${m.scrollWidth}`,
             );
