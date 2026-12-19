@@ -63,6 +63,7 @@ export interface HostPorts {
   readonly pass: (text: string) => void;
 }
 
+const STOPPED = 'The browser was stopped while it was starting.';
 const CDP_WAIT_MS = 20_000;
 const REAP_MS = 2_000;
 const STDERR_TAIL = 2_048;
@@ -92,7 +93,11 @@ async function reaped(child: HostChild, ports: HostPorts): Promise<boolean> {
 }
 
 /** Starts the browser the launch document describes, or says why not. `undefined` means a fatal record was sent. */
-export async function startHost(ports: HostPorts, launchText: string): Promise<RunningHost | undefined> {
+export async function startHost(
+  ports: HostPorts,
+  launchText: string,
+  abort: AbortSignal = new AbortController().signal,
+): Promise<RunningHost | undefined> {
   let launch: RemoteBrowserLaunch;
   try {
     launch = RemoteBrowserLaunchSchema.parse(JSON.parse(launchText));
@@ -121,6 +126,7 @@ export async function startHost(ports: HostPorts, launchText: string): Promise<R
       error instanceof BrowserControlError ? error.message : 'Chrome could not be started on this machine.',
     );
   }
+  if (abort.aborted) return fatal(ports, STOPPED);
   const leased = await ports.lease(join(ports.stateDirectory, launch.identity));
   if (typeof leased === 'string') return fatal(ports, leased);
 
@@ -131,12 +137,18 @@ export async function startHost(ports: HostPorts, launchText: string): Promise<R
     // The profile is freed only once Chrome is CONFIRMED gone: a second Chrome over a live profile corrupts it.
     if (chrome === undefined || (await reaped(chrome, ports))) await leased.release();
   };
+  const stopped = (): void => {
+    if (abort.aborted) throw new BrowserControlError('launch_failed', STOPPED);
+  };
   try {
+    stopped();
     if (launch.proxy?.credentials !== undefined)
       relay = await ProxySignInRelay.start(proxyEndpoint(launch.proxy.url), launch.proxy.credentials, undefined, {
         holder: async () => undefined,
       });
+    stopped();
     const port = await ports.freePort();
+    stopped();
     const userAgent = honestChromeUserAgent(version, ports.platform, ports.arch);
     const [program, ...args] = chromiumEngine.command(
       executable,
@@ -167,8 +179,11 @@ export async function startHost(ports: HostPorts, launchText: string): Promise<R
       }).filter((entry): entry is [string, string] => entry[1] !== undefined),
     );
     chrome = ports.startChrome(program, args, chromeEnvironment);
-    const endpoint = await announced(ports, chrome, port);
-    const worker = ports.startWorker([endpoint, await ports.stage(launch.identity)], {
+    const endpoint = await announced(ports, chrome, port, abort);
+    stopped();
+    const stage = await ports.stage(launch.identity);
+    stopped();
+    const worker = ports.startWorker([endpoint, stage], {
       ...workerEnvironment(ports.environment),
       ...(launch.stealth === undefined ? {} : STEALTH_WORKER_ENVIRONMENT),
       ...(launch.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: launch.pagePrefix }),
@@ -193,7 +208,7 @@ export async function startHost(ports: HostPorts, launchText: string): Promise<R
 }
 
 /** Chrome's own announcement of its private endpoint, confirmed by what the port itself answers. Never a guess at a listener. */
-async function announced(ports: HostPorts, chrome: HostChild, port: number): Promise<string> {
+async function announced(ports: HostPorts, chrome: HostChild, port: number, abort: AbortSignal): Promise<string> {
   let tail = '';
   let exited = false;
   void (async () => {
@@ -203,11 +218,12 @@ async function announced(ports: HostPorts, chrome: HostChild, port: number): Pro
     exited = true;
   });
   const deadline = ports.now() + CDP_WAIT_MS;
-  while (ports.now() < deadline && !exited) {
+  while (ports.now() < deadline && !exited && !abort.aborted) {
     const own = LISTENING.exec(tail);
     if (own?.[1] !== undefined && Number(own[2]) === port && (await ports.debuggerUrl(port)) === own[1]) return own[1];
     await ports.sleep(100);
   }
+  if (abort.aborted) throw new BrowserControlError('launch_failed', STOPPED);
   const why = exited ? 'Chrome exited' : 'Chrome was still starting after 20 s';
   const said = tail.replace(/\s+/gu, ' ').trim();
   throw new BrowserControlError(

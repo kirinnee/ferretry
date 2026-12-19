@@ -243,6 +243,61 @@ describe('the browser host on a worker machine', () => {
     expect(w.released).toEqual([]);
   });
 
+  test('a stop during Chrome’s startup cuts the wait short, reaps Chrome, and frees the profile only after it is gone', async () => {
+    const order: string[] = [];
+    const w = world({ announce: false });
+    const stop = new AbortController();
+    const chrome = fakeChild((signal, child) => {
+      order.push(`chrome ${signal}`);
+      child.exit(null);
+    });
+    let polls = 0;
+    let clock = 0;
+    w.ports = {
+      ...w.ports,
+      lease: async directory => ({ path: directory, release: async () => void order.push('released') }),
+      startChrome: (program, args, env) => {
+        w.started.push({ program, args, env });
+        return chrome.handle;
+      },
+      // Chrome never announces; the stop arrives a few polls into the 20 s wait.
+      now: () => clock,
+      sleep: async ms => {
+        polls += 1;
+        clock += ms;
+        if (polls === 3) stop.abort();
+        await Promise.resolve();
+      },
+    };
+    expect(await startHost(w.ports, go(), stop.signal)).toBeUndefined();
+    expect(polls).toBeLessThan(10);
+    expect(order).toEqual(['chrome SIGTERM', 'released']);
+    expect(w.workers).toEqual([]);
+    expect(w.said[0]).toMatchObject({ type: 'fatal', error: expect.stringContaining('stopped') });
+  });
+
+  test('a stop that arrived before the profile was taken starts nothing, and one that arrives while it is taken frees it', async () => {
+    const early = world();
+    const gone = new AbortController();
+    gone.abort();
+    expect(await startHost(early.ports, go(), gone.signal)).toBeUndefined();
+    expect(early.started).toEqual([]);
+    expect(early.released).toEqual([]);
+
+    const late = world();
+    const stop = new AbortController();
+    late.ports = {
+      ...late.ports,
+      lease: async directory => {
+        stop.abort();
+        return { path: directory, release: async () => void late.released.push(directory) };
+      },
+    };
+    expect(await startHost(late.ports, go(), stop.signal)).toBeUndefined();
+    expect(late.started).toEqual([]);
+    expect(late.released).toEqual(['/state/browsers/work']);
+  });
+
   test('the daemon going away stops the worker, which ends the browser', async () => {
     const w = world();
     const host = await startHost(w.ports, go());

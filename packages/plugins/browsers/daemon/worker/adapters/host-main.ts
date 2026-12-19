@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { arch, homedir, platform } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { type HostChild, type HostPorts, startHost } from '../host.ts';
+import { type HostChild, type HostPorts, type RunningHost, startHost } from '../host.ts';
 
 /** The real ports of the browser host: this machine's processes, files, clock and stdio. The only place that names them. */
 
@@ -26,8 +26,14 @@ function child(
   args: readonly string[],
   environment: Readonly<Record<string, string>>,
   stdout: boolean,
+  group = false,
 ): HostChild {
-  const run = spawn(program, [...args], { env: { ...environment }, stdio: ['pipe', 'pipe', 'pipe'] });
+  // A group leader: a signal then reaches every process Chrome started, not only its first.
+  const run = spawn(program, [...args], {
+    env: { ...environment },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: group,
+  });
   const stream = stdout ? run.stdout : run.stderr;
   // The pipe nobody reads is drained, or a chatty child would block on it.
   (stdout ? run.stderr : run.stdout).resume();
@@ -38,7 +44,14 @@ function child(
     output: stream as unknown as AsyncIterable<string>,
     write: text => void run.stdin.write(text),
     exited,
-    kill: signal => void run.kill(signal),
+    kill: signal => {
+      try {
+        if (group && run.pid !== undefined) process.kill(-run.pid, signal);
+        else run.kill(signal);
+      } catch {
+        // The group is already gone.
+      }
+    },
   };
 }
 
@@ -120,7 +133,7 @@ export async function runBrowserHost(): Promise<void> {
       await mkdir(directory, { recursive: true, mode: 0o700 });
       return directory;
     },
-    startChrome: (program, args, environment) => child(program, args, environment, false),
+    startChrome: (program, args, environment) => child(program, args, environment, false, true),
     startWorker: (args, environment) =>
       child(workerCommand()[0] ?? '', [...workerCommand().slice(1), ...args], environment, true),
     freePort: async () =>
@@ -149,17 +162,29 @@ export async function runBrowserHost(): Promise<void> {
     say: record => void process.stdout.write(`${JSON.stringify(record)}\n`),
     pass: text => void process.stdout.write(text),
   };
-  const host = first.done ? undefined : await startHost(ports, first.value);
+  // The stop handling exists BEFORE Chrome does: a stop during the up-to-20 s startup must reach it, or Chrome is left running.
+  const abort = new AbortController();
+  let running: RunningHost | undefined;
+  const stop = (): void => {
+    abort.abort();
+    running?.stop();
+  };
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, stop);
+  // The daemon going away (stdin ending) and a broken stdout pipe are both the end of the browser, never a crash that leaves Chrome.
+  lines.once('close', stop);
+  process.stdout.on('error', stop);
+  const host = first.done ? undefined : await startHost(ports, first.value, abort.signal);
   if (host === undefined) {
     process.exitCode = 2;
-    return;
+    process.exit();
   }
+  running = host;
+  if (abort.signal.aborted) host.stop();
   // What the daemon sends next are the worker's own request lines, passed on untouched; its end is the browser's end.
   void (async () => {
     for await (const line of { [Symbol.asyncIterator]: () => iterator }) host.toWorker(`${line}\n`);
     host.stop();
   })();
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, host.stop);
   process.exitCode = await host.ended;
   process.exit();
 }
