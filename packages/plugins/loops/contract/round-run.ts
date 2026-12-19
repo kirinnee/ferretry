@@ -40,6 +40,8 @@ export const RoundRuntimesSchema = z
     /** Each fix round runs a FRESH ferret on this runtime; absent, the builder's runtime. */
     fixer: RuntimeNameSchema.optional(),
     reviewers: z.array(RuntimeNameSchema).min(1).max(2),
+    /** The runtime of a verifier (a fresh ferret that tries to turn a code-reading finding into a test or an input); absent, the first reviewer's. */
+    verifier: RuntimeNameSchema.optional(),
   })
   .superRefine((runtimes, context) => {
     if (new Set(runtimes.reviewers).size !== runtimes.reviewers.length)
@@ -47,6 +49,12 @@ export const RoundRuntimesSchema = z
         code: 'custom',
         path: ['reviewers'],
         message: 'two reviewers must run on two different runtimes',
+      });
+    if (runtimes.verifier === runtimes.builder)
+      context.addIssue({
+        code: 'custom',
+        path: ['verifier'],
+        message: 'a verifier may not run on the builder’s runtime: it would believe what the builder believed',
       });
     if (runtimes.reviewers.includes(runtimes.builder))
       context.addIssue({

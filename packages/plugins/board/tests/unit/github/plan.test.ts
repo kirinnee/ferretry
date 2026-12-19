@@ -9,6 +9,7 @@ import {
   isWatched,
   jittered,
   needsPoll,
+  needsPollFor,
   POLL_IDLE_MS,
   POLL_OPEN_MS,
   pollDelay,
@@ -56,6 +57,19 @@ describe('what is watched', () => {
     should(needsPoll(pr({ state: 'closed' }))).be.false();
   });
 
+  it('should keep polling a merged PR of a Work task at work, until the task leaves work', () => {
+    // Arrange
+    const released = pr({ state: 'merged', releasedIn: { version: '1.0.0', tag: 'v1.0.0', at: NOW } });
+    const at = (stage: 'work' | 'built') => boardTask({ work: { kind: 'make', stage } });
+
+    // Act / Assert
+    should(needsPollFor(at('work'), released)).be.true();
+    should(needsPollFor(at('built'), released)).be.false();
+    should(needsPollFor(boardTask(), released)).be.false();
+    should(needsPollFor(boardTask(), pr({ state: 'open' }))).be.true();
+    should(needsPollFor(at('work'), pr({ state: 'closed' }))).be.false();
+  });
+
   it('should watch open cards, and link only cards that have not shipped', () => {
     should(isWatched(boardTask({ laneId: 'merged' }), laneSets)).be.true();
     should(isWatched(boardTask({ laneId: 'closed' }), laneSets)).be.false();
@@ -84,6 +98,18 @@ describe('what is watched', () => {
   it('should know no category for a board without lanes or a lane it does not have', () => {
     should(taskCategory(boardTask({ laneId: 'gone' }), laneSets)).be.null();
     should(taskCategory(boardTask({ projectId: '33333333-3333-4333-8333-333333333333' }), laneSets)).be.null();
+  });
+
+  it('should read a Work task by its Work lane, whatever lanes its board has', () => {
+    // Arrange
+    const at = (stage: 'work' | 'built' | 'done') =>
+      boardTask({ laneId: 'nowhere', assignee: 'lead', work: { kind: 'make', stage } });
+
+    // Act / Assert
+    should(taskCategory(at('work'), laneSets)).equal('active');
+    should(taskCategory(at('built'), laneSets)).equal('shipped');
+    should(taskCategory(at('done'), laneSets)).equal('closed');
+    should(isWatched(at('done'), laneSets)).be.false();
   });
 
   it('should key repositories and PRs without case', () => {

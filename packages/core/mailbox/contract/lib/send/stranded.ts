@@ -45,6 +45,7 @@ function squeezed(value: string): string {
 
 /** The pointer a send typed, when it typed one and it could still be stranded in the composer. */
 export function strandablePointer(record: SendRecord): string | undefined {
+  if (record.passive === true) return undefined;
   if (record.held === true || record.untyped === true || !UNSETTLED.has(record.fate) || !POINTER_PATHS.has(record.path))
     return undefined;
   const pointer = record.matchText;
@@ -92,6 +93,7 @@ function takenBackCandidate(record: SendRecord): string | undefined {
 export const RETRACTION_REPAIR_LIMIT = 3;
 
 export function retractedText(record: SendRecord, records: readonly SendRecord[]): string | undefined {
+  if (record.passive === true) return undefined;
   if (record.fate !== 'delivered' || record.held === true || record.untyped === true) return undefined;
   const text = takenBackCandidate(record);
   if (text === undefined) return undefined;
@@ -211,6 +213,7 @@ export function sameComposerText(left: string, right: string): boolean {
  * without it only unsettled sends do, which is what the tracker's own watch wants.
  */
 export function strandableText(record: SendRecord, records?: readonly SendRecord[]): string | undefined {
+  if (record.passive === true) return undefined;
   const pointer = strandablePointer(record);
   if (pointer !== undefined) return pointer;
   if (records !== undefined && record.fate === 'delivered') return retractedText(record, records);
