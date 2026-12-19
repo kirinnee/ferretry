@@ -13,7 +13,9 @@ import {
   type SessionBrowserModeOptions,
 } from '../../../daemon/worker/launcher.ts';
 import { workerCommand } from '../../../daemon/worker/program.ts';
-import { RemoteBrowserLaunchSchema } from '../../../contract/index.ts';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
+import type { RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
+import { AUDIT, RemoteBrowserLaunchSchema } from '../../../contract/index.ts';
 import type { ResolvedBrowserProxy } from '../../../daemon/proxy/index.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
@@ -304,14 +306,19 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     /** A far end that is the worker program itself: it says ready at once and records what it is sent. */
     function farWorld(answer: 'ok' | { refuse: string } = 'ok', modes: Partial<SessionBrowserModeOptions> = {}) {
       const launches: string[] = [];
+      const options: (RemoteOpenOptions | undefined)[] = [];
+      const audits: AuditDraft[] = [];
       const far = fakeChild(0);
       const closed: string[] = [];
       const w = world({
         modes: {
           machine: identity => (identity === 'work' ? 'mac-mini' : undefined),
           machineState: () => 'online',
-          remote: async (machine, launch) => {
+          audit: async draft => void audits.push(draft),
+          remote: async (machine, launch, given) => {
             launches.push(`${machine}:${launch}`);
+            options.push(given);
+            await given?.before?.('fy_device_id_w1');
             if (answer !== 'ok') return { ok: false, sentence: answer.refuse };
             queueMicrotask(() => far.say('{"type":"ready"}'));
             return {
@@ -330,7 +337,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
           ...modes,
         },
       });
-      return { ...w, far, launches, closed };
+      return { ...w, far, launches, closed, options, audits };
     }
 
     test('starts nothing here: the daemon decides the launch, the worker machine carries it out, and Chrome stays there', async () => {
@@ -362,6 +369,31 @@ describe('the agent browser launcher, with the worker as a process of its own', 
       });
       await browser.close();
       expect(w.closed).toEqual(['close']);
+      // The proxy sign-in went only to a worker named by its id, and its record (identity and worker id, no value) came first.
+      expect(w.options[0]?.byId).toBe(true);
+      expect(w.audits).toEqual([
+        {
+          event: AUDIT.proxyCredentialSent,
+          actor: { kind: 'host' },
+          outcome: 'succeeded',
+          detail: { identity: 'work', worker: 'fy_device_id_w1' },
+        },
+      ]);
+      expect(JSON.stringify(w.audits)).not.toContain('"p"');
+    });
+
+    test('a proxy sign-in is not sent where it cannot be recorded, and a launch without one needs no id and writes no record', async () => {
+      // Arrange
+      const unrecorded = farWorld('ok', { proxy: async () => PROXY, audit: undefined });
+
+      // Act + Assert
+      await expect(unrecorded.launcher.launch(VIEWPORT, 'work')).rejects.toThrow('cannot be recorded here');
+      expect(unrecorded.launches).toEqual([]);
+
+      const plain = farWorld();
+      await (await plain.launcher.launch(VIEWPORT, 'work')).close();
+      expect(plain.options[0]).toEqual({});
+      expect(plain.audits).toEqual([]);
     });
 
     test('a launch with no proxy and no stealth carries neither, and the default identity has no page prefix', async () => {

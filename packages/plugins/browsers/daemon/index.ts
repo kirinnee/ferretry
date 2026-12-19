@@ -13,6 +13,7 @@ import {
   PROXY_SECRET_NAMES,
   stealthOn,
 } from '../contract/index.ts';
+import type { RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
 import manifest from '../manifest.ts';
 import { withAddressRuleKernel, withAddressRuleTools } from './address-rule.ts';
 import { pageMask } from './masked-text.ts';
@@ -169,8 +170,8 @@ export function buildBrowsers(
   const machineOf = (identity: string): string | undefined => config()?.identities?.[identity]?.machine;
   // Remotes (optional): the worker machines linked right now. Off or unbound, every named machine is unknown.
   const machineState = (machine: string): MachineState => ctx.uses.remotes.current()?.state(machine) ?? 'unknown';
-  const remote = async (machine: string, launch: string) =>
-    (await ctx.uses.remotes.current()?.open(machine, 'browser', launch)) ?? {
+  const remote = async (machine: string, launch: string, options?: RemoteOpenOptions) =>
+    (await ctx.uses.remotes.current()?.open(machine, 'browser', launch, options)) ?? {
       ok: false as const,
       sentence: `The machine "${machine}" is not reachable: this daemon has no remote machines.`,
     };
@@ -195,6 +196,7 @@ export function buildBrowsers(
         machine: machineOf,
         machineState,
         remote,
+        audit: async draft => await ctx.needs.gate.audit(draft),
         engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
         // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
         // opted out. Its zone and language come from where its proxy exits, and a direct launch keeps the machine's own.

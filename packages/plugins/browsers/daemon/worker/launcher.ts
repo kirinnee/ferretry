@@ -5,10 +5,13 @@ import {
   type BrowserProxyStatus,
   DEFAULT_BROWSER_IDENTITY,
   isRemoteBrowserMachine,
+  AUDIT,
+  ProxyCredentialSentDetailSchema,
   REMOTE_BROWSER_LAUNCH_VERSION,
   type RemoteBrowserLaunch,
 } from '../../contract/index.ts';
-import type { RemoteOpen } from '@ferretry/plugin-remotes/contract';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
+import type { RemoteOpen, RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
 import { remoteChild } from './remote.ts';
 import type { ResolvedBrowserPorts } from '../proxy/wire/ports.ts';
 import {
@@ -69,7 +72,9 @@ export interface SessionBrowserModeOptions {
   /** Whether a named worker is linked right now. Absent: no worker is known to this daemon yet, so every name is `unknown`. */
   readonly machineState?: (machine: string) => MachineState;
   /** Starts the remote browser program on a linked worker (`launch` is its one JSON text). Absent: no worker can be reached. */
-  readonly remote?: (machine: string, launch: string) => Promise<RemoteOpen>;
+  readonly remote?: (machine: string, launch: string, options?: RemoteOpenOptions) => Promise<RemoteOpen>;
+  /** Writes an audit record. A proxy sign-in is sent to a worker only after the record of it is written. */
+  readonly audit?: (draft: AuditDraft) => Promise<void>;
   /**
    * Why the worker cannot start on this host (no worker beside the daemon, no Node for a source checkout), checked
    * BEFORE the profile is leased like today's `worker.kind === 'missing'`; `undefined` when it can.
@@ -375,7 +380,30 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
             },
           }),
     };
-    const opened = await remote(machine, JSON.stringify(launch));
+    // A proxy's sign-in is a COPY of a secret to another machine: only to the worker named by its device id, and only after the
+    // record of it (identity and worker id, never a value) is written. Without a way to record it, nothing is sent.
+    const audit = this.modes.audit;
+    if (proxy?.credentials !== undefined && audit === undefined)
+      throw new BrowserControlError(
+        'launch_failed',
+        'The proxy sign-in cannot be recorded here, so it is not sent to another machine.',
+      );
+    const opened = await remote(
+      machine,
+      JSON.stringify(launch),
+      proxy?.credentials === undefined || audit === undefined
+        ? {}
+        : {
+            byId: true,
+            before: async worker =>
+              await audit({
+                event: AUDIT.proxyCredentialSent,
+                actor: { kind: 'host' },
+                outcome: 'succeeded',
+                detail: ProxyCredentialSentDetailSchema.parse({ identity, worker }),
+              }),
+          },
+    );
     if (!opened.ok) throw new BrowserControlError('launch_failed', opened.sentence);
     let worker: BrowserWorkerClient;
     try {

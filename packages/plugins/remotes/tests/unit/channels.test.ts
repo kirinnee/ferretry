@@ -105,6 +105,41 @@ describe('channels to a worker machine', () => {
     });
   });
 
+  test('a worker is named by its device id too, and a secret-bearing open reaches only the id, after its record is written', async () => {
+    const { hub, worker } = rig();
+    const wrote: string[] = [];
+    const by = { byId: true as const, before: async (id: string) => void wrote.push(id) };
+    expect(hub.state('w1')).toBe('online');
+
+    // The name is only what the worker calls itself: a secret does not go to it.
+    expect(await hub.open('mac-mini', 'browser', LAUNCH, by)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('named by its device id'),
+    });
+    expect(await hub.open('nobody', 'browser', LAUNCH, by)).toMatchObject({
+      sentence: expect.stringContaining('not linked'),
+    });
+    expect(wrote).toEqual([]);
+    expect(worker.heard).toEqual([]);
+
+    const opening = hub.open('w1', 'browser', LAUNCH, by);
+    await Promise.resolve();
+    worker.say({ t: 'opened', ch: 1 });
+    expect((await opening).ok).toBe(true);
+    expect(wrote).toEqual(['w1']);
+    expect(worker.heard).toEqual([{ t: 'open', ch: 1, kind: 'browser', launch: LAUNCH }]);
+  });
+
+  test('a record that cannot be written sends nothing', async () => {
+    const { hub, worker } = rig();
+    const answer = await hub.open('w1', 'browser', LAUNCH, {
+      byId: true,
+      before: async () => Promise.reject(new Error('no log')),
+    });
+    expect(answer).toMatchObject({ ok: false, sentence: expect.stringContaining('Nothing was sent') });
+    expect(worker.heard).toEqual([]);
+  });
+
   test('a machine that is not linked refuses, and two links with one name are never guessed between', async () => {
     const registry = new WorkerRegistry();
     const hub = hubOver(registry);

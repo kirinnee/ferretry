@@ -64,8 +64,9 @@ the kernel's framed transport: a plugin does not import the kernel's engine.
 - **Bounded at the edge.** A frame over 193 KiB, an empty or unreadable one, or a frame of the wrong direction ends the link with a
   sentence (the worker's session is ended too); a reader that stops reading ends it at 8 MiB of unsent bytes; a worker carries at most 8
   channels; an `open` not answered in 10 s is a refusal.
-- **A machine is named by what its worker calls itself**, which is display text, not an identity. Two live links with one name are
-  refused ("Two workers call themselves …"), never guessed between. The other plugins reach the machines through the `remotes` port
+- **A machine is named by what its worker calls itself, or by its device id.** The name is display text, not an identity: two live
+  links with one name are refused ("Two workers call themselves …"), never guessed between, and an open that carries a secret
+  (`byId`) reaches only the worker whose **device id** it names, after its `before` step (the audit record) has succeeded. The other plugins reach the machines through the `remotes` port
   (`state` and `open`), which is optional for them: with Remotes off, every named machine is unknown.
 - **A drop ends every channel**, each with a sentence naming the machine ("The link to … ended: …"). Nothing is reopened or run elsewhere.
 
