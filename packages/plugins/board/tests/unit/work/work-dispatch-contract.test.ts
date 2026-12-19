@@ -50,6 +50,13 @@ describe('the board.work-dispatch hook', () => {
   test('an answer is taken, or not taken with a reason', () => {
     expect(WorkOrderAnswerSchema.safeParse({ taken: true }).success).toBe(true);
     expect(WorkOrderAnswerSchema.safeParse({ taken: false, why: 'busy' }).success).toBe(true);
+    // `idle`: there was nothing for the order to do (a start with no run the board's pause ended): not a refusal to tell anyone
+    expect(WorkOrderAnswerSchema.parse({ taken: false, why: 'nothing the pause ended', idle: true })).toEqual({
+      taken: false,
+      why: 'nothing the pause ended',
+      idle: true,
+    });
+    expect(WorkOrderAnswerSchema.safeParse({ taken: true, idle: true }).success).toBe(false);
     for (const bad of [{ taken: false }, { taken: false, why: '' }, { taken: true, why: 'x' }, { ok: true }])
       expect(WorkOrderAnswerSchema.safeParse(bad).success).toBe(false);
   });

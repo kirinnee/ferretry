@@ -35,6 +35,27 @@ describe('the plan, as a reading', () => {
   });
 });
 
+describe('the report names the make tasks a live ferret holds (the level rule reads them)', () => {
+  test('only a make task at work whose holder is on the roster: a running task is never in the assignments', async () => {
+    const r = rig([
+      named('F1', { kind: 'make' }, { assignee: 'h-1' }),
+      named('F2', { kind: 'make' }, { assignee: 'gone' }),
+      named('F3', { kind: 'watch' }, { assignee: 'h-3' }),
+      named('F4', { kind: 'make' }),
+    ]);
+    r.set.live.add('h-1');
+    r.set.live.add('h-3');
+    const report = await r.planner.preview();
+    expect(report.holding).toEqual(['F1']);
+    expect(report.plan?.assign.map(each => each.card)).not.toContain('F1');
+  });
+
+  test('absent when nothing is held', async () => {
+    const report = await rig([named('F1', { kind: 'make' })]).planner.preview();
+    expect('holding' in report).toBe(false);
+  });
+});
+
 describe('over capacity: stalled, not failed', () => {
   const crowded = () => [named('F1'), named('F2'), named('F3')];
 

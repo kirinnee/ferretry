@@ -70,7 +70,12 @@ export const WorkOrderAnswerSchema = z.discriminatedUnion('taken', [
     /** A pause was taken but the work still runs until its round ends: the slot is not free yet. Absent: it is free. */
     running: z.boolean().optional(),
   }),
-  z.strictObject({ taken: z.literal(false), why: z.string().min(1) }),
+  z.strictObject({
+    taken: z.literal(false),
+    why: z.string().min(1),
+    /** There was nothing for this order to do (a start with no run the board's pause ended): a statement of fact, never a refusal to tell anyone. */
+    idle: z.boolean().optional(),
+  }),
 ]);
 export type WorkOrderAnswer = z.infer<typeof WorkOrderAnswerSchema>;
 

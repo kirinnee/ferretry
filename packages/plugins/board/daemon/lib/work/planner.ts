@@ -97,6 +97,12 @@ export interface WorkPlanReport {
   readonly refused: readonly PlanRefusal[];
   /** Projects this pass left alone (nothing started, stalled or resumed there) and why: one project never stops the others. */
   readonly closed: readonly { readonly project: string; readonly why: string }[];
+  /**
+   * The make tasks at `work` that a LIVE ferret holds, from the tick's one roster (absent when there are none): the dispatcher asks, for
+   * each, whether the rounds the board's own pause ended should start again. A running task is never in the plan's assignments, so this is
+   * the only list that names it.
+   */
+  readonly holding?: readonly TaskId[];
 }
 
 const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept'> = {
@@ -116,6 +122,8 @@ interface Computed {
   readonly unread: Unread;
   /** The projects left alone this pass, each with why (lanes unreadable, or a money figure the scheduler cannot hold). */
   readonly closed: ReadonlyMap<string, string>;
+  /** The make tasks at work a live ferret holds. */
+  readonly holding: readonly TaskId[];
 }
 
 /** The lane sets of some projects, read one project at a time: the ones that could be read, and the sentence why for each that could not. */
@@ -270,6 +278,7 @@ export class WorkPlanner {
       resumed: [...wrote.resumed],
       refused: pass.refused,
       closed: closedList(computed.closed),
+      ...(computed.holding.length === 0 ? {} : { holding: computed.holding }),
     };
   }
 
@@ -393,6 +402,15 @@ export class WorkPlanner {
       byId,
       unread: spent.unread,
       closed,
+      holding: workTasks
+        .filter(
+          task =>
+            task.work.kind === 'make' &&
+            task.work.stage === 'work' &&
+            task.assignee !== null &&
+            live.has(task.assignee),
+        )
+        .map(task => task.id),
     };
   }
 

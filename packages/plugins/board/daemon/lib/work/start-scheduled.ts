@@ -52,6 +52,13 @@ export const leadFailedNote = (task: WorkTask): string =>
 export const resumeNote = (task: WorkTask): string =>
   `A slot is free again: carry on with ${formatTaskRef({ id: task.id })} where you stopped. If it runs rounds, they were stopped for the emergency and start again as a fresh run that keeps the rounds so far; if they did not, start them again.`;
 
+/**
+ * What a live helper is told when the scheduler could not start its rounds again after an emergency: the run's own words say why (the
+ * spend gate, a changed config), and the helper is the one who can fix it or ask its lead.
+ */
+export const restartRefusedNote = (task: Pick<Task, 'id'>, why: string, bin: string): string =>
+  `Your rounds of ${formatTaskRef({ id: task.id })} were stopped for an emergency that is over, and the scheduler could not start them again: ${why}. Fix that and start them yourself with \`${bin} round start ${task.id}\`, or tell your lead.`;
+
 /** The words for why a task went back to its lead (the note on the task, and the start of the lead's message). */
 export const handBackWords = (why: HandBack, helper: string | null, starts: number, refusal?: string): string => {
   const who = helper ?? 'its helper';

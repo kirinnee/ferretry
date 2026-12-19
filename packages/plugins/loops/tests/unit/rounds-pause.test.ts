@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { PAUSED_END } from '../../daemon/lib/rounds/runner.ts';
+import { workDispatchTaker } from '../../daemon/lib/rounds/work-dispatch-taker.ts';
 import { facts, HEAD_A } from '../support/rounds-facts.ts';
 import { NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
@@ -48,6 +49,11 @@ describe('a pause for an emergency ends at the end of the round, never in the mi
     await r.ticks(1);
     const ended = await r.run();
     expect([ended?.state, ended?.pause, ended?.reason]).toEqual(['stopped', 'held', PAUSED_END]);
+    // the run's lead (the helper that holds the task) is TOLD its rounds stopped, as a message that wakes it (r4: it was a board note only)
+    expect(r.fakes.sent.filter(each => each.ferret === 'fy-lead').map(each => each.message)).toEqual([
+      expect.stringContaining('start the task again to go on'),
+    ]);
+    expect(r.fakes.notes.some(note => note.includes('start the task again'))).toBe(true);
     // nothing starts however long it waits, its slot is free, and the rounds ledger is kept
     r.fakes.end(reviewer);
     const before = r.fakes.started.length;
@@ -105,6 +111,9 @@ describe('a pause for an emergency ends at the end of the round, never in the mi
     await r.runner.stopRun(await current(r), 'it failed');
     expect(r.fakes.stopped).toContain(reviewer);
     expect((await r.run())?.state).toBe('stopped');
+    // only the board's pause ending wakes the lead: a stop is a note, as before
+    await r.ticks(1);
+    expect(r.fakes.sent.filter(each => each.ferret === 'fy-lead')).toEqual([]);
   });
 
   test('a run started again after it ended is not paused', async () => {
@@ -134,6 +143,9 @@ describe('a pause for an emergency ends at the end of the round, never in the mi
     await r.runner.step(held);
     expect((await r.run())?.state).toBe('stopped');
     expect(await r.round()).toBeUndefined();
+    // a lead that is gone is not woken: its message is voided, never an error
+    await r.ticks(1);
+    expect(r.fakes.sent.filter(each => each.ferret === 'fy-lead')).toEqual([]);
   });
 });
 
@@ -169,6 +181,42 @@ describe('a run the scheduler’s pause ended is started AGAIN as a fresh run (t
     expect((await r.round(2))?.state).toBe('building');
     // a fresh run reviews nothing yet, so its first worker is a builder; it is round 2, not round 1 again
     expect(r.fakes.ferretOf(2, 'builder')).toBeDefined();
+  });
+
+  test('the board’s level rule, through the real taker: a pause before the FIRST round ends the run `after-round`, and the next `start` restarts it (never a lead’s own stop)', async () => {
+    const r = await rig();
+    const taker = workDispatchTaker({
+      get: async () => await r.run(),
+      stopRun: async (run, reason) => await r.runner.stopRun(run, reason),
+      pauseAfterRound: async run => await r.runner.pauseAfterRound(run),
+      restartRun: async run => await r.service().restart(run),
+    });
+    const order = (action: 'pause' | 'stop' | 'start') => ({
+      action,
+      task: 'F12',
+      project: 'unfiled',
+      as: 'helper' as const,
+      kind: 'make' as const,
+      key: 'work:F12:1',
+      why: 'for the emergency &F9',
+    });
+    // a run that is going: the level rule's start is idle (nothing the pause ended)
+    expect(await taker.dispatch(order('start'))).toMatchObject({ taken: false, idle: true });
+    // the pause lands before any round opened: the answer says the slot is free, the board stops the run at once
+    expect(await taker.dispatch(order('pause'))).toEqual({ taken: true });
+    expect(await taker.dispatch(order('stop'))).toEqual({ taken: true });
+    const ended = await current(r);
+    expect([ended.state, ended.pause]).toEqual(['stopped', 'after-round']);
+    // the level rule restarts it (one restart per ended run), and the next tick's start is idle again
+    expect(await taker.dispatch(order('start'))).toEqual({ taken: true });
+    const fresh = await current(r);
+    expect([fresh.state, fresh.pause, fresh.generation]).toEqual(['active', 'none', ended.generation + 1]);
+    expect(await taker.dispatch(order('start'))).toMatchObject({ taken: false, idle: true });
+    // a lead's own stop of the fresh run has no pause row at its generation: never restarted, tick after tick
+    await r.runner.stopRun(fresh, 'the lead stopped its rounds');
+    for (let tick = 0; tick < 3; tick += 1)
+      expect(await taker.dispatch(order('start'))).toMatchObject({ taken: false, idle: true });
+    expect((await current(r)).state).toBe('stopped');
   });
 
   test('the restart is asked of the same checks as the lead’s own start: not its holder, no lead, no work stage, a closed gate are refused in words', async () => {

@@ -1820,17 +1820,32 @@ scheduler starts ferrets, so every start is bounded:
     round in progress END (the after-round `pause` order), then STOPS that run (a Loops `stop`: the run ended, its rounds ledger kept), and only
     then stops the holder. It never leaves a run `held`. Everything after is an ordinary start: the SAME holder resumed gets a `start` to the taker
     (a fresh run on the same task, same lead, folder and runtimes, reading the kept ledger); a REPLACED holder's new helper starts its own rounds
-    (there is no run for it to find, so no "already on rounds under <old helper>" 409); a task HANDED TO THE LEAD has no run, and the lead starts
-    rounds when it chooses. Rounds 1 to 3 each found a way a held run could outlive the one who held it (a helper chain, a refused resume every tick,
+    (there is no run for it to find, so no "already on rounds under <old helper>" 409); a task HANDED TO THE LEAD has no run: after a hand-back
+    the assignee is NULL, so rounds start again when the lead ASSIGNS a helper (or moves the task back to `work` and the scheduler starts one),
+    never by the lead itself. Rounds 1 to 3 each found a way a held run could outlive the one who held it (a helper chain, a refused resume every tick,
     a held run under a replaced holder); the rule removes the state they all needed. Loops backs it: a run whose pause has taken effect is ended
-    by its own next tick even if nobody asks (it is read like any other run, so it ends if its lead or its task is gone too), so a withdrawn
-    emergency leaves a stopped run, never a held one. The `round_run_pauses` table is still used (it marks that a pause was asked and which
-    stopped run the scheduler's pause ended); its `held` value lasts one tick.
+    by its own next tick even if nobody asks (it is read like any other run, so it ends if its lead or its task is gone too). The
+    `round_run_pauses` table is still used: its row at a run's generation is the proof that the BOARD'S OWN pause asked for it (`after-round`,
+    `held` for one tick; the row is written even when the pause landed before the run's first round, so that run ends `after-round`, never held).
+  - **THE LEVEL RULE (round 4): no sequence of ticks may strand a live holder whose rounds the board's own pause ended.** The plan is memoryless
+    (an emergency can be withdrawn after the `pause` order, a holder resumed, a helper replaced), so EVERY tick, for every make task at `work` that
+    a LIVE helper holds and the plan does not preempt this tick (the planner's `holding` list: a running task is never in `plan.assign`), the
+    board sends the taker an idempotent `start`. Loops restarts a run only when a `round_run_pauses` row exists for that run's generation (the
+    board's pause ended it) and says `idle` for everything else: a run that is going, a task with none, and a run the lead, the owner or the Warden
+    stopped (`fy round stop`, a refusal, a crash end: no pause row) are **never restarted by this rule**, because restarting any ended run would
+    undo a lead's own stop on every tick. One restart per ended run (its request id names the generation). The rule covers a withdrawn emergency, a
+    holder resumed after one, a pause that landed before the first round, a replaced helper and any future path where the board's pause ends a run
+    while its holder lives. A restart the run's own checks refuse (the spend gate, a changed config) is not idle: the words name the run and the
+    reason, they are tallied and **told to the holder** (once per reason) with the command to start the rounds by hand. Declared edge: a lead's own
+    stop of a run whose after-round pause was already asked (a row exists) is restarted. A restart runs as the run's lead (the helper that started
+    it): if the run was started by the task's owner and another helper holds the task now, the restart is refused in words. Loops also WAKES the run's
+    lead (a message, not only a board note) when its rounds ended for the board's pause, so a helper is told they stopped.
   - **An end somebody CHOSE is never undone.** A helper's own `fy signal done` and the owner's stop (Ferrets' `endedOnPurpose`: cause
     `completed` or `stopped`) go to the lead ONCE: the task is PARKED through Part A's `moveTo`, returning to the stage it left (`work`; a parked task
     is nobody's phase for capacity, so no plan reads it as waiting for a slot and nothing starts on it), **nobody holds it** (the assignee clears, so
     the lead's own move back to `work` is not read as the ended helper's end again and handed straight back), the pause mark clears, the task gets
     a note and the lead ONE message ("assign a helper to restart its rounds", or move it back to work and the scheduler starts a new helper).
+    The lead cannot restart the rounds itself: nobody holds the task, so a real `fy round start` by the lead is refused unless it is the task's owner.
     A scheduler's own pause stop that could not be resumed is told as that ("was paused for an emergency and could not be resumed"), never as
     the owner's choice.
     The old behaviour replaced every ended helper, so a helper that finished the way its brief says started a new paid ferret on the same task

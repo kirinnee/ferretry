@@ -104,7 +104,7 @@ export interface RunnerDeps {
 }
 
 const BUILT_STAGES = ['built', 'proven', 'done'];
-/** Why a run the scheduler paused ended: its round ended, so its holder (or the one who takes the task) starts it again. */
+/** Why a run the scheduler paused ended: its round ended. The board restarts it (its level rule) and the run's lead is WOKEN with these words. */
 export const PAUSED_END =
   'paused for an emergency: its round ended, so the rounds stopped (the rounds so far are kept; start the task again to go on)';
 
@@ -1052,7 +1052,12 @@ export class RoundRunner {
             {
               ...at(before),
               kind: `end:${state}`,
-              message: { type: 'text', text: `Rounds ended (${state}): ${reason}.`, note: true, wake: false },
+              message: {
+                type: 'text',
+                text: `Rounds ended (${state}): ${reason}.`,
+                note: true,
+                wake: reason === PAUSED_END,
+              },
             },
           ]
         : [tripLine(at(before), trip)];
