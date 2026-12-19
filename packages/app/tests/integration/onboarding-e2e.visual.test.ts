@@ -1442,6 +1442,7 @@ describe('the gaps the gate found, now closed', () => {
   });
   it('only the expected routes went unanswered (a gap in the fake, not in the product)', () => {
     expect([...new Set(seen.unanswered)].sort()).toEqual([
+      'GET /v1/agenda/asks',
       'GET /v1/input-requests',
       'GET /v1/layouts/current',
       'GET /v1/plugins/list',

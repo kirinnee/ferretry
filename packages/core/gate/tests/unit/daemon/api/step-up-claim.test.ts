@@ -3,7 +3,9 @@ import { cap, DEFAULT_GATE_CONFIG, DEFAULT_GATE_SECURITY } from '../../../../con
 import { admit, descriptor, world } from '../support.ts';
 
 for (const window of [0, 15]) {
-  test(`a handler atomically claims the admitted step-up; ${window}-minute windows keep their configured reuse`, async () => {
+  // With the unlock off and no per-act switch the step-up is held and nothing is spent (owner ruling 2026-12-17), so a window
+  // of any length is never consulted: the single-use spend below belongs to the owner's per-act switch.
+  test(`with both switches off, a handler claims the held step-up and nothing is spent; ${window}-minute windows change nothing`, async () => {
     const w = world({
       policy: {
         ...DEFAULT_GATE_CONFIG,
@@ -29,7 +31,7 @@ for (const window of [0, 15]) {
     };
     const results = await Promise.all([request(), request()]);
     expect(admitted).toBe(2);
-    expect(results.filter(Boolean)).toHaveLength(window === 0 ? 1 : 2);
+    expect(results.filter(Boolean)).toHaveLength(2);
   });
 }
 
