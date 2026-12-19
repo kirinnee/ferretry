@@ -615,7 +615,8 @@ export function accountRoutes(deps: AccountRoutesDeps) {
                 view = await defaults.setSwitch(id, value);
               }
               // The pin comes AFTER the switch, so one request can turn both on; each loosening claims its own passkey.
-              if (codesHere !== undefined && codesHere !== view.codesHere[id]) {
+              // Turning it OFF always runs: it clears the raw entry even where the reading is already off, so an inert planted pin can be cleared.
+              if (codesHere !== undefined && (!codesHere || !view.codesHere[id])) {
                 const refused = codesHere
                   ? (widenRefusal(call.governance) ??
                     proofRefusal(call, accountCodesHereSubject(id), 'making codes here for an account'))

@@ -151,7 +151,27 @@ describe('the "codes made here" pin', () => {
     const on = withAccountCodesHere(withAccountSwitch({}, 'GITHUB', 'auto'), 'GITHUB', true);
     should(withAccountSwitch(on, 'GITHUB', 'ask-first').codesHere).be.undefined();
     should(withAccountCodesHere(on, 'GITHUB', false).codesHere).be.undefined();
-    should(withAccountSwitch(on, 'GITHUB', 'auto').codesHere).eql({ GITHUB: true });
+    // Every switch change starts the pin off: turning Use automatically on never carries a pin in with it.
+    should(withAccountSwitch(on, 'GITHUB', 'auto').codesHere).be.undefined();
+  });
+
+  it('should never let a pin planted under Ask first come alive on the switch’s own proof', () => {
+    // The review's probe: the pin is written while the account is on Ask first, then the owner turns Use automatically on.
+    const planted = { codesHere: { HOME: true } } as const;
+    // (a) The raw pin appearing is the codes loosening, whatever the switch reads.
+    should(accountSwitchDifferences({}, planted)).eql(['lets ferrets finish a sign-in to HOME with codes made here']);
+    should(
+      accountSwitchDifferences({ switches: { HOME: 'never' } }, { switches: { HOME: 'never' }, ...planted }),
+    ).have.length(1);
+    // A pin that was already there is not a new loosening; a pin that goes is none.
+    should(accountSwitchDifferences(planted, planted)).eql([]);
+    should(accountSwitchDifferences(planted, {})).eql([]);
+    // (b) Turning the switch on drops the planted pin, so the switch's proof carries only the switch.
+    const turned = withAccountSwitch(planted, 'HOME', 'auto');
+    should(accountCodesHereOf(turned, 'HOME')).be.false();
+    should(accountSwitchDifferences(planted, turned)).eql(['lets ferrets use HOME with no ask']);
+    // Another handle's pin is left alone.
+    should(withAccountSwitch({ codesHere: { HOME: true, WORK: true } }, 'HOME', 'auto').codesHere).eql({ WORK: true });
   });
 
   it('should count turning the pin on as a loosening, and nothing that narrows or leaves it as it was', () => {
@@ -161,7 +181,8 @@ describe('the "codes made here" pin', () => {
     should(accountSwitchDifferences(on, on)).eql([]);
     should(accountSwitchDifferences(on, auto)).eql([]);
     // A pin written by hand beside a switch that is not auto reads as off, so it loosens nothing.
-    should(accountSwitchDifferences({}, { codesHere: { GITHUB: true } })).eql([]);
+    // It is counted all the same as a RAW entry that appears, so it cannot ride in on a later switch proof.
+    should(accountSwitchDifferences({}, { codesHere: { GITHUB: true } })).have.length(1);
     // Both at once are two loosenings, each named.
     should(accountSwitchDifferences({}, on)).have.length(2);
   });
@@ -412,6 +433,32 @@ describe('the account switch routes', () => {
     should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
     await put('GITHUB', 'auto');
     should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+  });
+
+  it('should drop a pin planted under Ask first when Use automatically is turned on, so it is not in effect', async () => {
+    const { h, put, readCodes, keepSeed } = await world();
+    keepSeed('GITHUB');
+    // The agent's write: the pin lands while GITHUB is on Ask first, where it reads as off.
+    h.setConfig('accounts.yaml', { codesHere: { GITHUB: true } });
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+    should((await put('GITHUB', 'auto')).status).equal(200);
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+  });
+
+  it('should clear an inert planted pin when the owner turns codes made here off', async () => {
+    const { h, putCodes, readCodes } = await world();
+    h.setConfig('accounts.yaml', { codesHere: { GITHUB: true } });
+    // Removing a line nobody wrote answers the file as the daemon reads it, so it shows the raw pin.
+    const rawPin = async () =>
+      (
+        await h.request('PUT', '/v1/accounts/defaults', {
+          body: { scope: 'sites', key: 'none.example', account: null },
+        })
+      ).json<{ defaults: { codesHere?: unknown } }>().defaults.codesHere;
+    should(await rawPin()).eql({ GITHUB: true });
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+    should((await putCodes('GITHUB', false)).status).equal(200);
+    should(await rawPin()).be.undefined();
   });
 
   it('should refuse a body that changes nothing', async () => {

@@ -40,13 +40,16 @@ export const accountSwitchesOf = (
 ): Readonly<Record<AccountId, AccountSwitch>> =>
   Object.fromEntries(handles.map(handle => [handle, accountSwitchOf(file, handle)]));
 
-/** The file after the owner sets `handle` to `value`. */
+/**
+ * The file after the owner sets `handle` to `value`. Every change drops the handle's "codes made here" pin, so turning
+ * Use automatically on always starts with the pin off: a pin planted while the account was on Ask first can never ride in
+ * on the switch's own passkey (the pin has its own).
+ */
 export const withAccountSwitch = (
   file: AccountDefaultsFile,
   handle: AccountId,
   value: AccountSwitch,
-): AccountDefaultsFile =>
-  withoutCodesHere({ ...file, switches: { ...file.switches, [handle]: value } }, value === 'auto' ? [] : [handle]);
+): AccountDefaultsFile => withoutCodesHere({ ...file, switches: { ...file.switches, [handle]: value } }, [handle]);
 
 /** The file without the "codes made here" pin of each of `handles`, and no empty map left behind. */
 const withoutCodesHere = (file: AccountDefaultsFile, handles: readonly AccountId[]): AccountDefaultsFile => {
@@ -164,7 +167,9 @@ export function accountSwitchDifferences(
     !upgrading.includes(handle)
       ? [`lets ferrets use ${handle} with no ask`]
       : []),
-    ...(!accountCodesHereOf(before, handle) && accountCodesHereOf(after, handle)
+    // The RAW pin counts too: one planted under Ask first reads as off, but must not come alive on the switch's proof.
+    ...((!accountCodesHereOf(before, handle) && accountCodesHereOf(after, handle)) ||
+    (before.codesHere?.[handle] !== true && after?.codesHere?.[handle] === true)
       ? [`lets ferrets finish a sign-in to ${handle} with codes made here`]
       : []),
   ]);

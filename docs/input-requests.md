@@ -1767,10 +1767,11 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
   `accounts.yaml`, read through `GET /v1/accounts/switches` (`codesHere`, one boolean per account) and set by `PUT /v1/accounts/:id/switch`
   with `{ codesHere: true|false }` (a body may carry the switch, the pin or both). It reads as on **only beside `auto`**
   (`accountCodesHereOf`), so a pin left in the file never outlives its switch; turning the switch down, a rename, a merge or a removal
-  drops it, and Use automatically again does not bring it back. Turning it **on** is a loosening with its OWN passkey: the same
+  drops it, and Use automatically again does not bring it back: **every** change of the switch (up as well as down) drops the handle's pin, so Use automatically always starts with the pin off and its own passkey turns it on afterwards. Turning it **on** is a loosening with its OWN passkey: the same
   `approve-account-default` act, bound to that account and to the pin (`switch`, the handle and `codes`), claimed by the route before
-  it writes and asked of every caller; `accountSwitchDifferences` holds a direct edit of the file the same way. Turning it off never asks,
-  and an account that already reads on changes nothing and asks nothing. The daemon refuses it (409) for an account that keeps no
+  it writes and asked of every caller; `accountSwitchDifferences` holds a direct edit of the file the same way, and counts a RAW pin entry that appears as this loosening even while
+  the account is on Ask first (where it reads as off), so a pin an agent planted can never ride in on the switch's own passkey. Turning it off never asks
+  and always clears the raw entry, even where the pin already reads off, so an inert planted pin can be cleared from the app; an account that already reads on changes nothing when asked to stay on, and asks nothing. The daemon refuses it (409) for an account that keeps no
   code seed (`no-seed`) or is not on Use automatically (`not-automatic`). Saving a seed itself is unchanged: a fresh passkey each time
   (`add-2fa-key`). **GAP:** like the switch, the pin is stored and shown only; nothing types a code from it until W1-12a / W1-13.
   The app draws it as a checkbox under the list (only beside a seed), the 2FA list says "Seed sealed on this machine" on every key
