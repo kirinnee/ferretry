@@ -94,6 +94,14 @@ describe('v4 spellings of the search kind and the text of an agenda item', () =>
     expect(result.text).toContain('^a1');
   });
 
+  test('the search_work tool names the topics or agendas an empty answer is about', async () => {
+    const none = await built.tools.search_work({}, { query: 'nothingmatches', kind: 'topic' });
+    expect(none.text).toBe('No topics match “nothingmatches”.');
+    expect((await built.tools.search_work({}, { query: 'nothingmatches', kind: 'agenda' })).text).toContain(
+      'No agendas',
+    );
+  });
+
   test('an ask is found by the one-line summary its row carries, not by its title alone', async () => {
     const row = {
       id: 'A4',

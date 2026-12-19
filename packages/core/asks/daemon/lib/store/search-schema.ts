@@ -45,11 +45,24 @@ const ASK_INDEX_BATCH = 200;
 const MARK = (id: string): string =>
   `INSERT INTO asks_fts_dirty (ask_id, ver, stale) VALUES (${id}, 1, 0) ON CONFLICT (ask_id) DO UPDATE SET ver = ver + 1`;
 
+/**
+ * What an agenda says in its document and nowhere else: where we are (added to the body), and its CURRENT round: what happens after the
+ * reply, the choice's reason, its options' labels and details, a form's field labels. Only an `agenda` row reads it: an old item's object
+ * row is a projection (tab names), never text. `#-1` is the last round, so a closed round's text leaves the index when the next is written.
+ */
+const AGENDA_WHERE = `coalesce((SELECT ' ' || json_extract(o.body_json, '$.whereWeAre') FROM ask_objects o WHERE o.ask_id = a.id AND a.kind = 'agenda'), '')`;
+const AGENDA_ROUND = `coalesce((SELECT ' ' || coalesce(json_extract(o.body_json, '$.rounds[#-1].after'), '') || ' ' || coalesce(json_extract(o.body_json, '$.rounds[#-1].action.why'), '')
+    || ' ' || coalesce((SELECT group_concat(json_extract(x.value, '$.label') || ' ' || coalesce(json_extract(x.value, '$.detail'), ''), ' ') FROM json_each(o.body_json, '$.rounds[#-1].action.options') x), '')
+    || ' ' || coalesce((SELECT group_concat(json_extract(x.value, '$.label'), ' ') FROM json_each(o.body_json, '$.rounds[#-1].action.fields') x), '')
+  FROM ask_objects o WHERE o.ask_id = a.id AND a.kind = 'agenda'), '')`;
+/** A topic's tabs live in its document (`ask_objects.body_json`), not in `ask_tabs`: each one's title and body are indexed with the rest. */
+const TOPIC_TABS = `coalesce((SELECT ' ' || group_concat(json_extract(j.value, '$.title') || ' ' || json_extract(j.value, '$.body'), ' ') FROM ask_objects o, json_each(o.body_json, '$.tabs') j WHERE o.ask_id = a.id AND a.kind = 'topic'), '')`;
+
 /** The SQL for each text an ask puts into the index (alias `a` is the `asks` row): what the job reads, and reads in slices when a row does not fit a page. */
 export const ASK_TEXTS = {
   title: 'a.title',
-  body: `a.why || ' ' || coalesce(a.recommendation, '') || ' ' || coalesce(a.how_to_resolve, '') || ' ' || coalesce(a.context, '')`,
-  tabs: `coalesce((SELECT group_concat(tab || ' ' || body, ' ') FROM (SELECT tab, body FROM ask_tabs WHERE ask_id = a.id ORDER BY ord)), '')`,
+  body: `a.why || ' ' || coalesce(a.recommendation, '') || ' ' || coalesce(a.how_to_resolve, '') || ' ' || coalesce(a.context, '') || ${AGENDA_WHERE}`,
+  tabs: `coalesce((SELECT group_concat(tab || ' ' || body, ' ') FROM (SELECT tab, body FROM ask_tabs WHERE ask_id = a.id ORDER BY ord)), '') || ${TOPIC_TABS} || ${AGENDA_ROUND}`,
 } as const;
 
 /**
@@ -65,7 +78,8 @@ export const ASK_TEXTS = {
  */
 export const ASK_DIRTY_PAGE = `SELECT p.id AS id, p.ver AS ver,
   coalesce(octet_length(a.title) + octet_length(a.why) + coalesce(octet_length(a.recommendation), 0) + coalesce(octet_length(a.how_to_resolve), 0)
-    + coalesce(octet_length(a.context), 0) + coalesce((SELECT sum(octet_length(t.body) + octet_length(t.tab)) FROM ask_tabs t WHERE t.ask_id = a.id), 0), 0) AS weight
+    + coalesce(octet_length(a.context), 0) + coalesce((SELECT sum(octet_length(t.body) + octet_length(t.tab)) FROM ask_tabs t WHERE t.ask_id = a.id), 0)
+    + coalesce((SELECT octet_length(o.body_json) FROM ask_objects o WHERE o.ask_id = a.id), 0), 0) AS weight
   FROM (
     SELECT ask_id AS id, ver FROM (SELECT ask_id, ver FROM asks_fts_dirty WHERE stale = 1 ORDER BY ask_id LIMIT ${String(ASK_INDEX_BATCH)})
     UNION ALL
@@ -196,4 +210,15 @@ export const ASK_SEARCH_SCHEMA: readonly string[] = [
   `CREATE TRIGGER asks_fts_tab_in AFTER INSERT ON ask_tabs BEGIN ${MARK('new.ask_id')}; END`,
   `CREATE TRIGGER asks_fts_tab_up AFTER UPDATE ON ask_tabs BEGIN ${MARK('new.ask_id')}; END`,
   `CREATE TRIGGER asks_fts_tab_out AFTER DELETE ON ask_tabs BEGIN ${MARK('old.ask_id')}; END`,
+];
+
+/**
+ * Work wiring E22b (appended AFTER the topic and agenda objects, so it is a tail of CREATE statements only): a write of an object's
+ * document marks its ask, exactly as a write of an `ask_tabs` row does. A topic's tabs and an agenda's rounds live only in
+ * `ask_objects.body_json`, so without this a rewrite of them left the index on the old text until some other write touched the ask.
+ * Only `body_json` marks: the `answering` and `verify_pending` columns change no text.
+ */
+export const ASK_OBJECT_SEARCH_SCHEMA: readonly string[] = [
+  `CREATE TRIGGER asks_fts_obj_in AFTER INSERT ON ask_objects BEGIN ${MARK('new.ask_id')}; END`,
+  `CREATE TRIGGER asks_fts_obj_up AFTER UPDATE OF body_json ON ask_objects BEGIN ${MARK('new.ask_id')}; END`,
 ];

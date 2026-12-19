@@ -371,6 +371,7 @@ export class WorkSearchService {
         ...(named !== undefined && (source.holds === undefined || source.holds === named.kind) && !olderOnly
           ? { named: named.id }
           : {}),
+        ...(query.askKind === undefined ? {} : { askKind: query.askKind }),
         ...(query.project === undefined ? {} : { project: query.project }),
         ...(topic === undefined ? {} : { topic }),
         ...(caller.ferret === undefined ? {} : { caller: caller.ferret }),

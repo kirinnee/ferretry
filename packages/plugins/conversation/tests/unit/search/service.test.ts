@@ -381,6 +381,18 @@ describe('a source with its own index', () => {
     expect(asked).not.toHaveProperty('olderOnly');
   });
 
+  test('asks only the store of asks, and says which kind of ask, for a topic or an agenda search', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    const asks = new IndexedSource('asks', 'ask');
+    const { service } = buildWith([tasks, asks]);
+    await service.search(query('relay', { kind: 'topic' }));
+    expect(tasks.asked).toHaveLength(0);
+    expect(asks.asked[0]).toMatchObject({ q: 'relay' });
+    expect(asks.asked[0]).toHaveProperty('askKind', 'topic');
+    await service.search(query('relay', { kind: 'ask' }));
+    expect(asks.asked[1]).not.toHaveProperty('askKind');
+  });
+
   test('is asked for the same window whatever the page', async () => {
     const tasks = new IndexedSource('cards', 'card');
     const { service } = build([tasks]);

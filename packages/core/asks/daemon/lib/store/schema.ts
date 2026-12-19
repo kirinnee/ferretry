@@ -1,4 +1,4 @@
-import { ASK_SEARCH_SCHEMA } from './search-schema.ts';
+import { ASK_OBJECT_SEARCH_SCHEMA, ASK_SEARCH_SCHEMA } from './search-schema.ts';
 
 /**
  * The tables of `asks.sqlite` beside the three the kernel's worker-db gives every store (`requests`, `outbox`, `changes`).
@@ -76,4 +76,6 @@ export const ASKS_SCHEMA: readonly string[] = [
   // The topics, by state: what the pruning job and a topic list walk (never the whole of `asks`).
   "CREATE INDEX asks_topics ON asks (state, id) WHERE kind = 'topic'",
   'CREATE INDEX ask_objects_verify ON ask_objects (ask_id) WHERE verify_pending IS NOT NULL',
+  // Work wiring E22b (appended): a write of an object's document marks its ask for the search index (a topic's tabs, an agenda's round).
+  ...ASK_OBJECT_SEARCH_SCHEMA,
 ];

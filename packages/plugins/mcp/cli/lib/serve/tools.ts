@@ -886,7 +886,7 @@ const SEARCH_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: object(
       {
         query: { type: 'string', minLength: 1, maxLength: 200 },
-        kind: { type: 'string', enum: ['task', 'agenda'] },
+        kind: { type: 'string', enum: ['task', 'topic', 'agenda'] },
         open: { type: 'boolean' },
         state: { type: 'string', enum: ['open', 'closed', 'all'] },
         all: { type: 'boolean' },

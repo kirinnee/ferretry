@@ -85,7 +85,8 @@ export default implementDaemon(manifest, {
       store,
       asks: v2,
       clock: { now },
-      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
+      // A topic or agenda write marks its ask for the search index: `v2.changed` announces it AND starts the index job.
+      publish: { changed: payload => v2.changed(payload) },
       activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
     });
     const drainer = new OutboxDrainer({

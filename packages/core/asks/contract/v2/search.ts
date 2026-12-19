@@ -13,10 +13,17 @@ import type { AskRow } from './find.ts';
 /** The most candidates one search judges: the window every page of a search is cut from. */
 export const ASK_SEARCH_MAX_CANDIDATES = 300;
 
-/** The qualified key of a topic: the ferret whose board holds the agenda item, and its id (`lead/A12`). */
+/**
+ * A topic: the item's id (`A12`), or its qualified key, the ferret whose board holds it and its id (`lead/A12`). It names the item
+ * itself AND every agenda written on it (the agendas whose `topic_id` is it).
+ */
 export const AskTopicSchema = z
   .string()
-  .regex(/^[^\s/]{1,128}\/A[1-9][0-9]{0,8}$/u, 'a topic is <ferret>/<ask id>, as in lead/A12');
+  .regex(/^(?:[^\s/]{1,128}\/)?A[1-9][0-9]{0,8}$/u, 'a topic is an ask id or <ferret>/<ask id>, as in A12 or lead/A12');
+
+/** The two objects a search can be limited to by the ask's own kind (the other kinds are never named: they are what a search without one finds). */
+export const ASK_OBJECT_KINDS = ['topic', 'agenda'] as const;
+export type AskObjectKind = (typeof ASK_OBJECT_KINDS)[number];
 
 export const AskSearchQuerySchema = z.strictObject({
   q: z.string().trim().min(1).max(200),
@@ -31,8 +38,10 @@ export const AskSearchQuerySchema = z.strictObject({
     .string()
     .regex(/^A[1-9][0-9]{0,8}$/u)
     .optional(),
-  /** Only this agenda item, by its qualified key: the item itself, when it stands on that ferret's board. */
+  /** Only this topic: the item itself (on that ferret's board, when the key names one) and the agendas written on it. */
   topic: AskTopicSchema.optional(),
+  /** Only the asks of this real kind (`topic` or `agenda`): the row's own `kind`, never a guess from its words. Absent: every kind. */
+  kind: z.enum(ASK_OBJECT_KINDS).optional(),
   /** The FERRET asking, when one is: its visibility and projection apply. Absent for the owner and a device, who read every ask whole. */
   caller: z.string().min(1).max(128).optional(),
   limit: z.number().int().min(1).max(ASK_SEARCH_MAX_CANDIDATES).default(20),

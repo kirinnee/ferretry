@@ -47,6 +47,8 @@ export function buildSearch(needs: SearchNeeds) {
       if (found === undefined) return { kind: 'late' };
       const ask = found.hits.find(hit => hit.ask.id === id)?.ask;
       if (ask?.from !== undefined) return { kind: 'found', key: `${ask.from}/${id}` };
+      // A topic or agenda that no ferret raised (the owner's, a one-off request's) stands on no board: it is named by its bare id.
+      if (ask?.type === 'topic' || ask?.type === 'agenda') return { kind: 'found', key: id };
       return found.partial ? { kind: 'late' } : { kind: 'missing' };
     },
     readsAskWhole: async (id, title, ferret, deadline) => {
