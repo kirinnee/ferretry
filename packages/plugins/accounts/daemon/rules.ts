@@ -239,6 +239,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   kernel.jobs.add({ id: 'accounts.sign-in-rules', schedule: { onceAfterStart: true }, run: async () => rules.load() });
   // No approval survives a restart (I205): any card still presenting one is closed.
+  // Plans live in memory too: a request still presenting one belongs to a plan that is gone.
+  kernel.jobs.add({
+    id: 'accounts.task-plans-restore',
+    schedule: { onceAfterStart: true },
+    run: async () => plans.restore(),
+  });
   kernel.jobs.add({
     id: 'accounts.phone-approvals-restore',
     schedule: { onceAfterStart: true },

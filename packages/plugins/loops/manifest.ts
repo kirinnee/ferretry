@@ -5,6 +5,7 @@ import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
+import { TopicActivity } from '@ferretry/core-asks/contract/v2';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import {
   LOOP_CEILING_CONFIG,
@@ -12,6 +13,7 @@ import {
   LOOPS_CONFIG,
   LOOPS_STORE,
   LoopsPort,
+  LoopsWatchStartedV1,
   WATCH_CONFIG,
 } from './contract/index.ts';
 
@@ -493,6 +495,13 @@ export default definePlugin({
   data: {
     state: [LOOPS_STORE],
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
+    // A watch that starts wakes the topic its task hangs on (Board takes it).
+    publishes: [LoopsWatchStartedV1],
+  },
+
+  hooks: {
+    // The watches that still run, asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`).
+    takes: [{ hook: TopicActivity, key: 'loops' }],
   },
 
   workers: ['loops-db'],

@@ -1,0 +1,132 @@
+import {
+  type ApiResponse,
+  type CallContext,
+  NoEffectError,
+  decodeParameter,
+  jsonResponse,
+  queryValue,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
+import {
+  AgendaCreateSchema,
+  AgendaReplaceSchema,
+  AgendaReplyInputSchema,
+  AskIdSchema,
+  TopicCreateSchema,
+  TopicReplaceSchema,
+  isOwner,
+} from '../../../contract/v2/index.ts';
+import type { TopicsService } from '../topics/service.ts';
+import { parseBody } from './body.ts';
+import { actorId, refusal, requestIdOf } from './ask-routes.ts';
+
+type Call = CallContext;
+
+const notThere = (): never => {
+  throw new NoEffectError(404, 'not found', 'not-found');
+};
+
+const pathId = (call: Call): string => {
+  const parsed = AskIdSchema.safeParse(decodeParameter(call.params.get('id') ?? ''));
+  if (!parsed.success) throw new NoEffectError(400, 'the id in the path is not an ask id', 'invalid');
+  return parsed.data;
+};
+
+/**
+ * The routes of the two objects (`/v1/topics…`, `/v1/agendas…`): create, read and replace a topic or an agenda, and answer an
+ * agenda round. A write is the WHOLE document (PUT with the etag read); there is no append route. `service` acts as the `asks`
+ * transport, so the actor this route resolved is the one the store believes, and the store's own rules (the owner, the topic's
+ * lead, the raiser) are the last word. Existing items read through the same routes as the objects they imply; only the owner
+ * and a paired device read those (an old ask carries what a ferret's board is allowed to show, and this route has no board).
+ */
+export function topicRoutes(service: TopicsService) {
+  const guarded =
+    (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
+    async call => {
+      try {
+        return await handle(call);
+      } catch (error) {
+        return refusal(error);
+      }
+    };
+  const existing = (call: Call): boolean => isOwner(actorId(call));
+
+  return {
+    'POST /v1/topics': guarded(async call => {
+      const body = await parseBody(call.request, TopicCreateSchema);
+      const by = actorId(call);
+      return jsonResponse(await service.createTopic('asks', body, { requestId: requestIdOf(call), by }));
+    }),
+    'GET /v1/topics': guarded(async call => {
+      const state = queryValue(call.request, 'state');
+      const limit = queryValue(call.request, 'limit');
+      const cursor = queryValue(call.request, 'cursor');
+      return jsonResponse(
+        await service.topics('asks', {
+          ...(state === 'archived' ? { state: ['archived' as const] } : {}),
+          ...(limit === undefined ? {} : { limit: Number(limit) }),
+          ...(cursor === undefined ? {} : { cursor }),
+        }),
+      );
+    }),
+    'GET /v1/topics/:id': guarded(async call => {
+      const read = await service.readTopic(pathId(call) as never, { existing: existing(call) });
+      return read === undefined ? notThere() : jsonResponse(read);
+    }),
+    'PUT /v1/topics/:id': guarded(async call => {
+      const body = await parseBody(call.request, TopicReplaceSchema);
+      return jsonResponse(
+        await service.replaceTopic('asks', pathId(call) as never, body, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        }),
+      );
+    }),
+    'POST /v1/agendas': guarded(async call => {
+      const body = await parseBody(call.request, AgendaCreateSchema);
+      return jsonResponse(
+        await service.createAgenda('asks', body, { requestId: requestIdOf(call), by: actorId(call) }),
+      );
+    }),
+    'GET /v1/agendas': guarded(async call => {
+      const topic = queryValue(call.request, 'topic');
+      if (topic === undefined) throw new NoEffectError(400, 'name the topic: ?topic=A12', 'invalid');
+      const parsed = AskIdSchema.safeParse(topic);
+      if (!parsed.success) throw new NoEffectError(400, 'the topic is not an ask id', 'invalid');
+      const before = queryValue(call.request, 'before');
+      const parsedBefore = before === undefined ? undefined : AskIdSchema.safeParse(before);
+      if (parsedBefore !== undefined && !parsedBefore.success)
+        throw new NoEffectError(400, 'before is not an ask id', 'invalid');
+      const limit = queryValue(call.request, 'limit');
+      if (limit !== undefined && !/^[1-9][0-9]{0,2}$/u.test(limit))
+        throw new NoEffectError(400, 'limit is a whole number from 1', 'invalid');
+      return jsonResponse(
+        await service.agendas(parsed.data, queryValue(call.request, 'state'), {
+          ...(limit === undefined ? {} : { limit: Number(limit) }),
+          ...(parsedBefore?.success === true ? { before: parsedBefore.data } : {}),
+        }),
+      );
+    }),
+    'GET /v1/agendas/:id': guarded(async call => {
+      const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) });
+      return read === undefined ? notThere() : jsonResponse(read);
+    }),
+    'PUT /v1/agendas/:id': guarded(async call => {
+      const body = await parseBody(call.request, AgendaReplaceSchema);
+      return jsonResponse(
+        await service.replaceAgenda('asks', pathId(call) as never, body, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        }),
+      );
+    }),
+    'POST /v1/agendas/:id/answer': guarded(async call => {
+      const body = await parseBody(call.request, AgendaReplyInputSchema);
+      const { until } = await service.answerAgenda('asks', pathId(call) as never, body, {
+        requestId: requestIdOf(call),
+        by: actorId(call),
+      });
+      return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
+    }),
+  } as const;
+}

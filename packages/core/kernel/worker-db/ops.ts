@@ -19,6 +19,7 @@ import {
   type Mutation,
   type MutationAnswer,
   OpFailure,
+  type ReadStep,
   type ReleaseAnswer,
   SELF_CALLER,
   type StatementAnswer,
@@ -414,6 +415,20 @@ export function readRows(
   const bytes = bytesOf(JSON.stringify(rows));
   if (bytes > cap) throw new OpFailure({ kind: 'too-large', bytes, cap });
   return rows;
+}
+
+/**
+ * Several reads in ONE transaction: what they return is one moment of the file, never a row from one version and a row from another
+ * (the worker answers one message at a time, and the transaction holds the snapshot against any other connection too). Each step is
+ * capped as its own read; a step that fails fails the call.
+ */
+export function readTx(db: SqliteHandle, steps: readonly ReadStep[]): readonly (readonly unknown[])[] {
+  if (steps.length > DB_LIMITS.readTxSteps)
+    throw new OpFailure({
+      kind: 'failed',
+      message: `a read transaction carries at most ${DB_LIMITS.readTxSteps} reads`,
+    });
+  return db.transaction(() => steps.map(step => readRows(db, step.sql, step.params, step.shape)));
 }
 
 const changesVersion = (db: SqliteHandle): number =>

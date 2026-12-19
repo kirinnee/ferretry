@@ -1,0 +1,116 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { RaiseInput } from '../../../../contract/v2/index.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+let rig: AsksRig;
+let topics: TopicsService;
+beforeAll(async () => {
+  rig = await asksRig();
+  topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => new Date().toISOString() },
+    publish: { changed: () => undefined },
+    activity: () => 'unavailable',
+  });
+});
+afterAll(async () => await rig.dispose());
+
+let n = 0;
+const raise = async (input: Partial<RaiseInput> & Pick<RaiseInput, 'kind'>) => {
+  n += 1;
+  return await rig
+    .service()
+    .view('plugin-old')
+    .raise({ title: 'T', why: 'Because.', raisedBy: 'daemon', ...input } as RaiseInput, { requestId: `r${n}` });
+};
+const agendaOf = async (id: string) => {
+  const read = await topics.readAgenda(id as never, { existing: true });
+  if (read === undefined) throw new Error(`${id} reads as no agenda`);
+  return read;
+};
+
+describe('an existing ask read as an agenda', () => {
+  test('a notice and a task are got-it; the words are the premise; it is its own topic', async () => {
+    const id = await raise({ kind: 'notice', about: { kind: 'ferret', ref: 'f9' } });
+    const read = await agendaOf(id);
+    expect(read).toMatchObject({
+      id,
+      topic: id,
+      action: { type: 'got-it' },
+      agenda: { premise: 'Because.', links: { tasks: [] } },
+    });
+    expect((await agendaOf(await raise({ kind: 'task' }))).action).toEqual({ type: 'got-it' });
+  });
+
+  test('a yes-or-no and a permission are a choice with the first option recommended', async () => {
+    const yes = await agendaOf(await raise({ kind: 'yesno' }));
+    expect(yes.action).toMatchObject({
+      type: 'choice',
+      recommended: 'yes',
+      options: [{ label: 'Yes' }, { label: 'No' }],
+    });
+    expect((yes.action as { why: string }).why).toContain('no recommendation');
+    const permission = await agendaOf(await raise({ kind: 'permission', recommendation: 'Approve it.' }));
+    expect(permission.action).toMatchObject({
+      options: [{ label: 'Approve' }, { label: 'Reject' }],
+      why: 'Approve it.',
+    });
+  });
+
+  test('a choice names the option its recommendation mentions, else the first', async () => {
+    const options = [{ label: 'eu' }, { label: 'us', description: 'cheap' }];
+    const advised = await agendaOf(await raise({ kind: 'choice', options, recommendation: 'Take us.' }));
+    expect(advised.action).toMatchObject({
+      recommended: 'option-2',
+      options: [{ id: 'option-1' }, { id: 'option-2', detail: 'cheap' }],
+    });
+    const unadvised = await agendaOf(await raise({ kind: 'choice', options }));
+    expect(unadvised.action).toMatchObject({ recommended: 'option-1' });
+  });
+
+  test('a form is its fields; a reply, a review and an input are one text field', async () => {
+    const fields = [{ id: 'size', type: 'text', label: 'Size?' }];
+    expect((await agendaOf(await raise({ kind: 'form', fields: fields as never }))).action).toEqual({
+      type: 'form',
+      fields,
+    } as never);
+    for (const kind of ['reply', 'review', 'input'] as const)
+      expect((await agendaOf(await raise({ kind }))).action).toMatchObject({
+        type: 'form',
+        fields: [{ id: 'answer', type: 'text' }],
+      });
+  });
+
+  test('a long summary stands in for “where we are”, and a bare one falls back to the words', async () => {
+    const id = await raise({ kind: 'notice', why: 'x'.repeat(300) });
+    expect((await agendaOf(id)).agenda.whereWeAre).toHaveLength(160);
+  });
+});
+
+describe('an existing item read as a topic', () => {
+  test('its tabs come over under free-form ids that never repeat', async () => {
+    const id = await raise({
+      kind: 'notice',
+      context: 'Some context.',
+      tabs: [
+        { name: 'Notes', body: 'one' },
+        { name: 'notes!', body: 'two' },
+        { name: '123', body: 'three' },
+      ],
+    });
+    const read = await topics.readTopic(id as never, { existing: true });
+    if (read === undefined) throw new Error(`${id} reads as no topic`);
+    expect(read.topic.context).toBe('Some context.');
+    expect(read.topic.tabs.map(tab => tab.id)).toEqual(['notes', 'notes-2', 't-123']);
+    expect(read.topic.tabs.every(tab => tab.type === 'tab')).toBe(true);
+    expect(await topics.readTopic(id as never, { existing: false })).toBeUndefined();
+  });
+
+  test('an unknown id is not found, and an agenda is not read as a topic', async () => {
+    expect(await topics.readTopic('A99999' as never, { existing: true })).toBeUndefined();
+    expect(await topics.readAgenda('A99999' as never, { existing: true })).toBeUndefined();
+    expect(await topics.readAgenda((await raise({ kind: 'notice' })) as never, { existing: false })).toBeUndefined();
+  });
+});

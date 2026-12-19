@@ -56,6 +56,7 @@ async function wired(conversation: (sent: Sent[]) => unknown) {
     lifecycle: { onStop: (fn: () => unknown) => stops.push(fn) },
   } as unknown as KernelPorts;
   const sent: Sent[] = [];
+  const started: string[] = [];
   const api = conversation(sent);
   const watches = buildWatches({
     kernel,
@@ -63,6 +64,7 @@ async function wired(conversation: (sent: Sent[]) => unknown) {
     ferrets: { get: async () => ({}) as never, resolve: async () => ({ kind: 'unknown' }) } as never,
     conversation: () => api as never,
     placement: () => undefined,
+    started: task => void started.push(task),
   });
   const watch = spec({ everySec: 3600 });
   await new WatchStore(db).start('owner', 'start-F1', {
@@ -75,13 +77,18 @@ async function wired(conversation: (sent: Sent[]) => unknown) {
     approvedBy: 'owner',
     startedAt: time.clock.nowMs(),
   });
-  return { watches, db, jobs, stops, warnings, sent, time };
+  return { watches, db, jobs, stops, warnings, sent, time, started };
 }
 
 const unsent = (db: { rows: <Row>(sql: string) => readonly Row[] }) =>
   db.rows<{ n: number }>('SELECT count(*) AS n FROM unsent_wakes')[0]?.n;
 
 describe('the watch wiring answers each timer question from the kernel ports', () => {
+  test('it names the tasks whose watch is active, for the topic that hangs on them', async () => {
+    const w = await wired(() => undefined);
+    expect(await w.watches.active()).toEqual(['F1']);
+  });
+
   test('it registers one 15 s job and one stop hook, and the job runs the timer: a matching check wakes the lead', async () => {
     const w = await wired(sent => ({
       send: async (lead: string, _from: unknown, input: { message: string; sendId: string; label: string }) => {

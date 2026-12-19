@@ -52,6 +52,30 @@ describe('the roll-up and the machine agenda keep their v1 wire shape, built fro
   });
 });
 
+describe('the machine agenda lists only the old kinds of ask', () => {
+  test('a topic and an agenda are never asked for: its verbs would skip the round’s checks', async () => {
+    const asked: { type?: readonly string[]; state?: readonly string[] }[] = [];
+    const view = new MachineAgendaView(
+      {
+        find: async (query: unknown) => {
+          asked.push(query as never);
+          return { rows: [], next: null } as never;
+        },
+        show: async () => undefined,
+        ownerAction: async () => undefined,
+      } as never,
+      () => '2026-12-17T00:00:00.000Z',
+    );
+    await view.list();
+    expect(asked).toHaveLength(2);
+    for (const query of asked) {
+      expect(query.type).toContain('task');
+      expect(query.type).not.toContain('topic');
+      expect(query.type).not.toContain('agenda');
+    }
+  });
+});
+
 describe('wireItem reads the parts of a row a kind needs', () => {
   const row = (over: Record<string, unknown>) =>
     ({

@@ -6,7 +6,7 @@ import { summaryOf } from './rows.ts';
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
 const MAX_OPEN_PER_FERRET = 20;
 /** At most this many versions are kept of an open ask (PLAN §2.1). */
-const MAX_VERSIONS = 20;
+export const MAX_VERSIONS = 20;
 
 /** What the ferret's words are: everything a standing re-raise may replace, hashed so an unchanged wording writes nothing. */
 export const wordingOf = (input: RaiseParsed): string =>
@@ -74,10 +74,11 @@ export function insertAsk(ask: NewAsk): Statement {
     wordingOf(input),
   ];
   const marks = values.map(() => '?').join(', ');
-  if (input.from === undefined)
+  // A topic is nobody's ask to answer: the per-ferret cap of open asks never applies to its INSERT (the count below already leaves topics out).
+  if (input.from === undefined || input.kind === 'topic')
     return { sql: `INSERT INTO asks (${COLUMNS}) VALUES (${marks})`, params: values, expectChanges: 1 };
   return {
-    sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND state = 'open') < ?`,
+    sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND state = 'open' AND kind <> 'topic') < ?`,
     params: [...values, input.from, MAX_OPEN_PER_FERRET],
     expectChanges: 1,
   };

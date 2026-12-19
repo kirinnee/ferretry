@@ -28,7 +28,10 @@ export interface BoardDbRig {
   dispose(): Promise<void>;
 }
 
-export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
+export async function boardDbRig(
+  existingHome?: string,
+  options: { readonly attached?: (topicAskId: string) => Promise<void> } = {},
+): Promise<BoardDbRig> {
   const home = existingHome ?? (await mkdtemp(`${tmpdir()}/fy-board-db-`));
   const port = state.createStatePort({
     home,
@@ -68,6 +71,7 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
       serial: new KeyedSerial(),
       diagnostics,
       machineId: () => MACHINE,
+      ...(options.attached === undefined ? {} : { attached: options.attached }),
       now: () => new Date(nowMs ?? Date.now()).toISOString(),
       categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
     });

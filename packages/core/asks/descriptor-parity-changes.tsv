@@ -19,3 +19,12 @@ route	POST /v1/sessions/:sessionId/agenda/replies	removed	session routes renamed
 route	POST /v1/ferrets/:ferretId/agenda/replies	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	GET /v1/ferrets/:ferretId/agenda/:id/document	added	fy agenda patch: the item as one editable document (raiser or owner only; noStore)
 route	PUT /v1/ferrets/:ferretId/agenda/:id	added	fy agenda patch: replace the open item with the edited document; kernel exactly-once per request id, etag-checked
+route	POST /v1/topics	added	Work wiring E7a: new in 5.0, create a topic (topics and agendas are asks written whole; no 4.x counterpart)
+route	GET /v1/topics	added	Work wiring E7a: new in 5.0, list the topics (topics and agendas are asks written whole; no 4.x counterpart)
+route	GET /v1/topics/:id	added	Work wiring E7a: new in 5.0, read a topic (topics and agendas are asks written whole; no 4.x counterpart)
+route	PUT /v1/topics/:id	added	Work wiring E7a: new in 5.0, replace a whole topic (topics and agendas are asks written whole; no 4.x counterpart)
+route	POST /v1/agendas	added	Work wiring E7a: new in 5.0, create an agenda on a topic (topics and agendas are asks written whole; no 4.x counterpart)
+route	GET /v1/agendas	added	Work wiring E7a: new in 5.0, list the agendas of a topic (topics and agendas are asks written whole; no 4.x counterpart)
+route	GET /v1/agendas/:id	added	Work wiring E7a: new in 5.0, read an agenda (topics and agendas are asks written whole; no 4.x counterpart)
+route	PUT /v1/agendas/:id	added	Work wiring E7a: new in 5.0, replace a whole agenda (topics and agendas are asks written whole; no 4.x counterpart)
+route	POST /v1/agendas/:id/answer	added	Work wiring E7a: new in 5.0, answer the current round of an agenda (topics and agendas are asks written whole; no 4.x counterpart)

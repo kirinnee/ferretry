@@ -22,6 +22,8 @@ const WATCH_TIMER_SECONDS = 15;
 
 export interface WatchWiring {
   readonly service: WatchService;
+  /** The ids of the tasks whose watch is active: Loops' half of `topic.activity`. */
+  readonly active: () => Promise<readonly string[]>;
   readonly timer: WatchTimer;
 }
 
@@ -31,6 +33,8 @@ export function buildWatches(input: {
   readonly ferrets: Pick<FerretsApi, 'get' | 'resolve'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
+  /** A watch was stored as started on this task (published as `loops.v1.watch-started`). */
+  readonly started: (task: string) => void;
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
@@ -67,6 +71,7 @@ export function buildWatches(input: {
     github: undefined,
     resolveFerret: reference => ferrets.resolve(reference),
     abort: task => timer.abort(task),
+    started: input.started,
   });
   kernel.jobs.add({
     id: 'loops-watch',
@@ -76,5 +81,5 @@ export function buildWatches(input: {
     },
   });
   kernel.lifecycle.onStop(() => timer.shutdown());
-  return { service, timer };
+  return { service, timer, active: async () => await store.activeTasks() };
 }

@@ -42,6 +42,8 @@ export interface WatchServiceDeps {
   >;
   /** Kills the probe in flight for a stopped watch. */
   readonly abort: (task: string) => void;
+  /** Told once a watch was stored as started (never for a refused or replayed start). */
+  readonly started: (task: string) => void;
 }
 
 export class WatchService {
@@ -74,6 +76,7 @@ export class WatchService {
       startedAt: this.deps.clock.nowMs(),
     });
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
+    this.deps.started(task);
     return await this.read(task);
   }
 

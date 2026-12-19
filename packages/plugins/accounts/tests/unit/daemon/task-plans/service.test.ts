@@ -18,7 +18,8 @@ import {
 } from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { namesOnCard } from '../support/names-on-card.ts';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { type AsksApiV2, oneOffKey } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import type { AuditEntry } from '../../../../daemon/lib/local-ports.ts';
 import { boundSelection } from '../../../../daemon/lib/task-plans/resolve.ts';
 import { type PasteRuleCaller, PasteRuleService } from '../../../../daemon/lib/secure-copy/rules.ts';
@@ -26,6 +27,7 @@ import { SecureCopyError } from '../../../../daemon/lib/secure-copy/errors.ts';
 import { TASK_PLAN_HONEST_LIMIT } from '../../../../daemon/lib/task-plans/words.ts';
 import { SignInApprovalAsks, TaskPlanAsksAdapter } from '../../../../daemon/lib/sign-in-approval/asks.ts';
 import {
+  TASK_PLAN_RESTART_NOTE,
   type TaskPlanCard,
   TaskPlanError,
   TaskPlanProofMissing,
@@ -1237,5 +1239,180 @@ describe('TaskPlanService: what a fill writes back (R3a-4)', () => {
     await w.service.revoke(PHONE, SESSION, plan.id);
     should(w.service.signInLineHeld(plan.id, 0)).be.false();
     should(w.service.signInLines(SESSION)).eql([]);
+  });
+});
+
+describe('TaskPlanService: a sign-in plan is a one-off request (E7a)', () => {
+  const planKey = (id: string) => `accounts.task-plan:${id}`;
+  const open = async (asks: AsksApiV2, key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0];
+
+  it('should give a plan its own small topic and close it with the plan, and after a restart close what no plan holds', async () => {
+    const store = new StubAsksV2Store();
+    const asks = withOneOff(store.view('accounts'));
+    const w = world();
+    await w.rules.load();
+    const first = new TaskPlanService({ ...w.ports, agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)) });
+    const ended = await first.propose(SESSION, { lines: [WORK_LINE] });
+    const kept = await first.propose(SESSION, { lines: [SITE_LINE] });
+    const one = (id: string) => open(asks, oneOffKey(planKey(id)));
+    should(await one(ended.id)).not.be.undefined();
+    should(await one(kept.id)).not.be.undefined();
+
+    // the plan ends: its ask and its request close together
+    await first.revoke(HOST, SESSION, ended.id);
+    should(await open(asks, planKey(ended.id))).be.undefined();
+    should(await one(ended.id)).be.undefined();
+
+    // a restart: plans live in memory, so the one still open belongs to a plan that is gone
+    const restarted = new TaskPlanService({
+      ...w.ports,
+      agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)),
+    });
+    await restarted.restore();
+    should(await open(asks, planKey(kept.id))).be.undefined();
+    should(await one(kept.id)).be.undefined();
+  });
+
+  it('should leave a plan proposed while the restart is still listing, and close only the plan of the daemon that stopped', async () => {
+    // Held AFTER the listing read (a stale list that lacks the new plan) and BEFORE it reads (a list that holds the new plan): the new
+    // plan stays either way, because the sweep asks the service at close time, and the adapter keeps a request this process raised.
+    for (const holdAfterRead of [true, false]) {
+      const store = new StubAsksV2Store();
+      const asks = withOneOff(store.view('accounts'));
+      const w = world();
+      await w.rules.load();
+      const before = new TaskPlanService({ ...w.ports, agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)) });
+      const gone = await before.propose(SESSION, { lines: [WORK_LINE] });
+
+      // the daemon restarts: its listing of what is open is held up while a ferret proposes a plan
+      let release = (): void => undefined;
+      const held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let first = true;
+      const slow = {
+        ...asks,
+        raise: asks.raise.bind(asks),
+        show: asks.show.bind(asks),
+        close: asks.close.bind(asks),
+        oneOff: asks.oneOff as NonNullable<AsksApiV2['oneOff']>,
+        find: async (query: Parameters<AsksApiV2['find']>[0]) => {
+          if (query.keyPrefix === undefined || !first) return await asks.find(query);
+          first = false;
+          if (!holdAfterRead) await held;
+          const page = await asks.find(query);
+          if (holdAfterRead) await held;
+          return page;
+        },
+      };
+      const after = new TaskPlanService({ ...w.ports, agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(slow)) });
+      const restoring = after.restore();
+      const live = await after.propose(SESSION, { lines: [SITE_LINE] });
+      release();
+      await restoring;
+
+      should(await open(asks, planKey(live.id))).not.be.undefined();
+      should(await open(asks, oneOffKey(planKey(live.id)))).not.be.undefined();
+      should(await open(asks, planKey(gone.id))).be.undefined();
+      should(await open(asks, oneOffKey(planKey(gone.id)))).be.undefined();
+      // the plan ends: its request closes with it, and a later restart finds nothing of it
+      await after.revoke(HOST, SESSION, live.id);
+      should(await open(asks, planKey(live.id))).be.undefined();
+      should(await open(asks, oneOffKey(planKey(live.id)))).be.undefined();
+    }
+  });
+
+  it('should find a plan request by its request when its ask is already closed, and swallow what cannot be closed', async () => {
+    const store = new StubAsksV2Store();
+    const asks = withOneOff(store.view('accounts'));
+    const w = world();
+    await w.rules.load();
+    const service = new TaskPlanService({ ...w.ports, agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)) });
+    const plan = await service.propose(SESSION, { lines: [WORK_LINE] });
+    const ask = await open(asks, planKey(plan.id));
+    await asks.close(ask?.id as never, { reason: 'dismissed' }, { requestId: 'dismiss-plan-ask' });
+    const restarted = new TaskPlanService({
+      ...w.ports,
+      agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)),
+    });
+    await restarted.restore();
+    should(await open(asks, oneOffKey(planKey(plan.id)))).be.undefined();
+
+    // a port with no way to list, and one that fails to close, restore without error; one whose sweep fails throws, so the job host retries it
+    const none = new TaskPlanService({
+      ...w.ports,
+      agenda: { raise: w.ports.agenda.raise, close: async () => undefined },
+    });
+    await none.restore();
+    const failing = new TaskPlanService({
+      ...w.ports,
+      agenda: {
+        raise: w.ports.agenda.raise,
+        close: () => Promise.reject(new Error('gone')),
+        sweep: async () => undefined,
+      },
+    });
+    await failing.restore();
+    const broken = new TaskPlanService({
+      ...w.ports,
+      agenda: {
+        raise: w.ports.agenda.raise,
+        close: async () => undefined,
+        sweep: () => Promise.reject(new Error('down')),
+      },
+    });
+    await should(broken.restore()).be.rejectedWith('down');
+  });
+
+  it('should close a plan request as source-gone when the plan did not survive a restart', async () => {
+    const { asks, closed } = (() => {
+      const store = new StubAsksV2Store();
+      const view = withOneOff(store.view('accounts'));
+      const closes: string[] = [];
+      return {
+        asks: {
+          raise: view.raise.bind(view),
+          find: view.find.bind(view),
+          show: view.show.bind(view),
+          oneOff: view.oneOff as NonNullable<AsksApiV2['oneOff']>,
+          close: async (...args: Parameters<typeof view.close>) => {
+            closes.push(args[1].reason);
+            await view.close(...args);
+          },
+        },
+        closed: closes,
+      };
+    })();
+    const adapter = new TaskPlanAsksAdapter(new SignInApprovalAsks(asks));
+    const raised = await adapter.raise(SESSION, {
+      planId: 'b'.repeat(32),
+      pastes: false,
+      ask: 'Approve?',
+      context: 'c',
+      howToResolve: 'h',
+      expiresAt: '2026-11-01T14:00:00.000Z',
+    });
+    if (!raised.ok) throw new Error('not raised');
+    await adapter.close(SESSION, raised.id, TASK_PLAN_RESTART_NOTE);
+    should(closed).eql(['source-gone', 'source-gone']);
+  });
+});
+
+describe('TaskPlanService: text cut at a limit never splits a character', () => {
+  const EMOJI = '😀';
+  const withRedact = (w: ReturnType<typeof world>, redact: (text: string) => string) =>
+    new TaskPlanService({ ...w.ports, redact: async text => redact(text) });
+
+  it('keeps a reason that ends exactly on 140 units and cuts one past it before the emoji, never inside it', async () => {
+    const w = world();
+    await w.rules.load();
+    const fits = `${'a'.repeat(138)}${EMOJI}`;
+    const over = `${'a'.repeat(138)}${EMOJI}b`;
+    should(fits).have.length(140);
+    const kept = await withRedact(w, () => fits).propose(SESSION, { lines: [PASTE] });
+    const cut = await withRedact(w, () => over).propose(SESSION, { lines: [PASTE] });
+    should(kept.lines[0]?.why).equal(fits);
+    should(cut.lines[0]?.why).equal(`${'a'.repeat(138)}…`);
+    should(cut.lines[0]?.why.isWellFormed()).equal(true);
   });
 });

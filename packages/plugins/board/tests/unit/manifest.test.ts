@@ -68,7 +68,7 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board), Ferrets’ launch.parts (the compaction lines), uses Conversation, and offers card.moving', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation, and offers card.moving', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
@@ -79,6 +79,7 @@ describe('board manifest', () => {
       'reference.catalog',
       'session.archive-keeps',
       'agenda.context',
+      'topic.activity',
       'launch.parts',
     ]);
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual(['task.moving']);

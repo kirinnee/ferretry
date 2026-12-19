@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
-import type { AsksApiV2, CloseReason } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { type AsksApiV2, type CloseReason, oneOffKey } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import { signInApprovalKey, signInApprovalRefOfKey } from '../../../../contract/index.ts';
 import {
@@ -25,17 +25,18 @@ const APPROVAL = `pa_${'f'.repeat(24)}`;
 /** Accounts' view of one machine's asks, with the closes it made kept for a test to read. */
 function world() {
   const store = new StubAsksV2Store();
-  const view = store.view('accounts');
+  const view = withOneOff(store.view('accounts'));
   const closed: { id: string; reason: CloseReason; note: string | undefined }[] = [];
   const asks = {
     raise: view.raise.bind(view),
     find: view.find.bind(view),
     show: view.show.bind(view),
+    oneOff: view.oneOff as NonNullable<AsksApiV2['oneOff']>,
     close: async (...args: Parameters<AsksApiV2['close']>) => {
       closed.push({ id: args[0], reason: args[1].reason, note: args[1].note });
       await view.close(...args);
     },
-  } satisfies Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>;
+  } satisfies Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'oneOff'>;
   return { store, asks, closed };
 }
 
@@ -87,7 +88,8 @@ describe('the accounts asks', () => {
   it('I206 should be raised by the daemon alone, under its own key namespace, about the ferret', async () => {
     const { store, asks } = world();
     await new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', plan);
-    should(store.asks.size).equal(1);
+    // the plan's ask, and its one-off request (the stub keeps no topics: the one ask is both of its ids)
+    should(store.asks.size).equal(2);
     const [held] = [...store.asks.values()];
     should(held?.raiser).equal('accounts');
     should(held?.full).match({
@@ -109,7 +111,7 @@ describe('the accounts asks', () => {
     if (!first.ok || !again.ok || !reworded.ok) throw new Error('not raised');
     should(again.id).equal(first.id);
     should(reworded.id).equal(first.id);
-    should(store.asks.size).equal(1);
+    should(store.asks.size).equal(2);
   });
 
   it('I140 should raise a recipe proposal naming the sign-in and the proposal only, and close it with its words', async () => {
@@ -164,7 +166,8 @@ describe('the accounts asks', () => {
     await adapter.close('s1', raised.id, 'The sign-in plan expired.');
     await adapter.close('s1', raised.id, 'The ferret took the plan back.');
 
-    should(closed.map(each => each.reason)).eql(['expired', 'withdrawn']);
+    // the plan's ask and its one-off request close together; a plan already closed closes nothing more
+    should(closed.map(each => each.reason)).eql(['expired', 'expired', 'withdrawn']);
   });
 
   it('should raise an approve-on-phone card as a daemon notice naming the approval id only', async () => {
@@ -172,7 +175,7 @@ describe('the accounts asks', () => {
     const raised = await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard(APPROVAL));
 
     should(raised).match({ ok: true });
-    should(store.asks.size).equal(1);
+    should(store.asks.size).equal(2);
     should([...store.asks.values()][0]?.full).match({
       raiseKey: `accounts.phone-approval:${APPROVAL}`,
       type: 'notice',
@@ -201,17 +204,122 @@ describe('the accounts asks', () => {
     await adapter.close('s1', raised.id, 'source-gone');
     await adapter.close('s1', raised.id, 'answered');
 
-    should(closed.map(each => each.reason)).eql(['source-gone', 'withdrawn']);
+    should(closed.map(each => each.reason)).eql(['source-gone', 'source-gone', 'withdrawn']);
     should(closed.every(each => (each.note ?? '') !== '')).be.true();
   });
 
-  it('should list only the open approval cards, so a restart can close each one', async () => {
+  describe('the approval’s own small topic (D19, like a Vault input)', () => {
+    const KEY = `accounts.phone-approval:${APPROVAL}`;
+    const openAt = async (asks: ReturnType<typeof world>['asks'], key: string) =>
+      (await asks.find({ key, state: ['open'], limit: 1 })).rows.length;
+
+    it('should make the approval its own one-off topic and agenda by the same key, once the notice is raised', async () => {
+      const { asks } = world();
+      const made: unknown[] = [];
+      const watching = {
+        ...asks,
+        oneOff: async (input: Parameters<NonNullable<AsksApiV2['oneOff']>>[0]) => {
+          made.push(input);
+          return await asks.oneOff(input);
+        },
+      };
+
+      const raised = await new PhoneApprovalAsksAdapter(watching).raise('s1', approvalCard(APPROVAL));
+
+      should(raised).match({ ok: true });
+      should(made).eql([
+        {
+          key: KEY,
+          title: 'Approve the sign-in on your phone',
+          premise: 'a sign-in waits',
+          context: 'c',
+          after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.',
+        },
+      ]);
+      should(await openAt(asks, oneOffKey(KEY))).equal(1);
+    });
+
+    it('should raise the notice even when a topic cannot be made, and make no topic for a refused raise', async () => {
+      const { asks, store } = world();
+      const failing = { ...asks, oneOff: () => Promise.reject(new Error('no topics')) };
+      should(await new PhoneApprovalAsksAdapter(failing).raise('s1', approvalCard(APPROVAL))).match({ ok: true });
+      should(await openAt(asks, oneOffKey(KEY))).equal(0);
+      const before = store.asks.size;
+      should(await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard('pa_1'))).match({ ok: false });
+      should(store.asks.size).equal(before);
+    });
+
+    it('should close the approval’s own agenda with the notice, with the same reason and words', async () => {
+      const { asks, closed } = world();
+      const adapter = new PhoneApprovalAsksAdapter(asks);
+      const raised = await adapter.raise('s1', approvalCard(APPROVAL));
+      if (!raised.ok) throw new Error('not raised');
+
+      await adapter.close('s1', raised.id, 'expired');
+
+      should(closed.map(each => each.reason)).eql(['expired', 'expired']);
+      should(closed.every(each => each.note === 'The approval ran out of time.')).be.true();
+      should(await openAt(asks, KEY)).equal(0);
+      should(await openAt(asks, oneOffKey(KEY))).equal(0);
+    });
+
+    it('should end the whole request from either of its ids, whichever half closed first', async () => {
+      const { asks } = world();
+      const adapter = new PhoneApprovalAsksAdapter(asks);
+      // the notice is dismissed on its own: the agenda is still open until the approval ends
+      const first = await adapter.raise('s1', approvalCard(APPROVAL));
+      if (!first.ok) throw new Error('not raised');
+      await asks.close(first.id as never, { reason: 'dismissed' }, { requestId: 'dismiss-notice' });
+      should(await openAt(asks, oneOffKey(KEY))).equal(1);
+      const agenda = (await asks.find({ key: oneOffKey(KEY), state: ['open'], limit: 1 })).rows[0]?.id as string;
+      await adapter.close('s1', agenda, 'withdrawn');
+      should(await openAt(asks, oneOffKey(KEY))).equal(0);
+      // the agenda is closed on its own: the notice is still open until the approval ends
+      const other = `pa_${'1'.repeat(24)}`;
+      const second = await adapter.raise('s1', approvalCard(other));
+      if (!second.ok) throw new Error('not raised');
+      const otherAgenda = (await asks.find({ key: oneOffKey(`accounts.phone-approval:${other}`), state: ['open'] }))
+        .rows[0];
+      await asks.close(otherAgenda?.id as never, { reason: 'withdrawn' }, { requestId: 'close-agenda' });
+      await adapter.close('s1', second.id, 'answered');
+      should(await openAt(asks, `accounts.phone-approval:${other}`)).equal(0);
+    });
+
+    it('should close nothing more when the build has no topics, or for an id that is no ask', async () => {
+      const { asks, closed } = world();
+      const { oneOff: _none, ...bare } = asks;
+      const adapter = new PhoneApprovalAsksAdapter(bare);
+      const raised = await adapter.raise('s1', approvalCard(APPROVAL));
+      if (!raised.ok) throw new Error('not raised');
+      await adapter.close('s1', raised.id, 'answered');
+      should(closed).have.length(1);
+      // an id that is no ask id, and an ask Asks does not know: nothing is looked up, nothing thrown
+      await adapter.close('s1', 'nonsense', 'answered');
+      should(closed).have.length(1);
+      await adapter.close('s1', 'A404', 'answered');
+      should(closed).have.length(2);
+    });
+  });
+
+  it('should close the approvals still presented, by their notice or by their agenda, unless one holds them', async () => {
     const { store, asks } = world();
-    const adapter = new PhoneApprovalAsksAdapter(asks);
-    const first = await adapter.raise('s1', approvalCard(APPROVAL));
-    const second = await adapter.raise('s2', approvalCard(`pa_${'1'.repeat(24)}`));
-    if (!first.ok || !second.ok) throw new Error('not raised');
-    // An open notice of this plugin that is not an approval, and one that is another plugin's, are never listed.
+    const first = new PhoneApprovalAsksAdapter(asks);
+    const KEY = (id: string) => `accounts.phone-approval:${id}`;
+    const ids = [
+      APPROVAL,
+      `pa_${'1'.repeat(24)}`,
+      `pa_${'2'.repeat(24)}`,
+      `pa_${'3'.repeat(24)}`,
+      `pa_${'4'.repeat(24)}`,
+    ];
+    const raised = await Promise.all(ids.map((id, at) => first.raise(`s${at}`, approvalCard(id))));
+    if (!raised.every(each => each.ok)) throw new Error('not raised');
+    const at = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0]?.id as never;
+    // [1]: its notice was dismissed (only the agenda is left); [2]: its agenda closed (only the notice is left); [3]: ended whole
+    await asks.close(await at(KEY(ids[1] as string)), { reason: 'dismissed' }, { requestId: 'd1' });
+    await asks.close(await at(oneOffKey(KEY(ids[2] as string))), { reason: 'withdrawn' }, { requestId: 'd2' });
+    await first.close('s3', (raised[3] as { id: string }).id, 'withdrawn');
+    // An open notice of this plugin that is not an approval, and one that is another plugin's, are never touched.
     await new SignInApprovalAsks(asks).raise('s1', {
       key: `accounts.rule-suggestion:${SUGGESTION}`,
       kind: 'notice',
@@ -219,50 +327,72 @@ describe('the accounts asks', () => {
       context: 'c',
       howToResolve: 'h',
     });
-    await store.view('board').raise(
-      {
-        kind: 'notice',
-        title: 'another plugin',
-        why: 'w',
-        about: { kind: 'machine' },
-        raisedBy: 'daemon',
-      },
-      { requestId: 'board.raise:1', raiseKey: 'board.gate:9' },
-    );
-    await adapter.close('s2', second.id, 'withdrawn');
+    await store
+      .view('board')
+      .raise(
+        { kind: 'notice', title: 'another plugin', why: 'w', about: { kind: 'machine' }, raisedBy: 'daemon' },
+        { requestId: 'board.raise:1', raiseKey: 'board.gate:9' },
+      );
 
-    const open = await adapter.open();
-
-    should(open).eql([{ ferret: 's1', id: first.id }]);
-  });
-
-  it('should drain every page of open notices and read each for its key', async () => {
-    const rows = (...ids: string[]) => ids.map(id => ({ id }));
-    const pages = [
-      { rows: rows('A1', 'A2'), next: 'p2' },
-      { rows: rows('A3'), next: null },
-    ];
-    const seen: (string | undefined)[] = [];
-    const keys: Record<string, { raiseKey?: string; from?: string }> = {
-      A1: { raiseKey: `accounts.phone-approval:${APPROVAL}`, from: 's1' },
-      A2: { raiseKey: 'board.gate:A2', from: 's1' },
-      A3: { raiseKey: `accounts.phone-approval:pa_${'2'.repeat(24)}`, from: 's2' },
-    };
-    const adapter = new PhoneApprovalAsksAdapter({
-      raise: async () => 'A1' as never,
-      close: async () => undefined,
-      find: async query => {
-        seen.push(query.cursor);
-        return pages[seen.length - 1] as never;
-      },
-      show: async id => ({ id, ...keys[id] }) as never,
+    // the daemon restarted: its adapter is built again, over what is on the machine now; [4] is held by the service
+    const adapter = new PhoneApprovalAsksAdapter(asks);
+    const asked: string[] = [];
+    await adapter.sweep(id => {
+      asked.push(id);
+      return id === ids[4];
     });
 
-    should(await adapter.open()).eql([
-      { ferret: 's1', id: 'A1' },
-      { ferret: 's2', id: 'A3' },
-    ]);
-    should(seen).eql([undefined, 'p2']);
+    // each open one was asked about by the id in its key, once, and every one not held is closed under both keys
+    should(asked.sort()).eql([ids[0], ids[1], ids[2], ids[4]].sort());
+    for (const id of ids.slice(0, 4)) {
+      should(await asks.find({ key: KEY(id), state: ['open'], limit: 1 }).then(page => page.rows)).eql([]);
+      should(await asks.find({ key: oneOffKey(KEY(id)), state: ['open'], limit: 1 }).then(page => page.rows)).eql([]);
+    }
+    should(await at(KEY(ids[4] as string))).not.be.undefined();
+    should(await at(oneOffKey(KEY(ids[4] as string)))).not.be.undefined();
+    should(await at(`accounts.rule-suggestion:${SUGGESTION}`)).not.be.undefined();
+    should((await store.view('board').find({ key: 'board.gate:9', state: ['open'], limit: 1 })).rows).have.length(1);
+  });
+
+  it('should never close an approval raised while the restart sweep is listing, whichever way the listing falls (every key of this producer)', async () => {
+    // The listing is held AFTER it read (so it is stale), and BEFORE it reads (so it holds the fresh one): both orders, no service holding
+    // anything yet, the window between a card being raised and the service keeping its approval.
+    for (const holdAfterRead of [true, false]) {
+      const { asks } = world();
+      const KEY = (id: string) => `accounts.phone-approval:${id}`;
+      const old = new PhoneApprovalAsksAdapter(asks);
+      await old.raise('gone', approvalCard(APPROVAL));
+      let release = (): void => undefined;
+      const hold = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let held = false;
+      const slow = {
+        ...asks,
+        find: async (query: Parameters<AsksApiV2['find']>[0]) => {
+          if (query.keyPrefix === undefined || held) return await asks.find(query);
+          held = true;
+          if (!holdAfterRead) await hold;
+          const page = await asks.find(query);
+          if (holdAfterRead) await hold;
+          return page;
+        },
+      };
+      const restarted = new PhoneApprovalAsksAdapter(slow);
+      const sweeping = restarted.sweep(() => false);
+      const live = `pa_${'9'.repeat(24)}`;
+      const raised = await restarted.raise('live', approvalCard(live));
+      if (!raised.ok) throw new Error('not raised');
+      release();
+      await sweeping;
+
+      const open = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0];
+      should([await open(KEY(live)), await open(oneOffKey(KEY(live)))].map(row => row !== undefined)).eql([true, true]);
+      should([await open(KEY(APPROVAL)), await open(oneOffKey(KEY(APPROVAL)))]).eql([undefined, undefined]);
+      // once the adapter ends it, the request is no longer held by it: a later sweep closes it
+      await restarted.close('live', raised.id, 'withdrawn');
+      should(await open(KEY(live))).be.undefined();
+    }
   });
 
   it('should refuse to raise an ask whose key is not a key Asks can name, without asking Asks', async () => {
@@ -285,6 +415,7 @@ describe('the accounts asks', () => {
     const asks = new SignInApprovalAsks({
       raise: async () => 'A1' as never,
       find: async () => ({ rows: [] }) as never,
+      show: async () => undefined,
       close: async ref => {
         closed.push(ref);
         throw new Error('already gone');
@@ -301,6 +432,7 @@ describe('the accounts asks', () => {
     const asks = new SignInApprovalAsks({
       raise: async () => Promise.reject('boom'),
       find: async () => ({ rows: [] }) as never,
+      show: async () => undefined,
       close: async () => undefined,
     });
 
@@ -319,6 +451,7 @@ describe('the accounts asks', () => {
     const refusing = {
       raise: async () => Promise.reject(new Error('Asks is paused')),
       find: async () => ({ rows: [] }) as never,
+      show: async () => undefined,
       close: async () => undefined,
     };
     const raised = await new TaskPlanAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', plan);

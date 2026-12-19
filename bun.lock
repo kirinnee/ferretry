@@ -302,6 +302,7 @@
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-loops": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
@@ -706,6 +707,7 @@
       "name": "@ferretry/plugin-loops",
       "version": "5.0.0",
       "dependencies": {
+        "@ferretry/core-asks": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
