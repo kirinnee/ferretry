@@ -197,3 +197,15 @@ describe('planDraftFrames', () => {
     should(planned.memory).be.undefined();
   });
 });
+
+describe('planDraftFrames turn', () => {
+  it("should carry the reading's turn on every piece, and leave it off when the reading has none", () => {
+    // Arrange / Act
+    const withTurn = planDraftFrames(undefined, { id: 't:0', turn: 't', text: 'hi' }, 's1', AT);
+    const without = plan(undefined, { id: 'a', text: 'hi' });
+
+    // Assert
+    should(withTurn.frames[0]).containEql({ id: 't:0', turn: 't' });
+    should(without.frames[0]).not.have.property('turn');
+  });
+});

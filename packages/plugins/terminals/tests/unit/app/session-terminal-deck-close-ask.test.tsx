@@ -3,7 +3,7 @@
  * everything else closes at once. A DOM mount, because the ask is the shared Dialog, drawn in `document.body`.
  */
 import { writeAskBeforeClosing } from '@ferretry/app';
-import { ensureDom, interact, mount } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { SessionTerminalDeck } from '../../../app/components/session-terminal-deck.tsx';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
@@ -103,6 +103,54 @@ describe('SessionTerminalDeck close ask', () => {
     expect(dialog()).toBeNull();
     expect(deck.closed).toEqual([]);
     await page.unmount();
+  });
+
+  describe('a terminal tab × inside the ferret workspace', () => {
+    const key = `terminals.terminals:${FIRST}`;
+    const openTab = async (inUse?: { by: 'ferret' | 'job'; name: string }) => {
+      const deck = fakeDeck(async () =>
+        terminalListing([terminalView(FIRST, { title: 'build', ...(inUse ? { inUse } : {}) })]),
+      );
+      const store = new WorkspaceInstances();
+      const page = await mount(
+        <WorkspaceInstancesProvider store={store}>
+          <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />
+        </WorkspaceInstancesProvider>,
+      );
+      await settle();
+      return { deck, store, page };
+    };
+
+    test('closes an idle shell at once, with no dialog', async () => {
+      const { deck, store, page } = await openTab();
+      await interact(() => void store.close(key));
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(deck.closed).toEqual([FIRST]);
+      expect(store.list()).toEqual([]);
+      await page.unmount();
+    });
+
+    test('asks once when a ferret is using it; Keep it leaves the tab and the shell', async () => {
+      const { deck, store, page } = await openTab({ by: 'ferret', name: 'Kit' });
+      await interact(() => void store.close(key));
+      await settle();
+      expect(dialog()?.textContent).toContain('Kit is using this terminal. Closing stops its command.');
+      await pressSelector('[data-close-ask-keep]');
+      expect(deck.closed, 'the shell is not killed').toEqual([]);
+      expect(store.list().map(tab => tab.key)).toEqual([key]);
+      await page.unmount();
+    });
+
+    test('Close ends the shell and drops the tab', async () => {
+      const { deck, store, page } = await openTab({ by: 'job', name: 'vim' });
+      await interact(() => void store.close(key));
+      await settle();
+      await pressSelector('[data-close-ask-close]');
+      expect(deck.closed).toEqual([FIRST]);
+      expect(store.list()).toEqual([]);
+      await page.unmount();
+    });
   });
 
   describe('closing a live terminal leaves no ended ghost', () => {

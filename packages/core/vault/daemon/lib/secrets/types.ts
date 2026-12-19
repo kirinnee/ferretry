@@ -86,6 +86,12 @@ export interface SecretDocumentStore {
    * say leaves this out and is read and compared instead.
    */
   version?(): number;
+  /**
+   * The durable identity of the saved secrets ({@link sealedIdentity}): a digest of the sorted sealed entries, kept from the one time the
+   * document was loaded or written, the same after a restart and moved by ANY writer's add, change or delete. A store that cannot say
+   * leaves this out and the vault computes it from a read.
+   */
+  identity?(): Promise<string>;
 }
 
 /**
