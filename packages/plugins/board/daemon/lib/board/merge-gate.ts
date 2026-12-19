@@ -34,6 +34,7 @@ import {
   type Task,
   type PrLink,
   prUrlParts,
+  type BoardProjectId,
   type TaskId,
   type TaskRef,
   endedUnbuilt,
@@ -41,12 +42,15 @@ import {
 } from '../../../contract/index.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
-import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
+import { BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
+import { BoardError } from './errors.ts';
+import type { BoardStore } from './ports.ts';
+import { openWorking } from './working-index.ts';
 
 /** Each project's repo order (`mergeGateOf`'s `repoOrders`), read only for the projects with a card that links more than one PR. */
-export const repoOrdersOf = async (
+const repoOrdersOf = async (
   cards: readonly Task[],
   repoOrder: (project: Task['projectId']) => Promise<readonly string[]>,
 ): Promise<ReadonlyMap<string, readonly string[]>> =>
@@ -214,6 +218,26 @@ export const mergeGateOf = (
     repoWaits: [...repoWaitsOf(url, pr, linking, board.repoOrders ?? new Map())],
     unreadable: [...board.unreadable] as BoardMergeGateResponse['unreadable'],
   };
+};
+
+/** What the board gives one merge-gate read: its store, its machine, each project's lanes and repo order. */
+export interface GateReads {
+  readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>;
+  readonly machineId: string;
+  readonly laneSetsOf: (projects: readonly BoardProjectId[]) => Promise<LaneSets>;
+  readonly lanes: { repoOrder(project: BoardProjectId): Promise<readonly string[]> };
+}
+
+/** One read of the open board (a task that shipped holds nothing, a dropped one never held a merge), the gate answered on it, and the index it used. */
+export const readMergeGate = async (pr: string, reads: GateReads) => {
+  const snapshot = await openWorking(reads.store);
+  const laneSets = await reads.laneSetsOf(snapshot.cards.map(task => task.projectId));
+  const index = new BoardIndex(snapshot.cards, reads.machineId);
+  const repoOrders = await repoOrdersOf(snapshot.cards, async project => await reads.lanes.repoOrder(project));
+  const unreadable = snapshot.quarantined.map(task => task.id);
+  const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
+  if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
+  return { answer, index };
 };
 
 /** Brings one task's stored `stack-after` rows in line with its spec (`StackKeeper.reconcile`). */

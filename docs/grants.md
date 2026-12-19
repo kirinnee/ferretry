@@ -20,6 +20,25 @@ that gated the command line would add friction and no safety — and it would sl
 feature cannot brick a machine. `fy` authenticates with the admin token, and reading that file already
 requires being on the host.
 
+## A worker machine reaches only its own route
+
+A **worker** ([pairing.md](pairing.md#workers-another-machine-that-dials-in)) is a paired record with `platform: "worker"` and every
+grant off. Gate answers what it is from `credentials:device` (`DeviceHolderStanding.platform`, required, so a provider cannot
+leave a worker looking like a browser by omission) and applies one rule, **before the unlock, the grants and any handler**:
+
+- **A route declares `principal: 'worker'` to admit a worker.** A worker session is admitted ONLY there, and refused on EVERY
+  other route — the `unlockExempt` ones (`/v1/unlock`, `/v1/step-up`, `GET /v1/plugins`), the pairing mint (`POST /v1/pair/code`),
+  every passkey route and the public reads alike — `403 worker_not_admitted`. A route that declares nothing is not a worker route,
+  so a route nobody thought about fails closed.
+- **A worker route admits ONLY a worker.** A browser device, the admin token, a ferret, a warden and a connector get
+  `403 worker_only` there, and `minimum: 'none'` does not make it public. The route asks no unlock for a worker: a worker holds no
+  passkey and could never open one, and no other caller reaches it. An added plugin cannot declare `principal` (as it cannot
+  declare `unlockExempt`).
+- **It holds for streams.** A re-ask of an open stream runs the same rule, so a worker link ends the moment its record does.
+- **Declared gap.** A route with `privilegedOnly` or `minimum: 'admin-token'` answers its own `403 forbidden` to a worker first;
+  the outcome is the same refusal, only the code differs. One shipped route declares `principal: 'worker'`: `GET /v1/remotes/link`
+  ([remotes.md](remotes.md)). Its accept checks the session proved a device again, so the route does not trust the table above it.
+
 ## A browser on the host is an ordinary device
 
 A **browser is a paired device wherever it runs**, including on the machine itself, and it is **governed like
@@ -325,19 +344,20 @@ The public arrival grants no fleet authority. A connector's later tool action ne
 separate governed admission through the daemon's route dispatcher; receiving an OAuth or
 MCP request at a public door never grants access to `/v1/*`.
 
-## Nine capabilities, two axes
+## Ten capabilities, two axes
 
-| capability   | what it covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet`      | the machine, its credentials, components, profiles and runtimes, and the proposals that change them; and every ferret write: **use** sends, stops, resumes, renames, signals and pins, **configure** starts, forks, moves, hands over, revokes and restarts ([the ferret writes](#the-ferret-writes-are-fleet-c58-sec3))                                                                                                                                                                                |
-| `terminal`   | opening, writing to and streaming session terminals, and typing into a session's own pane (Console)                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `browser`    | the human login window and per-session browser control                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `filesystem` | reading session working trees, registering projects, and the browser file tools (upload / download / pdf) on the host                                                                                                                                                                                                                                                                                                                                                                                   |
-| `warden`     | supervision status, sweeps and the warden configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `pairing`    | pairing codes, the paired devices and their grants, and other devices' push enrolments                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `secrets`    | running a command with a stored secret in its environment, listing, setting and deleting secrets                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([catalogs.md](catalogs.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act |
-| `voice`      | the machine speech engine: reading what is installed (**use**), and installing or removing it, a download of about 700 MB onto this machine's disk (**configure**) — `GET`/`POST`/`DELETE /v1/voice/engine`, and the same three acts for the reply voice (Kokoro, about 164 MB) on `/v1/voice/reply-voice`; and streaming the microphone to it (**use**) — `GET /v1/voice/stream`, person-only like the rest (owner decision O3; [voice.md](voice.md))                                                  |
+| capability   | what it covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet`      | the machine, its credentials, components, profiles and runtimes, and the proposals that change them; and every ferret write: **use** sends, stops, resumes, renames, signals and pins, **configure** starts, forks, moves, hands over, revokes and restarts ([the ferret writes](#the-ferret-writes-are-fleet-c58-sec3))                                                                                                                                                                                                                |
+| `terminal`   | opening, writing to and streaming session terminals, and typing into a session's own pane (Console)                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `browser`    | the human login window and per-session browser control                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `filesystem` | reading session working trees, registering projects, and the browser file tools (upload / download / pdf) on the host                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `warden`     | supervision status, sweeps and the warden configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `pairing`    | pairing codes, the paired devices and their grants, and other devices' push enrolments                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `secrets`    | running a command with a stored secret in its environment, listing, setting and deleting secrets                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([catalogs.md](catalogs.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act                                 |
+| `voice`      | the machine speech engine: reading what is installed (**use**), and installing or removing it, a download of about 700 MB onto this machine's disk (**configure**) — `GET`/`POST`/`DELETE /v1/voice/engine`, and the same three acts for the reply voice (Kokoro, about 164 MB) on `/v1/voice/reply-voice`; and streaming the microphone to it (**use**) — `GET /v1/voice/stream`, person-only like the rest (owner decision O3; [voice.md](voice.md))                                                                                  |
+| `device`     | a worker's phone screens (a phone a worker machine offers, [design](https://ferretry-surfaces.pages.dev/devices/)): seeing a phone screen and driving it with touch and keys (**use**), and managing the phones a worker offers (**configure**). A phone holds whatever apps are signed in on it, so **use** asks the unlock like `terminal` and `browser`. **Off for a `fy pair --limited` device** (it keeps `fleet.use` only); on for a full device. The routes arrive with the phone-screen surface; this entry adds the grant only |
 
 **Leaving a ferret alone is `warden.configure`.** `POST /v1/warden/leave` keeps the Warden off one flagged
 or cleared ferret for an hour, four, or until its status changes ([config-files.md](config-files.md#the-warden)).
@@ -716,7 +736,7 @@ The prompt comes when the person presses something (a press is never quiet), and
 **The primary security layer is locality.** A remote caller can never turn a capability on. The passkey
 **unlock** is the **second layer**: a governed caller does nothing until its device unlocks the machine,
 and the unlock then stands in for the step-up over every `configure` and the `use` of `terminal`,
-`browser`, `pairing`, `secrets` and `sharing` — except minting a code, widening a device, sealing secrets for
+`browser`, `pairing`, `secrets`, `sharing` and `device` — except minting a code, widening a device, sealing secrets for
 another machine ([secrets.md](secrets.md#copying-secrets-to-another-machine)), or turning "what agents
 may control" back ON (terminals/browsers/files) from a remote device, which always want a passkey for
 that act ([design/zero-trust.md](design/zero-trust.md) B1). Turning one of those three OFF never asks
@@ -955,7 +975,7 @@ fresh proof for any act**: it opens the machine and holds the step-up for ordina
 pairing code, widening a device, agent control, a daemon update and an install each ask for a passkey even
 right after an unlock. **A fresh proof is stamped with the act it was proved for** (the app names the act when
 it asks for the passkey), and a claim for one act takes only a proof stamped for that act, so a leftover proof
-for another act (loosening a configuration file, say) never buys an install. The proof is claimed atomically
+for another act (loosening a configuration file, say) never buys an install. **The same holds the other way: a claim that names no act takes only a proof stamped for none**, so a proof stamped for `register-worker` (or any named act) never confirms an act that asks for "a passkey" without naming one; every route that demands an act claims it by name. The proof is claimed atomically
 at admission, so one passkey buys one install. At the machine, nothing is asked — **except saving a 2FA seed**
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
@@ -1287,6 +1307,28 @@ from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.t
   **Devices paired before `sharing` existed therefore start with Sharing OFF**, and likewise `voice`. Turn one on in
   the app by a device that has it and may manage devices, or at the machine with
   `fy device grant <device> sharing --use`.
+
+### Capability ten was added: `device`
+
+`device` is the phone-screen capability for workers' phones: **use** views and drives a phone screen, **configure** manages the
+phones a worker offers. It is narrowable on its own, on by default daemon-wide like every other capability (so adding it
+loosens nothing), on for a full device and **off for a `fy pair --limited` device** (`LIMITED_DEVICE_GRANTS` keeps
+`fleet.use` only). `device.use` is in `STEP_UP_USE_CAPABILITIES`: it is behind the passkey unlock like `terminal` and
+`browser`, because a phone holds signed-in apps.
+
+Across versions it fails closed both ways:
+
+- **An older daemon, a newer file or client.** A stored device record with a `device` key that the older build does not
+  know is **refused** (the document fails closed; the daemon keeps the last good file) and `gate.yaml` with a
+  `device` key is refused as a misspelling. A newer client reading an older daemon's wire answer reads `device` as OFF.
+- **A newer daemon, an older file or client.** A stored record or wire answer with no `device` key reads `device` as OFF
+  (a narrowing). An older client reading a newer answer drops the key it does not know.
+
+This piece adds the grant only; the phone-screen routes that use it are a later piece.
+
+**A device paired before `device` existed reads `device` OFF, so it cannot mint a FULL pairing code until the owner grants
+it `device`.** A device only passes on what it holds (the same happened when `voice` arrived). The owner turns it on in
+the app (Settings › Devices) or at the machine with `fy device grant <device> device --use --configure`.
 
 ### Changing a device's grants
 

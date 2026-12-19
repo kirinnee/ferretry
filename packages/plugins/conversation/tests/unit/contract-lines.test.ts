@@ -122,6 +122,39 @@ describe('the send ledger file is the daemon’s own record, not the wire view',
     expect(lines.at(-1)).toMatchObject({ sendId: 'k2', fate: 'withdrawn', reason: 'the pane refused it', at: AT });
   });
 
+  test('a passive Warden receipt and the turn that carried it both parse as lines', async () => {
+    const state = memoryStatePort(CONVERSATION_STATE);
+    const ledger = new StateSendLedger(state, clock);
+    await ledger.accept(ID, {
+      sendId: 'incident',
+      acceptedAt: AT,
+      acceptedTurn: 0,
+      path: 'direct',
+      message: 'notice',
+      passive: true,
+      fate: 'delivered',
+      fateAt: AT,
+      senderKind: 'daemon',
+      by: { kind: 'ferretry', feature: 'Warden' },
+    });
+    await ledger.accept(ID, {
+      sendId: 'next',
+      acceptedAt: AT,
+      acceptedTurn: 2,
+      path: 'direct',
+      message: 'the owner’s own words',
+      passiveNotices: ['incident'],
+      passiveBlock: '\n\nPassive Warden notices:\n\nnotice',
+      fate: 'accepted',
+    });
+
+    const lines = await linesOf(state, SENDS_STATE);
+
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(SendLineSchema.parse(line)).toEqual(line as never);
+    expect(SendLineSchema.safeParse({ ...(lines[0] as object), passive: false }).success).toBe(false);
+  });
+
   test('a line is not the wire view: SendRecordSchema (v: 1, no withdrawn, no bookkeeping) refuses it', async () => {
     const state = memoryStatePort(CONVERSATION_STATE);
     await new StateSendLedger(state, clock).accept(ID, {

@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react';
-import { useId, useLayoutEffect, useRef } from 'react';
+import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { daemonSettingsHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
@@ -24,6 +24,26 @@ export interface NavTab extends GroupableTab {
   /** Set on the shell's own pages (Look and feel, This device): they are listed in their group beside the plugins' tabs. */
   readonly page?: ShellPage;
 }
+
+/**
+ * Where an arrow, Home or End key moves the rail's one tab stop, among `count` links with `index` the focused one (`undefined`
+ * for a key the rail does not own, so the browser keeps it). The list does not wrap: a rail with a Machine block under a Device
+ * block reads as one column, and a wrap would hide where it ends.
+ */
+export const railTarget = (key: string, index: number, count: number): number | undefined => {
+  if (count === 0) return undefined;
+  if (key === 'ArrowDown' || key === 'ArrowRight') return Math.min(count - 1, index + 1);
+  if (key === 'ArrowUp' || key === 'ArrowLeft') return Math.max(0, index - 1);
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return undefined;
+};
+
+/** The links of the rail that can be focused now: a group the reader closed hides its links. */
+const visibleRailLinks = (rail: HTMLElement): HTMLAnchorElement[] =>
+  Array.from(rail.querySelectorAll<HTMLAnchorElement>('a.fy-tab')).filter(
+    anchor => anchor.closest('details:not([open])') === null,
+  );
 
 /** The shell's own pages as list entries, filed in the device block under their groups. */
 const SHELL_TABS: readonly NavTab[] = SHELL_PAGES.map(entry => ({
@@ -62,6 +82,10 @@ export function SettingsNav({
   readonly named: boolean;
 }) {
   const listRef = useRef<HTMLElement>(null);
+  // THE RAIL IS ONE TAB STOP (the ARIA roving tabindex): Tab enters on the open page's link, the arrow keys move between the
+  // links, Home / End jump, and Tab leaves. `roving` is the link the arrows last moved to; it forgets that when focus leaves the
+  // rail, so the next Tab lands on the open page again.
+  const [roving, setRoving] = useState<string | undefined>(undefined);
   const router = useRouter();
   const leave = useAskBeforeLeaving();
   const pickerId = useId();
@@ -93,6 +117,20 @@ export function SettingsNav({
   const deviceHeadings = new Set(groupSettingsTabs(device).map(group => group.label));
   const headingOf = (group: { readonly label: string }, block: 'device' | 'machine'): string =>
     block === 'machine' && deviceHeadings.has(group.label) ? `${group.label} · machine` : group.label;
+  const currentTab = [...device, ...machineTabs].find(isCurrent);
+  const stopHref = roving ?? hrefOf(currentTab ?? (SHELL_TABS[0] as NavTab));
+  const onRailKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    const rail = listRef.current;
+    const from = event.target instanceof HTMLAnchorElement ? event.target : null;
+    if (rail === null || from === null || !from.classList.contains('fy-tab')) return;
+    const links = visibleRailLinks(rail);
+    const to = railTarget(event.key, links.indexOf(from), links.length);
+    const next = to === undefined ? undefined : links[to];
+    if (next === undefined) return;
+    event.preventDefault();
+    setRoving(next.getAttribute('href') ?? undefined);
+    next.focus();
+  };
   const groups = (list: readonly NavTab[], block: 'device' | 'machine') =>
     groupSettingsTabs(list).map(group => (
       <details key={group.id} className="fy-tab-group" open={block === 'device' || group.tabs.some(isCurrent)}>
@@ -107,6 +145,7 @@ export function SettingsNav({
               to={hrefOf(candidate)}
               className={isCurrent(candidate) ? 'fy-tab fy-tab--active' : 'fy-tab'}
               current={isCurrent(candidate) && named}
+              tabIndex={hrefOf(candidate) === stopHref ? 0 : -1}
             >
               <Icon name={candidate.icon} />
               {candidate.label}
@@ -115,7 +154,6 @@ export function SettingsNav({
         </div>
       </details>
     ));
-  const currentTab = [...device, ...machineTabs].find(isCurrent);
   /** The mid-width picker: every page of both blocks, in the same titled groups, as one grouped select that is always fully visible. */
   const optionsOf = (blockTitle: string, list: readonly NavTab[]): SelectOption[] =>
     groupSettingsTabs(list).flatMap(group =>
@@ -130,7 +168,16 @@ export function SettingsNav({
     ...optionsOf(`${machine} · every device`, machineTabs),
   ];
   return (
-    <nav ref={listRef} className="fy-tabs fy-tabs--grouped fy-settings-nav" aria-label="Plugin settings">
+    <nav
+      ref={listRef}
+      className="fy-tabs fy-tabs--grouped fy-settings-nav"
+      aria-label="Plugin settings"
+      onKeyDown={onRailKeyDown}
+      onBlur={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+          setRoving(undefined);
+      }}
+    >
       <div className="fy-settings-picker" data-settings-picker="">
         <label className="fy-settings-picker__label" htmlFor={pickerId}>
           Settings page

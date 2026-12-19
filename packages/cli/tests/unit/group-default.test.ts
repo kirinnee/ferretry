@@ -156,6 +156,7 @@ const DECLARED: Readonly<Record<string, string>> = {
   'account factor': 'account factor ls',
   config: 'config check',
   pin: 'pin add',
+  remote: 'remote list',
 };
 
 describe('the real registry', () => {
