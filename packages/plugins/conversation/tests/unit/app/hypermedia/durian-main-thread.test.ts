@@ -28,6 +28,18 @@ const sources = [...new Bun.Glob('packages/**/*.{ts,tsx}').scanSync({ cwd: root 
     !/\.(test|spec)\.tsx?$/u.test(path),
 );
 
+/**
+ * THE ONE EXEMPTION: one computed import, in one module, named by its argument. The walled plugin frame's shell
+ * (docs/plugin-loading.md) imports `url`, a `blob:` URL it made itself from the plugin half's bytes, which the parent sent as data.
+ * It runs only inside an opaque-origin `<iframe sandbox="allow-scripts">`, built as its own standalone page, so it is not part
+ * of the app's module graph and cannot reach the parser on the page's thread. Any OTHER computed import in that file, or a
+ * second `import(url)`, is read like every other one. (Plugin Host's child launcher spells its one load `import (…)`, so it
+ * needs no exemption: it is a daemon child process with no page.)
+ */
+const COMPUTED_IMPORT_OFF_THE_PAGE: ReadonlyMap<string, string> = new Map([
+  ['packages/app/scripts/plugin-frame-shell/bootstrap.ts', 'url'],
+]);
+
 interface Import {
   readonly specifier: string;
   readonly names: string;
@@ -37,6 +49,8 @@ interface Import {
 /** A dynamic `import()` whose argument is not a string literal: its literal start (a template's), or `undefined` when it has none. */
 interface Computed {
   readonly prefix: string | undefined;
+  /** The argument as written, comments blanked. */
+  readonly argument: string;
 }
 
 const STATIC_NAMES = /^\s*(?:import|export)\s+([^;]*?)\s+from\s*['"]([^'"]+)['"]/gmu;
@@ -95,7 +109,7 @@ function readModule(path: string): { readonly imports: readonly Import[]; readon
     // A method signature (`import(request: Request): Promise<void>;`) names a typed parameter; no import expression is written `name: Type`.
     if (/^\w+\??\s*:\s*\S/u.test(argument)) continue;
     const literal = /^`([^`$]*)/u.exec(argument);
-    computed.push({ prefix: literal === null || literal[1] === '' ? undefined : literal[1] });
+    computed.push({ prefix: literal === null || literal[1] === '' ? undefined : literal[1], argument });
   }
   return {
     imports: imports.map(each => ({ ...each, names: named.get(each.specifier) ?? '' })),
@@ -190,8 +204,13 @@ describe('the Durian parser and the main thread', () => {
 
   it('computes no dynamic import it cannot be read through: a template must start with a folder, and may land on no parser module', () => {
     const reachable = reaching([`${HYPERMEDIA}/parse-message.ts`, `${HYPERMEDIA}/durian.ts`]);
+    const exempted = new Map<string, number>();
     for (const [path, { computed }] of modules)
       for (const each of computed) {
+        if (COMPUTED_IMPORT_OFF_THE_PAGE.get(path) === each.argument) {
+          exempted.set(path, (exempted.get(path) ?? 0) + 1);
+          continue;
+        }
         expect(
           each.prefix,
           `${path} has a dynamic import with no literal start: it cannot be proved not to reach the parser`,
@@ -210,6 +229,8 @@ describe('the Durian parser and the main thread', () => {
           `${path} imports ${each.prefix}…, which can be a module that reaches the parser`,
         ).toEqual([]);
       }
+    // The exemption is the one call it names: present once, so it cannot go stale or be repeated.
+    expect([...exempted]).toEqual([...COMPUTED_IMPORT_OFF_THE_PAGE.keys()].map(path => [path, 1]));
   });
 
   it("is not called through the renderer's entries: no module takes parse, check or llmView from `durian-hypermedia/react`", () => {

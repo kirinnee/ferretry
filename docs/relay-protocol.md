@@ -3322,14 +3322,32 @@ together, the tunnel first:
 6. If both fail, the walk goes on: the paired address (default) or exhausted (Auto).
 
 A healthy tunnel answers inside the head start, so the relay is never dialled. A stalled one costs a connect the head
-start (0.25–2 s) instead of its 15 s deadline. Within one page a remembered **tunnel** is raced again, tunnel first;
-a remembered **relay** is tried alone, so a dead tunnel does not add its head start to every request, and the tunnel
-gets another try on the next page load. "Tunnel only", "Relay only", "WebRTC only" and pairing are unchanged: there is
-nothing to race. The Connection panel names the winner and why the other lost: "Connected over the Cloudflare tunnel
-because a relay was slower (…answered first)", or "Connected over a relay because Cloudflare tunnel was slower (no
-answer within 1.2 s; a relay answered first)" — a leg that lost the race was **slower**, not failed, and counts as no
-outage and no drop; a leg that really failed says its own reason. The race never dials the relay more often than
-"Relay only" does (at most once per session), and counts against the rendezvous's admission cap the same way.
+start (0.25–2 s) instead of its 15 s deadline.
+
+**One race per machine per page; the winner is sticky.** The first race on a page decides for that machine, and the
+winner carries every later walk for it — every panel, every new session, every reconnect — **alone**, with no new race, so
+one carrier is on screen. A walk that starts while the first race is running waits for its answer (at most 20 s; a
+race nobody answered is given up on) rather than racing for itself. The winner is forgotten, and the next walk races
+again, only when:
+
+- it **fails**: it cannot open, or it fails before the daemon accepts the session (the walk then dials the other
+  carrier alone, which becomes the new winner), or a session on it is cut and a redial of the same carrier fails; or
+- the **preference changes** or the **pairing is cleared** (a republish that no longer names the winner forgets it
+  too); or
+- the **page reloads** (nothing is stored: the winner lives as long as the page).
+
+A clean close — the page leaving, a session concluding, a session cut and redialled on the same carrier — is **not** a
+failure and never starts a race. The loser is dialled again only after the winner fails. Auto applies the same rule to
+its race; a winner Auto found is dialled first, before direct and WebRTC are tried again.
+
+"Tunnel only", "Relay only", "WebRTC only" and pairing are unchanged: there is nothing to race. The Connection panel names
+the carrier in use and why: "Connected over Cloudflare tunnel — it answered first when this page opened.", "Connected
+over a relay because Cloudflare tunnel was slower (no answer within 1.2 s; a relay answered first)", or, after a
+failure, "Connected over a relay — Cloudflare tunnel stopped answering at 5:12 PM, so this page switched." (the time is
+this device's local time). A leg that lost the race was **slower**, not failed, and counts as no outage and no drop; a
+leg that really failed says its own reason. The race never dials the relay more often than "Relay only" does (at most
+once per page while the winner stands), and counts against the rendezvous's admission cap the same way. Nothing here
+changes what any carrier may do, pairing, or the daemon: a loser still carried no byte of any session (item 4).
 
 **The default falls back to the address this device paired over.** The default (the tunnel raced against the relay) is the owner's
 choice and asks nothing, but a device that paired over a direct address and then can reach neither a tunnel nor a

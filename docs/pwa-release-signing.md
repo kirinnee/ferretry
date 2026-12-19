@@ -378,6 +378,33 @@ update look like a bad deploy (a tampered cached copy is fetched again, not refu
 - **A copy that is never opened.** Checks happen when the app is opened or brought back into view;
   there is no timer.
 
+## Plugins a daemon serves
+
+**The signed release covers the app's own files, and only those.** A paired daemon can also serve the client half of a
+plugin its owner added to it. The app fetches that half and runs it, **outside** the signed release: nothing in the release
+list names it, and the service worker does not touch it (daemon requests never pass through the worker's cache).
+
+What covers a fetched half instead:
+
+| Check                                      | By whom                                          | What it stops                                                             |
+| ------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------- |
+| The daemon's signature on the list         | The app, against the key this device paired with | A list or a half that this daemon did not sign                            |
+| The half's SHA-256 against the signed list | The app, on every read, cache included           | A swapped, damaged or stale file                                          |
+| The owner's approval of each version       | The daemon (an agenda ask and a passkey step-up) | A version nobody read; a ferret approving its own                         |
+| A sealed frame with one port               | The app                                          | The half reaching the app, a device key, another daemon or another plugin |
+
+What this does **not** give, said plainly:
+
+- **A daemon that is itself compromised can sign any half.** The signature proves which daemon, not that its code is good.
+- **No release signer vouches for it.** A half is not reviewed by whoever signs the app, and a poisoned deploy of the app
+  is a different problem from a poisoned plugin.
+- **The frame is a speed bump to some leaks** (navigation, prerender, WebRTC). See [plugin-loading.md](plugin-loading.md#declared-gaps).
+- **Security-path plugins are the exception that keeps this small:** pairing, the passkey screens and the other
+  security-path plugins run from the signed app only and are never fetched.
+
+The contract is [plugin-loading.md](plugin-loading.md); the summary for a reader is
+[security/plugins-from-a-daemon.md](security/plugins-from-a-daemon.md).
+
 ## The 5.0 preview app
 
 `rebuild/preview` (that one branch and no other) deploys its own app to its own Pages project,

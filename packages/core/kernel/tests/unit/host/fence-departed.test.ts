@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { nodeFs, type FileIdentity, type HostFs } from '../../../host/adapters/node-fs.ts';
 import { departedStore } from '../../../host/fence-departed.ts';
@@ -66,8 +67,12 @@ for (const fault of ['EACCES', 'corrupt checkpoint'])
   }, 120_000);
 
 async function world() {
-  const home = await mkdtemp('/tmp/pf2-ledger-');
-  boxes.push(home);
+  // The home lives in a folder of its own: every root read lists the home's PARENT to find its `-before-` siblings, so
+  // a home made straight in a shared /tmp would make each read cost as much as /tmp has entries (226k on a busy box).
+  const box = await mkdtemp(`${tmpdir()}/pf2-ledger-`);
+  boxes.push(box);
+  const home = `${box}/home`;
+  await mkdir(home);
   const base = `${home}/state/codex/agent-homes/f1`;
   const source = `${home}/state/ferrets/sessions/s1`;
   for (const folder of [base, source]) await mkdir(folder, { recursive: true, mode: 0o700 });

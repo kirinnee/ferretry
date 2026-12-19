@@ -36,6 +36,12 @@ format)
   [[ -x node_modules/.bin/biome ]] || { echo "❌ node_modules/.bin/biome is missing: run setup.sh first" >&2 && exit 1; }
   mkdir -p "${snapshot}/node_modules/.bin"
   ln -s "$(realpath node_modules/.bin/biome)" "${snapshot}/node_modules/.bin/biome"
+  # The snapshot is a repository of its own, from here on. A hook exports GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE,
+  # GIT_COMMON_DIR … for the repository being committed to or pushed, and a `git init` under them re-initialises THAT
+  # one (it once wrote `core.bare = true` into the shared config), while pre-commit would read its index, not the copy's.
+  # The list is git's own (`git rev-parse --local-env-vars`), so a newer git's variables are covered.
+  # shellcheck disable=SC2046
+  unset $(git rev-parse --local-env-vars)
   git init --quiet "${snapshot}"
   git -C "${snapshot}" -c core.hooksPath=/dev/null add --all
   cd "${snapshot}"

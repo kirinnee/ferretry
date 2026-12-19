@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { callProblems, describeCalls, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { SafeProse } from '../../../app/features/pr-page/safe-prose.tsx';
+
+/** Each hostile comment is rendered CALLS times and the p99 (or p90) of those renders is held to the budget. */
+const CALLS = 101;
+const BUDGET_MS = 250;
 
 /** One comment is capped at 65,536 characters; each of these made the parser quadratic at that size. */
 const CAP = 65_536;
@@ -24,9 +29,12 @@ const HOSTILE: readonly (readonly [string, string])[] = [
 describe('a hostile comment at the size cap parses and renders in well under a second', () => {
   for (const [name, text] of HOSTILE) {
     test(name, () => {
-      const started = performance.now();
-      renderToString(createElement(SafeProse, { sourceUrl: 'https://github.com/o/r/pull/1', text }));
-      expect(performance.now() - started).toBeLessThan(250);
+      const { durations } = timeCallsSync(
+        () => renderToString(createElement(SafeProse, { sourceUrl: 'https://github.com/o/r/pull/1', text })),
+        CALLS,
+      );
+      console.info(describeCalls(durations, BUDGET_MS));
+      expect(callProblems(durations, BUDGET_MS)).toEqual([]);
     });
   }
 });
