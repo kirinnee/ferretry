@@ -98,11 +98,21 @@ export function ownSecretsPort(
       return false;
     }
   };
-  const owned = async (name: string): Promise<Owned> => {
+  /** Whether the secret's OWN host limit refuses this use; a limit check that throws refuses (fail closed). */
+  const limitRefuses = (vault: SecretResolver, name: string, host: string | undefined): boolean => {
+    try {
+      return vault.mayGoTo(name, host) !== undefined;
+    } catch {
+      return true;
+    }
+  };
+  const owned = async (name: string, destination?: { readonly host: string | undefined }): Promise<Owned> => {
     if (!isDeclared(name)) return { refused: 'not_declared' };
     if (!(await isConfigured(name))) return { refused: 'not_configured' };
     const vault = resolver();
     if (vault === undefined) return { refused: 'unknown' };
+    // `resolve` names no destination, so a secret limited to hosts is not handed to plugin code at all.
+    if (destination !== undefined && limitRefuses(vault, name, destination.host)) return { refused: 'unknown' };
     try {
       const value = await vault.resolve(name);
       return value === undefined ? { refused: 'unknown' } : { value };
@@ -127,6 +137,11 @@ export function ownSecretsPort(
     if (carriesHeader(request.headers, placement.header)) return refused('placement');
     // A caller `Host` header is never forwarded: the connection goes to the declared host, and nothing re-aims it.
     if (carriesHeader(request.headers, 'host')) return refused('destination');
+    // The secret's OWN host limit holds on the kernel's send path too: the manifest's hosts say where the PLUGIN may
+    // go, the secret's list says where THIS KEY may go, and both must allow it.
+    const vaultForLimit = resolver();
+    if (vaultForLimit !== undefined && limitRefuses(vaultForLimit, secret, url.host.toLowerCase()))
+      return refused('destination');
     const found = await owned(secret);
     if ('refused' in found) return refused(found.refused);
     if ('damaged' in found) return { kind: 'vault_damaged' };
@@ -156,7 +171,7 @@ export function ownSecretsPort(
 
   return Object.freeze({
     resolve: async (name: string) => {
-      const found = await owned(name);
+      const found = await owned(name, { host: undefined });
       if ('refused' in found) return { refused: found.refused };
       // A store that cannot be opened is `unknown` here, as it always was.
       if ('damaged' in found) return { refused: 'unknown' as const };

@@ -1,4 +1,4 @@
-import type { SecretList } from '../../contract/index.ts';
+import type { SecretLimitsResult, SecretLimitsView, SecretList } from '../../contract/index.ts';
 
 /** The sentence that has to be true, printed where a person will read it before trusting the store. */
 const SECRET_HONESTY =
@@ -36,5 +36,36 @@ export function renderSecretList(list: SecretList): string {
   }
 
   lines.push('', SECRET_HONESTY);
+  return lines.join('\n');
+}
+
+const list = (entries: readonly string[]): string => (entries.length === 0 ? 'any' : entries.join(', '));
+
+/** One secret's limits as a sentence a person reads: what it may go to, and what is waiting for them. */
+export function renderSecretLimits(limits: SecretLimitsView): string {
+  const lines = [
+    `${limits.name} may be sent to: ${list(limits.hosts)}`,
+    `${limits.name} may be given to programs: ${list(limits.programs)}`,
+  ];
+  if (limits.unreadable === true)
+    lines.push(
+      `The limits file for ${limits.name} cannot be read, so ${limits.name} is refused until it is fixed (config/vault-limits/${limits.name}.yaml).`,
+    );
+  if (limits.suggestedHosts.length > 0)
+    lines.push(
+      `Suggested host: ${limits.suggestedHosts.join(', ')} (set it with --host; nothing is applied unless you do).`,
+    );
+  if ((limits.held ?? []).length > 0) lines.push(heldSentence(limits.name, limits.held ?? []));
+  return lines.join('\n');
+}
+
+function heldSentence(name: string, held: readonly string[]): string {
+  return `Waiting for the owner (the tighter limits above stay in effect): ${held.join('; ')}. Confirm with \`fy config confirm vault-limits/${name}.yaml\` or in Settings › Secrets.`;
+}
+
+/** What setting limits did: the limits now in effect, and a widening that is held. */
+export function renderLimitsResult(result: SecretLimitsResult): string {
+  const lines = [`${result.name} may now be sent to: ${list(result.hosts)}; programs: ${list(result.programs)}`];
+  if (result.held.length > 0) lines.push(heldSentence(result.name, result.held));
   return lines.join('\n');
 }

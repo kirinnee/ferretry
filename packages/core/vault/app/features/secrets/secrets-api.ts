@@ -11,6 +11,10 @@
 import {
   PutSecretBodySchema,
   RemovedSecretSchema,
+  type PutSecretLimitsBody,
+  PutSecretLimitsBodySchema,
+  SecretLimitsResultSchema,
+  type SecretLimitsResult,
   type SecretList,
   SecretListSchema,
   type SecretSummary,
@@ -21,6 +25,7 @@ import type { VaultClient } from '../../shell.tsx';
 const LIST_ROUTE = 'GET /v1/secrets';
 const PUT_ROUTE = 'POST /v1/secrets';
 const REMOVE_ROUTE = 'DELETE /v1/secrets/:name';
+const LIMITS_ROUTE = 'PUT /v1/secrets/:name/limits';
 
 /** `pressed`: the owner pressed for this read (a retry after a cancelled passkey prompt), so it may ask again. */
 export async function listSecrets(client: VaultClient, pressed = false): Promise<SecretList> {
@@ -30,6 +35,17 @@ export async function listSecrets(client: VaultClient, pressed = false): Promise
 /** Stores or replaces a value. There is no matching read, by design. */
 export async function putSecret(client: VaultClient, name: string, value: string): Promise<SecretSummary> {
   return SecretSummarySchema.parse(await client.call(PUT_ROUTE, { body: PutSecretBodySchema.parse({ name, value }) }));
+}
+
+/** Sets a secret's limits: narrowing applies at once, a widening is held for the owner (the answer lists what waits). */
+export async function putSecretLimits(
+  client: VaultClient,
+  name: string,
+  body: PutSecretLimitsBody,
+): Promise<SecretLimitsResult> {
+  return SecretLimitsResultSchema.parse(
+    await client.call(LIMITS_ROUTE, { params: { name }, body: PutSecretLimitsBodySchema.parse(body) }),
+  );
 }
 
 export async function removeSecret(client: VaultClient, name: string): Promise<void> {

@@ -7,6 +7,14 @@ import {
   OutboundHttpRequestSchema,
   type SecretName,
 } from '../../../contract/index.ts';
+import {
+  hostOf,
+  IGNORE_REFUSALS,
+  type LimitRefusals,
+  NO_LIMITS,
+  refuseHost,
+  type SecretLimitsSource,
+} from './limits.ts';
 import { SecretStoreError } from './types.ts';
 
 /** What the transport could observe (today's `speedups/ports.ts` `OutboundOutcome`). */
@@ -43,6 +51,8 @@ export interface SecretValueSource {
  * - **The value only reaches an allowlisted host.** The caller names the hosts; the URL must be
  *   `https:` (or `http:` to this machine) and its host must be one of them, compared exactly, or nothing is sent. A caller that
  *   built a URL from configuration cannot point a Groq key at somebody else's server by accident.
+ * - **The secret's own host limit holds too.** A secret that names hosts of its own (docs/secrets.md › Per-secret limits)
+ *   is refused for any other host, whoever the caller says may be reached; a limits file that cannot be read refuses it.
  * - **A reply that echoes the value is not a reply.** A provider that reflected the credential back
  *   (a debugging proxy, a misconfigured gateway) would otherwise hand it to a caller that may log or
  *   render the payload. Such a reply is reported `unreadable`, as if it had never parsed.
@@ -55,6 +65,9 @@ export class OutboundProviderAuthorizer {
   constructor(
     private readonly vault: SecretValueSource,
     private readonly transport: OutboundTransport,
+    /** The secret's own host limit, on top of the hosts the caller names (empty = any, as before). */
+    private readonly limits: SecretLimitsSource = NO_LIMITS,
+    private readonly refusals: LimitRefusals = IGNORE_REFUSALS,
   ) {}
 
   async send(
@@ -73,6 +86,9 @@ export class OutboundProviderAuthorizer {
     const placement = parsedPlacement.data;
     const hostAllowlist = [...allowlist].map(String);
     if (!allowedDestination(request.url, hostAllowlist)) return { kind: 'refused' };
+    // THE SECRET'S OWN LIMIT, checked before the vault is opened: a host it is not limited to is refused by name.
+    const why = refuseHost(this.limits, this.refusals, secretName, hostOf(request.url) ?? '');
+    if (why !== undefined) return { kind: 'refused', why };
     if (carriesHeader(request.headers, placement.header)) return { kind: 'refused' };
 
     let value: string | undefined;

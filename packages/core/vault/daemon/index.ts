@@ -27,6 +27,8 @@ import {
   VaultConfigFile,
 } from '../contract/index.ts';
 import { KernelOutboundTransport } from './adapters/secrets/kernel-outbound-transport.ts';
+import { ConfigSecretLimits } from './adapters/secrets/config-secret-limits.ts';
+import { KernelProgramProof } from './adapters/secrets/kernel-program-proof.ts';
 import { ConfigSecretRecipes } from './adapters/secrets/config-secret-recipes.ts';
 import { KernelSealedDocuments } from './adapters/secrets/kernel-sealed-documents.ts';
 import { kernelSealedFiles } from './adapters/secrets/kernel-sealed-files.ts';
@@ -42,6 +44,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -135,12 +138,29 @@ export default implementDaemon(manifest, {
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered
     // by those ports yet, so the listing shows the recipes' only.
     const recipes = new ConfigSecretRecipes(() => kernel.config.file(VaultConfigFile)?.secretEnvironment ?? {});
+    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
+    // A refusal is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
+    const limits = new ConfigSecretLimits(kernel.config);
+    const limitRefusals: LimitRefusals = {
+      refused: event => {
+        void ctx.needs.gate
+          .audit({
+            event: auditKind('secrets.used'),
+            actor: { kind: 'host' },
+            subject: event.secret,
+            outcome: 'refused',
+            detail: { limit: event.kind, target: event.target },
+          })
+          .catch(() => undefined);
+      },
+    };
     const uses = new SecretUseService(
       vault,
       new KernelSecretChildRunner(kernel.spawn, kernel.clock),
       environments,
       recipes,
       masks,
+      { limits, proof: new KernelProgramProof(kernel.paths), refusals: limitRefusals },
     );
     const mints = new MintLedger({
       read: async () => {
@@ -153,7 +173,12 @@ export default implementDaemon(manifest, {
         if (!done.ok) throw new Error('the mint ledger could not be written');
       },
     });
-    const authorizer = new OutboundProviderAuthorizer(vault, new KernelOutboundTransport(kernel.fetch, kernel.clock));
+    const authorizer = new OutboundProviderAuthorizer(
+      vault,
+      new KernelOutboundTransport(kernel.fetch, kernel.clock),
+      limits,
+      limitRefusals,
+    );
     const crypto = new WebCryptoCloneCrypto();
     const imports = new SecretImportService({ crypto, identity: IDENTITY_NOT_OFFERED, directory, clock: kernel.clock });
     const exports = new SecretExportService({ crypto, identity: IDENTITY_NOT_OFFERED, vault, clock: kernel.clock });
@@ -234,6 +259,11 @@ export default implementDaemon(manifest, {
     // No route, tool or other plugin receives this resolver.
     const secretResolver: SecretResolver = {
       resolve: async name => (await vault.values()).get(name as SecretName),
+      // The secret's own host limit on the kernel's own send path (and `resolve`, which names no host).
+      mayGoTo: (name, host) =>
+        host === undefined
+          ? refuseUnnamedHost(limits, limitRefusals, name as SecretName)
+          : refuseHost(limits, limitRefusals, name as SecretName, host.toLowerCase()),
     };
 
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
@@ -379,6 +409,9 @@ export default implementDaemon(manifest, {
       const placement = placed.data;
       const carries = (header: string): boolean =>
         Object.keys(request.data.headers).some(name => name.toLowerCase() === header.toLowerCase());
+      // The secret's own host limit holds for a minted secret too.
+      if (refuseHost(limits, limitRefusals, secret as SecretName, parsed.host.toLowerCase()) !== undefined)
+        return { kind: 'refused' };
       if (carries(placement.header)) return { kind: 'refused' };
       // A caller `Host` header is never forwarded (as `kernel.secrets.send`): the connection goes to the host the
       // permission was checked for, and nothing re-aims it.
@@ -575,7 +608,7 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, changed }),
+        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, limits, changed }),
         ...inputs.routes,
       },
       tools: { ...inputs.tools },

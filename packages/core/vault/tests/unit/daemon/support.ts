@@ -3,7 +3,14 @@
  * the secret parts, copied).
  */
 import type { ChildEnvironmentOpener } from '@ferretry/kernel/contract';
-import type { OutboundHttpRequest, SecretName } from '../../../contract/index.ts';
+import {
+  limitsLoosen,
+  type OutboundHttpRequest,
+  type SecretLimits,
+  SecretLimitsSchema,
+  type SecretName,
+} from '../../../contract/index.ts';
+import type { LimitsConfig } from '../../../daemon/adapters/secrets/config-secret-limits.ts';
 import type { OutboundOutcome, OutboundTransport, SecretValueSource } from '../../../daemon/lib/secrets/authorizer.ts';
 import {
   type SecretChildOutcome,
@@ -93,4 +100,46 @@ export class RecordingTransport implements OutboundTransport {
     this.sent.push(request);
     return this.outcome;
   }
+}
+
+/** A config service of one collection that judges like the kernel: a widening is HELD and the tighter file stays in effect. */
+export function fakeLimitsConfig(initial: Record<string, SecretLimits> = {}, broken: readonly string[] = []) {
+  const inEffect = new Map(Object.entries(initial));
+  const held = new Map<string, readonly string[]>();
+  const written: string[] = [];
+  const config: LimitsConfig = {
+    collection: () => inEffect as unknown as ReadonlyMap<string, never>,
+    fileState: (_def, name = '') => ({
+      state: broken.includes(name) ? 'invalid' : held.has(name) ? 'held' : inEffect.has(name) ? 'valid' : 'absent',
+      inEffect: inEffect.has(name),
+      sentences: held.get(name) ?? [],
+    }),
+    write: async (_def, name = '', edit) => {
+      const before = inEffect.get(name);
+      const parsed =
+        typeof edit === 'string'
+          ? SecretLimitsSchema.parse(
+              Object.fromEntries(
+                edit
+                  .split('\n')
+                  .filter(Boolean)
+                  .map(line => {
+                    const [key, ...rest] = line.split(': ');
+                    return [key, JSON.parse(rest.join(': '))];
+                  }),
+              ),
+            )
+          : SecretLimitsSchema.parse({ ...before, ...edit.patch });
+      written.push(name);
+      const widened = limitsLoosen(name, before, parsed);
+      if (widened.length > 0) {
+        held.set(name, widened);
+        return { kind: 'held', etag: 'e', id: 'h', sentences: widened };
+      }
+      held.delete(name);
+      inEffect.set(name, parsed);
+      return { kind: 'written', etag: 'e', loosened: [] };
+    },
+  };
+  return { config, inEffect, held, written };
 }

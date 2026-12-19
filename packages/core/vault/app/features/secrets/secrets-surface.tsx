@@ -12,7 +12,7 @@ import { ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
 import type { SecretList } from '../../../contract/index.ts';
 import type { VaultClient } from '../../shell.tsx';
-import { listSecrets, putSecret, removeSecret } from './secrets-api.ts';
+import { listSecrets, putSecret, putSecretLimits, removeSecret } from './secrets-api.ts';
 import { SecretsCard } from './secrets-card.tsx';
 
 function message(cause: unknown): string {
@@ -98,6 +98,10 @@ export function SecretsSurface({ client }: { readonly client: VaultClient }) {
       error={error}
       onPut={(name, value) => write(name, () => putSecret(client, name, value))}
       onRemove={name => write(name, () => removeSecret(client, name))}
+      onLimits={async (name, body) => {
+        await putSecretLimits(client, name, body);
+        setList(await listSecrets(client));
+      }}
     />
   );
 }

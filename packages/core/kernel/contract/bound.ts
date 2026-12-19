@@ -392,6 +392,13 @@ export const ChildEnvironmentPort = defineBoundPort<ChildEnvironmentOpener>('chi
  */
 export interface SecretResolver {
   resolve(name: string): Promise<string | undefined>;
+  /**
+   * The secret's OWN host limit (docs/secrets.md › Per-secret limits), asked before the value is read for a use the
+   * kernel itself makes: `undefined` = this secret may go to `host`; a sentence (never a value) = refused. FAIL CLOSED:
+   * a limit that cannot be read refuses, and so does a secret with a host list when `host` is `undefined` (the use
+   * names no destination, as `kernel.secrets.resolve` does not).
+   */
+  mayGoTo(name: string, host: string | undefined): string | undefined;
 }
 
 export const SecretResolverPort = defineBoundPort<SecretResolver>('secret-resolver', 'vault');

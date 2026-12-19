@@ -2,13 +2,15 @@ import {
   MAX_SECRET_VALUE_LENGTH,
   MIN_SECRET_VALUE_LENGTH,
   SECRET_USE_DEFAULT_TIMEOUT_MS,
+  type PutSecretLimitsBody,
+  type SecretLimitsResult,
   type SecretList,
   SecretNameSchema,
   type SecretSummary,
   type SecretUseRequest,
   type SecretUseResult,
 } from '../../contract/index.ts';
-import { renderSecretList } from './secret-render.ts';
+import { renderLimitsResult, renderSecretLimits, renderSecretList } from './secret-render.ts';
 
 /** Where a secret VALUE comes from when one is being stored: typed hidden at a terminal, or piped. Never argv. */
 export interface SecretValueSource {
@@ -24,6 +26,7 @@ export interface SecretGateway {
   list(): Promise<SecretList>;
   put(name: string, value: string): Promise<SecretSummary>;
   remove(name: string): Promise<void>;
+  setLimits(name: string, body: PutSecretLimitsBody): Promise<SecretLimitsResult>;
   use(request: SecretUseRequest): Promise<SecretUseResult>;
 }
 
@@ -45,6 +48,15 @@ export interface SecretUseOptions {
   readonly with?: readonly string[];
   readonly cwd?: string;
   readonly timeout?: string;
+  readonly json?: boolean;
+}
+
+/** What `fy secret limits` was asked: lists replace, `any…` clears one list to any (a widening, held for the owner). */
+export interface SecretLimitsOptions {
+  readonly host?: readonly string[];
+  readonly program?: readonly string[];
+  readonly anyHost?: boolean;
+  readonly anyProgram?: boolean;
   readonly json?: boolean;
 }
 
@@ -122,6 +134,27 @@ export class SecretController {
       throw new Error(`a secret must be at most ${MAX_SECRET_VALUE_LENGTH} characters`);
     const summary = await this.gateway.put(parsed, value);
     this.out.success(`${summary.name} stored (${summary.updatedAt})`);
+  }
+
+  /**
+   * Shows a secret's limits, or sets them. A list left out is left alone; empty lists mean any. Narrowing applies at once;
+   * a widening is written but HELD for the owner, and the answer says so and how to confirm it.
+   */
+  async limits(name: string, options: SecretLimitsOptions): Promise<void> {
+    const parsed = secretName(name);
+    const hosts = options.anyHost === true ? [] : options.host;
+    const programs = options.anyProgram === true ? [] : options.program;
+    if (hosts === undefined && programs === undefined) {
+      const shown = (await this.gateway.list()).limits?.find(entry => entry.name === parsed);
+      if (shown === undefined) throw new Error(`no secret named ${parsed}`);
+      this.out.success(options.json === true ? JSON.stringify(shown, null, 2) : renderSecretLimits(shown));
+      return;
+    }
+    const result = await this.gateway.setLimits(parsed, {
+      ...(hosts === undefined ? {} : { hosts: [...hosts] }),
+      ...(programs === undefined ? {} : { programs: [...programs] }),
+    });
+    this.out.success(options.json === true ? JSON.stringify(result, null, 2) : renderLimitsResult(result));
   }
 
   async remove(name: string): Promise<void> {

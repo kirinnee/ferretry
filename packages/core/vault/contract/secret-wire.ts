@@ -10,6 +10,7 @@
 
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { SecretLimitsViewSchema } from './limits.ts';
 import { MAX_SECRETS_PER_DAEMON, SecretNameSchema, SecretSummarySchema, SecretValueSchema } from './secrets.ts';
 
 // ─── listing ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -41,6 +42,8 @@ export const SecretListSchema = z
     diagnosis: z.string().min(1).optional(),
     secrets: z.array(SecretSummarySchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
     references: z.array(SecretReferenceViewSchema).readonly(),
+    /** Each secret's limits (docs/secrets.md › Per-secret limits). Absent from an older daemon: read as no limits. */
+    limits: z.array(SecretLimitsViewSchema).readonly().optional(),
   })
   .strict();
 export type SecretList = z.infer<typeof SecretListSchema>;

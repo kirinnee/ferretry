@@ -8,12 +8,15 @@ import {
 } from '../../../../contract/index.ts';
 import { parseBody } from '../../api/body.ts';
 import { SecretCloneError, type SecretExportService, type SecretImportService } from '../../secrets/clone.ts';
+import type { SecretLimitsAdmin, SecretLimitsSource } from '../../secrets/limits.ts';
 import { SecretStoreError, type SecretReferenceSource, UnknownSecretError } from '../../secrets/types.ts';
 import { SecretUseError, type SecretUseService } from '../../secrets/use.ts';
 import type { SecretDirectory } from '../../secrets/vault.ts';
 import { secretListView } from '../../secrets/view.ts';
 import {
   PutSecretBodySchema,
+  PutSecretLimitsBodySchema,
+  SecretLimitsResultSchema,
   type SecretCloneRefusal,
   SecretExportRequestSchema,
   SecretExportResponseSchema,
@@ -62,6 +65,8 @@ const USE_STATUS: Readonly<Record<SecretUseError['refusal'], number>> = {
   unknown_secret: 404,
   // Nothing ran: a declared mask provider is down, so output could not be masked. Retrying later is safe.
   masks_unavailable: 503,
+  // A secret's own limit (or an unreadable limits file) refused the program: nothing ran, and the owner changes the limit.
+  secret_limited: 403,
 };
 
 /** How each clone refusal answers. An unreadable identity is this daemon's fault, so it is a 503. */
@@ -127,6 +132,8 @@ export interface SecretSubsystem {
   readonly imports: SecretImportService;
   /** The SOURCE's half: holds the vault, answers only ciphertext sealed to another machine. */
   readonly exports: SecretExportService;
+  /** Each secret's own host and program limits: read for the listing, written only through the config service. */
+  readonly limits: SecretLimitsSource & SecretLimitsAdmin;
   /** Called after a change to the set of names (the `vault.secrets-changed` wake-up). */
   readonly changed: () => void;
 }
@@ -168,16 +175,33 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
  * set, delete and the three copy routes on `configure`.
  */
 export function secretRouteHandlers(subsystem: SecretSubsystem) {
-  const { directory, references, uses, imports, exports, changed } = subsystem;
+  const { directory, references, uses, imports, exports, limits, changed } = subsystem;
   return {
     // Deliberately NOT wrapped in `reraise`: a damaged store is part of this answer (S141), reported as
     // `health: 'damaged'` with a diagnosis. A person shown an empty list would recreate every secret on top of it.
-    'GET /v1/secrets': async (): Promise<ApiResponse> => jsonResponse(await secretListView(directory, references)),
+    'GET /v1/secrets': async (): Promise<ApiResponse> =>
+      jsonResponse(await secretListView(directory, references, limits)),
 
     'POST /v1/secrets/use': async (call: CallContext): Promise<ApiResponse> => {
       const request = await parseBody(call.request, SecretUseRequestSchema);
       try {
         return jsonResponse(await uses.run(request));
+      } catch (error) {
+        return reraise(error);
+      }
+    },
+
+    // A secret's limits: narrowing applies at once, widening is HELD for the owner by the config service and answered as `held`.
+    'PUT /v1/secrets/:name/limits': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, "change a secret's limits");
+      const name = pathSecretName(call);
+      const body = await parseBody(call.request, PutSecretLimitsBodySchema);
+      try {
+        if (!(await directory.list()).some(secret => secret.name === name))
+          throw new ApiError(404, `no secret named ${name}`, 'unknown_secret');
+        const outcome = await limits.set(name, body);
+        if (outcome.kind === 'refused') throw new ApiError(409, outcome.message, 'limits_refused');
+        return jsonResponse(SecretLimitsResultSchema.parse(outcome.result));
       } catch (error) {
         return reraise(error);
       }

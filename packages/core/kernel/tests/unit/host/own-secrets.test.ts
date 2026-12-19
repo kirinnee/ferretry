@@ -140,6 +140,7 @@ describe('NN kernel.secrets.resolve: a plugin’s own secret for its own daemon-
           asked.push(name);
           return 'v';
         },
+        mayGoTo: () => undefined,
       }),
     );
     await port.resolve('B_KEY');
@@ -152,6 +153,7 @@ describe('NN kernel.secrets.resolve: a plugin’s own secret for its own daemon-
         resolve: async () => {
           throw new Error('vault sealed');
         },
+        mayGoTo: () => undefined,
       }),
     );
     expect(await throwing.resolve('A_KEY')).toEqual({ refused: 'unknown' });

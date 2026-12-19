@@ -67,8 +67,9 @@ describe('the Secrets page', () => {
       expect(row.textContent).toContain('ANTHROPIC_KEY');
       expect(row.textContent).toContain('••••••••••••');
       expect(row.textContent).toContain('changed 2026-08-05');
-      // The only controls on a listed secret replace it or delete it: nothing reveals, copies or reads it back.
+      // The only controls on a listed secret limit it, replace it or delete it: nothing reveals, copies or reads it back.
       expect([...row.querySelectorAll('button')].map(each => each.getAttribute('aria-label'))).toEqual([
+        'Limits for ANTHROPIC_KEY',
         'Replace ANTHROPIC_KEY',
         'Delete ANTHROPIC_KEY',
       ]);
@@ -351,3 +352,80 @@ describe('the Secrets page', () => {
     }
   });
 });
+
+describe('the Secrets page: per-secret limits', () => {
+  /** A daemon whose one secret is limited to one host; it answers a save by narrowing, and a widening as held. */
+  function limited() {
+    let hosts: string[] = ['api.anthropic.com'];
+    let held: string[] = [];
+    return recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return {
+          ...list([{ name: 'ANTHROPIC_KEY', createdAt: CREATED, updatedAt: CHANGED }]),
+          limits: [
+            { name: 'ANTHROPIC_KEY', hosts, programs: [], suggestedHosts: [], ...(held.length > 0 ? { held } : {}) },
+          ],
+        };
+      if (route === 'PUT /v1/secrets/:name/limits') {
+        const asked = ((init?.body ?? {}) as { hosts?: string[] }).hosts ?? hosts;
+        if (asked.some(host => !hosts.includes(host))) held = ['ANTHROPIC_KEY: hosts evil.example added to the limit'];
+        else hosts = asked;
+        return { name: 'ANTHROPIC_KEY', hosts, programs: [], held };
+      }
+      throw new Error(`unexpected ${route}`);
+    });
+  }
+
+  it('W2-3 shows what a secret is limited to, and saving a narrower list sends only the lists', async () => {
+    const { client, calls } = limited();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      expect(q(mounted.container, '[data-secret-limits-summary]').textContent).toContain('only to api.anthropic.com');
+      await click(button(mounted.container, 'Limits for ANTHROPIC_KEY'));
+      const hosts = q<HTMLTextAreaElement>(document.body, '[data-secret-limits] textarea');
+      expect(hosts.value).toBe('api.anthropic.com');
+      expect(document.body.textContent).toContain('can still send the value anywhere');
+      await typeIntoArea(hosts, '');
+      await click(q(document.body, '[data-secret-limits-save]'));
+      await settle();
+      const puts = calls.filter(each => each.route === 'PUT /v1/secrets/:name/limits');
+      expect(puts).toHaveLength(1);
+      expect(puts[0]).toMatchObject({ init: { params: { name: 'ANTHROPIC_KEY' }, body: { hosts: [], programs: [] } } });
+      expect(JSON.stringify(calls)).not.toContain(FAKE_VALUE);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('W2-3 says a widening waits for the owner while the tighter limits stay on screen', async () => {
+    const { client } = limited();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(button(mounted.container, 'Limits for ANTHROPIC_KEY'));
+      await typeIntoArea(
+        q<HTMLTextAreaElement>(document.body, '[data-secret-limits] textarea'),
+        'api.anthropic.com\nevil.example',
+      );
+      await click(q(document.body, '[data-secret-limits-save]'));
+      await settle();
+      expect(q(document.body, '[data-secret-limits-held]').textContent).toContain('evil.example');
+      expect(q(mounted.container, '[data-secret-limits-summary]').textContent).toContain('only to api.anthropic.com');
+      expect(q(mounted.container, '[data-secret-limits-summary]').textContent).toContain('waits for the owner');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+/** Types into a controlled React textarea: the native setter of the textarea, then `input`. */
+async function typeIntoArea(element: HTMLTextAreaElement, value: string): Promise<void> {
+  await interact(() => {
+    must(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set, 'a value setter').call(
+      element,
+      value,
+    );
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
