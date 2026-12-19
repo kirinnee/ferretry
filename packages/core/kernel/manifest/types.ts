@@ -517,6 +517,13 @@ export interface Manifest extends ManifestKernelFields {
    * chat-set plugins (`scripts/validate/chat-set-closed.ts`). Absent is false.
    */
   readonly chatSet?: boolean;
+  /**
+   * A chat-set plugin whose own UI is hidden while simple mode is on (docs/simple-mode.md "What stays on"): the app
+   * skips every `ui` contribution of it (screens, panels, settings tabs, renderers, layouts, themes) on a machine that says it runs
+   * in simple mode. Its daemon half, its routes and its app half's shell parts (the carriers, the pairing walk) are untouched. Only
+   * meaningful with `chatSet: true`. Absent shows the plugin's UI as usual.
+   */
+  readonly simpleModeUi?: 'hidden';
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
 

@@ -261,24 +261,20 @@ export function ShellProvider({
   // The key spells out each machine's own listing too, so a machine turning a surface off re-draws what is offered ON that machine.
   const listedKey = useSyncExternalStore(runtime.subscribe, () =>
     [
-      runtime
-        .listedSurfaces()
-        .map(entry => entry.id)
-        .join(','),
-      ...runtime.daemons.snapshot().daemons.map(
-        paired =>
-          `${paired.daemon}=${runtime
-            .listedSurfaces(paired.daemon)
-            .map(entry => entry.id)
-            .join(',')}`,
-      ),
+      runtime.listedSurfaces().map(listedEntryKey).join(','),
+      ...runtime.daemons
+        .snapshot()
+        .daemons.map(
+          paired => `${paired.daemon}=${runtime.listedSurfaces(paired.daemon).map(listedEntryKey).join(',')}`,
+        ),
     ].join(';'),
   );
   const everything = useMemo(() => viewsOf(runtime.surfaces), [runtime]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `listedKey` is the listing's value; it rebuilds the views when a surface goes on or off.
   const views = useMemo<Views>(() => {
     const listed = runtime.listedSurfaces();
-    return listed.length === runtime.surfaces.length
+    return listed.every((entry, index) => entry === runtime.surfaces[index]) &&
+      listed.length === runtime.surfaces.length
       ? everything
       : { ...viewsOf(listed), installed: everything.installed };
   }, [runtime, everything, listedKey]);
@@ -327,3 +323,7 @@ export function ShellProvider({
     </DeviceProvider>
   );
 }
+
+/** One listed surface as the listing's key spells it: its id, marked while it has UI (simple mode lists a plugin without it). */
+const listedEntryKey = (entry: { readonly id: string; readonly manifest: { readonly ui?: unknown } }): string =>
+  entry.manifest.ui === undefined ? entry.id : `${entry.id}+`;

@@ -20,6 +20,8 @@ const InventoryBodySchema = z.strictObject({
   protocol: z.literal(PROTOCOL),
   /** What the machine is called now; absent from a daemon older than the field. */
   daemonName: z.string().max(128).optional(),
+  /** The daemon runs in simple mode (only the core and the chat set run); absent from a daemon older than the field. */
+  simpleMode: z.literal(true).optional(),
   plugins: z.array(z.strictObject({ id: z.string().min(1).max(64), on: z.boolean(), contract: z.string().max(128) })),
 });
 
@@ -33,6 +35,8 @@ export type Inventory =
       readonly kind: 'read';
       readonly entries: ReadonlyMap<string, InventoryEntry>;
       readonly daemonName?: string;
+      /** The daemon says it runs in simple mode: a chat-set plugin that asks (`simpleModeUi`) shows none of its UI. */
+      readonly simpleMode?: true;
     }
   /** The daemon speaks another session protocol: the one full-screen sentence, nothing else is sent. */
   | { readonly kind: 'protocol-mismatch'; readonly daemonProtocol: number }
@@ -173,9 +177,12 @@ export function parseInventory(body: unknown): Inventory {
     if (entries.has(plugin.id)) return damaged('two entries share one id');
     entries.set(plugin.id, { on: plugin.on, contract: plugin.contract });
   }
-  return parsed.data.daemonName === undefined
-    ? { kind: 'read', entries }
-    : { kind: 'read', entries, daemonName: parsed.data.daemonName };
+  return {
+    kind: 'read',
+    entries,
+    ...(parsed.data.daemonName === undefined ? {} : { daemonName: parsed.data.daemonName }),
+    ...(parsed.data.simpleMode === true ? { simpleMode: true as const } : {}),
+  };
 }
 
 /** Why a package is blocked on one daemon. */

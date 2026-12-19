@@ -49,6 +49,14 @@ describe('the shape store', () => {
     expect(memory.read('d2', 'dev-a')).toEqual({});
   });
 
+  test('a machine in simple mode is remembered as one, so a reload draws no UI the chat does not need, and one that is not comes back plain', () => {
+    const memory = new ShapeMemory(memoryStore());
+    memory.saveInventory('d1', 'dev-a', { ...read(), simpleMode: true });
+    memory.saveInventory('d2', 'dev-a', read());
+    expect(memory.read('d1', 'dev-a').inventory?.simpleMode).toBe(true);
+    expect('simpleMode' in (memory.read('d2', 'dev-a').inventory ?? {})).toBe(false);
+  });
+
   test('another device id reads as nothing (a re-pair never inherits a shape) and the next live answer replaces it', () => {
     const store = memoryStore();
     const memory = new ShapeMemory(store);

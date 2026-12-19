@@ -94,7 +94,8 @@ function ShellCommandBar(props: {
       daemon === undefined || !props.open
         ? []
         : buildPluginCommandSources({
-            surfaces: runtime.listedSurfaces(daemon),
+            // a plugin that leaves its UI out in simple mode offers no command either (its entries open its own screens)
+            surfaces: runtime.listedSurfaces(daemon).filter(entry => !runtime.uiHidden(daemon, entry.id)),
             daemon,
             clientOf: plugin => runtime.client(daemon, plugin),
             navigate: href => leave(() => router.navigate(href)),

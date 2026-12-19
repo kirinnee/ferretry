@@ -64,6 +64,8 @@ export interface KernelHalfSources {
   readonly testInstance?: TestInstanceKind;
   /** What this machine is called now (the owner's name, else its host name), read at every call. */
   daemonName(): string;
+  /** The daemon booted in simple mode (`plugins.yaml` `simple: on`): `GET /v1/plugins` says so. Absent is false. */
+  readonly simpleMode?: boolean;
   inventory(): readonly InventoryEntry[];
   /** Gate's per-standing projection (§9.6). `undefined` (no Gate, or it threw) = only the five core pieces. */
   project(request: ApiRequest, entries: readonly InventoryEntry[]): readonly InventoryEntry[] | undefined;
@@ -223,6 +225,7 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
       return jsonResponse({
         protocol: PROTOCOL,
         daemonName: sources.daemonName(),
+        ...(sources.simpleMode === true ? { simpleMode: true as const } : {}),
         plugins: projected.map(entry => ({ id: entry.id, on: entry.on, contract: entry.contract })),
       } satisfies PluginInventory);
     },

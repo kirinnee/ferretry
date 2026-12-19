@@ -1445,6 +1445,7 @@ async function bootLocked(
     version: options.version,
     buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,
+    simpleMode: pluginsYaml?.simple === 'on',
     inventory,
     project,
     tools: {

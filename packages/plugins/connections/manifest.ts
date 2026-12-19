@@ -29,6 +29,7 @@ export default definePlugin({
   api: 5,
   core: false,
   chatSet: true,
+  simpleModeUi: 'hidden',
   kinds: ['carrier', 'view', 'command'],
   words: CONNECTIONS_WORDS,
 

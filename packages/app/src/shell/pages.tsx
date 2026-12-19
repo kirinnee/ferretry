@@ -193,9 +193,9 @@ export function DaemonSettingsPage({
     tab === undefined || listed.kind === 'tab'
       ? listed
       : resolveSettingsTab(
-          runtime.surfaces.flatMap(entry =>
-            (entry.manifest.ui?.settings ?? []).map(setting => ({ plugin: entry.id, ...setting })),
-          ),
+          runtime.surfaces
+            .filter(entry => !runtime.uiHidden(daemon, entry.id))
+            .flatMap(entry => (entry.manifest.ui?.settings ?? []).map(setting => ({ plugin: entry.id, ...setting }))),
           tab,
           tabId,
         );

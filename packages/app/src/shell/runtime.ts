@@ -27,6 +27,7 @@ import type { PluginReach } from './plugin-identity.tsx';
 import type { Authority, Axis, CapabilityName, ViewPlace } from './view-place.tsx';
 import { type BuiltHalf, HalfCache } from '../surfaces/halves.ts';
 import { indexSurfaces, type SurfaceEntry } from '../surfaces/registry.ts';
+import { hidesUi, withoutUi } from '../surfaces/simple-mode-ui.ts';
 import { DaemonLayouts } from '../layout/daemon-layout.ts';
 import { noteClientDaemon } from '../connect/daemon-of.ts';
 import type { PasskeyNeed, PasskeyProvision } from '../passkey/passkey.ts';
@@ -385,6 +386,10 @@ export class ShellRuntime {
    * second list). With `daemon`, that machine's say; without, a surface stays while ANY paired machine has it on. Only a
    * positive `off` hides: unread, a different build or a refusal keeps it, so nothing blinks away while a machine
    * answers. A deep link still reaches an off surface and says so (`blockedLine`). Opens no connection.
+   *
+   * SIMPLE MODE: a chat-set plugin that asks (`simpleModeUi: 'hidden'`) is listed WITHOUT its `ui` when every machine asked
+   * about says it runs in simple mode (`hidesUi`), so no slot, route, settings tab or panel of it is offered; the plugin
+   * itself stays listed and running (its client and shell parts are what pairing and the carriers need). Unread machines hide nothing.
    */
   listedSurfaces(daemon?: string): readonly SurfaceEntry[] {
     const ids = daemon === undefined ? this.daemons.snapshot().daemons.map(paired => paired.daemon) : [daemon];
@@ -395,7 +400,20 @@ export class ShellRuntime {
       const standing = connection.client.standing(id);
       return standing.state === 'blocked' && standing.reason === 'off';
     };
-    return this.surfaces.filter(entry => ids.some(machine => !off(machine, entry.id)));
+    const hidden = (machine: string, entry: SurfaceEntry): boolean => {
+      const connection = this.#connections.get(machine);
+      return connection?.kind === 'connected' && hidesUi(entry, connection.client.inventory);
+    };
+    return this.surfaces
+      .filter(entry => ids.some(machine => !off(machine, entry.id)))
+      .map(entry => (ids.every(machine => hidden(machine, entry)) ? withoutUi(entry) : entry));
+  }
+
+  /** Whether `daemon` says it runs in simple mode and `packageId` asked to show none of its UI there (`hidesUi`): a deep link does not bring it back. */
+  uiHidden(daemon: string, packageId: string): boolean {
+    const connection = this.#connections.get(daemon);
+    const entry = this.byId.get(packageId);
+    return connection?.kind === 'connected' && entry !== undefined && hidesUi(entry, connection.client.inventory);
   }
 
   /** The pull request `daemon` says it is a TRY build for (`GET /v1/health`), or `undefined` when it is an ordinary daemon. */

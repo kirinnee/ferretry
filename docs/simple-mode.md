@@ -12,7 +12,7 @@
 | **Off in simple mode** | everything else: agenda, board, mcp, voice, projects, warden, browsers, skills, usage, …                                                                                                                                              | Not needed to chat                                                                                                                                       |
 
 A manifest says it is in the chat set with one flag, `chatSet: true` (`@ferretry/kernel/manifest`, `Manifest.chatSet`).
-It is on exactly the seventeen plugins above; the CLI test `daemon-simple.test.ts` pins the list.
+It is on exactly the seventeen plugins above; the CLI test `daemon-simple.test.ts` pins the list. A chat-set member whose own UI the app hides in simple mode adds `simpleModeUi: 'hidden'` (below); today `terminals`, `connections` and `chatgpt-signin`.
 
 > This section belongs in `docs/code-plugins.md`; move it there when P1a (which creates that file) merges.
 
@@ -38,8 +38,28 @@ It is on exactly the seventeen plugins above; the CLI test `daemon-simple.test.t
 | `access`           | Pairing a device and the passkey unlock and step-up that guard everything a remote device does.                                      |
 | `connections`      | The carriers (direct, relay, tunnel, WebRTC) and the direct socket route: without it no browser can reach the daemon at all.         |
 
-Their UI is **not hidden** in simple mode: `terminals` and `connections` keep their own screens. Splitting the runner (and the carriers)
-away from those screens is a follow-up, not part of this change.
+Their **daemon halves** stay (the runner, the carriers, the sign-in), but three chat-set members have **no UI in simple mode**, because
+the owner's words for it are "just a chat … nothing else". They carry one more manifest flag, `simpleModeUi: 'hidden'`
+(`Manifest.simpleModeUi`, only meaningful with `chatSet: true`); the table says what each hides and what it keeps, and why.
+
+| Plugin           | Hidden in simple mode (its manifest `ui`)                                                                                                                    | Kept                                                                                                                                                                                                                                                   | Why kept                                                                                                                                                                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `terminals`      | The three ferret side panels (Terminals, Console, Processes), the Terminals and Ferret limits settings tabs, and the `%terminal` reference renderer.         | The `tmux` runner, the Placement port, every route and tool; limits still apply from `limits.yaml`.                                                                                                                                                    | A pane-based ferret cannot start without them. None of them is a screen a chat needs: the chat shows the ferret's own transcript.                                                                                                                                    |
+| `connections`    | The Connection settings tab, the carrier panel in the machine status, and the device-level Connection panel (the carrier choice and the live-carrier block). | All four carriers and the direct socket route; the app half's **shell parts** (the carrier router, the pairing walk, the relay-fallback notice, the carrier escape, the link-quality indicator and the "pair again" offer), which are not manifest UI. | Pairing and reaching the machine need the carriers and the walk, not a settings screen. Pair again is a device view mounted at the frame root; it draws by itself while the Connection panel is not on screen, so a machine left unreachable can still be re-paired. |
+| `chatgpt-signin` | Nothing today: its app half has no screens, panels or tabs. The flag keeps that true if one is added.                                                        | Its routes and its daemon half.                                                                                                                                                                                                                        | A Codex runtime on a ChatGPT login cannot launch without them. The sign-in a person walks through is the one the logins screens open, and `logins` stays.                                                                                                            |
+
+The trade-off said out loud: in simple mode the app no longer names the **live carrier** (direct, WebRTC, tunnel, relay) on a
+screen, because that block is the Connection panel. The link-quality indicator and the machine stop screen stay. A person who wants the
+carrier choice turns simple mode off.
+
+Still there, on purpose: the composer's `%` menu lists a ferret's terminals, because it comes from the Terminals **daemon half's** reference catalog, which this change leaves alone. Hiding the `%` family in simple mode is a follow-up. A plugin that leaves its UI out also leaves out its command-bar entries (the finder's "Ferret limits", for one): they only open its own screens.
+
+**How the app does it.** The daemon says it booted in simple mode on the plugin list it already serves: `GET /v1/plugins` carries
+`simpleMode: true` (and no field otherwise). The app's one listing of what a person is offered (`ShellRuntime.listedSurfaces`) then
+lists a plugin that asks for it **without its `ui`**, so no slot, route, settings tab, nav entry, finder entry or renderer of it is
+drawn. The plugin itself stays listed and allowed, so its client and its shell parts keep working. A deep link to a hidden settings tab
+finds no such tab. With several paired machines the UI is left out only where **every** machine says it is in simple mode; a machine
+that is not, still offers it. The flag is remembered with the rest of a machine's shape, so a reload does not flash the hidden UI.
 
 - **The chat set is closed.** A chat-set plugin may only _need_ ports of the core or of another chat-set plugin, and the
   kept set must still **provide** what a ferret and a browser need: a taker of `Runners` `tmux` and `acp` (every

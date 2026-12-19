@@ -73,6 +73,8 @@ export interface Machine {
   locked: boolean;
   /** Plugins that are off on this machine. */
   off: Set<string>;
+  /** This machine says it runs in simple mode (`GET /v1/plugins` carries `simpleMode: true`). */
+  simple: boolean;
   /** The grants answer for `fleet.configure` (false: this device may only view). */
   viewOnly: boolean;
   /** What a route answers (by `METHOD /path`); anything else answers `{ ok: true }`. */
@@ -113,6 +115,8 @@ export interface BootOptions {
   /** Machines whose grants let this device view but not configure. */
   readonly viewOnly?: readonly string[];
   readonly off?: Readonly<Record<string, readonly string[]>>;
+  /** Machines that say they run in simple mode. */
+  readonly simple?: readonly string[];
   readonly install?: InstallPromptHolder;
   readonly storage?: ReturnType<typeof memoryStore>;
   /** Every machine's plugin list is not answered until this settles: the "daemon has not said what it offers" wait. */
@@ -139,12 +143,16 @@ export async function bootApp(options: BootOptions) {
     const machine: Machine = {
       locked: options.locked?.includes(id) ?? false,
       off: new Set(options.off?.[id] ?? []),
+      simple: options.simple?.includes(id) ?? false,
       viewOnly: options.viewOnly?.includes(id) ?? false,
       answers: new Map(),
       transport: new FakeTransport((request: TransportRequest): Promise<TransportAnswer> | TransportAnswer => {
         if (request.path === '/v1/plugins') {
           const off = Object.fromEntries([...machine.off].map(plugin => [plugin, { on: false }]));
-          const answer = json(inventoryOf(surfaces, off));
+          const answer = json({
+            ...(inventoryOf(surfaces, off) as object),
+            ...(machine.simple ? { simpleMode: true } : {}),
+          });
           return options.holdInventory === undefined ? answer : options.holdInventory.then(() => answer);
         }
         if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });

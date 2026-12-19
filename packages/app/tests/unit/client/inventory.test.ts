@@ -13,6 +13,13 @@ describe('parseInventory', () => {
     expect(inventory.kind).toBe('read');
   });
 
+  test('a daemon in simple mode says so; one that does not, or says anything but true, is not in it', () => {
+    const body = inventoryOf(compiled) as object;
+    expect(parseInventory({ ...body, simpleMode: true })).toMatchObject({ kind: 'read', simpleMode: true });
+    expect('simpleMode' in parseInventory(body)).toBe(false);
+    expect(parseInventory({ ...body, simpleMode: false }).kind).toBe('unreadable');
+  });
+
   test('a different protocol is a protocol mismatch, not damage', () => {
     expect(parseInventory({ protocol: 2, plugins: [] })).toEqual({ kind: 'protocol-mismatch', daemonProtocol: 2 });
   });
