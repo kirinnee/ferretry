@@ -404,6 +404,22 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   /** The machine proxy's environment for what an agent opens (Proxies' port; unbound, or switch off, adds nothing). */
   const agentEnvironment = async (): Promise<Readonly<Record<string, string>>> =>
     (await ctx.uses.proxies.current()?.ferretEnvironment()) ?? {};
+  /**
+   * When the proxy environment cannot be built the open is refused, and the refusal says why in a sentence the agent (and the
+   * app) reads: a bare forwarder error would reach the agent as "The tool failed.". `refuse` picks the error taxonomy
+   * the route already translates (terminal or job).
+   */
+  const refusedAround =
+    (what: string, refuse: (message: string) => Error) => async (): Promise<Readonly<Record<string, string>>> => {
+      try {
+        return await agentEnvironment();
+      } catch (error) {
+        const reason = error instanceof Error && error.message !== '' ? ` (${error.message})` : '';
+        throw refuse(
+          `The machine proxy is on but its forwarder is not running${reason}, so this ${what} was not opened. The owner can check Settings › Proxies.`,
+        );
+      }
+    };
   const runtime: TerminalRuntimePort =
     overrides.runtime ??
     new TmuxTerminalRuntime(
@@ -412,7 +428,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       loginShell,
       processes.limits,
       () => liveTerminalEnvironment(kernel),
-      agentEnvironment,
+      refusedAround('terminal', message => new TerminalRuntimeError(message)),
     );
   const worktrees = new WorktreeGuard(overrides.realPath ?? realpath);
   const service = new ManagedTerminalService(
@@ -706,7 +722,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         processes.limits,
         () => liveTerminalEnvironment(kernel),
         undefined,
-        agentEnvironment,
+        refusedAround('job', message => new JobRuntimeError(message)),
       ),
     attachmentStore,
     {

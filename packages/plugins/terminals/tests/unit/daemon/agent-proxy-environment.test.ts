@@ -21,6 +21,11 @@ const entries = (argv: readonly string[]): string[] =>
 const lastOpen = (tmux: ScriptedTmux): string[] =>
   entries(tmux.calls.findLast(call => call[0] === 'new-session') ?? []);
 const shell = { shell: async () => '/bin/sh' };
+const downForwarder = () => ({
+  ...fakeProxies([], { via: 'us1' }),
+  ferretEnvironment: async () => Promise.reject(new Error('listen EADDRINUSE')),
+});
+const REASON = 'The machine proxy is on but its forwarder is not running';
 
 describe('the machine proxy environment: the runtimes', () => {
   const create = {
@@ -116,7 +121,7 @@ describe('the machine proxy environment: the runtimes', () => {
 });
 
 describe("the machine proxy environment: the daemon asks Proxies' port", () => {
-  async function subject(environment: Record<string, string>) {
+  async function subject(environment: Record<string, string>, forwarderDown = false) {
     const tmux = new ScriptedTmux();
     let caller: 'ferret' | 'owner' = 'owner';
     const plugin = implementDaemon(manifest, {
@@ -131,7 +136,10 @@ describe("the machine proxy environment: the daemon asks Proxies' port", () => {
       hostFacts: unarmedHostFacts,
       plugins: [plugin],
       fakes: { ferrets: fakeFerrets(), vault: fakeVault([]) },
-      uses: { agentControl: ALL_ON, proxies: fakeProxies([], { via: 'us1' }, environment) },
+      uses: {
+        agentControl: ALL_ON,
+        proxies: forwarderDown ? downForwarder() : fakeProxies([], { via: 'us1' }, environment),
+      },
       gate: new StandInAdmission(() => (caller === 'ferret' ? ferretStanding(FERRET) : ownerStanding())),
       spawn: () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' }),
     });
@@ -158,6 +166,32 @@ describe("the machine proxy environment: the daemon asks Proxies' port", () => {
     // The scripted tmux lists no session, so the route's read-back says "no job"; what is proved is what tmux was told.
     await host.request('POST', `/v1/ferrets/${FERRET}/jobs`, { body: { command: 'curl x', cwd: '/' } });
     expect(lastOpen(tmux)).toEqual(['HTTPS_PROXY=http://fy:tok@127.0.0.1:4242', 'NO_PROXY=127.0.0.1,localhost']);
+    await host.stop();
+  });
+
+  it('forwarder down: the agent is told why its terminal was not opened, and nothing is opened', async () => {
+    const { host, tmux, as } = await subject(PROXY_ENV, true);
+
+    as('ferret');
+    const refused = await host.tool('terminal_open', { name: 'dev' });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(REASON);
+    expect(refused.text).toContain('listen EADDRINUSE');
+    expect(refused.text).toContain('this terminal was not opened');
+    expect(refused.text).toContain('Settings › Proxies');
+    expect(tmux.calls.some(call => call[0] === 'new-session')).toBe(false);
+    await host.stop();
+  });
+
+  it('forwarder down: the job route answers the same sentence, not a bare failure', async () => {
+    const { host, tmux, as } = await subject(PROXY_ENV, true);
+
+    as('ferret');
+    const refused = await host.request('POST', `/v1/ferrets/${FERRET}/jobs`, { body: { command: 'curl x', cwd: '/' } });
+    expect(refused.status).toBe(502);
+    expect(JSON.stringify(refused.body)).toContain(REASON);
+    expect(JSON.stringify(refused.body)).toContain('this job was not opened');
+    expect(tmux.calls.some(call => call[0] === 'new-session')).toBe(false);
     await host.stop();
   });
 
