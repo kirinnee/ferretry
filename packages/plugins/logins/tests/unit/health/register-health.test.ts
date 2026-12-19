@@ -8,7 +8,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { LoginChanged } from '../../../contract/index.ts';
 import type { LoginHealthState } from '../../../contract/index.ts';
 import type { CredentialEntry } from '../../../daemon/lib/credentials/credentials-service.ts';
-import { CODEX_IDLE_REFRESH_AFTER_MS, HEALTH_INTERVAL_MS } from '../../../daemon/lib/health/health.ts';
+import { HEALTH_INTERVAL_MS } from '../../../daemon/lib/health/health.ts';
 import { type HealthDeps, type LoginsDaemonContext, registerHealth } from '../../../daemon/lib/health/index.ts';
 
 interface Job {
@@ -59,6 +59,8 @@ function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins'] 
     entry('signedout', 'claude', 'ferretry'),
     entry('unreadable', 'claude', 'ferretry'),
     entry('codex', 'codex', 'ferretry'),
+    entry('claudeDue', 'claude', 'ferretry'),
+    entry('codexNoExp', 'codex', 'ferretry'),
     entry('gone', 'claude', 'ferretry'),
     entry('boom', 'claude', 'ferretry'),
     entry('host', 'claude', 'host'),
@@ -68,11 +70,33 @@ function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins'] 
     ['ended', { view: { status: { word: 'needs_sign_in', ended: 'time_limit' } } }],
     ['signedout', { view: { status: { word: 'needs_sign_in' } } }],
     ['unreadable', { view: { status: { word: 'unknown', reason: 'credential_unreadable' } } }],
+    // Claude's file says when its access token expires; 5 minutes left is inside the 10-minute lead
+    [
+      'claudeDue',
+      {
+        view: { status: { word: 'ok' } },
+        local: { shape: { kind: 'tokens', hasAccess: true, hasRefresh: true, expiresAt: clock.nowMs() + 5 * 60_000 } },
+      },
+    ],
+    // a Codex token whose exp cannot be read: Codex's own 8-day rule from last_refresh stands in (80 % = 6.4 d)
+    [
+      'codexNoExp',
+      {
+        view: { status: { word: 'ok' } },
+        local: { codex: { state: 'tokens', lastRefreshAt: clock.nowMs() - 7 * 86_400_000 } },
+      },
+    ],
     [
       'codex',
       {
         view: { status: { word: 'ok' } },
-        local: { codex: { state: 'tokens', lastRefreshAt: clock.nowMs() - CODEX_IDLE_REFRESH_AFTER_MS - 1_000 } },
+        local: {
+          codex: {
+            state: 'tokens',
+            lastRefreshAt: clock.nowMs() - 9 * 86_400_000,
+            accessExpiresAt: clock.nowMs() + 86_400_000,
+          },
+        },
       },
     ],
   ]);
@@ -102,20 +126,14 @@ function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins'] 
 }
 
 describe('registerHealth', () => {
-  it('adds the 15-minute job (plus its one-time jitter) and the first pass 20 s after start, both on the worker lane', () => {
-    const s = setup();
-    registerHealth(s.context, { ...s.deps, random: () => 0.5 });
-    should(s.jobs.map(job => job.id)).eql(['logins.health', 'logins.health-first']);
-    should(s.jobs[0]?.schedule).eql({ every: HEALTH_INTERVAL_MS + 30_000 });
-    should(s.jobs[1]?.schedule).eql({ onceAfterStart: true, delay: 20_000 });
-    should(s.jobs.every(job => job.lane === 'worker')).be.true();
-  });
-
-  it('uses a random jitter of its own when none is given', () => {
+  it('adds the one loop every minute (no jitter) and the first pass 20 s after start, both on the worker lane', () => {
     const s = setup();
     registerHealth(s.context, s.deps);
-    const every = s.jobs[0]?.schedule.every ?? 0;
-    should(every).be.within(HEALTH_INTERVAL_MS, HEALTH_INTERVAL_MS + 60_000);
+    should(s.jobs.map(job => job.id)).eql(['logins.health', 'logins.health-first']);
+    should(HEALTH_INTERVAL_MS).equal(60_000);
+    should(s.jobs[0]?.schedule).eql({ every: 60_000 });
+    should(s.jobs[1]?.schedule).eql({ onceAfterStart: true, delay: 20_000 });
+    should(s.jobs.every(job => job.lane === 'worker')).be.true();
   });
 
   it('a pass reads only the owned stores, tells Ferrets of an ended one, renews an idle Codex and publishes the change', async () => {
@@ -124,7 +142,8 @@ describe('registerHealth', () => {
     await s.jobs[0]?.run(new AbortController().signal);
     await settle();
     should(s.marks).containEql('ended:ended:0:time_limit');
-    should(s.renewed).eql(['codex']);
+    should([...s.renewed].sort()).eql(['codex', 'codexNoExp']);
+    should(health.peek('claudeDue')?.renewal?.last?.result).equal('needs_you');
     should(health.peek('ended')?.ended?.reason).equal('time_limit');
     // a login nobody signed in, a file that could not be read, an entry the catalog lost or threw on judge nothing
     for (const id of ['signedout', 'unreadable', 'gone', 'boom']) should(health.peek(id)?.ended).be.undefined();

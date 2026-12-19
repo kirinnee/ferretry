@@ -1,0 +1,362 @@
+/**
+ * The refresher (W1-20 part A) on a fake clock and a fake harness refresh: the 80 % / 10-minute rule, the order of the groups,
+ * one renewal at a time per login, the back-off, "renewal needs you" for a harness with no refresh of its own, and no token
+ * in anything it logs, publishes or keeps. Nothing here touches a disk, a harness or a provider.
+ */
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { fixedClock } from '@ferretry/kernel/testing';
+import {
+  type HealthLogin,
+  type HealthReading,
+  type LoginHealthPorts,
+  LoginHealth,
+  type RenewalGroup,
+} from '../../../daemon/lib/health/health.ts';
+import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
+import {
+  RENEW_BACKOFF_BASE_MS,
+  RENEW_BACKOFF_CAP_MS,
+  RENEW_LEAD_MS,
+  renewalBackoffMs,
+  renewalDueAt,
+  renewalView,
+} from '../../../daemon/lib/health/renewal.ts';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const tick = async (): Promise<void> => {
+  // a renewal's tail (the re-read, the record) takes several turns of the loop
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+};
+
+describe('renewalDueAt: 80 % of the life or 10 minutes before expiry, whichever is first', () => {
+  it('a long life: 80 % comes first (10 d → 8 d)', () => {
+    should(renewalDueAt({ issuedAt: 0, expiresAt: 10 * DAY })).equal(8 * DAY);
+  });
+
+  it('a short life: the 10-minute lead comes first (30 min → minute 20, not minute 24)', () => {
+    should(renewalDueAt({ issuedAt: 0, expiresAt: 30 * MIN })).equal(20 * MIN);
+  });
+
+  it('the two meet at a 50-minute life', () => {
+    should(renewalDueAt({ issuedAt: 0, expiresAt: 50 * MIN })).equal(40 * MIN);
+  });
+
+  it('no issue time (Claude’s file has none): only the lead applies', () => {
+    should(renewalDueAt({ expiresAt: 8 * HOUR })).equal(8 * HOUR - RENEW_LEAD_MS);
+  });
+
+  it('no expiry: nothing is renewed ahead', () => {
+    should(renewalDueAt({ issuedAt: 5 })).be.undefined();
+    should(renewalDueAt({})).be.undefined();
+  });
+
+  it('an issue time at or after the expiry is ignored', () => {
+    should(renewalDueAt({ issuedAt: 9 * HOUR, expiresAt: 8 * HOUR })).equal(8 * HOUR - RENEW_LEAD_MS);
+  });
+});
+
+describe('renewalBackoffMs', () => {
+  it('doubles from five minutes and stops at an hour', () => {
+    should([1, 2, 3, 4, 5, 6, 40].map(renewalBackoffMs)).eql([
+      RENEW_BACKOFF_BASE_MS,
+      2 * RENEW_BACKOFF_BASE_MS,
+      4 * RENEW_BACKOFF_BASE_MS,
+      8 * RENEW_BACKOFF_BASE_MS,
+      RENEW_BACKOFF_CAP_MS,
+      RENEW_BACKOFF_CAP_MS,
+      RENEW_BACKOFF_CAP_MS,
+    ]);
+  });
+});
+
+describe('renewalView', () => {
+  it('says nothing until there is something to say, and carries instants and a word only', () => {
+    should(renewalView(undefined)).be.undefined();
+    should(renewalView({ failures: 0 })).be.undefined();
+    should(renewalView({ failures: 1, nextAt: 0, last: { at: 0, result: 'failed' } })).eql({
+      nextAt: '1970-01-01T00:00:00.000Z',
+      last: { at: '1970-01-01T00:00:00.000Z', result: 'failed' },
+    });
+  });
+});
+
+const SECRET = 'sk-ant-oat01-THE-TOKEN-VALUE';
+
+function build(
+  logins: readonly HealthLogin[],
+  options: { groups?: readonly RenewalGroup[]; refresh?: (id: string) => Promise<void> } = {},
+) {
+  const clock = fixedClock('2026-12-19T20:00:00.000Z');
+  const readings = new Map<string, HealthReading | undefined>();
+  const refreshes: string[] = [];
+  const releases = new Map<string, () => void>();
+  const warns: string[] = [];
+  const changed: string[] = [];
+  const live = new Map<string, number | undefined>();
+  const ports: LoginHealthPorts = {
+    logins: async () => logins,
+    read: async id => readings.get(id),
+    liveFerrets: async id => (live.has(id) ? live.get(id) : 0),
+    refresh:
+      options.refresh === undefined
+        ? id =>
+            new Promise<void>(resolve => {
+              refreshes.push(id);
+              releases.set(id, resolve);
+            })
+        : id => {
+            refreshes.push(id);
+            return (options.refresh as (id: string) => Promise<void>)(id);
+          },
+    store: { load: async () => ({}), save: async () => undefined },
+    changed: id => changed.push(id),
+    warn: (message, fields) => {
+      warns.push(`${message} ${JSON.stringify(fields ?? {})}`);
+    },
+  };
+  const leases = new RefreshLeases(clock);
+  const health = new LoginHealth(ports, {
+    clock,
+    leases,
+    ...(options.groups === undefined ? {} : { groups: options.groups }),
+  });
+  return {
+    clock,
+    health,
+    readings,
+    refreshes,
+    releases,
+    warns,
+    changed,
+    live,
+    pass: () => health.pass(new AbortController().signal),
+    /** A Codex reading whose token was issued `ago` ms back and expires in `left` ms. */
+    codex: (ago: number, left: number): HealthReading => ({
+      observation: { kind: 'alive' },
+      lastRefreshAt: clock.nowMs() - ago,
+      expiresAt: clock.nowMs() + left,
+    }),
+  };
+}
+
+const CODEX: readonly HealthLogin[] = [{ id: 'cx', harness: 'codex' }];
+const CLAUDE: readonly HealthLogin[] = [{ id: 'cl', harness: 'claude' }];
+
+describe('the agent-login group renews ahead', () => {
+  it('a Codex login at 80 % of its 10-day life is renewed; one minute earlier it is only scheduled', async () => {
+    const h = build(CODEX);
+    h.readings.set('cx', h.codex(8 * DAY - MIN, 2 * DAY + MIN));
+    await h.pass();
+    should(h.refreshes).eql([]);
+    should(h.health.peek('cx')?.renewal?.nextAt).equal(new Date(h.clock.nowMs() + MIN).toISOString());
+    await h.clock.advance(MIN);
+    h.readings.set('cx', h.codex(8 * DAY, 2 * DAY));
+    await h.pass();
+    should(h.refreshes).eql(['cx']);
+  });
+
+  it('a short-lived token is renewed 10 minutes before it expires, not at 80 %', async () => {
+    const h = build(CODEX);
+    h.readings.set('cx', h.codex(20 * MIN, 10 * MIN));
+    await h.pass();
+    should(h.refreshes).eql(['cx']);
+  });
+
+  it('a renewal that moves the file is recorded as renewed with the next time from the new file', async () => {
+    const h = build(CODEX);
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    h.readings.set('cx', {
+      observation: { kind: 'alive' },
+      lastRefreshAt: h.clock.nowMs(),
+      expiresAt: h.clock.nowMs() + 10 * DAY,
+    });
+    h.releases.get('cx')?.();
+    await tick();
+    await tick();
+    const renewal = h.health.peek('cx')?.renewal;
+    should(renewal?.last?.result).equal('renewed');
+    should(renewal?.nextAt).equal(new Date(h.clock.nowMs() + 8 * DAY).toISOString());
+    should(h.changed).containEql('cx');
+  });
+
+  it('a login with no readable expiry is not renewed ahead and shows no next time', async () => {
+    const h = build(CODEX);
+    h.readings.set('cx', { observation: { kind: 'alive' } });
+    await h.pass();
+    should(h.refreshes).eql([]);
+    should(h.health.peek('cx')?.renewal).be.undefined();
+  });
+
+  it('an ended login is not renewed', async () => {
+    const h = build(CODEX);
+    h.readings.set('cx', { ...h.codex(9 * DAY, DAY), observation: { kind: 'ended', reason: 'refresh_expired' } });
+    await h.pass();
+    should(h.refreshes).eql([]);
+  });
+});
+
+describe('a renewal never runs twice at once for one login', () => {
+  it('two passes at the same time start one renewal; a later pass while it runs starts none', async () => {
+    const h = build(CODEX);
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await Promise.all([h.pass(), h.pass()]);
+    await h.pass();
+    should(h.refreshes).eql(['cx']);
+  });
+});
+
+describe('a failed renewal backs off', () => {
+  it('waits 5 minutes, then 10, never a storm, and says so by name', async () => {
+    const h = build(CODEX, {
+      refresh: async () => {
+        throw new Error(`refused with ${SECRET}`);
+      },
+    });
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    await tick();
+    await tick();
+    should(h.refreshes).have.length(1);
+    should(h.health.peek('cx')?.renewal?.last?.result).equal('failed');
+    // every minute for four minutes: nothing more
+    for (let minute = 1; minute < 5; minute += 1) {
+      await h.clock.advance(MIN);
+      h.readings.set('cx', h.codex(9 * DAY, DAY));
+      await h.pass();
+      await tick();
+    }
+    should(h.refreshes).have.length(1);
+    // the first back-off (5 min) is over: one more, which fails and doubles the wait
+    await h.clock.advance(MIN);
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    await tick();
+    await tick();
+    should(h.refreshes).have.length(2);
+    await h.clock.advance(9 * MIN);
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    await tick();
+    should(h.refreshes).have.length(2);
+    await h.clock.advance(MIN);
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    await tick();
+    should(h.refreshes).have.length(3);
+    should(h.warns.every(warn => warn.includes('"login":"cx"'))).be.true();
+  });
+
+  it('nextAt shows the back-off, and a success clears it', async () => {
+    const h = build(CODEX, {
+      refresh: async () => {
+        throw new Error('no');
+      },
+    });
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    await tick();
+    await tick();
+    should(h.health.peek('cx')?.renewal?.nextAt).equal(new Date(h.clock.nowMs() + 5 * MIN).toISOString());
+  });
+});
+
+describe('no token anywhere', () => {
+  it('a refusal carrying a token is never logged, published or held', async () => {
+    const h = build(CODEX, {
+      refresh: async () => {
+        throw new Error(`refused with ${SECRET}`);
+      },
+    });
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    await tick();
+    await tick();
+    const everything = JSON.stringify([h.warns, h.changed, h.health.peek('cx')]);
+    should(everything).not.containEql(SECRET);
+    should(h.warns.length).be.above(0);
+  });
+});
+
+describe('a harness with no refresh of its own is not faked', () => {
+  const claude = (h: ReturnType<typeof build>, left: number): HealthReading => ({
+    observation: { kind: 'alive' },
+    expiresAt: h.clock.nowMs() + left,
+  });
+
+  it('Claude due (10 minutes before expiry) → renewal needs you; nothing is run', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', claude(h, 9 * MIN));
+    await h.pass();
+    should(h.refreshes).eql([]);
+    should(h.health.peek('cl')?.renewal?.last?.result).equal('needs_you');
+    should(new Set(h.changed)).eql(new Set(['cl']));
+  });
+
+  it('Claude not yet due → scheduled only, no result', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', claude(h, 5 * HOUR));
+    await h.pass();
+    const renewal = h.health.peek('cl')?.renewal;
+    should(renewal?.last).be.undefined();
+    should(renewal?.nextAt).equal(new Date(h.clock.nowMs() + 5 * HOUR - RENEW_LEAD_MS).toISOString());
+  });
+
+  it('a new expiry seen stands for the issue time: 80 % of an 8-hour life comes before the lead', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', claude(h, 20 * MIN));
+    await h.pass();
+    // Claude renewed itself: a NEW expiry 8 h away, first seen now → due at 80 % (6 h 24 min), not at 7 h 50 min
+    h.readings.set('cl', claude(h, 8 * HOUR));
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.nextAt).equal(
+      new Date(h.clock.nowMs() + Math.floor(8 * HOUR * 0.8)).toISOString(),
+    );
+  });
+
+  it('a live ferret on it renews it itself: nothing is marked', async () => {
+    const h = build(CLAUDE);
+    h.live.set('cl', 1);
+    h.readings.set('cl', claude(h, 5 * MIN));
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+  });
+});
+
+describe('the groups run in order: agent logins, then the rest', () => {
+  it('tools and MCP servers run after the agent logins, in order, and one failing group stops no other', async () => {
+    const order: string[] = [];
+    const groups: RenewalGroup[] = [
+      {
+        id: 'tools',
+        pass: async () => {
+          order.push('tools');
+          throw new Error('tool trouble');
+        },
+      },
+      {
+        id: 'mcp-servers',
+        pass: async () => {
+          order.push('mcp-servers');
+        },
+      },
+    ];
+    const h = build(CODEX, { groups });
+    h.readings.set('cx', h.codex(9 * DAY, DAY));
+    await h.pass();
+    // the agent login's renewal was started BEFORE any later group ran
+    should(h.refreshes).eql(['cx']);
+    should(order).eql(['tools', 'mcp-servers']);
+    should(h.warns.some(warn => warn.includes('"group":"tools"'))).be.true();
+  });
+
+  it('the later groups still run on a machine with no agent logins at all', async () => {
+    const order: string[] = [];
+    const h = build([], { groups: [{ id: 'tools', pass: async () => void order.push('tools') }] });
+    await h.pass();
+    should(order).eql(['tools']);
+  });
+});

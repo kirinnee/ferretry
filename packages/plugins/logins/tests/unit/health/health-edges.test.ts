@@ -7,7 +7,6 @@ import should from 'should';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { Clock } from '@ferretry/kernel/contract';
 import {
-  CODEX_IDLE_REFRESH_AFTER_MS,
   HINT_FLOOR_MS,
   LoginHealth,
   type HealthLogin,
@@ -147,10 +146,10 @@ describe('a step that fails is named and never fatal', () => {
         throw new Error('child failed');
       },
     });
-    h.readings.set('cx', alive(h.clock.nowMs() - CODEX_IDLE_REFRESH_AFTER_MS - 1_000));
+    h.readings.set('cx', { ...alive(h.clock.nowMs() - 9 * 86_400_000), expiresAt: h.clock.nowMs() + 86_400_000 });
     await h.health.pass(new AbortController().signal);
     await settle();
-    should(h.warns).containEql('the idle Codex renewal could not be run');
+    should(h.warns).containEql('the Codex renewal could not be run');
     await h.health.pass(new AbortController().signal);
     await settle();
     should(refreshes).eql(['cx']);

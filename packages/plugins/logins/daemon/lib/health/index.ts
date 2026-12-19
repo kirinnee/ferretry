@@ -7,11 +7,13 @@ import type { CredentialStatusService } from '../credentials/credential-status.t
 import {
   type HealthLogin,
   type HealthReading,
+  type RenewalGroup,
   HEALTH_INTERVAL_MS,
   LoginHealth,
   type LoginHealthPorts,
 } from './health.ts';
 import { liveFerretsOn } from './live-ferrets.ts';
+import { CODEX_LIFE_FALLBACK_MS } from './renewal.ts';
 import { RefreshLeases } from './refresh-leases.ts';
 
 /** What Logins' `build` hands a module: its needs, uses, kernel ports and hooks. */
@@ -31,8 +33,8 @@ export interface HealthDeps {
   readonly forgetLists: () => void;
   /** Where the counter and ended level are kept (an adapter over the kernel's state port, built by `build`). */
   readonly store: LoginHealthPorts['store'];
-  /** Random in [0, 1): the one-time jitter of the cadence. */
-  readonly random?: () => number;
+  /** The groups that follow the agent logins in the same pass (tools, MCP servers): none yet. */
+  readonly groups?: readonly RenewalGroup[];
 }
 
 /** What the job leaves for the rest of Logins to hold on to. */
@@ -45,9 +47,9 @@ const ownedStore = (entry: CredentialEntry): boolean =>
   entry.resolution.store === 'ferretry' && !('unavailable' in entry.resolution);
 
 /**
- * Registers the login health job (`logins.health`: every 15 minutes plus a one-time jitter of up to a minute, on the
- * housekeeping lane, 45 s per pass) and a first pass shortly after start, and builds the service Logins' rows, its kinds'
- * hint door and its Codex launch hook share.
+ * Registers THE refresher loop (`logins.health`: every minute, on the housekeeping lane, 45 s per pass — one loop, never a
+ * second) and a first pass shortly after start, and builds the service Logins' rows, its kinds' hint door and its Codex
+ * launch hook share. It renews agent logins ahead of their expiry; Tools (part B) and MCP servers join as later `groups`.
  */
 export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): RegisteredHealth {
   const { kernel, uses } = context;
@@ -74,7 +76,16 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
         if (entry === undefined) return undefined;
         const { view, local } = await deps.status.healthRead({ id, resolution: entry.resolution });
         const { status } = view;
-        const lastRefreshAt = local?.codex?.state === 'tokens' ? local.codex.lastRefreshAt : undefined;
+        const codex = local?.codex?.state === 'tokens' ? local.codex : undefined;
+        const lastRefreshAt = codex?.lastRefreshAt;
+        // When its access token expires: Codex's `exp` (else Codex's own 8-day rule from `last_refresh`); Claude's `expiresAt`.
+        const expiresAt =
+          codex !== undefined
+            ? (codex.accessExpiresAt ??
+              (lastRefreshAt === undefined ? undefined : lastRefreshAt + CODEX_LIFE_FALLBACK_MS))
+            : local?.shape.kind === 'tokens'
+              ? local.shape.expiresAt
+              : undefined;
         const observation =
           status.ended !== undefined
             ? ({ kind: 'ended', reason: status.ended } as const)
@@ -82,7 +93,11 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
               status.word === 'needs_sign_in' || status.reason === 'credential_unreadable'
               ? ({ kind: 'unknown' } as const)
               : ({ kind: 'alive' } as const);
-        return { observation, ...(lastRefreshAt === undefined ? {} : { lastRefreshAt }) };
+        return {
+          observation,
+          ...(lastRefreshAt === undefined ? {} : { lastRefreshAt }),
+          ...(expiresAt === undefined ? {} : { expiresAt }),
+        };
       },
       liveFerrets: async id => {
         const api = ferrets();
@@ -107,13 +122,12 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
       },
       warn: (message, fields) => log.warn(message, fields),
     },
-    { clock, leases },
+    { clock, leases, ...(deps.groups === undefined ? {} : { groups: deps.groups }) },
   );
 
-  const jitterMs = Math.floor((deps.random ?? Math.random)() * 60_000);
   jobs.add({
     id: LOGIN_HEALTH_JOB,
-    schedule: { every: milliseconds(HEALTH_INTERVAL_MS + jitterMs) },
+    schedule: { every: milliseconds(HEALTH_INTERVAL_MS) },
     lane: 'worker',
     run: async signal => {
       await health.pass(signal);

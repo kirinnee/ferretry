@@ -428,6 +428,22 @@ export const LoginEndedSchema = z.strictObject({
 });
 export type LoginEnded = z.infer<typeof LoginEndedSchema>;
 
+/**
+ * What the refresher's last attempt on a login did: `renewed` (the harness's own refresh ran and the login's record moved),
+ * `no_change` (it ran and nothing moved), `failed` (it could not be run or was refused), `needs_you` (this harness has no refresh
+ * that runs without a person, so none was tried).
+ */
+export const LoginRenewalResultSchema = z.enum(['renewed', 'no_change', 'failed', 'needs_you']);
+export type LoginRenewalResult = z.infer<typeof LoginRenewalResultSchema>;
+
+/** The refresher's view of one login (docs/design/harness-login.md): when it next renews it, and what the last attempt did. No token, no output. */
+export const LoginRenewalSchema = z.strictObject({
+  /** When a renewal is next due (or, for `needs_you`, when the login needs a person). Absent when its expiry cannot be told. */
+  nextAt: InstantSchema.optional(),
+  last: z.strictObject({ at: InstantSchema, result: LoginRenewalResultSchema }).optional(),
+});
+export type LoginRenewal = z.infer<typeof LoginRenewalSchema>;
+
 /** One credential, as the Sign-ins tab shows it. */
 export const LoginViewSchema = z.strictObject({
   id: LoginIdSchema,
@@ -483,6 +499,8 @@ export const LoginViewSchema = z.strictObject({
   signInCounter: NonNegativeIntegerSchema.optional(),
   /** Set while the login is ended: which sign-in ended, why and since when. A level, re-stated on every read while it holds. */
   ended: LoginEndedSchema.optional(),
+  /** The refresher's next renewal and last result, for a login it looks after (a Ferretry-kept Claude or Codex login). Absent otherwise. */
+  renewal: LoginRenewalSchema.optional(),
 });
 export type LoginView = z.infer<typeof LoginViewSchema>;
 
