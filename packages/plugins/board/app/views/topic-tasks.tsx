@@ -1,47 +1,70 @@
 /**
  * THE TOPIC PAGE'S TWO BOARD PANELS (Work E16), mounted in the slots the Agenda's topic page offers:
  *
- *   `agenda.topic-tasks`   the topic's tasks in the nine Work lanes, each as the board's own task face
- *   `agenda.topic-health`  one line for the header: On track, At risk or Off track, with why and when a task last moved
+ *   `agenda.topic-tasks`   the topic's tree in the nine Work lanes: a child sits under its parent and names it
+ *   `agenda.topic-health`  one line for the header: On track, At risk or Off track, why, and how many tasks are open
  *
- * Both read the same route (`GET /v1/board/topics/:ask`), so the lanes and the line always agree. The tab is read-only like the board:
- * a task opens on its own page, and nothing here moves or asks.
+ * Both draw ONE read of the topic (`GET /v1/board/topics/:ask`, shared per topic by `topic-share.ts`), so the lanes and the line
+ * always agree and a board event costs one read, not two. The tab is read-only like the board: a task opens on its own page,
+ * and nothing here moves or asks.
  */
 
-import { useNow } from '@ferretry/app/ui';
+import { RouteLink } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { useTopicTasks } from '../hooks/use-topic-tasks.ts';
+import { useTopicTree } from '../hooks/use-topic-tree.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import { taskPagePath } from '../lib/paths.ts';
-import { THIS_MACHINE } from '../lib/machine.ts';
-import { navigateTo } from '../lib/navigate.ts';
-import { laneGroups, topicHealth } from '../lib/topic-lanes.ts';
+import { laneGroups, topicHealth, type TopicRow } from '../lib/topic-lanes.ts';
 import { BoardLane } from './board-lane.tsx';
-import { BoardTask } from './board-task.tsx';
 import type { BoardRuntime } from './runtime.ts';
 
-const taskOf = (task: ReturnType<typeof laneGroups>[number]['tasks'][number]) => ({
-  key: task.id,
-  daemonId: THIS_MACHINE.daemonId,
-  machine: '',
-  task,
-  runningOn: [],
-});
+/** What a task waits on, in a few words: the task it waits for (`build-after F9`), or the kind of the wait. */
+const waitWords = (wait: { readonly kind: string; readonly on?: string | undefined }): string =>
+  wait.on === undefined ? wait.kind : `${wait.kind} ${wait.on}`;
 
-const ago = (touchedAt: number, now: number): string => {
-  const minutes = Math.max(1, Math.floor((now - touchedAt) / 60_000));
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
-};
+function TaskRow({ row, names }: { readonly row: TopicRow; readonly names: (id: string) => string }) {
+  const { task } = row;
+  const who = task.assignee ?? task.owner;
+  return (
+    <li
+      className="fy-board-topic__task"
+      data-depth={row.depth}
+      data-open={task.open ? '' : undefined}
+      data-task={task.id}
+    >
+      <div className="fy-board-topic__line">
+        <RouteLink className="fy-board-topic__id" to={taskPagePath(task.id)}>
+          {task.id}
+        </RouteLink>
+        <span className="fy-board-topic__title">{task.title}</span>
+      </div>
+      <div className="fy-board-topic__facts">
+        {task.stage === null ? null : <span className="kt-badge">{task.stage}</span>}
+        {task.kind === null ? null : <span className="fy-board-topic__muted">{task.kind}</span>}
+        <span className="fy-board-topic__muted">{names(who)}</span>
+        {row.under === null ? null : (
+          <span className="fy-board-topic__muted" data-under="">
+            under {row.under}
+          </span>
+        )}
+        {task.open
+          ? task.waits.map(wait => (
+              <span className="kt-badge" data-tone="warn" key={`${wait.kind}:${wait.on ?? wait.note ?? ''}`}>
+                waits: {waitWords(wait)}
+              </span>
+            ))
+          : null}
+      </div>
+    </li>
+  );
+}
 
-/** `agenda.topic-tasks` — the topic's tasks in the Work lanes. */
+/** `agenda.topic-tasks` — the topic's tree in the Work lanes. */
 export const topicTasks = (runtime: BoardRuntime): AppComponent<PanelProps> =>
   function TopicTasks({ subject }: PanelProps): ReactNode {
     const ask = subject ?? '';
-    const state = useTopicTasks(runtime, ask);
-    const now = useNow();
+    const state = useTopicTree(runtime, ask);
     const [callsigns, setCallsigns] = useState<ReadonlyMap<string, string>>(new Map());
     useEffect(() => {
       let live = true;
@@ -62,24 +85,14 @@ export const topicTasks = (runtime: BoardRuntime): AppComponent<PanelProps> =>
       );
     return (
       <div className="fy-board-topic" data-topic-tasks={ask}>
-        {groups.map(({ lane, tasks }) => (
-          <BoardLane category={lane.category} count={tasks.length} density="page" key={lane.id} name={lane.name}>
-            {tasks.map(task => (
-              <BoardTask
-                card={taskOf(task)}
-                category={lane.category}
-                density="page"
-                href={taskPagePath(task.id)}
-                key={task.id}
-                names={names}
-                now={now}
-                onNavigate={navigateTo}
-                showMachine={false}
-              />
+        {groups.map(({ lane, rows }) => (
+          <BoardLane category={lane.category} count={rows.length} density="page" key={lane.id} name={lane.name}>
+            {rows.map(row => (
+              <TaskRow key={row.task.id} names={names} row={row} />
             ))}
           </BoardLane>
         ))}
-        {state.read.more ? (
+        {state.read.truncated ? (
           <p className="fy-board-topic__more" role="status">
             This topic holds more tasks than are listed here.
           </p>
@@ -91,10 +104,10 @@ export const topicTasks = (runtime: BoardRuntime): AppComponent<PanelProps> =>
 /** `agenda.topic-health` — the header's health line; nothing while reading, failed or when the topic has no task. */
 export const topicHealthLine = (runtime: BoardRuntime): AppComponent<PanelProps> =>
   function TopicHealthLine({ subject }: PanelProps): ReactNode {
-    const state = useTopicTasks(runtime, subject ?? '');
-    const now = useNow();
+    const state = useTopicTree(runtime, subject ?? '');
     const health = state.kind === 'ready' ? topicHealth(state.read.tasks) : null;
-    if (health === null) return null;
+    if (health === null || state.kind !== 'ready') return null;
+    const { open, total } = state.read.counts;
     return (
       <span className="fy-board-topic__health" data-health={health.id}>
         <span
@@ -104,7 +117,9 @@ export const topicHealthLine = (runtime: BoardRuntime): AppComponent<PanelProps>
           {health.label}
         </span>
         {health.why === '' ? null : <span>{health.why}</span>}
-        {health.touchedAt === null ? null : <span>tasks moved {ago(health.touchedAt, now)}</span>}
+        <span>
+          {open} of {total} open
+        </span>
       </span>
     );
   };

@@ -4,7 +4,7 @@
  */
 
 import type { AgendaAction, AgendaReplyInput } from '@ferretry/core-asks/contract/v2';
-import type { AgendaSummaryRead } from './topic-read.ts';
+import type { AgendaSummaryRead, DecisionRanking } from './topic-read.ts';
 
 export const TOPIC_TABS = ['now', 'tasks', 'decisions', 'watches', 'log'] as const;
 export type TopicTabId = (typeof TOPIC_TABS)[number];
@@ -47,7 +47,8 @@ export interface AnswerChoice {
   readonly reply: AgendaReplyInput['reply'];
 }
 
-const LATER: AnswerChoice = { key: 'later', label: 'Later', recommended: false, reply: { type: 'later' } };
+/** Keyed apart from every option id (an option may well be called `later`): one React key, and `press` finds the button it means. */
+const LATER: AnswerChoice = { key: '__later', label: 'Later', recommended: false, reply: { type: 'later' } };
 
 /**
  * What the owner may press for an action. A choice offers its options and Later; a got-it its one button and Later; a later
@@ -85,4 +86,30 @@ export const updatedAgo = (times: readonly string[], now: number): string => {
   if (age < HOUR) return `Updated ${Math.max(1, Math.floor(age / 60_000))} min ago`;
   if (age < DAY) return `Updated ${Math.floor(age / HOUR)} h ago`;
   return `Updated ${Math.floor(age / DAY)} d ago`;
+};
+
+/** The most OPEN agendas one topic read lists (Asks cuts there and does not say so): a list this long may be cut. */
+export const OPEN_AGENDAS_LISTED = 50;
+
+/** Whether the topic holds as many open agendas as a read lists, so there may be more than the page can show. */
+export const mayHaveMoreOpen = (agendas: readonly AgendaSummaryRead[]): boolean =>
+  agendas.filter(agenda => agenda.state === 'open').length >= OPEN_AGENDAS_LISTED;
+
+/**
+ * The waiting agendas in the order the owner should take them: the board's ranking first (what each frees, most first), then the ones
+ * the board does not rank, most urgent and longest waiting first.
+ */
+export const rankedWaiting = (
+  agendas: readonly AgendaSummaryRead[],
+  ranking: DecisionRanking,
+): readonly AgendaSummaryRead[] => {
+  const place = (agenda: AgendaSummaryRead): number => {
+    const at = ranking.order.indexOf(agenda.id);
+    return at === -1 ? Number.POSITIVE_INFINITY : at;
+  };
+  return [...waitingAgendas(agendas)].sort((left, right) => {
+    const l = place(left);
+    const r = place(right);
+    return l === r ? 0 : l < r ? -1 : 1;
+  });
 };

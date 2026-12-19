@@ -4,7 +4,7 @@
  */
 
 import type { ScreenProps } from '@ferretry/kernel/manifest';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { TopicPage } from '../features/agenda/topic-page.tsx';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
@@ -24,11 +24,19 @@ const writeTab = (tab: TopicTabId): void => {
   }
 };
 
+/** The address's query: read again when Back or Forward moves it, so the page follows `?tab=` on the same mount. */
+const subscribeSearch = (listener: () => void): (() => void) => {
+  globalThis.addEventListener?.('popstate', listener);
+  return () => globalThis.removeEventListener?.('popstate', listener);
+};
+const readSearch = (): string => globalThis.location?.search ?? '';
+
 export function createAgendaTopicScreen(runtime: AgendaRuntime) {
   const daemon = runtime.connection.daemonId;
   return function AgendaTopicScreen({ params }: ScreenProps) {
     const { navigate } = useRouter();
     const links = useAgendaLinks();
+    const search = useSyncExternalStore(subscribeSearch, readSearch, readSearch);
     const topic = AskIdSchema.safeParse(params.topic);
     const back = useCallback(() => navigate(links.agenda(daemon)), [navigate, links]);
     const goBack = useRef(back);
@@ -37,7 +45,7 @@ export function createAgendaTopicScreen(runtime: AgendaRuntime) {
       if (!topic.success) goBack.current();
     }, [topic.success]);
     if (!topic.success) return null;
-    const tab = new URLSearchParams(globalThis.location?.search ?? '').get('tab');
+    const tab = new URLSearchParams(search).get('tab');
     return (
       <AgendaClientContext.Provider value={runtime.client}>
         <TopicPage onBack={back} onTab={writeTab} runtime={runtime} tab={tab} topic={topic.data} />

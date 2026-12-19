@@ -370,7 +370,7 @@ describe('an agenda', () => {
         (await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: moved.etag, reply: { type: 'got-it' } }))
           .status,
       ).toBe(200);
-      // an answered agenda may have its words edited without moving on
+      // an answered agenda written again as it stands is no write at all
       const done = await readAgenda(made.id);
       const edited = jsonBody(
         await put(
@@ -379,6 +379,41 @@ describe('an agenda', () => {
         ),
       );
       expect(edited.changed).toBe(false);
+    });
+
+    test('once answered, its words and links are what the owner saw: it changes only by adding the next round', async () => {
+      const topic = await makeTopic();
+      const first = [{ action: CHOICE, after: 'Then it ships.' }];
+      const made = await makeAgenda(topic.id, first);
+      await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+        etag: made.etag,
+        reply: { type: 'choice', choice: 'now' },
+      });
+      const answered = await readAgenda(made.id);
+      const put = (agenda: object, etag = answered.etag) =>
+        send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag, agenda });
+      const same = agendaBody(topic.id, first);
+      for (const change of [
+        { title: 'Spec ready, but wider' },
+        { premise: 'other words' },
+        { context: 'other context' },
+        { links: { tasks: ['F12', 'F13'], artifacts: same.links.artifacts } },
+        { links: { tasks: ['F12'], artifacts: [] } },
+      ]) {
+        const refused = await put({ ...same, ...change });
+        expect([refused.status, refused.body]).toEqual([
+          409,
+          expect.stringContaining('answered as it stood: add a round to change it'),
+        ]);
+      }
+      // the words the owner saw are still there, and still answered
+      expect(await readAgenda(made.id)).toMatchObject({ etag: answered.etag, closedAs: 'answered' });
+      // adding the next round may change them (and reopens it: nothing that reads the yes holds until the owner answers again)
+      const next = [...first, { action: { type: 'got-it' }, after: 'It is done.' }];
+      const moved = await put({ ...agendaBody(topic.id, next), title: 'Spec ready, but wider' });
+      expect(jsonBody(moved)).toMatchObject({ changed: true });
+      expect(await readAgenda(made.id)).toMatchObject({ state: 'open', waiting: 'owner' });
+      expect((await readAgenda(made.id)).closedAs).toBeUndefined();
     });
 
     test('is closed once dismissed', async () => {

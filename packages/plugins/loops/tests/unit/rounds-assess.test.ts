@@ -298,6 +298,20 @@ describe('the judgement', () => {
   };
   const ready = { reviewer: 'fy-r1', sha: HEAD_A, verdict: 'ready' as const };
 
+  test('a verifier still pending gives no pass and never lets auto-merge be armed', () => {
+    const judged = judgeOf({
+      ...base,
+      rounds: [{ n: 1, findings: [], missed: false }],
+      verdicts: [ready],
+      pendingReviewers: ['verifier:fnd-1'],
+    });
+    expect(judged.outcome.outcome).not.toBe('pass');
+    expect(judged.mayArmAutoMerge).toBe(false);
+    const clear = judgeOf({ ...base, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] });
+    expect(clear.outcome).toEqual({ outcome: 'pass' });
+    expect(clear.mayArmAutoMerge).toBe(true);
+  });
+
   test('a clean round with a ready verdict on the head passes', () => {
     const judged = judgeOf({ ...base, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] });
     expect(judged.outcome).toEqual({ outcome: 'pass' });

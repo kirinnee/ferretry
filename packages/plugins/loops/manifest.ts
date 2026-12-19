@@ -1,4 +1,5 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
@@ -8,12 +9,14 @@ import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
 import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
 import {
+  DecisionPort,
   LOOP_CEILING_CONFIG,
   LOOP_PROJECTS_CONFIG,
   LOOPS_CONFIG,
   LOOPS_STORE,
   LoopsPort,
   LoopsWatchStartedV1,
+  TOPIC_CHECKS_SLOT,
   TOPIC_WATCHES_SLOT,
   WATCH_CONFIG,
 } from './contract/index.ts';
@@ -49,13 +52,15 @@ export default definePlugin({
   // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
   // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
   // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.
-  /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe. */
+  /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe; Decisions (E13): the Warden's decision API and cheap model, asked only when a watch's rules leave a doubt. */
   uses: {
     board: BoardPort,
+    asks: AsksPortV2,
     pulls: PullsPort,
     conversation: ConversationPort,
     placement: PlacementPort,
     runtimes: RuntimesPort,
+    decisions: DecisionPort,
   },
   provides: { loops: LoopsPort },
 
@@ -203,6 +208,15 @@ export default definePlugin({
         audit: configured,
         guard: TEXT,
         naturallyIdempotent: 'stopping rounds that already ended changes nothing',
+      }),
+      route('POST /v1/rounds/:task/rule', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
       }),
       route('GET /v1/rounds/:task/run', {
         minimum: 'operator',
@@ -379,6 +393,10 @@ export default definePlugin({
           },
           { flag: '--repo <owner/name>', help: 'the GitHub repository, to read CI by commit and branch protection' },
           { flag: '--branch <name>', help: 'the branch the work is on (needed with --repo)' },
+          {
+            flag: '--verifier <runtime>',
+            help: "the runtime of a verifier (default: the first reviewer's); it never runs on the builder's",
+          },
           { flag: '--lead <ferret>', help: "the owner names the lead; a ferret's own start is under itself" },
           { flag: '--json', help: 'print the protocol payload' },
         ],
@@ -388,6 +406,19 @@ export default definePlugin({
         args: [{ name: 'task', help: 'the task, for example F12' }],
         options: [
           { flag: '--reason <words>', help: 'why' },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round rule', {
+        summary:
+          "rule that a disputed need does not block: locked, so the same issue re-opens only with new proof (the task's lead or the owner)",
+        args: [
+          { name: 'task', help: 'the task, for example F12' },
+          { name: 'issue', help: 'the issue id shown by round show, for example iss-4' },
+        ],
+        options: [
+          { flag: '--reason <words>', help: 'why it does not block', required: true },
+          { flag: '--evidence <kind:detail>', help: 'the proof you were shown (repeatable)' },
           { flag: '--json', help: 'print the protocol payload' },
         ],
       }),
@@ -493,8 +524,13 @@ export default definePlugin({
     ],
   },
 
-  // The Watches tab of the Agenda's topic page (Work E16, `app/views/topic-watches.tsx`).
-  ui: { panels: [panel(TOPIC_WATCHES_SLOT, { id: 'topic-watches', order: 10 })] },
+  // The Watches tab of the Agenda's topic page and the checks in its Log tab (Work E16, `app/views/topic-watches.tsx`, `app/views/topic-checks.tsx`).
+  ui: {
+    panels: [
+      panel(TOPIC_WATCHES_SLOT, { id: 'topic-watches', order: 10 }),
+      panel(TOPIC_CHECKS_SLOT, { id: 'topic-checks', order: 10 }),
+    ],
+  },
 
   data: {
     state: [LOOPS_STORE],

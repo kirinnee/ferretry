@@ -357,6 +357,18 @@ export class TopicsService {
         const problem = threadProblem(stored.rounds, answered, parsed.agenda.rounds);
         if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
         const movesOn = answered && parsed.agenda.rounds.length > stored.rounds.length;
+        // The owner's reply was to the agenda AS IT STOOD: whatever trusts an answered agenda (a gate that reads its title and links)
+        // must read the same words the owner did. So an answered agenda changes only by adding the next round, which reopens it.
+        if (answered && !movesOn) {
+          const { agenda } = parsed;
+          if (
+            agenda.title !== row.title ||
+            agenda.premise !== row.why ||
+            agenda.context !== (row.context ?? '') ||
+            JSON.stringify(agenda.links) !== JSON.stringify(stored.links)
+          )
+            throw new AskRefusedError('that agenda was answered as it stood: add a round to change it', 'closed');
+        }
         const reply =
           movesOn && row.answer_json !== null
             ? {

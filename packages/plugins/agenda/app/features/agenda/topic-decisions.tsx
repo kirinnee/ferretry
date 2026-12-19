@@ -1,6 +1,6 @@
 /**
  * THE DECISIONS TAB (Work E16): the agendas on this topic that wait on the owner, the most urgent and the longest waiting first, each
- * answerable where it stands. A choice shows its options with the writer's recommendation first-marked and its reason; a got-it, a
+ * answerable where it stands. The order is the board's: what each answer frees, most first (a machine without a board orders by urgency and age). A choice shows its options with the writer's recommendation first-marked and its reason; a got-it, a
  * choice and a Later send the reply the agenda's action takes, with the etag just read, so a rewrite while it was open is refused and
  * read again, never answered blind. A form is answered with the CLI's `--values` (no field is drawn here yet).
  */
@@ -8,8 +8,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { askAge } from '../../lib/ask-time.ts';
-import { answerChoices, waitingAgendas } from '../../lib/topic-model.ts';
-import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
+import { answerChoices, mayHaveMoreOpen, rankedWaiting } from '../../lib/topic-model.ts';
+import {
+  type AgendaOpenRead,
+  type AgendaSummaryRead,
+  answerAgenda,
+  type DecisionRanking,
+  NO_RANKING,
+  readDecisionRanking,
+  readOpenAgenda,
+} from '../../lib/topic-read.ts';
 import { Button, WorkProse } from '../../shell.ts';
 
 type Phase =
@@ -24,10 +32,13 @@ const wordsOf = (failure: unknown): string =>
 function Decision({
   runtime,
   summary,
+  frees,
   onAnswered,
 }: {
   readonly runtime: AgendaRuntime;
   readonly summary: AgendaSummaryRead;
+  /** How many tasks the board says answering it frees; absent when it ranks nothing. */
+  readonly frees: number | undefined;
   readonly onAnswered: () => void;
 }) {
   const [read, setRead] = useState<AgendaOpenRead | null>(null);
@@ -69,6 +80,11 @@ function Decision({
         <h3 className="fy-topic__decision-title">{summary.title}</h3>
         <span className="fy-topic__muted">{askAge(summary.at)}</span>
       </div>
+      {frees === undefined || frees === 0 ? null : (
+        <p className="fy-topic__muted" data-frees="">
+          Answering this frees {frees} {frees === 1 ? 'task' : 'tasks'}.
+        </p>
+      )}
       {read === null ? null : <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />}
       {action?.type === 'choice' ? (
         <p className="fy-topic__why" data-why="">
@@ -111,25 +127,55 @@ function Decision({
 
 export function TopicDecisions({
   runtime,
+  topic,
   agendas,
   onAnswered,
 }: {
   readonly runtime: AgendaRuntime;
+  readonly topic: string;
   readonly agendas: readonly AgendaSummaryRead[];
   readonly onAnswered: () => void;
 }) {
-  const waiting = waitingAgendas(agendas);
+  const [ranking, setRanking] = useState<DecisionRanking>(NO_RANKING);
+  // The board ranks what each decision frees; it is read again when the agendas change (an answer, a new ask).
+  const signature = agendas.map(agenda => `${agenda.id}:${agenda.state}:${agenda.at}`).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is the re-read signal
+  useEffect(() => {
+    let live = true;
+    void readDecisionRanking(runtime.client, topic).then(found => live && setRanking(found));
+    return () => {
+      live = false;
+    };
+  }, [runtime.client, topic, signature]);
+  const waiting = rankedWaiting(agendas, ranking);
+  const more = mayHaveMoreOpen(agendas) ? (
+    <p className="fy-topic__muted" data-more-open="" role="status">
+      More agendas are open on this topic than are listed here: answer these and the rest will show.
+    </p>
+  ) : null;
   if (waiting.length === 0)
     return (
-      <p className="fy-topic__muted" data-empty="decisions" role="status">
-        Nothing on this topic waits for you.
-      </p>
+      <>
+        <p className="fy-topic__muted" data-empty="decisions" role="status">
+          Nothing on this topic waits for you.
+        </p>
+        {more}
+      </>
     );
   return (
-    <ol className="fy-topic__list" data-decisions="">
-      {waiting.map(summary => (
-        <Decision key={summary.id} onAnswered={onAnswered} runtime={runtime} summary={summary} />
-      ))}
-    </ol>
+    <>
+      {more}
+      <ol className="fy-topic__list" data-decisions="">
+        {waiting.map(summary => (
+          <Decision
+            frees={ranking.frees.get(summary.id)}
+            key={summary.id}
+            onAnswered={onAnswered}
+            runtime={runtime}
+            summary={summary}
+          />
+        ))}
+      </ol>
+    </>
   );
 }

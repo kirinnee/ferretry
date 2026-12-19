@@ -6,14 +6,16 @@
  *   Tasks      the topic's tasks in the nine Work lanes (Board's panel in `agenda.topic-tasks`)
  *   Decisions  the agendas that wait on the owner, answerable in place
  *   Watches    the watches on the topic's tasks (Loops' panel in `agenda.topic-watches`)
- *   Log        the agendas that ended
+ *   Log        the agendas that ended, and the checks of the topic's watches (Loops' panel in `agenda.topic-checks`), newest first;
+ *              what the tasks did (card history) arrives with E20b's one history read
  *
  * Tasks and watches are another plugin's: this page offers the slots and draws nothing of theirs. With neither installed those
  * two tabs say so. The tab is in the address (`?tab=`) so a link and a reload keep it.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  AGENDA_TOPIC_CHECKS_SLOT,
   AGENDA_TOPIC_TASKS_SLOT,
   AGENDA_TOPIC_HEALTH_SLOT,
   AGENDA_TOPIC_WATCHES_SLOT,
@@ -21,6 +23,7 @@ import {
 import { useTopic } from '../../hooks/use-topic.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import {
+  mayHaveMoreOpen,
   parseTopicTab,
   TOPIC_TAB_LABEL,
   TOPIC_TABS,
@@ -68,6 +71,21 @@ function SlotTab({
   );
 }
 
+/** A line another plugin may add to a tab: its slot when a panel fills it, else nothing. */
+function OptionalSlot({
+  daemon,
+  slot,
+  topic,
+}: {
+  readonly daemon: string;
+  readonly slot: string;
+  readonly topic: string;
+}) {
+  return useSlotHasUsablePanels(daemon, slot) ? (
+    <PanelSlot daemon={daemon} props={{ topic }} slot={slot} subject={topic} />
+  ) : null;
+}
+
 function Now({ read }: { readonly read: TopicReadView }) {
   const { topic } = read;
   return (
@@ -95,6 +113,8 @@ function Now({ read }: { readonly read: TopicReadView }) {
 export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTab, now }: TopicPageProps) {
   const { state, reload } = useTopic(runtime, id);
   const [chosen, setChosen] = useState<TopicTabId>(() => parseTopicTab(wanted));
+  // The address moved to another `?tab=` on this same mount (Back, Forward, a link): the page follows it.
+  useEffect(() => setChosen(parseTopicTab(wanted)), [wanted]);
   const daemon = runtime.connection.daemonId;
   const pick = useCallback(
     (next: TopicTabId) => {
@@ -155,6 +175,7 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
             {each === 'decisions' && waiting > 0 ? (
               <span className="kt-badge" data-count="">
                 {waiting}
+                {mayHaveMoreOpen(topic.agendas) ? '+' : ''}
               </span>
             ) : null}
           </button>
@@ -176,7 +197,7 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
           />
         ) : null}
         {chosen === 'decisions' ? (
-          <TopicDecisions agendas={topic.agendas} onAnswered={reload} runtime={runtime} />
+          <TopicDecisions agendas={topic.agendas} onAnswered={reload} runtime={runtime} topic={id} />
         ) : null}
         {chosen === 'watches' ? (
           <SlotTab
@@ -187,7 +208,13 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
           />
         ) : null}
         {chosen === 'log' ? (
-          <TopicLog agendas={topic.agendas} moreClosed={topic.moreClosed} runtime={runtime} topic={id} />
+          <TopicLog
+            agendas={topic.agendas}
+            checks={<OptionalSlot daemon={daemon} slot={AGENDA_TOPIC_CHECKS_SLOT} topic={id} />}
+            moreClosed={topic.moreClosed}
+            runtime={runtime}
+            topic={id}
+          />
         ) : null}
       </section>
     </main>

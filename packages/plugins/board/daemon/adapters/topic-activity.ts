@@ -3,7 +3,7 @@ import { TOPIC_ASK_SQL } from './store/board-db-schema.ts';
 import type { BoardDb } from './store/lazy-db.ts';
 
 /** Edges a tree is walked down from its top task, at most (the tree's own depth cap is 64: past it nothing is below). */
-const WALK = 66;
+export const WALK = 66;
 
 /**
  * How many tasks still run on a topic: the OPEN tasks whose EFFECTIVE topic it is, plus every task of that tree (any lane: closed,

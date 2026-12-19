@@ -8,7 +8,9 @@ import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing'
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
-import { quietLine, readTopicWatches } from '../../app/lib/topic-watches.ts';
+import { joinTopicWatches, topicWatchesState } from '../../app/lib/topic-share.ts';
+import { MAX_TOPIC_CHECKS, quietLine, readTopicWatches, topicChecks } from '../../app/lib/topic-watches.ts';
+import { topicChecksPanel } from '../../app/views/topic-checks.tsx';
 import { topicWatches } from '../../app/views/topic-watches.tsx';
 import { createSurfaces } from '../../app/views/surfaces.tsx';
 import { spec } from '../support/watch-rig.ts';
@@ -22,9 +24,17 @@ afterEach(async () => {
 });
 
 const task = (id: string, kind: string | undefined) => ({
-  ...(kind === undefined ? {} : { work: { kind, stage: 'work' } }),
   id,
   title: `Task ${id}`,
+  parent: null,
+  lane: 'doing',
+  stage: kind === undefined ? null : 'work',
+  kind: kind ?? null,
+  owner: 'lead',
+  assignee: null,
+  open: true,
+  waits: [],
+  children: [],
 });
 
 const row = (id: string, over: Record<string, unknown> = {}) => ({
@@ -57,7 +67,16 @@ const daemon = (tasks: ReturnType<typeof task>[], watches: Record<string, unknow
     client: {
       call: async (route: string, init?: { params?: Record<string, string> }) => {
         asked.push(route);
-        if (route === 'GET /v1/board/topics/:ask') return { ask: 'A7', tasks, more: false };
+        if (route === 'GET /v1/board/topics/:ask')
+          return {
+            topic: { id: 'A7', title: 'A topic', state: 'open' },
+            top: tasks.map(each => each.id),
+            tasks,
+            lanes: {},
+            counts: { total: tasks.length, open: tasks.length, closed: 0 },
+            todo: [],
+            truncated: false,
+          };
         const answer = watches[init?.params?.task ?? ''];
         if (typeof answer === 'number') throw Object.assign(new Error('refused'), { status: answer });
         if (answer === 'dropped') throw 'the session dropped';
@@ -197,7 +216,159 @@ describe('the Watches panel', () => {
 });
 
 describe('the half', () => {
-  it('builds the one panel over the machine’s client', () => {
-    expect(Object.keys(createSurfaces({ call: async () => ({}) } as never).panels)).toEqual(['topic-watches']);
+  it('builds the two panels over the machine’s client', () => {
+    expect(Object.keys(createSurfaces({ call: async () => ({}) } as never).panels)).toEqual([
+      'topic-watches',
+      'topic-checks',
+    ]);
+  });
+});
+
+const checkRow = (at: string, outcome: 'quiet' | 'wake' = 'quiet') => ({
+  tickAt: at,
+  at,
+  outcome,
+  reason: 'quiet',
+});
+
+describe('the checks of the topic’s watches (the Log tab)', () => {
+  it('lists every watch’s recent checks newest first, a tie by task id, and leaves out a watch that never ran', async () => {
+    const world = daemon([task('F1', 'watch'), task('F2', 'watch'), task('F3', 'watch'), task('F10', 'watch')], {
+      F1: row('F1', { recent: [checkRow('2026-12-18T10:00:00.000Z'), checkRow('2026-12-18T08:00:00.000Z', 'wake')] }),
+      F2: row('F2', { recent: [checkRow('2026-12-18T09:00:00.000Z')] }),
+      F3: 404,
+      F10: row('F10', { recent: [checkRow('2026-12-18T10:00:00.000Z')] }),
+    });
+    const { checks, more } = topicChecks(await readTopicWatches(world.client as never, 'A7'));
+    expect(checks.map(each => [each.task.id, each.check.at])).toEqual([
+      ['F1', '2026-12-18T10:00:00.000Z'],
+      ['F10', '2026-12-18T10:00:00.000Z'],
+      ['F2', '2026-12-18T09:00:00.000Z'],
+      ['F1', '2026-12-18T08:00:00.000Z'],
+    ]);
+    expect(more).toBe(false);
+  });
+
+  it('cuts the list at a bound and says so', async () => {
+    const recent = Array.from({ length: 20 }, (_, n) => checkRow(new Date(Date.UTC(2026, 11, 18, 0, n)).toISOString()));
+    const ids = ['F1', 'F2', 'F3'];
+    const world = daemon(
+      ids.map(id => task(id, 'watch')),
+      Object.fromEntries(ids.map(id => [id, row(id, { recent })])),
+    );
+    const { checks, more } = topicChecks(await readTopicWatches(world.client as never, 'A7'));
+    expect(checks.length).toBe(MAX_TOPIC_CHECKS);
+    expect(more).toBe(true);
+  });
+
+  const drawChecks = async (client: unknown): Promise<HTMLElement> => {
+    const Panel = topicChecksPanel(client as never) as (props: PanelProps) => ReactNode;
+    mounted = await mount(
+      <RouterProvider>
+        <Panel {...({ subject: 'A7' } as PanelProps)} />
+      </RouterProvider>,
+    );
+    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    return mounted.container as HTMLElement;
+  };
+
+  it('draws each check with its task, when and what it said', async () => {
+    const root = await drawChecks(
+      daemon([task('F1', 'watch')], {
+        F1: row('F1', { recent: [checkRow('2026-12-18T19:00:00.000Z', 'wake'), checkRow('2026-12-18T18:00:00.000Z')] }),
+      }).client,
+    );
+    const rows = [...root.querySelectorAll('[data-check]')];
+    expect(rows.map(each => each.getAttribute('data-outcome'))).toEqual(['wake', 'quiet']);
+    expect(rows[0]?.textContent).toContain('woke the lead');
+    expect(rows[1]?.textContent).toContain('quiet');
+    expect(rows[0]?.querySelector('a')?.getAttribute('href')).toContain('/task/F1');
+    expect(root.querySelector('.fy-watch__more')).toBeNull();
+  });
+
+  it('says older checks are left out when the list was cut', async () => {
+    const recent = Array.from({ length: 20 }, (_, n) => checkRow(new Date(Date.UTC(2026, 11, 18, 0, n)).toISOString()));
+    const ids = ['F1', 'F2', 'F3'];
+    const root = await drawChecks(
+      daemon(
+        ids.map(id => task(id, 'watch')),
+        Object.fromEntries(ids.map(id => [id, row(id, { recent })])),
+      ).client,
+    );
+    expect(root.querySelector('.fy-watch__more')?.textContent).toBe('Older checks are not listed here.');
+  });
+
+  it('draws nothing while reading, when the read failed, or when no watch has checked', async () => {
+    expect(
+      (await drawChecks({ call: () => new Promise(() => undefined) })).querySelector('[data-topic-checks]'),
+    ).toBeNull();
+    await mounted?.unmount();
+    const failing = {
+      call: async () => {
+        throw new Error('no board');
+      },
+    };
+    expect((await drawChecks(failing)).querySelector('[data-topic-checks]')).toBeNull();
+    await mounted?.unmount();
+    expect(
+      (await drawChecks(daemon([task('F1', 'watch')], { F1: row('F1', { recent: [] }) }).client)).querySelector(
+        '[data-topic-checks]',
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('one read for both panels, read again while the page is open', () => {
+  it('reads the topic once for any number of panels, again on focus, and stops with the last one', async () => {
+    const world = daemon([task('F1', 'watch')], { F1: row('F1') });
+    const Watches = topicWatches(world.client as never) as (props: PanelProps) => ReactNode;
+    const Checks = topicChecksPanel(world.client as never) as (props: PanelProps) => ReactNode;
+    mounted = await mount(
+      <RouterProvider>
+        <Watches {...({ subject: 'A7' } as PanelProps)} />
+        <Checks {...({ subject: 'A7' } as PanelProps)} />
+      </RouterProvider>,
+    );
+    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    const topicReads = (): number => world.asked.filter(route => route === 'GET /v1/board/topics/:ask').length;
+    expect(topicReads()).toBe(1);
+    await interact(() => void globalThis.dispatchEvent(new Event('focus')));
+    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(topicReads()).toBe(2);
+    await mounted.unmount();
+    mounted = null;
+    await interact(() => void globalThis.dispatchEvent(new Event('focus')));
+    expect(topicReads()).toBe(2);
+  });
+
+  it('never lets an older answer overwrite a newer one, and says reading for a topic nobody reads', async () => {
+    let slow = true;
+    const client = {
+      call: async (route: string, init?: { params?: Record<string, string> }) => {
+        if (route === 'GET /v1/board/topics/:ask') {
+          const first = slow;
+          slow = false;
+          if (first) await new Promise(resolve => setTimeout(resolve, 60));
+          return {
+            topic: { id: 'A7', title: 'A', state: 'open' },
+            top: [],
+            tasks: first ? [task('F1', 'watch')] : [task('F1', 'watch'), task('F2', 'watch')],
+            lanes: {},
+            counts: { total: 1, open: 1, closed: 0 },
+            todo: [],
+            truncated: false,
+          };
+        }
+        return row(init?.params?.task ?? 'F1');
+      },
+    };
+    expect(topicWatchesState(client as never, 'A7').kind).toBe('reading');
+    const leave = joinTopicWatches(client as never, 'A7', () => undefined);
+    await interact(() => void globalThis.dispatchEvent(new Event('focus')));
+    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
+    const state = topicWatchesState(client as never, 'A7');
+    expect(state.kind === 'ready' ? state.watches.length : -1).toBe(2);
+    leave();
+    expect(topicWatchesState(client as never, 'A7').kind).toBe('reading');
   });
 });

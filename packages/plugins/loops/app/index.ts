@@ -7,7 +7,7 @@ import { lazyComponent } from './lazy.ts';
 const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'surfaces'}.tsx`);
 
 /**
- * Loops' app half: the Watches tab of the Agenda's topic page (`agenda.topic-watches`, Work E16). The list, a loop, its runs and the
+ * Loops' app half: the Watches tab of the Agenda's topic page (`agenda.topic-watches`) and the checks in its Log tab (`agenda.topic-checks`), Work E16. The list, a loop, its runs and the
  * settings are still to come (L4), so it declares no screen.
  */
 export default implementApp(manifest, {
@@ -27,6 +27,9 @@ export default implementApp(manifest, {
       panels: {
         'topic-watches': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['topic-watches'] as AppComponent<PanelProps>,
+        ),
+        'topic-checks': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['topic-checks'] as AppComponent<PanelProps>,
         ),
       },
     };

@@ -19,6 +19,9 @@ const statusOf = (failure: unknown): number | undefined =>
     ? (failure as { status: number }).status
     : undefined;
 
+/** How often a topic is read again when the client has no event stream to say something moved. */
+const TOPIC_REFRESH_MS = 30_000;
+
 export function useTopic(
   runtime: AgendaRuntime,
   id: string,
@@ -42,7 +45,14 @@ export function useTopic(
     const off = (
       client as { subscribe?: (event: typeof AsksChangedV2, listener: () => void) => () => void }
     ).subscribe?.(AsksChangedV2, reload);
-    return () => off?.();
+    if (off !== undefined) return off;
+    // No event stream on this client: read again on an interval and when the window gets focus, rather than never.
+    const timer = setInterval(reload, TOPIC_REFRESH_MS);
+    globalThis.addEventListener?.('focus', reload);
+    return () => {
+      clearInterval(timer);
+      globalThis.removeEventListener?.('focus', reload);
+    };
   }, [client, reload]);
   return { state, reload };
 }

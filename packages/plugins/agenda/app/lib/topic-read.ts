@@ -84,3 +84,39 @@ export const answerAgenda = async (
     headers: requestIdHeaders(requestId),
   });
 };
+
+const DECISIONS_RANKED = 'GET /v1/board/work/decisions';
+
+/**
+ * What this page reads of Board's ranked decisions (`GET /v1/board/work/decisions?topic=`): which agenda each decision is asked in, and how
+ * much it frees. Board's own schema checks the rest; a field it adds is not Agenda's to refuse, and Agenda imports nothing of Board's.
+ */
+const RankedDecisionsReadSchema = z.object({
+  decisions: z.array(
+    z.looseObject({
+      ask: z.looseObject({ id: AskIdSchema }).nullable(),
+      frees: z.array(z.string()),
+    }),
+  ),
+});
+
+/** How many tasks each agenda's decision frees, and in what order the board ranks them (first = most). Empty when the board says nothing. */
+export interface DecisionRanking {
+  readonly order: readonly string[];
+  readonly frees: ReadonlyMap<string, number>;
+}
+
+export const NO_RANKING: DecisionRanking = { order: [], frees: new Map() };
+
+/** The board's ranking of the topic's decisions. A machine without a board, or a board that cannot answer, gives {@link NO_RANKING}: the page then orders by urgency and age. */
+export const readDecisionRanking = async (client: AgendaCall, topic: string): Promise<DecisionRanking> => {
+  try {
+    const read = RankedDecisionsReadSchema.parse(await agendaCall(client, DECISIONS_RANKED, { query: { topic } }));
+    const asked = read.decisions.flatMap(decision =>
+      decision.ask === null ? [] : [{ id: decision.ask.id, n: decision.frees.length }],
+    );
+    return { order: asked.map(each => each.id), frees: new Map(asked.map(each => [each.id, each.n] as const)) };
+  } catch {
+    return NO_RANKING;
+  }
+};

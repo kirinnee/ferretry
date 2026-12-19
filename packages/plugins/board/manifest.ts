@@ -41,6 +41,7 @@ import {
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
+  TOPIC_SPLIT_AUDIT,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   CardMoved,
@@ -139,15 +140,6 @@ export default definePlugin({
         capability: fleetUse,
         noStore: true,
         compress: true,
-        audit: read,
-        guard: taskText,
-      }),
-      // The tasks one topic holds (Work E16), each as the board's own view; the topic page draws its Tasks tab and health line from it.
-      route('GET /v1/board/topics/:ask', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: fleetUse,
-        noStore: true,
         audit: read,
         guard: taskText,
       }),
@@ -255,6 +247,52 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // Work (E2): the triage record, and a move to another stage. The same grant, audit and keyed replay as any act on a task.
+      route('POST /v1/board/tasks/:taskId/triage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/stage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // Work wiring E7b: a topic's tree and live to-do list, a split that moves its top tasks, and the owner's decisions ranked by what they free.
+      route('GET /v1/board/topics/:ask', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      route('POST /v1/board/topics/:ask/move', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TOPIC_SPLIT_AUDIT },
+        guard: taskText,
+        naturallyIdempotent:
+          'names the tasks and the topic they go to: a task already there is left as it is, so a repeat moves nothing twice',
+      }),
+      route('GET /v1/board/work/decisions', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       route('POST /v1/board/skip', {
         minimum: 'operator',
         caller: 'any',
@@ -353,6 +391,46 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--md', help: 'render the board as markdown' },
+        ],
+      }),
+      verb('board decisions', {
+        summary: 'the owner’s open decisions, ranked by how much work each frees',
+        args: [],
+        options: [
+          { flag: '--topic <ask>', help: 'only decisions on this topic (A12)' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('topic tasks', {
+        summary: 'a topic’s tasks: lanes, counts and the live to-do list',
+        args: [{ name: 'topic', help: 'the topic’s ask id: A12' }],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('topic split', {
+        summary: 'suggest splitting a topic: raises ONE agenda for the owner (Split / Not now)',
+        args: [
+          { name: 'topic', help: 'the topic’s ask id: A12' },
+          { name: 'tasks', help: 'the top tasks that would move: &F21 &F22', variadic: true },
+        ],
+        options: [
+          { flag: '--title <text>', help: 'what the new topic is called' },
+          { flag: '--why <text>', help: 'why it should split: one or two sentences the owner reads' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('topic move', {
+        summary: 'move top tasks onto another topic: the owner, or the lead with the owner’s yes',
+        args: [
+          { name: 'topic', help: 'the topic they leave: A12' },
+          { name: 'tasks', help: 'the top tasks to move: &F21 &F22', variadic: true },
+        ],
+        options: [
+          { flag: '--to <ask>', help: 'the topic they go to (make it first with fy topic new)' },
+          {
+            flag: '--agenda <ask>',
+            help: 'the agenda the owner answered Split (a ferret needs it; the owner does not)',
+          },
+          { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
       verb('board status', {
@@ -527,6 +605,73 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--reason <why>', help: 'why it moved; required for a move back' },
+        ],
+      }),
+      verb('task triage', {
+        summary: 'write a task’s triage: its kind, size, risk and how clear it is',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '-f, --file <path>',
+            help: 'read the whole triage record from a YAML or JSON file (- reads standard input)',
+          },
+          { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
+          { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
+          { flag: '--risk <level>', help: 'one of low | medium | high; risk outranks size' },
+          {
+            flag: '--tag <tag>',
+            help: 'a risk tag: data | security | money | prod | contract | hard-to-undo | multi-repo (repeatable) (default: [])',
+          },
+          {
+            flag: '--no <question>',
+            help: 'a clarity question answered NO (every other one is yes): doneCheckable | placeKnown | approachKnown | inputsReachable | noBlockingUnknowns | easyToUndo (repeatable) (default: [])',
+          },
+          {
+            flag: '--goal-unclear',
+            help: 'the goal itself is unclear (with a no on doneCheckable or noBlockingUnknowns: vague)',
+          },
+          {
+            flag: '--assume <text>',
+            help: 'an assumption that does not block the work, at most 80 characters (repeatable) (default: [])',
+          },
+          {
+            flag: '--assume-blocking <text>',
+            help: 'an assumption the work cannot go on without, at most 80 characters (repeatable) (default: [])',
+          },
+          {
+            flag: '--discovery <inquiry>',
+            help: 'an inquiry discovery must run: investigation | survey | scoping | evaluation | spike | risk-review (repeatable) (default: [])',
+          },
+          { flag: '--emergency', help: 'prod is down, data is being lost or a secret leaked: mitigate first' },
+          {
+            flag: '--perf <parameter>',
+            help: 'a performance parameter, most important first (repeatable) (default: [])',
+          },
+          { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
+        ],
+      }),
+      verb('task stage', {
+        summary:
+          'move a task to another stage (triage, discovery, spec, plans, work, built, proven, done, parked, stalled)',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'stage', help: 'the stage to move to' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--reason <why>', help: 'why it moved; the history keeps this' },
+          { flag: '--clear', help: 'while in discovery: it ended clear (every blocking assumption settled)' },
+          {
+            flag: '--settle <assumption>',
+            help: 'while in discovery: an assumption settled, by its exact text (repeatable) (default: [])',
+          },
+          {
+            flag: '--discovery-file <path>',
+            help: 'while in discovery: what it found, as YAML or JSON: outcome (clear, inconclusive or fanned-out), settle and add',
+          },
         ],
       }),
       verb('task progress', {

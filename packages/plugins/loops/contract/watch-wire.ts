@@ -145,3 +145,5 @@ export type { WatchSpec };
  * (`agenda/contract/slots.ts`: Loops imports nothing of Agenda's, and a test in Agenda pairs the two names).
  */
 export const TOPIC_WATCHES_SLOT = 'agenda.topic-watches' as const;
+/** The Log tab's checks: the recent checks of the topic's watches, newest first. */
+export const TOPIC_CHECKS_SLOT = 'agenda.topic-checks' as const;

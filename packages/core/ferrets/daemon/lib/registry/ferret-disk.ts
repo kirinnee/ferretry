@@ -8,6 +8,7 @@ import {
   type FerretSummary,
   type FerretWaiting,
   FerretWaitFiles,
+  type FerretWorking,
 } from '../../../contract/index.ts';
 import { type FerretRegistry, summaryOf } from './registry.ts';
 
@@ -20,6 +21,7 @@ export interface FerretDocuments {
   readonly record: FerretRecord;
   readonly details?: FerretDetails;
   readonly waiting?: FerretWaiting;
+  readonly working?: FerretWorking;
   readonly finishedAt?: string;
   /** A document that exists but could not be read: the roster is not whole, and the caller says so. */
   readonly unreadable: readonly string[];
@@ -46,6 +48,7 @@ export async function readFerretDocuments(state: Pick<StatePort, 'read'>, id: st
       record: record.value,
       ...(details.ok && details.value !== undefined ? { details: details.value } : {}),
       ...(wait.ok && wait.value?.waiting !== undefined ? { waiting: wait.value.waiting } : {}),
+      ...(wait.ok && wait.value?.working !== undefined ? { working: wait.value.working } : {}),
       ...(wait.ok && wait.value?.finishedAt !== undefined ? { finishedAt: wait.value.finishedAt } : {}),
       unreadable,
     },
@@ -57,6 +60,7 @@ export function holdDocuments(registry: FerretRegistry, documents: FerretDocumen
   registry.put(documents.record);
   if (documents.details !== undefined) registry.putDetails(documents.record.id, documents.details);
   if (documents.waiting !== undefined) registry.putWaiting(documents.record.id, documents.waiting);
+  if (documents.working !== undefined) registry.putWorking(documents.record.id, documents.working);
   if (documents.finishedAt !== undefined) registry.putFinished(documents.record.id, documents.finishedAt);
 }
 
@@ -106,7 +110,7 @@ export function archivedSummaryReader(
     if (read.kind !== 'read') return undefined;
     // The purge may have begun while the documents were read: a half-deleted ferret is not offered.
     if (registry.lineage.isPurged(ferret)) return undefined;
-    const { record, details, waiting, finishedAt } = read.documents;
-    return summaryOf(record, details, waiting, finishedAt);
+    const { record, details, waiting, finishedAt, working } = read.documents;
+    return summaryOf(record, details, waiting, finishedAt, working);
   };
 }

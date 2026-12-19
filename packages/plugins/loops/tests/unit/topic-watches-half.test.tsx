@@ -16,11 +16,21 @@ afterEach(async () => {
 });
 
 describe('the app half', () => {
-  it('names its one panel and draws it, lazily, from the client it was built with', async () => {
-    const client = { call: async () => ({ ask: 'A7', tasks: [], more: false }) } as never;
+  it('names its two panels and draws the first, lazily, from the client it was built with', async () => {
+    const client = {
+      call: async () => ({
+        topic: { id: 'A7', title: 'A', state: 'open' },
+        top: [],
+        tasks: [],
+        lanes: {},
+        counts: { total: 0, open: 0, closed: 0 },
+        todo: [],
+        truncated: false,
+      }),
+    } as never;
     const half = app.build?.({ manifest, client });
     expect(Object.keys(half?.screens ?? {})).toEqual([]);
-    expect(Object.keys(half?.panels ?? {})).toEqual(['topic-watches']);
+    expect(Object.keys(half?.panels ?? {})).toEqual(['topic-watches', 'topic-checks']);
     const Panel = half?.panels['topic-watches'] as AppComponent<PanelProps>;
     view = await mount(
       createElement(

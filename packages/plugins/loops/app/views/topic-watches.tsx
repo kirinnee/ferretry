@@ -5,22 +5,11 @@
 
 import { RouteLink } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useState } from 'react';
-import { quietLine, readTopicWatches, type TopicWatch } from '../lib/topic-watches.ts';
-
-type State =
-  | { readonly kind: 'reading' }
-  | { readonly kind: 'ready'; readonly watches: readonly TopicWatch[] }
-  | { readonly kind: 'failed' };
-
-const pacific = (instant: string): string =>
-  new Date(instant).toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'America/Los_Angeles',
-  });
+import type { ReactNode } from 'react';
+import { useTopicWatches } from '../hooks/use-topic-watches.ts';
+import { quietLine, type TopicWatch } from '../lib/topic-watches.ts';
+import { pacific } from './pacific.ts';
+import './topic-watches.css';
 
 const WINDOW_WORDS = {
   running: 'The window is open.',
@@ -68,17 +57,7 @@ function WatchRowView({ item }: { readonly item: TopicWatch }) {
 export const topicWatches = (client: Pick<PluginClient, 'call'>): AppComponent<PanelProps> =>
   function TopicWatches({ subject }: PanelProps): ReactNode {
     const ask = subject ?? '';
-    const [state, setState] = useState<State>({ kind: 'reading' });
-    useEffect(() => {
-      let live = true;
-      readTopicWatches(client, ask).then(
-        watches => live && setState({ kind: 'ready', watches }),
-        () => live && setState({ kind: 'failed' }),
-      );
-      return () => {
-        live = false;
-      };
-    }, [ask]);
+    const state = useTopicWatches(client, ask);
     if (state.kind === 'reading') return <p role="status">Reading the watches…</p>;
     if (state.kind === 'failed') return <p role="alert">The watches of this topic could not be read.</p>;
     if (state.watches.length === 0)

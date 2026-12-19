@@ -1,9 +1,9 @@
 /**
  * THE LOG TAB (Work E16): the agendas on this topic that ended, newest first, how each ended and when; "Earlier" reads the next page of
- * closed agendas the topic read says exist (`moreClosed`). What the tasks did, and their checks, is on the task's own page.
+ * closed agendas the topic read says exist (`moreClosed`). The checks of the topic's watches follow (Loops fills them); what the tasks did, the card history, arrives with E20b's one history read.
  */
 
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { endedAgendas } from '../../lib/topic-model.ts';
@@ -15,8 +15,11 @@ export function TopicLog({
   topic,
   agendas,
   moreClosed,
+  checks,
 }: {
   readonly runtime: AgendaRuntime;
+  /** The watch checks other plugins add (Loops, in a slot), newest first; shown under the ended agendas. */
+  readonly checks?: ReactNode;
   readonly topic: string;
   readonly agendas: readonly AgendaSummaryRead[];
   readonly moreClosed: string | undefined;
@@ -42,9 +45,12 @@ export function TopicLog({
   };
   if (shown.length === 0)
     return (
-      <p className="fy-topic__muted" data-empty="log" role="status">
-        Nothing on this topic has ended yet.
-      </p>
+      <div className="fy-topic__log" data-log="">
+        <p className="fy-topic__muted" data-empty="log" role="status">
+          Nothing on this topic has ended yet.
+        </p>
+        {checks}
+      </div>
     );
   return (
     <div className="fy-topic__log" data-log="">
@@ -68,6 +74,7 @@ export function TopicLog({
           The earlier agendas could not be read.
         </p>
       ) : null}
+      {checks}
     </div>
   );
 }

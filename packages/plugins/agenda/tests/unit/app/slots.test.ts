@@ -5,10 +5,11 @@ import {
   CONVERSATION_ABOVE_COMPOSER_SLOT,
 } from '@ferretry/plugin-conversation/contract';
 import { TOPIC_TASKS_SLOT, TOPIC_HEALTH_SLOT } from '@ferretry/plugin-board/contract';
-import { TOPIC_WATCHES_SLOT } from '@ferretry/plugin-loops/contract';
+import { TOPIC_CHECKS_SLOT, TOPIC_WATCHES_SLOT } from '@ferretry/plugin-loops/contract';
 import {
   AGENDA_BANNER_SLOT,
   AGENDA_CONVERSATION_SLOT,
+  AGENDA_TOPIC_CHECKS_SLOT,
   AGENDA_TOPIC_TASKS_SLOT,
   AGENDA_TOPIC_HEALTH_SLOT,
   AGENDA_TOPIC_WATCHES_SLOT,
@@ -39,8 +40,10 @@ describe('the slots Agenda offers on the topic page and Board and Loops fill (Wo
     expect(TOPIC_TASKS_SLOT).toBe(AGENDA_TOPIC_TASKS_SLOT);
     expect(TOPIC_HEALTH_SLOT).toBe(AGENDA_TOPIC_HEALTH_SLOT);
     expect(TOPIC_WATCHES_SLOT).toBe(AGENDA_TOPIC_WATCHES_SLOT);
+    expect(TOPIC_CHECKS_SLOT).toBe(AGENDA_TOPIC_CHECKS_SLOT);
     expect(panelsInSlot(AGENDA_TOPIC_TASKS_SLOT)).toEqual(['board.topic-tasks']);
     expect(panelsInSlot(AGENDA_TOPIC_HEALTH_SLOT)).toEqual(['board.topic-health']);
     expect(panelsInSlot(AGENDA_TOPIC_WATCHES_SLOT)).toEqual(['loops.topic-watches']);
+    expect(panelsInSlot(AGENDA_TOPIC_CHECKS_SLOT)).toEqual(['loops.topic-checks']);
   });
 });

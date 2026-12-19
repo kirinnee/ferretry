@@ -54,11 +54,13 @@ export interface TopicWorld {
   agendas: Record<string, AgendaOpenRead>;
   closed: { agendas: AgendaSummaryRead[]; next?: string } | { status: number };
   answer: { status: number; message?: string } | undefined;
+  /** Board's ranked decisions for the topic: its answer, or a status to refuse with (a machine with no board is 404). */
+  ranking: unknown;
   /** Notifies every `asks.v2.changed` listener. */
   changed: () => void;
 }
 
-export const topicWorld = (): TopicWorld => {
+export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): TopicWorld => {
   const listeners = new Set<() => void>();
   const asked: TopicWorld['asked'] = [];
   const world = {
@@ -67,6 +69,7 @@ export const topicWorld = (): TopicWorld => {
     agendas: {},
     closed: { agendas: [] },
     answer: undefined,
+    ranking: { status: 404 },
   } as unknown as TopicWorld;
   const refuse = (status: number, message = 'refused'): never => {
     throw Object.assign(new Error(message), { status, code: 'refused' });
@@ -89,6 +92,10 @@ export const topicWorld = (): TopicWorld => {
         if ('status' in world.closed) return refuse(world.closed.status);
         return world.closed;
       }
+      if (route === 'GET /v1/board/work/decisions') {
+        const ranking = world.ranking as { status?: number };
+        return typeof ranking.status === 'number' ? refuse(ranking.status) : world.ranking;
+      }
       if (route === 'POST /v1/agendas/:id/answer') {
         if (world.answer?.status === 0) throw 'the session dropped';
         if (world.answer !== undefined) return refuse(world.answer.status, world.answer.message);
@@ -101,6 +108,7 @@ export const topicWorld = (): TopicWorld => {
       return () => void listeners.delete(listener);
     },
   };
+  if (options.noSubscribe === true) delete (client as { subscribe?: unknown }).subscribe;
   Object.assign(world, {
     runtime: { client, connection: { daemonId: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } },
     changed: () => {

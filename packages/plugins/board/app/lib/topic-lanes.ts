@@ -1,33 +1,66 @@
 /**
- * THE TOPIC PAGE'S TASKS, AS PLAIN VALUES (Work E16): the tasks of one topic grouped into the nine Work lanes, and the one-line health
- * the page's header shows. The daemon decided each task's lane and badges; this file only groups and counts. It reads no clock (the
- * caller passes `now`) and no network.
+ * THE TOPIC PAGE'S TASKS, AS PLAIN VALUES (Work E16): the topic's tree grouped into the nine Work lanes, a child shown under its parent,
+ * and the one-line health the page's header shows. The daemon decided each task's lane and what it waits on (`GET /v1/board/topics/:ask`);
+ * this file only groups and counts. It reads no clock and no network.
  *
- * HEALTH is a plain reading of the badges, never a score:
+ * HEALTH is a plain reading of the tree, never a score:
  *   Off track   a task failed (its deadline passed while it waited or ran)
- *   At risk     a task is blocked, waits on something that can no longer free it, is stalled, or waits on the owner
+ *   At risk     an open task is stalled, waits on something, or waits on the owner
  *   On track    none of those
  * A topic with no task has no health: there is nothing to read.
  */
 
-import { type TaskView, WORK_LANES, type WorkBadge, type WorkLane, type WorkLaneId } from '../../contract/index.ts';
+import { WORK_LANES, type TopicTask, type WorkLane } from '../../contract/index.ts';
+
+/** One task in its lane: how deep it sits under another task of the topic, and that parent's title. */
+export interface TopicRow {
+  readonly task: TopicTask;
+  /** 0 for a top task; 1 for its child, and so on (capped, so a deep tree still fits a phone). */
+  readonly depth: number;
+  /** The title of the task it hangs under, when that task is in the tree. */
+  readonly under: string | null;
+}
 
 export interface LaneGroup {
   readonly lane: WorkLane;
-  readonly tasks: readonly TaskView[];
+  readonly rows: readonly TopicRow[];
 }
 
-const HOLDING_BACK: readonly WorkBadge[] = ['blocked', 'dangling', 'stalled', 'needs-you'];
+/** The deepest indent drawn: past this a child sits at the same step, and still names its parent. */
+const MAX_DEPTH = 3;
 
-/** The lane a task stands in: the daemon's, or New for a task from a daemon that sends none. */
-const laneOf = (task: Pick<TaskView, 'lane'>): WorkLaneId => task.lane ?? 'new';
+const byId = (left: { readonly id: string }, right: { readonly id: string }): number =>
+  left.id.localeCompare(right.id, 'en', { numeric: true });
+
+/** How many tasks of the tree sit above this one; a cycle (which the board refuses) stops at the first repeat. */
+const depthOf = (task: TopicTask, byTask: ReadonlyMap<string, TopicTask>): number => {
+  const seen = new Set<string>([task.id]);
+  let depth = 0;
+  for (let up = task.parent; up !== null && !seen.has(up); up = byTask.get(up)?.parent ?? null) {
+    if (!byTask.has(up)) break;
+    seen.add(up);
+    depth += 1;
+  }
+  return Math.min(depth, MAX_DEPTH);
+};
 
 /** The nine lanes in board order, each with the tasks standing in it (oldest id first); a lane with no task is left out. */
-export const laneGroups = (tasks: readonly TaskView[]): readonly LaneGroup[] =>
-  WORK_LANES.map(lane => ({
+export const laneGroups = (tasks: readonly TopicTask[]): readonly LaneGroup[] => {
+  const byTask = new Map(tasks.map(task => [task.id, task] as const));
+  return WORK_LANES.map(lane => ({
     lane,
-    tasks: tasks.filter(task => laneOf(task) === lane.id).sort((left, right) => left.id.localeCompare(right.id)),
-  })).filter(group => group.tasks.length > 0);
+    rows: tasks
+      .filter(task => task.lane === lane.id)
+      .sort(byId)
+      .map(
+        (task): TopicRow => ({
+          task,
+          depth: depthOf(task, byTask),
+          under: task.parent === null ? null : (byTask.get(task.parent)?.title ?? null),
+        }),
+      ),
+  })).filter(group => group.rows.length > 0);
+};
 
 type TopicHealthId = 'on-track' | 'at-risk' | 'off-track';
 
@@ -36,8 +69,6 @@ export interface TopicHealth {
   readonly label: string;
   /** Why, in short counts ("2 blocked, 1 needs you"); empty for On track. */
   readonly why: string;
-  /** When a task of the topic last moved (epoch ms), or `null` when none says. */
-  readonly touchedAt: number | null;
 }
 
 const LABEL: Readonly<Record<TopicHealthId, string>> = {
@@ -46,34 +77,25 @@ const LABEL: Readonly<Record<TopicHealthId, string>> = {
   'off-track': 'Off track',
 };
 
-const PHRASE: Readonly<Record<WorkBadge, string>> = {
-  blocked: 'blocked',
-  dangling: 'waiting on a gone task',
-  stalled: 'stalled',
-  'needs-you': 'need you',
-  deadline: 'with a deadline',
-  failed: 'failed',
-  superseded: 'superseded',
-  dropped: 'dropped',
-};
+/** The waits that are the owner's to clear: a decision, an owner action, an approval. */
+const OWNER_WAITS: ReadonlySet<string> = new Set(['decision', 'owner-action', 'approval']);
 
-const countOf = (tasks: readonly TaskView[], badge: WorkBadge): number =>
-  tasks.filter(task => task.badges?.includes(badge) === true).length;
+const needsOwner = (task: TopicTask): boolean => task.waits.some(wait => OWNER_WAITS.has(wait.kind));
 
-/** The health of a topic's tasks, or `null` for a topic that holds none. A finished task wears no holding-back badge, so it never counts. */
-export const topicHealth = (tasks: readonly TaskView[]): TopicHealth | null => {
+/** The health of a topic's tasks, or `null` for a topic that holds none. A finished task waits on nothing, so it never counts. */
+export const topicHealth = (tasks: readonly TopicTask[]): TopicHealth | null => {
   if (tasks.length === 0) return null;
-  const failed = countOf(tasks, 'failed');
-  const held = HOLDING_BACK.map(badge => ({ badge, n: countOf(tasks, badge) })).filter(each => each.n > 0);
-  const id: TopicHealthId = failed > 0 ? 'off-track' : held.length > 0 ? 'at-risk' : 'on-track';
-  const parts = [...(failed > 0 ? [{ badge: 'failed' as const, n: failed }] : []), ...held];
-  const touched = tasks
-    .map(task => (task.lastTouchedAt === null ? Number.NaN : Date.parse(task.lastTouchedAt)))
-    .filter(time => !Number.isNaN(time));
-  return {
-    id,
-    label: LABEL[id],
-    why: parts.map(part => `${part.n} ${PHRASE[part.badge]}`).join(', '),
-    touchedAt: touched.length === 0 ? null : Math.max(...touched),
-  };
+  const open = tasks.filter(task => task.open);
+  const failed = tasks.filter(task => task.stage === 'failed').length;
+  const stalled = open.filter(task => task.stage === 'stalled').length;
+  const owner = open.filter(needsOwner).length;
+  const blocked = open.filter(task => task.waits.length > 0 && !needsOwner(task)).length;
+  const parts = [
+    { n: failed, words: 'failed' },
+    { n: blocked, words: 'blocked' },
+    { n: stalled, words: 'stalled' },
+    { n: owner, words: 'need you' },
+  ].filter(part => part.n > 0);
+  const id: TopicHealthId = failed > 0 ? 'off-track' : parts.length > 0 ? 'at-risk' : 'on-track';
+  return { id, label: LABEL[id], why: parts.map(part => `${part.n} ${part.words}`).join(', ') };
 };

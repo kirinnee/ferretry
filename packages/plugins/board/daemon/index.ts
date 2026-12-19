@@ -25,7 +25,8 @@ import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
-import { topicTasksRoutes } from './routes/topic-tasks.ts';
+import { topicRoutes } from './routes/topics.ts';
+import { workRoutes } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
@@ -141,6 +142,15 @@ export default implementDaemon(manifest, {
         await world.sweepTick(signal);
       },
     });
+    // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
+    kernel.lifecycle.onStop(async () => await world.closeSearchIndex());
+    kernel.jobs.add({
+      id: 'board-search-index',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        world.kickSearchIndex();
+      },
+    });
     kernel.jobs.add({
       id: 'board-gates',
       schedule: { onceAfterStart: true },
@@ -184,13 +194,14 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...topicTasksRoutes({ ids: world.topicTaskIds.ids, card: id => acting.card(id) }),
+        ...workRoutes(world.work),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
           counts: query => world.counts.counts(query),
           history: (id, query) => world.find.history(id, query),
         }),
+        ...topicRoutes(world.topics),
         ...lanes,
       },
       tools: {

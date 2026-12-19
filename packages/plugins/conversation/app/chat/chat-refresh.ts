@@ -2,7 +2,7 @@ import type { ReadPress } from '@ferretry/app/ui';
 import { isGrantRefusal, type PluginClient } from '@ferretry/kernel/manifest';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import type { AppRef } from '@ferretry/plugin-acp/contract';
-import { parseAppMarker } from '../render/mcp-app-wire.ts';
+import { parseAppMarker } from '../render/mcp-app-marker.ts';
 import {
   type LogPageOptions,
   splitAppMarker,

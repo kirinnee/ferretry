@@ -3,11 +3,15 @@ import {
   answerChoices,
   endedAgendas,
   isWaiting,
+  mayHaveMoreOpen,
+  OPEN_AGENDAS_LISTED,
   parseTopicTab,
+  rankedWaiting,
   TOPIC_TABS,
   updatedAgo,
   waitingAgendas,
 } from '../../../../app/lib/topic-model.ts';
+import { NO_RANKING } from '../../../../app/lib/topic-read.ts';
 import { summary } from '../../../support/app/topic-world.ts';
 
 describe('the topic page tabs', () => {
@@ -54,9 +58,9 @@ describe('the buttons an action offers', () => {
   it('a got-it offers its button and Later; a later only Later', () => {
     expect(answerChoices({ type: 'got-it' }).map(each => [each.key, each.recommended])).toEqual([
       ['got-it', true],
-      ['later', false],
+      ['__later', false],
     ]);
-    expect(answerChoices({ type: 'later' }).map(each => [each.key, each.recommended])).toEqual([['later', true]]);
+    expect(answerChoices({ type: 'later' }).map(each => [each.key, each.recommended])).toEqual([['__later', true]]);
   });
 
   it('a choice offers its options, marks the recommended one, and Later', () => {
@@ -72,7 +76,7 @@ describe('the buttons an action offers', () => {
     expect(choices.map(each => [each.key, each.recommended, each.reply.type])).toEqual([
       ['a', false, 'choice'],
       ['b', true, 'choice'],
-      ['later', false, 'later'],
+      ['__later', false, 'later'],
     ]);
   });
 
@@ -92,5 +96,38 @@ describe('how long ago the topic moved', () => {
   it('says nothing when no agenda says when', () => {
     expect(updatedAgo([], now)).toBe('');
     expect(updatedAgo(['not a time'], now)).toBe('');
+  });
+});
+
+describe('a choice with an option called later', () => {
+  it('keeps Later apart: two buttons, two keys, and Later is still the snooze', () => {
+    const choices = answerChoices({
+      type: 'choice',
+      options: [{ id: 'later', label: 'Do it later' }],
+      recommended: 'later',
+      why: 'x',
+    } as never);
+    expect(new Set(choices.map(each => each.key)).size).toBe(2);
+    expect(choices.map(each => each.reply)).toEqual([{ type: 'choice', choice: 'later' }, { type: 'later' }]);
+  });
+});
+
+describe('the order the board ranks the decisions in', () => {
+  const agendas = [summary(1, { urgency: 3 }), summary(2), summary(3), summary(4, { state: 'answered' })];
+
+  it('puts the ranked ones first in the board’s order, then the rest by urgency and age', () => {
+    const ranking = { order: ['A3', 'A2'], frees: new Map([['A3', 4]]) };
+    expect(rankedWaiting(agendas, ranking).map(each => String(each.id))).toEqual(['A3', 'A2', 'A1']);
+  });
+
+  it('orders by urgency and age when the board ranks nothing', () => {
+    expect(rankedWaiting(agendas, NO_RANKING).map(each => String(each.id))).toEqual(['A1', 'A2', 'A3']);
+  });
+
+  it('says there may be more when the read lists as many open agendas as it can', () => {
+    const full = Array.from({ length: OPEN_AGENDAS_LISTED }, (_, n) => summary(n + 1));
+    expect(mayHaveMoreOpen(full)).toBe(true);
+    expect(mayHaveMoreOpen(full.slice(1))).toBe(false);
+    expect(mayHaveMoreOpen([...full.slice(1), summary(99, { state: 'answered' })])).toBe(false);
   });
 });

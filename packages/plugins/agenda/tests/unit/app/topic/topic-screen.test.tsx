@@ -66,3 +66,15 @@ describe('the topic screen', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 });
+
+describe('Back and Forward on the same mount (Work E16 fix 1)', () => {
+  it('follows `?tab=` when the address moves under the page', async () => {
+    goTo('/d/x/topic/A1?tab=log');
+    const root = await draw('A1');
+    expect(root.querySelector('[data-tab="log"]')?.getAttribute('aria-selected')).toBe('true');
+    goTo('/d/x/topic/A1?tab=decisions');
+    globalThis.dispatchEvent(new Event('popstate'));
+    await spin();
+    expect(root.querySelector('[data-tab="decisions"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+});

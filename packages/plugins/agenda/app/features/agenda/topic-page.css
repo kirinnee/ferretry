@@ -120,43 +120,9 @@
 .fy-topic__section.kt-panel {
   padding: var(--gap-sm);
 }
-/* The watches panel is Loops': its rows get the same spacing as a decision. */
-.fy-topic__panel .fy-watch__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-sm);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.fy-topic__panel .fy-watch {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  padding: var(--gap-sm);
-  min-width: 0;
-}
-.fy-topic__panel .fy-watch__title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.fy-topic__panel .fy-watch__line {
-  color: var(--muted);
-  font-size: var(--text-sm);
-  margin: 0;
-}
 @media (max-width: 640px) {
   /* Five tabs must not push the last one out of sight on a 390 px phone: tighter tabs (a narrower phone still scrolls the strip). */
   .fy-topic__tabs .kt-tab {
     padding-inline: var(--gap-sm);
-  }
-  /* The task id in a watch row is a link: a finger-sized one. */
-  .fy-topic__panel .fy-watch__title a {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--control-h);
-    min-width: var(--control-h);
   }
 }

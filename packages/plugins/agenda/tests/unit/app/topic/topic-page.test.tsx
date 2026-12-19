@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
 import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
@@ -278,7 +278,7 @@ describe('Log', () => {
   });
 });
 
-/** A shell that places one probe panel in each of the page's three slots, as Board and Loops do. */
+/** A shell that places one probe panel in each of the page's three slots, as Board and Loops do (and the checks line of the Log). */
 const shellWithPanels = (drawn: Record<string, unknown>[]) => {
   const probe =
     (name: string) =>
@@ -300,7 +300,12 @@ const shellWithPanels = (drawn: Record<string, unknown>[]) => {
       place: () => null,
       half: () => ({
         kind: 'ready',
-        panels: { 'topic-tasks': probe('tasks'), 'topic-health': probe('health'), 'topic-watches': probe('watches') },
+        panels: {
+          'topic-tasks': probe('tasks'),
+          'topic-health': probe('health'),
+          'topic-watches': probe('watches'),
+          'topic-checks': probe('checks'),
+        },
       }),
     },
     views: { screens: new Map() },
@@ -314,7 +319,9 @@ const shellWithPanels = (drawn: Record<string, unknown>[]) => {
             ? [{ plugin: 'board', id: 'topic-health', order: 1 }]
             : slot === 'agenda.topic-watches'
               ? [{ plugin: 'loops', id: 'topic-watches', order: 1 }]
-              : [],
+              : slot === 'agenda.topic-checks'
+                ? [{ plugin: 'loops', id: 'topic-checks', order: 1 }]
+                : [],
     },
   } as never;
 };
@@ -337,5 +344,139 @@ describe('the slots other plugins fill', () => {
     await click(root, '[data-tab="watches"]');
     expect(root.querySelector('[data-slot="agenda.topic-watches"] [data-probe="watches"]')).not.toBeNull();
     expect(drawn.every(each => each.topic === 'A1' && each.subject === 'A1')).toBe(true);
+  });
+});
+
+const ranked = (...ids: [string, number][]) => ({
+  decisions: ids.map(([id, frees]) => ({
+    key: `ask:${id}`,
+    kind: 'decision',
+    ask: { id, title: `Agenda ${id}`, topic: 'A1', urgency: 1 },
+    blocked: [],
+    frees: Array.from({ length: frees }, (_, n) => `F${n + 1}`),
+    weight: frees,
+  })),
+});
+
+describe('Decisions in the board’s order (Work E16 fix 1)', () => {
+  it('puts what frees the most first, says how many tasks it frees, and keeps the rest by urgency', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2, { urgency: 3 }), summary(3), summary(4)] });
+    world.agendas = { A2: openAgenda(2), A3: openAgenda(3), A4: openAgenda(4) };
+    world.ranking = ranked(['A4', 3], ['A3', 1]);
+    const root = await draw(world, { tab: 'decisions' });
+    expect(
+      [...root.querySelectorAll('[data-decisions] > [data-agenda]')].map(each => each.getAttribute('data-agenda')),
+    ).toEqual(['A4', 'A3', 'A2']);
+    expect(root.querySelector('[data-agenda="A4"] [data-frees]')?.textContent).toBe('Answering this frees 3 tasks.');
+    expect(root.querySelector('[data-agenda="A3"] [data-frees]')?.textContent).toBe('Answering this frees 1 task.');
+    expect(root.querySelector('[data-agenda="A2"] [data-frees]')).toBeNull();
+    expect(world.asked.find(each => each.route === 'GET /v1/board/work/decisions')?.init).toMatchObject({
+      query: { topic: 'A1' },
+    });
+  });
+
+  it('orders by urgency when the machine has no board, or the board answers something else', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2), summary(3, { urgency: 3 })] });
+    world.agendas = { A2: openAgenda(2), A3: openAgenda(3) };
+    const order = async () =>
+      [...(await draw(world, { tab: 'decisions' })).querySelectorAll('[data-decisions] > [data-agenda]')].map(each =>
+        each.getAttribute('data-agenda'),
+      );
+    expect(await order()).toEqual(['A3', 'A2']);
+    await mounted?.unmount();
+    world.ranking = { decisions: 'nope' };
+    expect(await order()).toEqual(['A3', 'A2']);
+    await mounted?.unmount();
+    world.ranking = { decisions: [{ key: 'x', kind: 'decision', ask: null, blocked: [], frees: ['F1'], weight: 1 }] };
+    expect(await order()).toEqual(['A3', 'A2']);
+  });
+
+  it('says there may be more open, and never counts a cut list as the whole', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: Array.from({ length: 50 }, (_, n) => summary(n + 2)) });
+    const root = await draw(world, { tab: 'decisions' });
+    expect(root.querySelector('[data-more-open]')?.textContent).toContain('More agendas are open');
+    expect(tab(root, 'decisions').querySelector('[data-count]')?.textContent).toBe('50+');
+  });
+
+  it('says it with nothing waiting too (fifty open agendas, all asleep)', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: Array.from({ length: 50 }, (_, n) => summary(n + 2, { waiting: 'snoozed' })) });
+    const root = await draw(world, { tab: 'decisions' });
+    expect(root.querySelector('[data-empty="decisions"]')).not.toBeNull();
+    expect(root.querySelector('[data-more-open]')).not.toBeNull();
+  });
+});
+
+describe('the tab follows the address on the same mount, and the page stays live without events', () => {
+  it('moves to another `?tab=` when the address moves', async () => {
+    const world = topicWorld();
+    let setTab: (next: string | null) => void = () => undefined;
+    const Moving = () => {
+      const [tab, set] = useState<string | null>('tasks');
+      setTab = set;
+      return <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} tab={tab} topic="A1" />;
+    };
+    mounted = await mountShell(<Moving />);
+    const root = mounted.container as HTMLElement;
+    expect(tab(root, 'tasks').getAttribute('aria-selected')).toBe('true');
+    await interact(() => setTab('log'));
+    expect(tab(root, 'log').getAttribute('aria-selected')).toBe('true');
+    await interact(() => setTab(null));
+    expect(tab(root, 'now').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('reads again on focus when the client has no event stream', async () => {
+    const world = topicWorld({ noSubscribe: true });
+    await draw(world);
+    const before = world.asked.length;
+    await interact(() => void globalThis.dispatchEvent(new Event('focus')));
+    await spin();
+    expect(world.asked.length).toBeGreaterThan(before);
+    await mounted?.unmount();
+    mounted = null;
+    const after = world.asked.length;
+    await interact(() => void globalThis.dispatchEvent(new Event('focus')));
+    expect(world.asked.length).toBe(after);
+  });
+});
+
+describe('Log with the watches’ checks', () => {
+  it('shows the checks line under the ended agendas, and under the empty words', async () => {
+    const drawn: Record<string, unknown>[] = [];
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2, { state: 'answered' })] });
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithPanels(drawn)}>
+        <RouterProvider>
+          <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} tab="log" topic="A1" />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    const root = mounted.container as HTMLElement;
+    expect(root.querySelector('[data-log] [data-slot="agenda.topic-checks"] [data-probe="checks"]')).not.toBeNull();
+    await mounted.unmount();
+    world.topic = topicRead({ agendas: [] });
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithPanels(drawn)}>
+        <RouterProvider>
+          <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} tab="log" topic="A1" />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    const empty = mounted.container as HTMLElement;
+    expect(empty.querySelector('[data-empty="log"]')).not.toBeNull();
+    expect(empty.querySelector('[data-slot="agenda.topic-checks"] [data-probe="checks"]')).not.toBeNull();
+  });
+
+  it('draws nothing extra when no plugin fills the slot', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2, { state: 'answered' })] });
+    const root = await draw(world, { tab: 'log' });
+    expect(root.querySelector('[data-slot="agenda.topic-checks"]')).toBeNull();
   });
 });
