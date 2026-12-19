@@ -122,6 +122,56 @@ describe('re-finding a code box by what it is for (W0-7)', () => {
       should(await refindInputFields(world.subject, before, [pointer])).eql({ ok: false, missing: 'code' });
     });
   });
+
+  describe('a code box swapped for an ordinary field that only shares an identifier', () => {
+    const CODE_BOX = [
+      'type',
+      'text',
+      'id',
+      ':r3:',
+      'name',
+      'value',
+      'autocomplete',
+      'one-time-code',
+      'aria-label',
+      'Verification code',
+    ];
+    const swapped = async (replacement: string[]) => {
+      const world = new FakeWorld();
+      const code = world.element('aria-ref=e7', 21, CODE_BOX);
+      const before = await look(world);
+      world.rerender(code, 77, { attributes: replacement });
+      return refindInputFields(world.subject, before, [pointer]);
+    };
+
+    it('should call it missing when only the id is shared (React useId reuse)', async () => {
+      should(await swapped(['type', 'tel', 'id', ':r3:', 'aria-label', 'Phone number'])).eql({
+        ok: false,
+        missing: 'code',
+      });
+    });
+
+    it('should call it missing when only the name is shared', async () => {
+      should(await swapped(['type', 'text', 'name', 'value', 'aria-label', 'Email'])).eql({
+        ok: false,
+        missing: 'code',
+      });
+    });
+
+    it('should call it missing when the replacement is a password box in upper case', async () => {
+      should(
+        await swapped(['type', 'PASSWORD', 'autocomplete', 'one-time-code', 'aria-label', 'Verification code']),
+      ).eql({
+        ok: false,
+        missing: 'code',
+      });
+    });
+
+    it('should still find a replacement that says it is for a code', async () => {
+      should(shown(await swapped(['type', 'text', 'name', 'verification_code']))).eql([77, false]);
+    });
+  });
+
   describe('codeBoxes, on its own', () => {
     /** `count` inputs; each `nth(i)` names itself so `observe` can answer for it. */
     const inputsOf = (count: number): InputLocator =>
