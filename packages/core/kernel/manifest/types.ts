@@ -329,6 +329,14 @@ export interface Permissions extends PublicDoorPermission {
   readonly writePins?: readonly WritePinPermission[];
   /** Vault secret names it may use by name (never read). */
   readonly secrets?: readonly string[];
+  /**
+   * Whole-name PREFIXES for secrets it may use by name through `kernel.secrets` ONLY (Proxies: `PROXY_`, so each proxy
+   * of a pool has its own pair). A prefix is `A-Z`, `0-9` and `_`, starts with a letter, ends in `_` and is at least
+   * 3 characters; a name must be longer than it. It widens nothing but the NAME check: the plugin's own configuration
+   * must still name the secret as `${secret:NAME}` and the owner must have confirmed that reference. The Vault's
+   * reach (`allowedSecretNames`) does NOT read it.
+   */
+  readonly secretPrefixes?: readonly string[];
   /** Whole-name patterns (no anchors) for secrets this plugin mints, e.g. OAuth tokens.
    * Vault put/remove/list stays limited to these, explicit `secrets`, or its own credential records.
    */

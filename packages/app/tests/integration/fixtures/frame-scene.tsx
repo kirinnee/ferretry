@@ -36,6 +36,7 @@ import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
 import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
 import { TryBannerHost } from '../../../src/shell/try-banner.tsx';
 import { PanelSlot } from '../../../src/shell/views.tsx';
+import { useWorkspaceInstanceList } from '../../../src/shell/workspace-instances-context.tsx';
 import { useFerretWorkspace } from '../../../src/shell/ferret-workspace-actions.tsx';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
@@ -438,6 +439,21 @@ const panelStand = (id: string) =>
     : function SidePanel({ intent, subject }: PanelProps): ReactNode {
         // Ferrets' Instructions list opens a file in Files and brings Files on screen through the ferret's workspace.
         const workspace = useFerretWorkspace();
+        const [opened, setOpened] = useState(false);
+        useWorkspaceInstanceList(
+          `stubs.${id}`,
+          opened && (id === 'terminals' || id === 'browser')
+            ? [{ id: 'one', label: id === 'terminals' ? 'Terminal 1' : 'Browser 1' }]
+            : [],
+          { select: () => {}, close: () => setOpened(false) },
+        );
+        useEffect(() => {
+          if (
+            (id === 'terminals' && intent?.action === 'new-terminal') ||
+            (id === 'browser' && intent?.action === 'new-page')
+          )
+            setOpened(true);
+        }, [intent]);
         return (
           <section
             data-intent={intent === undefined ? undefined : `${intent.action}#${String(intent.id)}`}
