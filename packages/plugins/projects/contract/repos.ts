@@ -29,21 +29,27 @@ export const ProjectAccountIdSchema = z
     message: 'an account id has no padding space or control character',
   });
 
+/** A folder relative to the project, `/`-separated, no `..`; `.` is the project folder itself. */
+const RepoPathSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine(
+    path =>
+      path === '.' ||
+      (!path.startsWith('/') && !path.split('/').some(part => part === '' || part === '..' || part === '.')),
+    {
+      message: 'a repository path is relative to the project and has no . or .. in it',
+    },
+  );
+
+/** The most checkout folders one repository row remembers (the owner has a project of about 95). */
+export const MAX_CHECKOUT_PATHS = 200;
+
 /** One git repository inside a project folder. */
 export const ProjectRepoSchema = z.strictObject({
   /** Relative to the project folder, `/`-separated, no `..`; `.` is the project folder itself. */
-  path: z
-    .string()
-    .min(1)
-    .max(1024)
-    .refine(
-      path =>
-        path === '.' ||
-        (!path.startsWith('/') && !path.split('/').some(part => part === '' || part === '..' || part === '.')),
-      {
-        message: 'a repository path is relative to the project and has no . or .. in it',
-      },
-    ),
+  path: RepoPathSchema,
   /** Where `origin` points, as `https://<host>/<owner>/<name>`. Never the remote as written: it may carry a token. */
   remote: z.string().min(1).max(2048).optional(),
   provider: z.enum(GIT_PROVIDERS).optional(),
@@ -64,6 +70,11 @@ export const ProjectRepoSchema = z.strictObject({
    * linked work trees). `path` is the first of them. Absent means one; it is only ever written as 2 or more.
    */
   checkouts: z.number().int().min(1).max(100_000).optional(),
+  /**
+   * Where every one of those checkouts is (relative to the project folder, `path` included), so a ferret started in any
+   * clone is known as this repository's. Written only with `checkouts`, sorted, and cut at {@link MAX_CHECKOUT_PATHS}.
+   */
+  checkoutPaths: z.array(RepoPathSchema).min(2).max(MAX_CHECKOUT_PATHS).optional(),
   /** The account this repository uses instead of the project's first one. Kept across scans, by path. */
   account: ProjectAccountIdSchema.optional(),
 });

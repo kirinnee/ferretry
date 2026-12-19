@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { MAX_PROJECT_REPOS } from '../../../contract/index.ts';
+import { MAX_CHECKOUT_PATHS, MAX_PROJECT_REPOS } from '../../../contract/index.ts';
 import type { FolderBrowser, HeldFolder } from '../../../daemon/features/folders/port.ts';
 import { describeRemoteVia, parseGitRemote } from '../../../daemon/features/repos/remote.ts';
 import { MAX_SCAN_FOLDERS, scanRepos } from '../../../daemon/features/repos/scan.ts';
@@ -189,6 +189,7 @@ describe('checkouts of one repository are one repository', () => {
         provider: 'github',
         via: 'github-atomi',
         checkouts: 2,
+        checkoutPaths: ['helium', 'helium-2'],
       },
       {
         path: 'tin',
@@ -196,6 +197,7 @@ describe('checkouts of one repository are one repository', () => {
         provider: 'github',
         via: 'github-atomi',
         checkouts: 3,
+        checkoutPaths: ['tin', 'tin-2', 'tin-3'],
       },
       {
         path: 'zinc',
@@ -203,6 +205,7 @@ describe('checkouts of one repository are one repository', () => {
         provider: 'github',
         via: 'github-atomi',
         checkouts: 3,
+        checkoutPaths: ['zinc', 'zinc-2', 'zinc-3'],
       },
     ]);
     expect(found.checkoutPaths).toHaveLength(9);
@@ -210,7 +213,9 @@ describe('checkouts of one repository are one repository', () => {
   test('without a nickname lookup a nickname stays a host of its own: nothing is guessed', async () => {
     const { tree, checkouts } = flat(['a', 'b'], () => 'git@github-atomi:AtomiCloud/x.git');
     const found = await scanRepos(P, { browser: world(tree, checkouts) });
-    expect(found.repos).toEqual([{ path: 'a', remote: 'https://github-atomi/AtomiCloud/x', checkouts: 2 }]);
+    expect(found.repos).toEqual([
+      { path: 'a', remote: 'https://github-atomi/AtomiCloud/x', checkouts: 2, checkoutPaths: ['a', 'b'] },
+    ]);
   });
   test('a group shows the remote of its first checkout by path, even when a later one finished reading first', async () => {
     // `zinc` waits on ssh for its nickname; `zinc-2` is plain https and is taken in first. The listed spelling is still zinc's.
@@ -234,6 +239,7 @@ describe('checkouts of one repository are one repository', () => {
         provider: 'github',
         via: 'github-atomi',
         checkouts: 3,
+        checkoutPaths: ['zinc', 'zinc-2', 'zinc-3'],
       },
     ]);
   });
@@ -257,6 +263,26 @@ describe('checkouts of one repository are one repository', () => {
     expect(found.repos.reduce((sum, repo) => sum + (repo.checkouts ?? 1), 0)).toBe(95);
     expect(found.checkoutPaths).toHaveLength(95);
     expect(found.truncated).toBe(false);
+  });
+  test('every checkout of a repository is listed on its row, so a ferret in the second clone is known as that repository’s', async () => {
+    const names = Array.from({ length: 95 }, (_, n) => `c${String(n).padStart(2, '0')}`);
+    const { tree, checkouts } = flat(names, name => `git@github.com:o/repo${Number(name.slice(1)) % 16}.git`);
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos.reduce((sum, repo) => sum + (repo.checkoutPaths?.length ?? 1), 0)).toBe(95);
+    expect(found.repos.every(repo => repo.checkoutPaths?.[0] === repo.path)).toBe(true);
+    expect(found.repos.flatMap(repo => repo.checkoutPaths ?? [repo.path]).sort()).toEqual(names);
+  });
+  test('a repository with one checkout lists none; one with more than the bound keeps the first ones, still counting them all', async () => {
+    const names = Array.from({ length: MAX_CHECKOUT_PATHS + 5 }, (_, n) => `k${String(n).padStart(3, '0')}`);
+    const { tree, checkouts } = flat(
+      ['solo', ...names],
+      name => `git@github.com:o/${name === 'solo' ? 'solo' : 'many'}.git`,
+    );
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    const many = found.repos.find(repo => repo.path === 'k000');
+    expect(many?.checkouts).toBe(MAX_CHECKOUT_PATHS + 5);
+    expect(many?.checkoutPaths).toEqual(names.slice(0, MAX_CHECKOUT_PATHS));
+    expect(found.repos.find(repo => repo.path === 'solo')).not.toHaveProperty('checkoutPaths');
   });
   test('past the cap a repository is left out and the answer says `repos`; the checkouts of a listed one are still counted', async () => {
     const names = [
@@ -305,7 +331,10 @@ describe('checkouts of one repository are one repository', () => {
       [`${P}/other`]: {},
     };
     const found = await scanRepos(P, { browser: world(tree, checkouts) });
-    expect(found.repos).toEqual([{ path: 'main', checkouts: 3 }, { path: 'other' }]);
+    expect(found.repos).toEqual([
+      { path: 'main', checkouts: 3, checkoutPaths: ['main', 'wt-a', 'wt-b'] },
+      { path: 'other' },
+    ]);
     expect(found.checkoutPaths).toEqual(['main', 'other', 'wt-a', 'wt-b']);
   });
   test('a work tree seen BEFORE its repository still joins it: the repository bridges the two groups, whatever the order', async () => {
@@ -323,7 +352,13 @@ describe('checkouts of one repository are one repository', () => {
     };
     const found = await scanRepos(P, { browser: world(tree, checkouts) });
     expect(found.repos).toEqual([
-      { path: 'clone', remote: 'https://github.com/o/app', provider: 'github', checkouts: 3 },
+      {
+        path: 'clone',
+        remote: 'https://github.com/o/app',
+        provider: 'github',
+        checkouts: 3,
+        checkoutPaths: ['clone', 'main', 'wt'],
+      },
     ]);
   });
   test('a project folder that is itself a repository answers just itself, once', async () => {

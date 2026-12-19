@@ -163,7 +163,7 @@ export const implementProjects = (
               const found = await registry.find(project as ProjectId);
               if (found === undefined) return undefined;
               if (commonDirectory !== undefined && commonDirectory !== found.git?.commonDirectory) {
-                const extra = found.extraRepos?.find(extra => path.join(extra.path, '.git') === commonDirectory);
+                const extra = found.extraRepos?.find(extra => extra.commonDirectory === commonDirectory);
                 if (extra !== undefined)
                   return { folder: extra.path, commonDirectory, worktreeGroup: projectGroup(found) };
                 const repo = found.repos?.find(repo => path.join(found.path, repo.path, '.git') === commonDirectory);
