@@ -16,6 +16,7 @@ import {
   BrowserProxySettingSchema,
   DEFAULT_BROWSER_IDENTITY,
   type BrowserMode,
+  type BrowserProxyMode,
   type BrowserProxySetting,
   type StealthSwitch,
   BrowsersConfigSchema,
@@ -96,6 +97,8 @@ export interface BrowsersChange {
   readonly proxy?: BrowserProxySetting | null;
   /** A new identity, written under `identities:`. Its own proxy is an address only: a credential is a `${secret:NAME}` reference the file's owner adds. */
   readonly identity?: { readonly key: string; readonly proxyUrl?: string };
+  /** Rotate or keep one proxy of the pool for an existing identity. */
+  readonly identityMode?: { readonly key: string; readonly mode: BrowserProxyMode };
 }
 
 /** Why an identity cannot be added as typed, or `undefined` when it can. The daemon checks the same grammar again when it reads the file. */
@@ -126,14 +129,15 @@ function withIdentity(text: string, added: { readonly key: string; readonly prox
 }
 
 /** The document with the change made, comments and order kept. Pure. */
-function editedBrowsersText(text: string, change: BrowsersChange): string {
+export function editedBrowsersText(text: string, change: BrowsersChange): string {
   const withMode = change.mode === undefined ? text : setConfigKey(text, 'mode', change.mode);
   const withStealth = change.stealth === undefined ? withMode : setConfigKey(withMode, 'stealth', change.stealth);
   const withProxy =
     change.proxy === undefined
       ? withStealth
       : setConfigKey(withStealth, 'proxy', change.proxy === null ? undefined : change.proxy);
-  return change.identity === undefined ? withProxy : withIdentity(withProxy, change.identity);
+  const withAdded = change.identity === undefined ? withProxy : withIdentity(withProxy, change.identity);
+  return change.identityMode === undefined ? withAdded : withIdentityMode(withAdded, change.identityMode);
 }
 
 /** Writes the change against the digest it was read at; the daemon refuses a file changed since. */
@@ -149,3 +153,32 @@ export async function writeBrowsersConfig(
   );
   return result.outcome;
 }
+
+/** What the daemon holds in `browsers.yaml` for the owner, in its own sentences (why a held save waits). */
+export async function heldSentences(client: CallClient): Promise<readonly string[]> {
+  try {
+    const status = PendingStatusSchema.parse(await client.call('GET /v1/config/status', {}));
+    return status.pending.find(held => held.path === BROWSERS_FILE)?.changes ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** The identity's entry with `proxyMode` set. A rotating identity names no pool entry (the schema refuses both), so rotate drops it. */
+function withIdentityMode(
+  text: string,
+  { key, mode }: { readonly key: string; readonly mode: BrowserProxyMode },
+): string {
+  const current = rawRoot(text);
+  const raw = isRecord(current.identities) ? current.identities : {};
+  const entry = isRecord(raw[key]) ? raw[key] : {};
+  const { pool: _dropped, ...withoutPool } = entry;
+  return setConfigKey(text, 'identities', {
+    ...raw,
+    [key]: { ...(mode === 'rotate' ? withoutPool : entry), proxyMode: mode },
+  });
+}
+const rawRoot = (text: string): Record<string, unknown> => {
+  const read = readConfigText(text);
+  return read.ok && isRecord(read.read.value) ? read.read.value : {};
+};

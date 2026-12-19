@@ -1,0 +1,93 @@
+import {
+  type ChangeAuthority,
+  changeRefusalExplanation,
+  Loading,
+  SetupNote,
+  useChangeAuthority,
+} from '@ferretry/app/ui';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  type CallClient,
+  type ProxiesChange,
+  type ProxiesDocument,
+  readProxies,
+  reasonOf,
+  routeWords,
+  writeProxies,
+} from '../lib/proxies-config.ts';
+import { ProxyMachineSection } from './proxy-machine-section.tsx';
+import { ProxyPoolSection } from './proxy-pool-section.tsx';
+import { HeldNote, type Outcome } from './outcome.tsx';
+
+type Reading =
+  | { readonly kind: 'reading' }
+  | { readonly kind: 'shown'; readonly document: ProxiesDocument }
+  | { readonly kind: 'unavailable'; readonly sentence: string };
+
+const mayChange = (authority: ChangeAuthority | null): boolean => authority !== null && authority.kind !== 'refused';
+
+/** Settings › machine › Proxy (docs/proxies.md): where ferret traffic goes, and the pool it can go through. */
+export function ProxyTab({ client }: { readonly client: CallClient }) {
+  const [reading, setReading] = useState<Reading>({ kind: 'reading' });
+  const authority = useChangeAuthority(client);
+  const load = useCallback((): (() => void) => {
+    let current = true;
+    readProxies(client).then(
+      document => current && setReading({ kind: 'shown', document }),
+      (caught: unknown) => current && setReading({ kind: 'unavailable', sentence: reasonOf(caught) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client]);
+  useEffect(() => load(), [load]);
+
+  // One write at a time against the digest it was read at; what is in effect is read again, never guessed.
+  const save = useCallback(
+    async (change: ProxiesChange): Promise<Outcome> => {
+      if (reading.kind !== 'shown')
+        return { kind: 'refused', sentence: 'This machine’s proxy settings are not loaded.' };
+      let written: 'applied' | 'pending';
+      try {
+        written = await writeProxies(client, reading.document, change);
+      } catch (caught) {
+        // A refusal (a stale digest, a held edit) leaves the page on old bytes: read again so the next try can succeed.
+        load();
+        return { kind: 'refused', sentence: reasonOf(caught) };
+      }
+      load();
+      return written === 'pending' ? { kind: 'pending' } : { kind: 'saved' };
+    },
+    [client, reading, load],
+  );
+
+  if (reading.kind === 'reading') return <Loading kind="page" label="Checking this machine’s proxies…" />;
+  if (reading.kind === 'unavailable')
+    return (
+      <SetupNote tone="warn" name="proxy-unavailable" title="This machine’s proxy settings did not load">
+        <span data-proxy-reason="">{reading.sentence}</span>
+      </SetupNote>
+    );
+  const { document } = reading;
+  const route = routeWords(document.status);
+  return (
+    <div className="flex min-w-0 flex-col gap-5" data-proxy-tab="">
+      <SetupNote tone={route.tone} name="proxy-status" title="Status">
+        <span data-proxy-status="">{route.words}</span>
+      </SetupNote>
+      {authority?.kind === 'refused' ? (
+        <p role="status" className="m-0 text-cell leading-base text-warn" data-proxy-grant-refused="">
+          {changeRefusalExplanation(authority.refusal)}
+        </p>
+      ) : null}
+      <HeldNote waiting={document.waiting} />
+      <ProxyMachineSection
+        key={`${document.status.machine.via}:${document.status.machine.onDown}`}
+        document={document}
+        mayChange={mayChange(authority)}
+        save={machine => save({ machine })}
+      />
+      <ProxyPoolSection client={client} document={document} mayChange={mayChange(authority)} save={save} />
+    </div>
+  );
+}
