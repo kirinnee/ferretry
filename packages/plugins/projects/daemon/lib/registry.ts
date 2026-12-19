@@ -174,8 +174,12 @@ export interface RegistryDeps {
   readonly accountsChanged?: (id: ProjectId) => void;
   /** Said after a project record was really rewritten (a rename, repositories, accounts). */
   readonly changed?: (id: ProjectId) => void;
-  /** Said after a project’s folder really changed (what is held about the old folder is stale). */
-  readonly moved?: (id: ProjectId) => void;
+  /**
+   * Said after a project’s folder really changed, with the folder it left and the one it is in now (what is held about the
+   * old folder is stale). Awaited, so what follows the folder is settled before `move` answers; a failure there never
+   * undoes the move, so the caller catches its own.
+   */
+  readonly moved?: (id: ProjectId, from: string, to: string) => void | Promise<void>;
 }
 
 /**
@@ -412,12 +416,14 @@ export class ProjectRegistry {
     let refused: ProjectRefusal | undefined;
     let answer: ProjectInfo | undefined;
     let wrote = false;
+    let left = '';
     await this.deps.store.update(async current => {
       const project = current.projects.find(each => each.id === id);
       if (project === undefined) {
         refused = { code: 'not_found', message: `no project ${id}` };
         return current;
       }
+      left = project.path;
       if (project.path === root) {
         answer = project;
         return current;
@@ -436,7 +442,7 @@ export class ProjectRegistry {
     if (answer === undefined) return err({ code: 'not_found', message: `no project ${id}` });
     if (wrote) {
       this.deps.changed?.(id);
-      this.deps.moved?.(id);
+      await this.deps.moved?.(id, left, root);
     }
     return ok(answer);
   }

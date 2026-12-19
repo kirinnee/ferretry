@@ -15,6 +15,7 @@ import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
 import { type FileIndexDeps, filesRoutes } from './features/files/index.ts';
 import type { FerretChange } from './features/files/refresh.ts';
+import { afterMove } from './features/folders/moved.ts';
 import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
@@ -67,11 +68,8 @@ export const implementProjects = (
         },
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
-        // A moved project: the held index points at the old folder, and the folder a suggestion names is registered (or not) now.
-        moved: id => {
-          files.refresh.registered(id);
-          kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
-        },
+        // A moved project: the held index and the suggestion scan are refreshed, and Ferrets' worktree records follow the folder.
+        moved: afterMove({ refresh: () => files.refresh, kernel, ferrets: () => uses.ferrets.current() }),
       });
       // A project's settings file moved (an edit, a removal): a copy of it follows. A file that goes with its project says so once, by `projects.removed`.
       kernel.config.watch(PROJECT_SETTINGS_CONFIG, () => {

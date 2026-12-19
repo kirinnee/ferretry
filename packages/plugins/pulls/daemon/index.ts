@@ -183,6 +183,10 @@ export default implementDaemon(manifest, {
           await watch.service.forgetProject(id);
           await webhooks.retireWhere(hook => hook.project === id);
         },
+        // A scan or a move that drops a repository: the hook it held comes down with it, not with the project.
+        'projects.changed': async () => {
+          await webhooks.retireUnlisted();
+        },
         // A reconnect of the same GitHub user reuses the id, so the old cache must be gone before it can be read again.
         'git-accounts.removed': async payload => {
           const id = (payload as { id: GitAccountId }).id;
