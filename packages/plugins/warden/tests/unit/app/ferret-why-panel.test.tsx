@@ -91,6 +91,27 @@ describe('the ferret-why panel', () => {
     expect(client.calls.some(call => call.route === 'GET /v1/warden/status')).toBe(false);
   });
 
+  it('says "Finished" for a ferret that ended on its own word, not "another ferret"', async () => {
+    const root = await draw(
+      daemon({
+        'GET /v1/ferrets': [ferret(MINE, 'stopped')],
+        'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'ferret', id: MINE }, 'all done'),
+      }),
+    );
+    expect(root.querySelector('[data-warden-why]')?.getAttribute('data-stopped-by')).toBe('self');
+    expect(root.textContent).toBe('Finished');
+  });
+
+  it('says "Stopped by its lead" when the ferret that started it stopped it', async () => {
+    const root = await draw(
+      daemon({
+        'GET /v1/ferrets': [{ ...ferret(MINE, 'stopped'), role: 'helper', parent: OTHER }],
+        'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'ferret', id: OTHER }, 'wrapped up'),
+      }),
+    );
+    expect(root.textContent).toBe('Stopped by its lead');
+  });
+
   it('says why the Warden stopped it', async () => {
     const root = await draw(
       daemon({

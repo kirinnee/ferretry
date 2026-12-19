@@ -1,7 +1,7 @@
 /**
  * Reads WHY one ferret is where it is, and keeps reading while the tab is visible. A stopped ferret reads its newest stop cause;
- * a running one reads its ladder step from the Warden's status. Every read that fails leaves the last answer — or none — in place:
- * a header chip is never an error.
+ * a running one reads its ladder step from the Warden's status. A single read that fails leaves the last answer — or none —
+ * in place; two in a row clear it, since a chip nobody can re-prove is a guess. A header chip is never an error.
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -11,7 +11,7 @@ import { FerretSummarySchema } from '@ferretry/core-ferrets/contract';
 import { every as repeatEvery } from '../../lib/every.ts';
 import { wardenClientOf } from '../../lib/warden-client.ts';
 import type { FerretWhy } from './ferret-why.tsx';
-import { CausesAnswerSchema, latestStop, ladderStepOf, stepChip, stoppedChip } from './ferret-why-model.ts';
+import { CausesAnswerSchema, latestStop, ladderStepOf, stepChip, stoppedBy, stoppedChip } from './ferret-why-model.ts';
 
 const FERRETS_ROUTE = 'GET /v1/ferrets' as const;
 const CAUSES_ROUTE = 'GET /v1/ferrets/:ferretId/causes' as const;
@@ -20,14 +20,19 @@ const FerretsSchema = z.array(FerretSummarySchema);
 /** A header chip changes on a ferret's own pace, seconds apart at the quickest. */
 const WHY_POLL_MS = 15_000;
 
+/** One failed read is a blip and the last chip stays; this many in a row and it is stale, so it goes. */
+const FAILED_READS_BEFORE_CLEAR = 2;
+
 /** One read: the ferret's state, then the cause or the step that goes with it. `null` is nothing to say. */
 export async function readFerretWhy(client: PluginClient, ferret: string): Promise<FerretWhy | null> {
-  const state = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(row => row.id === ferret)?.state;
-  if (state === undefined) return null;
-  if (state === 'stopped') {
+  const row = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(candidate => candidate.id === ferret);
+  if (row === undefined) return null;
+  if (row.state === 'stopped') {
     const answer = CausesAnswerSchema.parse(await client.call<unknown>(CAUSES_ROUTE, { params: { ferretId: ferret } }));
     const stop = latestStop(answer.causes);
-    return stop === undefined ? null : { kind: 'stopped', actor: stop.actor.kind, chip: stoppedChip(stop) };
+    if (stop === undefined) return null;
+    const subject = { ferret, parent: row.parent };
+    return { kind: 'stopped', actor: stoppedBy(stop, subject), chip: stoppedChip(stop, subject) };
   }
   const step = ladderStepOf((await wardenClientOf(client).status()).ladder, ferret);
   return step === undefined ? null : { kind: 'step', step, chip: stepChip(step) };
@@ -47,13 +52,18 @@ export function useFerretWhy(
   useEffect(() => {
     if (poll.ferret === '') return;
     let live = true;
+    let failed = 0;
     const read = (): void => {
       if (isHidden()) return;
       readFerretWhy(poll.client, poll.ferret).then(
         why => {
+          failed = 0;
           if (live) setHeld({ ferret: poll.ferret, why });
         },
-        () => undefined,
+        () => {
+          failed += 1;
+          if (live && failed >= FAILED_READS_BEFORE_CLEAR) setHeld({ ferret: poll.ferret, why: null });
+        },
       );
     };
     read();

@@ -32,8 +32,14 @@ const NO_REASON = 'no reason was given';
 export const latestStop = (causes: readonly StopCause[]): StopCause | undefined =>
   causes.findLast(cause => cause.act === 'stop');
 
-/** Who stopped it, in the owner's words. */
-export function stoppedWords(cause: StopCause): string {
+/** The ferret the chip is about, and the lead that started it when it has one: an actor that is either is not "another ferret". */
+export interface StoppedSubject {
+  readonly ferret: string;
+  readonly parent?: string | undefined;
+}
+
+/** Who stopped it, in the owner's words. `signal done` stops a ferret with its own id as the actor: that is it finishing, not being stopped. */
+export function stoppedWords(cause: StopCause, subject: StoppedSubject): string {
   const reason = cause.reason.trim() === NO_REASON ? '' : cause.reason.trim();
   switch (cause.actor.kind) {
     case 'owner':
@@ -41,7 +47,10 @@ export function stoppedWords(cause: StopCause): string {
     case 'warden':
       return reason === '' ? 'Stopped by the Warden' : `Stopped by the Warden: ${reason}`;
     case 'ferret':
-      return 'Stopped by another ferret';
+      if (endedItself(cause, subject)) return 'Finished';
+      return cause.actor.id !== undefined && cause.actor.id === subject.parent
+        ? 'Stopped by its lead'
+        : 'Stopped by another ferret';
     case 'plugin':
       return `Stopped by ${cause.actor.id ?? 'a plugin'}`;
     case 'daemon':
@@ -51,9 +60,17 @@ export function stoppedWords(cause: StopCause): string {
   }
 }
 
-/** One chip for a stopped ferret. By you is calm; by the Warden is a warning, since it acted alone. */
-export const stoppedChip = (cause: StopCause): WardenChip =>
-  chip(stoppedWords(cause), cause.actor.kind === 'warden' ? 'warn' : 'pend');
+/** The ferret ended itself (`signal done`): the one stop whose actor is the subject. */
+const endedItself = (cause: StopCause, subject: StoppedSubject): boolean =>
+  cause.actor.kind === 'ferret' && cause.actor.id === subject.ferret;
+
+/** What `data-stopped-by` says: the actor's kind, or `self` when the ferret finished on its own word. */
+export const stoppedBy = (cause: StopCause, subject: StoppedSubject): string =>
+  endedItself(cause, subject) ? 'self' : cause.actor.kind;
+
+/** One chip for a stopped ferret. By you and finishing are calm; by the Warden is a warning, since it acted alone. */
+export const stoppedChip = (cause: StopCause, subject: StoppedSubject): WardenChip =>
+  chip(stoppedWords(cause, subject), cause.actor.kind === 'warden' ? 'warn' : 'pend');
 
 const STEP_CHIPS: Readonly<Record<WardenLadderStep['step'], WardenChip>> = {
   checking: chip('Checking', 'pend', true),

@@ -4,37 +4,63 @@ import {
   ladderStepOf,
   latestStop,
   stepChip,
+  stoppedBy,
   stoppedChip,
   stoppedWords,
 } from '../../../app/features/warden/ferret-why-model.ts';
+
+const MINE = 'mvuc7tsf-0c3d50df';
+const LEAD = 'mvuc7tsl-99999999';
+const me = { ferret: MINE, parent: LEAD };
 
 const cause = (actor: Record<string, unknown>, reason = 'x', act = 'stop') =>
   CausesAnswerSchema.parse({ causes: [{ at: '2026-12-19T10:00:00.000Z', act, actor, reason }] }).causes[0]!;
 
 describe('stoppedWords: who stopped it, per cause actor', () => {
   it('says "Stopped by you" for the owner, whatever the reason', () => {
-    expect(stoppedWords(cause({ kind: 'owner' }, 'for lunch'))).toBe('Stopped by you');
+    expect(stoppedWords(cause({ kind: 'owner' }, 'for lunch'), me)).toBe('Stopped by you');
   });
 
   it('says "Stopped by the Warden: <reason>" for the Warden, and drops a missing reason', () => {
-    expect(stoppedWords(cause({ kind: 'warden' }, 'no answer after a nudge and an interrupt'))).toBe(
+    expect(stoppedWords(cause({ kind: 'warden' }, 'no answer after a nudge and an interrupt'), me)).toBe(
       'Stopped by the Warden: no answer after a nudge and an interrupt',
     );
-    expect(stoppedWords(cause({ kind: 'warden' }, 'no reason was given'))).toBe('Stopped by the Warden');
-    expect(stoppedWords(cause({ kind: 'warden' }, '  '))).toBe('Stopped by the Warden');
+    expect(stoppedWords(cause({ kind: 'warden' }, 'no reason was given'), me)).toBe('Stopped by the Warden');
+    expect(stoppedWords(cause({ kind: 'warden' }, '  '), me)).toBe('Stopped by the Warden');
+  });
+
+  it('calls a ferret that ended on its own word "Finished", calm, never "another ferret"', () => {
+    const self = cause({ kind: 'ferret', id: MINE }, 'done');
+    expect(stoppedWords(self, me)).toBe('Finished');
+    expect(stoppedWords(self, { ferret: MINE })).toBe('Finished');
+    expect(stoppedChip(self, me).tone).toBe('pend');
+    expect(stoppedBy(self, me)).toBe('self');
+  });
+
+  it('says "Stopped by its lead" for the ferret that started it', () => {
+    const byLead = cause({ kind: 'ferret', id: LEAD });
+    expect(stoppedWords(byLead, me)).toBe('Stopped by its lead');
+    expect(stoppedBy(byLead, me)).toBe('ferret');
+  });
+
+  it('names any other ferret as another ferret, with or without a lead on record', () => {
+    const byOther = cause({ kind: 'ferret', id: 'mvuc7tsg-11111111' });
+    expect(stoppedWords(byOther, me)).toBe('Stopped by another ferret');
+    expect(stoppedWords(byOther, { ferret: MINE })).toBe('Stopped by another ferret');
+    expect(stoppedWords(cause({ kind: 'ferret' }), { ferret: MINE })).toBe('Stopped by another ferret');
+    expect(stoppedBy(byOther, me)).toBe('ferret');
   });
 
   it('names the other actors plainly', () => {
-    expect(stoppedWords(cause({ kind: 'ferret', id: 'mvuc7tsf-0c3d50df' }))).toBe('Stopped by another ferret');
-    expect(stoppedWords(cause({ kind: 'plugin', id: 'projects' }))).toBe('Stopped by projects');
-    expect(stoppedWords(cause({ kind: 'plugin' }))).toBe('Stopped by a plugin');
-    expect(stoppedWords(cause({ kind: 'daemon' }))).toBe('Stopped by the daemon');
-    expect(stoppedWords(cause({ kind: 'reboot' }))).toBe('Stopped by a restart');
+    expect(stoppedWords(cause({ kind: 'plugin', id: 'projects' }), me)).toBe('Stopped by projects');
+    expect(stoppedWords(cause({ kind: 'plugin' }), me)).toBe('Stopped by a plugin');
+    expect(stoppedWords(cause({ kind: 'daemon' }), me)).toBe('Stopped by the daemon');
+    expect(stoppedWords(cause({ kind: 'reboot' }), me)).toBe('Stopped by a restart');
   });
 
   it('warns only when the Warden acted alone', () => {
-    expect(stoppedChip(cause({ kind: 'warden' })).tone).toBe('warn');
-    expect(stoppedChip(cause({ kind: 'owner' })).tone).toBe('pend');
+    expect(stoppedChip(cause({ kind: 'warden' }), me).tone).toBe('warn');
+    expect(stoppedChip(cause({ kind: 'owner' }), me).tone).toBe('pend');
   });
 });
 
