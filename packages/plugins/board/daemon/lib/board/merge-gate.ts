@@ -34,13 +34,14 @@ import {
   type Task,
   type PrLink,
   prUrlParts,
+  type TaskId,
   type TaskRef,
   endedUnbuilt,
   isShipWait,
 } from '../../../contract/index.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
-import { BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
+import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 
@@ -213,4 +214,24 @@ export const mergeGateOf = (
     repoWaits: [...repoWaitsOf(url, pr, linking, board.repoOrders ?? new Map())],
     unreadable: [...board.unreadable] as BoardMergeGateResponse['unreadable'],
   };
+};
+
+/** Brings one task's stored `stack-after` rows in line with its spec (`StackKeeper.reconcile`). */
+export interface StackReconciler {
+  reconcile(id: TaskId, index: BoardIndex): Promise<unknown>;
+}
+
+/**
+ * The gate answered AFTER the merge unit's stack rows are reconciled (module doc, "The stack"): ask once to learn the unit, reconcile each of
+ * its tasks (idempotent, and the keeper's own rules: a stack it refuses is stored nowhere and so held nowhere), then read again, so the answer
+ * rests on stored rows only. A row the sweep has not written yet, or a wait just freed by hand, can never open a stacked PR early.
+ */
+export const gateAfterReconcile = async (
+  read: () => Promise<{ readonly answer: BoardMergeGateResponse; readonly index: BoardIndex }>,
+  stack: StackReconciler | undefined,
+): Promise<BoardMergeGateResponse> => {
+  const first = await read();
+  if (stack === undefined || first.answer.unit.length === 0) return first.answer;
+  for (const { id } of first.answer.unit) await stack.reconcile(id, first.index);
+  return (await read()).answer;
 };

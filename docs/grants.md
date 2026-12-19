@@ -559,6 +559,9 @@ restart ferrets, and a device narrowed off fleet use could still send to one. Th
   relayed request is **remote** whatever address it appears to carry: the carrier decides, never the address.
 - **What it does not change.** `POST /v1/ferrets` still asks `terminal.use` itself for a start with flags or outside every
   project (`consultsGrants`); the new `fleet.configure` is asked first, and both must hold.
+- **A board read that writes, accepted.** `GET /v1/board/merge-gate?pr=` reconciles the stacked tasks' `stack-after` rows of the PR's merge
+  unit before it answers (docs/board.md, stacked work): the same idempotent writes the sweep makes within a minute, made by the daemon for the
+  caller. A device that may read the board can therefore cause them; it can write nothing else and no row the sweep would not write.
 - **Two known consequences, accepted.** (1) **An agenda answer puts words into a ferret by who acts, not by capability.**
   The agenda writes are gated by the human-or-ferret rule (a person's answer is delivered to the ferret as an owner
   message), so a device holding no `fleet.use` at all that the agenda lets answer can still cause a message to reach a
