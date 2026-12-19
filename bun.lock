@@ -334,6 +334,7 @@
         "@ferretry/plugin-catalogs": "workspace:*",
         "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-proxies": "workspace:*",
         "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
@@ -851,6 +852,16 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/proxies": {
+      "name": "@ferretry/plugin-proxies",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/pulls": {
       "name": "@ferretry/plugin-pulls",
       "version": "5.0.0",
@@ -1330,6 +1341,8 @@
     "@ferretry/plugin-plugin-host": ["@ferretry/plugin-plugin-host@workspace:packages/plugins/plugin-host"],
 
     "@ferretry/plugin-projects": ["@ferretry/plugin-projects@workspace:packages/plugins/projects"],
+
+    "@ferretry/plugin-proxies": ["@ferretry/plugin-proxies@workspace:packages/plugins/proxies"],
 
     "@ferretry/plugin-pulls": ["@ferretry/plugin-pulls@workspace:packages/plugins/pulls"],
 

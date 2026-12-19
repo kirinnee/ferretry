@@ -21,6 +21,7 @@ import { type BrowserSessionLauncher, BrowserSessionService } from './pages/serv
 import { IdentityBrowsers } from './pages/identities.ts';
 import { type BrowserStreamOpener, type FerretBrowserGuard, pageRoutes, streamSocket } from './pages/routes.ts';
 import { BrowsersReferenceMenu } from './pages/reference-menu.ts';
+import { PoolRouting } from './proxy/pool.ts';
 import {
   BrowserProxyTester,
   kernelProxyReader,
@@ -163,6 +164,12 @@ export function buildBrowsers(
   });
   // One probe for the proxy test and for the exit a stealth identity's zone and language are read from.
   const proxyProbe = new TunnelProxyProbe({ clock: kernel.clock });
+  const poolRouting = new PoolRouting({
+    config,
+    proxies: () => ctx.uses.proxies.current(),
+    state: kernel.state,
+    probe: proxyProbe,
+  });
   const proxySecrets = async (setting: BrowserProxySetting): Promise<ReadonlyMap<string, string>> =>
     await readProxySecrets(setting, kernelProxyReader(kernel.secrets), PROXY_SECRET_NAMES);
   const launcher =
@@ -176,9 +183,12 @@ export function buildBrowsers(
       {
         workerRefusal: () => ('refused' in command ? command.refused : undefined),
         mode: async () => config()?.mode ?? 'headless',
-        // An identity's own proxy first, the machine's otherwise. Its `${secret:…}` sign-in is read here, at the moment of the
-        // launch, to answer the proxy's challenge; a secret it may not read, or that is not held, refuses the launch.
+        // An identity's own proxy first, then the pool (its secrets come from Proxies' port), the machine's otherwise. The machine's
+        // `${secret:…}` sign-in is read here, at the moment of the launch, to answer the proxy's challenge; a secret it may not read, or
+        // that is not held, refuses the launch.
         proxy: async identity => {
+          const pooled = await poolRouting.route(identity);
+          if (pooled !== undefined) return pooled;
           const current = config();
           const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
           return setting === undefined ? undefined : resolveBrowserProxy(setting, await proxySecrets(setting));
