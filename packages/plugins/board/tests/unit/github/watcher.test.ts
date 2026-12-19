@@ -29,7 +29,7 @@ import {
   world,
 } from '../board/support.ts';
 import { triage } from '../work/fixtures.ts';
-import { answer, prNode, prUrl, REPO, SHA } from './support.ts';
+import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
 
 const RELEASE: ReleasedIn = { version: '4.110.0', tag: 'v4.110.0', at: '2026-10-30T09:30:00Z' };
 
@@ -1168,6 +1168,38 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
     should(report.written).not.containEql('F2');
     should(subject.stored().work?.stage).equal('work');
     should(subject.stored('F2').work?.stage).equal('spec');
+  });
+
+  it('should ask for a write once for a merged-green task whose spec does not ask for the build, then not again until the task changes', async () => {
+    // Arrange
+    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
+    const asked: string[] = [];
+    const subject = rig({
+      cards: [
+        work([mergedLink({ checksRevision: HEAD_SHA })], {
+          work: { kind: 'make', stage: 'work', triage: triage(), spec: more },
+        }),
+      ],
+      gh: new FakeGh(mergedGreen),
+      board: service => ({
+        snapshot: async () => await service.snapshot(),
+        act: async (...parameters) => await service.act(...parameters),
+        recordPullRequests: async (id, ...parameters) => {
+          asked.push(id);
+          return await service.recordPullRequests(id, ...parameters);
+        },
+      }),
+    });
+
+    // Act
+    for (let index = 0; index < 3; index++) {
+      subject.clock.ms += POLL_OPEN_MS * 2;
+      await subject.watcher.tick();
+    }
+
+    // Assert: the first tick's write read the spec; the next two skipped it
+    should(asked).deepEqual(['F1']);
+    should(subject.stored().work?.stage).equal('work');
   });
 });
 

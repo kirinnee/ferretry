@@ -85,6 +85,8 @@ export interface PrUpdateOutcome {
   /** The task as written, or `null` when the poll changed nothing on it. */
   readonly task: Task | null;
   readonly nudges: readonly PrNudge[];
+  /** Set by the Work wiring: the task is a make task at `work` merged and green, and its spec does not ask for the automatic build. */
+  readonly declinedBuild?: true;
 }
 
 /** A newly linked PR: nothing GitHub has said yet. */

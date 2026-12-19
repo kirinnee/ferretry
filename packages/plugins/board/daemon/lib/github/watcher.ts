@@ -148,6 +148,8 @@ export class GitHubWatcher {
   private readonly offset = new Map<string, number>();
   /** Release tags already known NOT to contain a merge, keyed `repo#sha`: each pair is compared once. */
   private readonly notIn = new Map<string, Set<string>>();
+  /** Per task: the revision at which a write read its spec and found it does not ask for the automatic build (one entry per task). */
+  private readonly declined = new Map<Task['id'], number>();
   /** The keys warned about, so each problem is reported once until it clears. */
   private readonly warned = new Set<string>();
   /** Per task: what its ferret's work showed at the transcript stamp it was read at. Bounded by the linkable tasks. */
@@ -564,8 +566,9 @@ export class GitHubWatcher {
       laneSets,
     });
     // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
-    // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more.
-    return dry.task !== null || mayBeBuiltByMerge(task);
+    // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more; a write that read the spec
+    // and found it does not ask is remembered (`declined`), so that task costs no write until it changes.
+    return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
   }
 
   /** Writes one task's update and queues its nudges. `true` when the task was written. */
@@ -573,6 +576,7 @@ export class GitHubWatcher {
     try {
       const outcome = await this.ports.board.recordPullRequests(task.id, update, taskRevision(task));
       this.warned.delete(`card:${task.id}`);
+      if (outcome.declinedBuild === true && outcome.task === null) this.declined.set(task.id, taskRevision(task));
       for (const nudge of outcome.nudges) {
         await this.ports.nudges
           .send(task, nudge.message, nudge.reason)

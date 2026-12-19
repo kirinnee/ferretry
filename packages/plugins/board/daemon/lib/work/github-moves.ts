@@ -24,6 +24,8 @@ const COMMENT = /^<!--(?:(?!-->)[\s\S])*-->$/;
 
 /** The CommonMark tree a spec reads as: the same tree a reader of the rendered page sees. */
 type Tree = ReturnType<typeof fromMarkdown>;
+/** What turns Markdown into that tree: the real parser, or (in a test) one that fails. */
+type Parser = (markdown: string) => Tree;
 type Node = Tree['children'][number];
 
 /** What a text reads as once spelling is folded away: NFKC, lowercase, whitespace collapsed. */
@@ -43,11 +45,31 @@ const mentionsBuiltCheck = (node: Tree | Node): boolean => {
 const isBuiltCheckHeading = (node: Tree | Node): boolean =>
   node.type === 'heading' && spelled(textOf(node)) === 'built check';
 
-/** The blocks that carry text: a heading or a paragraph is read whole and not descended into (its words may span lines, emphasis and entities). */
-const textBlocks = (node: Tree | Node): readonly (Tree | Node)[] =>
-  node.type === 'heading' || node.type === 'paragraph'
-    ? [node]
-    : [node, ...('children' in node ? (node.children as readonly Node[]).flatMap(textBlocks) : [])];
+/**
+ * The blocks that carry text: a heading or a paragraph is read whole and not descended into (its words may span lines, emphasis
+ * and entities). The walk keeps its own stack, so a spec nested a thousand quotes deep costs a loop, never a call stack.
+ */
+const textBlocks = (tree: Tree): readonly (Tree | Node)[] | undefined => {
+  const blocks: (Tree | Node)[] = [];
+  const pending: { readonly node: Tree | Node; readonly depth: number }[] = [{ node: tree, depth: 0 }];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { node, depth } = next;
+    if (depth > MAX_NESTING) return undefined;
+    blocks.push(node);
+    if (node.type !== 'heading' && node.type !== 'paragraph' && 'children' in node)
+      pending.push(...(node.children as readonly Node[]).map(child => ({ node: child, depth: depth + 1 })));
+  }
+  return blocks;
+};
+
+/** How deep quotes and lists may nest: far past any spec a person writes; a deeper one is left to a person. */
+const MAX_NESTING = 16;
+
+/**
+ * A line that opens more containers (quotes, bullets, numbers) than {@link MAX_NESTING} allows, as `> > > x` or `- - - x`: seen on
+ * the raw text, so such a spec is never parsed (the parser's cost on one line of them is quadratic, tens of seconds at 30 KiB).
+ */
+const DEEP_CONTAINERS = new RegExp(`^(?:[ \\t]*(?:>|[-*+]|\\d{1,9}[.)])(?=[ \\t>]|$)){${MAX_NESTING + 1}}`, 'm');
 
 /**
  * The automatic move is a convenience; the safe default is a human move. So it asks for a spec that TWO readers agree on, and
@@ -61,12 +83,52 @@ const textBlocks = (node: Tree | Node): readonly (Tree | Node)[] =>
  * 3. the root nodes after it, up to the next root heading of depth 2 or less, are exactly ONE paragraph reading
  *    "merged green" (an optional final full stop), plus any number of HTML nodes that are pure comments;
  * 4. the shared spec reader (`specSection`, what the spec contract and the page read) finds the same words.
+ *
+ * It is TOTAL and CHEAP, because the watcher asks it inside a write on every tick and a throw there would roll the whole PR update
+ * back for ever: a spec whose text lacks "built check" or "merged green" (NFKC, lowercase, spaces folded) answers `false` with
+ * one linear pass and no parse; the tree is parsed and walked with no recursion per nesting level; and anything that goes wrong
+ * while reading answers `false` (the safe default: a person moves it). The verdict is remembered per text, so a spec is parsed
+ * at most once however often it is asked.
  */
-export const asksMergedGreen = (markdown: string | undefined): boolean => {
+export const asksMergedGreen = (markdown: string | undefined, parse: Parser = fromMarkdown): boolean => {
   if (markdown === undefined) return false;
+  const known = verdicts.get(markdown);
+  if (known !== undefined) return known;
+  const verdict = readAsk(markdown, parse);
+  if (verdicts.size >= MAX_REMEMBERED) verdicts.delete(verdicts.keys().next().value as string);
+  verdicts.set(markdown, verdict);
+  return verdict;
+};
+
+/** How many spec texts the verdict memory holds before it forgets the oldest (a text is at most 32 KiB). */
+const MAX_REMEMBERED = 64;
+
+/** What the memory holds: a spec text and whether it asks for the automatic build. */
+const verdicts = new Map<string, boolean>();
+
+/**
+ * More emphasis marks than any reader's spec has: micromark resolves them in quadratic time (30 KiB of `*a` takes seconds), so a
+ * text with more than this is left to a person.
+ */
+const MAX_EMPHASIS_MARKS = 1000;
+
+/** The verdict itself, on one text: a pre-check without a parse, then the tree. Any error is "no". */
+const readAsk = (markdown: string, parse: Parser): boolean => {
+  const text = spelled(markdown);
+  if (!text.includes('built check') || !text.includes('merged green')) return false;
   const source = markdown.replace(/\r\n?/g, '\n');
-  const tree = fromMarkdown(source);
+  if (text.replace(/[^*_]/g, '').length > MAX_EMPHASIS_MARKS || DEEP_CONTAINERS.test(source)) return false;
+  try {
+    return readTree(parse(source), source);
+  } catch {
+    return false;
+  }
+};
+
+/** The rules of {@link asksMergedGreen} on the parsed tree. */
+const readTree = (tree: Tree, source: string): boolean => {
   const blocks = textBlocks(tree);
+  if (blocks === undefined) return false;
   const heading = blocks.filter(isBuiltCheckHeading);
   if (heading.length !== 1 || blocks.filter(mentionsBuiltCheck).length !== 1) return false;
   const start = tree.children.indexOf(heading[0] as Node);
@@ -106,7 +168,8 @@ export const mayBeBuiltByMerge = (task: Task): boolean =>
 /**
  * The watcher's outcome with the stage move a green merge makes. `task` is the task as the write read it, `applied` what the
  * watcher already decided for it (its task is `null` when the poll changed nothing), `waiting` asks what the task waits on.
- * Total: anything that is not a make task at `work` whose spec asks for it comes back unchanged.
+ * Total: anything that is not a make task at `work` whose spec asks for it comes back unchanged (a make task at `work` merged
+ * and green whose spec does not ask comes back with `declinedBuild`, so the watcher knows not to ask again until the task changes).
  */
 export const githubMoved = async (
   task: Task,
@@ -115,7 +178,8 @@ export const githubMoved = async (
   waiting: (held: Task) => Promise<readonly Waiting[]>,
 ): Promise<PrUpdateOutcome> => {
   const current = applied.task ?? task;
-  if (!mayBeBuiltByMerge(current) || !asksMergedGreen(current.work?.spec?.markdown)) return applied;
+  if (!mayBeBuiltByMerge(current)) return applied;
+  if (!asksMergedGreen(current.work?.spec?.markdown)) return { ...applied, declinedBuild: true };
   const reason = 'every pull request is merged with green checks, and the spec asks for no more';
   const change = stagedWork(current, { stage: 'built', reason }, context.now, await waiting(current));
   if (!change.ok) return applied;

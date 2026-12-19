@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import should from 'should';
 import {
   type PrLink,
@@ -69,6 +70,10 @@ const makeTask = (work: Partial<WorkBlock> = {}, prs: readonly PrLink[] = [pr()]
 const context = { now: NOW, actor: { kind: 'daemon' } as const };
 const moved = async (task: Task, applied: { task: Task | null } = { task: null }, waiting: readonly Waiting[] = []) =>
   await githubMoved(task, { ...applied, nudges: [] }, context, async () => waiting);
+
+/** A bullet list `depth` levels deep, one item per level, indented two spaces per level. */
+const nested = (depth: number): string =>
+  Array.from({ length: depth }, (_, level) => `${'  '.repeat(level)}- item ${level}`).join('\n');
 
 describe('asksMergedGreen', () => {
   const section = (words: string): string => `## Built check\n${words}\n`;
@@ -229,6 +234,19 @@ describe('githubMoved', () => {
       `round 11 ${name}`,
       `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
     ]),
+    ...[
+      ['30 KiB of nested quotes (it threw a stack overflow)', `${'> '.repeat(15_000)}x`],
+      ['30 KiB of nested bullets on one line', `${'- '.repeat(15_000)}x`],
+      ['nested numbered items on one line', `${'1. '.repeat(10_000)}x`],
+      ['quotes holding bullets on one line', `${'> - '.repeat(7_500)}x`],
+      ['one quote deeper than any reader writes', `${'> '.repeat(17)}x`],
+      ['bullets nested by indent deeper than any reader writes', nested(20)],
+      ['30 KiB of emphasis marks (it took seconds)', '*a'.repeat(15_000)],
+      ['30 KiB of underscores', '_a'.repeat(15_000)],
+    ].map(([name, tail]) => [
+      `round 12 ${name}`,
+      `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
+    ]),
   ])('should leave the automatic build to a human: %s', async (_name, spec) => {
     const task = makeTask({}, [pr()], spec);
     should((await moved(task)).task).equal(null);
@@ -372,6 +390,97 @@ describe('githubMoved: what the task still waits on', () => {
     // Assert
     should(held.task).equal(null);
     should(free.task?.work?.stage).equal('built');
+  });
+});
+
+describe('asksMergedGreen: total and cheap', () => {
+  const unique = (name: string): string => `## Built check\nmerged green\n\n## Notes\n${name} ${Math.random()}`;
+  const counting = () => {
+    const seen = { parses: 0 };
+    const parse = (text: string) => {
+      seen.parses += 1;
+      return fromMarkdown(text);
+    };
+    return { seen, parse };
+  };
+
+  it('should answer a spec without both phrases with no parse at all', () => {
+    // Arrange
+    const { seen, parse } = counting();
+
+    // Act / Assert
+    should(asksMergedGreen('## Goal\nShip it.\n## Built check\nrun the suite', parse)).equal(false);
+    should(asksMergedGreen('## Goal\nmerged green', parse)).equal(false);
+    should(seen.parses).equal(0);
+  });
+
+  it('should answer false when reading the spec fails, however it fails', () => {
+    // Arrange
+    const failing = (): never => {
+      throw new RangeError('Maximum call stack size exceeded');
+    };
+
+    // Act / Assert
+    should(asksMergedGreen(unique('fails'), failing)).equal(false);
+  });
+
+  it('should read a spec once however often it is asked, and again after the memory forgot it', () => {
+    // Arrange
+    const { seen, parse } = counting();
+    const first = unique('first');
+
+    // Act
+    const answers = [asksMergedGreen(first, parse), asksMergedGreen(first, parse), asksMergedGreen(first, parse)];
+    const afterOne = seen.parses;
+    for (let more = 0; more < 80; more++) asksMergedGreen(unique(`more ${more}`), parse);
+    asksMergedGreen(first, parse);
+
+    // Assert
+    should(answers).deepEqual([true, true, true]);
+    should(afterOne).equal(1);
+    should(seen.parses).equal(82);
+  });
+
+  it('should answer a 30 KiB spec of emphasis marks, or of nested quotes, without parsing it (the time bound is in the perf tier)', () => {
+    // Arrange
+    const { seen, parse } = counting();
+    const head = '## Built check\nmerged green\n\n## Notes\n';
+
+    // Act
+    const answers = [`${'*a'.repeat(15_000)}`, `${'> '.repeat(15_000)}x`].map(notes =>
+      asksMergedGreen(`${head}${notes}`, parse),
+    );
+
+    // Assert
+    should(answers).deepEqual([false, false]);
+    should(seen.parses).equal(0);
+  });
+
+  it('should still build with lists, quotes and emphasis kept to what a person writes', () => {
+    // Arrange
+    const spec = `## Goal\n\n> Ship it. *Really*, _really_.\n\n${nested(4)}\n\n## Built check\n\nmerged green\n`;
+
+    // Act / Assert
+    should(asksMergedGreen(spec)).equal(true);
+  });
+});
+
+describe('githubMoved: a spec that does not ask for the build', () => {
+  it('should say so, once, on a merged-green make task at work, and say nothing otherwise', async () => {
+    // Arrange
+    const declined = makeTask({}, [pr()], SPEC.replace('merged green', 'run the suite'));
+
+    // Act
+    const said = await moved(declined);
+    const asked = await moved(makeTask());
+    const notYet = await moved(
+      makeTask({}, [pr({ checks: 'pending' })], SPEC.replace('merged green', 'run the suite')),
+    );
+
+    // Assert
+    should(said).deepEqual({ task: null, nudges: [], declinedBuild: true });
+    should(asked.declinedBuild).equal(undefined);
+    should(notYet.declinedBuild).equal(undefined);
   });
 });
 
