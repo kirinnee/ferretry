@@ -104,27 +104,14 @@ export const implementProjects = (
         // One answer for every route about a project: a deleted one is "gone" (410), not "not found" (404).
         routes: goneRoutes(registry, {
           'GET /v1/projects': listRoute(registry),
-          'POST /v1/projects': registerRoute(registry, jobs, {
-            home: () => machine.home(),
-            record: () => {
-              const gate = uses.gate.current();
-              return gate === undefined ? undefined : async draft => await gate.audit(draft);
-            },
-            log: kernel.log,
-          }),
+          'POST /v1/projects': registerRoute(registry, jobs, { home: () => machine.home(), ...audited }),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'PATCH /v1/projects/:id': renameRoute(registry),
           'POST /v1/projects/:id/archive': archiveRoute(registry, audited, true),
           'POST /v1/projects/:id/unarchive': archiveRoute(registry, audited, false),
           'GET /v1/projects/:id/folder': folderRoute(registry, machine),
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
-          'DELETE /v1/projects/:id': removeRoute(removal, {
-            record: () => {
-              const gate = uses.gate.current();
-              return gate === undefined ? undefined : async draft => await gate.audit(draft);
-            },
-            log: kernel.log,
-          }),
+          'DELETE /v1/projects/:id': removeRoute(removal, audited),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
           'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
