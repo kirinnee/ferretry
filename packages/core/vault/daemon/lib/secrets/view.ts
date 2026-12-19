@@ -61,10 +61,15 @@ function diagnose(error: SecretStoreError): string {
 export async function secretListView(
   directory: SecretDirectory,
   references: SecretReferenceSource,
+  /** The names marked "In every terminal" (a mark of a name the store no longer holds is not shown). None by default. */
+  marked: () => Promise<ReadonlySet<string>> = async () => new Set(),
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
-    const secrets = await directory.list();
+    const everyTerminal = await marked();
+    const secrets = (await directory.list()).map(secret =>
+      everyTerminal.has(secret.name) ? { ...secret, everyTerminal: true as const } : secret,
+    );
     const held = new Set(secrets.map(secret => secret.name));
     return {
       v: SECRET_SCHEMA_VERSION,

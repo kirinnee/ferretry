@@ -21,7 +21,13 @@ import { SecretDirectory, SecretVault } from '../../../../../daemon/lib/secrets/
 import { SecretExportService, SecretImportService } from '../../../../../daemon/lib/secrets/clone.ts';
 import { SecretStoreError } from '../../../../../daemon/lib/secrets/types.ts';
 import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
-import { EchoSecretChildRunner, FakeSecretCipher, MemorySecretDocuments } from '../../support.ts';
+import { EveryTerminalMarks } from '../../../../../daemon/lib/secrets/every-terminal.ts';
+import {
+  EchoSecretChildRunner,
+  FakeSecretCipher,
+  MemoryEveryTerminalStore,
+  MemorySecretDocuments,
+} from '../../support.ts';
 
 /**
  * The secret routes (today's `tests/unit/runtime/mounts/secrets.test.ts` and `secrets-agent-caller.test.ts`), at
@@ -72,6 +78,7 @@ function subsystem(documents = new MemorySecretDocuments(), identityKey?: Daemon
     uses: new SecretUseService(vault, runner, ENVS),
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports,
+    everyTerminal: new EveryTerminalMarks(new MemoryEveryTerminalStore(), async name => await vault.openEntry(name)),
     changed: () => {
       changes += 1;
     },

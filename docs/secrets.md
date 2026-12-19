@@ -48,7 +48,7 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value** (one named, narrow exception: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)). Not to an agent, not to `fy`, not
+**There is no route, command or API that returns a secret value** (one named, narrow exception: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token); and, by the owner's own mark, [In every terminal](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job), a port member handed to Terminals alone). Not to an agent, not to `fy`, not
 to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
 things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
@@ -1906,6 +1906,53 @@ document. What it does NOT protect against is the same GAP: an agent can read it
 hour and is good only for plan usage on `api.openai.com/v1`. Tests:
 `packages/plugins/chatgpt-signin/tests/unit/routes-and-kind.test.ts` and
 `packages/core/kernel/tests/integration/host/reveal-minted.test.ts`.
+
+## In every terminal: a secret you mark is in every terminal and job
+
+Design: Secrets › Scopes › Three ways in, #3 (the owner's words: "all terminals and process should contain it"). This is the
+**least safe** of the three ways a secret reaches a program, and it is **off for every secret**.
+
+- **What it is.** The owner marks one secret **In every terminal** (Settings › Secrets, a switch beside each secret; `PUT` and
+  `DELETE /v1/secrets/:name/every-terminal`). Every terminal and every job Terminals opens **afterwards** (the owner's and a
+  ferret's alike) carries that secret in its environment under its own name, like a line in a shell profile.
+- **Say it plainly, on screen, beside the switch, on or off: "Every ferret can read these. They share your user."** Any
+  process of the user can read another's environment (measured on this machine), and every ferret can type into or read any
+  terminal. A marked secret is **not hidden from a ferret**; "use by name, never read" does not hold for it. Output that
+  shows the value is still masked in a ferret's reads, as for any secret.
+- **Who may turn it on.** Only the owner (`caller: person`; a ferret is refused 403). Turning it **on** loosens, so a governed
+  device proves a passkey **for that act** (`loosen-config`, claimed before anything is written, one proof per act: `403
+grant_step_up_required` otherwise) and the owner at the machine is asked nothing. Turning it **off** tightens and is free.
+  Both are recorded as `secrets.changed` (the name, never a value).
+- **What is kept.** The marked **names**, in `state/vault/every-terminal.json` (`0600`). Never a value, never inside the sealed
+  store, never in `config/terminals.yaml` or any other file. Removing a secret removes its mark first. `terminals.yaml`'s own
+  `environment` still refuses `${secret:…}` ("a secret reaches a command only through the secret store").
+- **How a value reaches a shell.** At each terminal or job open the Vault opens the marked secrets **for that one open** and
+  answers `NAME → value` to **Terminals alone** (`VaultApi.everyTerminalEnvironment`, handed only to `EVERY_TERMINAL_READER`;
+  every other plugin and every core piece has no such member). Terminals puts them in that new tmux session's environment as
+  `new-session -e NAME=value`, which the tmux adapter sends on stdin (`lib/tmux/script.ts`), so a value is in no process's argv.
+  Nothing is cached. The security log gets one `secrets.used` record per open that carried any (`action: every-terminal`, the
+  names, never a value).
+- **Running terminals keep what they started with.** Turning a mark on or off, or changing the secret's value, reaches only
+  the NEXT open; a terminal already running keeps the value it started with and is never rewritten.
+- **A marked secret that cannot be had refuses the open.** If a marked secret is no longer held, the store or the marks file
+  cannot be read, the name is one no shell may carry (`PATH`, `HOME`, `SHELL`, `FY_*`, `LD_*`, `DYLD_*`) or the value holds a
+  NUL, the terminal or job is **not opened** and the sentence names the secret and never a value ("The secret X is marked "In
+  every terminal" but the Vault no longer holds it, so this terminal was not opened. The owner can set it again or turn it off
+  in Settings › Secrets."). It reaches an agent as a tool error and the app as `upstream_failed` (a job: 502). A marked secret
+  wins a name `terminals.yaml`'s environment also sets; the machine proxy's environment (an agent's open) is added after both.
+- **Scope: the machine's.** A marked secret reaches every terminal and job of every project and ferret on the machine. The
+  per-project and per-ferret scopes of the Scopes design are a separate piece (the scope seam, `secrets/w2-1-scope-seam`); until
+  it lands there is one flat list and this mark is a machine-wide one. **GAP:** a marked secret cannot yet be limited to one
+  project or ferret.
+- **GAP: this is the third place a secret value leaves the Vault** (after the two [renewed-token exceptions](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)):
+  deliberately, to one plugin, only for what the owner marked, through a port member and never a route. It exists because the
+  owner asked for exactly this and a shell cannot be handed a value any other way; the safer ways (use by name, through the
+  machine) remain the default.
+
+Tests: `packages/core/vault/tests/unit/daemon/every-terminal.test.ts` (who may mark, the passkey, the file holds names, Terminals
+alone is handed it, a removed secret loses its mark), `packages/plugins/terminals/tests/unit/daemon/every-terminal-environment.test.ts`
+(marked present in a new terminal and job, unmarked absent, a refused open, nothing written to a file) and
+`packages/core/vault/tests/unit/app/secrets-surface.test.tsx` (the switch and its warning).
 
 ## Device-held speed-up keys
 

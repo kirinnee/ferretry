@@ -13,6 +13,8 @@ import {
   MintedExchangeRequestSchema,
   MintsFile,
   CredentialPlacementSchema,
+  EVERY_TERMINAL_READER,
+  EveryTerminalFile,
   type OutboundHttpRequest,
   OutboundHttpRequestSchema,
   RedactionSources,
@@ -42,6 +44,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -153,6 +156,23 @@ export default implementDaemon(manifest, {
         if (!done.ok) throw new Error('the mint ledger could not be written');
       },
     });
+    // The names the owner marked "In every terminal": their own file, read afresh at every use (never a value).
+    const everyTerminal = new EveryTerminalMarks(
+      {
+        read: async () => {
+          const read = await kernel.state.read(EveryTerminalFile);
+          if (!read.ok) throw new Error('the every-terminal marks could not be read');
+          return read.value;
+        },
+        update: async change => {
+          const done = await kernel.state.update(EveryTerminalFile, current =>
+            change(current ?? { format: 1, names: [] }),
+          );
+          if (!done.ok) throw new Error('the every-terminal marks could not be written');
+        },
+      },
+      async name => await vault.openEntry(name),
+    );
     const authorizer = new OutboundProviderAuthorizer(vault, new KernelOutboundTransport(kernel.fetch, kernel.clock));
     const crypto = new WebCryptoCloneCrypto();
     const imports = new SecretImportService({ crypto, identity: IDENTITY_NOT_OFFERED, directory, clock: kernel.clock });
@@ -252,6 +272,8 @@ export default implementDaemon(manifest, {
         return written.kind;
       },
       remove: async name => {
+        // A removed secret takes its "In every terminal" mark with it (first: a failed removal then only tightens).
+        await everyTerminal.forget(name);
         const removed = await directory.remove(name);
         if (removed) changed();
         return removed;
@@ -323,6 +345,34 @@ export default implementDaemon(manifest, {
         holdScrollback: (ferret, value, marker) => values.holdScrollback(ferret, value, marker),
         scrollbackFull: (ferret, marker) => values.scrollbackFull(ferret, marker),
       },
+    };
+
+    /**
+     * "In every terminal": the marked secrets as one open's environment, for Terminals alone. The security log gets one
+     * record per open that carried any (the NAMES, never a value); a refusal is logged too, naming the secret that
+     * could not be had. A log that cannot be written never decides the open.
+     */
+    const everyTerminalEnvironment: NonNullable<VaultApi['everyTerminalEnvironment']> = async () => {
+      const outcome = await everyTerminal.environment();
+      const names = outcome.ok
+        ? Object.keys(outcome.value)
+        : outcome.error.kind === 'missing'
+          ? [outcome.error.name]
+          : [];
+      if (outcome.ok ? names.length > 0 : true) {
+        try {
+          await ctx.needs.gate.audit({
+            event: auditKind('secrets.used'),
+            actor: { kind: 'host' },
+            subject: 'every-terminal',
+            outcome: outcome.ok ? 'succeeded' : 'refused',
+            detail: { action: 'every-terminal', names: names.join(',') },
+          });
+        } catch {
+          // see above
+        }
+      }
+      return outcome;
     };
 
     /** The names a runtime's profile references, from Runtimes (the hook's one provider); none when it is off or fails. */
@@ -461,6 +511,8 @@ export default implementDaemon(manifest, {
         ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
+        // Terminals alone opens terminals and jobs, so it alone is handed the marked secrets' environment.
+        ...(needer.id === EVERY_TERMINAL_READER ? { everyTerminalEnvironment } : {}),
         ...(needer.id === PHONE_APPROVAL_LOOKER ? { pushNumber, observeTerminal, tainted, inputOpen } : {}),
         ...(PHONE_APPROVAL_RAISERS.includes(needer.id) ? { raisePhoneApproval } : {}),
         // LIST reach: the secrets this needer may use or mints itself. WRITE reach is narrower: only the names it MINTS, so a
@@ -575,7 +627,7 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, changed }),
+        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, everyTerminal, changed }),
         ...inputs.routes,
       },
       tools: { ...inputs.tools },

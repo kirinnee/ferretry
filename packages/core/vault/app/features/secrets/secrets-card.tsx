@@ -21,7 +21,13 @@ import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { MIN_SECRET_VALUE_LENGTH, type SecretList, SecretNameSchema } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, Trash2 } from '../../shell.tsx';
-import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
+import {
+  EVERY_TERMINAL_LABEL,
+  EVERY_TERMINAL_WARNING,
+  SECRET_LIMIT,
+  SECRET_MASK,
+  SECRET_PROMISE,
+} from './secrets-api.ts';
 
 export interface SecretsCardProps {
   readonly list: SecretList;
@@ -29,6 +35,8 @@ export interface SecretsCardProps {
   readonly error?: string | null;
   readonly onPut: (name: string, value: string) => void | Promise<void>;
   readonly onRemove: (name: string) => void | Promise<void>;
+  /** Marks or unmarks one secret "In every terminal". */
+  readonly onEveryTerminal: (name: string, on: boolean) => void | Promise<void>;
 }
 
 /** Why a draft cannot be saved yet, or nothing. Kept beside the form so the button's disabled state and the message a
@@ -53,7 +61,7 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }: SecretsCardProps) {
+export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onEveryTerminal }: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
@@ -176,6 +184,25 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
                   <Trash2 size={14} aria-hidden="true" /> Delete
                 </button>
               </span>
+              {/* The warning is beside the switch whether it is on or off: the owner reads it BEFORE turning one on. */}
+              <label className="flex min-h-[44px] basis-full cursor-pointer items-start gap-2 text-cell text-fg">
+                <input
+                  type="checkbox"
+                  className="mt-3 size-4 shrink-0 accent-[var(--color-accent)]"
+                  checked={secret.everyTerminal === true}
+                  disabled={busy !== null}
+                  data-every-terminal={secret.name}
+                  onChange={event => void onEveryTerminal(secret.name, event.target.checked)}
+                />
+                <span className="flex min-w-0 flex-col py-2.5">
+                  <span className="font-medium">{EVERY_TERMINAL_LABEL}</span>
+                  <span
+                    className={`text-meta leading-base ${secret.everyTerminal === true ? 'text-warn' : 'text-faint'}`}
+                  >
+                    {EVERY_TERMINAL_WARNING}
+                  </span>
+                </span>
+              </label>
             </li>
           ))}
         </ul>

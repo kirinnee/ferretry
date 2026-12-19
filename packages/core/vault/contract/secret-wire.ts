@@ -33,13 +33,17 @@ export type SecretReferenceView = z.infer<typeof SecretReferenceViewSchema>;
 export const SecretStoreHealthSchema = z.enum(['ready', 'damaged']);
 export type SecretStoreHealth = z.infer<typeof SecretStoreHealthSchema>;
 
+/** One secret in the listing: its summary, and `everyTerminal: true` when the owner marked it "In every terminal" (absent otherwise). */
+export const SecretListEntrySchema = SecretSummarySchema.extend({ everyTerminal: z.literal(true).optional() });
+export type SecretListEntry = z.infer<typeof SecretListEntrySchema>;
+
 export const SecretListSchema = z
   .object({
     v: z.literal(SECRET_SCHEMA_VERSION),
     health: SecretStoreHealthSchema,
     /** Why the store is damaged, in terms an operator can act on. Present only when damaged. */
     diagnosis: z.string().min(1).optional(),
-    secrets: z.array(SecretSummarySchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
+    secrets: z.array(SecretListEntrySchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
     references: z.array(SecretReferenceViewSchema).readonly(),
   })
   .strict();
