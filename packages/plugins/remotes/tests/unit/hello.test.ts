@@ -53,3 +53,23 @@ describe('a worker hello', () => {
     });
   });
 });
+
+describe('a worker hello with counts', () => {
+  test('carries how many of what it offered', () => {
+    expect(parseHello(hello({ capabilities: ['android', 'browser'], counts: { android: 3 } }))).toEqual({
+      ok: true,
+      hello: { name: 'build box', capabilities: ['android', 'browser'], counts: { android: 3 } },
+    });
+  });
+
+  test.each([
+    ['a count for something it did not offer', { counts: { ios: 1 } }],
+    ['a count of nothing', { counts: { android: 0 } }],
+    ['a fractional count', { counts: { android: 1.5 } }],
+    ['a count past the bound', { counts: { android: 65 } }],
+    ['a count that is not a number', { counts: { android: '3' } }],
+  ])('refuses %s with one sentence', (_name, over) => {
+    const parsed = parseHello(hello(over));
+    expect(parsed.ok).toBe(false);
+  });
+});

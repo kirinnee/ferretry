@@ -6,6 +6,9 @@ import { basename, dirname, resolve } from 'node:path';
 import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
 import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery';
+import { advertise } from './advertise.ts';
+import { createAndroidDriver } from './drivers/android/driver.ts';
+import { androidSystem } from './drivers/android/system.ts';
 import { generateDeviceKey, toBase64Url } from './device-key.ts';
 import { EXIT_FINAL, install, InstallRefusal, parseOffers, uninstall, type InstallPorts } from './install.ts';
 import {
@@ -85,6 +88,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
     throw new KeyFileError(`This machine is not registered. Run \`${WORKER_BIN} register <pairing link>\` first.`);
   }
   const offers = parseOffers(flag(args, '--offer') ?? env.FYW_OFFERS);
+  const android = createAndroidDriver(androidSystem(env));
   const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
   const ended = await stayConnected({
@@ -104,6 +108,8 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
       },
       name: env.FYW_NAME ?? hostname(),
       offers,
+      advertise: () =>
+        advertise({ requested: offers, androidCount: () => android.count(), say: line => console.log(line) }),
       now: Date.now,
       onLinked: daemonName => console.log(`Connected to ${daemonName}.`),
     }),

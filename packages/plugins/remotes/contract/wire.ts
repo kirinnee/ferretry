@@ -17,6 +17,8 @@ export type RemoteCapability = (typeof REMOTE_CAPABILITIES)[number];
 /** A hello is a name and a short list; anything bigger is not a hello. */
 export const HELLO_MAX_BYTES = 2_048;
 export const WORKER_NAME_MAX = 64;
+/** The most of one capability a worker can say it has (phones on one machine): a bound, not a promise. */
+export const MAX_COUNT = 64;
 
 const NO_CONTROL_CHARACTERS = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
 
@@ -33,12 +35,17 @@ export const HelloShape = z.strictObject({
     .array(z.string().max(64))
     .min(1)
     .max(REMOTE_CAPABILITIES.length * 2),
+  /** How many of each it can run (`android` × 3), for names it also offered. Optional: a worker with one of each says nothing. */
+  counts: z.record(z.string().max(64), z.number().int().min(1).max(MAX_COUNT)).optional(),
 });
 
 export interface Hello {
   readonly name: string;
   readonly capabilities: readonly RemoteCapability[];
+  readonly counts?: Counts;
 }
+
+export type Counts = Readonly<Partial<Record<RemoteCapability, number>>>;
 
 export type HelloParse =
   | { readonly ok: true; readonly hello: Hello }
@@ -70,7 +77,16 @@ export function parseHello(text: string): HelloParse {
     if (known.includes(capability)) return refuse(`This worker lists ${capability} twice.`);
     known.push(capability);
   }
-  return { ok: true, hello: { name: parsed.data.name, capabilities: known } };
+  const counts: Partial<Record<RemoteCapability, number>> = {};
+  for (const [named, count] of Object.entries(parsed.data.counts ?? {})) {
+    const capability = known.find(name => name === named);
+    if (capability === undefined) return refuse(`This worker counts ${JSON.stringify(named)}, which it did not offer.`);
+    counts[capability] = count;
+  }
+  return {
+    ok: true,
+    hello: { name: parsed.data.name, capabilities: known, ...(Object.keys(counts).length === 0 ? {} : { counts }) },
+  };
 }
 
 /** The daemon's answer to an accepted hello. */
@@ -87,6 +103,8 @@ export const RemoteWorkerSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   capabilities: z.array(z.enum(REMOTE_CAPABILITIES)),
+  /** How many of each, when the worker said (a phone machine: `android` × 3). */
+  counts: z.partialRecord(z.enum(REMOTE_CAPABILITIES), z.number().int().min(1).max(MAX_COUNT)).optional(),
   /** When this link came up, ISO 8601. */
   linkedAt: z.string().min(1),
 });

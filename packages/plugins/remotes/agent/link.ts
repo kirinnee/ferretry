@@ -1,5 +1,5 @@
 import type { SocketListeners, TransportSocket } from '@ferretry/app/pair-client';
-import { LINK_CLOSES, REMOTES_PROTOCOL, WelcomeSchema, type RemoteCapability } from '../contract/index.ts';
+import { LINK_CLOSES, REMOTES_PROTOCOL, WelcomeSchema, type Counts, type RemoteCapability } from '../contract/index.ts';
 
 /**
  * ONE LINK, from the stream opening to its end: say hello, wait for the welcome, then hold the link until it ends.
@@ -23,6 +23,8 @@ export interface LinkPorts {
   readonly transport: LinkTransport;
   readonly name: string;
   readonly offers: readonly RemoteCapability[];
+  /** How many of each, for the offers that come in numbers (`android` × 3). */
+  readonly counts?: Counts;
   readonly now: () => number;
   /** Called once the daemon has welcomed this worker. */
   readonly onWelcome?: () => void;
@@ -47,7 +49,13 @@ export interface RunningLink {
 }
 
 const hello = (ports: LinkPorts): string =>
-  JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: ports.name, capabilities: ports.offers });
+  JSON.stringify({
+    t: 'hello',
+    protocol: REMOTES_PROTOCOL,
+    name: ports.name,
+    capabilities: ports.offers,
+    ...(ports.counts === undefined || Object.keys(ports.counts).length === 0 ? {} : { counts: ports.counts }),
+  });
 
 export function openLink(ports: LinkPorts): RunningLink {
   let socket: TransportSocket | undefined;

@@ -7,20 +7,21 @@ import { WorkerRegistry } from '../../daemon/lib/registry.ts';
 
 const log: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => log };
 
-function world() {
+function world(options: { readonly max?: number; readonly sendAnswer?: () => number | undefined } = {}) {
   const sent: (string | Uint8Array)[] = [];
   const closed: { code: number; reason: string }[] = [];
   let buffered = 0;
   const downstream: SocketDownstream = {
     send: frame => {
       sent.push(frame);
-      return typeof frame === 'string' ? frame.length : frame.byteLength;
+      if (typeof frame === 'string') return frame.length;
+      return options.sendAnswer === undefined ? frame.byteLength : options.sendAnswer();
     },
     close: (code, reason) => closed.push({ code, reason }),
     bufferedBytes: () => buffered,
   };
   const clock = fixedClock('2026-12-19T09:00:00.000Z');
-  const registry = new WorkerRegistry();
+  const registry = new WorkerRegistry(options.max);
   const link = new WorkerLink({ downstream, workerId: 'fy_device_w1', registry, clock, log });
   const hello = (over: Record<string, unknown> = {}): string =>
     JSON.stringify({
@@ -155,5 +156,59 @@ describe('a worker link', () => {
     w.link.close();
     w.link.close();
     expect(closed).toBe(1);
+  });
+
+  test('bus bytes that arrive as an ArrayBuffer reach the bus whole', async () => {
+    const w = world();
+    const heard: number[][] = [];
+    w.registry.onLinked(worker => worker.bytes.onData(chunk => heard.push([...chunk])));
+    await w.link.open();
+    w.link.fromClient(w.hello());
+    w.link.fromClient(new Uint8Array([4, 5, 6]).buffer);
+    expect(heard).toEqual([[4, 5, 6]]);
+  });
+
+  test('a worker past the cap is refused 4429 with the registry\u2019s sentence, welcomed with nothing and listed nowhere', async () => {
+    const w = world({ max: 0 });
+    await w.link.open();
+    w.link.fromClient(w.hello());
+    expect(w.closed).toEqual([{ code: LINK_CLOSES.full.code, reason: LINK_CLOSES.full.reason }]);
+    expect(w.texts()).toEqual([]);
+    expect(w.registry.list()).toEqual([]);
+  });
+
+  test('a session that refuses a write for good (a negative answer) ends the link: the bus is told once and later writes take nothing', async () => {
+    const w = world({ sendAnswer: () => -1 });
+    let closed = 0;
+    w.registry.onLinked(worker => worker.bytes.onClose(() => (closed += 1)));
+    await w.link.open();
+    w.link.fromClient(w.hello());
+    const bytes = w.registry.get('fy_device_w1')?.bytes;
+    expect(bytes?.write(new Uint8Array([1, 2]))).toBe(0);
+    expect(closed).toBe(1);
+    expect(bytes?.write(new Uint8Array([1, 2]))).toBe(0);
+    expect(w.sent.filter(frame => typeof frame !== 'string')).toHaveLength(1);
+  });
+
+  test('the bus closing its end stops writing and any retry, without telling the bus its own close back', async () => {
+    const w = world();
+    let closed = 0;
+    let writable = 0;
+    w.registry.onLinked(worker => {
+      worker.bytes.onClose(() => (closed += 1));
+      worker.bytes.onWritable(() => (writable += 1));
+    });
+    await w.link.open();
+    w.link.fromClient(w.hello());
+    const bytes = w.registry.get('fy_device_w1')?.bytes;
+    w.setBuffered(10_000_000);
+    expect(bytes?.write(new Uint8Array([1]))).toBe(0); // arms the retry
+    bytes?.close();
+    w.setBuffered(0);
+    await w.clock.advance(1000);
+    expect(writable).toBe(0); // the retry was cancelled
+    expect(bytes?.write(new Uint8Array([1]))).toBe(0);
+    w.link.close(); // finish() after close() is a no-op: the bus already knows
+    expect(closed).toBe(0);
   });
 });

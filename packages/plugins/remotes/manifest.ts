@@ -50,7 +50,6 @@ export default definePlugin({
       }),
     ],
     cli: [
-      verb('remote', { summary: 'the remote machines that dial this one', args: [] }),
       verb('remote list', {
         default: true,
         summary: 'list the remote machines: online or not, and what each can run',

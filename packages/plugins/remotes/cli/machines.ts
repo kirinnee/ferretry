@@ -56,7 +56,6 @@ export function renderMachines(machines: readonly Machine[], nowMs: number | und
 const REVOKE_WORD = 'revoke';
 
 export function remoteVerbs(deps: RemoteVerbDeps): {
-  readonly remote: VerbHandler;
   readonly 'remote list': VerbHandler;
   readonly 'remote revoke': VerbHandler;
 } {
@@ -76,7 +75,6 @@ export function remoteVerbs(deps: RemoteVerbDeps): {
     return 0;
   };
   return {
-    remote: list,
     'remote list': list,
     'remote revoke': async ({ args, options }) => {
       const query = args[0] ?? '';

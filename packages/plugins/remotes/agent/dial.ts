@@ -1,6 +1,7 @@
 import { directDial, SessionTransport, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import type { HostedRelayFallback } from '@ferretry/plugin-connections/discovery';
 import type { RemoteCapability } from '../contract/index.ts';
+import type { Advertisement } from './advertise.ts';
 import { deviceKeyHandle } from './device-key.ts';
 import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
 import { openLink, type RunningLink } from './link.ts';
@@ -18,6 +19,8 @@ export interface DialConfig {
   readonly timer: (delayMs: number, run: () => void) => () => void;
   readonly name: string;
   readonly offers: readonly RemoteCapability[];
+  /** When set, worked out at every dial and used in place of `offers` (phones come and go between links). */
+  readonly advertise?: () => Promise<Advertisement>;
   readonly now: () => number;
   /** The daemon welcomed this worker: a line for the log. */
   readonly onLinked?: (daemonName: string) => void;
@@ -34,6 +37,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
   return async () => {
     const identity = loadIdentity(config.directory);
     if (identity === undefined) throw new KeyFileError(`The key file ${identityPath(config.directory)} is gone.`);
+    const advertised = (await config.advertise?.()) ?? { offers: config.offers, counts: {} };
     const relay = await config.discoverRelay();
     if (relay.kind !== 'available') throw new Error('the hosted relay could not be found');
     const transport = new SessionTransport({
@@ -55,7 +59,8 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
     const link = openLink({
       transport,
       name: config.name,
-      offers: config.offers,
+      offers: advertised.offers,
+      counts: advertised.counts,
       now: config.now,
       after: config.timer,
       onWelcome: () => config.onLinked?.(identity.daemonName),
