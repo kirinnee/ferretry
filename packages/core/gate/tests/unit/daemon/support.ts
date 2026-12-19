@@ -18,6 +18,7 @@ import {
   cap,
   DEFAULT_GATE_CONFIG,
   FULL_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   type GateConfig,
   type WardenRemedyAuthorizer,
 } from '../../../contract/index.ts';
@@ -138,6 +139,8 @@ export interface World {
   stepUpsOff: boolean | 'throwing';
   /** Enrols a device, unlocked for an hour unless told otherwise. */
   enrol(id: string, grants?: CapabilityGrants, unlocked?: boolean): void;
+  /** Registers a worker machine: no grants, never unlocked (it holds no passkey), `platform: 'worker'`. */
+  enrolWorker(id: string): void;
 }
 
 export function world(
@@ -164,6 +167,9 @@ export function world(
     gate: undefined as never,
     enrol(id, grants = FULL_DEVICE_GRANTS, unlocked = true) {
       devices.enrol(holder(id), grants, unlocked ? addDuration(state.now, minutes(60)) : undefined);
+    },
+    enrolWorker(id) {
+      devices.enrol(holder(id), NO_DEVICE_GRANTS, undefined, 'worker');
     },
   };
   const stepUps = new FakeStepUpWitness({

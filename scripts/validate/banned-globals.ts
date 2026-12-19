@@ -137,6 +137,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       folder: 'agent/',
       reason: 'the agent process fy acp runs under the ACP runner, outside any kernel',
     },
+    {
+      pkg: 'remotes',
+      folder: 'agent/',
+      reason:
+        'the worker program (fyw), its own process on another machine, outside any kernel: it registers with a daemon over a relay, keeps its key in one 0600 file and reads its own clock',
+    },
     { pkg: 'catalogs', folder: 'worker/', reason: 'the standalone Cloudflare catalog Worker, deployed on its own' },
     {
       pkg: 'logins',
