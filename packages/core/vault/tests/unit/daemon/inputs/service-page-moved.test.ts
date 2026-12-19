@@ -120,7 +120,7 @@ describe('the freeze a pending code card puts on its tab', () => {
 
   it('should refuse every write to the ferret while the card waits and lift the moment it ends', async () => {
     const { w, request } = await raised({ pageSteer: () => undefined });
-    const holds = new InputHoldsOverService(w.service, w.quarantine, () => NOW);
+    const holds = new InputHoldsOverService(w.service);
     for (const op of ['type', 'keys', 'press', 'fill', 'navigate', 'open', 'close', 'script'] as const)
       should(holds.decide(TAB, op, 'ferret')).deepEqual({ refused: 'input_pending' });
     should(holds.decide(TAB, 'read', 'ferret')).equal('allow');
@@ -133,7 +133,7 @@ describe('the freeze a pending code card puts on its tab', () => {
 
   it("should lift the freeze at the request's expiry, before the sweep writes its final state", async () => {
     const { w, request } = await raised({ pageSteer: () => undefined });
-    const holds = new InputHoldsOverService(w.service, w.quarantine, () => NOW);
+    const holds = new InputHoldsOverService(w.service);
     should(holds.decide(TAB, 'type', 'ferret')).deepEqual({ refused: 'input_pending' });
     w.clock.ms = Date.parse(request.expiresAt);
     should(holds.decide(TAB, 'type', 'ferret')).equal('allow');

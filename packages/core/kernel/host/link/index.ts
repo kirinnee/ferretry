@@ -1,0 +1,19 @@
+/**
+ * The host link (FT-4, docs/relay-protocol.md §18): the process bus over a sealed session to a process the daemon did not
+ * launch. Library code that no boot step calls yet: the Tail host (FT-7b) and the gate's host identity (FT-5) are what do.
+ */
+export { dialDirect, directLinkUrl, type DirectSocket } from './adapters/direct-carrier.ts';
+export {
+  createLinkDispatch,
+  linkEnd,
+  type AcceptedLink,
+  type LinkDispatchOptions,
+  type LinkEnd,
+} from './lib/daemon-end.ts';
+export { openHostLink, type HostKeySigner, type LinkClient, type OpenedLink } from './lib/open-link.ts';
+export {
+  SessionClient,
+  type CarrierEnd,
+  type ClientCarrier,
+  type SessionClientDeps,
+} from '../session/client/lib/client.ts';

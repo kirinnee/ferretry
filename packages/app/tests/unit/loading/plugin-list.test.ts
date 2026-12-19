@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { verifyPluginList } from '../../../src/loading/plugin-list.ts';
+import { fromBase64UrlFixed, toBase64Url } from '../../../src/session/wire/binary.ts';
 import { crypto, entry, HASH_A, makeDaemon, withClient } from './support.ts';
 
 describe('verifyPluginList', () => {
@@ -38,11 +39,27 @@ describe('verifyPluginList', () => {
   });
 
   test('a signature made under another catalog label is not a plugin list', async () => {
-    const daemon = await makeDaemon();
-    const body = (await daemon.list([entry('notes')])) as Record<string, unknown>;
-    // The same bytes signed for another purpose (a flipped signature) never verify.
-    body.signature = `${String(body.signature).slice(0, -2)}AA`;
-    expect((await verifyPluginList(body, daemon.daemonId, crypto)).ok).toBe(false);
+    // The same daemon key and the same document, signed under the catalog manifest label: a real signature, never a list's.
+    const daemon = await makeDaemon('manifest');
+    expect((await verifyPluginList(await daemon.list([entry('notes')]), daemon.daemonId, crypto)).ok).toBe(false);
+  });
+
+  test('a signature with one byte flipped never verifies, wherever the byte is', async () => {
+    // Flip a DECODED byte. Rewriting the last two base64url characters is not a flip: they come from byte 63 alone, the
+    // top byte of S (< 2^253), which is zero about one time in 16, and then the text already ends in `AA` and verifies.
+    for (let round = 0; round < 32; round += 1) {
+      const daemon = await makeDaemon();
+      const body = await daemon.list([entry('notes')]);
+      const bytes = fromBase64UrlFixed(String(body.signature), 64);
+      if (bytes === null) throw new Error('the test daemon signed something that is not a 64-byte signature');
+      for (const at of [0, 31, 63]) {
+        const flipped = bytes.slice();
+        flipped[at] = (flipped[at] as number) ^ 0x01;
+        const signature = toBase64Url(flipped);
+        expect(signature).not.toBe(body.signature);
+        expect((await verifyPluginList({ ...body, signature }, daemon.daemonId, crypto)).ok).toBe(false);
+      }
+    }
   });
 
   test('an unknown field, a duplicate id and damaged key or signature are each refused', async () => {

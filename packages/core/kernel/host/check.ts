@@ -3,6 +3,7 @@ import { DAEMON_RUN_FILE, DaemonRunSchema } from '../contract/run.ts';
 import { decideHome } from '../contract/home.ts';
 import type { HostFs } from './adapters/node-fs.ts';
 import { probeHome } from './home.ts';
+import { overlayCheckLines, unpinnableFolders } from './fence-overlay.ts';
 
 /** The exit codes `--help` documents: the address is held by something else / by another of this daemon. */
 const EXIT_FOREIGN_HOLDER = 69;
@@ -86,6 +87,14 @@ export async function checkHost(options: CheckOptions): Promise<number> {
     if (isFailureLine(line)) failed = true;
     options.say(line);
   };
+  // Read only (a `statfs` and a few `lstat`s), and through the wrapping `say` so its `!` line fails the check.
+  if (
+    await options.fs.lstat(options.home).then(
+      info => info?.kind === 'directory',
+      () => false,
+    )
+  )
+    for (const line of overlayCheckLines(await unpinnableFolders(options.fs, options.home))) say(line);
   await options.plugins?.(say, exit);
   return exit !== 0 ? exit : failed ? EXIT_CHECK_FAILED : 0;
 }

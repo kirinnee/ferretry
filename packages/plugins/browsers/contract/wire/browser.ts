@@ -174,9 +174,9 @@ export const BrowserPageSummarySchema = z.object({
   /**
    * An INCOGNITO page: its own throwaway browser context — its own cookies and storage, nothing shared
    * with the machine's agent profile or with any other page — discarded when it closes or its session
-   * ends. Absent means the page uses the shared agent profile.
+   * ends. Explicit false attests the shared agent profile; absent means the context is unknown.
    */
-  incognito: z.literal(true).optional(),
+  incognito: z.boolean().optional(),
   /** The page that opened this one, when it is a popup. */
   openerId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH).optional(),
   /** The browser identity whose Chrome holds the page (its own profile, sign-ins and proxy). Told by the daemon; absent only on a status that predates identities. */
