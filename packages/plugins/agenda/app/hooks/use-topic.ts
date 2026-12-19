@@ -1,0 +1,48 @@
+/**
+ * ONE TOPIC, READ FOR ITS PAGE (Work E16): the topic and its agendas in one request, read again when Asks says something moved
+ * (`asks.v2.changed`) and when the page asks (after an answer). A 404 is a topic that is not here, any other failure a read that failed.
+ */
+
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { useCallback, useEffect, useState } from 'react';
+import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
+import { readTopic, type TopicReadView } from '../lib/topic-read.ts';
+
+export type TopicState =
+  | { readonly kind: 'reading' }
+  | { readonly kind: 'ready'; readonly topic: TopicReadView }
+  | { readonly kind: 'gone' }
+  | { readonly kind: 'failed' };
+
+const statusOf = (failure: unknown): number | undefined =>
+  typeof failure === 'object' && failure !== null && typeof (failure as { status?: unknown }).status === 'number'
+    ? (failure as { status: number }).status
+    : undefined;
+
+export function useTopic(
+  runtime: AgendaRuntime,
+  id: string,
+): { readonly state: TopicState; readonly reload: () => void } {
+  const { client } = runtime;
+  const [state, setState] = useState<TopicState>({ kind: 'reading' });
+  const [turn, setTurn] = useState(0);
+  const reload = useCallback(() => setTurn(value => value + 1), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `turn` is the re-read signal
+  useEffect(() => {
+    let live = true;
+    readTopic(client, id).then(
+      topic => live && setState({ kind: 'ready', topic }),
+      failure => live && setState(statusOf(failure) === 404 ? { kind: 'gone' } : { kind: 'failed' }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, id, turn]);
+  useEffect(() => {
+    const off = (
+      client as { subscribe?: (event: typeof AsksChangedV2, listener: () => void) => () => void }
+    ).subscribe?.(AsksChangedV2, reload);
+    return () => off?.();
+  }, [client, reload]);
+  return { state, reload };
+}

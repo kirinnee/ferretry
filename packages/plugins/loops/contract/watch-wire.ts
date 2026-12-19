@@ -139,3 +139,9 @@ export const WATCH_CONFIG = defineConfig({
 });
 
 export type { WatchSpec };
+
+/**
+ * The slot of the Agenda's topic page that Loops fills (the Watches tab), written out as the Agenda names it
+ * (`agenda/contract/slots.ts`: Loops imports nothing of Agenda's, and a test in Agenda pairs the two names).
+ */
+export const TOPIC_WATCHES_SLOT = 'agenda.topic-watches' as const;

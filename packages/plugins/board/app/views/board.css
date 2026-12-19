@@ -1458,3 +1458,29 @@
 .fy-board-card__badges .fy-board-seg::before {
   content: none;
 }
+/* The topic page's tasks and health line (`agenda.topic-tasks`, `agenda.topic-health`). */
+.fy-board-topic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-board-topic__more,
+.fy-board-topic__empty {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.fy-board-topic__health {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+}
+/* A lane on the topic page is a full-width section of its own, not a kanban column (22 rem wide, 10.5 rem tall at least). */
+.fy-board-topic .fy-board-lane {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: none;
+}

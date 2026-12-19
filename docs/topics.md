@@ -176,6 +176,22 @@ stage (standing proposals and decisions of the owner's, each with its own lifecy
 Board's gates. No disk alert producer exists in this repo yet; it calls the same path. Each producer wires it best effort: a topic that
 cannot be made never fails the ask.
 
+## The topic page (E16)
+
+`/d/<machine>/topic/<ask id>?tab=` (Agenda's `agenda-topic` screen) reads `GET /v1/topics/:id` and draws a header (the topic's title, how long since its newest agenda moved, and Board's health line) and five tabs:
+
+| Tab       | What it shows                                                                                                                                                         | Who draws it                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Now       | the premise, the context and each topic tab, in Durian Markdown                                                                                                       | Agenda                                                         |
+| Tasks     | the topic's tasks in the nine Work lanes, each as the board's own task face                                                                                           | Board, slot `agenda.topic-tasks` (`GET /v1/board/topics/:ask`) |
+| Decisions | the open agendas, most urgent then longest waiting first; a got-it, a choice option or Later answers in place with the etag just read (`POST /v1/agendas/:id/answer`) | Agenda                                                         |
+| Watches   | the watch tasks of the topic with state, window, quiet count and last check                                                                                           | Loops, slot `agenda.topic-watches`                             |
+| Log       | the agendas that ended, newest first; Earlier pages the closed ones (`moreClosed`)                                                                                    | Agenda                                                         |
+
+Health (slot `agenda.topic-health`, Board) is a plain reading of the tasks' badges: **Off track** when a task failed, **At risk** when one is blocked, waits on a gone task, is stalled or waits on the owner, else **On track**; a topic with no task has none. A machine without Board or Loops shows the Tasks and Watches tabs with one line saying so.
+
+Gaps: a form agenda is answered with the CLI (`--values`), not on the page; Decisions are ranked by urgency then wait, not yet by what each frees (Board's `rankOwnerDecisions` has no route yet); the Log is the topic's agendas, not each task's history and checks (E17); Approve in place for spec gates waits for the spec gate asks (E3).
+
 ## Routes and verbs
 
 `POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `POST /v1/agendas/:id/answer`.
@@ -183,7 +199,7 @@ cannot be made never fails the ask.
 
 ## Declared gaps
 
-- No UI (E16, E21), no search (E22), no writing prompt (E19).
+- The topic page (E16, above) is the one screen; the topic LIST, making and editing a topic from the app are still to build (E21), no search (E22), no writing prompt (E19).
 - A login deleted from config keeps its open "needs signing in again" notice and its agenda (a login not read keeps its request), so that
   topic is not pruned.
 - A walk of `GET /v1/agendas` goes on with the filter it began with: the CLI prints `--before <id>` alone for an unfiltered walk and

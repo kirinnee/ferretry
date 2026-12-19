@@ -1,0 +1,73 @@
+/**
+ * THE LOG TAB (Work E16): the agendas on this topic that ended, newest first, how each ended and when; "Earlier" reads the next page of
+ * closed agendas the topic read says exist (`moreClosed`). What the tasks did, and their checks, is on the task's own page.
+ */
+
+import { useState } from 'react';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { askAge, pacificMoment } from '../../lib/ask-time.ts';
+import { endedAgendas } from '../../lib/topic-model.ts';
+import { type AgendaSummaryRead, readClosedAgendas } from '../../lib/topic-read.ts';
+import { Button } from '../../shell.ts';
+
+export function TopicLog({
+  runtime,
+  topic,
+  agendas,
+  moreClosed,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly topic: string;
+  readonly agendas: readonly AgendaSummaryRead[];
+  readonly moreClosed: string | undefined;
+}) {
+  const [older, setOlder] = useState<readonly AgendaSummaryRead[]>([]);
+  const [next, setNext] = useState<string | undefined>(moreClosed);
+  const [failed, setFailed] = useState(false);
+  const [reading, setReading] = useState(false);
+  const shown = endedAgendas([...agendas, ...older.filter(each => !agendas.some(known => known.id === each.id))]);
+  const more = async (): Promise<void> => {
+    if (next === undefined || reading) return;
+    setReading(true);
+    setFailed(false);
+    try {
+      const page = await readClosedAgendas(runtime.client, topic, next);
+      setOlder(current => [...current, ...page.agendas]);
+      setNext(page.next);
+    } catch {
+      setFailed(true);
+    } finally {
+      setReading(false);
+    }
+  };
+  if (shown.length === 0)
+    return (
+      <p className="fy-topic__muted" data-empty="log" role="status">
+        Nothing on this topic has ended yet.
+      </p>
+    );
+  return (
+    <div className="fy-topic__log" data-log="">
+      <ol className="fy-topic__list">
+        {shown.map(agenda => (
+          <li className="fy-topic__log-row kt-panel" data-agenda={agenda.id} key={agenda.id}>
+            <span className="fy-topic__decision-title">{agenda.title}</span>
+            <span className="fy-topic__muted">
+              {agenda.state} · {askAge(agenda.at)} · {pacificMoment(agenda.at)}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {next === undefined ? null : (
+        <Button busy={reading} onClick={() => void more()} type="button">
+          Earlier
+        </Button>
+      )}
+      {failed ? (
+        <p className="fy-topic__error" role="alert">
+          The earlier agendas could not be read.
+        </p>
+      ) : null}
+    </div>
+  );
+}

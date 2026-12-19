@@ -1,0 +1,162 @@
+/* THE TOPIC PAGE (Work E16). Tokens and `kt-` classes only: the colours, spacing and type are the theme's. */
+.fy-topic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  padding: var(--gap-md);
+  max-width: 52rem;
+  margin: 0 auto;
+  min-width: 0;
+}
+.fy-topic__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+.fy-topic__title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-topic__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-topic__tabs {
+  display: flex;
+  gap: var(--gap-xs);
+  overflow-x: auto;
+  padding-bottom: var(--gap-xs);
+  scrollbar-width: none;
+}
+.fy-topic__tabs .kt-tab {
+  flex: none;
+}
+.fy-topic__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-width: 0;
+}
+.fy-topic__now,
+.fy-topic__log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
+.fy-topic__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  min-width: 0;
+}
+.fy-topic__label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  color: var(--muted);
+  text-transform: uppercase;
+  margin: 0;
+}
+.fy-topic__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-topic__decision,
+.fy-topic__log-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  padding: var(--gap-sm);
+  min-width: 0;
+}
+.fy-topic__decision-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  align-items: baseline;
+}
+.fy-topic__decision-title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-topic__why,
+.fy-topic__muted {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.fy-topic__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-topic__error {
+  color: var(--err);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .fy-topic__answers .kt-btn {
+    flex: 1 1 100%;
+    min-height: var(--control-h);
+  }
+}
+/* A quiet Back sits at the start of the line, not stretched across the page. */
+.fy-topic > .kt-btn:first-child {
+  align-self: flex-start;
+}
+/* A tab of the topic's own (Status…) is a panel: give its words room inside the border. */
+.fy-topic__section.kt-panel {
+  padding: var(--gap-sm);
+}
+/* The watches panel is Loops': its rows get the same spacing as a decision. */
+.fy-topic__panel .fy-watch__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-topic__panel .fy-watch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  padding: var(--gap-sm);
+  min-width: 0;
+}
+.fy-topic__panel .fy-watch__title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-topic__panel .fy-watch__line {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+@media (max-width: 640px) {
+  /* Five tabs must not push the last one out of sight on a 390 px phone: tighter tabs (a narrower phone still scrolls the strip). */
+  .fy-topic__tabs .kt-tab {
+    padding-inline: var(--gap-sm);
+  }
+  /* The task id in a watch row is a link: a finger-sized one. */
+  .fy-topic__panel .fy-watch__title a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-h);
+    min-width: var(--control-h);
+  }
+}

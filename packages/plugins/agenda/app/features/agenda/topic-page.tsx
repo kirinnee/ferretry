@@ -1,0 +1,195 @@
+/**
+ * THE TOPIC PAGE (Work E16, `/topic/:topic`): one topic as the owner reads it. A header (the topic's words, how long since it moved, and
+ * the health line Board draws in its slot), then five tabs:
+ *
+ *   Now        the topic's own document: what is wanted, the context, its tabs, and what waits on the owner
+ *   Tasks      the topic's tasks in the nine Work lanes (Board's panel in `agenda.topic-tasks`)
+ *   Decisions  the agendas that wait on the owner, answerable in place
+ *   Watches    the watches on the topic's tasks (Loops' panel in `agenda.topic-watches`)
+ *   Log        the agendas that ended
+ *
+ * Tasks and watches are another plugin's: this page offers the slots and draws nothing of theirs. With neither installed those
+ * two tabs say so. The tab is in the address (`?tab=`) so a link and a reload keep it.
+ */
+
+import { useCallback, useState } from 'react';
+import {
+  AGENDA_TOPIC_TASKS_SLOT,
+  AGENDA_TOPIC_HEALTH_SLOT,
+  AGENDA_TOPIC_WATCHES_SLOT,
+} from '../../../contract/slots.ts';
+import { useTopic } from '../../hooks/use-topic.ts';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import {
+  parseTopicTab,
+  TOPIC_TAB_LABEL,
+  TOPIC_TABS,
+  type TopicTabId,
+  updatedAgo,
+  waitingAgendas,
+} from '../../lib/topic-model.ts';
+import type { TopicReadView } from '../../lib/topic-read.ts';
+import { Button, PanelSlot, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
+import { TopicDecisions } from './topic-decisions.tsx';
+import { TopicLog } from './topic-log.tsx';
+
+export interface TopicPageProps {
+  readonly runtime: AgendaRuntime;
+  /** The topic's ask id. */
+  readonly topic: string;
+  readonly onBack: () => void;
+  /** The tab to open on (the address's `?tab=`). */
+  readonly tab?: string | null;
+  /** Told when the owner picks a tab, so the address can carry it. */
+  readonly onTab?: (tab: TopicTabId) => void;
+  /** A fixed clock for "updated N ago". */
+  readonly now?: number;
+}
+
+/** A tab whose panel another plugin contributes: the slot, or a plain line when nothing is installed. */
+function SlotTab({
+  daemon,
+  slot,
+  topic,
+  empty,
+}: {
+  readonly daemon: string;
+  readonly slot: string;
+  readonly topic: string;
+  readonly empty: string;
+}) {
+  const usable = useSlotHasUsablePanels(daemon, slot);
+  return usable ? (
+    <PanelSlot daemon={daemon} props={{ topic }} slot={slot} subject={topic} />
+  ) : (
+    <p className="fy-topic__muted" data-empty={slot} role="status">
+      {empty}
+    </p>
+  );
+}
+
+function Now({ read }: { readonly read: TopicReadView }) {
+  const { topic } = read;
+  return (
+    <div className="fy-topic__now" data-now="">
+      <section className="fy-topic__section">
+        <h2 className="fy-topic__label">What is wanted</h2>
+        <WorkProse docKey={`topic:${read.id}:premise`} text={topic.premise} />
+      </section>
+      {topic.context === '' ? null : (
+        <section className="fy-topic__section">
+          <h2 className="fy-topic__label">Context</h2>
+          <WorkProse docKey={`topic:${read.id}:context`} text={topic.context} />
+        </section>
+      )}
+      {topic.tabs.map(tab => (
+        <section className="fy-topic__section kt-panel" data-topic-tab={tab.id} key={tab.id}>
+          <h2 className="fy-topic__label">{tab.title}</h2>
+          <WorkProse docKey={`topic:${read.id}:tab:${tab.id}`} text={tab.body} />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTab, now }: TopicPageProps) {
+  const { state, reload } = useTopic(runtime, id);
+  const [chosen, setChosen] = useState<TopicTabId>(() => parseTopicTab(wanted));
+  const daemon = runtime.connection.daemonId;
+  const pick = useCallback(
+    (next: TopicTabId) => {
+      setChosen(next);
+      onTab?.(next);
+    },
+    [onTab],
+  );
+  if (state.kind !== 'ready')
+    return (
+      <main className="fy-topic" data-topic={id}>
+        <Button onClick={onBack} type="button" variant="quiet">
+          Back
+        </Button>
+        <p role={state.kind === 'reading' ? 'status' : 'alert'}>
+          {state.kind === 'reading'
+            ? 'Reading…'
+            : state.kind === 'gone'
+              ? `There is no topic ${id}.`
+              : `Topic ${id} could not be read.`}
+        </p>
+      </main>
+    );
+  const { topic } = state;
+  const waiting = waitingAgendas(topic.agendas).length;
+  const updated = updatedAgo(
+    topic.agendas.map(agenda => agenda.at),
+    now ?? Date.now(),
+  );
+  return (
+    <main className="fy-topic" data-topic={id} data-state={topic.state}>
+      <Button onClick={onBack} type="button" variant="quiet">
+        Back
+      </Button>
+      <header className="fy-topic__head">
+        <h1 className="fy-topic__title">{topic.topic.title}</h1>
+        <div className="fy-topic__meta">
+          <span>{topic.id}</span>
+          {topic.state === 'archived' ? <span data-topic-archived="">archived</span> : null}
+          {updated === '' ? null : <span>{updated}</span>}
+          <PanelSlot daemon={daemon} props={{ topic: id }} slot={AGENDA_TOPIC_HEALTH_SLOT} subject={id} />
+        </div>
+      </header>
+      <div aria-label="Topic" className="fy-topic__tabs" role="tablist">
+        {TOPIC_TABS.map(each => (
+          <button
+            aria-controls={`fy-topic-panel-${each}`}
+            aria-selected={chosen === each}
+            className="kt-tab"
+            data-tab={each}
+            id={`fy-topic-tab-${each}`}
+            key={each}
+            onClick={() => pick(each)}
+            role="tab"
+            type="button"
+          >
+            {TOPIC_TAB_LABEL[each]}
+            {each === 'decisions' && waiting > 0 ? (
+              <span className="kt-badge" data-count="">
+                {waiting}
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+      <section
+        aria-labelledby={`fy-topic-tab-${chosen}`}
+        className="fy-topic__panel"
+        id={`fy-topic-panel-${chosen}`}
+        role="tabpanel"
+      >
+        {chosen === 'now' ? <Now read={topic} /> : null}
+        {chosen === 'tasks' ? (
+          <SlotTab
+            daemon={daemon}
+            empty="This machine has no board, so there are no tasks to show."
+            slot={AGENDA_TOPIC_TASKS_SLOT}
+            topic={id}
+          />
+        ) : null}
+        {chosen === 'decisions' ? (
+          <TopicDecisions agendas={topic.agendas} onAnswered={reload} runtime={runtime} />
+        ) : null}
+        {chosen === 'watches' ? (
+          <SlotTab
+            daemon={daemon}
+            empty="No watch is running on this topic."
+            slot={AGENDA_TOPIC_WATCHES_SLOT}
+            topic={id}
+          />
+        ) : null}
+        {chosen === 'log' ? (
+          <TopicLog agendas={topic.agendas} moreClosed={topic.moreClosed} runtime={runtime} topic={id} />
+        ) : null}
+      </section>
+    </main>
+  );
+}

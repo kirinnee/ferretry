@@ -41,7 +41,7 @@ describe('the half’s surfaces', () => {
   test('names every screen, panel and setting the manifest declares, and loads each on first use', async () => {
     const { client } = clientOf();
     const half = app.build?.({ manifest, client });
-    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask']);
+    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
     expect(Object.keys(half?.settings ?? {})).toEqual(['agenda']);
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
       'ferret-agenda',
