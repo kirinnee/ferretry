@@ -88,6 +88,7 @@ interface FerretsApiAtBase {
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   summary(ferret: FerretId): Promise<string | undefined>;
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
+  relocateWorktrees?(from: string, to: string): Promise<void>;
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
   repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;

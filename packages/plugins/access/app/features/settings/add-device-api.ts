@@ -21,8 +21,11 @@
  */
 
 import {
+  type DeviceForm,
   type DeviceGrantsPatch,
   DeviceGrantsPatchSchema,
+  type DeviceUnlockPatch,
+  DeviceUnlockPatchSchema,
   type PairedDevicesView,
   PairedDevicesViewSchema,
   type PairingCodeMintResponse,
@@ -40,16 +43,17 @@ export const PAIRING_CODE_PATH = '/v1/pair/code';
 export const PAIRED_DEVICES_PATH = '/v1/pair/devices';
 
 /**
- * Mints a code for this daemon.
+ * Mints a code for this daemon, for a device of the form the minter chose.
  *
- * BODYLESS BY CONTRACT: the redeeming device names ITSELF, so there is nothing for this end to send. The
- * request schema is strict, so inventing a field here would be refused rather than quietly ignored.
+ * THE MINTER SAYS WHAT THE DEVICE IS (owner ruling 2026-12-17): the machine cannot tell a phone from a laptop and what
+ * the redeeming device says about itself is untrusted, so the form travels in the mint and the daemon holds it with the
+ * code. The redeeming device still names ITSELF. The request schema is strict, so a field invented here is refused.
  */
-export async function mintPairingCode(client: PairingClient): Promise<PairingCodeMintResponse> {
+export async function mintPairingCode(client: PairingClient, form: DeviceForm): Promise<PairingCodeMintResponse> {
   return await client.request(PAIRING_CODE_PATH, PairingCodeMintResponseSchema, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({}),
+    body: JSON.stringify({ form }),
   });
 }
 
@@ -138,6 +142,28 @@ export async function changeDeviceGrants(
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(DeviceGrantsPatchSchema.parse(patch)),
+    },
+  );
+}
+
+/**
+ * Changes ONE device's unlock (and, if named, its form) and answers with the whole device list.
+ *
+ * Turning the unlock ON is free. Turning it OFF is a loosening: the daemon answers `widen-step-up-required` and the
+ * carrier asks for the passkey and sends it again, so nothing here carries a credential (owner ruling 2026-12-17).
+ */
+export async function changeDeviceUnlock(
+  client: PairingClient,
+  deviceId: string,
+  patch: DeviceUnlockPatch,
+): Promise<PairedDevicesView> {
+  return await client.request(
+    `${PAIRED_DEVICES_PATH}/${encodeURIComponent(deviceId)}/unlock`,
+    PairedDevicesViewSchema,
+    {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(DeviceUnlockPatchSchema.parse(patch)),
     },
   );
 }

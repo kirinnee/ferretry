@@ -9,7 +9,9 @@ export function fakeCheckouts(
 ): CommonDirectory {
   const roots = projects.flatMap(project => [
     project.path,
-    ...(project.repos ?? []).map(repo => resolve(project.path, repo.path)),
+    ...(project.repos ?? []).flatMap(repo =>
+      [repo.path, ...(repo.checkoutPaths ?? [])].map(path => resolve(project.path, path)),
+    ),
     ...(project.extraRepos ?? []).map(extra => extra.path),
   ]);
   return async folder => {
