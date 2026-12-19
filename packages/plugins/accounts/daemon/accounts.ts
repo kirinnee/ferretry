@@ -5,7 +5,8 @@
  * `./rules.ts`, built after this one and handed {@link AccountsCore}.
  */
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
-import { ApiError, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import { ApiError, type ConfigFileDef, type FerretId, type StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import {
@@ -41,7 +42,9 @@ import { IdentityRelink } from './lib/identity-relink.ts';
 import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
+import { ProfileLoginLock } from './lib/profile-login-lock.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
+import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
 import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
@@ -80,6 +83,8 @@ export interface AccountsCore {
   readonly settleAuto: (account: AccountId) => Promise<void>;
   /** Ends the page rule of every account the file in effect turns down (Ask first, Never): at boot and on every config change. */
   readonly retireTurnedDown: () => Promise<void>;
+  /** What already approved authority covers a provider press in recovery; the grants attach once they are built. */
+  readonly chain: ChainAuthority;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -109,7 +114,7 @@ export function buildAccounts(
   const store: AccountSealedStore = vaultSealedStore(ctx.needs.sealed.open(kernel.state, LOGIN_SECRETS));
   const { sealed, cipher } = store;
   const lock = new LoginStoreLock();
-  const vault = new AccountVault(index, sealed, cipher);
+  const vault = new AccountVault(index, sealed, cipher, { lock, clock: kernel.clock });
   const narrowed = vault === undefined ? undefined : narrowAccountVault(vault);
   const declared = ctx.manifest.data.config[0];
   if (declared?.shape !== 'file') throw new Error('accounts declares accounts.yaml as its one config file');
@@ -199,6 +204,21 @@ export function buildAccounts(
     },
   });
 
+  // The kinds upgrade runs once too (W3-1): a marker in state/, and a failure tries again at the next start.
+  kernel.jobs.add({
+    id: 'accounts.kinds-upgrade',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      try {
+        await accounts.upgradeKinds(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'kinds-upgrade')));
+      } catch (error) {
+        kernel.log.warn('accounts: the kinds upgrade did not run; it tries again at the next start', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  });
+
   // The file is one door to the switch and `setSwitch` another: whenever the config in effect moves, a rule an entry turned
   // down ends too, so no edit that removes the entry can bring it back (W1-12). Unbound until the rule service exists.
   kernel.config.watch(configDef, () => {
@@ -281,17 +301,37 @@ export function buildAccounts(
     nowMs: () => kernel.clock.nowMs(),
   });
   // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
+  const chain = new ChainAuthority();
   const recovery = new IdentityRecovery({
     links,
     accounts,
+    chainCovered: async ask => await chain.covers(ask),
+    signedIn: async ask => identities.signedIn(ask),
+    walled: async ask => identities.walled(ask),
     providerHosts: PROVIDER_LOGIN_HOSTS,
+    loginLock: new ProfileLoginLock({
+      profileOf: async (ferret, page) =>
+        await ctx.uses.browsers.current()?.profiles?.profileOf(ferret as FerretId, page),
+      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      waitMs: 120_000,
+      holdMs: 600_000,
+      dropped: profile =>
+        kernel.log.warn('accounts: a sign-in held its browser profile for over 10 minutes and was dropped', {
+          profile,
+        }),
+    }),
     audit: async press =>
       await ctx.needs.gate.audit({
         event: AUDIT.signInRecovered,
         actor: { kind: 'host' },
         outcome: 'succeeded',
         subject: press.ferret,
-        detail: { identity: press.identity, host: press.host, step: press.step, signIn: press.signIn },
+        detail: {
+          identity: press.identity,
+          host: press.host,
+          step: press.step,
+          ...(press.signIn === undefined ? {} : { signIn: press.signIn }),
+        },
       }),
   });
   kernel.jobs.add({
@@ -312,6 +352,7 @@ export function buildAccounts(
     prepareAuto: async account => await defaults.prepareAuto(account),
     settleAuto: async account => await defaults.settleAuto(account),
     retireTurnedDown: async () => await defaults.retireTurnedDown(),
+    chain,
     ...(vault === undefined ? {} : { vault }),
   };
   return {

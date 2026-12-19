@@ -37,12 +37,14 @@ class FakeRepository implements Pick<SendRepository, 'read' | 'transition'> {
 function parts(session: SendTarget | undefined, stopped: TurnStopped = { pressed: true, working: false }) {
   const repository = new FakeRepository(session);
   const stops: string[] = [];
+  const asked: unknown[] = [];
   let refusal: Error | undefined;
   const service = new SessionInterrupt({
     repository,
     serial: new KeyedSerialExecutor(),
-    stopTurn: async id => {
+    stopTurn: async (id, options) => {
       stops.push(id);
+      asked.push(options);
       if (refusal !== undefined) throw refusal;
       return stopped;
     },
@@ -51,6 +53,7 @@ function parts(session: SendTarget | undefined, stopped: TurnStopped = { pressed
     service,
     repository,
     stops,
+    asked,
     refuseWith: (error: Error) => {
       refusal = error;
     },
@@ -58,6 +61,15 @@ function parts(session: SendTarget | undefined, stopped: TurnStopped = { pressed
 }
 
 describe('interrupt (the harness stop, behind the session layer’s own refusals)', () => {
+  it('says whether the key was really pressed, and passes the caller’s options to the harness', async () => {
+    const pressed = parts(target(), { pressed: true, working: false });
+    const withheld = parts(target(), { pressed: false, working: true });
+    should((await pressed.service.interrupt(ID, { refuseOverPrompt: true })).pressed).be.true();
+    should((await withheld.service.interrupt(ID)).pressed).be.false();
+    should(pressed.asked).eql([{ refuseOverPrompt: true }]);
+    should(withheld.asked).eql([undefined]);
+  });
+
   it('stops the turn and marks an auto session interrupted', async () => {
     const { service, stops, repository } = parts(target(), { pressed: true, working: false });
     const after = await service.interrupt(ID);

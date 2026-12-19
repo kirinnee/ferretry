@@ -1,7 +1,13 @@
 import { describe, it } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
-import { type AccountList, AccountListSchema, type IdentityLink, type Place } from '../../../contract/routes/index.ts';
+import {
+  type AccountList,
+  AccountListSchema,
+  type IdentityLink,
+  type Place,
+  type SignInChain,
+} from '../../../contract/routes/index.ts';
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, SignInResultSchema } from '../../../contract/sign-in-tool.ts';
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import { DEFAULT_SIGN_IN_PROFILE, homeProfileOfFerret } from '../../../daemon/adapters/pending-reads.ts';
@@ -10,7 +16,7 @@ import { JustInTimeGrants } from '../../../daemon/lib/just-in-time/service.ts';
 import { JustInTimeGrantAsksAdapter, SignInApprovalAsks } from '../../../daemon/lib/sign-in-approval/asks.ts';
 import { CallCap } from '../../../daemon/lib/sign-in-tool/cap.ts';
 import { pickSignIn, wordsOf } from '../../../daemon/lib/sign-in-tool/pick.ts';
-import { SignInTool } from '../../../daemon/lib/sign-in-tool/service.ts';
+import { type MachineSignInAnswer, SignInTool } from '../../../daemon/lib/sign-in-tool/service.ts';
 import { signInToolHandler, signInWords } from '../../../daemon/lib/sign-in-tool/tool.ts';
 
 /**
@@ -74,6 +80,13 @@ interface Options {
   readonly profile?: string;
   readonly strength?: 'app' | 'off' | 'passkey';
   readonly listing?: AccountList;
+  /** What the machine's own window answers; by default it signs in. */
+  readonly machine?: (ask: {
+    ferret: string;
+    profile: string;
+    host: string;
+    chain: SignInChain;
+  }) => Promise<MachineSignInAnswer>;
 }
 
 function world(options: Options = {}) {
@@ -88,7 +101,11 @@ function world(options: Options = {}) {
     switchOf: handle => switches[handle] ?? 'ask-first',
     nowMs: () => state.now,
   });
-  const seen = { profiles: [] as string[], choices: [] as (string | undefined)[] };
+  const seen = {
+    profiles: [] as string[],
+    choices: [] as (string | undefined)[],
+    machine: [] as { ferret: string; profile: string; host: string; chain: SignInChain }[],
+  };
   const tool = new SignInTool({
     accounts: { listing: async () => options.listing ?? LISTING },
     links: { links: async () => options.links ?? [] },
@@ -105,6 +122,10 @@ function world(options: Options = {}) {
     },
     need: async (ferret, chain) => await grants.need(ferret, chain),
     cap: new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => state.now),
+    machine: async ask => {
+      seen.machine.push(ask);
+      return await (options.machine ?? (async () => ({ status: 'signed-in' as const })))(ask);
+    },
   });
   const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
   return { tool, state, seen, open, grants };
@@ -117,6 +138,15 @@ const live = (n: number, identity = 'agent'): IdentityLink => ({
   how: 'filled',
 });
 
+/** Seen in the profile and signed out since: the route the machine would run (the heal case). */
+const out = (n: number, identity = 'agent'): IdentityLink => ({
+  signIn: SI(n),
+  identity,
+  seenAt: AT,
+  lastSeenSignedOut: '2026-12-19T09:30:00.000Z',
+  how: 'filled',
+});
+
 describe('sign_in: the answer is one of three', () => {
   it('should say SIGNED IN (the account label and the profile) when the profile already holds the sign-in', async () => {
     const { tool } = world({ links: [live(1)] });
@@ -126,7 +156,7 @@ describe('sign_in: the answer is one of three', () => {
   });
 
   it('should say WAITING with the request id when the account is Ask first, and ask ONCE for the chain', async () => {
-    const { tool, open } = world({ profile: 'work' });
+    const { tool, open } = world({ profile: 'work', links: [out(1, 'work')] });
     const first = await tool.run('f1', { site: 'vercel.example' });
     const again = await tool.run('f1', { site: 'vercel.example' });
     should(first.status).equal('waiting');
@@ -136,23 +166,119 @@ describe('sign_in: the answer is one of three', () => {
   });
 
   it('should say STOPPED at the switch when the account is Never, and ask nobody', async () => {
-    const { tool, open } = world({ switches: { [WORK]: 'never' } });
+    const { tool, open } = world({ switches: { [WORK]: 'never' }, links: [out(1)] });
     const answer = await tool.run('f1', { site: 'vercel.example' });
     should(answer).match({ status: 'stopped', step: 'switch', login: 'vercel.example' });
     should(open()).have.length(0);
   });
 
-  it('should say STOPPED at run (never "signed in") when Use automatically clears it: the machine cannot run it yet (W1-14)', async () => {
-    const { tool, open } = world({ switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' } });
+  it("should run the sign-in in the MACHINE'S window, in the ferret's profile, when Use automatically clears it, and say SIGNED IN only because it proved it", async () => {
+    const { tool, seen, open } = world({
+      profile: 'work',
+      links: [out(1, 'work')],
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+    });
     const answer = await tool.run('f1', { site: 'vercel.example' });
-    should(answer).match({ status: 'stopped', step: 'run' });
-    should((answer as { why: string }).why).containEql('browser_open');
+    should(answer).eql({ status: 'signed-in', account: { id: VERCEL, label: 'Vercel' }, profile: 'work' });
+    should(SignInResultSchema.safeParse(answer).success).be.true();
+    should(
+      seen.machine.map(({ chain, ...rest }) => ({
+        ...rest,
+        target: chain.target,
+        nodes: chain.nodes.map(node => node.signIn),
+      })),
+    ).eql([{ ferret: 'f1', profile: 'work', host: 'vercel.example', target: SI(3), nodes: [SI(1), SI(3)] }]);
     should(open()).have.length(0);
   });
 
-  it('should stop at run, not ask, when the owner turned asks off (strength off)', async () => {
-    const { tool, open } = world({ strength: 'off' });
-    should(await tool.run('f1', { site: 'vercel.example' })).match({ status: 'stopped', step: 'run' });
+  it('should NEVER say signed in because the grant cleared: a machine that stopped is a stop at run, with its sentence', async () => {
+    const { tool } = world({
+      links: [out(1)],
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+      machine: async () => ({ status: 'stopped', why: 'The page asks for a passkey; it was handed to the owner.' }),
+    });
+    const answer = await tool.run('f1', { site: 'vercel.example' });
+    should(answer).match({ status: 'stopped', step: 'run', login: 'vercel.example' });
+    should((answer as { why: string }).why).containEql('passkey');
+    should(SignInResultSchema.safeParse(answer).success).be.true();
+  });
+
+  it('should say WAITING with the owner request the machine run opened (never signed in, never a second ask)', async () => {
+    const { tool, open } = world({
+      links: [out(1)],
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+      machine: async () => ({ status: 'waiting', request: 'in_123' }),
+    });
+    should(await tool.run('f1', { site: 'vercel.example' })).eql({ status: 'waiting', request: 'in_123' });
+    should(open()).have.length(0);
+  });
+
+  it('should stop at run with a fixed sentence when the machine run throws, and leak none of what it said', async () => {
+    const { tool } = world({
+      links: [out(1)],
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+      machine: async () => {
+        throw new Error(`the page said ${SENTINEL_PASSWORD}`);
+      },
+    });
+    const answer = await tool.run('f1', { site: 'vercel.example' });
+    should(answer).match({ status: 'stopped', step: 'run' });
+    should(JSON.stringify(answer)).not.containEql(SENTINEL_PASSWORD);
+  });
+
+  it('should not open the machine window when the profile already holds the sign-in, nor when the owner said Never or must be asked', async () => {
+    const live1 = world({ links: [live(1)] });
+    await live1.tool.run('f1', { site: 'github.example', words: 'work' });
+    const never = world({ switches: { [WORK]: 'never' }, links: [out(1)] });
+    await never.tool.run('f1', { site: 'vercel.example' });
+    const asked = world({ profile: 'work', links: [out(1, 'work')] });
+    await asked.tool.run('f1', { site: 'vercel.example' });
+    should([live1.seen.machine, never.seen.machine, asked.seen.machine]).eql([[], [], []]);
+  });
+
+  it("should STOP at run, open no window and raise nothing, when the graph's route at the host is ANOTHER account than the one chosen", async () => {
+    // Work GitHub was seen in `agent` and is signed out; the ferret chose Personal. The machine would sign Work in.
+    const { tool, seen, open } = world({
+      switches: { [WORK]: 'auto', [HOME]: 'auto' },
+      links: [out(1)],
+    });
+    const answer = await tool.run('f1', { site: 'github.example', words: 'personal' });
+    should(answer).match({ status: 'stopped', step: 'run', login: 'github.example' });
+    should(JSON.stringify(answer)).not.containEql('signed-in');
+    should(seen.machine).eql([]);
+    should(open()).have.length(0);
+  });
+
+  it('should stop at run before ASKING the owner when the route is not the cleared one (Ask first)', async () => {
+    const { tool, seen, open } = world({ links: [out(1)] });
+    should(await tool.run('f1', { site: 'github.example', words: 'personal' })).match({
+      status: 'stopped',
+      step: 'run',
+    });
+    should(seen.machine).eql([]);
+    should(open()).have.length(0);
+  });
+
+  it('should stop at run when the route lives in ANOTHER profile than the chain', async () => {
+    const { tool, seen } = world({ switches: { [WORK]: 'auto' }, links: [out(1, 'other')] });
+    should(await tool.run('f1', { site: 'github.example', words: 'work' })).match({ status: 'stopped', step: 'run' });
+    should(seen.machine).eql([]);
+  });
+
+  it("should run the machine when the graph's route IS the cleared one (the chosen account, in the chain's profile)", async () => {
+    const { tool, seen } = world({ switches: { [HOME]: 'auto' }, links: [out(2)] });
+    should(await tool.run('f1', { site: 'github.example', words: 'personal' })).match({
+      status: 'signed-in',
+      account: { id: HOME },
+    });
+    should(seen.machine).have.length(1);
+    should(seen.machine[0]?.chain.target).equal(SI(2));
+  });
+
+  it('should run the machine when the owner turned asks off (strength off)', async () => {
+    const { tool, open, seen } = world({ strength: 'off', links: [out(1)] });
+    should(await tool.run('f1', { site: 'vercel.example' })).match({ status: 'signed-in' });
+    should(seen.machine).have.length(1);
     should(open()).have.length(0);
   });
 
@@ -169,11 +295,13 @@ describe('sign_in: the answer is one of three', () => {
   });
 
   it('should answer a tool (sudo) at its own prompt: stopped at run, and never through the just-in-time grant', async () => {
-    const { tool, open } = world();
+    const { tool, open, seen } = world({ switches: { [SUDO]: 'auto' } });
     const answer = await tool.run('f1', { tool: 'sudo' });
     should(answer).match({ status: 'stopped', step: 'run', login: 'sudo' });
     should((answer as { why: string }).why).containEql('terminal_request_input');
+    should((answer as { why: string }).why).containEql('Nothing was run');
     should(open()).have.length(0);
+    should(seen.machine).eql([]);
   });
 
   it('should stop a tool whose account is Never', async () => {
@@ -195,6 +323,7 @@ describe('sign_in: the answer is one of three', () => {
       profileOf: async () => 'agent',
       need: async () => ({ kind: 'unavailable', message: 'x' }),
       cap: new CallCap(10, 1000, () => 0),
+      machine: async () => ({ status: 'stopped', why: 'x' }),
     });
     const answer = await broken.run('f1', { site: 'github.example' });
     should(answer).match({ status: 'stopped', step: 'account' });

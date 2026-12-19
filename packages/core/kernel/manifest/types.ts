@@ -9,6 +9,7 @@ import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
+import type { TailHalfDecl } from './tail.ts';
 export type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { WritePinPermission } from '../contract/root-write.ts';
 
@@ -525,6 +526,13 @@ export interface Manifest extends ManifestKernelFields {
    * chat-set plugins (`scripts/validate/chat-set-closed.ts`). Absent is false.
    */
   readonly chatSet?: boolean;
+  /**
+   * A chat-set plugin whose own UI is hidden while simple mode is on (docs/simple-mode.md "What stays on"): the app
+   * skips every `ui` contribution of it (screens, panels, settings tabs, renderers, layouts, themes) on a machine that says it runs
+   * in simple mode. Its daemon half, its routes and its app half's shell parts (the carriers, the pairing walk) are untouched. Only
+   * meaningful with `chatSet: true`. Absent shows the plugin's UI as usual.
+   */
+  readonly simpleModeUi?: 'hidden';
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
 
@@ -596,4 +604,7 @@ export interface Manifest extends ManifestKernelFields {
 
   /** The state files a ferret must never reach, and the secret-named ones that are safe (`PrivacyDecl`). */
   readonly privacy?: PrivacyDecl;
+
+  /** The half the Tail host runs for this plugin. */
+  readonly tail?: TailHalfDecl;
 }

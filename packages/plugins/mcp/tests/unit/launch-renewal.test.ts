@@ -300,7 +300,7 @@ describe('MCP launch renewal through the daemon half', () => {
     const parts = await launch.parts(SPEC);
 
     // Assert — the refresh reached the issuer through the kernel's fetch, with the carried refresh token…
-    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp']);
+    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp', 'mcp-repo-files']);
     expect(fetched).toEqual([record.tokenEndpoint]);
     expect(w.provider.tokenRequests).toHaveLength(2);
     expect(w.provider.tokenRequests[1]?.get('grant_type')).toBe('refresh_token');

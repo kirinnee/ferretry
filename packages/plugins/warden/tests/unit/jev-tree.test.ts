@@ -60,7 +60,15 @@ const BARS = { nudge: 0.9, resume: 0.93, restart: 0.95, stop: 0.98 };
 const policy = (overrides: Partial<JevResponderPolicy> = {}): JevResponderPolicy => ({
   leaveThreshold: 0.85,
   acts: BARS,
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: true, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: true,
+    closeLeftovers: true,
+    kill: true,
+  },
   offered: ['nudge', 'resume', 'restart', 'failover', 'stop'],
   ...overrides,
 });

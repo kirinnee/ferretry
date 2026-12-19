@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type {
@@ -73,6 +76,7 @@ class SendFerrets extends FakeFerrets {
   readonly files: { readonly sendId: string; readonly payload: string }[] = [];
   markersCleared = 0;
   busy = false;
+  typing = false;
   /** The person's own unsent words the composer holds: every typing is refused around them (409 `composer_occupied`). */
   occupiedBy: string | undefined;
   /** What the harness plugin reads of the conversation. */
@@ -149,7 +153,11 @@ class SendFerrets extends FakeFerrets {
       },
       interrupt: async () => ok({ pressed: true, working: false }),
       observe: async () =>
-        ok({ ...(this.busy ? BUSY_PANE : IDLE_PANE), ...(this.draft === undefined ? {} : { draft: this.draft }) }),
+        ok({
+          typing: this.typing,
+          ...(this.busy ? BUSY_PANE : IDLE_PANE),
+          ...(this.draft === undefined ? {} : { draft: this.draft }),
+        }),
       heldAt: async text => {
         this.heldAtAsked.push(text);
         return ok(undefined);
@@ -266,6 +274,169 @@ async function conversation(
 }
 
 const long = (length: number): string => 'x'.repeat(length);
+
+describe('Warden lead notices use the real Mailbox without reviving', () => {
+  test('a real durable ledger survives restart after the passive append but before its receipt returns', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'passive-warden-'));
+    const open = () =>
+      kernelState.createStatePort({
+        home,
+        pluginId: 'conversation',
+        files: CONVERSATION_STATE,
+        fs: kernelState.createNodeHostFs(),
+      });
+    const disk = open();
+    const append = disk.append.bind(disk);
+    let crash = true;
+    disk.append = async (...args) => {
+      const appended = await append(...args);
+      if (crash) {
+        crash = false;
+        throw new Error('crashed after durable append, before receipt');
+      }
+      return appended;
+    };
+    const first = await conversation(undefined, disk);
+    const request = { message: 'the durable passive report', sendId: 'durable-incident' };
+    await first.warden().send(F1, { kind: 'warden', delivery: 'live-lead' }, request);
+    expect(first.ferrets.typed).toEqual([]);
+    await first.host.stop();
+    const second = await conversation(undefined, open());
+    try {
+      expect(await second.warden().send(F1, { kind: 'warden', delivery: 'live-lead' }, request)).toMatchObject({
+        ok: true,
+        value: { fate: 'delivered' },
+      });
+      expect(
+        (await new StateSendLedger(second.state, { now: () => START as Instant }).list(F1)).filter(
+          row => row.sendId === request.sendId,
+        ),
+      ).toHaveLength(1);
+      expect(second.ferrets.typed).toEqual([]);
+      await second.api().send(F1, { kind: 'owner' }, { message: 'next requested work', sendId: 'next' });
+      expect(second.ferrets.documents[0]?.document).toContain(request.message);
+      // The row keeps the owner's own words; the Warden's text rides in its own daemon-authored field.
+      const carried = await second.stored('next');
+      expect(carried).toMatchObject({ message: 'next requested work', passiveNotices: [request.sendId] });
+      expect(carried?.passiveBlock).toContain(request.message);
+      expect(carried?.message).not.toContain(request.message);
+    } finally {
+      await second.host.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('legacy accepted rows are uncertain rather than confirmed passive deliveries', async () => {
+    const w = await conversation();
+    await new StateSendLedger(w.state, { now: () => START as Instant }).accept(F1, {
+      sendId: 'old',
+      acceptedAt: START,
+      acceptedTurn: 0,
+      message: 'old courtesy',
+      path: 'turn-file',
+      fate: 'accepted',
+    });
+    expect(
+      await w.warden().send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'old courtesy', sendId: 'old' }),
+    ).toMatchObject({ ok: false });
+    expect(w.ferrets.typed).toEqual([]);
+    await w.host.stop();
+  });
+  test('a stop while the Mailbox waits for the lifecycle lock is checked again under that lock', async () => {
+    const w = await conversation();
+    const exclusive = w.ferrets.exclusive.bind(w.ferrets);
+    let entered = 0;
+    w.ferrets.exclusive = async (ferret, work) => {
+      entered++;
+      await w.ferrets.stop(ferret, 'polite', 'done');
+      return await exclusive(ferret, work);
+    };
+    const sent = await w
+      .warden()
+      .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'live-lock-race' });
+    expect(entered).toBe(1);
+    expect(sent.ok).toBe(false);
+    expect(w.ferrets.resumed).toEqual([]);
+    expect(w.ferrets.typed).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('an idle or busy lead receives only a passive inbox receipt, read on its next independently requested turn', async () => {
+    for (const state of ['idle', 'working'] as const) {
+      const w = await conversation(f => {
+        f.add({ id: F1, state, mode: 'auto' });
+        f.busy = state === 'working';
+      });
+      const sent = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'passive notice', sendId: 'passive' });
+      expect(sent.ok).toBe(true);
+      expect(w.ferrets.typed).toEqual([]);
+      expect(w.ferrets.queued).toEqual([]);
+      expect(w.ferrets.submitted).toEqual([]);
+      expect(await w.stored('passive')).toMatchObject({ passive: true, fate: 'delivered' });
+      await w.advance(60_000);
+      expect(w.ferrets.typed).toEqual([]);
+      expect(w.ferrets.resumed).toEqual([]);
+      await w.host.stop();
+    }
+  });
+  test('a person takes over after the initial read: no keys or deferred submit exist', async () => {
+    const w = await conversation();
+    const harness = w.ferrets.harness.bind(w.ferrets);
+    w.ferrets.harness = async (...args) => {
+      w.ferrets.typing = true;
+      return await harness(...args);
+    };
+    const sent = await w
+      .warden()
+      .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'late' });
+    expect(sent.ok).toBe(false);
+    await w.advance(60_000);
+    expect(w.ferrets.typed).toEqual([]);
+    await w.host.stop();
+  });
+  test('a stop after the snapshot and before delivery never resumes the lead', async () => {
+    const w = await conversation();
+    await w.ferrets.stop(F1, 'polite', 'done');
+    const sent = await w
+      .warden()
+      .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'live-stop' });
+    expect(sent.ok).toBe(false);
+    expect(w.ferrets.resumed).toEqual([]);
+    expect(w.ferrets.typed).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('an interactive lead and a person typing are refused without a deferred send', async () => {
+    for (const mode of ['interactive', 'auto'] as const) {
+      const w = await conversation(f => {
+        f.add({ id: F1, state: 'idle', mode });
+        f.typing = true;
+      });
+      const sent = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'live-held' });
+      expect(sent.ok).toBe(false);
+      expect(w.ferrets.resumed).toEqual([]);
+      expect(w.ferrets.typed).toEqual([]);
+      await w.host.stop();
+    }
+  });
+
+  test('retrying the incident id after a lost receipt types exactly once', async () => {
+    const w = await conversation();
+    for (let n = 0; n < 2; n++) {
+      const sent = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'incident-id' });
+      expect(sent.ok).toBe(true);
+    }
+    expect(w.ferrets.typed).toEqual([]);
+    expect(await w.stored('incident-id')).toMatchObject({ passive: true, fate: 'delivered' });
+    await w.host.stop();
+  });
+});
 
 describe('BG-051 a direct send that today goes as a turn file writes the file and types its pointer', () => {
   test('BG-051 a 600-character send to a non-interactive ferret writes one turn document and types only the pointer', async () => {

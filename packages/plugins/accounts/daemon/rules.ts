@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import type { FerretId, StateFileDef } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import { type AccountId, type AccountKey, AccountKeySchema } from '../contract/routes/index.ts';
+import { type AccountId, type AccountKey, AccountKeySchema, recipeBinding } from '../contract/routes/index.ts';
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../contract/sign-in-tool.ts';
 import type manifest from '../manifest.ts';
 import { FilePasteRuleStore, FileSignInRuleStore, kernelStateDocument } from './adapters/index.ts';
@@ -58,9 +58,14 @@ import {
   VaultCopyMasking,
   VaultCopyRunner,
 } from './adapters/secure-copy/index.ts';
+import { VaultTerminalLooks } from './adapters/device-codes/terminal-looks.ts';
+import { DeviceCodeService } from './lib/device-codes/service.ts';
 import { JustInTimeGrants } from './lib/just-in-time/service.ts';
+import { signInGrantRoutes } from './lib/runtime/mounts/sign-in-grants.ts';
+import { routeHandlers } from './lib/http/routes.ts';
 import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
 import {
+  DeviceCodeAsksAdapter,
   JustInTimeGrantAsksAdapter,
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
@@ -301,7 +306,22 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   // THE sign_in TOOL (W1-13): the first caller of the just-in-time grant's `need`. A ferret's cap is memory only.
   const signInCap = new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => kernel.clock.nowMs());
+  // DEVICE CODES (W3-2): RAM only; reads a ferret's terminal through the Vault's look, raises one ask a code.
+  const deviceCodes = new DeviceCodeService({
+    looks: new VaultTerminalLooks(() => ctx.needs.vault),
+    asks: new DeviceCodeAsksAdapter(ctx.needs.asks),
+    now: () => kernel.clock.nowMs(),
+    pause: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    ids: () => randomUUID().replaceAll('-', '').slice(0, 24),
+    nameOf: async ferret => (await ctx.uses.ferrets.current()?.get(ferret as FerretId))?.name,
+  });
+  kernel.jobs.add({
+    id: 'accounts.device-codes-restore',
+    schedule: { onceAfterStart: true },
+    run: async () => deviceCodes.restore(),
+  });
   const signIn = new SignInTool({
+    deviceCodes,
     accounts: { listing: async () => await accounts.list() },
     links: core.links,
     choice: core.choice,
@@ -309,6 +329,27 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     profileOf: async ferret => await homeProfileOfFerret(ctx.uses.board, ctx.uses.projects, ferret),
     need: async (ferret, chain) => await justInTime.need(ferret, chain),
     cap: signInCap,
+    // The machine's own window in the profile (W1-14): Browsers opens it, runs the sign-in there and closes it.
+    machine: async ask => {
+      const browser = ctx.uses.browsers.current()?.signIn;
+      if (browser === undefined)
+        return { status: 'stopped', why: 'Browsers is not available, so the machine cannot open a window to sign in.' };
+      // Each cleared node's recipe is bound to exact hosts (W1-15); one that needs approval is bound to none, so it runs nothing.
+      const listed = (await accounts.list()).signIns;
+      const hosts = Object.fromEntries(
+        ask.chain.nodes.map(({ signIn }) => {
+          const found = listed.find(each => each.id === signIn);
+          const binding = found === undefined ? undefined : recipeBinding(found);
+          return [signIn, binding?.kind === 'bound' ? binding.hosts : []];
+        }),
+      );
+      return await browser.run({
+        ferret: ask.ferret as FerretId,
+        profile: ask.profile,
+        host: ask.host,
+        cleared: { signIn: ask.chain.target, nodes: ask.chain.nodes.map(node => node.signIn), hosts },
+      });
+    },
   });
   const half = halfB({
     rules,
@@ -316,6 +357,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     suggestions,
     plans,
     phone,
+    deviceCodes,
     copies,
     secureCopyHook,
     secureCopyTools: tools,
@@ -337,6 +379,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   return {
     ...half,
+    routes: { ...half.routes, ...routeHandlers(signInGrantRoutes(justInTime, core.signInApproval)) },
     recipes,
     grants,
     justInTime,

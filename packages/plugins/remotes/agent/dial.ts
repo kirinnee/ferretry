@@ -1,0 +1,70 @@
+import { directDial, SessionTransport, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
+import type { HostedRelayFallback } from '@ferretry/plugin-connections/discovery';
+import type { RemoteCapability } from '../contract/index.ts';
+import type { Advertisement } from './advertise.ts';
+import { deviceKeyHandle } from './device-key.ts';
+import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
+import { openLink, type RunningLink } from './link.ts';
+import { FileKeyRotation } from './rotate.ts';
+
+/** What one dial needs from the world. `main.ts` names the real ones; the integration tests name a real rendezvous. */
+export interface DialConfig {
+  readonly directory: string;
+  /** The hosted relay's advertisement, read fresh at every dial (it may have moved while this machine was away). */
+  readonly discoverRelay: () => Promise<HostedRelayFallback>;
+  readonly openSocket: (url: string) => SocketLike;
+  /** Fire-and-forget timer, as the carrier wants it. */
+  readonly after: (delayMs: number, run: () => void) => void;
+  /** A timer that can be cancelled, as the link wants it. */
+  readonly timer: (delayMs: number, run: () => void) => () => void;
+  readonly name: string;
+  readonly offers: readonly RemoteCapability[];
+  /** When set, worked out at every dial and used in place of `offers` (phones come and go between links). */
+  readonly advertise?: () => Promise<Advertisement>;
+  readonly now: () => number;
+  /** The daemon welcomed this worker: a line for the log. */
+  readonly onLinked?: (daemonName: string) => void;
+}
+
+/**
+ * One dial: read the key (again, so a key a rotation promoted is the next link's key and a file made readable is refused NOW),
+ * find the relay, open the link through the app's own session transport. The returned link's end also closes the transport.
+ * An unusable key file throws {@link KeyFileError}, which the loop treats as final; anything else is a failed dial.
+ */
+export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
+  const crypto = new WebCryptoRelayCrypto();
+  const handleFor = (privateKey: string) => deviceKeyHandle(globalThis.crypto.subtle, crypto, privateKey);
+  return async () => {
+    const identity = loadIdentity(config.directory);
+    if (identity === undefined) throw new KeyFileError(`The key file ${identityPath(config.directory)} is gone.`);
+    const advertised = (await config.advertise?.()) ?? { offers: config.offers, counts: {} };
+    const relay = await config.discoverRelay();
+    if (relay.kind !== 'available') throw new Error('the hosted relay could not be found');
+    const transport = new SessionTransport({
+      crypto,
+      daemonId: identity.daemonId,
+      device: {
+        deviceId: identity.deviceId,
+        appSession: identity.appSession,
+        key: await handleFor(identity.privateKey),
+      },
+      rotation: new FileKeyRotation(config.directory, handleFor),
+      dial: directDial({
+        address: relay.relayUrl,
+        daemonId: identity.daemonId,
+        openSocket: config.openSocket,
+        after: config.after,
+      }),
+    });
+    const link = openLink({
+      transport,
+      name: config.name,
+      offers: advertised.offers,
+      counts: advertised.counts,
+      now: config.now,
+      after: config.timer,
+      onWelcome: () => config.onLinked?.(identity.daemonName),
+    });
+    return { leave: link.leave, ended: link.ended.finally(() => transport.close()) };
+  };
+}

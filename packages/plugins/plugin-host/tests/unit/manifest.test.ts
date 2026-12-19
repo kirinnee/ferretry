@@ -170,6 +170,9 @@ describe('an added manifest', () => {
     expect(problems(check({ actions: { routes: [{ ...twice, minimum: 'none' }] } })).join()).toContain(
       'cannot serve a public route',
     );
+    expect(problems(check({ actions: { routes: [{ ...twice, principal: 'worker' }] } })).join()).toContain(
+      'be a worker route',
+    );
   });
 
   test('refuses what wires a plugin into the daemon process, sockets and member routes', () => {
