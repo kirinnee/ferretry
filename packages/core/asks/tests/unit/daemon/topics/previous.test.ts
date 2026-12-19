@@ -4,6 +4,23 @@ import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
+/** Moves of an ask's version that write no version row (a later, a snooze wake, an archive, an answer): `n` of them. */
+const moveVersion = async (id: string, n: number): Promise<void> => {
+  const done = await rig.db().mutate({
+    request: {
+      caller: 'test',
+      requestId: `move-${id}-${String(n)}-${String(Math.random())}`,
+      digest: 'x',
+      result: '{}',
+    },
+    statements: Array.from({ length: n }, () => ({
+      sql: 'UPDATE asks SET version = version + 1 WHERE id = ?',
+      params: [Number(id.slice(1))],
+    })),
+  });
+  expect(done.ok).toBe(true);
+};
+
 const LEAD = 'f-lead';
 const FAR = '2099-01-01T00:00:00.000Z';
 
@@ -124,6 +141,70 @@ describe('the previous stored version of a topic', () => {
     expect((await send('GET', `/v1/topics/${made.id}/previous`, human)).status).toBe(404);
     expect((await send('GET', '/v1/topics/A999999/previous', human)).status).toBe(404);
     expect((await send('GET', '/v1/topics/nope/previous', human)).status).toBe(400);
+  });
+});
+
+describe('the version a rewrite replaced is never pruned by the rewrite itself', () => {
+  test('a topic: 25 moves of its version with no row between two rewrites, and the replaced version is still read', async () => {
+    const made = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as {
+      id: string;
+      etag: string;
+    };
+    const second = { ...TOPIC, premise: 'Two.' };
+    const put = jsonBody(
+      await send('PUT', `/v1/topics/${made.id}`, agentIn(LEAD), { etag: made.etag, topic: second }),
+    ) as { etag: string };
+    await moveVersion(made.id, 25);
+    const moved = await read(`/v1/topics/${made.id}`);
+    const third = { ...TOPIC, premise: 'Three.' };
+    expect((await send('PUT', `/v1/topics/${made.id}`, agentIn(LEAD), { etag: moved.etag, topic: third })).status).toBe(
+      200,
+    );
+    const now = await read(`/v1/topics/${made.id}`);
+    // The version it replaced is the one the first rewrite wrote (its own etag), not the moved one: the moves wrote no row.
+    expect(now.previous).toEqual({ etag: put.etag, at: expect.any(String) });
+    const before = await read(`/v1/topics/${made.id}/previous`);
+    expect(before).toMatchObject({ etag: put.etag, of: now.etag, topic: second });
+  });
+
+  test('an agenda: the same, and its version rows stay bounded to twenty', async () => {
+    const topic = jsonBody(await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC })) as { id: string };
+    const made = jsonBody(await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agenda(topic.id) })) as {
+      id: string;
+      etag: string;
+    };
+    const first = jsonBody(
+      await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+        etag: made.etag,
+        agenda: agenda(topic.id, 'Second.'),
+      }),
+    ) as { etag: string };
+    await moveVersion(made.id, 25);
+    const moved = await read(`/v1/agendas/${made.id}`);
+    expect(moved.etag).not.toBe(first.etag);
+    await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: moved.etag,
+      agenda: agenda(topic.id, 'Third.'),
+    });
+    const now = await read(`/v1/agendas/${made.id}`);
+    expect(now.previous.etag).toBe(first.etag);
+    expect((await read(`/v1/agendas/${made.id}/previous`)).agenda.rounds[0].after).toBe('Second.');
+
+    let etag = now.etag as string;
+    for (let n = 0; n < 25; n += 1) {
+      const put = jsonBody(
+        await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+          etag,
+          agenda: agenda(topic.id, `Round ${String(n)}.`),
+        }),
+      ) as { etag: string };
+      etag = put.etag;
+    }
+    const rows = await rig
+      .db()
+      .read<{ v: number }>('SELECT v FROM ask_versions WHERE ask_id = ? ORDER BY v', [Number(made.id.slice(1))]);
+    expect(rows.ok && rows.value.length).toBe(20);
+    expect((await read(`/v1/agendas/${made.id}/previous`)).agenda.rounds[0].after).toBe('Round 23.');
   });
 });
 

@@ -234,7 +234,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       )}
       {/* After everything above it, so its arrival moves nothing. */}
       {subject.type === 'topic' || subject.type === 'agenda' ? (
-        <WhatChanged id={id} kind={subject.type} runtime={runtime} version={subject.at} />
+        <WhatChanged id={id} key={`${subject.type}:${id}`} kind={subject.type} runtime={runtime} version={subject.at} />
       ) : null}
     </main>
   );

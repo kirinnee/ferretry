@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full, type AskWorld } from '../../../support/app/ask-world.ts';
-import { click, mountShell, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { WhatChanged } from '../../../../app/features/changes/what-changed.tsx';
+import { click, mountShell, Shell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
@@ -186,6 +187,127 @@ describe('the control', () => {
     });
     const root = await open(w);
     await click(root, '[data-what-changed] button');
+    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('one object at a time', () => {
+  it('moving between ask pages closes the control and reads the new ask, never the old ask’s diff', async () => {
+    const w = askWorld();
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'The words' });
+    w.daemon.asks.A2 = full(2, { type: 'agenda', why: 'The words' });
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () => ({ etag: 'A1.v2', previous: STAMP, topic: topic('Topic premise NEW') }),
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('Topic premise OLD') }),
+      'GET /v1/agendas/:id': () => ({
+        etag: 'A2.v2',
+        previous: STAMP,
+        agenda: agenda('Agenda where we are NEW'),
+      }),
+      'GET /v1/agendas/:id/previous': () => ({
+        ...STAMP,
+        of: 'A2.v2',
+        agenda: agenda('Agenda where we are OLD'),
+      }),
+    };
+    const table = tableOf(w);
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+    const root = mounted.container;
+    await click(root, '[data-what-changed] button');
+    expect(root.querySelector('[data-change="premise"]')?.textContent).toContain('Topic premise OLD');
+    expect(control(root)?.getAttribute('aria-expanded')).toBe('true');
+
+    await mounted.render(
+      <Shell>
+        <AskPage ask="A2" onBack={() => {}} runtime={table.runtime} />
+      </Shell>,
+    );
+    await spin();
+    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector<HTMLElement>('.fy-changes__body')?.hidden).toBe(true);
+    expect(root.querySelector('[data-change]')).toBeNull();
+    expect(asked(w, 'GET /v1/agendas/:id/previous')).toBe(0);
+
+    await click(root, '[data-what-changed] button');
+    expect(asked(w, 'GET /v1/agendas/:id/previous')).toBe(1);
+    expect(root.querySelector('[data-change="where-we-are"]')?.textContent).toContain('Agenda where we are OLD');
+    expect(root.textContent).not.toContain('Topic premise');
+  });
+
+  it('moving to an ask with no previous version takes the control away', async () => {
+    const w = askWorld();
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'The words' });
+    w.daemon.asks.A2 = full(2, { type: 'topic', why: 'The words' });
+    let release: (value: unknown) => void = () => {};
+    const slow = new Promise(resolve => {
+      release = resolve;
+    });
+    w.daemon.routes = {
+      'GET /v1/topics/:id': (init: { params?: Record<string, string> }) =>
+        init.params?.id === 'A2' ? slow : { etag: 'A1.v2', previous: STAMP, topic: topic('Topic premise NEW') },
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('Topic premise OLD') }),
+    };
+    const table = tableOf(w);
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+    const root = mounted.container;
+    await click(root, '[data-what-changed] button');
+    expect(root.querySelector('[data-change="premise"]')).not.toBeNull();
+    await mounted.render(
+      <Shell>
+        <AskPage ask="A2" onBack={() => {}} runtime={table.runtime} />
+      </Shell>,
+    );
+    await spin();
+    // While the new ask's own read is on its way, the old ask's diff is not drawn.
+    expect(control(root)).toBeNull();
+    expect(root.textContent).not.toContain('Topic premise');
+    release({ etag: 'A2.v1', topic: topic('Once') });
+    await spin();
+    expect(control(root)).toBeNull();
+  });
+
+  it('the control itself leaves nothing of the last object behind, and drops a late answer for it', async () => {
+    const answers: { release: (value: unknown) => void; fail: (reason: Error) => void }[] = [];
+    const late = (): Promise<unknown> =>
+      new Promise((release, reject) => {
+        answers.push({ release, fail: reject });
+      });
+    const w = askWorld();
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () => ({ etag: 'A1.v2', previous: STAMP, topic: topic('Topic premise NEW') }),
+      'GET /v1/topics/:id/previous': () => late(),
+      'GET /v1/agendas/:id': () => ({ etag: 'A2.v2', previous: STAMP, agenda: agenda('Agenda NEW') }),
+    };
+    const table = tableOf(w);
+    const view = (id: string, kind: 'topic' | 'agenda') => (
+      <Shell>
+        <WhatChanged id={id} kind={kind} runtime={table.runtime} />
+      </Shell>
+    );
+    mounted = await mountShell(view('A1', 'topic'));
+    const root = mounted.container;
+    await click(root, '[data-what-changed] button');
+    expect(control(root)?.getAttribute('aria-expanded')).toBe('true');
+
+    await mounted.render(view('A2', 'agenda'));
+    await spin();
+    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
+
+    // The first object's read lands after the page moved: it is not drawn on the second.
+    answers[0]?.release({ ...STAMP, of: 'A1.v2', topic: topic('Topic premise OLD') });
+    await spin();
+    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('[data-change]')).toBeNull();
+
+    // And neither is its failure.
+    await mounted.render(view('A1', 'topic'));
+    await spin();
+    await click(root, '[data-what-changed] button');
+    await mounted.render(view('A2', 'agenda'));
+    await spin();
+    answers[1]?.fail(new Error('The daemon is busy'));
+    await spin();
+    expect(root.querySelector('.fy-changes__error')).toBeNull();
     expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
   });
 });

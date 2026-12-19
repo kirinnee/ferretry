@@ -3,11 +3,14 @@
  * the current document compared with it. The text is drawn by the app's one Work prose renderer (`WorkProse`), block by block: no
  * second grammar and no diff engine of its own. Which parts differ is Asks' rule (`readChanges`); this file only draws them.
  *
+ * It belongs to ONE object: moving the page to another ask (the page is not keyed by the ask) resets it in the same render, and an
+ * answer to a read of the object it left is dropped, so a page never shows another object's diff.
+ *
  * It sits where nothing above it can move: the control is drawn after the page's own content, so its arrival (a previous version
  * found after the first paint) shifts nothing, and opening or closing it never takes the keyboard's place off the control.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { type ChangeKind, readChanges, type ReadChanges, readPrevious } from '../../lib/what-changed.ts';
@@ -87,8 +90,18 @@ export function WhatChanged({
   readonly version?: string;
 }) {
   const { client } = runtime;
+  const subject = `${kind}:${id}`;
   const [stamp, setStamp] = useState<Stamp>({ kind: 'reading' });
   const [opened, setOpened] = useState<Opened>({ kind: 'closed' });
+  const [of, setOf] = useState(subject);
+  const current = useRef(subject);
+  current.current = subject;
+  if (of !== subject) {
+    // Another object: nothing read for the last one is true here (state set while rendering re-renders before anything is drawn).
+    setOf(subject);
+    setStamp({ kind: 'reading' });
+    setOpened({ kind: 'closed' });
+  }
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is the re-read signal
   useEffect(() => {
     let live = true;
@@ -104,9 +117,11 @@ export function WhatChanged({
   const show = opened.kind !== 'closed';
   const open = (): void => {
     setOpened({ kind: 'reading' });
+    const asked = subject;
+    const stale = (): boolean => current.current !== asked;
     readChanges(client, kind, id).then(
-      read => setOpened(read === undefined ? { kind: 'closed' } : { kind: 'ready', read }),
-      failure => setOpened({ kind: 'failed', message: wordsOf(failure) }),
+      read => stale() || setOpened(read === undefined ? { kind: 'closed' } : { kind: 'ready', read }),
+      failure => stale() || setOpened({ kind: 'failed', message: wordsOf(failure) }),
     );
   };
   return (
