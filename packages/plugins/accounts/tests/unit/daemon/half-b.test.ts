@@ -8,6 +8,7 @@ import manifest from '../../../manifest.ts';
 
 const built = halfB({
   rules: {} as never,
+  prepareAuto: async () => undefined,
   suggestions: {} as never,
   plans: {} as never,
   phone: {} as never,

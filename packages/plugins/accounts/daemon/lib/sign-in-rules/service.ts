@@ -9,6 +9,8 @@ import {
   SIGN_IN_RULE_INELIGIBLE_WORDS,
   SIGN_IN_RULE_MAX,
   SIGN_IN_RULE_STAGE_TTL_SECONDS,
+  SIGN_IN_SWITCH_LIFETIME_SECONDS,
+  SIGN_IN_SWITCH_UNUSED_SECONDS,
   type SignInField,
   type SignInId,
   type SignInRuleBody,
@@ -358,6 +360,11 @@ export class SignInRuleService {
         this.#expiredSaid.add(recordKey(record));
         await this.#auditRule(record, 'sign-in-rule-expired', {}, { kind: 'host' }, 'daemon');
       }
+      await this.#suspendAll(
+        this.#records
+          .filter(record => record.suspended === undefined && this.#idle(record))
+          .map(record => ({ id: record.body.id, because: 'unused' as const, revision: record.body.revision })),
+      );
       const gone = ended.filter(record => record.suspended?.because === 'sign-in-gone');
       if (gone.length === 0) return;
       const ids = new Set(gone.map(record => record.body.id));
@@ -412,7 +419,12 @@ export class SignInRuleService {
    * the password only, lasts a day unless the owner says otherwise, and a week at most. One stage per sign-in: a newer
    * one replaces a waiting one. Nothing is approved here.
    */
-  async stage(caller: PasteRuleCaller, draft: SignInRuleDraft): Promise<SignInRuleStaged> {
+  async stage(
+    caller: PasteRuleCaller,
+    draft: SignInRuleDraft,
+    /** Only the daemon's own switch path names a lifetime beyond the draft's 90 days; no wire field reaches it. */
+    lifetimeSeconds?: number,
+  ): Promise<SignInRuleStaged> {
     const owner = requireOwner(caller);
     this.#ready();
     this.sweep();
@@ -475,7 +487,7 @@ export class SignInRuleService {
       scope: ask.scope ?? { kind: 'any' },
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(
-        now + (ask.lifetimeSeconds ?? signInRuleLifetime(surface).defaultSeconds) * 1_000,
+        now + (ask.lifetimeSeconds ?? lifetimeSeconds ?? signInRuleLifetime(surface).defaultSeconds) * 1_000,
       ).toISOString(),
       ...(ask.uses === undefined ? {} : { uses: ask.uses }),
     };
@@ -513,6 +525,73 @@ export class SignInRuleService {
       throw new SignInRuleError(400, 'bad_request', 'the rule could not be built for this device');
     this.#stages.set(stage.id, stage);
     return this.#staged(stage);
+  }
+
+  /**
+   * STAGES THE ACCOUNT SWITCH'S RULE (W1-12): "Use automatically" for one account is one standing rule on its ONE page
+   * sign-in, built by the daemon from the account (never from a caller's ticks): its username and password, its code
+   * only when Ferretry already makes that account's codes, every ferret, no fixed end ({@link SIGN_IN_SWITCH_LIFETIME_SECONDS}
+   * with the 60-day pause). Everything else is {@link stage}: the same pins, the same passkey bound to the same bytes,
+   * the same commit. An account with no page sign-in, or with several, has no switch to turn on (it fails closed), and a
+   * rule already in force is answered as it is (a paused one is approved again as a new revision).
+   */
+  async stageForAccount(
+    caller: PasteRuleCaller,
+    account: AccountId,
+    scope?: SignInRuleDraft['scope'],
+  ): Promise<SignInRuleStaged> {
+    requireOwner(caller);
+    this.#ready();
+    const listing = await this.#listing();
+    // Its own password sign-ins on web pages: one that goes through another account (Google…) is that account's switch.
+    const pages = listing.signIns.filter(
+      each =>
+        each.account === account &&
+        ruleSurfaceOf(each) === 'page' &&
+        each.method.kind === 'password' &&
+        each.via === undefined,
+    );
+    const only = pages.length === 1 ? pages[0] : undefined;
+    if (only === undefined)
+      throw new SignInRuleError(
+        409,
+        SIGN_IN_RULE_INELIGIBLE_CODES['tool-not-covered'],
+        pages.length === 0
+          ? 'this account has no website sign-in to use automatically'
+          : 'this account signs in on more than one website entry: use automatically needs exactly one',
+      );
+    const held = listing.accounts.find(each => each.id === account)?.factors.some(key => key.automatic) === true;
+    const existing = this.#records.find(record => record.body.signIn === only.id);
+    if (existing !== undefined && signInRuleEffective(existing, this.ports.clock.now()).status === 'active')
+      throw refusal(SIGN_IN_RULE_ERROR_CODES.ruleExists);
+    return await this.stage(
+      caller,
+      {
+        signIn: only.id,
+        fields: ['username', 'password'],
+        ...(held ? { totp: true, totpAcknowledged: true as const } : {}),
+        ...(scope === undefined ? {} : { scope }),
+        ...(existing === undefined ? {} : { replaces: existing.body.id }),
+      },
+      SIGN_IN_SWITCH_LIFETIME_SECONDS,
+    );
+  }
+
+  /**
+   * WHAT THE SWITCH READS OF AN ACCOUNT'S PAGE RULE, synchronously: `auto` while it is in force (fills as approved),
+   * `paused` with the reason once suspended or ended (the switch then reads Ask first and says why), nothing without one.
+   */
+  switchState(
+    account: AccountId,
+  ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined {
+    if (this.#health !== 'ok') return undefined;
+    const record = this.#records.find(each => each.body.surface === 'page' && each.body.pins.account === account);
+    if (record === undefined) return undefined;
+    const effective = signInRuleEffective(record, this.ports.clock.now());
+    if (record.suspended !== undefined) return { kind: 'paused', because: record.suspended.because };
+    // An ended rule (a hand-made one that reached its end) is no switch: it reads as none, with nothing to say.
+    if (effective.status !== 'active') return undefined;
+    return this.#idle(record) ? { kind: 'paused', because: 'unused' } : { kind: 'auto' };
   }
 
   /** Whether terminal rules are offered (`terminalRulesOffered`). Off unless the composition root says so. */
@@ -771,6 +850,25 @@ export class SignInRuleService {
     });
   }
 
+  /**
+   * THE SWITCH WAS TURNED DOWN (W1-12): the account's PAGE rule ends at once, in one write, with no passkey (it only takes
+   * away). Called by the daemon after the owner's route authorised the change; a terminal rule (sudo, su, doas) is not the
+   * switch's and is left alone. Rejects when the file cannot be written, so the caller leaves the switch as it was.
+   */
+  async retireSwitch(account: AccountId): Promise<void> {
+    this.#ready();
+    await this.#checked(async () => {
+      const ending = this.#records.filter(each => each.body.surface === 'page' && each.body.pins.account === account);
+      if (ending.length === 0) return;
+      const ids = new Set(ending.map(each => each.body.id));
+      await this.#write(this.#records.filter(each => !ids.has(each.body.id))).catch(this.#unsaved);
+      for (const record of ending) {
+        this.#unverify(record);
+        await this.#auditRule(record, 'sign-in-rule-revoked', { switch: true }, { kind: 'host' }, 'daemon');
+      }
+    });
+  }
+
   /** Revokes every rule of one account (pinned to it, or on a sign-in it holds now), in one write. */
   async revokeAccount(caller: PasteRuleCaller, account: AccountId): Promise<{ readonly revoked: number }> {
     const owner = requireOwner(caller);
@@ -933,6 +1031,7 @@ export class SignInRuleService {
     if (record.suspended !== undefined) return 'suspended';
     let because: SignInRuleSuspension | undefined;
     if (signInRuleClockProblems(record.body, this.ports.clock.now()).length > 0) because = 'proof-invalid';
+    else if (this.#idle(record)) because = 'unused';
     else {
       const proof = await checkRuleProof(record, this.ports.proofs);
       if (proof === 'unknown') return this.#owed(record);
@@ -1010,6 +1109,17 @@ export class SignInRuleService {
   }
 
   // ── Internals ─────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * A PAGE RULE UNUSED FOR {@link SIGN_IN_SWITCH_UNUSED_SECONDS} (W1-12): measured from its last fill, or from its
+   * approval if it never filled. A clock that ran back reads as idle too (fails closed).
+   */
+  #idle(record: SignInRuleRecord): boolean {
+    if (record.body.surface !== 'page') return false;
+    const since = Date.parse(record.usage.lastUsedAt ?? record.body.createdAt);
+    const idle = this.ports.clock.now() - since;
+    return !(idle >= 0) || idle >= SIGN_IN_SWITCH_UNUSED_SECONDS * 1_000;
+  }
 
   /** One record against the registry and, when it could be read, the listing: why it no longer holds, or nothing. */
   async #recheck(

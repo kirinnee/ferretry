@@ -99,6 +99,8 @@ describe('the account switch routes', () => {
         sealed: new FakeSealedDocuments(),
       },
     });
+    // The rule service reads its file once after start; turning an account down ends its rule, so it must be loaded.
+    await h.runJob('accounts.sign-in-rules');
     for (const [id, site] of [
       ['GITHUB', 'github.com'],
       ['GITLAB', 'gitlab.com'],
@@ -137,41 +139,25 @@ describe('the account switch routes', () => {
     should(h.state('accounts').files.size).equal(0);
   });
 
-  it('should turn an account to Use automatically on the owner’s passkey, and say so on the next read', async () => {
+  it('should refuse a bare write of Use automatically (W1-12): it is the account’s rule and its one passkey, never a switch write', async () => {
     const { put, read } = await world();
-    const set = await put('GITHUB', 'auto');
-    should(set.status).equal(200);
-    should(set.json<{ switches: unknown }>().switches).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
-    should(await read()).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
-  });
-
-  it('should refuse Use automatically from the machine itself (no passkey to prove), in words that say to use the app', async () => {
-    const { put, read, state } = await world();
-    state.passkey = false;
     const refused = await put('GITHUB', 'auto');
-    should(refused.status).equal(403);
-    should(refused.json<{ error: string }>().error).containEql('using an account automatically needs a passkey');
+    should(refused.status).equal(409);
+    should(refused.json<{ code: string }>().code).equal('rule_required');
+    should(refused.json<{ error: string }>().error).containEql('needs your passkey on its sign-in');
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
   });
 
   it('should never ask a passkey to turn an account down: Ask first and Never work at the machine', async () => {
     const { put, read, state } = await world();
-    should((await put('GITHUB', 'auto')).status).equal(200);
     state.passkey = false;
     should((await put('GITHUB', 'never')).status).equal(200);
     should((await put('GITLAB', 'never')).status).equal(200);
     should(await read()).eql({ GITHUB: 'never', GITLAB: 'never' });
     should((await put('GITHUB', 'ask-first')).status).equal(200);
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'never' });
-  });
-
-  it('should not ask again for an account already on Use automatically, and a turn from Never back up asks the passkey', async () => {
-    const { put, state } = await world();
-    should((await put('GITHUB', 'auto')).status).equal(200);
-    state.passkey = false;
-    should((await put('GITHUB', 'auto')).status).equal(200);
-    should((await put('GITHUB', 'never')).status).equal(200);
-    should((await put('GITHUB', 'auto')).status).equal(403);
+    // And from Never back up is no switch write either.
+    should((await put('GITLAB', 'auto')).status).equal(409);
   });
 
   it('should upgrade an account the owner already marked always-use to Use automatically with no new passkey', async () => {
@@ -192,10 +178,10 @@ describe('the account switch routes', () => {
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
   });
 
-  it('should keep Never through a rename, pause Use automatically on one, and refuse an account that is not there', async () => {
+  it('should keep Never and Ask first through a rename, and refuse an account that is not there', async () => {
     const { h, put, read } = await world();
     await put('GITHUB', 'never');
-    await put('GITLAB', 'auto');
+    await put('GITLAB', 'ask-first');
     should((await h.request('POST', '/v1/accounts/GITHUB/rename', { body: { to: 'GITHUB_HOME' } })).status).equal(200);
     should((await h.request('POST', '/v1/accounts/GITLAB/rename', { body: { to: 'GITLAB_HOME' } })).status).equal(200);
     should(await read()).eql({ GITHUB_HOME: 'never', GITLAB_HOME: 'ask-first' });

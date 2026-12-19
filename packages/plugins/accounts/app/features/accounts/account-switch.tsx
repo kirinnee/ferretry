@@ -10,6 +10,8 @@ import { ChoiceList } from '@ferretry/app';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AccountId, AccountSwitch } from '../../../contract/wire.ts';
 import { SWITCH_OPTIONS, SWITCH_PASSKEY_NOTE, switchFailureWords } from '../../lib/account-switch.ts';
+import { runSwitchApproval } from '../../lib/sign-in-rules.ts';
+import { useAccountsPasskeys } from '../../passkeys.ts';
 import { type AccountsClient, putAccountSwitch, readAccountSwitches } from './accounts-api.ts';
 
 export interface AccountSwitchPanelProps {
@@ -22,13 +24,17 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [paused, setPaused] = useState<string | null>(null);
+  const passkeys = useAccountsPasskeys(client);
 
   useEffect(() => {
     let live = true;
     setLoading(true);
     readAccountSwitches(client)
       .then(view => {
-        if (live) setCurrent(view.switches[account] ?? 'ask-first');
+        if (!live) return;
+        setCurrent(view.switches[account] ?? 'ask-first');
+        setPaused(view.paused?.[account] ?? null);
       })
       .catch((cause: unknown) => {
         if (live) setFailure(switchFailureWords(cause));
@@ -47,8 +53,19 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
     setSaving(true);
     setFailure(null);
     try {
+      if (next === 'auto') {
+        // Use automatically is the account's rule and its one passkey (W1-12); the daemon builds the rule itself.
+        const outcome = await runSwitchApproval({ client, askPasskey: passkeys?.signInRule }, account);
+        if (outcome.kind === 'failed') setFailure(outcome.words);
+        if (outcome.kind !== 'settled') return;
+        const view = await readAccountSwitches(client);
+        setCurrent(view.switches[account] ?? 'ask-first');
+        setPaused(view.paused?.[account] ?? null);
+        return;
+      }
       const view = await putAccountSwitch(client, account, next);
       setCurrent(view.switches[account] ?? next);
+      setPaused(view.paused?.[account] ?? null);
     } catch (cause) {
       setFailure(switchFailureWords(cause));
     } finally {
@@ -81,6 +98,11 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
       <p className="m-0 text-meta text-muted" data-accounts-switch-note="">
         {SWITCH_PASSKEY_NOTE}
       </p>
+      {paused === null || current !== 'ask-first' ? null : (
+        <p className="m-0 text-meta text-muted" data-accounts-switch-paused="" role="status">
+          {paused}. Choose Use automatically to turn it back on.
+        </p>
+      )}
       {failure === null ? null : (
         <p className="m-0 text-meta text-err" data-accounts-switch-failure="" role="alert">
           {failure}

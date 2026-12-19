@@ -197,6 +197,8 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       rules,
       ledger,
       keys: keyOf,
+      // A page rule fills only while its account's switch reads Use automatically (W1-12).
+      switchAuto: account => core.switchOf(account) === 'auto',
       terminal: terminalRules,
       stampedProject: async sessionId => await stampedProjectOfFerret(ctx.uses.ferrets, sessionId),
       clock,
@@ -204,6 +206,11 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     }),
     ledger,
   );
+  // The account switch reads an account's page rule and ends it when the owner turns the switch down (W1-12).
+  core.bindSwitchRules({
+    state: account => rules.switchState(account),
+    retire: async account => rules.retireSwitch(account),
+  });
   // An orderly stop writes a suspension or a use whose write failed earlier (S118, S123); what a crash before any
   // write lands still loses is declared (docs/secrets.md).
   kernel.lifecycle.onStop(async () => await rules.flush());
@@ -277,6 +284,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   const half = halfB({
     rules,
+    prepareAuto: core.prepareAuto,
     suggestions,
     plans,
     phone,

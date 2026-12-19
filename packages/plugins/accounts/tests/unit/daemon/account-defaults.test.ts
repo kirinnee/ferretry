@@ -11,8 +11,11 @@ import {
   AccountDefaultNotUsable,
   AccountDefaults,
   AccountDefaultsFileBroken,
+  AccountSwitchIsNever,
+  AccountSwitchNeedsRule,
   type AccountDefaultsWriter,
   DEFAULTS_PATH,
+  type SwitchRulePort,
 } from '../../../daemon/lib/account-defaults.ts';
 import type { ProjectInfo } from '../../../daemon/lib/sign-in-context.ts';
 import { list } from '../../support/app/accounts-fixtures.ts';
@@ -254,5 +257,71 @@ describe('the warnings for a line the daemon cannot use', () => {
     should(warned).have.length(2);
     should(warned[0]?.message).startWith('the last account change could not be followed');
     should(warned[1]?.message).containEql('GONE is not an account');
+  });
+});
+
+describe('the switch reads the account’s rule (W1-12)', () => {
+  type RuleState = ReturnType<SwitchRulePort['state']>;
+  const ruled = (state: RuleState, file: AccountDefaultsFile = {}) => {
+    const { defaults, state: held } = world({ file });
+    const ended: string[] = [];
+    defaults.bindRules({
+      state: () => state,
+      retire: async account => void ended.push(account),
+    });
+    return { defaults, held, ended };
+  };
+
+  it('reads Use automatically from a rule in force, and Ask first with no rule', async () => {
+    should(ruled({ kind: 'auto' }).defaults.switchOf('GITHUB')).equal('auto');
+    should(ruled(undefined).defaults.switchOf('GITHUB')).equal('ask-first');
+  });
+
+  it('lets the owner’s own Never beat a rule, and Ask first beat it too (a file edited by hand fails closed)', async () => {
+    should(ruled({ kind: 'auto' }, { switches: { GITHUB: 'never' } }).defaults.switchOf('GITHUB')).equal('never');
+    should(ruled({ kind: 'auto' }, { switches: { GITHUB: 'ask-first' } }).defaults.switchOf('GITHUB')).equal(
+      'ask-first',
+    );
+  });
+
+  it('reads a paused rule as Ask first and says why, even beside an old always-use line', async () => {
+    const { defaults } = ruled(
+      { kind: 'paused', because: 'factor-changed' },
+      { sites: { 'github.com': 'GITHUB' }, switches: { GITHUB: 'auto' } },
+    );
+    should(defaults.switchOf('GITHUB')).equal('ask-first');
+    const view = await defaults.switches();
+    should(view.switches['GITHUB']).equal('ask-first');
+    should(view.paused?.['GITHUB']).startWith('Paused: ');
+  });
+
+  it('refuses a bare write of Use automatically, and ends the rule BEFORE it writes Ask first or Never', async () => {
+    const { defaults, held, ended } = ruled({ kind: 'auto' });
+    should(await defaults.setSwitch('GITHUB', 'auto').catch((error: unknown) => error)).be.instanceOf(
+      AccountSwitchNeedsRule,
+    );
+    should(held.asked).eql([]);
+    await defaults.setSwitch('GITHUB', 'never');
+    should(ended).eql(['GITHUB']);
+    should(held.file).eql({ switches: { GITHUB: 'never' } });
+  });
+
+  it('writes nothing when the rule cannot be ended, so the switch still reads what it did', async () => {
+    const { defaults, state: held } = world();
+    defaults.bindRules({
+      state: () => ({ kind: 'auto' }),
+      retire: async () => Promise.reject(new Error('the rules file cannot be written')),
+    });
+    await defaults.setSwitch('GITHUB', 'never').catch(() => undefined);
+    should(held.asked).eql([]);
+    should(defaults.switchOf('GITHUB')).equal('auto');
+  });
+
+  it('prepares Use automatically: refuses Never, drops an Ask first entry that would shadow the rule', async () => {
+    const never = world({ file: { switches: { GITHUB: 'never' } } }).defaults;
+    should(await never.prepareAuto('GITHUB').catch((error: unknown) => error)).be.instanceOf(AccountSwitchIsNever);
+    const ask = world({ file: { switches: { GITHUB: 'ask-first' } } });
+    await ask.defaults.prepareAuto('GITHUB');
+    should(ask.state.file).eql({});
   });
 });

@@ -34,6 +34,13 @@ export const withAccountSwitch = (
   value: AccountSwitch,
 ): AccountDefaultsFile => ({ ...file, switches: { ...file.switches, [handle]: value } });
 
+/** The file with the owner's entry for `handle` gone, so the switch reads as the rule or the upgrade reading says. */
+export const withoutAccountSwitch = (file: AccountDefaultsFile, handle: AccountId): AccountDefaultsFile => {
+  const { [handle]: _gone, ...kept } = file.switches ?? {};
+  const { switches: _was, ...rest } = file;
+  return Object.keys(kept).length === 0 ? rest : { ...rest, switches: kept };
+};
+
 /**
  * The file after an account's handle changed hands. A switch is a lasting choice made for ONE account, so none is ever
  * handed on to a different one: a new handle starts clean; a rename keeps Never and Ask first but a Use automatically

@@ -31,7 +31,7 @@ import {
 } from './adapters/pending-reads.ts';
 import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
-import { AccountDefaults } from './lib/account-defaults.ts';
+import { AccountDefaults, type SwitchRulePort } from './lib/account-defaults.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
@@ -71,6 +71,10 @@ export interface AccountsCore {
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
   readonly switchOf: (account: AccountId) => AccountSwitch;
+  /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
+  readonly bindSwitchRules: (rules: SwitchRulePort) => void;
+  /** Before a rule is staged for Use automatically: refuses Never, drops an Ask first entry that would shadow it. */
+  readonly prepareAuto: (account: AccountId) => Promise<void>;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -274,6 +278,8 @@ export function buildAccounts(
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
     switchOf: account => defaults.switchOf(account),
+    bindSwitchRules: rules => defaults.bindRules(rules),
+    prepareAuto: async account => await defaults.prepareAuto(account),
     ...(vault === undefined ? {} : { vault }),
   };
   return {

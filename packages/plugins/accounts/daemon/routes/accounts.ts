@@ -78,6 +78,7 @@ import {
   AccountDefaultNotUsable,
   type AccountDefaults,
   AccountDefaultsFileBroken,
+  AccountSwitchNeedsRule,
   AccountSwitchUnknown,
 } from '../lib/account-defaults.ts';
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
@@ -352,9 +353,6 @@ function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}`
   return subjectOf([change.scope, change.within ?? null, change.key, change.account]);
 }
 
-/** Turning ONE account to Use automatically is the same lasting act (one gate, never a second): its proof is bound to that account. */
-const accountSwitchSubject = (account: AccountId): `ad_${string}` => subjectOf(['switch', account, 'auto']);
-
 function subjectOf(parts: readonly unknown[]): `ad_${string}` {
   return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
 }
@@ -584,9 +582,10 @@ export function accountRoutes(deps: AccountRoutesDeps) {
               return reraise(error);
             }
           }) satisfies Handler),
-    // THE ACCOUNT SWITCH (W1-10): what ferrets may do with each account. Reading it is the owner's; setting it to Use
-    // automatically claims the SAME `approve-account-default` passkey as a default line, bound to this one account, and is
-    // refused to the machine's admin token; Ask first and Never only narrow and ask the grant alone.
+    // THE ACCOUNT SWITCH (W1-10): what ferrets may do with each account. Reading it is the owner's. Use automatically
+    // is NOT written here (W1-12): it is the account's standing rule, staged and approved with its one passkey
+    // (`POST /v1/accounts/:id/switch/stage`), so this route refuses it. Ask first and Never only narrow: they end the
+    // account's rule at once and ask no passkey.
     'GET /v1/accounts/switches':
       defaults === undefined
         ? unavailable('cannot read account switches yet')
@@ -601,16 +600,11 @@ export function accountRoutes(deps: AccountRoutesDeps) {
             const now = await defaults.switches();
             // Already in effect (an account the owner marked "always use" before the switch existed): nothing changes, so no passkey.
             if (value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
-            const refused =
-              value === 'auto'
-                ? (widenRefusal(call.governance) ??
-                  proofRefusal(call, accountSwitchSubject(id), 'using an account automatically'))
-                : undefined;
-            if (refused !== undefined) return refused;
             try {
               return jsonResponse((await defaults.setSwitch(id, value)) satisfies AccountSwitchesView);
             } catch (error) {
               if (error instanceof AccountSwitchUnknown) throw new ApiError(404, error.message, 'unknown_login');
+              if (error instanceof AccountSwitchNeedsRule) throw new ApiError(409, error.message, 'rule_required');
               if (error instanceof AccountDefaultsFileBroken)
                 throw new ApiError(409, error.message, 'defaults_file_invalid');
               if (error instanceof AccountDefaultsNotWritten)

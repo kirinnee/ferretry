@@ -9,7 +9,7 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
 
 describe('accounts manifest', () => {
   test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
-    expect(routes).toHaveLength(67);
+    expect(routes).toHaveLength(68);
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
@@ -25,7 +25,8 @@ describe('accounts manifest', () => {
       entry =>
         entry.key.includes(' /v1/accounts') &&
         !entry.key.includes('/v1/accounts/plans') &&
-        !entry.key.includes('/sign-in-rules/'),
+        !entry.key.includes('/sign-in-rules/') &&
+        !entry.key.includes('/switch/stage'),
     );
     expect(login.length).toBeGreaterThan(20);
     const list = login.find(entry => entry.key === 'GET /v1/accounts');

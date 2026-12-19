@@ -1134,6 +1134,11 @@ Each is a kept `secrets.changed` record by account and key id (`factor-added`, `
 
 ## Standing sign-in rules
 
+> **Since W1-12 a page rule is made only by the account switch** ([input requests › The account switch](input-requests.md#the-account-switch)):
+> "Use automatically" is one rule per account, built by the daemon, approved with one passkey, with no fixed end and a pause after 60 days
+> unused. Everything below about pins, suspension, history, the script taint and the rate still holds, unchanged. The old sheet, its
+> 30/90-day choice and its public routes are removed in the next piece (W1-12b); terminal rules (sudo, su, doas) are not the switch's.
+
 A standing rule is **one owner-signed permission for Ferretry to fill one sign-in, for any ferret** (unless the
 owner narrowed its scope to one board project or one session): **a page sign-in for up to 90 days, or sudo, su or doas
 in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules are owner state on disk,

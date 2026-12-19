@@ -1740,7 +1740,8 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
 
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
 (owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
-sign-in rules and task plans (their removal is the next two pieces; until then their checks stay).
+sign-in rules and task plans. **Use automatically IS a standing rule, made only by the switch (W1-12)**: the rule service stays as the
+engine and every check below stays on it; its public create/edit surface goes in the next piece (W1-12b), task plans in W1-11.
 
 | Switch                    | What happens                                                                                                                          | Words in the app                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -1754,12 +1755,31 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
   applies at once): any `never` → verdict `refused` (the words name the site, never an account); an `auto` account is left off
   the request and, when every account on the chain is `auto`, the verdict is `clear` because `automatic`; the rest ask as before.
   A grant the owner already gave does not outlive a later `never`.
-- **Use automatically always takes the owner's passkey; turning it down never does.** It is the SAME lasting act as a default
-  account line, the `approve-account-default` proof, bound to that one account (`ad_` + the digest of `switch`, the handle and
-  `auto`) and claimed by the route before it writes: asked of EVERY caller, so the machine's admin token is refused in words that say
-  to use the app. Ask first and Never only narrow, and are in effect at once for the owner. Setting an account to what it already is
-  changes nothing and asks nothing. `accountSwitchDifferences` is the file's loosening check: a direct edit of `accounts.yaml`
-  to `auto` is HELD like any default line.
+- **Use automatically is the account's ONE page rule, approved with ONE passkey; turning it down never asks one (W1-12).**
+  `POST /v1/accounts/:id/switch/stage` has the daemon build the rule from the account (nothing is ticked by the caller): its username
+  and password, its code only when Ferretry already makes that account's codes, every ferret, and **no fixed end** (signed for ten years
+  because the schema needs a bound; it pauses at 60 days unused instead). It needs the account's ONE password sign-in on a web page
+  (none or several: refused; one through another account is that account's own switch) and the sign-in the owner has done by hand twice
+  (kept until the picture request, W1-12c). Then the ordinary bind and commit take it: ONE `approve-sign-in-rule` passkey bound to the
+  staged bytes (the proof the daemon keeps and re-checks offline before every fill). **`PUT /v1/accounts/:id/switch` to `auto` is
+  refused** (`409 rule_required`): there is no bare write of Use automatically. A `Never` account is changed to Ask first first
+  (`409 switch_is_never`). Turning Ask first or Never on **ends the account's page rule first, in one write, and writes nothing if that
+  fails**; the machine's admin token may do it, since it only narrows. A terminal rule (sudo, su, doas) is no switch's: it keeps its
+  own 7-day cap and its own rows, untouched.
+- **What the switch reads.** The owner's `never` wins over everything; an owner's `ask-first` entry wins over a rule (a file edited by
+  hand fails closed); a rule in force reads `auto`; a **paused** rule reads `ask-first` and `GET /v1/accounts/switches` says why
+  (`paused: { <ACCOUNT>: "Paused: …" }`). A page rule **fills only while its account reads `auto`** (`RuleSignInGrants.switchAuto`, at
+  every look and at the last check before typing); the rule stays on disk when the switch is turned off by hand.
+- **The kept checks, all on this path** (each has a test in `switch-path.test.ts`): the pins (account, the sign-in's **exact** hosts,
+  every ferret or the sessions stamped with one project, codes made here only from the pinned key); the passkey bound to the exact
+  bytes; frame origin equals page origin; no script the ferret ran on that host in any session; the rate caps (10 fills an hour per
+  sign-in, 30 per session); the form pin (a password form outside the tapped history suspends, a username-only one asks); and the pauses
+  — the form, host list or 2FA keys changed, a rename or merge, **60 days unused** (from the last fill, checked at every fill and by
+  the sweep: reason `unused`), and a revoked phone's passkey (`passkey-removed`). A pause is sticky: only a new passkey turns the
+  switch back on (the next revision of the same rule).
+- **Dropped:** the 30–90 day cap, "one rule per sign-in" as a screen, and the rule sheet's ticks. **Kept for now, declared:** "sign in by
+  hand twice first" (the first-fill picture is W1-12c), and the standing-rule routes and screens until W1-12b. **No data migration:** 0 standing rules are
+  in use on this machine; one that is on disk keeps working as the rule of its account until W1-12b names leftovers in the doctor note.
 - **Upgrade step (nothing is written, nothing is asked again).** An account with no entry of its own reads as **Use automatically** when
   a default line names it (an account the owner already marked "always use" has already been passed with its own `approve-account-default`
   passkey) and as **Ask first** otherwise. The owner's own entry, set from the app, wins either way: Ask first on such an account
@@ -1767,7 +1787,7 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
 - **A rename, merge or removal never hands a switch to a different account.** A rename keeps Never and Ask first and **pauses** Use
   automatically (back to Ask first); a merge keeps Never if either side had it and pauses the kept account's Use automatically; a
   removed or newly made handle starts clean.
-- **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
+- **Not here:** "Lock all" (a later piece), and the other fill paths (an input request's saved
   login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
 
 ## Who reads the terminal

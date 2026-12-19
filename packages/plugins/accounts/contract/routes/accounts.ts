@@ -1084,7 +1084,11 @@ export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSche
 export const PutAccountSwitchRequestSchema = z.strictObject({ switch: AccountSwitchSchema });
 
 /** What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle. */
-export const AccountSwitchesViewSchema = z.strictObject({ switches: AccountSwitchesSchema });
+export const AccountSwitchesViewSchema = z.strictObject({
+  switches: AccountSwitchesSchema,
+  /** An account whose Use automatically is paused reads Ask first and says why, in the daemon's words (W1-12). */
+  paused: z.record(AccountIdSchema, z.string().max(200)).optional(),
+});
 export type AccountSwitchesView = z.infer<typeof AccountSwitchesViewSchema>;
 
 // ── Which sign-in a card offers first ────────────────────────────────────────────────────────────

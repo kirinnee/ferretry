@@ -624,6 +624,16 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      route('POST /v1/accounts/:id/switch/stage', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'one stage per sign-in: a newer stage replaces the waiting one, so a repeat leaves one waiting stage of the same rule',
+      }),
       route('POST /v1/sign-in-rules/stages/:stage/bind', {
         minimum: 'operator',
         caller: 'person',

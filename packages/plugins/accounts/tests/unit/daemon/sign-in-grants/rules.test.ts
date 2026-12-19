@@ -29,12 +29,13 @@ const OTHER = 'mvv6b4qw-49d0158e';
 const PROJECT = '0b4cbd4a-6f1c-4d3c-9d55-2a3f5f1c9e01';
 const LOGIN = { sessionId: SESSION, project: undefined, roles: ['username', 'password'] as const, now: NOW };
 
-function grants(w: World, options: { project?: string; terminal?: boolean | 'absent' } = {}) {
+function grants(w: World, options: { project?: string; terminal?: boolean | 'absent'; switch?: boolean } = {}) {
   const ledger = new SignInGrantLedger();
   const source = new RuleSignInGrants({
     rules: w.service,
     ledger,
     keys: async () => KEY as AccountKey,
+    switchAuto: () => options.switch !== false,
     ...(options.terminal === 'absent' ? {} : { terminal: () => options.terminal !== false }),
     stampedProject: async () => options.project,
     clock: { now: () => w.clock.now },
@@ -409,6 +410,7 @@ describe('RuleSignInGrants: every answer of the rule service, refused as it shou
       rules,
       ledger,
       keys: async account => (account === 'GITHUB_WORK' ? (KEY as AccountKey) : Promise.reject(new Error('down'))),
+      switchAuto: () => true,
       stampedProject: async () => undefined,
       clock: { now: () => NOW },
       ...extra,
@@ -596,6 +598,7 @@ describe('RuleSignInGrants: what it shares and what it reads from the session', 
     const unreadable = new RuleSignInGrants({
       rules: w.service,
       ledger: new SignInGrantLedger(),
+      switchAuto: () => true,
       keys: async () => KEY as AccountKey,
       stampedProject: async () => Promise.reject(new Error('the session store is down')),
       clock: { now: () => w.clock.now },
