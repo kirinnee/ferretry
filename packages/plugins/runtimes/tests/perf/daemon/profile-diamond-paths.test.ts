@@ -6,6 +6,7 @@
  */
 import { describe, it } from 'bun:test';
 import { callProblems, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
+import { sliceClockMs } from '@ferretry/std/testing/slice-clock';
 import should from 'should';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import { latticeDocument, world } from '../../support/diamond-world.ts';
@@ -15,7 +16,7 @@ const DEPTH = 20;
 const DEADLINE_MS = 1000;
 
 /**
- * How long `act` takes to settle on a FRESH world, `calls` times (each world is built outside the clock: a service may
+ * How long `act` takes to settle, on the shared slice clock (wall minus the time the host kept the thread off a CPU), on a FRESH world, `calls` times (each world is built outside the clock: a service may
  * keep state from an answer, and the first answer is the one that must be quick), and what the last one settled with. A path
  * that costs 200 ms or more (the components and the profiles lists) is a p90 of 11 calls; the others a p99 of 101.
  */
@@ -27,9 +28,9 @@ async function timed<T>(
   let value: T | undefined;
   for (let call = 0; call < calls; call += 1) {
     const service = world(DEPTH);
-    const started = performance.now();
+    const started = sliceClockMs();
     value = await act(service);
-    durations.push(performance.now() - started);
+    durations.push(sliceClockMs() - started);
   }
   return { durations, value: value as T };
 }

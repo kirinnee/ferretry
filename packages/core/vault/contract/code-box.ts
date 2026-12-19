@@ -54,9 +54,16 @@ export function codeBoxScore(shown: PageFieldAttributes, candidate: PageFieldAtt
   return [purpose, role, attributes, form];
 }
 
-/** Whether `attributes` describe a code box at all: one that scores against itself. */
+/**
+ * Whether `attributes` describe a code box at all: an input that says it is for a code itself (its purpose, or a code word in
+ * its label, `name` or `id`). NOT "scores against itself": a box always shares its own label, name and id, which would make
+ * every labelled input a code box and let the fallback re-find an ordinary field by "what it is for".
+ */
 export const isCodeBox = (attributes: PageFieldAttributes): boolean =>
-  codeBoxScore(attributes, attributes) !== undefined;
+  attributes.tag === 'input' &&
+  attributes.type !== 'password' &&
+  (attributes.autocomplete === 'one-time-code' ||
+    said(attributes).some(word => word !== undefined && CODE_WORD.test(word)));
 
 const compare = (left: CodeBoxScore, right: CodeBoxScore): number => {
   for (let tier = 0; tier < left.length; tier += 1) {
