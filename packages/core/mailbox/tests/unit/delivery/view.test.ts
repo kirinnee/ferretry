@@ -402,7 +402,8 @@ describe('telling an agent its message did not arrive', () => {
     should(sent[0]).match({
       id: 'session-2',
       origin: 'daemon',
-      message: /hadi is stopped.*never starts a stopped ferret.*fy send hadi/s,
+      message:
+        /hadi is stopped, and a message never starts it.*fy resume hadi "<message>".*only the owner can start it.*ask the owner/s,
     });
     should(sent[1]).match({ message: new RegExp(`to ${ID} \\(send send-2\\): ${ID} is stopped`) });
   });

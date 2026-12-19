@@ -16,6 +16,12 @@ interface QuietCaller {
   readonly liveLead?: true | undefined;
 }
 
+/** The flags besides the quiet ones that say a send is the daemon's, and who it is for. */
+interface NamedSender {
+  readonly warden?: true | undefined;
+  readonly notice?: true | undefined;
+}
+
 export const quietCaller = (request: QuietCaller): boolean =>
   request.liveLead === true || request.agenda === true || request.loops === true || request.monitor === true;
 
@@ -35,10 +41,46 @@ export const quietNoun = (request: QuietCaller & NamedSender): string =>
               ? 'a notice'
               : 'a message';
 
-/** The flags besides the quiet ones that say a send is the daemon's, and who it is for. */
-interface NamedSender {
-  readonly warden?: true | undefined;
-  readonly notice?: true | undefined;
+/**
+ * The remedy a ferret is told when its message reached a stopped ferret (a message never starts one): start it again
+ * with its message through `resume` — a lead may for its own helpers — or ask the owner. A stop the owner made holds
+ * until the owner starts the ferret, and `resume` says so itself, so the sentence names that too. ONE sentence, so the
+ * refusal and the notice a queued message's sender gets say the same thing.
+ */
+export const agentStoppedRemedy = (name: string, clientName: string): string =>
+  `To start it again with your message, run: ${clientName} resume ${name} "<message>" (your own helpers only; ` +
+  `if the owner stopped it, only the owner can start it). Otherwise ask the owner.`;
+
+/** The remedy a person is told when their queued message found the ferret stopped: send it again, which starts it. */
+const personStoppedRemedy = (name: string, clientName: string): string =>
+  `To start it, send your message again, or run: ${clientName} resume ${name}.`;
+
+/**
+ * The sentence a message refused at a stopped ferret says. A quiet caller's, the Warden's and a notice's have nobody to
+ * tell, so theirs is the plain fact; a ferret is told the remedy for ferrets, a person the one for a person.
+ */
+export const stoppedRefusal = (request: StoppedAsk, name: string, clientName: string): string => {
+  const fact = `the ferret is stopped and ${quietNoun(request)} never revives it, so nothing was typed`;
+  if (quietCaller(request) || request.warden === true || request.notice === true) return fact;
+  return `${fact}. ${request.senderSessionId === undefined ? personStoppedRemedy(name, clientName) : agentStoppedRemedy(name, clientName)}`;
+};
+
+/** Which ferrets to tell that a QUEUED message of theirs was refused: one per message, so every sender of a batch. */
+export const stoppedSenders = (
+  request: StoppedAsk,
+): readonly { readonly sender: string; readonly sendId: string }[] => {
+  if (request.queued !== true) return [];
+  if (request.parts !== undefined && request.parts.length > 1)
+    return request.parts.map(part => ({ sender: part.senderReference, sendId: part.queueId }));
+  return request.senderSessionId === undefined ? [] : [{ sender: request.senderSessionId, sendId: request.sendId }];
+};
+
+/** What a refused send says of itself (the fields {@link stoppedRefusal} and {@link stoppedSenders} read). */
+interface StoppedAsk extends QuietCaller, NamedSender {
+  readonly sendId: string;
+  readonly queued?: true | undefined;
+  readonly senderSessionId?: string | undefined;
+  readonly parts?: readonly { readonly senderReference: string; readonly queueId: string }[] | undefined;
 }
 
 /** What a send says of who it is for and whether it waited in the queue (the fields {@link mayReviveFor} reads). */

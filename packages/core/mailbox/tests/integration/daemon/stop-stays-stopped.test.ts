@@ -166,6 +166,7 @@ describe('stop stays stopped', () => {
     should(resumed).deepEqual([]);
     should(typed.get(TARGET) ?? []).deepEqual([]);
     should(String(refusal)).containEql('stopped');
+    should(String(refusal)).containEql('fy resume target "<message>" (your own helpers only; if the owner stopped it');
   });
 
   it('should still let the owner start a stopped ferret with their own message', async () => {
@@ -194,7 +195,8 @@ describe('stop stays stopped, for every way a message could wake it', () => {
 
     const told = typed.get(SENDERS[0]!) ?? [];
     should(told).have.length(1);
-    should(told[0]).match(/target is stopped, and a message never starts a stopped ferret, so nothing was typed/);
+    should(told[0]).match(/target is stopped, and a message never starts it, so nothing was typed\. To start it again/);
+    should(told[0]).containEql('fy resume target "<message>"');
   });
 
   it('should not wake a stopped sender to tell it, and should not wake a stopped ferret for the Warden or a notice', async () => {

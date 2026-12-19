@@ -1,18 +1,18 @@
 import type { SessionId } from '../../../contract/index.ts';
 import type { SendMessageRequest } from './service.ts';
 import type { SendFailureNotifier } from './tracker.ts';
+import { agentStoppedRemedy } from '../passive-lead.ts';
 import { sendFailureNotice, sendStuckNotice } from '../../../contract/index.ts';
 import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import type { SendRepository } from '../../../contract/index.ts';
 
 /**
  * What a ferret is told when its message reached a ferret that is stopped: not delivered, and why. A stop stays stopped, so
- * no message starts the ferret again; the sender decides whether to ask the owner to start it.
+ * no message starts the ferret again; the sentence names how the sender can (`agentStoppedRemedy`).
  */
 const stoppedNotice = (recipient: string, sendId: string, clientName: string): string =>
   `Ferretry did not deliver your message to ${recipient} (send ${sendId}): ${recipient} is stopped, and a message never ` +
-  `starts a stopped ferret, so nothing was typed. If it still matters, ask the owner to start ${recipient}, then ` +
-  `send it again with \`${clientName} send ${recipient} …\`.`;
+  `starts it, so nothing was typed. ${agentStoppedRemedy(recipient, clientName)}`;
 
 /**
  * Hands a failed peer send back to the agent that sent it, as a message in ITS session.

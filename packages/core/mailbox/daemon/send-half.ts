@@ -70,7 +70,8 @@ import {
   passiveBlock,
   passiveSend,
   mayReviveFor,
-  quietNoun,
+  stoppedRefusal,
+  stoppedSenders,
 } from './lib/passive-lead.ts';
 import { answerOf, heldForTyping, TypingHeld, typingSenderOf } from '../contract/index.ts';
 import { QueueRefused, type SessionQueue, type SessionQueueStore } from '../contract/index.ts';
@@ -854,8 +855,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const NOT_CARRIED =
     'the ferret came up, or could not be handed a turn, before this message was carried to it, so nothing was typed. Send it again';
   /**
-   * TODAY'S REVIVE-ON-SEND (`SessionSendService.revive`): a send to a ferret that has stopped relaunches it with the message
-   * as its first turn. The row is accepted as `revive` BEFORE the relaunch (the same id twice is one message), Ferrets
+   * TODAY'S REVIVE-ON-SEND (`SessionSendService.revive`), now ONLY THE OWNER'S: the owner's own new send to a ferret that has
+   * stopped relaunches it with the message as its first turn (every other message is refused first, `neverRevives`). The row is accepted as `revive` BEFORE the relaunch (the same id twice is one message), Ferrets
    * writes the message to the next numbered turn document and types the pointer at it, and tells this send what it typed
    * (`onCarried`): that pointer, not the message, is what the transcript will record, so the row is settled to look for
    * it (and for that turn) from then on. A relaunch Ferrets refuses, or one that carried nothing, typed nothing: the row
@@ -872,17 +873,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
       .resume(ferret, text, {
         // The origin of the send itself: the credential's, carried from the route or the port, so a revive keeps it.
         origin: request.origin,
-        // A delivery that WAITED in the queue is never a person's act of the moment (the owner may have stopped it since).
-        ...(request.queued === true && !foundStopped.has(request.sendId) ? { queued: true as const } : {}),
         onCarried: typed => {
           told.typed = typed;
         },
-        // Attribution only (the author beside the revive's turn): the Warden, else a ferret's send; the owner's names none.
-        ...(request.warden === true
-          ? { actor: 'warden' as const }
-          : request.senderSessionId === undefined
-            ? {}
-            : { actor: 'peer' as const }),
       })
       .catch((): undefined => undefined);
     if (told.typed === undefined) {
@@ -994,23 +987,35 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if (request.senderSessionId !== undefined && pane.draft !== undefined && pane.draft.trim() !== '') return 'draft';
     return undefined;
   };
-  /** The refusal for a message that must never start a stopped ferret: Agenda's own words, and a monitor's wake. */
-  const neverRevives = (request: TypedSend): SessionSendError =>
+  /** The refusal for a message that must never start a stopped ferret, naming the remedy to a caller that can act on it. */
+  const neverRevives = async (ferret: SessionId, request: TypedSend): Promise<SessionSendError> =>
     new SessionSendError(
       'refused',
-      `the ferret is stopped and ${quietNoun(request)} never revives it, so nothing was typed`,
+      stoppedRefusal(
+        request,
+        (await ferrets.get(ferret).catch(() => undefined))?.name ?? ferret,
+        defaultSessionSendSettings.clientName,
+      ),
     );
+  /** Tells each ferret whose QUEUED message was refused (a coalesced batch has several senders, each told of its own). */
+  const tellStopped = async (ferret: SessionId, request: TypedSend): Promise<void> => {
+    await Promise.allSettled(
+      stoppedSenders(request).map(
+        async ({ sender, sendId }) => await failureNotifier.notifyStopped(sender, ferret, sendId),
+      ),
+    );
+  };
   const typeLocked = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
-    // A ferret that has stopped has no pane to type into: the message revives it (see {@link reviveLocked}).
+    // A ferret that has stopped has no pane to type into: only the owner's own send starts it (see {@link reviveLocked}).
     const first = await readTarget(ferret);
     if (TERMINAL_SEND_STATUSES.has(first.status)) {
-      // Agenda's own words and a monitor's wake never revive: a nudge is no reason to start a ferret the owner (or its own end)
-      // stopped, and a wake queued behind a gate reaches here after the stop. Refused before any record, so nothing is typed,
+      // EVERY message but the owner's own new send never starts a stopped ferret (a stop stays stopped, whoever made it, and
+      // so does a ferret's own end): a ferret's, the Warden's, a notice, Agenda's, loops' and a monitor's wake, and any
+      // message that waited in the queue and found the ferret stopped. Refused before any record, so nothing is typed,
       // nothing is kept, and nothing is recorded under the owner's name.
       if (!mayReviveFor(request, foundStopped.has(request.sendId))) {
-        if (request.queued === true && request.senderSessionId !== undefined)
-          await failureNotifier.notifyStopped(request.senderSessionId, ferret, request.sendId).catch(() => undefined);
-        throw neverRevives(request);
+        await tellStopped(ferret, request);
+        throw await neverRevives(ferret, request);
       }
       // OUTSIDE the ferret's mutation queue: the revive IS a resume, which takes that queue itself (it is not re-entrant).
       return await reviveLocked(ferret, request);
@@ -1404,8 +1409,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     if (request.liveLead === true) return await typeMessage(ferret, request);
     const stopped = TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status);
-    // Agenda's own words and a monitor's wake never revive a stopped ferret: refused before anything is kept.
-    if (stopped && !mayReviveFor(request, true)) throw neverRevives(request);
+    // Every message but the owner's own new send never starts a stopped ferret: refused before anything is kept.
+    if (stopped && !mayReviveFor(request, true)) throw await neverRevives(ferret, request);
     // The ferret's terminal is opened first, as the typing send opens it: a ferret with no terminal to reach, or one
     // Ferrets will not let this caller touch, is refused here in plain words, before anything is kept or queued.
     if (!stopped) await timing.step(ferret, request.sendId, 'bindMs', async () => await terminal.bind(ferret));
