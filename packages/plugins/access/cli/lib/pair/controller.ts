@@ -63,6 +63,11 @@ export interface PairOptions {
   readonly open?: boolean;
   /** Mint a code whose device can only read the fleet and chat — `fy pair --limited`. */
   readonly limited?: boolean;
+  /**
+   * Register a worker machine — `fy pair --worker`. The daemon REFUSES it from the host's admin token, with the sentence
+   * that names the app; the flag exists so the refusal is that sentence and not "unknown flag".
+   */
+  readonly worker?: boolean;
 }
 
 export interface PairDeps {
@@ -104,7 +109,7 @@ export class PairController {
     // First, before anything can fail: a pairing that cannot reach its daemon should still leave the host clean.
     await this.deps.redirectSweeper.sweep();
     const requestedGrants = options.limited === true ? 'limited' : 'full';
-    const mint = await this.deps.gateway.mint(requestedGrants);
+    const mint = await this.deps.gateway.mint(requestedGrants, options.worker === true ? 'worker' : 'device');
     const remainingMs = this.#lifespan(mint);
     const outcome = pairingMintOutcome(mint);
     const offer = await this.#offer(outcome, options);

@@ -114,7 +114,7 @@ interface BoundTerminal {
    */
   observe(): Promise<RunnerPaneObservation | undefined>;
   /** Presses the harness's stop under its own rule and says what it did. Throws the answer for a refusal. */
-  interrupt(): Promise<TurnStopped>;
+  interrupt(options?: { readonly refuseOverPrompt?: true }): Promise<TurnStopped>;
   /**
    * The send-now's stop: the harness's stop key, pressed ONLY while the pane shows active work and NEVER at an idle one
    * (Ferrets' rule for this member; the interrupt's idle rule is the person's own Stop), then a wait for the pane to come
@@ -316,8 +316,8 @@ export function terminalSeam(ferrets: Pick<FerretsApi, 'harness'>): TerminalSeam
           if (!stopped.ok)
             throw refusalAnswer(stopped.error, `session ${ferret} has no live agent to type into; revive it first`);
         },
-        interrupt: async () => {
-          const interrupted = await harness.interrupt();
+        interrupt: async options => {
+          const interrupted = await harness.interrupt(options);
           if (!interrupted.ok) throw refusalAnswer(interrupted.error, INTERRUPT_NO_PANE);
           return {
             pressed: interrupted.value.pressed,

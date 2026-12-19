@@ -20,7 +20,12 @@
  *
  * Every answer is a statement about now: a runtime that can launch, a change that is still pending.
  */
-import { isFerretCall, STEP_UP_REQUIRED_CODE, type StepUpRequiredBody } from '@ferretry/core-gate/contract';
+import {
+  isFerretCall,
+  STEP_UP_ACTS,
+  STEP_UP_REQUIRED_CODE,
+  type StepUpRequiredBody,
+} from '@ferretry/core-gate/contract';
 import {
   ApiError,
   type ApiResponse,
@@ -150,7 +155,10 @@ export function fleetCatalogRoutes(subsystem: FleetCatalogSubsystem, log?: Log) 
               outcome = await subsystem.apply(
                 id,
                 call.governance,
-                { claim: () => call.claimFreshStepUp?.() === true, agent: isFerretCall(call) },
+                {
+                  claim: () => call.claimFreshStepUp?.(STEP_UP_ACTS.enableAgentControl) === true,
+                  agent: isFerretCall(call),
+                },
                 bracket,
               );
               return outcome;

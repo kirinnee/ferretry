@@ -143,6 +143,11 @@ export class LiveDeviceConnections implements DeviceConnectionTracker, DeviceCon
     return lapses.length;
   }
 
+  /** Whether this device holds at least one live connection right now. */
+  isLive(deviceId: string): boolean {
+    return (this.#live.get(deviceId)?.size ?? 0) > 0;
+  }
+
   endDevice(deviceId: string): number {
     this.#lapses.delete(deviceId);
     this.#unpaired.add(deviceId);
