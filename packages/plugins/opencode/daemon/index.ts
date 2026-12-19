@@ -1,16 +1,32 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { OPENCODE_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
-import { opencodeHarness } from './harness.ts';
+import { RuntimeIdSchema } from '@ferretry/plugin-runtimes/contract';
+import { opencodeHarness, type OpencodeChannelSource } from './harness.ts';
 import { opencodeModels } from './lib/models.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(OPENCODE_CONFIG) ?? {});
+    // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' cached configuration), resolved by `resolveChannel` in `runnerFor`.
+    // GAP: Live replies has no hook to read yet, so it reads as on, as Runtimes' own Replies control does (replies-catalog source).
+    const channel: OpencodeChannelSource = {
+      asked: async runtime => {
+        const runtimes = ctx.uses.runtimes.current();
+        if (runtimes === undefined) throw new Error('The runtime channel is not available');
+        return await runtimes.channel(RuntimeIdSchema.parse(runtime));
+      },
+      liveOn: () => true,
+    };
     return {
       hooks: {
-        'harnesses:opencode': opencodeHarness(ctx.kernel, config, login =>
-          opencodeModels(ctx.uses.logins.current(), login, ctx.kernel.clock.nowMs()),
+        'harnesses:opencode': opencodeHarness(
+          ctx.kernel,
+          config,
+          login => opencodeModels(ctx.uses.logins.current(), login, ctx.kernel.clock.nowMs()),
+          undefined,
+          () => ctx.uses.acp.current(),
+          channel,
         ),
         'start.decide': async input => {
           if (input.harness !== 'opencode') return { allow: true };

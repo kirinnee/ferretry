@@ -66,6 +66,24 @@ from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented AC
 pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
 need a working Kiro TUI to fixture, which is out of scope.
 
+**OpenCode** (`opencode acp`, OpenCode 2.4.5) **streams: measured** against a fake OpenAI-compatible endpoint (a 3445-character reply as 138 chunks
+over 14.9 s, the first at 0.18 s), so it declares that as `HarnessFacts.protocol` (`streams: true`, with its pane to fall back to) and **the route
+is its runtime's `channel`**. **Its default stays Normal for now:** only an explicit `channel: protocol` runs `opencode acp`; a runtime left on `default` keeps the pane even
+with Live replies on, because Settings › Runtimes cannot yet switch a runtime of a harness other than Claude Code or Codex back to Normal, so a live
+default would have no off switch in the app (one line, `OPENCODE_DEFAULT_IS_LIVE`, flips it once that write works). **Declared GAP:** until then the
+Replies control reads `default` as Live for OpenCode while the route is the pane. A NEW ferret whose runtime resolves to the protocol
+is created on the ACP runner, which runs `<opencode> acp` through the same wrapper, private home and child environment as the pane (the login's
+environment, a BYOK key included, reaches it the same way and is never copied or printed); a `typed` runtime keeps today's pane, argv unchanged.
+The choice is the record's own `runner`: a ferret never changes route when its runtime's channel changes later. The route is read from the runtime's own `channel` key through Runtimes' cached narrow `channel(id)` read (no catalog build, no credentials or tool discovery) and
+`resolveChannel`, so it never depends on how loaded the machine is; a read that fails throws and Ferrets stamps the pane and says why. Over ACP the transcript and
+usage are the runner's own `acp-v1` record and the reply draft is the runner's; a pane ferret keeps the session-export reader and has no draft.
+**Declared GAP, folder trust (owner rule A703, W1d gate):** OpenCode has no folder-trust step and runs with its cwd = the work folder. It merges a project
+`opencode.json(c)` up to the git root and the project's `.opencode/` (agents, commands and plugins, which are JS/TS it executes), and the wrapper does not
+disable project config. This is the same exposure as the pane, now also on the ACP route, and OpenCode is not yet in the W1d gate table, so nothing gates it.
+**Declared GAP:** after a daemon restart an ACP ferret with no ACP record yet reads the pane's session export, and right after a start `port.session()` can still be empty, so
+that start records no `harnessConversation`. **Declared GAP:** an ACP OpenCode ferret has no Stop yet (a harness names Stop for every ferret, and OpenCode's pane has none today, so naming
+one would change the pane); OpenCode's ACP `session/resume` was not run live here.
+
 ## Live or Normal, per runtime
 
 **A runtime's `channel` says whether its ferrets are talked to over the harness's own streaming protocol (Live) or by typing into the pane (Normal).** It is one key in `config/runtimes/<name>.yaml`: `default` (left out), `typed` or `protocol`. The Replies control on Settings › Runtimes › the runtime writes it (`fy runtime set <name> --channel <way>` does the same).
@@ -87,9 +105,10 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | Claude Code      | none                  | n/a                                                                                                                                     | one line: shows live text from its screen, nothing to switch     |
 | Ferretry harness | ACP, the only route   | yes: 139 chunks over 14.7 s                                                                                                             | one line: replies always stream live                             |
 | dsh              | ACP, the only route   | **no**: one chunk, the whole reply at the end                                                                                           | one line: sends its reply when it is finished                    |
+| OpenCode         | ACP                   | yes: 138 chunks over 14.9 s, first at 0.18 s                                                                                            | Live / Normal (the default stays Normal for now)                 |
 | Antigravity      | ACP (`agy acp`)       | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply, **held back** until a ferret can sign in through the host login link | one line: has no live route in Ferretry yet, so it runs normally |
 | Copilot          | ACP (`copilot --acp`) | yes: 575 chunks over 14.8 s, first at 0.06 s, GitHub Copilot CLI 1.0.121 on a fake BYOK endpoint                                        | Live / Normal (default): Normal until a person picks Live        |
-| Kiro, OpenCode   | none declared yet     | not declared                                                                                                                            | one line: has no live route in Ferretry yet, so it runs normally |
+| Kiro             | none declared yet     | not declared                                                                                                                            | one line: has no live route in Ferretry yet, so it runs normally |
 
 A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 
