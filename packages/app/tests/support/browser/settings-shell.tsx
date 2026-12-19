@@ -138,6 +138,11 @@ export interface ShellOptions {
   readonly remembered?: boolean | undefined;
   /** The look the device has chosen (`studio` by default), for a scene that measures another. */
   readonly style?: string | undefined;
+  /**
+   * The fake machine runs in simple mode: its plugin list says so and every plugin that is neither core nor in the chat set
+   * (`manifest.chatSet`) is off, as on a real simple-mode daemon.
+   */
+  readonly simple?: boolean | undefined;
 }
 
 /** The real `App` over one fake machine whose plugins are `surfaces` (the core ones included by the caller). */
@@ -150,7 +155,20 @@ export function renderSettingsShellOf(
     const registered = await options.answer?.(request);
     if (registered !== undefined) return registered;
     if (request.path === '/v1/plugins')
-      return json(inventoryOf(surfaces, Object.fromEntries((options.without ?? []).map(id => [id, null]))));
+      return json({
+        ...(inventoryOf(
+          surfaces,
+          Object.fromEntries([
+            ...(options.simple === true
+              ? surfaces
+                  .filter(entry => !entry.core && entry.manifest.chatSet !== true)
+                  .map(entry => [entry.id, { on: false }])
+              : []),
+            ...(options.without ?? []).map(id => [id, null]),
+          ]),
+        ) as object),
+        ...(options.simple === true ? { simpleMode: true } : {}),
+      });
     if (request.path === '/v1/health') return json({ protocol: 1, version: options.daemonVersion ?? '5.0.0' });
     if (request.path === '/v1/grants') return json(GRANTS);
     return json({ ok: true });
