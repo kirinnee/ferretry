@@ -120,6 +120,32 @@ describe('a member read before the background job reached it is checked at that 
     expect((await port.records(journal, 'a')).records).toEqual([{ count: 1 }]);
     expect(port.damaged()).toEqual([]);
   });
+
+  test('a strict pass clears only the marker and incarnation it began with: a member replaced mid-pass stays damaged', async () => {
+    const { fs, path } = store();
+    fs.seed(path('journals/a.jsonl'), BAD_LINE);
+    await expect(
+      createStatePort({ home: HOME, pluginId: 'demo', files, fs }).records(journal, 'a'),
+    ).rejects.toBeInstanceOf(StoreDamagedError);
+    const port = createStatePort({
+      home: HOME,
+      pluginId: 'demo',
+      files,
+      fs: {
+        ...fs,
+        streamBytes: (...args: Parameters<typeof fs.streamBytes>) => {
+          fs.seed(path('journals/a.jsonl'), GOOD + GOOD);
+          return fs.streamBytes(...args);
+        },
+      },
+      initialDamage: [
+        { file: 'state/demo/journals/a.jsonl', reason: 'unparsable', sentence: 'earlier damage' } as never,
+      ],
+    });
+    fs.seed(path('journals/a.jsonl'), GOOD);
+    await port.records(journal, 'a');
+    expect(port.damaged().map(d => d.file)).toEqual(['state/demo/journals/a.jsonl']);
+  });
 });
 
 describe('checkPage: the background walk of the members boot skipped', () => {

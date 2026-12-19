@@ -62,6 +62,12 @@ describe('warden loosening (§7.2)', () => {
   test('switching a layer on, letting it stop alone or raising a cap loosens', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true } })).toEqual(['jev triage is switched on']);
     expect(wardenLoosens(undefined, { mayActAlone: { stop: true } })).toEqual(['the warden may stop alone']);
+    // The ladder's stop is ON by default, so only turning it back on from off is a loosening.
+    expect(wardenLoosens({}, { mayActAlone: { kill: true } })).toEqual([]);
+    expect(wardenLoosens({ mayActAlone: { kill: false } }, { mayActAlone: { kill: true } })).toEqual([
+      'the warden may kill alone',
+    ]);
+    expect(wardenLoosens({}, { mayActAlone: { kill: false } })).toEqual([]);
     expect(wardenLoosens(undefined, { caps: { investigationUsdPerDay: 5 } })).toEqual([
       'the investigationUsdPerDay cap is raised',
     ]);

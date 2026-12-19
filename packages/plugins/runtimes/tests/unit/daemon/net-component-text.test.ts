@@ -111,3 +111,43 @@ describe('component text lines the write rule refuses are withheld', () => {
     should(overWithheld).deepEqual([]);
   }, 60_000);
 });
+
+describe('a flag and its value that the lines of an instructions text split are still found', () => {
+  // The flag test is asked only of a line (and of a line with the word before it) that can hold a pair, a flag or a URL:
+  // each row is a text where the pair across two lines, or a line with no such shape, decides what is shown. The shown
+  // text of each is what it was before the test was narrowed (read from the code that asked it of every line).
+  const W = WITHHELD_LINE;
+  const rows: readonly (readonly [string, string, string])[] = [
+    ['a flag, then its value on the next line', `run with --token\n${V}\nafter`, `run with --token\n${W}\nafter`],
+    [
+      'a flag, blank lines, then its value',
+      `run with --api-key\n\n\n${V}\nafter`,
+      `run with --api-key\n\n\n${W}\nafter`,
+    ],
+    ['a flag and its value over CRLF', `use --password\r\n${V}\r\nafter\r\n`, `use --password\r\n${W}\r\nafter\r\n`],
+    ['a flag glued to a value, then a line', `run --token=${V}\nnext\nthird`, 'run --token=‹hidden›\nnext\nthird'],
+    ['a nested key at the end of a line', `set API_KEY=${V}\nnext\nthird`, 'set API_KEY=‹hidden›\nnext\nthird'],
+    [
+      'a URL password at the end of a line, then a line',
+      'see https://user:Passw0rdSecret99@host/path\nnext line',
+      `${W}\n${W}`,
+    ],
+    ['a flag with a pointer for its value', `use --token\n\${secret:X}\nafter`, `use --token\n\${secret:X}\nafter`],
+    ['a flag that names no credential', `use --opt\n${V}\nafter`, `use --opt\n${V}\nafter`],
+    ['a flag, a flag, then a value', `--token\n--other\n${V}`, `--token\n--other\n${V}`],
+    ['a dash-led word with no flag name', `see -p ${V}\nafter`, `see -p ${V}\nafter`],
+    ['a word with no pair, then a line with one', `plain words\nkey: ${V}\nafter`, `plain words\n${W}\nafter`],
+    ['lines with no pair, flag or URL', 'one\ntwo words\nthree', 'one\ntwo words\nthree'],
+    ['no lines', '', ''],
+  ];
+  for (const [name, text, expected] of rows) {
+    it(`should show the same text as before for ${name}`, () => {
+      // Act
+      const shown = shownFor(text);
+
+      // Assert
+      should(shown.text).equal(expected);
+      should(shown.redacted).equal(expected !== text);
+    });
+  }
+});

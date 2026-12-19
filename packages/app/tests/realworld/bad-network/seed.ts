@@ -89,10 +89,10 @@ const brief = (n: number, chars: number): string => {
 /** A daemon call as the owner at the machine, speaking as the lead ferret (the agenda routes' own `x-ferretry-session-id`). */
 export type AsLead = (method: string, path: string, body?: unknown) => Promise<{ status: number; text: string }>;
 
-/** The lead's board: the agent-raised cap is 10 open items per ferret. */
-const BIG_ITEMS = 10;
+/** The lead's board: four long items (see the context line below for why not ten). */
+const BIG_ITEMS = 4;
 
-/** Raises ten long-brief asks on the lead; returns how many items the board holds. */
+/** Raises long-brief asks on the lead; returns how many items the board holds. */
 export const raiseLeadBoard = async (asLead: AsLead): Promise<number> => {
   const add = async (body: unknown, label: string): Promise<void> => {
     const answer = await asLead('POST', `/v1/ferrets/${LEAD_FERRET}/agenda`, body);
@@ -106,11 +106,12 @@ export const raiseLeadBoard = async (asLead: AsLead): Promise<number> => {
         title: `Rollout order ${n}`,
         subject: `Which region goes next for release ${n}?`,
         why: brief(n + 10, 400),
-        premise: brief(n + 20, 15_000),
-        decided: brief(n + 30, 15_000),
-        stillOpen: brief(n + 40, 15_000),
-        impact: brief(n + 50, 15_000),
-        context: brief(n + 60, 60_000),
+        premise: brief(n + 20, 3_000),
+        decided: brief(n + 30, 3_000),
+        stillOpen: brief(n + 40, 3_000),
+        impact: brief(n + 50, 3_000),
+        // On this base an item is capped at 64,000 characters in all (its point segments and its context are one text), and the asks database refuses a fifth of them (`too-large`): the board is four items of about 58,000, ~0.23 MB, not the 1.2 MB the 4.x rig seeded.
+        context: brief(n + 60, 46_000),
         howToResolve: 'Answer in words, or name a region.',
         ask: { kind: 'open-question' },
       },

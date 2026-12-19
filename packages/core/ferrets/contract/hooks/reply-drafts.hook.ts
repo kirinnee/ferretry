@@ -10,6 +10,7 @@ import type { HarnessReplyDraft } from '../kinds/harness.ts';
  */
 export interface ReplyDraftReading {
   readonly id: string;
+  readonly turn?: string;
   readonly text: string;
   readonly tooLong?: true;
 }

@@ -80,9 +80,44 @@ describe('a damaged episode key', () => {
       );
     }
     should(fs.snapshot().get(KEY_FILE)).equal('{ not json');
-    // The owner moves the damaged file aside: the next look makes a key, and the Warden's command prompts work again.
+    // The owner REPAIRS the file (a valid key is written over the damage): the next look reads it, and the command prompts work again.
     fs.seed(KEY_FILE, JSON.stringify({ format: 1, key: '07'.repeat(32) }), 0o600);
     should(await digest('ls')).match(/^[0-9a-f]{32}$/u);
+  });
+
+  it('works again once the owner moves the damaged file aside: the next look makes a fresh key', async () => {
+    const { fs, port } = world();
+    fs.seed(KEY_FILE, '{ not json', 0o600);
+    const digest = episodeFingerprint(port, () => new Uint8Array(32).fill(7));
+    await digest('ls').then(
+      () => should.fail('expected a refusal', 'a digest'),
+      (error: unknown) => should(error).be.instanceOf(Error),
+    );
+    await fs.rename(KEY_FILE, `${KEY_FILE}.damaged`);
+    should(await digest('ls')).match(/^[0-9a-f]{32}$/u);
+    should(JSON.parse(fs.snapshot().get(KEY_FILE) ?? '{}')).containEql({ format: 1, key: '07'.repeat(32) });
+    should(fs.snapshot().get(`${KEY_FILE}.damaged`)).equal('{ not json');
+  });
+
+  it('is journaled once, however many looks find it: ten looks, one line; repaired and damaged anew, one more', async () => {
+    const { fs, port, reported } = world();
+    fs.seed(KEY_FILE, '{ not json', 0o600);
+    // Every look is a new daemon-side digest asking (the Warden looks every ten seconds): none remembers the last refusal.
+    const look = async () =>
+      await episodeFingerprint(port, () => new Uint8Array(32).fill(7))('ls').then(
+        () => 'digest',
+        () => 'refused',
+      );
+    for (let n = 0; n < 10; n += 1) should(await look()).equal('refused');
+    should(reported.map(event => event.damage.file)).eql(['state/warden/episode-key.json']);
+    // Repaired: a key is read again and nothing more is said.
+    fs.seed(KEY_FILE, JSON.stringify({ format: 1, key: '07'.repeat(32) }), 0o600);
+    should(await look()).equal('digest');
+    should(reported).have.length(1);
+    // Damaged anew: said once more, not on every look.
+    fs.seed(KEY_FILE, '{ not json', 0o600);
+    for (let n = 0; n < 10; n += 1) should(await look()).equal('refused');
+    should(reported).have.length(2);
   });
 
   it('leaves the Warden sweeping: a run answers 200 and a time while the key is damaged', async () => {
