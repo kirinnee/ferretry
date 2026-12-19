@@ -1,16 +1,18 @@
 /**
  * ONE REGISTERED PROJECT, drawn so it reads as something you can open ("i couldn't tell that was a project").
  *
- * A card: an icon, the name as the title, ONE meta line, and two fixed-width actions. The whole face is the link to the
- * project page (the title link's `::after` covers it, see `project-card.css`), so a click anywhere on it opens the
- * project; the buttons sit above the cover. The folder's full path is a tooltip only. "Start a ferret here" opens New
- * ferret with this folder prefilled (`startFerretHref`, S8's one start path), so this card starts nothing itself.
+ * A card: an icon, the name as the title, a meta line, when it was last active, and two icon buttons at the end (pin,
+ * start a ferret). The whole face is the link to the project page (the title link's `::after` covers it, see
+ * `project-card.css`), so a click anywhere on it opens the project; the buttons sit above the cover. The folder's full
+ * path is a tooltip only. The start icon opens New ferret with this folder prefilled (`startFerretHref`, S8's one start
+ * path), so this card starts nothing itself. A card whose folder is gone offers "Find the folder" (the project page's
+ * move flow) instead of a start.
  *
- * Without a project id or a route builder (a suite or a harness frame) the title is plain text and there is no
- * Open; without `daemon` and `onNavigate` there is no start button, because there is nowhere to send it.
+ * Without a project id or a route builder (a suite or a harness frame) the title is plain text and there is no link;
+ * without `daemon` and `onNavigate` there is no start button, because there is nowhere to send it.
  */
 import { RouteLink } from '@ferretry/app/ui';
-import { Folder, GitBranch, Pin, PinOff } from 'lucide-react';
+import { Folder, GitBranch, Pin, PinOff, Play } from 'lucide-react';
 import type { ProjectInfo } from '../../contract/index.ts';
 import { relativeTime } from '../lib/folders.ts';
 import type { MachineChip, ProjectGroup } from '../lib/machine-groups.ts';
@@ -44,6 +46,10 @@ export const projectCardMeta = (project: ProjectInfo, activeFerrets: number): st
         : remoteName(first);
   return activeFerrets > 0 ? `${where} · ${activeFerrets} ${activeFerrets === 1 ? 'ferret' : 'ferrets'}` : where;
 };
+
+/** "Active 3h ago": when the project last had activity, or nothing when it has none or the clock is not given. */
+export const projectCardActivity = (project: ProjectInfo, now: number): string | undefined =>
+  project.lastActivity === undefined || now <= 0 ? undefined : `Active ${relativeTime(project.lastActivity, now)}`;
 
 /** What a chip says: the machine, and for one that does not answer, when it was last heard from. */
 export const chipLabel = (chip: MachineChip, now: number): string => {
@@ -125,6 +131,10 @@ export function ProjectCard({
   const archived = isArchived(project);
   const Icon = project.git === undefined && (project.repos ?? []).length === 0 ? Folder : GitBranch;
   const navigate = onNavigate === undefined ? {} : { onNavigate };
+  const activity = projectCardActivity(project, now);
+  const canStart = !archived && !folderMissing && daemon !== undefined && onNavigate !== undefined;
+  const canFind = folderMissing && !archived && href !== undefined;
+  const trailing = onTogglePin !== undefined || canStart;
   return (
     <li
       className={archived ? 'fy-pc fy-pc--archived' : 'fy-pc'}
@@ -153,6 +163,11 @@ export function ProjectCard({
           )}
         </h3>
         <p className="fy-pc__meta">{projectCardMeta(project, activeFerrets)}</p>
+        {activity === undefined ? null : (
+          <p className="fy-pc__meta" data-project-activity="">
+            {activity}
+          </p>
+        )}
         {folderMissing && (
           <p className="fy-pc__meta">
             <span className="kt-badge" data-tone="warn" data-project-folder-missing="">
@@ -164,40 +179,46 @@ export function ProjectCard({
           <MachineChips group={group} now={now} onNavigate={onNavigate} />
         ) : null}
       </div>
-      {onTogglePin === undefined ? null : (
-        <button
-          type="button"
-          className="kt-btn fy-pc__pin"
-          aria-pressed={pinned}
-          aria-label={`${pinned ? 'Unpin' : 'Pin'} ${project.name}`}
-          data-project-pin={pinned ? 'on' : 'off'}
-          onClick={onTogglePin}
-        >
-          {pinned ? <PinOff size={16} aria-hidden="true" /> : <Pin size={16} aria-hidden="true" />}
-        </button>
+      {!trailing ? null : (
+        <div className="fy-pc__trail">
+          {onTogglePin === undefined ? null : (
+            <button
+              type="button"
+              className="kt-btn fy-pc__icon-btn"
+              data-variant="ghost"
+              aria-pressed={pinned}
+              aria-label={`${pinned ? 'Unpin' : 'Pin'} ${project.name}`}
+              data-project-pin={pinned ? 'on' : 'off'}
+              onClick={onTogglePin}
+            >
+              {pinned ? <PinOff size={18} aria-hidden="true" /> : <Pin size={18} aria-hidden="true" />}
+            </button>
+          )}
+          {!canStart ? null : (
+            <button
+              type="button"
+              className="kt-btn fy-pc__icon-btn"
+              data-variant="ghost"
+              aria-label={`Start a ferret in ${project.name}`}
+              data-project-start=""
+              title="Start a ferret here"
+              onClick={() => onNavigate(startFerretHref(daemon, project.path))}
+            >
+              <Play size={18} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       )}
-      {href === undefined &&
-      (daemon === undefined || onNavigate === undefined) &&
-      onCopySettings === undefined ? null : (
+      {!canFind && (onCopySettings === undefined || archived) ? null : (
         <div className="fy-pc__actions">
-          {href === undefined ? null : (
-            <RouteLink to={href} {...navigate} className="kt-btn">
-              Open
+          {!canFind ? null : (
+            <RouteLink to={href} {...navigate} className="kt-btn" data-variant="primary" data-project-find-folder="">
+              Find the folder
             </RouteLink>
           )}
           {onCopySettings === undefined || archived ? null : (
             <button className="kt-btn" type="button" onClick={onCopySettings} data-copy-settings-row="">
               Copy settings to…
-            </button>
-          )}
-          {archived || daemon === undefined || onNavigate === undefined ? null : (
-            <button
-              className="kt-btn"
-              data-variant="primary"
-              type="button"
-              onClick={() => onNavigate(startFerretHref(daemon, project.path))}
-            >
-              Start a ferret here
             </button>
           )}
         </div>
