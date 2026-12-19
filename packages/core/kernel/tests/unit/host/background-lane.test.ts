@@ -45,7 +45,8 @@ describe('the worker lane: housekeeping waits, then runs one job at a time', () 
     runner.start();
     await flush();
     expect(order).toEqual([]);
-    expect(runner.laneWaiting()).toEqual(['usage/ingest']);
+    // `reap` is a zero-delay once-after-start: it queues on the next loop turn (it needs no advance), and waits with ingest
+    expect(runner.laneWaiting()).toEqual(['usage/ingest', 'usage/reap']);
     await clock.advance(119_000);
     expect(order).toEqual([]);
     expect(runner.laneWaiting()).toEqual(['usage/ingest', 'usage/reap']);

@@ -4,6 +4,7 @@ import { dirname, join, posix } from 'node:path';
 import { bunWorkers } from '../host/adapters/process.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
+import { missingFakeSentence } from './missing-fake.ts';
 import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
@@ -2947,7 +2948,7 @@ async function start(world: World): Promise<TestHost> {
         needer,
         fake === undefined ? 'provided' : 'fake',
       );
-      if (value === undefined) throw new Error(`testHost: ${manifest.id} needs ${field} (${token.name}); pass a fake`);
+      if (value === undefined) throw new Error(missingFakeSentence(manifest.id, field, token.name));
       needs[field] = value;
     }
     const uses: Record<string, { current(): unknown }> = {};
