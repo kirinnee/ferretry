@@ -321,6 +321,42 @@ describe('ReturnType<typeof newSource> follow when the file misbehaves', () => {
     ]);
   });
 
+  it('should report that it could not verify the file when the metadata check after parsing fails', async () => {
+    // Arrange: call 1 stats before the read, call 2 after the read, call 3 after the parse.
+    const runtime = new MemoryRuntime();
+    runtime.set(userLine('first'));
+    runtime.onInfo = call => {
+      if (call === 3) throw failure();
+      return 'real';
+    };
+
+    // Act
+    const actual = await followUntilStopped(sourceOver(runtime), runtime, { stopAtInfoCall: 4 });
+
+    // Assert
+    should(issuesOf(actual)).deepEqual([
+      { code: 'source-read-failed', message: 'transcript metadata could not be verified after parsing' },
+    ]);
+    should(actual.flatMap(batch => batch.events)).be.empty();
+  });
+
+  it('should refuse the parsed bytes when the file is replaced while they are parsed', async () => {
+    // Arrange: the stat after the parse names another file than the one that was read.
+    const runtime = new MemoryRuntime();
+    runtime.set(userLine('first'));
+    runtime.onInfo = (call, self) =>
+      call === 3 ? { identity: 'file-b', size: self.content.byteLength, modifiedMs: call, isFile: true } : 'real';
+
+    // Act
+    const actual = await followUntilStopped(sourceOver(runtime), runtime, { stopAtInfoCall: 4 });
+
+    // Assert
+    should(issuesOf(actual)).deepEqual([
+      { code: 'source-read-failed', message: 'transcript metadata could not be verified after parsing' },
+    ]);
+    should(actual.flatMap(batch => batch.events)).be.empty();
+  });
+
   it('should drop the tail of an oversized trailing record and resume on the next whole record', async () => {
     // Arrange: the file ends in an unterminated record far larger than the pending limit.
     const runtime = new MemoryRuntime();
