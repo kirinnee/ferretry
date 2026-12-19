@@ -136,7 +136,7 @@ export class Deliverer {
       return false;
     }
     host.out.said.delivered(sending);
-    this.stop.sent();
+    this.alone.sent(turn);
     parts.recordSent(ferretId);
     // Where the time went, in whole milliseconds (numbers only, never words); `sendMs` is the Mailbox send itself, and words held from an earlier turn have no other marks.
     // `pauseLagMs` is the phone's own time from the end of the voice to the decision (the pause and the wait for a tick);
@@ -220,7 +220,7 @@ export class Deliverer {
         .then(sent => {
           if (sent?.ok === true) {
             host.out.said.delivered(sending);
-            this.stop.noteSent();
+            this.stop.noteSent(waits);
             parts.recordSent(ferretId);
           } else {
             host.out.said.failed(sending);

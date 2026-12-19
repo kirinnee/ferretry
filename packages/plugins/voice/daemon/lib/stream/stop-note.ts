@@ -69,15 +69,28 @@ export class StopNote {
     if (voiced !== undefined && voiced === this.turn) this.waits = true;
   }
 
-  /** A cut note went out alone: it settles the stop only when it went as the instruction to wait; a plain one leaves the stop owed. */
-  noteSent(): void {
-    if (this.waits) this.sent();
+  /**
+   * A cut note went out alone: it settles the stop only when it WENT as the instruction to wait (`waited`, read when it was sent: a claim
+   * landing while it was in flight clears `waits`, and that must not make this note look like one that did not wait); a plain one leaves the stop owed.
+   */
+  noteSent(waited: boolean): void {
+    if (waited) this.sent();
   }
 
-  /** Words went out after the stop: a note sent again later must not tell the ferret they said nothing else. */
-  sent(): void {
+  /**
+   * Words went out after the stop: a note sent again later must not tell the ferret they said nothing else. A send of a turn BEFORE
+   * the stop (a held half sentence, a claimed older turn) does not settle it: the stop is still owed, and its note went in that
+   * message without the instruction to wait. Returns the turn whose stop is still owed.
+   */
+  sent(turn?: number): number | undefined {
+    const owed = this.turn ?? this.taken;
+    if (turn !== undefined && owed !== undefined && turn < owed) {
+      this.waits = false;
+      return owed;
+    }
     this.waits = false;
     this.turn = undefined;
     this.taken = undefined;
+    return undefined;
   }
 }
