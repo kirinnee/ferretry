@@ -22,6 +22,8 @@
  * is the correct answer while Codex has not yet flushed the injected path to disk.
  */
 
+import { tomlString } from '../toml.ts';
+
 /** One rollout on disk, as the index describes it. */
 export interface CodexRolloutCandidate {
   /** The harness's own ferret id, from the rollout's `session_meta`. */
@@ -86,7 +88,29 @@ const CODEX_CORRELATION_LEAF = 'unreachable';
 /** The Codex flag that declares an extra workspace root. */
 const CODEX_ADD_DIR = '--add-dir';
 
+/** The configuration key a server declares extra workspace roots under. */
+const CODEX_WRITABLE_ROOTS = 'sandbox_workspace_write.writable_roots';
+
+const correlationRoot = (correlationToken: string): string =>
+  `${correlationToken}/${CODEX_CORRELATION_ROOT}/${CODEX_CORRELATION_LEAF}`;
+
 /** The launch arguments that make a Codex rollout carry `correlationToken` from its first record. */
 export function codexCorrelationArguments(correlationToken: string): readonly string[] {
-  return [CODEX_ADD_DIR, `${correlationToken}/${CODEX_CORRELATION_ROOT}/${CODEX_CORRELATION_LEAF}`];
+  return [CODEX_ADD_DIR, correlationRoot(correlationToken)];
+}
+
+/**
+ * The same declaration for a PROTOCOL launch, made on the SERVER. A TUI joined with `--remote` refuses both `--add-dir` and a
+ * `sandbox_workspace_write.writable_roots` override of its own ("Configure additional workspace roots on the server", codex-cli
+ * 0.174.0), so the app-server is given the root instead; the thread it starts records it in `session_meta.runtime_workspace_roots`
+ * exactly as `--add-dir` did, in a sandbox that grants nothing as well as in one that does (measured, 0.174.0).
+ */
+export function codexCorrelationServerArguments(
+  correlationToken: string,
+  roots: readonly string[] = [],
+): readonly string[] {
+  return [
+    '-c',
+    `${CODEX_WRITABLE_ROOTS}=[${[...new Set([...roots, correlationRoot(correlationToken)])].map(tomlString).join(',')}]`,
+  ];
 }

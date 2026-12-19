@@ -18,6 +18,8 @@ export const CODEX_FACTS: HarnessFacts = {
     kind: 'app-server',
     streams: true,
     typedRoute: true,
+    // P6 wires the production link and drafts; P7 wires send/stop. Until then only an explicit ask uses the server.
+    defaultChannel: 'typed',
     evidence:
       'codex-cli 0.174.0, 2026-12-17: 628 item/agentMessage/delta over 16.6 s, the first 126 ms after turn/start',
   },
