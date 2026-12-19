@@ -35,6 +35,7 @@ export default provideToShell(
         'warden-verdicts': viewOf<PanelProps>('warden-dashboard', 'createWardenVerdictsPanel', client),
         'ferret-warden': viewOf<PanelProps>('warden-ferret', 'createWardenFerretPanel', client),
         'ask-warden-row': viewOf<PanelProps>('warden-ferret', 'createAskWardenPanel', client),
+        'ferret-why': viewOf<PanelProps>('warden-ferret', 'createWardenWhyPanel', client),
         // The first-run step's body: one simple page (rules / + Jev / + LLM), only for its own step.
         'onboarding-step': forSubject(
           'warden.warden',
