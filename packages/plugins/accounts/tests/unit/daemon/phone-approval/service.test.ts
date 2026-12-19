@@ -343,7 +343,7 @@ describe('I205 approvals live in RAM, and a restart closes every card', () => {
     should(w.closed.map(each => each.id)).eql(['ask-1', 'ask-9']);
   });
 
-  it('I205 should close the cards it can when listing them fails, and never throw at start', async () => {
+  it('I205 should close the cards it can; a failed sweep throws so the job host retries the restore', async () => {
     const w = await phoneWorld();
     const broken = new PhoneApprovalService({
       ...(w.service as unknown as { deps: ConstructorParameters<typeof PhoneApprovalService>[0] }).deps,
@@ -367,7 +367,7 @@ describe('I205 approvals live in RAM, and a restart closes every card', () => {
         },
       },
     });
-    await failing.restore();
+    await should(failing.restore()).be.rejectedWith('asks is down');
   });
 });
 

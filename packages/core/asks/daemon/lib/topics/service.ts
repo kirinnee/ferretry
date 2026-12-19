@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ChangeMark, Statement } from '@ferretry/kernel/worker-db';
 import {
   type AgendaCreate,
@@ -63,6 +64,7 @@ import {
   type ObjectDb,
   type ObjectWrite,
   archiveTopic,
+  clearVerifyMark,
   clearVerifyPending,
   insertObject,
   markVerifyPending,
@@ -121,6 +123,8 @@ const listPlans = (topic: number) => [
 const noDocument = (id: number): AskRefusedError =>
   new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
+/** A verify-pending mark no earlier mark has: the instant plus a random suffix (two marks in one millisecond differ). */
+const newMark = (at: string): string => `${at}#${randomUUID()}`;
 
 const numberOf = (ref: string): number => {
   const parsed = AskIdSchema.safeParse(ref);
@@ -629,9 +633,9 @@ export class TopicsService {
   async reconcileArchivedTopics(): Promise<void> {
     let after = 0;
     for (;;) {
-      const rows = await this.deps.store.rows<{ id: number; at: string }>(planVerifyPending(after));
+      const rows = await this.deps.store.rows<{ id: number; mark: string }>(planVerifyPending(after));
       for (const row of rows) {
-        await this.#verify(row.id, row.at);
+        await this.#verify(row.id, row.mark);
         after = row.id;
       }
       if (rows.length < 200) return;
@@ -663,6 +667,7 @@ export class TopicsService {
     // The topic as the listing saw it: one that moved since (or whose version is not the listed one) waits for a new listing.
     if ((version ?? row.version) !== row.version || !(await this.#idle(row.id))) return 'in_use';
     const at = this.deps.clock.now();
+    const tag = newMark(at);
     const done = await this.deps.store.commit({
       request: {
         caller: 'asks',
@@ -670,13 +675,13 @@ export class TopicsService {
         digest: digestOf('archive-topic', id),
         result: '{}',
       },
-      statements: [archiveTopic(row.id, at, cutoff, version ?? row.version), markVerifyPending(row.id, at)],
+      statements: [archiveTopic(row.id, at, cutoff, version ?? row.version), markVerifyPending(row.id, tag)],
       changes: [mark(row.id)],
     });
     if (!done.ok && done.error.kind === 'stale') return 'in_use';
     unwrap(done);
     this.deps.publish.changed({ ask: idText(row.id) });
-    return (await this.#verify(row.id, at)) === 'reopened' ? 'in_use' : 'archived';
+    return (await this.#verify(row.id, tag)) === 'reopened' ? 'in_use' : 'archived';
   }
 
   /**
@@ -698,16 +703,16 @@ export class TopicsService {
 
   /** The activity read of an archived topic is owed: marked (the reconcile pass reads it again), never reopened. */
   async #owe(id: number): Promise<void> {
-    const at = this.deps.clock.now();
+    const tag = newMark(this.deps.clock.now());
     unwrap(
       await this.deps.store.commit({
         request: {
           caller: 'asks',
-          requestId: `owe-topic:${idText(id)}:${at}`,
+          requestId: `owe-topic:${idText(id)}:${tag}`,
           digest: digestOf('owe-topic', idText(id)),
           result: '{}',
         },
-        statements: [markVerifyPending(id, at)],
+        statements: [markVerifyPending(id, tag)],
         changes: [],
       }),
     );
@@ -732,9 +737,10 @@ export class TopicsService {
 
   /**
    * The second activity read of an archive, and what follows from it: work attached meanwhile brings the topic back (`reopened`); none
-   * clears the mark (`archived`); an unreadable answer leaves the topic archived and marked, never reopened (`unknown`).
+   * clears THE MARK THIS READ WAS GIVEN (`archived`; a mark a concurrent touch wrote since stays for the next pass); an unreadable answer
+   * leaves the topic archived and marked, never reopened (`unknown`).
    */
-  async #verify(id: number, markedAt: string): Promise<'archived' | 'reopened' | 'unknown'> {
+  async #verify(id: number, tag: string): Promise<'archived' | 'reopened' | 'unknown'> {
     const seen = await this.#activity(id);
     if (seen === 'busy') {
       await this.#wake(id);
@@ -745,11 +751,11 @@ export class TopicsService {
       await this.deps.store.commit({
         request: {
           caller: 'asks',
-          requestId: `verify-topic:${idText(id)}:${markedAt}`,
+          requestId: `verify-topic:${idText(id)}:${tag}`,
           digest: digestOf('verify-topic', idText(id)),
           result: '{}',
         },
-        statements: [clearVerifyPending(id)],
+        statements: [clearVerifyMark(id, tag)],
         changes: [],
       }),
     );

@@ -613,15 +613,14 @@ export class TaskPlanService {
 
   /**
    * At start: plans live in memory, so a request still presenting one belongs to a plan that is gone and is closed. Whether a plan is
-   * held is asked when its request's turn comes, never from a list drawn earlier, so a plan proposed while this runs is never closed. Total.
+   * held is asked when its request's turn comes, never from a list drawn earlier, so a plan proposed while this runs is never closed. A failed
+   * sweep throws: the job that runs this at start is retried with backoff by the job host, so a sweep that failed is never silently dropped.
    */
   async restore(): Promise<void> {
-    await this.ports.agenda
-      .sweep?.(planId => {
-        const plan = this.#plans.get(planId);
-        return plan !== undefined && OPEN_STATES.has(plan.state);
-      })
-      .catch(() => undefined);
+    await this.ports.agenda.sweep?.(planId => {
+      const plan = this.#plans.get(planId);
+      return plan !== undefined && OPEN_STATES.has(plan.state);
+    });
   }
 
   /** Sessions with a plan held, so the daemon's sweep can ask whether each has ended. */

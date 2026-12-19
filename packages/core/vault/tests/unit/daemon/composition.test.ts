@@ -328,6 +328,35 @@ describe('the composed Vault input half', () => {
     await restarted.settle();
     expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(0);
   });
+  test('an end whose one-off pass fails is retried by the next inputs-sweep in the same process', async () => {
+    let broken = true;
+    const { host, store, api, id, request } = await setup(undefined, real =>
+      withOneOff({
+        ...real,
+        registerSource: real.registerSource.bind(real),
+        raise: real.raise.bind(real),
+        show: real.show.bind(real),
+        find: real.find.bind(real),
+        answers: real.answers?.bind(real) as never,
+        tell: real.tell?.bind(real) as never,
+        oneOff: real.oneOff?.bind(real) as never,
+        close: async (ask, close, meta) => {
+          if (broken) throw new Error('asks is down');
+          return await real.close(ask, close, meta);
+        },
+      }),
+    );
+    const view = store.view('vault');
+    const ask = AskIdSchema.parse(request.agendaItemId);
+    await store.view('agenda').answer(ask, { effect: 'dismiss' }, { requestId: 'owner-dismiss-sweep', by: 'host' });
+    host.emit(AsksChangedV2, { ask });
+    await host.settle();
+    expect(await api.inputState(id)).toBe('cancelled');
+    expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
+    broken = false;
+    await host.runJob('inputs-sweep');
+    expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(0);
+  });
   test("a restart inside the request's time leaves its card and its agenda open", async () => {
     const { host, store, id } = await setup(undefined, withOneOff);
     const view = store.view('vault');

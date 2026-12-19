@@ -1338,7 +1338,7 @@ describe('TaskPlanService: a sign-in plan is a one-off request (E7a)', () => {
     await restarted.restore();
     should(await open(asks, oneOffKey(planKey(plan.id)))).be.undefined();
 
-    // a port with no way to list, one that fails to list, and one that fails to close: restore never throws
+    // a port with no way to list, and one that fails to close, restore without error; one whose sweep fails throws, so the job host retries it
     const none = new TaskPlanService({
       ...w.ports,
       agenda: { raise: w.ports.agenda.raise, close: async () => undefined },
@@ -1361,7 +1361,7 @@ describe('TaskPlanService: a sign-in plan is a one-off request (E7a)', () => {
         sweep: () => Promise.reject(new Error('down')),
       },
     });
-    await broken.restore();
+    await should(broken.restore()).be.rejectedWith('down');
   });
 
   it('should close a plan request as source-gone when the plan did not survive a restart', async () => {

@@ -295,22 +295,34 @@ export const planDueTopics = (cutoff: string, limit: number): Plan => ({
   params: [cutoff, limit],
 });
 
-/** The archive's second activity read is still owed: written in the archive's own transaction (no row changed refuses it). */
-export const markVerifyPending = (id: number, at: string): Statement => ({
+/**
+ * The archive's second activity read is still owed: written in the archive's own transaction (no row changed refuses it). `mark` is a
+ * value no earlier mark has (the instant plus a random suffix), so the reader of THIS mark is the only one that can clear it.
+ */
+export const markVerifyPending = (id: number, mark: string): Statement => ({
   sql: 'UPDATE ask_objects SET verify_pending = ? WHERE ask_id = ?',
-  params: [at, id],
+  params: [mark, id],
   expectChanges: 1,
 });
 
-/** The second activity read finished (or the topic came back): nothing is owed. */
+/** The topic came back: nothing is owed, whatever mark was there (a reopen is the one writer that may clear another reader's mark). */
 export const clearVerifyPending = (id: number): Statement => ({
   sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ?',
   params: [id],
 });
 
+/**
+ * The second activity read of THIS mark finished idle: clears it only if it is still the mark that read was given. A mark a later touch wrote
+ * (work attached while the read was in flight) is another reader's and stays, so the next reconcile pass reads it again. No row changed is no error.
+ */
+export const clearVerifyMark = (id: number, mark: string): Statement => ({
+  sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ? AND verify_pending = ?',
+  params: [id, mark],
+});
+
 /** The archived topics whose second activity read was interrupted, by id: an indexed range over the marked rows only. */
 export const planVerifyPending = (after: number): Plan => ({
-  sql: `SELECT o.ask_id AS id, o.verify_pending AS at FROM ask_objects o INDEXED BY ask_objects_verify JOIN asks t ON t.id = o.ask_id
+  sql: `SELECT o.ask_id AS id, o.verify_pending AS mark FROM ask_objects o INDEXED BY ask_objects_verify JOIN asks t ON t.id = o.ask_id
         WHERE o.verify_pending IS NOT NULL AND o.ask_id > ? AND t.kind = 'topic' AND t.state = 'archived'
         ORDER BY o.ask_id LIMIT 200`,
   params: [after],

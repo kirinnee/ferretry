@@ -306,15 +306,14 @@ export class PhoneApprovalService {
 
   /**
    * At start: no approval survives a restart, so any card still presenting one is closed. Whether an approval is held is asked when its
-   * card's turn comes, never from a list drawn earlier, so an approval raised while this runs is never closed. Total.
+   * card's turn comes, never from a list drawn earlier, so an approval raised while this runs is never closed. A failed sweep throws: the
+   * job that runs this at start is retried with backoff by the job host, so a sweep that failed is never silently dropped.
    */
   async restore(): Promise<void> {
-    await this.deps.asks
-      .sweep(id => {
-        const held = this.held.get(id);
-        return held !== undefined && !isFinal(held.approval);
-      })
-      .catch(() => undefined);
+    await this.deps.asks.sweep(id => {
+      const held = this.held.get(id);
+      return held !== undefined && !isFinal(held.approval);
+    });
   }
 
   private mine(ferret: string, id: string): Held {

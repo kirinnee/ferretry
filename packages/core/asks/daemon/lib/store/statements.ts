@@ -74,7 +74,8 @@ export function insertAsk(ask: NewAsk): Statement {
     wordingOf(input),
   ];
   const marks = values.map(() => '?').join(', ');
-  if (input.from === undefined)
+  // A topic is nobody's ask to answer: the per-ferret cap of open asks never applies to its INSERT (the count below already leaves topics out).
+  if (input.from === undefined || input.kind === 'topic')
     return { sql: `INSERT INTO asks (${COLUMNS}) VALUES (${marks})`, params: values, expectChanges: 1 };
   return {
     sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND state = 'open' AND kind <> 'topic') < ?`,

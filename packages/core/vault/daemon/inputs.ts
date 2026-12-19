@@ -273,6 +273,8 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     after: ['inputs-restore'],
     run: async () => {
       await service.sweep();
+      // An end whose one-off pass failed (Asks was down) is retried here, in this process: the agenda is closed by its request's key.
+      if (requestsBack) await agenda.sweep();
       restored ||= requestsBack;
       // A dismissal whose wake-up was missed, or whose pass failed, is picked up on the next sweep.
       await drainAnswers();

@@ -64,6 +64,7 @@ import {
   checkRaiseAuthority,
   digestOf,
   isOwnerOrLead,
+  oneOffProducerKey,
   parseAnswerCursor,
   requireOwner,
   requireOwnerOrLead,
@@ -871,6 +872,11 @@ export class AsksService {
         changes: [mark(row.id)],
         outbox: this.#deliver(row, by, act.answerId, answer),
       };
+    // A reply to a ONE-OFF agenda (raise key `oneoff:…`) is the owner's own acknowledgement of a notice about something that lives with its
+    // producer: it is recorded here and the raiser's `apply` never runs (a source that refuses every answer, as Vault does for its inputs,
+    // would otherwise make the one action the agenda names always fail). The request stays with its producer, which closes the agenda by key.
+    if (options.durable && oneOffProducerKey(row.raise_key ?? undefined) !== undefined)
+      return this.#answered(row, by, answer, act, talk, options.durable);
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
       ask: idText(row.id),
