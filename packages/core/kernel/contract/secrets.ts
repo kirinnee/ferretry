@@ -1,7 +1,8 @@
 /**
  * A plugin's OWN secret, resolved for its own daemon-side use (lead decision J: today's Browsers proxy credentials
  * into the Chrome launch). The kernel resolves one only when (1) the name is in the plugin's manifest
- * `permissions.secrets`, (2) the plugin's OWN configuration, as the owner wrote it and as it is in effect, names it as
+ * `permissions.secrets` (or longer than a prefix in `permissions.secretPrefixes`: Proxies' `PROXY_`, so each proxy of
+ * its pool has its own pair), (2) the plugin's OWN configuration, as the owner wrote it and as it is in effect, names it as
  * a `${secret:NAME}` reference, and (3) the Vault knows it. The value never leaves through a log, a JSON body or a
  * string conversion: each of those shows `[secret:NAME]`; only {@link OwnSecret.reveal} gives the value.
  *

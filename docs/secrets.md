@@ -1783,6 +1783,17 @@ key**, which writes that one reference (`POST /v1/warden/jev-key`, no body, no v
 when the caller is the owner, otherwise held for the owner and shown as "Waiting for your approval". The settings read
 says only `jevKey: named | not_named`.
 
+### A family of names: `permissions.secretPrefixes`
+
+A plugin whose secrets are many and named by the owner (Proxies: one pair per proxy) declares a prefix, `secretPrefixes:
+['PROXY_']`, instead of a list. `kernel.secrets.resolve` and `send` then accept an upper-case name LONGER than the
+prefix, and nothing more: the plugin's own configuration in effect must still name it as `${secret:NAME}`, the owner must
+have confirmed that reference, and the Vault must know it, in that order. `GITHUB_TOKEN`, the bare prefix and a plugin
+without the declaration are refused as before. A malformed prefix widens nothing. The Vault's reach for a plugin
+(`allowedSecretNames`) is unchanged. Vault names are one machine-wide namespace: an unrelated secret the owner already
+keeps under the prefix can be resolved by that plugin once a confirmed reference in its own file names it, and the owner's
+confirmation of that reference is the check. See [proxies.md](proxies.md).
+
 ## A secret a plugin minted, placed on its request by the Vault
 
 A plugin that FILES a secret itself (MCP's sign-in access tokens, `permissions.mintedSecrets`) has no configuration that
