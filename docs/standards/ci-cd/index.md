@@ -50,6 +50,45 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   on the owner's machine. The rules, the cutter's `config/train.yaml`, what is built so far and the runbook are
   [Merge Train](./merge-train.md); until its status table says a part is built, this page describes what runs.
 
+## CI cost: decisions and numbers
+
+Owner, 2026-12-17: "we cant cost too much per push, that's crazy. CI should be cheap!" Targets: a PR at most about
+$1 in all, a non-final push at most 50 unit-min, the final full proof at most 300 unit-min for a plugin-only change.
+Unit-min is vCPU x minute; Namespace charges $0.0015 each. **Modelled** is arithmetic or a simulation; **measured** is
+read from real runs. The detail lives in the linked section, not here.
+
+| Decision                                                 | Before (unit-min)                           | After (unit-min)                                                                                       | Decided                                              | Detail                                                                                                     |
+| -------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| A push into `rebuild/5.0-after` runs nothing             | Quick, Static, counters and perf, each push | 0 (modelled; PR [#3644][p3644])                                                                        | owner, 2026-12-18 (A730, picks delegated A778)       | [Ready CI](#ready-ci-and-no-ci-while-in-progress)                                                          |
+| Ready CI once per reviewed PR                            | n/a (ran on every push)                     | ~135, ~100 after the hub scope PRs (modelled)                                                          | owner, 2026-12-18                                    | [Ready CI](#ready-ci-and-no-ci-while-in-progress)                                                          |
+| The full set once per train, not per PR                  | ~690 a run, once per PR                     | ~690 a run, once per train of up to 15 (modelled)                                                      | owner, 2026-12-18; eject-first by delorise, same day | [Merge Train](./merge-train.md#why-trains)                                                                 |
+| Per-PR total: 135 + 690 / members                        | ~1,770 = $2.66 (modelled)                   | 4 members: ~308 = $0.46; 10 members: ~204 = $0.31 (modelled)                                           | owner, 2026-12-18                                    | [Merge Train Evidence](./merge-train-evidence.md)                                                          |
+| Perf runs only what a PR reaches                         | ~42 a push                                  | mean ~28; 0 for a push that reaches none (measured on 300 commits)                                     | owner, 2026-12-17                                    | [Performance Tests](#performance-tests-report-only-on-prs-blocking-on-main-a-pr-runs-only-what-it-reaches) |
+| 7 slow perf files: half fixture, p90 of 11 (PR 1c)       | long perf process 829 s, wall 14.0 min      | 730 s, wall 12.2 min (measured, two CI runs)                                                           | owner via lizzette, 2026-12-17 ([#3605][p3605])      | [Performance Tests](#performance-tests-report-only-on-prs-blocking-on-main-a-pr-runs-only-what-it-reaches) |
+| Targeted bisect on a red train                           | 2,070 to rerun the full set 3 times         | ~60 planned (base + 3 prefixes, ~15 each), ceiling 320 (modelled; PR [#3633][p3633])                   | owner, 2026-12-18                                    | [A red train](./merge-train.md#a-red-train)                                                                |
+| int-after reuses a proved train tree on landing          | ~560 (2 jobs of 8 vCPU, ~35 min)            | 0 for a reused landing; no saving when the 2 h window already covered it (modelled; PR [#3645][p3645]) | owner, 2026-12-18                                    | [Landing](./merge-train.md#landing)                                                                        |
+| Perf gates on p90 and an over-10x stall; p99 report-only | flaky reruns, whole tier again              | fewer flaky reruns, no budget widened (not costed; PR [#3635][p3635])                                  | owner, 2026-12-18                                    | [Performance Tests](#performance-tests-report-only-on-prs-blocking-on-main-a-pr-runs-only-what-it-reaches) |
+| One bun process per perf file                            | cross-file GC stalls                        | +~0.3 s a file, ~18 s a half of ~60 files (measured locally; PR [#3720][p3720])                        | lizzette, 2026-12-18 (F10914)                        | [Performance Tests](#performance-tests-report-only-on-prs-blocking-on-main-a-pr-runs-only-what-it-reaches) |
+
+[p3644]: https://github.com/kirinnee/ferretry/pull/3644
+[p3605]: https://github.com/kirinnee/ferretry/pull/3605
+[p3633]: https://github.com/kirinnee/ferretry/pull/3633
+[p3645]: https://github.com/kirinnee/ferretry/pull/3645
+[p3635]: https://github.com/kirinnee/ferretry/pull/3635
+[p3720]: https://github.com/kirinnee/ferretry/pull/3720
+
+Numbers that did not check out, and what this table uses: PR 1c's long perf process is 829 s before and 730 s after
+(the doc's two real runs), which is 13.8 and 12.2 min, not 14.0. The per-PR total is the simple sum; the evidence page's
+model, which adds ejections and reruns, gives ~362 (~$0.54) at a cap of 15.
+
+**Against the owner's targets**
+
+- **Non-final push, at most 50: met.** It costs 0 on this base. (Other bases still run Quick, Static, counters and perf.)
+- **Final proof for a plugin-only change, at most 300: met from 5 members per train, not met at 4.** The full set is
+  always unscoped, so the proof is the Ready run plus a share of 690: 135 + 690/4 = ~308 (or ~273 with the ~100 Ready
+  run), 135 + 690/10 = 204. One train run alone is 690, over 300.
+- **PR total, about $1: met.** $0.46 at 4 members, $0.31 at 10, $0.54 in the evidence model, against $2.66 before.
+
 ## Ready CI and no CI while in progress
 
 On a pull request whose base is exactly `rebuild/5.0-after` a push starts **no Namespace job**; a reviewed pull request gets
@@ -74,8 +113,8 @@ The merge-train doctrine (why, the cutter, the ruleset) is `docs/standards/ci-cd
   **keeps** `full-ci` only into this exact base (the cutter's fix pushes must rerun the full set); a red member still loses it.
 - **Late train labels** recover the original full run’s verdict on GitHub’s runner. The source must be from `github-actions[bot]`, link to the canonical run URL, belong to this train PR and its head/base refs, and name the same tested merge tree. Another PR’s manual Full CI on a shared head SHA cannot supply that evidence. If the verdict is still running, recovery waits for its Full CI job; lookup errors fail as infrastructure. The opening triggers the suite once.
 - **Delayed ready drops** check the current head and newer ready-label events before removing the label or posting pending. If a re-review overlaps the label deletion, the drop restores `ready` and preserves the newer Ready CI run’s verdict. Drop-only pushes use a separate concurrency group, so a late drop cannot cancel a manual full run.
-- **Perf on a train head** always runs the whole tier (Perf Scope receives the full override even before labels arrive). It is report-only until the workflow env switch `FY_TRAIN_PERF_BLOCKING` is flipped to `'true'` (after the
-  perf PRs 1a/1b/1c merge); then it blocks with the main rule, one automatic re-run of just the failing files.
+- **Perf on a train head** always runs the whole tier (Perf Scope receives the full override even before labels arrive). It is report-only until the workflow env switch `FY_TRAIN_PERF_BLOCKING` is flipped to `'true'` (set after a green
+  bare-base perf run under the p90 rule); then it blocks with the main rule, one automatic re-run of just the failing files.
 - **The local proof** is checked on GitHub's runner (about 30-60 s: a Bun install, then `local-proof-check.ts`; no Namespace
   minute). It is accountability and a cost guard, not a security boundary.
 - **Cost** (units of vCPU-minutes, modelled 2026-12-17, `docs/standards/ci-cd/merge-train.md`): a push into this base now costs
