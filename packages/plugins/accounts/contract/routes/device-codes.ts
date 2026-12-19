@@ -26,8 +26,11 @@ export type DeviceCodeService = z.infer<typeof DeviceCodeServiceSchema>;
 const DeviceCodeStateSchema = z.enum(['waiting', 'finished', 'expired', 'dismissed']);
 export type DeviceCodeState = z.infer<typeof DeviceCodeStateSchema>;
 
-/** Why a code has no one-tap button: the address is not the service's own, or the program that printed it is not proved to be that service's. */
-const DeviceCodeAmberSchema = z.enum(['host', 'program']);
+/**
+ * Why a code has no one-tap button: the address is not the service's own, the program that printed it is not proved to be that
+ * service's (or the text cannot be tied to it), or the screen showed more than one code or address.
+ */
+const DeviceCodeAmberSchema = z.enum(['host', 'program', 'several']);
 export type DeviceCodeAmber = z.infer<typeof DeviceCodeAmberSchema>;
 
 /** THE REQUEST, as the owner's card reads it. Every field is the daemon's observation; a ferret says none of it. */

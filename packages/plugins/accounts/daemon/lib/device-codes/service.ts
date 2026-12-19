@@ -8,7 +8,7 @@ import {
   deviceCodeAskWords,
 } from '../../../contract/routes/index.ts';
 import type { SignInResult } from '../../../contract/sign-in-tool.ts';
-import { type DeviceCodeReading, readDeviceCode } from './table.ts';
+import { blockAfter, type DeviceCodeReading, readDeviceCode } from './table.ts';
 
 /**
  * DEVICE CODES FOR ANY TERMINAL PROGRAM (W3-2, docs/input-requests.md "Device codes"): the `sign_in` tool, once the account
@@ -18,8 +18,12 @@ import { type DeviceCodeReading, readDeviceCode } from './table.ts';
  * - THE CODE REACHES NO ONE BUT THE OWNER. It lives in this service's memory and on the owner's card (a person's route). The ask's
  *   words, the ferret's answer (a request id and nothing else), the security log and every log line carry none of it.
  * - WHO AND WHAT ARE THE DAEMON'S: the ferret's name from its record, the terminal key, the program the KERNEL proved there
- *   (never argv text) and the service the address belongs to. A ferret can print any text into its own pane, so a code whose
- *   address is not the service's own, or whose program is not proved to be that service's, is AMBER: no one-tap button.
+ *   (never argv text) and the service the address belongs to. A ferret can print any text into its own pane, so a code is
+ *   KNOWN (green, one-tap) only on evidence a ferret cannot write: the program the kernel proved is the tool, the code AND its
+ *   address first appeared AFTER the look at which that program took the front (so nothing printed or typed before it counts),
+ *   in that one block of output, while the same program stayed in front, and no ferret input reached the terminal since
+ *   (`tainted`, which the Vault stamps at every write). Everything else is AMBER: no one-tap button. A code already on the
+ *   screen at the first look is amber (nothing says who printed it); so is a screen with more than one code or address.
  * - NOTHING IS CLAIMED THAT IS NOT SEEN. The request ends `finished` when the program leaves the terminal or stops printing the
  *   code; Ferretry never learns that the owner approved, and the ferret reads its own terminal for the program's result.
  * - RAM only: a restart ends every request and closes its ask ({@link DeviceCodeService.restore}).
@@ -34,6 +38,8 @@ export interface TerminalLook {
 export interface DeviceCodeLooks {
   /** The ferret's terminal `key` now; `undefined` when there is no such terminal or it cannot be read. */
   look(ferret: string, key: string): Promise<TerminalLook | undefined>;
+  /** Whether the ferret could have written to its terminals at or after `since` (ms). Unknowable counts as yes. */
+  tainted(ferret: string, since: number): boolean;
 }
 
 interface DeviceCodeAsksPort {
@@ -97,7 +103,11 @@ export class DeviceCodeService {
   ): Promise<SignInResult> {
     const login = call.tool;
     const deadline = this.deps.now() + FIND_MS;
+    // The pane as it was when the proved program first took the front, and when. Nothing in it is ever called known.
+    let front: { readonly screen: string; readonly at: number } | undefined;
     for (;;) {
+      // Stamped BEFORE the look: a write that lands while the pane is read must count as after it.
+      const asked = this.deps.now();
       const look = await this.deps.looks.look(ferret, call.terminal).catch(() => undefined);
       if (look === undefined)
         return stopped(
@@ -105,7 +115,16 @@ export class DeviceCodeService {
           `There is no terminal named ${call.terminal} that can be read. Open it and run ${call.tool} there first.`,
         );
       // The proved program must be the tool the ferret named: anything else is amber, not a stop (the owner decides).
-      const reading = readDeviceCode(look.screen, look.program === call.tool ? look.program : undefined);
+      const proved = look.program === call.tool;
+      // Leaving the front ends the claim: a program that comes back is looked at afresh.
+      if (!proved) front = undefined;
+      const took = proved && front === undefined;
+      if (took) front = { screen: look.screen, at: asked };
+      // At the look where the program took the front (or with no program in front) whatever is on the screen was there before
+      // anyone can vouch for it: it is read, and it is amber. Later, only what came after that look is read.
+      const block = front === undefined || took ? undefined : blockAfter(front.screen, look.screen);
+      const attributed = front !== undefined && block?.aligned === true && !this.deps.looks.tainted(ferret, front.at);
+      const reading = readDeviceCode(block?.text ?? look.screen, proved ? look.program : undefined, attributed);
       if (reading !== undefined) return await this.#raise(ferret, call, look, reading);
       if (this.deps.now() >= deadline)
         return stopped(

@@ -4,11 +4,13 @@ import type { DeviceCodeAmber, DeviceCodeService } from '../../../contract/route
  * WHICH SERVICE A DEVICE CODE IS FOR (W3-2, RFC 8628), as one table and one pure reader. Nothing here runs a program or reads a
  * terminal: it is handed the text of a screen and the program the kernel PROVED at it.
  *
- * A code is "known" only when BOTH hold: the address it prints is the service's own (https, no user, no port, an exact host and
- * path from the table), and the proved program is one of that service's. Anything else is amber (no one-tap button):
- * `host` when the address is not in the table (the generic reading, always), `program` when the address is a service's own but
- * the program that printed it is unproved or another program's. A ferret can print any text into its pane, so the screen
- * proves nothing by itself.
+ * A code is "known" only when ALL hold: the address it prints is the service's own (https, no user, no port, an exact host and
+ * path from the table), the proved program is one of that service's, and the text read is ATTRIBUTED to that program (the caller
+ * proved it first appeared after the program took the front and that no ferret input reached the pane since: see
+ * `service.ts`). Anything else is amber (no one-tap button): `several` when the text holds more than one code or more than one
+ * address, `host` when the address is not in the table (the generic reading, always), `program` when the address is a
+ * service's own but the program is unproved, another program's, or the text cannot be attributed to it. A ferret can print any
+ * text into its pane, so the screen proves nothing by itself.
  */
 
 interface ServiceRow {
@@ -33,8 +35,9 @@ const SERVICES: readonly ServiceRow[] = [
     id: 'aws',
     label: 'AWS',
     programs: ['aws'],
-    // `aws sso login`: device.sso.<region>.amazonaws.com; the start page of an IAM Identity Center is <id>.awsapps.com.
-    owns: host => /^device\.sso\.[a-z0-9-]+\.amazonaws\.com$/u.test(host) || /^[a-z0-9-]+\.awsapps\.com$/u.test(host),
+    // `aws sso login`: device.sso.<region>.amazonaws.com ONLY. `<id>.awsapps.com` is any organisation's own portal (anyone can
+    // create one), so it is never trusted here: it reads as an unknown address, amber.
+    owns: host => /^device\.sso\.[a-z0-9-]+\.amazonaws\.com$/u.test(host),
   },
   {
     id: 'gcloud',
@@ -64,7 +67,7 @@ export interface DeviceCodeReading {
   readonly amber?: DeviceCodeAmber;
 }
 
-const URL_AT = /https:\/\/[^\s"'<>)\]]+/gu;
+const URL_AT = /https:\/\/[^\s"'<>)\]\\]+/gu;
 /** AB12-CD34 (also three groups), or one uppercase run of 8 to 12 (Azure's); the hyphen form may be all letters (AWS's). */
 const GROUPED = /\b[A-Z0-9]{4}(?:-[A-Z0-9]{4}){1,2}\b/u;
 const RUN = /\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,12}\b/u;
@@ -84,45 +87,93 @@ function plainAddress(
 
 const tokenIn = (text: string): string | undefined => GROUPED.exec(text)?.[0] ?? RUN.exec(text)?.[0];
 
-/** The code printed last, by its `user_code=` in an address, or by the word "code" with the token after it or on the next line. */
-function codeOf(
+/** Every distinct code the text prints (by a `user_code=` in an address, or by the word "code" with the token after it or on the next line), in order. */
+function codesOf(
   lines: readonly string[],
   addresses: readonly { readonly query: URLSearchParams }[],
-): string | undefined {
-  for (const address of [...addresses].reverse()) {
+): readonly string[] {
+  const found = new Set<string>();
+  for (const address of addresses) {
     const fromQuery = tokenIn(address.query.get('user_code')?.toUpperCase() ?? '');
-    if (fromQuery !== undefined) return fromQuery;
+    if (fromQuery !== undefined) found.add(fromQuery);
   }
-  for (let at = lines.length - 1; at >= 0; at -= 1) {
-    const line = lines[at] ?? '';
+  for (const [at, line] of lines.entries()) {
     const word = /\bcode\b/iu.exec(line);
     if (word === null) continue;
     const same = tokenIn(line.slice(word.index + word[0].length));
-    if (same !== undefined) return same;
+    if (same !== undefined) {
+      found.add(same);
+      continue;
+    }
     const next = lines.slice(at + 1).find(each => each.trim() !== '');
     const after = next === undefined ? undefined : tokenIn(next);
-    if (after !== undefined) return after;
+    if (after !== undefined) found.add(after);
   }
-  return undefined;
+  return [...found];
 }
 
 /**
- * Reads the device code a screen shows, or `undefined` when it shows none. `program` is the program the kernel proved at the
- * terminal (never argv text); `undefined` when nothing was proved.
+ * Reads the device code the text shows, or `undefined` when it shows none. `text` is the output block to read (the caller cuts it
+ * from the pane: only what appeared after the program took the front). `program` is the program the kernel proved at the terminal
+ * (never argv text); `undefined` when nothing was proved. `attributed` is the caller's proof that this text was printed by that
+ * program and not typed or printed by a ferret; when it is false, no code is known, whatever the address.
  */
-export function readDeviceCode(screen: string, program: string | undefined): DeviceCodeReading | undefined {
-  const lines = screen.split('\n').map(line => line.replaceAll(/\p{Cc}/gu, ' '));
-  const addresses = [...screen.matchAll(URL_AT)]
+export function readDeviceCode(
+  text: string,
+  program: string | undefined,
+  attributed: boolean,
+): DeviceCodeReading | undefined {
+  const lines = text.split('\n').map(line => line.replaceAll(/\p{Cc}/gu, ' '));
+  const addresses = [...text.matchAll(URL_AT)]
     .map(match => plainAddress(match[0].replace(/[.,;:]+$/u, '')))
     .filter(address => address !== undefined);
-  const known = addresses.find(address => SERVICES.some(row => row.owns(address.host, address.path)));
-  const shown = known ?? addresses[addresses.length - 1];
+  const shown = addresses[addresses.length - 1];
   if (shown === undefined) return undefined;
-  const code = codeOf(lines, addresses);
+  const codes = codesOf(lines, addresses);
+  const code = codes[codes.length - 1];
   if (code === undefined) return undefined;
+  const places = new Set(addresses.map(address => `${address.host}\0${address.path}`));
+  const several = codes.length > 1 || places.size > 1;
   const row = SERVICES.find(each => each.owns(shown.host, shown.path));
   const base = { code, host: shown.host.slice(0, 253), path: shown.path.slice(0, 200) };
-  if (row === undefined) return { ...base, service: 'other', label: 'a service Ferretry does not know', amber: 'host' };
-  const proved = program !== undefined && row.programs.includes(program);
-  return { ...base, service: row.id, label: row.label, ...(proved ? {} : { amber: 'program' as const }) };
+  if (row === undefined)
+    return {
+      ...base,
+      service: 'other',
+      label: 'a service Ferretry does not know',
+      amber: several ? 'several' : 'host',
+    };
+  const proved = attributed && program !== undefined && row.programs.includes(program);
+  const amber = several ? ('several' as const) : proved ? undefined : ('program' as const);
+  return { ...base, service: row.id, label: row.label, ...(amber === undefined ? {} : { amber }) };
+}
+
+/** The pane's lines with the ends of the lines and the blank lines at the bottom taken off, so a pane and its later self compare. */
+const trimmed = (screen: string): readonly string[] => {
+  const lines = screen.split('\n').map(line => line.trimEnd());
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
+};
+
+/** What a pane showed after an earlier look at it. `aligned` is false when the earlier look cannot be found at the top of it. */
+export interface OutputBlock {
+  readonly text: string;
+  readonly aligned: boolean;
+}
+
+/**
+ * ONLY WHAT APPEARED AFTER `baseline`: the pane may have scrolled, so the earlier look is found as the longest tail of it that is
+ * the top of the pane now, and what follows is the block. A pane that no longer holds the earlier look (cleared, redrawn in
+ * place) is not aligned: all of it is returned and the caller cannot attribute any of it.
+ */
+export function blockAfter(baseline: string, screen: string): OutputBlock {
+  const before = trimmed(baseline);
+  const now = trimmed(screen);
+  if (before.length === 0) return { text: now.join('\n'), aligned: true };
+  for (let drop = 0; drop < before.length; drop += 1) {
+    const tail = before.slice(drop);
+    if (tail.length <= now.length && tail.every((line, at) => line === now[at]))
+      return { text: now.slice(tail.length).join('\n'), aligned: true };
+  }
+  return { text: now.join('\n'), aligned: false };
 }

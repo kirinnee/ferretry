@@ -46,6 +46,8 @@ const WARNING = {
   host: 'This address is not one Ferretry knows for any service. Do not enter this code unless you started this sign-in yourself and trust the address.',
   program:
     'Ferretry could not prove that the program that printed this code is the service’s own. Approve it only if you asked for this sign-in.',
+  several:
+    'The terminal showed more than one code or address, so Ferretry cannot tell which one the program printed. Approve only if you asked for this sign-in and the code and address match what you expect.',
 } as const;
 
 export function deviceCodeCardModel(request: DeviceCode, now: number = Date.now()): DeviceCodeCardModel {

@@ -55,7 +55,7 @@ describe('device-code card', () => {
   });
 
   it('is AMBER with the warning and NO open button for an unknown address or an unproved program', async () => {
-    for (const amber of ['host', 'program']) {
+    for (const amber of ['host', 'program', 'several']) {
       const { container } = await draw(
         request({ amber, service: amber === 'host' ? 'other' : 'aws', host: 'login.evil.example' }),
       );
