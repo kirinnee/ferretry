@@ -109,13 +109,18 @@ function memoryStore(initial: readonly ProjectInfo[] = []): RegistryStore & { fi
 }
 
 /** A registry over a fake machine and an in-memory file, with every announcement written down. */
-export function registryOver(machine: FakeMachine = fakeMachine(), store = memoryStore()) {
+export function registryOver(
+  machine: FakeMachine = fakeMachine(),
+  store = memoryStore(),
+  hostOf?: (alias: string) => Promise<string | null>,
+) {
   let counter = 0;
   const said: string[] = [];
   const changes: string[] = [];
   const registry = new ProjectRegistry({
     store,
     folders: machine,
+    ...(hostOf === undefined ? {} : { hostOf }),
     clock: { now: () => '2026-11-07T09:00:00.000Z' as Instant },
     newId: () => `00000000-0000-4000-8000-${(++counter).toString(16).padStart(12, '0')}`,
     registered: id => said.push(`registered ${id}`),

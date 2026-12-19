@@ -26,6 +26,8 @@ export const MERGE_CODES = {
   notMergeable: 'pulls_merge_not_mergeable',
   /** The repository does not allow this merge method. */
   methodNotAllowed: 'pulls_merge_method_not_allowed',
+  /** An earlier repo's PR of the same card is still open (the project's repo order): the owner may merge anyway. */
+  repoOrder: 'pulls_merge_repo_order',
 } as const;
 
 /** `POST /v1/pulls/:project/:repo/:number/merge`: the method, the head commit the person was shown, and the account. */
@@ -35,6 +37,8 @@ export const MergeRequestSchema = z.strictObject({
   sha: z.string().regex(/^[0-9a-f]{7,64}$/u),
   /** The account the person was shown (the same id and login the post routes check): refused when the project merges as another by now. */
   account: PosterAnswerSchema,
+  /** The person chose to merge although an earlier repo's PR of the card is still open (a ferret has no such choice). */
+  anyway: z.boolean().optional(),
 });
 export type MergeRequest = z.infer<typeof MergeRequestSchema>;
 
@@ -81,6 +85,10 @@ export const MergeStateSchema = z.strictObject({
     viewerIsAuthor: z.boolean(),
     canBypass: z.boolean(),
   }),
+  /** Present when the project's repo order holds this pull request back: say it, and ask before merging anyway. */
+  order: z
+    .strictObject({ waitsOn: z.array(z.string().min(1).max(300)).max(20), words: z.string().min(1).max(1000) })
+    .optional(),
   fetchedAt: z.iso.datetime(),
 });
 export type MergeState = z.infer<typeof MergeStateSchema>;
@@ -92,6 +100,8 @@ export type MergeState = z.infer<typeof MergeStateSchema>;
 export const EnqueueRequestSchema = z.strictObject({
   sha: z.string().regex(/^[0-9a-f]{7,64}$/u),
   account: PosterAnswerSchema,
+  /** As for a merge: the person chose to join the queue although an earlier repo's PR of the card is still open. */
+  anyway: z.boolean().optional(),
 });
 export type EnqueueRequest = z.infer<typeof EnqueueRequestSchema>;
 

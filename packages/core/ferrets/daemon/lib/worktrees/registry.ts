@@ -1,5 +1,7 @@
+import path from 'node:path';
 import { type ManagedWorktreeDocument, ManagedWorktreeDocumentSchema } from '../../../contract/state.ts';
 import { WorktreeError } from './errors.ts';
+import { isWithinDirectory } from './policy.ts';
 import type { ManagedWorktree, ManagedWorktreeIntent, WorktreeRemovalIdentity } from './types.ts';
 
 /**
@@ -172,6 +174,48 @@ export function withRemovedManagedWorktree(
       state.worktrees.map(entry => (entry.path === path ? { ...entry, removedAt } : entry)),
       removedAt,
     ),
+  };
+}
+
+/** `target` carried from under `from` to the same place under `to`; a path not under `from` is returned as it was. */
+function carried(target: string, from: string, to: string): string {
+  return isWithinDirectory(from, target)
+    ? path.join(to, path.relative(path.resolve(from), path.resolve(target)))
+    : target;
+}
+
+/**
+ * Every record and unfinished creation whose folders sit under `from`, moved to the same place under `to`: the
+ * repository's common directory, its checkout root, a checkout's own Git directory, where the fork was taken from, an
+ * in-folder checkout and a move's destination. Nothing outside `from` changes, and the identity facts (ownership token,
+ * incarnation) are untouched, so a record keeps proving the checkout it proved before the folder moved.
+ */
+export function withFolderMoved(
+  state: ManagedWorktreeRegistryState,
+  from: string,
+  to: string,
+): ManagedWorktreeRegistryState {
+  const at = (target: string): string => carried(target, from, to);
+  return {
+    worktrees: state.worktrees.map(entry => ({
+      ...entry,
+      path: at(entry.path),
+      repositoryRoot: at(entry.repositoryRoot),
+      commonDir: at(entry.commonDir),
+      gitDir: at(entry.gitDir),
+      sourceCwd: at(entry.sourceCwd),
+      ...(entry.pendingMove === undefined
+        ? {}
+        : { pendingMove: { ...entry.pendingMove, destination: at(entry.pendingMove.destination) } }),
+    })),
+    intents: state.intents.map(intent => ({
+      ...intent,
+      path: at(intent.path),
+      repositoryRoot: at(intent.repositoryRoot),
+      commonDir: at(intent.commonDir),
+      sourceCwd: at(intent.sourceCwd),
+      ...(intent.gitDir === undefined ? {} : { gitDir: at(intent.gitDir) }),
+    })),
   };
 }
 
