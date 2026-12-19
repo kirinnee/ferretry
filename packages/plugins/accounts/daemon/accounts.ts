@@ -19,6 +19,9 @@ import {
 } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 import { accountHintSummary, placeHosts } from '../contract/routes/index.ts';
+
+/** The one sentence a steps proposal carries as its reason: fixed, so no page text can ride in it. */
+const STEPS_WHY = 'The machine read these steps while signing in (kinds and addresses only, no values).';
 import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
@@ -274,6 +277,9 @@ export function buildAccounts(
     accounts,
     chainCovered: async ask => await chain.covers(ask),
     signedIn: async ask => identities.signedIn(ask),
+    proposeSteps: async ask => {
+      await recipes()?.propose?.(ask.ferret, { signIn: ask.signIn }, ask.recipe, STEPS_WHY, undefined, ask.steps);
+    },
     walled: async ask => identities.walled(ask),
     providerHosts: PROVIDER_LOGIN_HOSTS,
     loginLock: new ProfileLoginLock({

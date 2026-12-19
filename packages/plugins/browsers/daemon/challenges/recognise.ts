@@ -247,15 +247,18 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   // the allow button AND says what it asks; a cookie banner's "Accept all" on a sign-in page is neither.
   const asks = /\\b(?:wants? to|would like to|is requesting|requests?|permissions?|authori[sz]e)\\b/i;
   const oauthUrl = /\\/(?:oauth2?|authori[sz]e|consent|grant)\\b|[?&](?:client_id|response_type|scope)=/i.test(location.pathname + location.search);
-  const asking = asks.test(pageText.slice(0, 4000))
-    && [...document.querySelectorAll('button, [role=button], input[type=submit]')].some(each => {
+  const allowing = asks.test(pageText.slice(0, 4000))
+    ? [...document.querySelectorAll('button, [role=button], input[type=submit]')].filter(shown).filter(each => {
       const label = each.innerText || each.value || '';
       if (oauthUrl) return /\\b(?:allow|authori[sz]e|accept|grant)\\b/i.test(label);
       const owner = each.closest('form, [role=dialog]');
       return /\\b(?:allow|authori[sz]e|grant)\\b/i.test(label) && owner !== null && asks.test(owner.innerText || '');
-    });
-  const consent = asking ? [...document.querySelectorAll('main li, form li, [role=dialog] li, [role=listitem]')].filter(shown)
+    }) : [];
+  const asking = allowing.length > 0;
+  // What a screen asks is its list items AND the paragraphs beside them (a scope stated in a <p> is still asked for).
+  const consent = asking ? [...document.querySelectorAll('main li, form li, [role=dialog] li, [role=listitem], main p, form p, [role=dialog] p')].filter(shown)
     .slice(0, 20).map(each => (each.innerText || '').trim().slice(0, 120)) : undefined;
+  const allow = allowing.length === 1 ? path(allowing[0]) : undefined;
   const buttons = [...document.querySelectorAll('a[href], button, [role=button], input[type=submit], input[type=button]')]
     .filter(shown).slice(0, 40).map(element => {
       const label = (element.innerText || element.value || element.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
@@ -265,7 +268,7 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
       return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
-  return { host: location.host, url: location.href, fields, inputs, consent, buttons, text: pageText };
+  return { host: location.host, url: location.href, fields, inputs, consent, allow, buttons, text: pageText };
 }`;
 
 /** A passkey, a security key or "confirm it's you": the page wants a person, so nothing is pressed for them. */
@@ -328,6 +331,7 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
       ...(Array.isArray(read.consent)
         ? { consent: read.consent.filter((line): line is string => typeof line === 'string').slice(0, 20) }
         : {}),
+      ...(nonEmpty(read.allow, 512) ? { allow: read.allow } : {}),
     }),
     passwordForm: fields.some(field => field.role === 'password'),
     fields,

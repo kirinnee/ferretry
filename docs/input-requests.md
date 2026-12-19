@@ -796,22 +796,31 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   (`hosts`), the proposal's pin covers them, the ask shows them, and **auto-apply never applies a proposal that adds a
   host** — it waits for the owner like any other proposal. Declared GAP: no app or `fy` editor sets hosts yet, so a
   recipe that needs approval is bound by approving a ferret's proposal that names them, or over the route.
-- **The recipe reads each step (W1-16, part 1: the reader).** Browsers reads the sign-in page by what each box is FOR and
+- **The recipe reads each step (W1-16).** Browsers reads the sign-in page by what each box is FOR and
   answers one `BrowserLoginFacts.step` (`contract/step.ts`, `daemon/challenges/step-reader.ts`; pure): `username`,
   `password`, `login` (both on one page), `code`, `picker`, `consent` or `unknown`. A box is known by its purpose
   (`autocomplete`) first, then its role words (label, `name`, `id`; a code box by the Vault's own `isCodeBox`), never by a
-  fixed id; a code split over single-digit boxes is one `code` step. A box it cannot tell, one that reads as two things, a
-  sign-up page (a new password), a page that asks for a person (a passkey), a code box next to a password box, a consent
-  screen whose asks it could not list, and a page with nothing to read are `unknown`, each with a fixed reason and never page
-  text. A picker names the entry for the cleared account only when exactly one entry is it. A consent screen's asks are kept
-  as normalised lines. Accounts decides (`daemon/lib/recipe-step.ts`, `decideStep`): fill only when the reading is
-  confident AND the account holds every field the step asks for; choose only the proved entry; go on at consent only when no
-  ask is outside what the owner approved for that screen (`consentExceeds`: nothing approved means the owner decides);
-  anything else is a stop naming the step and why. The order seen is `RecipeStep[]` (`contract/routes/recipe-steps.ts`:
-  origin and kind, each once, newest 12; `recordStep` never writes consent asks, only the owner's approval does). **The one place it acts
-  today:** the recovery raises a sign-in's form only when the reading is not `unknown`; a form the reader could not read is
-  handed to the owner (`hand-over`), nothing raised. **Declared GAP (part 2):** the machine's fills, picks and consent presses
-  still follow the login facts rather than `decideStep`, and the order seen is not yet stored on a sign-in.
+  fixed id; a code split over single-digit boxes is one `code` step. A box it cannot tell, one that reads as two things (a
+  phone box is never a username), a sign-up page (a new password), a page that asks for a person (a passkey), a code box next
+  to a password box, a consent screen whose asks it could not list, and a page with nothing to read are `unknown`, each with a
+  fixed reason and never page text. A picker names the entry for the cleared account only when exactly one entry is it. A
+  consent screen's asks are its list items AND the paragraphs beside them (a scope stated in a `<p>` is still asked for), kept
+  as normalised lines, with the one allow button when exactly one is. **The machine acts on what it reads, and only then**
+  (`daemon/lib/recipe-step.ts`, `decideStep`, used by the guide's `next` in `daemon/lib/recovery.ts`): it raises the Vault's
+  input request for exactly the boxes the reader proved, only when the reading is confident AND the account holds every field the step
+  asks for (a username, a password, a way to make a code); it presses a picker entry only when it is the proved entry for the
+  cleared account AND stays on the picker page's own origin; it presses a consent screen's allow button only when no ask is
+  outside what the owner approved for that exact origin (`consentExceeds`: nothing approved means the owner decides, a screen
+  that asks for MORE stops). Anything else is a stop: the page is handed to the owner and the ferret is told the step and why in
+  a fixed sentence (`stop` on the hand-over). After EVERY step the page is read again and, once it shows the site with nothing
+  left to do, the run ends there on the identity observer's fresh proof, whatever steps the recipe still lists. Every W1-14
+  and W1-15 check stands: the cleared chain, and the exact page and frame origin before any step. **The order seen** (kind
+  and exact origin; a consent screen's lines; never a value) is told to Accounts once per stretch of a run
+  (`BrowserIdentityGuide.seen`) and filed as a PROPOSAL for the owner on the sign-in whose recipe is bound to that origin
+  (`recipeSteps` on the sign-in once approved; `steps` on the proposal): it changes nothing until the owner approves it,
+  auto-apply never applies one, and the pin covers it. The recorded asks of a consent screen are written only by that approval.
+  The proposal (in the app and on the recipe tab) says so in one line, "Approving records these steps: …", with every consent line a
+  screen may ask for, so a widened scope is never approved unseen.
 - **Page text never writes a recipe.** The daemon never reads a recipe off a page, and nothing a page says becomes a
   fact. A recipe changes only by the owner's edit, the owner's approval, or the owner's per-login auto-apply.
 - **GAPs and limits.**

@@ -207,6 +207,17 @@ describe('readStep: unknown stops, never a guess', () => {
     });
   });
 
+  it('should not take a phone box for the username (W1-16 review)', () => {
+    should(readStep(page({ inputs: [box('#t', { type: 'tel', label: 'Phone number' })] }))).deepEqual({
+      kind: 'unknown',
+      why: 'unclear-box',
+    });
+    should(readStep(page({ inputs: [box('#t', { autocomplete: 'tel', label: 'Phone' })] }))).deepEqual({
+      kind: 'unknown',
+      why: 'unclear-box',
+    });
+  });
+
   it('should stop at a page with a code box next to a password box, and at a page with nothing to read', () => {
     should(readStep(page({ inputs: [PASSWORD, CODE] }))).deepEqual({ kind: 'unknown', why: 'mixed' });
     should(readStep(page())).deepEqual({ kind: 'unknown', why: 'no-step' });
@@ -266,6 +277,21 @@ describe('what the page answered (recogniseLogin)', () => {
       kind: 'consent',
       asks: ['read your email'],
     });
+  });
+
+  it('should carry the one allow button the page named, and none when it named none', () => {
+    should(read({ consent: ['Read your email'], allow: '#allow' })?.step).deepEqual({
+      kind: 'consent',
+      asks: ['read your email'],
+      allow: '#allow',
+    });
+    should(readStep(page({ consent: ['Read your email'] }))).deepEqual({ kind: 'consent', asks: ['read your email'] });
+  });
+
+  it('should have the page read the scopes stated in paragraphs beside the list, and one allow button', () => {
+    const source = loginEvidenceSource([]);
+    should(source).containEql('main p, form p, [role=dialog] p');
+    should(source).containEql('allowing.length === 1');
   });
 
   it('should have the page read the boxes and consent lines it is asked for, never a value', () => {

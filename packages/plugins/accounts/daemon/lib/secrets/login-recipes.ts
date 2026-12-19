@@ -5,6 +5,7 @@ import {
   type LoginRecipeProposal,
   type LoginRecipeProposed,
   type Place,
+  type RecipeStep,
   placeKeys,
   placeWords,
   type SignInId,
@@ -137,6 +138,7 @@ function proposalPin(signIn: SignInSummary, proposal: LoginRecipeProposal): stri
         proposal.base ?? null,
         proposal.recipe,
         proposal.hosts ?? null,
+        proposal.steps ?? null,
       ]),
     )
     .digest('hex');
@@ -180,6 +182,7 @@ export class LoginRecipeService {
     recipe: string,
     why: string,
     hosts?: readonly string[],
+    steps?: readonly RecipeStep[],
   ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }> {
     const { signIn, account } = await this.resolve(target);
     await this.assertNoValue(recipe);
@@ -189,6 +192,7 @@ export class LoginRecipeService {
       recipe,
       ...(signIn.recipe === undefined ? {} : { base: signIn.recipe }),
       ...(hosts === undefined ? {} : { hosts: [...hosts] }),
+      ...(steps === undefined ? {} : { steps: steps.map(step => ({ ...step })) }),
       why,
       sessionId,
       proposedAt: this.ports.clock.now(),

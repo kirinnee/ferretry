@@ -346,6 +346,7 @@ function signInSummary(
     ...(signIn.recipe === undefined || signIn.recipeBy === undefined ? {} : { recipeBy: signIn.recipeBy }),
     ...(signIn.autoApplyRecipe === true ? { autoApplyRecipe: true } : {}),
     ...recipeHostsOf(signIn),
+    ...(signIn.recipeSteps === undefined ? {} : { recipeSteps: [...signIn.recipeSteps] }),
     ...(signIn.observed === undefined ? {} : { observed: [...signIn.observed] }),
     ...(signIn.proposals === undefined ? {} : { proposals: [...signIn.proposals] }),
     createdAt: signIn.createdAt,
@@ -1270,7 +1271,12 @@ function proposeOn(
   proposal: LoginRecipeProposal,
 ): { readonly applied: boolean; readonly dropped: readonly LoginRecipeProposal[] } {
   // Auto-apply is the owner's yes to a recipe's TEXT. A host the recipe is not bound to is a loosening it never covers: it waits.
-  if (signIn.autoApplyRecipe === true && !addsHosts(recipeBinding(signIn), proposal.hosts)) {
+  // The order seen (W1-16) is the same: only the owner's own approval writes it.
+  if (
+    signIn.autoApplyRecipe === true &&
+    proposal.steps === undefined &&
+    !addsHosts(recipeBinding(signIn), proposal.hosts)
+  ) {
     draft.signIns[id] = { ...withRecipe(signIn, proposal.recipe, draft.at), recipeBy: 'ferret' };
     return { applied: true, dropped: [] };
   }
@@ -1319,6 +1325,7 @@ function decideOn(
           return {
             ...owned,
             ...(proposal.hosts === undefined ? {} : { recipeHosts: [...proposal.hosts] }),
+            ...(proposal.steps === undefined ? {} : { recipeSteps: proposal.steps.map(step => ({ ...step })) }),
             updatedAt: draft.at,
           };
         })()

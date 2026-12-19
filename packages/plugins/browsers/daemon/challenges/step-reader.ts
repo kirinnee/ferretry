@@ -23,7 +23,7 @@ const NOT_A_BOX = new Set(['hidden', 'checkbox', 'radio', 'submit', 'button', 'i
 /** A search box (type, role or the word) is never a sign-in box. */
 const SEARCH_WORD = /(?:^|[^a-z])search/iu;
 const USER_WORD = /user|e-?mail|log-?in|account|identifier|phone/iu;
-const USER_PURPOSE = new Set(['username', 'email', 'tel', 'webauthn']);
+const USER_PURPOSE = new Set(['username', 'email', 'webauthn']);
 
 /** A masked box that names a PIN, token, OTP, passcode or TAN: not the account password (`spinner` and `pinterest` do not match). */
 const OTHER_SECRET_WORD = /(?:^|[^a-z])(?:pin|token|otp|passcode|tan)(?:[^a-z]|$)/iu;
@@ -65,6 +65,8 @@ function boxed(input: BrowserStepInput): Boxed | undefined {
   }
   const words = [input.label, input.name, input.id].filter((word): word is string => word !== undefined);
   if (input.role?.toLowerCase() === 'searchbox' || words.some(word => SEARCH_WORD.test(word))) return undefined;
+  // A phone number box is not a username (W1-16 review): the page asks for something else, so it is unclear, never typed into.
+  if (type === 'tel' || purpose.some(each => each.startsWith('tel'))) return 'unclear';
   if (purpose.includes('one-time-code')) return at('code');
   if (purpose.some(each => USER_PURPOSE.has(each))) return at('username');
   const code = isCodeBox(attributesOf(input));
@@ -90,7 +92,9 @@ export function readStep(page: BrowserStepEvidence): BrowserStepReading {
   if (page.consent !== undefined) {
     if (fields.length > 0) return { kind: 'unknown', why: 'mixed' };
     const asks = asksOf(page.consent);
-    return asks.length === 0 ? { kind: 'unknown', why: 'consent-unread' } : { kind: 'consent', asks };
+    return asks.length === 0
+      ? { kind: 'unknown', why: 'consent-unread' }
+      : { kind: 'consent', asks, ...(page.allow === undefined ? {} : { allow: page.allow }) };
   }
   if (fields.length === 0) {
     const entries = page.buttons.filter(each => each.auth === true);
