@@ -471,3 +471,46 @@ describe('appOriginChoice (the address a plan card link is built on)', () => {
     should(choice.refused).containEql(why);
   });
 });
+
+describe('worker kind on the wire (W1)', () => {
+  const worker = {
+    id: deviceId,
+    name: 'build box',
+    platform: 'worker',
+    createdAt: '2026-12-18T12:00:00.000Z',
+    lastSeenAt: '2026-12-18T12:00:00.000Z',
+    idleExpiresAt: '2027-01-17T12:00:00.000Z',
+    grants: FULL_DEVICE_GRANTS,
+  };
+
+  it('W25 reads a worker as a paired device, and refuses a platform it does not know', () => {
+    should(PairedDeviceSchema.safeParse(worker).success).be.true();
+    should(PairedDeviceSchema.safeParse({ ...worker, platform: 'service' }).success).be.false();
+  });
+
+  it('W26 takes a kind of device or worker on a mint request, and a worker names no grant set', () => {
+    should(PairingCodeMintRequestSchema.parse({ kind: 'worker' })).deepEqual({ kind: 'worker' });
+    should(PairingCodeMintRequestSchema.parse({ kind: 'device', grants: 'limited' })).deepEqual({
+      kind: 'device',
+      grants: 'limited',
+    });
+    should(PairingCodeMintRequestSchema.safeParse({ kind: 'worker', grants: 'full' }).success).be.false();
+    should(PairingCodeMintRequestSchema.safeParse({ kind: 'robot' }).success).be.false();
+  });
+
+  it('W27 can answer a worker mint with grants none, which no REQUEST may ask for', () => {
+    should(PairingCodeMintRequestSchema.safeParse({ grants: 'none' }).success).be.false();
+    const answer = PairingCodeMintResponseSchema.parse({
+      pairingId,
+      code: '7F3K-Q2ND',
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      expiresAt: '2026-12-18T12:02:00.000Z',
+      daemonId,
+      daemonName: 'workstation',
+      refusal: 'wildcard-bind',
+      grants: 'none',
+      kind: 'worker',
+    });
+    should(answer.kind).equal('worker');
+  });
+});
