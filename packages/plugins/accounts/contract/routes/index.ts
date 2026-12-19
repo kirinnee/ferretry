@@ -12,6 +12,7 @@ export * from './phone-approval.ts';
 export * from './recipe-hosts.ts';
 export * from './secure-copy.ts';
 export * from './sha256.ts';
+export * from './sign-in-grant.ts';
 export * from './sign-in-rules.ts';
 export * from './sign-in-tree.ts';
 export * from './task-plan.ts';

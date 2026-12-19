@@ -148,7 +148,11 @@ export function signInApprovalCard(
   if (!ask.success) return null;
   const card = signInApprovalRefOfKey(ask.data.raiseKey);
   const { ferret, subject, why, context } = ask.data;
-  if (daemon !== undefined && ask.data.ask !== undefined && requestCardOf(ask.data.raiseKey) !== undefined)
+  if (
+    daemon !== undefined &&
+    ask.data.ask !== undefined &&
+    (requestCardOf(ask.data.raiseKey) !== undefined || card?.kind === 'sign-in-grant')
+  )
     return <OpenRequest daemon={daemon} ask={ask.data.ask} subject={subject} why={why} />;
   if (card !== undefined) {
     if (card.kind === 'two-factor-seed')

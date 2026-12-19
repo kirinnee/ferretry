@@ -150,6 +150,13 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
       );
   }
 
+  async read(id: string): Promise<{ readonly revision: number; readonly raisedAt: string } | undefined> {
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return undefined;
+    const full = await this.reads.show(parsed.data).catch(() => undefined);
+    return full?.state === 'open' ? { revision: full.version, raisedAt: full.at } : undefined;
+  }
+
   async isOpen(id: string): Promise<boolean> {
     const parsed = AskIdSchema.safeParse(id);
     if (!parsed.success) return false;

@@ -59,6 +59,8 @@ import {
   VaultCopyRunner,
 } from './adapters/secure-copy/index.ts';
 import { JustInTimeGrants } from './lib/just-in-time/service.ts';
+import { signInGrantRoutes } from './lib/runtime/mounts/sign-in-grants.ts';
+import { routeHandlers } from './lib/http/routes.ts';
 import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
 import {
   JustInTimeGrantAsksAdapter,
@@ -337,6 +339,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   return {
     ...half,
+    routes: { ...half.routes, ...routeHandlers(signInGrantRoutes(justInTime, core.signInApproval)) },
     recipes,
     grants,
     justInTime,

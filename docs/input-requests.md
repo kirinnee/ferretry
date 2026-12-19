@@ -1792,7 +1792,7 @@ reads the chain's root and nodes from `chainAsk` and raises its own request, whi
 
 Design: [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/) (owner ruling 17 Dec 2026). Before a ferret signs in through
 a chain in a browser profile it needs **one yes for that chain**. The yes is a plain yes or no in the Requests modal: **no passkey by
-default**, the unlocked phone is the check. (The modal's request view is a later piece; this is the daemon half, `daemon/lib/just-in-time/`.)
+default**, the unlocked phone is the check. The daemon half is `daemon/lib/just-in-time/`; the request in the Requests modal is described last, below.
 
 - **One request per ferret, profile and chain root**, raised by the daemon under `accounts.sign-in-grant:<ferret>:<profile>:<root
 sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words name the sites, never an account). It is a
@@ -1834,7 +1834,30 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
   terminal, reveal or export, a plugin install) always take a passkey, whatever this says.
 - **The account switch comes first**: see [The account switch](#the-account-switch).
 - **Asks approves nothing.** The owner's yes or no reaches `JustInTimeGrants.answer`, never Asks' generic answer; the route that calls
-  it (and checks the passkey proof at `passkey` strength) comes with the modal request.
+  it is below.
+
+**The grant in the Requests modal** (W1-9; Accounts registers it as its own request kind beside the sign-in kind, so Asks draws the
+queue and Accounts draws and answers it). Design: [The modal](https://ferretry-secrets.pages.dev/grant/#modal).
+
+- **One screen says which ferret wants which accounts, on which site and profile.** The header line is the sign-in kind's (ferret, then the
+  account and site the chain ENDS at, then the profile); every word comes from what the daemon lists (ids, labels, places), never the
+  ask's text. A chain lists **every sign-in, root first**, and takes **one Yes for all of it**. A grant waits on a blocked ferret, so it
+  comes after a code and before a suggestion. The ask page keeps the daemon's words and a button that opens the modal on that ask.
+- **Two person routes**, both `secrets.use` (a request names accounts): `GET /v1/sign-in-grants` lists the open requests (ask id, the revision
+  Asks holds now, ferret, profile, root, strength, the steps root first, and any first-seen forms) and `POST /v1/sign-in-grants/:ask/answer`
+  takes the yes or no. A ferret is refused `owner_only` on both, and no tool, verb or generic ask answer reaches the grant.
+- **The yes sends what the screen SHOWED**: the ask, the revision and the sign-ins it listed. A moved request (merged and re-worded, edited in the
+  agenda, or closed and raised again) answers `changed`: nothing is granted and the modal reads the list again and draws the request that
+  stands now. A request that has ended is answered as gone.
+- **Strength.** `app` (the default) is a plain Yes / No. At `passkey` the app asks the shell's one passkey prompt for the act
+  `approve-sign-in-grant` right after the yes and sends nothing if it is dismissed (a device that cannot ask offers no yes and says why);
+  the route then claims that one fresh proof, lazily, so a stale yes or a no spends none ([grants.md](grants.md#a-just-in-time-grant-is-not-a-device-grant)).
+  The owner at the machine (the ungoverned admin token) is the check itself. A yes at `off` strength never reaches the modal, because no
+  request is raised.
+- **A first-seen sign-in form shows a picture**, approved by the same yes and never asked again for that form. The screen draws a form's
+  picture (`forms`: the sign-in it belongs to and a PNG) as soon as the daemon lists one. **Declared GAP:** nothing lists one yet. The daemon
+  half that SEES a form (the recipe that reads each page, W1-16) and keeps which forms were approved ("never again") comes with it, so
+  today `forms` is always empty and the screen shows no picture.
 
 ### The account switch
 
