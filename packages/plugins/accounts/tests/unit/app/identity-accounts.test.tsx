@@ -6,9 +6,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ReactNode } from 'react';
 import type { TestHost } from '@ferretry/kernel/testing';
-import { IdentityAccounts, signedInWords } from '../../../app/features/accounts/identity-accounts.tsx';
+import { IdentityAccounts } from '../../../app/features/accounts/identity-accounts.tsx';
 import { identityAccountsPanel } from '../../../app/surfaces.tsx';
-import type { IdentityLinkRow } from '../../../contract/routes/index.ts';
 import { graphWorld, OTHER_PASSWORD, PASSWORD } from '../../support/daemon/graph-world.ts';
 import { clientOver } from '../../support/app/daemon-client.ts';
 import { mount } from '../../support/app/dom.ts';
@@ -21,19 +20,23 @@ afterEach(async () => {
 });
 
 const lines = (root: ParentNode): (string | null)[] =>
-  [...root.querySelectorAll('[data-identity-account]')].map(node => node.textContent);
+  [...root.querySelectorAll('[data-sign-in-line]')].map(node => node.textContent);
 
 describe('signed-in accounts under an identity', () => {
-  it('should list, under `work`, what the daemon noticed there: each account, who it goes through and the host', async () => {
+  it('should draw, under `work`, the tree the daemon built: Google at the root, GitHub under it, each tagged with account and profile', async () => {
     const w = await graphWorld();
     hosts.push(w.h);
     const mounted = await mount(<IdentityAccounts client={clientOver(w.h) as never} identity="work" />);
     await settle();
     try {
-      expect([...lines(mounted.container)].sort()).toEqual([
-        'GitHub via Google alice · github.com',
-        'Google alice · accounts.google.com',
+      expect(lines(mounted.container)).toEqual([
+        'accounts.google.com · Google alice · work',
+        'github.com · GitHub · work',
       ]);
+      const depths = [...mounted.container.querySelectorAll('[data-sign-in-depth]')].map(node =>
+        node.getAttribute('data-sign-in-depth'),
+      );
+      expect(depths).toEqual(['0', '1']);
       expect(mounted.container.textContent).toContain('Signed-in accounts');
       expect(mounted.container.textContent).not.toContain(PASSWORD);
       expect(mounted.container.textContent).not.toContain(OTHER_PASSWORD);
@@ -70,7 +73,7 @@ describe('signed-in accounts under an identity', () => {
       await refused.unmount();
       await late.unmount();
     }
-    answer({ v: 1, links: [] });
+    answer({ v: 1, trees: [] });
     await settle();
   });
 
@@ -79,13 +82,13 @@ describe('signed-in accounts under an identity', () => {
     const client = {
       call: async (route: string, init?: { readonly quiet?: boolean }) => {
         seen.push({ route, quiet: init?.quiet === true });
-        return { v: 1, links: [] };
+        return { v: 1, trees: [] };
       },
     } as never;
     const mounted = await mount(<IdentityAccounts client={client} identity="work" />);
     await settle();
     try {
-      expect(seen).toEqual([{ route: 'GET /v1/accounts/identity-links', quiet: true }]);
+      expect(seen).toEqual([{ route: 'GET /v1/accounts/sign-in-trees', quiet: true }]);
     } finally {
       await mounted.unmount();
     }
@@ -96,7 +99,7 @@ describe('signed-in accounts under an identity', () => {
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on('unhandledRejection', onUnhandled);
     const bad = await mount(
-      <IdentityAccounts client={fakeClient(() => ({ v: 1, links: 'not a list' })).client} identity="work" />,
+      <IdentityAccounts client={fakeClient(() => ({ v: 1, trees: 'not a list' })).client} identity="work" />,
     );
     await settle();
     try {
@@ -108,18 +111,8 @@ describe('signed-in accounts under an identity', () => {
     }
   });
 
-  it('should leave a terminal place out and name a link by its account alone when it has no host', () => {
-    const row = (place: object, via?: object) =>
-      ({ account: { id: 'A', label: 'Account' }, place, ...(via === undefined ? {} : { via }) }) as IdentityLinkRow;
-    expect(signedInWords(row({ kind: 'terminal', tool: 'ssh', host: 'build', dest: 'x' }))).toBe('Account');
-    expect(signedInWords(row({ kind: 'site', domains: [], match: [] }))).toBe('Account');
-    expect(signedInWords(row({ kind: 'site', domains: ['a.test'], match: [] }, { id: 'G', label: 'Google' }))).toBe(
-      'Account via Google · a.test',
-    );
-  });
-
   it('should be the slot’s panel: the identity rides beside the subject, and a panel without one draws nothing', async () => {
-    const Panel = identityAccountsPanel(fakeClient(() => ({ v: 1, links: [] })).client) as (
+    const Panel = identityAccountsPanel(fakeClient(() => ({ v: 1, trees: [] })).client) as (
       props: Record<string, unknown>,
     ) => ReactNode;
     const some = await mount(<Panel identity="work" />);

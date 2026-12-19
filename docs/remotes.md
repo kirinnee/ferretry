@@ -1,0 +1,203 @@
+# Remote machines: the worker link
+
+A **worker** is another machine that dials in to this one: a paired record of its own kind
+([pairing.md](pairing.md#workers-another-machine-that-dials-in), `platform: "worker"`, every grant off). The `remotes` plugin
+(`packages/plugins/remotes`) owns the one socket it dials and the registry of workers whose links are up. What runs over a
+link (a phone screen, a remote browser, a proxy switch) belongs to the piece that uses it.
+
+## The link
+
+`GET /v1/remotes/link` is a **stream session** ([relay-protocol.md](relay-protocol.md) §14), so it rides the relay (or a direct
+socket) like any stream. Its route declares `principal: 'worker'`: Gate admits a registered worker there and nobody else, and
+refuses that worker on every other route ([grants.md](grants.md#a-worker-machine-reaches-only-its-own-route)). The accept asks
+again that the session proved a device; the worker's id is **the device id the session proved**, never a word of its hello.
+
+| Frame                          | Meaning                                                                                                                          |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| worker → daemon, text, first   | `{"t":"hello","protocol":"ferretry-remotes/1","name":"…","capabilities":[…]}`; within 10 s of the stream opening                 |
+| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}`                                                         |
+| either way, binary, after it   | the [worker capability channel](#the-worker-capability-channel): length-prefixed frames, in `data` frames, read once and bounded |
+| a text frame after the welcome | a protocol error: the link closes                                                                                                |
+
+**Capabilities** are `android`, `ios`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
+name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
+the link closes `4400` and the close reason is the sentence (a close discards what is still queued, so a separate message
+would never arrive). A binary frame before the hello and no hello inside the deadline (`4408`) close it too. Nothing about a
+worker is kept until its hello is accepted.
+
+## The registry
+
+One entry per worker, in memory (a restart starts empty; every worker redials). A worker that links again **replaces** its
+older link (`4409`), so a reconnect is never refused by its own ghost. A new worker past 64 links is refused (`4429`).
+
+`GET /v1/remotes` lists the live workers (id, the name it calls itself, capabilities, when the link came up). It is a person's
+read of `fleet.use`; a worker, a ferret and a warden never reach it.
+
+## Revoke
+
+Revoking or idle-expiring a worker ends its link with `4403`, the refusal a revoked device gets everywhere
+([relay-protocol.md](relay-protocol.md)), and removes it from the list. Two things do it, in either order: the session layer
+ends the device's sessions, and the plugin hears `access.devices-changed` (`revoked`, `expired`) and ends the link itself.
+Tabs a worker's machine owns end with its link (a later piece subscribes through the registry's `onLinked` and the link's end).
+
+## The Machines list (app and `fy remote`)
+
+**Settings › Machines** and `fy remote list` show the same list, joined by `contract/machines.ts`: the workers **registered** (Access's
+paired records with `platform: 'worker'`, from `GET /v1/pair/devices`) with the ones **linked now** (`GET /v1/remotes`). A linked worker
+shows an online dot and the chips for what it said it can run. A registered worker with no link shows offline and when it was last seen,
+with no chips: the daemon keeps no capability list for a link that is down. An offline row offers **Start it**, the owner's own steps for a
+stopped machine. Ferretry never starts one and holds no cloud key.
+
+- **Revoke** asks once, naming the machine, then calls Access's `DELETE /v1/pair/devices/:deviceId`; the link ends with `4403` as above.
+  `fy remote revoke <name|id>` asks by typing `revoke` and refuses off a terminal without `--yes`.
+- **Add machine** mints a worker code (`POST /v1/pair/code` with `kind: 'worker'`), which the app can only do behind a passkey step-up
+  the carrier raises by itself. The screen shows the full pairing link as ONE install line, `fyw register '<link>'`, a QR drawn in the
+  page, and a two-minute countdown. The code lives in component state only: the link and its line are `aria-hidden`, the QR's name never
+  says what it encodes, and the page holds the pairing-screen marker while the code shows ([pairing.md](pairing.md)). No relay, no link:
+  the screen says so instead of showing a line that cannot work.
+
+## The bus transport
+
+The bus engine does not know what carries it. The plugin's `StreamByteLink` is a byte link (the five calls the kernel's own
+stdio, socket and message-port links implement) over the stream's `data` frames; the host link (FT-4) puts the kernel's framed
+transport on top of it, so the length prefix, the size cap (`too-large`) and the `malformed` close stay the bus's own. A plugin
+does not import the kernel's engine, which is why the link is handed over as bytes. A bus byte is **never dropped**: a session
+drops a binary frame it is backed up on, so the link takes no more while more than 256 KiB wait in the session, answers `0`, and
+says `onWritable` when there is room. The registry hands each new worker's `bytes` to its listeners synchronously, before the link
+reads another frame, so a listener sees the worker's first bytes.
+
+## The worker program: registering
+
+`fyw register <link>` (`packages/plugins/remotes/agent`, compiled per target beside `fyd`; its name is the `bin` key of the
+package, never typed twice) is how a machine becomes a worker. It takes the **whole pairing link** that Add machine shows, not the bare
+code: the link carries the daemon's fingerprint, and the worker proves the daemon against it before the code leaves the machine
+([relay-protocol.md](relay-protocol.md) §14, pair mode). A bare code is refused with a sentence saying so.
+
+1. It creates and checks the key directory (`0700`, yours) **before anything leaves the machine**, so a directory that cannot hold the
+   key never spends the code. Then it reads the hosted relay's advertisement (the same read the browser makes) and opens a sealed `pair` session through the
+   rendezvous, using the app's own client (`/app/pair-client`, a leaf entry over `pairOnLeg`, not a copy). **It dials out
+   only**: it never listens, and it never tries the daemon's own address, which from another machine may be a private address that is
+   someone else's. A relay switched off or unreadable is a sentence and a non-zero exit.
+2. It generates an Ed25519 key, redeems the worker code with the public half, and checks the daemon's sealed answer names the daemon the
+   link named.
+3. It saves the key **once**: `identity.json` at `0600` in a `0700` directory (`$FYW_HOME`, else `$XDG_CONFIG_HOME/fyw`, else `~/.config/fyw`), written under a temporary name (removed on any failure) and hard-linked into place, so a second register can never replace the first (that
+   would orphan the daemon's record of this machine). The private key is non-extractable in memory after that export, and is never
+   printed, logged or put in an error.
+
+**It refuses to start on an exposed key file.** Any command first reads the key file and refuses, with a sentence naming the path
+and the mode, a file or directory another user can read, one owned by someone else, or a link: tightening the mode afterwards would not
+un-read a key somebody may already have, so the person is told to remove the machine in the app and register again. A damaged file is
+refused without quoting it.
+
+A wrong, spent or expired code is one sentence and exit 1; nothing is saved. A session that ends after the code was sent says the
+machine may be registered without a key here, and to remove it in the app.
+
+## The worker program: staying connected
+
+`fyw run --offer <what this machine can run>` opens the link with the key `register` saved and stays. `--offer` is a comma list of
+`android`, `ios`, `watchos`, `browser`, `proxy` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
+`Say what this machine can run: fyw run --offer <…>` instead of guessing.
+
+- **Every dial starts from the file.** It reads the key (and refuses an exposed one, as above), reads the relay's advertisement
+  again (it may have moved while this machine was off), opens the app's own stream session
+  (`SessionTransport`, through `/app/pair-client`) to `GET /v1/remotes/link`, says hello and waits for the welcome (15 s).
+- **A drop dials again**, after a drop of the link, a restart of the daemon or the rendezvous (`4404`), no network, or a reboot (the
+  service below starts it again). The wait is `min(60 s, 1 s · 2ⁿ)` with jitter in its upper half, so many workers that lost one
+  rendezvous together do not come back in the same second. A link that stayed up **30 s** starts the schedule over; one that came
+  up and dropped at once does not, so a flapping daemon is dialled less often, not more.
+- **It stops for good, says why in one sentence, and never dials again** on exactly these:
+  - `4403` — the machine was removed in the app (heard on an open link, or as the refusal of the first dial after a reboot). Another dial
+    would be a refused proof against the daemon that removed it. Register again with a new code to use the machine again.
+  - `4409` — another copy of this worker linked in this one's place. Dialling back would replace that copy, which would dial back:
+    two copies fight for ever. One copy per machine.
+  - an unusable key file (exposed, damaged, gone). Waiting does not fix it; the sentence says what does.
+- Anything else (`4429` the daemon is full, `4408`, `4400`, a refused hello) is retried on the same schedule, and the log line names the reason.
+- **Exit status.** `0` after a stop by signal; `78` (`EXIT_FINAL`) after any of the three stops above and after a refused setting; `1` for a bug.
+  The service definitions below stop restarting on `78`.
+
+## The worker program: running as a service
+
+`fyw install --offer …` keeps `fyw run` going across logins and reboots; `fyw uninstall` undoes it. It runs **as you**: Linux gets a
+systemd **user** unit (`~/.config/systemd/user/fyw.service`), macOS a **LaunchAgent**
+(`~/Library/LaunchAgents/com.ferretry.fyw.plist`, a login item). A run as root is refused with a sentence; nothing here writes outside your home,
+asks for `sudo` or a password.
+
+- **Both names are derived** — the unit from the package's `bin` key, the label from the product name and that key — never typed.
+- **Install is idempotent**: the same definition is the same file, and enabling it twice changes nothing. It needs a registered
+  machine (`fyw register` first) and carries `FYW_HOME` / `FYW_NAME` from the shell that installed it, so the service finds the same key.
+- **Restart policy.** Linux: `Restart=on-failure` with `RestartPreventExitStatus=78`, so a crash returns and a final stop does not.
+  macOS: `KeepAlive` on `Crashed` only (launchd cannot prevent by status), so a final stop stays stopped, and so does a plain bug exit.
+- **Uninstall removes only what install wrote.** Each file starts with a marker line; a file at that path without it is left alone and
+  said so. The key file and the machine's registration are untouched: remove the machine in the app to forget it.
+- **Linux and logging out.** A user unit runs while you are logged in, or while lingering is on; `fyw install` tells you the one command
+  for that (`loginctl enable-linger $USER`) and does not run it, since it may ask for a password.
+
+`fyw` ships with the daemon: the release archives, the Linux packages, the Homebrew cask and the Nix package carry it (named from the
+Remotes package's `bin`, like `fyd-browser-worker`).
+
+## The worker capability channel
+
+After the welcome, the link's binary frames are **the capability channel** (`contract/channel.ts` is the one place that cuts it into frames and
+says what a frame may mean, so the daemon's reader and the worker's writer cannot drift):
+
+```
+u32 big-endian N (1 ≤ N ≤ MAX_FRAME_BYTES), then N bytes: u8 kind, then the payload
+kind 1  message  UTF-8 JSON, at most 64 KiB, one of two closed tables (daemon → worker, worker → daemon)
+kind 2  picture  worker → daemon only: u8 idLength, the phone id, u32 serial, u16 width, u16 height, a JPEG (at most 1 MiB)
+```
+
+**A reader fails closed.** A length that is zero or over the cap, an unknown kind, JSON that does not parse against its table, a picture that
+is not a JPEG: the channel ends and the link closes `4400` (`badChannel`). It holds at most one frame's bytes while one arrives, and joins a
+frame once, when whole. Remotes lends other plugins the links' bytes through `RemotesPort` (who is linked, each link's `bytes`, what it
+offered); **one plugin reads a link's channel** (Devices today).
+
+## Phone screens: the Devices plugin
+
+`packages/plugins/devices` is the daemon half of the phone screen
+([design](https://ferretry-surfaces.pages.dev/devices/)); the phone itself runs on the worker, never here.
+
+- **The list.** A worker says `phones` (the whole list, every time; at most 16: id, kind, name, shape). A phone whose kind the worker did not
+  offer in its hello is not listed, and a phone that leaves the list ends its screen. `GET /v1/devices`.
+- **Open and close** (`device.configure`). `POST /v1/devices/:worker/:phone/open` asks the worker to start capturing and waits for its answer
+  (10 s, then "did not answer in time"); at most 8 phones are open on a machine. An offline worker, a phone not listed, a worker that refuses
+  (its one-line sentence is passed on) and a worker that goes away mid-act each refuse with a sentence. `close` tells every screen and the worker.
+- **The stream** (`device.use`). `GET /v1/devices/:worker/:phone/stream`, person-only: pictures down, a person's touch, keys and typing up as
+  small JSON (`touch` down/move/up with a pointer 0-9 for real multi-touch, `key`, `text`). **Newest wins and memory is bounded**, the
+  browser's rules: a screen holds at most one picture waiting (a newer one replaces it), pictures leave at most every 66 ms and only into a
+  stream with nothing buffered, a picture the transport dropped part-way is sent again whole under a new serial, and a screen that attaches
+  late is handed the newest picture at once. At most 4 screens watch one phone. Input to a worker that is not keeping up is **refused**
+  ("catching up"), never queued past 64 KiB.
+- **The text tree** (`device.use`). `GET …/tree`: rows of reference, role, label, bounds, actions, at most 500, read inside one redaction scope.
+- **Take over / hand back** (`device.use`). `POST …/control` `{act}`: while a person holds a phone an agent is refused with a sentence; a person
+  always may drive. Audited `phone.opened`, `phone.closed`, `phone.control` (ids only).
+- **Who may call.** Every route and the stream ask the `device` grant (and the passkey unlock for a governed device) and are `caller: 'person'`.
+  **A ferret is not admitted yet**: a ferret credential holds no grants, so a route open to it would drive a phone with no `device` grant at all.
+  The agent door is the agent tools of the design's build order, behind the owner's "what agents may control" switch; the take-over rule for an
+  agent is built and tested for them.
+- **Declared gaps.** A picture cannot be masked: test accounts only, until hiding is designed (the design page says so). Nothing yet draws the
+  stream (the app tab is its own piece) or answers the worker's side (the Android and Apple drivers are theirs): the contract and a fake worker
+  over a real link are what is proved.
+
+## Key rotation (the worker's half)
+
+A key a daemon wants replaced is replaced without a moment where the worker has no key or two. The replacement is **kept beside** the
+identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's answer settles it:
+`rotated` renames it over `identity.json` in one atomic step; `refused` deletes it; **no answer** keeps both, and the session transport
+tries the pending key once when the old one is refused (the browser's own recovery), promoting it when that opens. The NEW key signs
+`deviceRotateMessage` over the session that carries it, so it can never be replayed in another session or for another device.
+
+## Declared gaps
+
+- **Nothing asks a worker to rotate yet.** Rotation rides a passkey ceremony (`POST /v1/unlock`, `/v1/step-up`) and Gate refuses a worker
+  on every route but its link, so there is no route a worker could carry a rotation on. The worker's half above is built and tested
+  (`agent/rotate.ts`); the worker-principal route that accepts a rotation (an Access change) is its own security-reviewed piece. Until
+  then the daemon never forces a worker to rotate, so a worker's key lives until it is removed.
+- **A standalone `fy` update does not replace `fyw`.** The updater swaps `fy` and `fyd` today; a worker is updated by installing the new
+  release (its service picks up the new binary on its next start).
+- **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
+  (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
+- **The bus engine is not on the link yet.** The link's binary frames carry the worker capability channel below (phone screens), which is deliberately small and stands where the bus will be; `fyw run` still ignores binary frames until the worker's own driver pieces read them. When FT-4 puts the bus on the link, this channel becomes one of its methods rather than a second reader of the same bytes.
+- **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
+  flapping worker would flood the bounded log.
+- **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`
+  and `launchctl` themselves were not run in CI.

@@ -46,10 +46,14 @@
 import {
   type CapabilityGrants,
   DAEMON_CAPABILITIES,
+  DEFAULT_DEVICE_FORM,
   type DaemonId,
   DaemonIdentityViewSchema,
+  type DeviceForm,
   type DeviceGrantsPatch,
   DeviceGrantsPatchSchema,
+  type DeviceUnlockPatch,
+  DeviceUnlockPatchSchema,
   type PairedDevice,
   PairedDeviceIdSchema,
   type PairedDevicesView,
@@ -62,6 +66,7 @@ import {
   type PairingGrantSet,
   type PairingId,
   PairingIdSchema,
+  type PairingKind,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type StepUpDemand,
@@ -83,13 +88,13 @@ import {
   parseOptionalBody,
   type RouteContext,
 } from '../wire.ts';
-import { type DeviceGrantOutcome, GrantError, isGovernedCaller } from '../grants/index.ts';
+import { type DeviceGrantOutcome, type DeviceUnlockOutcome, GrantError, isGovernedCaller } from '../grants/index.ts';
 
 export interface PairingSubsystem {
   /** This daemon's id: the fingerprint its pairing QR carries. */
   readonly daemonId: DaemonId;
-  /** A live code, replacing any code still outstanding, for a device that will hold `grants`. */
-  mint(grants: PairingGrantSet): PairingCodeMintResponse;
+  /** A live code, replacing any code still outstanding, for a device that will hold `grants` and be `form` — or, for a `worker`, none and no form. */
+  mint(grants: PairingGrantSet, form: DeviceForm, kind?: PairingKind): PairingCodeMintResponse;
   status(pairingId: PairingId): PairingCodeStatusResponse | undefined;
   /** Ends a minted code early. `undefined` when this daemon never minted that id. */
   revoke(pairingId: PairingId): PairingCodeStatusResponse | undefined;
@@ -119,6 +124,20 @@ export interface DeviceGrantSubsystem {
     presentation: CapabilityPresentation,
     claimFresh?: () => boolean,
   ): Promise<DeviceGrantOutcome>;
+}
+
+/**
+ * Changing one device's unlock and form (owner ruling 2026-12-17). `DeviceUnlockService` satisfies it. The route demands
+ * only `pairing.use` at the boundary — turning the unlock ON is free — and the loosening (OFF) is judged inside.
+ */
+export interface DeviceUnlockSubsystem {
+  change(
+    deviceId: string,
+    patch: DeviceUnlockPatch,
+    presentation: CapabilityPresentation,
+    caller: { readonly deviceId?: string },
+    claimFresh?: () => boolean,
+  ): Promise<DeviceUnlockOutcome>;
 }
 
 /**
@@ -211,7 +230,30 @@ function deviceGrantRefusal(error: unknown): never {
   throw error;
 }
 
-export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSubsystem): readonly ApiRoute[] {
+/** The refusal a host command line gets for `pair --worker`: the sentence names the app, the one place it can be done. */
+const WORKER_FROM_APP_SENTENCE =
+  'a worker machine is registered from the app, with your passkey, and cannot be registered from this command line. Open the app, choose Machines > Add machine, and confirm with your passkey there.';
+
+/** The worker half of the mint route: see the call site for why it is not the device path with a flag. */
+function mintWorkerCode(subsystem: PairingSubsystem, context: RouteContext): ApiResponse {
+  const presentation = presentationIn(context);
+  // Only the host's admin token, at the machine, is ungoverned. Everything else is a paired device and may go on.
+  if (!isGovernedCaller({ loopback: presentation.local }))
+    return errorResponse(403, WORKER_FROM_APP_SENTENCE, 'worker_registration_from_app');
+  // ONE PROOF, ONE ACT, claimed before the mint like the device path: a mint that then fails has used the proof up.
+  if (context.claimFreshStepUp?.(STEP_UP_ACTS.registerWorker) !== true)
+    return addsAccessRefusal(
+      'registering a worker machine needs a passkey confirmation for it, from this device',
+      STEP_UP_ACTS.registerWorker,
+    );
+  return jsonResponse(PairingCodeMintResponseSchema.parse(subsystem.mint('full', DEFAULT_DEVICE_FORM, 'worker')), 201);
+}
+
+export function pairingRoutes(
+  subsystem: PairingSubsystem,
+  grants: DeviceGrantSubsystem,
+  unlocks: DeviceUnlockSubsystem,
+): readonly ApiRoute[] {
   return [
     {
       method: 'POST',
@@ -223,6 +265,13 @@ export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSu
       handle: async context => {
         const body = await parseOptionalBody(context.request, PairingCodeMintRequestSchema);
         const grantSet = body?.grants ?? 'full';
+        // A WORKER CODE IS MINTED FROM THE APP, AND ONLY THERE: by a paired device, behind a passkey proved for THIS act
+        // (`register-worker`, never the `add-device` proof — one confirmation cannot buy the other kind). The machine's
+        // own admin token is refused outright with the way forward, because the owner's passkey once is the whole
+        // authorisation and a host command line cannot give it. Nothing is staged: no approval waits for anybody.
+        if (body?.kind === 'worker') return mintWorkerCode(subsystem, context);
+        // The MINTER says what the device is, never the device (untrusted): none said is a laptop, unlock on.
+        const form = body?.form ?? DEFAULT_DEVICE_FORM;
         // A `full` code — the default — gives the next device every capability. A device may pass on only
         // what it holds itself, by the same rule a device widen reads (`mayWiden`), so a remote device
         // that does not hold everything mints a `limited` code or none. At the machine anything goes.
@@ -239,12 +288,15 @@ export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSu
         // ONE PROOF, ONE ACT: the proof is CLAIMED here, before the code is minted, never read from the admission
         // snapshot and spent after — of two requests admitted on one proof exactly one mints. No restore: a mint that
         // then fails has used the proof up, and the person confirms again. The machine claims nothing.
-        if (isGovernedCaller({ loopback: presentation.local }) && context.claimFreshStepUp?.() !== true)
+        if (
+          isGovernedCaller({ loopback: presentation.local }) &&
+          context.claimFreshStepUp?.(STEP_UP_ACTS.addDevice) !== true
+        )
           return addsAccessRefusal(
             'adding a device to this machine needs a passkey confirmation for it, from this device',
             STEP_UP_ACTS.addDevice,
           );
-        return jsonResponse(PairingCodeMintResponseSchema.parse(subsystem.mint(grantSet)), 201);
+        return jsonResponse(PairingCodeMintResponseSchema.parse(subsystem.mint(grantSet, form)), 201);
       },
     },
     {
@@ -357,6 +409,44 @@ export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSu
           );
         } catch (error) {
           // A WIDEN wants a passkey proved for it alone; say which act, so the prompt can name it.
+          if (error instanceof GrantError && error.failure === 'widen-step-up-required')
+            return addsAccessRefusal(error.message, STEP_UP_ACTS.widenDevice);
+          return deviceGrantRefusal(error);
+        }
+        return outcome !== 'not-found'
+          ? jsonResponse(await devicesView(subsystem, grants, context))
+          : errorResponse(404, 'device not found', 'pairing_device_not_found');
+      },
+    },
+    {
+      /**
+       * One device's unlock and form, changed (owner ruling 2026-12-17; `docs/grants.md`, "The unlock, per device").
+       *
+       * `pairing.use` at the boundary, so turning the unlock ON — a narrowing — is free for every paired device. Turning
+       * it OFF is judged inside: at the machine anybody; remotely only a device for itself, with a passkey proved for
+       * `widen-device`. Answers the whole list, as the grants route does.
+       */
+      method: 'PATCH',
+      path: '/v1/pair/devices/:deviceId/unlock',
+      minimum: 'operator',
+      caller: 'person',
+      capability: PAIRING_NARROWING,
+      noStore: true,
+      handle: async context => {
+        const deviceId = PairedDeviceIdSchema.safeParse(decodeParameter(context.params.get('deviceId') ?? ''));
+        if (!deviceId.success) return errorResponse(404, 'device not found', 'pairing_device_not_found');
+        const patch = await parseBody(context.request, DeviceUnlockPatchSchema);
+        const own = callerDeviceId(context.actor);
+        let outcome: DeviceUnlockOutcome;
+        try {
+          outcome = await unlocks.change(
+            deviceId.data,
+            patch,
+            presentationIn(context),
+            own === undefined ? {} : { deviceId: own },
+            () => context.claimFreshStepUp?.(STEP_UP_ACTS.widenDevice) === true,
+          );
+        } catch (error) {
           if (error instanceof GrantError && error.failure === 'widen-step-up-required')
             return addsAccessRefusal(error.message, STEP_UP_ACTS.widenDevice);
           return deviceGrantRefusal(error);

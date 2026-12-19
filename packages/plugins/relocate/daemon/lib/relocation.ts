@@ -114,23 +114,26 @@ export class Relocation {
       : { held: true, since: new Date(open.createdAtMs).toISOString() as Instant };
   }
 
-  async preflight(ferretId: string, to: string): Promise<PreflightResponse> {
-    if (to === this.deps.daemonId)
-      throw new RelocateRefused(400, 'a machine cannot move a ferret to itself', 'same_machine');
+  /** The preview verifies the target's signed offer (so a forged or expired one is refused here, before a passkey is spent on it). */
+  async preflight(ferretId: string, offer: RelocateOffer): Promise<PreflightResponse> {
+    await this.#verified(offer, this.deps.clock.nowMs());
     const { inputs } = await this.#inputs(ferretId);
     return preflightView(await this.#planned(ferretId, inputs), inputs.summary);
+  }
+
+  async #verified(offer: RelocateOffer, nowMs: number): Promise<Uint8Array> {
+    try {
+      return await verifiedOfferKey(this.deps.crypto, offer, this.deps.daemonId, nowMs);
+    } catch (error) {
+      if (error instanceof OfferRefused) throw new RelocateRefused(400, error.message, error.code);
+      throw error;
+    }
   }
 
   async export(ferretId: string, offer: RelocateOffer, holder: Holder = HOST_HOLDER): Promise<ExportResponse> {
     const nowMs = this.deps.clock.nowMs();
     await this.expire();
-    let offerKey: Uint8Array;
-    try {
-      offerKey = await verifiedOfferKey(this.deps.crypto, offer, this.deps.daemonId, nowMs);
-    } catch (error) {
-      if (error instanceof OfferRefused) throw new RelocateRefused(400, error.message, error.code);
-      throw error;
-    }
+    const offerKey = await this.#verified(offer, nowMs);
     if (this.#spent.has(offer.offerId))
       throw new RelocateRefused(409, 'this offer was already used; open a new one on the other machine', 'offer_spent');
     if (this.#releasing || this.#exports.size + this.#reserved + this.#recovery.size >= RELOCATE_MAX_OPEN_EXPORTS)

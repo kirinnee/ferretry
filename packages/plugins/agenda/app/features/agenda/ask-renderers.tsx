@@ -68,7 +68,7 @@ export const askFromOf = (
 
 /** What a renderer is handed: the ask's words, who it is from, and its raise key. */
 export interface RendererValue {
-  /** The ask's own id (machine-wide): how the input host finds the request an ask was raised for (a v2 ask carries no ref). */
+  /** The ask's own id (machine-wide): how the input host finds the request an ask was raised for (a v2 ask carries no ref), and how a card opens the Requests modal on it. */
   readonly ask?: string;
   readonly ref: { readonly kind: string; readonly request?: string };
   readonly raiseKey: string;
@@ -96,7 +96,7 @@ export const askRendererFor = (
     key: renderer.key,
     slot: renderer.slot,
     value: {
-      ...(renderer.slot === 'input' ? { ask: ask.id } : {}),
+      ask: ask.id,
       ref: { kind: renderer.slot === 'input' ? 'input' : 'ask', ...(request === undefined ? {} : { request }) },
       raiseKey: ask.raiseKey ?? '',
       subject: ask.title,

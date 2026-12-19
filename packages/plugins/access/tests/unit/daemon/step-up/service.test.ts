@@ -1066,6 +1066,34 @@ describe('StepUpService unlock on opening (B6)', () => {
     should(service.unlockRequired(phone)).be.false();
   });
 
+  it('should ask nobody for an unlock when THIS device has its unlock off, on a machine that asks (owner ruling 2026-12-17)', async () => {
+    // Arrange — a phone: the machine asks for the unlock, and this device's own setting says no.
+    const { service } = await enrolled({ settings: { unlockOnOpen: true }, unlockOn: () => false });
+
+    // Act / Assert — never confirmed, yet nothing asks, and it holds the step-up the unlock stands in for.
+    should(service.unlockRequired(phone)).be.false();
+    should(service.held(phone)).be.true();
+    // The unlock being off never makes the fresh-proof acts easier: no per-act proof is held.
+    should(service.claimFresh(phone, STEP_UP_ACTS.widenDevice)).be.false();
+  });
+
+  it('should still ask a device whose unlock is on, and one the machine says nothing of, until it confirms', async () => {
+    // Arrange
+    const asked = await enrolled({ settings: { unlockOnOpen: true }, unlockOn: id => id === phone.deviceId });
+    const unsaid = await enrolled({ settings: { unlockOnOpen: true } });
+
+    // Act / Assert — only the named device asks; an unwired reading asks every device (the safe default).
+    should(asked.service.unlockRequired(phone)).be.true();
+    should(asked.service.unlockRequired({ deviceId: deviceId('b'), appSession: 'tab-one' })).be.false();
+    should(unsaid.service.unlockRequired(phone)).be.true();
+  });
+
+  it('should ask nobody when the machine-wide switch is off, whatever a device’s own setting says', async () => {
+    const { service } = fixture({ settings: { unlockOnOpen: false }, unlockOn: () => true });
+
+    should(service.unlockRequired(phone)).be.false();
+  });
+
   it('should ask nobody for an unlock when the machine does not ask for it on opening', async () => {
     // Arrange
     const { service } = fixture({ settings: { unlockOnOpen: false } });
@@ -1262,14 +1290,34 @@ describe('StepUpService unlock on opening (B6)', () => {
     should(service.held(phone)).be.false();
   });
 
-  it('should ask a per-act step-up when the unlock is off, even with stepUpOnActions off', async () => {
-    // Arrange — with no unlock there is nothing to cover the act.
+  it('G79 should hold the step-up with the unlock off and stepUpOnActions off: the unlock being off is not a passkey on every act (owner ruling 2026-12-17)', async () => {
+    // Arrange — no unlock and no per-act switch: nothing more is asked for an ordinary act.
     const { service, registry, clock } = fixture({ settings: { unlockOnOpen: false, stepUpOnActions: false } });
     registry.grant(phone, clock.now);
     registry.forgetDevice(phone.deviceId);
 
     // Act / Assert
+    should(service.held(phone)).be.true();
+  });
+
+  it('G79 should still ask a per-act step-up when the unlock is off and stepUpOnActions is on', async () => {
+    // Arrange
+    const { service, registry, clock } = fixture({ settings: { unlockOnOpen: false, stepUpOnActions: true } });
+    registry.grant(phone, clock.now);
+    registry.forgetDevice(phone.deviceId);
+
+    // Act / Assert
     should(service.held(phone)).be.false();
+  });
+
+  it("should never answer a lasting act's fresh proof from the unlock being off", async () => {
+    // Arrange — the step-up is held for ordinary acts, but a fresh proof is a different question.
+    const { service } = fixture({ settings: { unlockOnOpen: false, stepUpOnActions: false } });
+
+    // Act / Assert
+    should(service.held(phone)).be.true();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${'a'.repeat(64)}`)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.addTwoFactorKey, 'st_0123456789abcdef01234567')).be.false();
   });
 
   it('should hold the unlock’s own per-act step-up after an unlock on a machine that asks per act, and spend it once at window 0', async () => {
@@ -1295,7 +1343,7 @@ describe('StepUpService unlock on opening (B6)', () => {
   it('should spend a single-use per-act step-up on a machine with no unlock', async () => {
     // Arrange
     const { service, registry, clock } = fixture({
-      settings: { unlockOnOpen: false },
+      settings: { unlockOnOpen: false, stepUpOnActions: true },
       window: { minutes: 0 },
     });
     registry.grant(phone, clock.now);
@@ -2064,6 +2112,29 @@ describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge
     should(stepped.ok).be.true();
     should(service.claimStoredProof(phone, STEP_UP_ACTS.approveSignInRule, STAGE, DERIVED)).be.undefined();
     should(service.claimFresh(phone, STEP_UP_ACTS.approveTaskPlan, BOUND)).be.true();
+  });
+
+  it('should take a plugin approval only from a passkey proved for that plugin and hash, with the unlock off (owner ruling 2026-12-17)', async () => {
+    // Arrange — the unlock is off and no per-act switch is on: the step-up is held, yet the lasting act still wants its proof.
+    const { service, registry } = fixture({ settings: { unlockOnOpen: false, stepUpOnActions: false } });
+    const authenticator = await es256Authenticator();
+    await enrol(service, authenticator);
+    registry.forgetDevice(phone.deviceId);
+    const hash = 'b'.repeat(64);
+    should(service.held(phone)).be.true();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${hash}`)).be.false();
+
+    // Act
+    await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.approvePlugin, `standup@${hash}`);
+    const stepped = await service.stepUp(remote(), await assertionBody(authenticator, { auth: { signCount: 5 } }));
+
+    // Assert — only that plugin at that hash, and once
+    should(stepped.ok).be.true();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `other@${hash}`)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${'c'.repeat(64)}`)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approveTaskPlan, BOUND)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${hash}`)).be.true();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${hash}`)).be.false();
   });
 
   it('should refuse the ceremony, keeping nothing, when what it would keep does not fit a stored proof', async () => {

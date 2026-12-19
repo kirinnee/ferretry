@@ -338,11 +338,11 @@ because it **is** one — one row, two switches, the same sentences, the same on
 
 ### 4.4 Switching a plugin on or off from a screen (built)
 
-**`plugin.configure` is still only the recommendation above.** The built 5.0 grant set is the nine capabilities in
+**`plugin.configure` is still only the recommendation above.** The built 5.0 grant set is the ten capabilities in
 `packages/core/gate/contract/policy.ts`, and the switch uses `fleet.configure`, exactly as `PUT /v1/config/file` does for
 `plugins.yaml`: the same per-file verdict from Gate, the same unlock (a governed device does nothing until it has unlocked the
 machine with a passkey), the same loosening hold (turning a plugin ON is held for the owner unless the call may loosen), and
-the same `fleet.configured` audit line. A tenth capability would be a Gate change with its own grants screen; it is deferred, not refused.
+the same `fleet.configured` audit line. An eleventh capability would be a Gate change with its own grants screen; it is deferred, not refused.
 
 - **`POST /v1/plugins/switch`** `{ id, to: 'on' | 'off', withDependents?, withNeeds? }` is `fy plugin on|off` behind a screen. Both ask
   the ONE reading in `@ferretry/kernel/contract` (`plugin-switch.ts`: `planSwitch`, `switchedPluginsText`) and write through the one

@@ -34,6 +34,7 @@ const RELEASED_CAPABILITY_SETS: readonly (readonly string[])[] = [
   ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets'],
   ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing'],
   ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice'],
+  ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice', 'device'],
 ];
 
 const file = (capabilities: readonly string[], on: (name: string) => boolean = () => true) => ({

@@ -64,7 +64,7 @@ const securityCallerOf = (call: CallContext): SecurityCaller => {
   return {
     hostLocal: arrivedOnHost(call.request, call.credential?.tokenClass === 'admin'),
     actor: call.actor ?? 'unknown',
-    ...(claim === undefined ? {} : { claimFreshPasskey: () => claim() === true }),
+    ...(claim === undefined ? {} : { claimFreshPasskey: () => claim(STEP_UP_ACTS.loosenSecurity) === true }),
   };
 };
 

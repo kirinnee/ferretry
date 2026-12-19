@@ -29,6 +29,7 @@ import type {
   CredentialProvider,
   DeviceHolderStanding,
   FerretBearerDirectory,
+  HolderPlatform,
   HolderStanding,
 } from '../credentials.ts';
 import { asksStepUpPerAction, DEFAULT_GATE_CONFIG, type GateConfig } from '../gate-config.ts';
@@ -80,11 +81,17 @@ export class FakeDeviceProvider implements CredentialProvider<DeviceHolderStandi
     }
   }
 
-  enrol(id: HolderId, grants: CapabilityGrants = FULL_DEVICE_GRANTS, unlockedUntil?: Instant): void {
+  enrol(
+    id: HolderId,
+    grants: CapabilityGrants = FULL_DEVICE_GRANTS,
+    unlockedUntil?: Instant,
+    platform: HolderPlatform = 'browser',
+  ): void {
     this.#holders.set(id, {
       kind: 'device',
       holder: id,
       grants,
+      platform,
       ...(unlockedUntil === undefined ? {} : { unlockedUntil }),
     });
     this.#moved();
@@ -173,6 +180,11 @@ export function ownerStanding(client: 'ui' | 'cli' = 'cli'): CallStanding {
     spendFreshStepUp: () => undefined,
     ...noStepUp,
   };
+}
+
+/** The owner at the machine, holding a fresh passkey proof for whatever a route claims (the stand-in answers every claim yes). */
+export function ownerStandingWithPasskey(client: 'ui' | 'cli' = 'cli'): CallStanding {
+  return { ...ownerStanding(client), claimFreshStepUp: (() => true) as CallStanding['claimFreshStepUp'] };
 }
 
 /** A ferret's own `fys_` token. */

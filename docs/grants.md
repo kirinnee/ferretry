@@ -7,9 +7,10 @@ than the name suggests.
 
 **Only the owner at the machine — `fy` with the host's admin token — is ungoverned. Everything here is about
 every other caller**: a paired phone, a browser across the network, a session carried over the relay, and a
-browser on the host itself, and a remote MCP connector. For a **paired device**, being governed means needing an unlock: it can do nothing until its
-device unlocks the machine with a passkey, and then may do what the operator granted for the unlock period,
-with no further prompt unless the owner asked for one per act.
+browser on the host itself, and a remote MCP connector. For a **paired device**, being governed means needing an unlock **if its own setting says so**: a laptop browser
+can do nothing until it unlocks the machine with a passkey, and then may do what the operator granted for the unlock
+period, with no further prompt unless the owner asked for one per act; a phone's own screen lock is its check, so the
+unlock is off for it by default ([per device](#the-unlock-is-per-device)).
 
 ## Why the host command line is exempt
 
@@ -19,6 +20,25 @@ that gated the command line would add friction and no safety — and it would sl
 **lost passkey** or a mis-narrowed device can still be repaired through, which is the whole reason this
 feature cannot brick a machine. `fy` authenticates with the admin token, and reading that file already
 requires being on the host.
+
+## A worker machine reaches only its own route
+
+A **worker** ([pairing.md](pairing.md#workers-another-machine-that-dials-in)) is a paired record with `platform: "worker"` and every
+grant off. Gate answers what it is from `credentials:device` (`DeviceHolderStanding.platform`, required, so a provider cannot
+leave a worker looking like a browser by omission) and applies one rule, **before the unlock, the grants and any handler**:
+
+- **A route declares `principal: 'worker'` to admit a worker.** A worker session is admitted ONLY there, and refused on EVERY
+  other route — the `unlockExempt` ones (`/v1/unlock`, `/v1/step-up`, `GET /v1/plugins`), the pairing mint (`POST /v1/pair/code`),
+  every passkey route and the public reads alike — `403 worker_not_admitted`. A route that declares nothing is not a worker route,
+  so a route nobody thought about fails closed.
+- **A worker route admits ONLY a worker.** A browser device, the admin token, a ferret, a warden and a connector get
+  `403 worker_only` there, and `minimum: 'none'` does not make it public. The route asks no unlock for a worker: a worker holds no
+  passkey and could never open one, and no other caller reaches it. An added plugin cannot declare `principal` (as it cannot
+  declare `unlockExempt`).
+- **It holds for streams.** A re-ask of an open stream runs the same rule, so a worker link ends the moment its record does.
+- **Declared gap.** A route with `privilegedOnly` or `minimum: 'admin-token'` answers its own `403 forbidden` to a worker first;
+  the outcome is the same refusal, only the code differs. One shipped route declares `principal: 'worker'`: `GET /v1/remotes/link`
+  ([remotes.md](remotes.md)). Its accept checks the session proved a device again, so the route does not trust the table above it.
 
 ## A browser on the host is an ordinary device
 
@@ -325,19 +345,20 @@ The public arrival grants no fleet authority. A connector's later tool action ne
 separate governed admission through the daemon's route dispatcher; receiving an OAuth or
 MCP request at a public door never grants access to `/v1/*`.
 
-## Nine capabilities, two axes
+## Ten capabilities, two axes
 
-| capability   | what it covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet`      | the machine, its credentials, components, profiles and runtimes, and the proposals that change them; and every ferret write: **use** sends, stops, resumes, renames, signals and pins, **configure** starts, forks, moves, hands over, revokes and restarts ([the ferret writes](#the-ferret-writes-are-fleet-c58-sec3))                                                                                                                                                                                |
-| `terminal`   | opening, writing to and streaming session terminals, and typing into a session's own pane (Console)                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `browser`    | the human login window and per-session browser control                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `filesystem` | reading session working trees, registering projects, and the browser file tools (upload / download / pdf) on the host                                                                                                                                                                                                                                                                                                                                                                                   |
-| `warden`     | supervision status, sweeps and the warden configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `pairing`    | pairing codes, the paired devices and their grants, and other devices' push enrolments                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `secrets`    | running a command with a stored secret in its environment, listing, setting and deleting secrets                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([catalogs.md](catalogs.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act |
-| `voice`      | the machine speech engine: reading what is installed (**use**), and installing or removing it, a download of about 700 MB onto this machine's disk (**configure**) — `GET`/`POST`/`DELETE /v1/voice/engine`, and the same three acts for the reply voice (Kokoro, about 164 MB) on `/v1/voice/reply-voice`; and streaming the microphone to it (**use**) — `GET /v1/voice/stream`, person-only like the rest (owner decision O3; [voice.md](voice.md))                                                  |
+| capability   | what it covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet`      | the machine, its credentials, components, profiles and runtimes, and the proposals that change them; and every ferret write: **use** sends, stops, resumes, renames, signals and pins, **configure** starts, forks, moves, hands over, revokes and restarts ([the ferret writes](#the-ferret-writes-are-fleet-c58-sec3))                                                                                                                                                                                                                           |
+| `terminal`   | opening, writing to and streaming session terminals, and typing into a session's own pane (Console)                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `browser`    | the human login window and per-session browser control                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `filesystem` | reading session working trees, registering projects, and the browser file tools (upload / download / pdf) on the host                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `warden`     | supervision status, sweeps and the warden configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `pairing`    | pairing codes, the paired devices and their grants, and other devices' push enrolments                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `secrets`    | running a command with a stored secret in its environment, listing, setting and deleting secrets                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([catalogs.md](catalogs.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act                                            |
+| `voice`      | the machine speech engine: reading what is installed (**use**), and installing or removing it, a download of about 700 MB onto this machine's disk (**configure**) — `GET`/`POST`/`DELETE /v1/voice/engine`, and the same three acts for the reply voice (Kokoro, about 164 MB) on `/v1/voice/reply-voice`; and streaming the microphone to it (**use**) — `GET /v1/voice/stream`, person-only like the rest (owner decision O3; [voice.md](voice.md))                                                                                             |
+| `device`     | a worker's phone screens (a phone a worker machine offers, [design](https://ferretry-surfaces.pages.dev/devices/)): seeing a phone screen and driving it with touch and keys (**use**), and managing the phones a worker offers (**configure**). A phone holds whatever apps are signed in on it, so **use** asks the unlock like `terminal` and `browser`. **Off for a `fy pair --limited` device** (it keeps `fleet.use` only); on for a full device. The routes are `/v1/devices/*` ([remotes.md](remotes.md#phone-screens-the-devices-plugin)) |
 
 **Leaving a ferret alone is `warden.configure`.** `POST /v1/warden/leave` keeps the Warden off one flagged
 or cleared ferret for an hour, four, or until its status changes ([config-files.md](config-files.md#the-warden)).
@@ -713,7 +734,7 @@ The prompt comes when the person presses something (a press is never quiet), and
 **The primary security layer is locality.** A remote caller can never turn a capability on. The passkey
 **unlock** is the **second layer**: a governed caller does nothing until its device unlocks the machine,
 and the unlock then stands in for the step-up over every `configure` and the `use` of `terminal`,
-`browser`, `pairing`, `secrets` and `sharing` — except minting a code, widening a device, sealing secrets for
+`browser`, `pairing`, `secrets`, `sharing` and `device` — except minting a code, widening a device, sealing secrets for
 another machine ([secrets.md](secrets.md#copying-secrets-to-another-machine)), or turning "what agents
 may control" back ON (terminals/browsers/files) from a remote device, which always want a passkey for
 that act ([design/zero-trust.md](design/zero-trust.md) B1). Turning one of those three OFF never asks
@@ -932,15 +953,54 @@ after the admission is not taken by that call or by work it spawns (a config wri
 returned is then held), even after a lock and an unlock. The admission instant and the proof's are wall-clock
 milliseconds, so a proof made in the very same millisecond as the admission, or after the system clock stepped back,
 is not told apart from an earlier one.
+
+### The unlock is per device
+
+**Owner ruling 2026-12-17** ("the 2-minute screen lock that blocks everything … it goes"): the machine unlock is a
+**setting on each paired device**, not a machine-wide wall. The device record carries `unlock` (does the machine ask this
+device to unlock?) and `form` (`phone` or `laptop`, what the minter said it is).
+
+- **The minter chooses the form, at mint** (`POST /v1/pair/code` takes `form`; none said is `laptop`). The machine
+  cannot tell a phone from a laptop, and what a redeeming device says about itself is untrusted, so the device's own
+  word is never read. A `phone` starts with `unlock: false`, a `laptop` with `unlock: true`.
+- **A record with no `unlock` reads as ON** (the safe reading of every record written before this), and no `form` reads
+  `laptop`.
+- **Gate asks per device.** Admission no longer reads `security.unlockOnOpen`: it asks the `step-up:device` witness
+  `unlockRequired(device)`, and Access answers from that device's own setting. **The machine-wide `unlockOnOpen` stays,
+  as the master switch above it** — the smaller honest change: off means nobody is asked (as before), on means each
+  device is asked unless its own setting is off. The one thing Gate keeps is the stricter reading of an **undetermined
+  policy**: with no `gate.yaml` in effect a device that has not unlocked is not served, whatever its own setting says.
+- **A device with its unlock off holds the step-up the unlock stood in for** (the ordinary acts are served), exactly as on
+  a machine with the unlock off (G79). Its **lasting acts and the acts that add access still ask a fresh passkey**: the
+  unlock being off never makes one of them easier.
+- **Turning a device's unlock OFF is a loosening** — `PATCH /v1/pair/devices/:deviceId/unlock` (`pairing.use`, a
+  narrowing at the boundary) with `{ unlock?, form? }`. Naming a `form` alone takes that form's starting unlock, so
+  laptop → phone is the same loosening. **The owner at the machine may do it for any device. A governed device may
+  loosen only ITSELF, and only with a passkey proved for `widen-device`** (claimed once, right before the write);
+  another device's unlock is refused (`403 grant_forbidden`) even with a fresh passkey. A lost phone is revoked, from
+  another device. **Turning it ON is free** for any governed caller, as every narrowing is. Audited as `grants.changed`
+  (scope `device-unlock`).
+- **The screens and the flag.** Add a device asks **"Phone or laptop?"** before it mints (prefilled from the minting
+  browser's own kind, only a prefill: the answer sent is the person's) with one sentence for each; `fy pair --phone|--laptop`
+  says it at a terminal (default `--laptop`). Each **paired-device row** in Settings › Devices carries that device's unlock
+  switch, and turning it off asks for the passkey (the carrier raises it on `widen-step-up-required` and sends the change
+  again). A row the caller could not loosen (another device, seen remotely) is dead and says it is done at the machine or on
+  that device — nothing is drawn that would only fail on press. **The machine-wide `unlockOnOpen` switch is no longer drawn** in
+  Settings › Security (it stays as the master in `gate.yaml` and `fy`, above); the app's **unlock banner** is the machine
+  locking THIS device, so it appears only where the unlock is on — a part of a page that wants one confirmation takes the
+  separate `confirm` place in the banner queue instead. A device's own passkey still has to exist before it can loosen itself.
+
 **While a device is unlocked, its step-up is held** for every act below — the unlock IS the step-up — unless
-the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. A machine
-with the unlock turned off asks per act for every `configure` only: a plain `use` (a read included) asks a passkey
-only when the owner turned `stepUpOnActions` on, so a machine with BOTH switches off never greets a person with a
-passkey prompt for opening a page.
+the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. **Turning the unlock
+off is not "a passkey on every act"** (owner ruling 2026-12-17: the blanket machine unlock is going to phones, and a
+laptop that opts out must not start asking for everything): `asksStepUpPerAction` is `stepUpOnActions` and nothing
+else, so with the unlock off and `stepUpOnActions` off the step-up is held for the ordinary acts, a `configure`
+included, and a plain `use` asks a passkey only when `stepUpOnActions` is on. The **lasting acts** below ask
+a passkey whatever either switch says, so what the unlock no longer guards is still guarded.
 **The trade-off, stated plainly:** with `unlockOnOpen` AND `stepUpOnActions` both off, a paired remote device uses
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
-off). A `configure` still asks, and so do the acts that add access (minting a code, widening a device, agent control).
+off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
@@ -952,17 +1012,20 @@ fresh proof for any act**: it opens the machine and holds the step-up for ordina
 pairing code, widening a device, agent control, a daemon update and an install each ask for a passkey even
 right after an unlock. **A fresh proof is stamped with the act it was proved for** (the app names the act when
 it asks for the passkey), and a claim for one act takes only a proof stamped for that act, so a leftover proof
-for another act (loosening a configuration file, say) never buys an install. The proof is claimed atomically
+for another act (loosening a configuration file, say) never buys an install. **The same holds the other way: a claim that names no act takes only a proof stamped for none**, so a proof stamped for `register-worker` (or any named act) never confirms an act that asks for "a passkey" without naming one; every route that demands an act claims it by name. The proof is claimed atomically
 at admission, so one passkey buys one install. At the machine, nothing is asked — **except saving a 2FA seed**
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
-(act `allow-profile-targets`, secrev-1334 M2): those five are asked of EVERY caller, the admin token on loopback
-included, and each proof is bound to the one staged thing it commits (`subject`: the staged save `st_…`, the staged
-selection `tps_…`, the staged rule `srs_…`, or the staged paste change `prs_…`, which only the device it is bound to
-gets a challenge for; never another's), opens no step-up window, and is never the fresh proof another act takes; a
+(act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
+2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
+`approve-account-default`, owner ruling 2026-12-17): those seven are asked of EVERY caller, the admin token on loopback
+included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
+selection `tps_…`, the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
+gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
+default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
-[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). A standing rule's
+[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
 and the daemon keeps the assertion, claimed only through `ClaimStoredProof`, never as a fresh proof. Its options
 answer only the paired device the stage waits on; any other caller, or a stage that is not waiting, gets
@@ -971,6 +1034,28 @@ confirming a selection demand `terminal.configure` (plus `browser.use` for a pag
 `secrets.configure` for a paste into the store), while reading plans, dropping a stage and revoking only narrow and
 demand `terminal.use`; revoking never asks for a passkey. Every one that answers a plan or a stage's summary also
 needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner's accounts.
+
+**The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
+[ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
+never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
+for an account** (`approve-account-default`, bound to that one line; `PUT /v1/accounts/defaults` claims it before it
+writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
+which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
+`accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
+passkey from a device; removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating
+from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), **moving a ferret to
+another machine** (`relocate-ferret`, lead ruling 2026-12-18 on #3667: a cross-machine act whose own contract wants a
+passkey on each machine; Relocate's target `POST /v1/relocate/offers` and source `POST /v1/relocate/:ferretId/preflight`
+claim it before the move opens on that machine, so a governed device proves it once per machine, whatever the unlock and
+strength settings say; the source's `POST /v1/relocate/:ferretId/export` spends a one-use authorization its own preview minted
+(bound to that device, ferret and the target's signed offer, which the preview verifies) or proves a fresh proof, so it cannot skip the passkey; all three name the act in
+their capability demand, so the first challenge asks it; the machine's own owner is asked nothing, as for a catalog install), and
+the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
+list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
+`asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
+`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+local caller**: the `catalog-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
+the machine installs from a file, or moves a ferret, without one.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
@@ -1252,7 +1337,8 @@ from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.t
 **A stored grant set missing a capability reads it as OFF** (`StoredCapabilityGrantsSchema`, see [Per-device grants](#per-device-grants)), so a new capability never makes an older record unreadable.
 
 - **A newly paired device holds every capability** (`FULL_DEVICE_GRANTS`, owner decision 2026-10-14), behind
-  the unlock: it can do nothing until it unlocks, and then anything the daemon-wide document allows.
+  the unlock where its own setting asks for one (a laptop; a phone's is off, [per device](#the-unlock-is-per-device)):
+  it can do nothing until it unlocks, and then anything the daemon-wide document allows.
 - **A `fy pair --limited` code** gives the device that redeems it `fleet.use` only (`LIMITED_DEVICE_GRANTS`):
   it can read the fleet and work with sessions (send, stop, resume, rename, signal, pin), and every other axis starts off until somebody widens it — so it cannot start, fork, move, hand over, revoke or restart a ferret (`fleet.configure`, [above](#the-ferret-writes-are-fleet-c58-sec3)).
   A full code minted from another device is refused unless that device holds every capability itself, so no
@@ -1284,6 +1370,28 @@ from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.t
   **Devices paired before `sharing` existed therefore start with Sharing OFF**, and likewise `voice`. Turn one on in
   the app by a device that has it and may manage devices, or at the machine with
   `fy device grant <device> sharing --use`.
+
+### Capability ten was added: `device`
+
+`device` is the phone-screen capability for workers' phones: **use** views and drives a phone screen, **configure** manages the
+phones a worker offers. It is narrowable on its own, on by default daemon-wide like every other capability (so adding it
+loosens nothing), on for a full device and **off for a `fy pair --limited` device** (`LIMITED_DEVICE_GRANTS` keeps
+`fleet.use` only). `device.use` is in `STEP_UP_USE_CAPABILITIES`: it is behind the passkey unlock like `terminal` and
+`browser`, because a phone holds signed-in apps.
+
+Across versions it fails closed both ways:
+
+- **An older daemon, a newer file or client.** A stored device record with a `device` key that the older build does not
+  know is **refused** (the document fails closed; the daemon keeps the last good file) and `gate.yaml` with a
+  `device` key is refused as a misspelling. A newer client reading an older daemon's wire answer reads `device` as OFF.
+- **A newer daemon, an older file or client.** A stored record or wire answer with no `device` key reads `device` as OFF
+  (a narrowing). An older client reading a newer answer drops the key it does not know.
+
+The phone-screen routes that use it are the Devices plugin's ([remotes.md](remotes.md#phone-screens-the-devices-plugin)); every one is person-only, so a ferret's ungoverned credential never reaches a phone.
+
+**A device paired before `device` existed reads `device` OFF, so it cannot mint a FULL pairing code until the owner grants
+it `device`.** A device only passes on what it holds (the same happened when `voice` arrived). The owner turns it on in
+the app (Settings › Devices) or at the machine with `fy device grant <device> device --use --configure`.
 
 ### Changing a device's grants
 

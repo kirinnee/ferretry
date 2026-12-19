@@ -17,9 +17,11 @@ export interface RecipeProposalHostProps {
   readonly client: AccountsClient;
   readonly signIn: SignInId;
   readonly proposal: string;
+  /** Called once the owner's answer was sent: the Requests modal then says what happened and moves on. */
+  readonly onDone?: () => void;
 }
 
-export function RecipeProposalHost({ client, signIn, proposal }: RecipeProposalHostProps) {
+export function RecipeProposalHost({ client, signIn, proposal, onDone }: RecipeProposalHostProps) {
   const [model, setModel] = useState<RecipeCardModel | null>(null);
   const [locked, setLocked] = useState(false);
   const [reads, setReads] = useState(0);
@@ -69,6 +71,7 @@ export function RecipeProposalHost({ client, signIn, proposal }: RecipeProposalH
           decision,
           decision === 'approve' ? shown.pin : undefined,
         );
+        onDone?.();
       }}
     />
   );

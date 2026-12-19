@@ -336,7 +336,12 @@ let
         ++ lib.mapAttrsToList (name: entry: {
           inherit name;
           entry = "packages/plugins/browsers/${entry}";
-        }) (lib.importJSON "${src}/packages/plugins/browsers/package.json").bin;
+        }) (lib.importJSON "${src}/packages/plugins/browsers/package.json").bin
+        # The worker program (`fyw`) is the Remotes package's bin: it runs on another machine that dials a daemon, and ships beside it.
+        ++ lib.mapAttrsToList (name: entry: {
+          inherit name;
+          entry = "packages/plugins/remotes/${entry}";
+        }) (lib.importJSON "${src}/packages/plugins/remotes/package.json").bin;
       };
     in
     {

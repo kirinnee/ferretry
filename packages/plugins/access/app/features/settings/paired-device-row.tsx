@@ -11,12 +11,15 @@ import type { CapabilityAxis } from '@ferretry/kernel/contract';
 import { SettingRow } from '@ferretry/app';
 import { ChevronRight, MonitorSmartphone, Trash2 } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
-import type { DeviceGrantsPatch, PairedDevice, PairedDevicesView } from '../../../contract/index.ts';
+import type { DeviceGrantsPatch, DeviceUnlockPatch, PairedDevice, PairedDevicesView } from '../../../contract/index.ts';
 import { cn } from '../../shell-pairing.ts';
 import { axisLabel, capabilityLabel } from '../../lib/grants.ts';
 import {
+  DEVICE_UNLOCK_HINT,
   deviceAxisControl,
+  deviceFormLabel,
   deviceGrantPatch,
+  deviceUnlockControl,
   isThisDevice,
   pairedDeviceSummary,
   revokeConsequence,
@@ -75,6 +78,7 @@ export interface PairedDeviceRowProps {
   readonly initiallyOpen: boolean;
   readonly onRevoke: () => void;
   readonly onChangeGrants: (patch: DeviceGrantsPatch) => void;
+  readonly onChangeUnlock: (patch: DeviceUnlockPatch) => void;
 }
 
 export function PairedDeviceRow({
@@ -87,11 +91,13 @@ export function PairedDeviceRow({
   note,
   onRevoke,
   onChangeGrants,
+  onChangeUnlock,
 }: PairedDeviceRowProps) {
   const mine = isThisDevice(device, view);
   const describedBy = useId();
   const [open, setOpen] = useState(initiallyOpen);
   const [confirming, setConfirming] = useState(false);
+  const unlock = deviceUnlockControl(view, device);
   const held = CAPABILITY_NAMES.filter(capability => CAPABILITY_AXES.some(axis => device.grants[capability][axis]));
   return (
     <SettingRow
@@ -122,7 +128,32 @@ export function PairedDeviceRow({
     >
       <div className="fy-acc-body">
         {/* When it arrived and was last seen: whole, never cut to one line (a device somebody may revoke). */}
-        <p className="fy-acc-fine">{pairedDeviceSummary(device)}</p>
+        <p className="fy-acc-fine">
+          <span data-paired-device-form={device.id}>{deviceFormLabel(device)}</span>
+          {' · '}
+          {pairedDeviceSummary(device)}
+        </p>
+        {/* The machine unlock, per device (owner ruling 2026-12-17). Turning it off asks for the passkey. */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-device-unlock={device.id}>
+          <LabelledSwitch
+            label="Unlock with a passkey first"
+            accessibleName={`Unlock with a passkey first — ${device.name}${unlock.blocked && unlock.note !== null ? `. ${unlock.note}` : ''}`}
+            checked={unlock.on}
+            disabled={busy || unlock.blocked}
+            onChange={next => onChangeUnlock({ unlock: next })}
+            marks={{
+              'data-device-unlock-switch': device.id,
+              'data-device-unlock-blocked': unlock.blocked ? 'yes' : 'no',
+            }}
+          />
+        </div>
+        <p className="fy-acc-fine" data-device-unlock-note={device.id}>
+          {DEVICE_UNLOCK_HINT}
+          {unlock.note === null ? '' : ` ${unlock.note}`}
+        </p>
+        {grantFailure === null ? null : (
+          <FailureNotice message={grantFailure.message} marks={{ 'data-device-grant-failure': device.id }} />
+        )}
         <p className="fy-acc-fine" id={describedBy} hidden={confirming}>
           <MonitorSmartphone size={13} className="mr-1 inline" aria-hidden="true" />
           {revokeConsequence(device, view)}
@@ -187,9 +218,6 @@ export function PairedDeviceRow({
               </li>
             ))}
           </ul>
-          {grantFailure === null ? null : (
-            <FailureNotice message={grantFailure.message} marks={{ 'data-device-grant-failure': device.id }} />
-          )}
         </details>
       </div>
     </SettingRow>

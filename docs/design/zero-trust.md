@@ -385,6 +385,13 @@ cost stated below.
 - **While unlocked, the device may do anything its grants allow, with no further prompt** — terminals,
   files, secrets, settings, starting sessions with any flags, mode or directory. The unlock IS the
   step-up for its whole validity: every demand below that needs a step-up is satisfied.
+- **The unlock is a per-device setting** (owner ruling 2026-12-17: "the 2-minute screen lock that blocks everything … it goes").
+  The device record carries `unlock` and `form` (`phone` | `laptop`), the form chosen by the MINTER when the code is minted
+  (never from what the device says about itself, which is untrusted; none said is `laptop`). A phone starts with the unlock
+  off, a laptop with it on, and a record with no field reads ON. `unlockOnOpen` stays the machine-wide master switch above
+  it. **Turning a device's unlock OFF is a loosening** (`widen-device`): the owner at the machine for any device, a device
+  only for itself and only with a passkey proved for the act; turning it ON is free. The contract is
+  [grants.md](../grants.md#the-unlock-is-per-device).
 - **Except adding access, which always asks** (owner decision 2026-10-14, closing R2-M2). Minting a
   pairing code (`POST /v1/pair/code`) and widening another device's grants want a passkey proved FOR
   THAT ACT — within a challenge's lifetime (two minutes) and spent by it, so one confirmation adds one
@@ -393,10 +400,17 @@ cost stated below.
   (`add-device` / `widen-device`), so the prompt names the act. The machine itself (the admin token
   over loopback) is never asked.
 - **The per-act step-up remains as an option** (`stepUpOnActions`, off by default). When the owner turns
-  it on, the acts below ask for a passkey again inside an unlock, for `stepUpWindowMinutes`. A machine
-  with the unlock turned off asks per act for a `configure` only; a plain `use` (a read included) asks a passkey
-  only when `stepUpOnActions` is on, so a machine with both switches off asks none for it (the device key alone
-  governs, an accepted trade-off).
+  it on, the acts below ask for a passkey again inside an unlock, for `stepUpWindowMinutes`. **A machine
+  with the unlock turned off asks nothing more per act** (owner ruling 2026-12-17: turning the unlock off must
+  not mean "a passkey on every act"); a plain `use` and a `configure` ask a passkey only when `stepUpOnActions`
+  is on, so a machine with both switches off asks none for them (the device key alone governs, an accepted
+  trade-off) — except the lasting acts, which always ask (below).
+- **The lasting acts always ask** (owner ruling 2026-12-17, "Always a passkey"). Saving a code seed (`add-2fa-key`),
+  approving a plugin (`approve-plugin`, bound to the plugin and the hash read), installing from a catalog, moving a ferret to another machine (`relocate-ferret`, asked on each machine), and
+  choosing "Use automatically" for an account (`approve-account-default`, bound to that one line, asked of every
+  caller: the machine's own admin token has no passkey, so the CLI is refused and it is done from the app) want a passkey
+  proved for that act whatever the unlock and strength settings say, because each one outlives the moment it is done in. Marking a secret In every terminal and
+  revealing or exporting one will join them when built.
 
 The acts a per-act step-up covers, when it is asked for:
 
@@ -777,8 +791,9 @@ default and hard bounds; a value outside the bounds is refused, never clamped.
 | `idleExpiryDays`        | 30         | 1–90                     | smaller        |
 | access lease            | 15 minutes | **fixed, not a setting** | —              |
 
-- **Unlock on open** (B1). On by default: a device does nothing until it unlocks this machine with a
-  passkey, and then may do anything its grants allow for `unlockValidityHours`, across page loads. **The
+- **Unlock on open** (B1). On by default: a device whose own unlock setting is on (a laptop; a phone's is off by default,
+  owner ruling 2026-12-17) does nothing until it unlocks this machine with a passkey, and then may do anything its grants
+  allow for `unlockValidityHours`, across page loads. This switch is the machine-wide master: off asks nobody. **The
   unlock IS the step-up** for its whole validity — a deliberate reversal of the first version of this
   section, which said a confirmation on opening never counted as one.
 - **Ask again for each change** (`stepUpOnActions`). Off by default, so the unlock covers every act.
@@ -856,8 +871,8 @@ fail-closed path; and the audit record for every change.
   page can forge an attestation): a new device registers its first passkey, then unlocks with it. Every
   browser is asked, on the host too (B4).
 - **The unlock is the step-up.** `StepUpService.held` — the witness the boundary asks — answers yes for a
-  device inside its unlock unless `asksStepUpPerAction` (the owner turned `stepUpOnActions` on, or the
-  unlock off) — and a plain `use` skips the question unless `stepUpOnActions` is on (`useAsksStepUp`, one rule in Gate) —
+  device inside its unlock — and with the unlock off — unless `asksStepUpPerAction` (the owner turned
+  `stepUpOnActions` on; the unlock being off no longer counts, owner ruling 2026-12-17) — and a plain `use` skips the question unless `stepUpOnActions` is on (`useAsksStepUp`, one rule in Gate) —
   so every step-up-gated act is served with no further prompt. `spend` never spends an
   unlock. An unlock also records a per-act step-up for its `appSession`, so a machine that asks per act
   does not ask again for the act that follows the unlock at once.

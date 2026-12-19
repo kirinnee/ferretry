@@ -3,3 +3,4 @@
 # scripts/validate/descriptor-parity.ts.
 route	POST /v1/pair/redirect	added	new in 5.0: the daemon makes the `fy pair --open` redirect page (host admin credential only, no-store) so the page that holds a live pairing code is pinned in the fence before the write returns; v4's CLI wrote it through a state port built without the pin
 route	POST /v1/passkeys/failure	added	E-24: a proved person device may report a fixed browser ceremony/failure enum before unlock; writes only a classified grant-journal entry, never credentials, exception text, a proof or an unlock
+route	PATCH /v1/pair/devices/:deviceId/unlock	added	new in 5.0 (owner ruling 2026-12-17): the machine unlock is a per-device setting (phone off, laptop on); turning it off is a loosening judged inside (owner at the machine for any device, a device only for itself with a widen-device passkey), turning it on is free, so the route is a pairing.use narrowing at the boundary

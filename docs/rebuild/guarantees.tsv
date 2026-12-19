@@ -72,17 +72,17 @@ G70	removed	access	-	-	grants	-
 G71	removed	access	-	-	grants	-
 G72	removed	access	-	-	grants	-
 G73	kept	repo-tooling	-	`scripts/validate/conflict-markers.sh`	grants	G73
-G74	kept	gate	access	behaviour as written	grants	G74
+G74	kept	gate	access	`unlockRequired(device)` (the device's own `unlock`)	grants	G74
 G75	kept	gate	access	`unlockValidityHours`	grants	G75
 G76	kept	access	gate	`state/unlocks.json`	grants	G76
 G77	kept	gate	access	behaviour as written	grants	G77
 G78	kept	gate	access	behaviour as written	grants	G78
-G79	kept	gate	access	`stepUpOnActions`	grants	G79
+G79	kept	gate	access	`asksStepUpPerAction` (`stepUpOnActions` only)	grants	G79
 G80	kept	gate	access	act `catalog-install`	grants	G80
 G81	kept	gate	access	behaviour as written	grants	G81
 G82	kept	gate	access	behaviour as written	grants	G82
-G83	kept	gate	access	`add-2fa-key`, `approve-task-plan`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`	grants	G83
-G84	kept	gate	access	`st_…`, `tps_…`, `srs_…`, `prs_…`	grants	G84
+G83	kept	gate	access	`add-2fa-key`, `approve-task-plan`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`, `approve-account-default`	grants	G83
+G84	kept	gate	access	`st_…`, `tps_…`, `srs_…`, `prs_…`, `<id>@<hash>`	grants	G84
 G85	kept	gate	access	`STEP_UP_ACTS_STORED_PROOF`, `ClaimStoredProof`	grants	G85
 G86	kept	access	gate	behaviour as written	grants	G86
 G87	kept	gate	access	behaviour as written	grants	G87

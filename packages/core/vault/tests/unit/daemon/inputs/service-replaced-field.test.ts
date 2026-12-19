@@ -10,21 +10,20 @@ import { OWNER, refusal, world } from './world.ts';
 /**
  * A page that re-renders its input while the owner reads the card (a React-style swap: a new node behind the same
  * selector). The ONE element that is provably the same field is typed into at once; anything less sure is redrawn for the
- * owner. The page and the browser's re-find are fakes here; the real browser half is Browsers' own Chrome test.
+ * owner. These are fields that are NOT a one-time-code box: a code box is found again by what it is for and has its own
+ * rule (service-refind-code-box.test.ts). The page and the browser's re-find are fakes here; the real browser half is Browsers' own Chrome test.
  */
 
 const RAISE: InputRaise = {
   target: { kind: 'page', key: 'app' },
   prompt: 'GitHub asks for a value',
-  fields: [{ id: 'code', label: 'Code', sensitivity: 'plain', element: { kind: 'selector', selector: '#field' } }],
+  fields: [{ id: 'code', label: 'Value', sensitivity: 'plain', element: { kind: 'selector', selector: '#field' } }],
   submit: 'owner-default',
 };
 const ATTRS: Record<string, string> = {
-  name: 'otp',
-  autocomplete: 'one-time-code',
-  inputmode: 'numeric',
-  maxlength: '6',
-  label: 'Code',
+  name: 'value',
+  autocomplete: 'off',
+  label: 'Value',
   formId: 'verify',
   formName: 'verify-form',
   formAction: 'https://github.com/sessions/two-factor',
@@ -56,6 +55,7 @@ async function sent(after: () => InputTargetFacts, ambiguous = false) {
   let now = shown();
   let stale = false;
   const w = world({
+    withLogins: false,
     // The agent's pointer is stale once the page was re-rendered, so only the re-find sees the page when `ambiguous`.
     observe: () => (stale ? { ok: false, reason: 'target_gone' } : { ok: true, facts: now, names: ['page-1'] }),
     refind: () => ({ ok: true, facts: now, names: ['page-1'], ...(ambiguous ? { ambiguous: true as const } : {}) }),
@@ -140,7 +140,7 @@ describe('a field the page re-rendered under the card', () => {
   });
 
   it('should count a failed check, not redraw, when the replacement is not the same kind of field', async () => {
-    const { w, deliver } = await sent(() => swapped({}, {}, {}, { autocomplete: 'off' }));
+    const { w, deliver } = await sent(() => swapped({}, {}, {}, { autocomplete: 'one-time-code' }));
 
     const error = await refusal(deliver());
 
@@ -186,8 +186,8 @@ describe('a re-found field is typed into only on proof: anything unproved goes b
     await redrawn(w, deliver);
 
     const card = await w.pending();
-    should(card.risk?.level).equal('amber');
-    should(card.risk?.reason).containEql('another site than when you were asked');
+    should(card.risk?.level).equal('red');
+    should(card.risks?.some(risk => risk.reason.includes('another site than when you were asked'))).equal(true);
   });
 
   for (const mixed of ['plain', 'new-document'] as const) {
@@ -235,7 +235,7 @@ describe('a re-found field is typed into only on proof: anything unproved goes b
     const facts = page({}, [
       pageField('code', { ...PROVED }, { ...ATTRS, formAction: raw, formActionDigest: 'a'.repeat(64) }),
     ]);
-    const w = world({ facts });
+    const w = world({ facts, withLogins: false });
     await w.service.raise(SESSION, RAISE);
     const serialized = JSON.stringify(InputRequestSchema.parse(await w.pending()));
     should(serialized).not.containEql('FAKE_QUERY_SECRET');
@@ -247,7 +247,7 @@ describe('a re-found field is typed into only on proof: anything unproved goes b
   it('withholds an unreadable destination rather than exposing raw query or fragment text', async () => {
     const raw = 'not-an-absolute-url?FAKE_QUERY_SECRET#FAKE_FRAGMENT_SECRET';
     const facts = page({}, [pageField('code', { ...PROVED }, { ...ATTRS, formAction: raw })]);
-    const w = world({ facts });
+    const w = world({ facts, withLogins: false });
     await w.service.raise(SESSION, RAISE);
     const serialized = JSON.stringify(InputRequestSchema.parse(await w.pending()));
     should(serialized).containEql('[unreadable destination]');
@@ -257,7 +257,7 @@ describe('a re-found field is typed into only on proof: anything unproved goes b
 
   it('should not warn when only the path of the same origin changed, or the card was not redrawn for its action (E-314)', async () => {
     const { w, deliver } = await sent(() =>
-      swapped({}, {}, {}, { formAction: 'https://github.com/sessions/other-path', label: 'Code 2' }),
+      swapped({}, {}, {}, { formAction: 'https://github.com/sessions/other-path', label: 'Value 2' }),
     );
 
     await redrawn(w, deliver);

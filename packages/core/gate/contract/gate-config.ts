@@ -58,9 +58,12 @@ export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = Object.freeze({
   idleExpiryDays: 30,
 });
 
-/** With the unlock off, every governed act asks a step-up (G79). Today's `asksStepUpPerAction`. */
-export const asksStepUpPerAction = (settings: SecuritySettings): boolean =>
-  settings.stepUpOnActions || !settings.unlockOnOpen;
+/**
+ * Whether every governed act asks its own step-up (G79): only when the owner turned `stepUpOnActions` on. Turning the
+ * unlock off does NOT mean a passkey on every act (owner ruling 2026-12-17): the lasting acts (`STEP_UP_ACTS_EVERY_CALLER`
+ * and the acts that ask their own fresh proof) ask a passkey whatever this answers.
+ */
+export const asksStepUpPerAction = (settings: SecuritySettings): boolean => settings.stepUpOnActions;
 
 /** Whether moving one field from `from` to `to` loosens security (today's `widensSecurity`). */
 export function widensSecurity<F extends SecuritySettingField>(
@@ -172,6 +175,7 @@ const CAPABILITY_GRANT_FIELDS = {
   secrets: grantSchemaFor('secrets'),
   sharing: grantSchemaFor('sharing'),
   voice: grantSchemaFor('voice'),
+  device: grantSchemaFor('device'),
 } as const satisfies CapabilityGrantFields;
 
 /** The `grants` block of `gate.yaml` (today's `CapabilityGrantsDocumentSchema`): strict, unknown keys refused. */

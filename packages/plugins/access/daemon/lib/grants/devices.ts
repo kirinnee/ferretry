@@ -18,6 +18,8 @@ interface DeviceGrantStore {
   deviceGrants(deviceId: string): CapabilityGrants | undefined;
   /** Records a change, reporting whether the device was still there to change. */
   setDeviceGrants(deviceId: string, grants: CapabilityGrants): Promise<boolean>;
+  /** Whether this grant is a worker machine, which holds no grants and may be given none. */
+  isWorker(deviceId: string): boolean;
 }
 
 export interface DeviceGrantDeps {
@@ -84,6 +86,13 @@ export class DeviceGrantService {
   ): Promise<DeviceGrantOutcome> {
     const current = this.deps.devices.deviceGrants(deviceId);
     if (current === undefined) return 'not-found';
+    // FAIL CLOSED, FOR EVERY CALLER INCLUDING THE MACHINE: a worker's grants are off by its kind, and the only
+    // way to a different record is to remove it and register again with the owner's passkey.
+    if (this.deps.devices.isWorker(deviceId))
+      throw new GrantError(
+        'forbidden',
+        'a worker machine holds no grants and cannot be given any. Remove it and register it again if it should be something else.',
+      );
     const hostLocal = !isGovernedCaller({ loopback: presentation.local });
     const next = applyDeviceGrantPatch(current, patch);
     const verdict = judgeDeviceGrantChange({

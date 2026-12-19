@@ -1,5 +1,10 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import { isFerretCall, STEP_UP_REQUIRED_CODE, type StepUpRequiredBody } from '@ferretry/core-gate/contract';
+import {
+  isFerretCall,
+  STEP_UP_ACTS,
+  STEP_UP_REQUIRED_CODE,
+  type StepUpRequiredBody,
+} from '@ferretry/core-gate/contract';
 import {
   type SecretName,
   SecretNameSchema,
@@ -146,7 +151,7 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
   // ONE PROOF, ONE ACT: a governed caller's proof is CLAIMED here, before anything is sealed, never read off the
   // admission snapshot and spent after — of two requests admitted on one proof exactly one seals. No restore: a seal
   // that then fails has used the proof up, and the person confirms again. The owner at the machine claims nothing.
-  if (call.governance.governed && call.claimFreshStepUp?.() !== true)
+  if (call.governance.governed && call.claimFreshStepUp?.(STEP_UP_ACTS.cloneSecrets) !== true)
     return jsonResponse(
       {
         error: 'copying secrets to another machine needs a passkey confirmation for it, from this device',

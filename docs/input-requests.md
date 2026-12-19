@@ -96,6 +96,25 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 - **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
   typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.
 
+- **Sign-in approvals are Requests too.** Accounts registers a second kind (`accounts.sign-in`, a background view in its
+  app half, `features/sign-in-approval/request-kind.tsx`) for the three Requests an owner answers with a yes or a number: an
+  approve-on-phone, a ferret's recipe suggestion and a staged 2FA key. It lists this machine's open asks that
+  Accounts raised (the Agenda's one machine-wide read, quiet; each raise key names its Request and is read once). A phone
+  approval is rank 0 (it expires in seconds), the others rank 1. **Every such Request opens with one line saying which ferret
+  wants which account, on which site and profile** (`ferret · account · site · profile`), built from facts the daemon
+  told the app (the approval, the account list, the 2FA stage), never from the ask's text; a part nothing names is
+  left out, and a machine that wants the owner's unlock for those reads leaves them out and names only the ferret. The
+  profile part has no fact to read yet, so none names one today. Task plans and rule suggestions stay on their ask page.
+  The ask page draws the daemon's words for these three and one **Open to answer** button that calls `openRequest`; an app
+  that cannot name the ask or the machine draws it inline as before.
+  These Requests use the shell's **background** client, so every read and write is a background call: a step-up refusal after
+  the unlock runs out shows as a refusal, never a prompt. The one prompt they raise is the explicit one: **saving a 2FA key
+  always takes a passkey** (`add-2fa-key`, the shell's one prompt bound to this machine and the staged key, asked before
+  the commit), here as on the ask page and in Settings.
+- **Plugin install and update approvals** are standing asks Plugin Host raises, answered in Settings › Plugins. They have no
+  Request of their own yet: the yes there needs the plugin hash and the passkey for the lasting act (W0-9), so it
+  arrives with that piece.
+
 The dialog is one call site (`requests-host.tsx`); the full-screen variant is a change to that call alone.
 
 ## The shapes
@@ -186,13 +205,25 @@ code behavior below is unchanged. Pictures mask the field; script results receiv
 An agent's own eval can re-encode or probe a value beyond that scrub's declared bounds.
 
 - **The input** says "One-time code: the ferret can see it.", flags it neutral (not the red of `plain`, not the amber
-  of `private`), and shows the value as it is typed (no Show toggle, no numeric pad: a device code may hold letters).
+  of `private`), and shows the value as it is typed (no Show toggle). The box asks for the phone's number pad
+  (`inputmode="numeric"`, `autocomplete="one-time-code"`, so a keyboard may offer an SMS code in one tap); a code with
+  letters goes in by Paste or a full keyboard.
+- **The code box.** An input of exactly one `code` field (no paste, no other field) is drawn as the number pad and
+  nothing else: one line on top, **site · account · ferret · time left** (the page's host or `%terminal:key`; the account
+  the daemon matched, when it matched one; the ferret; the countdown), then the box, a **Paste code** button, Send and
+  Cancel. The facts box and "Goes to" line are not drawn; the daemon's risk lines still are. The page picture is folded
+  behind **Show page** and is read only when it is opened. **Paste code** reads the clipboard once, puts the text
+  (spaces and line breaks removed) into the box's own node and nowhere else; a clipboard the browser will not hand over
+  is said in words. The value rules above are unchanged: the box is uncontrolled, and is cleared on Send, on unmount and
+  when the page is hidden.
 - **Nothing is held**: no lock, no quarantine, no page hold, no redaction window. The ferret's next read shows the
   screen as it is.
-- **The ferret may type a code itself** with `terminal_send` or `browser_type`. A pending input whose every field is a
-  `code` does not keep those two off the surface; a script, a key press or a form fill still waits, and an input with any
+- **On a terminal the ferret may type a code itself** with `terminal_send`. A pending input whose every field is a
+  `code` does not keep that off the terminal; a script, a key press or a form fill still waits, and an input with any
   other field still blocks them all. The input stays open (the owner
   can dismiss it), and an owner's Send after the ferret typed is checked against the target like any other.
+  **A page is different: its tab is frozen to the ferret** while any input waits on it, a code included
+  ([No hold on a page](#no-hold-on-a-page)).
 - **A code the DAEMON made** from a saved 2FA seed: no tool, result or route **returns** it, and it is typed only into
   the observed field of that sign-in ([Codes Ferretry makes](#codes-ferretry-makes)). Its text is also masked from
   text reads for the redaction window, as defence in depth; that covers text only, so the ferret may still see it on
@@ -238,13 +269,13 @@ An agent's own eval can re-encode or probe a value beyond that scrub's declared 
 
 Where `code` is weaker than `private`, and why that is the design:
 
-| `private` does                                 | `code` does                                                                                                       | Why                                                                                                 |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Locks nothing (no lock after an answer)        | No lock, not masked                                                                                               | The ferret may see the code. Nothing is locked after an answer for either.                          |
-| Masks the typed value for the redaction window | Not masked (a daemon-made code's text still is)                                                                   | Same. No tool returns a daemon-made code (open question 11), though the ferret may see it on screen |
-| Keeps the ferret's keystrokes off the surface  | A code-only input lets `terminal_send` and `browser_type` through; scripts, key presses and form fills still wait | The ferret may type a code it read itself                                                           |
-| Flagged amber                                  | Flagged neutral                                                                                                   | It is not secret and goes where it was asked for.                                                   |
-| Hidden behind Show on the input                | Shown as typed                                                                                                    | It is not secret.                                                                                   |
+| `private` does                                 | `code` does                                                                                                                    | Why                                                                                                 |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Locks nothing (no lock after an answer)        | No lock, not masked                                                                                                            | The ferret may see the code. Nothing is locked after an answer for either.                          |
+| Masks the typed value for the redaction window | Not masked (a daemon-made code's text still is)                                                                                | Same. No tool returns a daemon-made code (open question 11), though the ferret may see it on screen |
+| Keeps the ferret's keystrokes off the surface  | A code-only input on a terminal lets `terminal_send` through; scripts and key presses still wait. A page's tab is frozen whole | A ferret may type a code it read into a terminal. A page tab takes no ferret act while a code waits |
+| Flagged amber                                  | Flagged neutral                                                                                                                | It is not secret and goes where it was asked for.                                                   |
+| Hidden behind Show on the input                | Shown as typed                                                                                                                 | It is not secret.                                                                                   |
 
 What a ferret or a page could abuse (design §11.4):
 
@@ -343,7 +374,23 @@ What it finds is then compared on its **binding**, the part of the facts that na
 | a secret   | its name                                                                                                                        | whether it already holds a value                    |
 
 - **The same target, exactly as shown**: it is typed into (a stale ref that finds the same node, say).
-- **A page field re-rendered as ONE element that is provably the same field** is typed into **at once**, with no
+- **A one-time-code box the site redrew is found again by what it is FOR** and typed into **on the same Send**: the
+  owner is never asked two, three, four times for one code. It is the rule for an input whose every field is a `code`
+  (`sameSignIn` in `rebind.ts`; the scoring is `codeBoxScore` in the Vault contract, shared with Browsers). It drops
+  "the same document" and "within 32 px": the box may be a new node, in a new document, anywhere on the page, with other
+  attributes. What it keeps is **the same sign-in**: the same tab, the **exact same origin** (a look-alike host, another
+  subdomain or another port is another site), https, and a form that sends what is typed to the same origin as when the
+  owner was asked; **the same step**: every field is, by what it is for, a code box (never a password or an ordinary
+  field), in the page's own frame (the same DevTools frame as shown), visible, uncovered and fully read, with no new
+  challenge; and **the site moved the page, or the page did not move** (`InputRequestService.pageMovedBy`, [No hold on a page](#no-hold-on-a-page)):
+  a move the ferret made, or that cannot be told from one, is never re-found by itself. Hidden inputs are not counted against the search's candidate cap.
+  Browsers finds the box when no look-alike is left, by scoring every visible input of the page's own frame, strongest
+  reason first: (1) `autocomplete="one-time-code"`; (2) its role: a label, `name` or `id` that says code, OTP or
+  verification, or is the one shown (not a post, postal, zip or promo code, however it is spelled: `zipcode`, `zip_code`; and not a bare `token`); (3) its attributes: a numeric `inputmode`, a
+  `maxlength` of 4 to 8, the same as shown; (4) the form's action. A box with neither a purpose nor a role is no
+  candidate. **Two equally good boxes are ambiguous**: the page is shown and nothing is typed. A different host is a
+  failed check, counted as before: nothing is typed and the owner is told.
+- **Any other page field re-rendered as ONE element that is provably the same field** is typed into **at once**, with no
   second Send: a React-style page swaps its input while the owner reads the input, often with the old text still in
   it. The proof is strict (`replacedAsShown` in `rebind.ts`) and **a wrong recipient is a leak**, so anything it cannot
   prove is the owner's again, never typed and never counted. Every one of these must be the same:
@@ -460,7 +507,8 @@ of blindness after every password, on every sign-in).
     rectangles are painted black in screenshots and the shared viewer/recording stream. See
     [browser captures](secrets.md#browser-captures), including the lifetime binary-export refusal after protected input.
   - _The pending-input rules_: while an input waits, the ferret's `terminal_send` / `browser_type` and the like are still
-    refused (those values are the owner's to type); a code-only input lets typing through.
+    refused (those values are the owner's to type); a code-only input on a terminal lets typing through, one on a page
+    does not ([No hold on a page](#no-hold-on-a-page)).
   - _No restart replay lock_: there is none. A read is never refused at boot or after one, and no hold can stay
     unsettled with a deadline always two minutes away. A restart drops the redaction window with the rest of RAM, which
     is the declared GAP below (masking after a restart).
@@ -577,8 +625,25 @@ error or log.
 A value typed into a page does not hold the page (see [No lock after an answer](#no-lock-after-an-answer)). What
 stays on a page:
 
-- While a request is pending on a page, the agent's `browser_type`, `browser_fill_form`, `browser_press` and `browser_eval`
-  on it are refused: those values are the owner's to type.
+- **The tab is frozen to the ferret while a request waits on it, a code included.** From the moment the request is
+  raised until it ends (delivered, refused, expired or cancelled; never after), every act on that tab that writes is
+  refused to every caller but the owner's own input: `browser_type`, `browser_fill_form`, `browser_select`,
+  `browser_check`, `browser_upload`, `browser_press`, `browser_click`, `browser_hover`, `browser_drag`, `browser_mouse`,
+  `browser_scroll`, `browser_dialog`, `browser_navigate`, `browser_emulate`, `browser_close` and `browser_eval`. The ferret
+  is told "an input request is pending … this tab is frozen to you". Reads, waits, pictures and `browser_list` stay
+  allowed, and another tab of the same ferret is not frozen. A request that is `delivering` still holds; the freeze is
+  lifted when its final state is written, or at its expiry, whichever is first, so it never outlives the request. The owner's tools and the viewer are
+  refused too (the owner types in the input, not in the tab). Typing a code into a **terminal** is the one thing a
+  code-only input still lets a ferret do ([one-time codes](#one-time-codes-code)).
+- **Who moved the page is recorded.** A page input redrawn onto another document than the one it was raised on
+  (`When the target changes`) files who moved it, from what the login observer saw of the ferret since the request
+  was raised: `site` when the ferret never acted on that tab (or one sharing its storage) or ran a script in the
+  session, `ferret` when it did, and `ferret` also when that cannot be asked. Once `ferret`, always. The ferret picks
+  when the request is raised, and an act it made just before (a click, a key press, a navigation) can land after it,
+  so the look is **not** limited to acts since the raise: every ferret act on the tab counts, because when the
+  raised-on document committed is not known (a later piece may narrow this once it is). A re-find may therefore
+  trust a `site` redraw only on a tab the ferret never drove, and never a `ferret` move. It is the daemon's own record (`InputRequestService.pageMovedBy`): no route, tool or input shows it to a
+  ferret, and it ends with the request.
 - **The decision is made inside the page's own queue**, immediately before the act runs, for every caller:
   a request raised while an act waited in the queue stops it there.
 - **Errors are reads too.** A page call that fails passes its message through the same redactor as a read (a page that
@@ -1246,7 +1311,8 @@ caller must prove, the admin token on loopback included (the others are `approve
 > **The app draws it.** The agenda shows the input only for a daemon that reports `input.phone-approval.1`
 > (`DAEMON_FEATURES.phoneApproval`); an older daemon refuses `push: true` and the app shows nothing.
 > The Accounts app draws it (`packages/plugins/accounts/app/features/sign-in-approval/`) and decides what it shows in
-> that feature's `lib/` module.
+> that feature's `lib/` module. It is drawn in the Requests modal (see above), under the line naming the ferret, the
+> account and the site; the ask page shows its words and a button that opens the modal.
 
 A sign-in that waits for a push the owner approves on their phone has its own input, a `PhoneApproval`. It is
 not an input request, because nothing is typed.
@@ -1630,8 +1696,9 @@ saw. An **edge** is one record: sign-in S is live in identity I, seen at T, and 
 saved fill that worked, `provider-round-trip` after signing in through a provider, or `owner`). It is kept in
 `state/accounts/identity-links.json` (mode `0600`). It holds keys, ids and times, never a value, a cookie or a page's text.
 
-**The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") and under each identity in
-Settings › Browser › Identities ("Signed-in accounts"). Both read one route:
+**The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") from the first route below. Under each
+identity in Settings › Browser › Identities ("Signed-in accounts") the same edges are drawn as a tree, from
+`GET /v1/accounts/sign-in-trees` ([below](#the-sign-in-tree-of-a-profile-and-one-approval-per-chain)). The routes:
 
 | Route                                                                    | Who                                                    | What it answers                                                                                                                       |
 | ------------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1676,7 +1743,14 @@ Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/#tree). Today's 
 tagged with its account and the profile, with its parent (the provider sign-in) and whether it is **signed in** now: an edge
 above is live in the profile and no page has shown it signed out since. The tree is built from the links Accounts already holds
 and nothing else (`signInTree`, `contract/routes/sign-in-tree.ts`); a provider the profile has not signed in yet still shows, as
-a node that needs it. It holds names, ids, places and times only. (The tree **view** is a later piece; this is the daemon half.)
+a node that needs it. It holds names, ids, places and times only.
+
+**The owner reads it** (W1-7) under each profile in Settings › Browser › Identities, in the "Signed-in accounts" list that used to be
+flat: `GET /v1/accounts/sign-in-trees` answers `{ v: 1, trees }`, one tree per profile that holds a sign-in, in profile key order
+(a person with `secrets` **use**; a ferret is refused; `503 unavailable` on a daemon that keeps no graph). The view is **read-only**:
+an indented tree, root first, each line `site · account · profile`, with where it stands: **Signed in**, **Needs sign-in** (this profile
+has never seen it) or **Expired** (it was live here and a page has shown it signed out since). A sign-in the profile does not hold but
+another does carries an **elsewhere** tag, as information only. An unreadable route draws nothing, never "none noticed".
 
 **The chain.** `signInChain(profile, host)` answers the ordered chain one login runs: the provider sign-ins root first, the site's
 own sign-in last, and `needs`, what must still run. A node already signed in is skipped, and so is everything above it: Vercel

@@ -528,7 +528,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         raise: async (ferret, raise) => {
           const view = await inputs.raise(ferret, raise);
           transcript.push(JSON.stringify(view));
-          return view.state === 'delivered' ? 'filled' : view.state === 'pending' ? 'asked' : 'refused';
+          const outcome = view.state === 'delivered' ? 'filled' : view.state === 'pending' ? 'asked' : 'refused';
+          return { outcome, settled: Promise.resolve() };
         },
       }),
     });

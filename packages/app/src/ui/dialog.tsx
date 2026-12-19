@@ -1,5 +1,5 @@
 /**
- * THE DIALOG: the app's one CENTRED modal (`BottomSheet` is the one that slides up from the edge). Focus trap, Escape,
+ * THE DIALOG: the app's modal, centred by default or full-screen (`BottomSheet` slides up from the edge). Focus trap, Escape,
  * focus back to whatever opened it (all `useDialogFocus`), the page behind made `inert` while it is open, and ONE scroll
  * container, the body, that shows a scroll bar only when its content overflows (`dialog.css` owns the geometry).
  *
@@ -8,8 +8,10 @@
  * `ariaLabel`), a body and, optionally, a footer.
  */
 import { X } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useId, useLayoutEffect, useRef } from 'react';
+import { type CSSProperties, type ReactNode, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackDismiss } from './hooks/use-back-dismiss.ts';
+import { useDialogBackground } from './hooks/use-dialog-background.ts';
 import { useDialogFocus } from './hooks/use-dialog-focus.ts';
 import { useScrimDismiss } from './hooks/use-scrim-dismiss.ts';
 import { cn } from './lib/class-names.ts';
@@ -22,9 +24,13 @@ interface DialogBase {
   readonly footer?: ReactNode;
   /** When given, the header carries a close button with these words. A dialog with a Cancel of its own leaves it out. */
   readonly closeLabel?: string;
+  /** Full-screen follows the visible viewport, including the on-screen keyboard. */
+  readonly variant?: 'centred' | 'fullscreen';
+  /** False blocks incidental dismissal, including in-app Back. Real browser departures remain possible (see theme standard). */
+  readonly dismissible?: boolean;
   /** `body` (default): the body scrolls. `content`: the body clips and a child owns the one scroller (a search box above a list). */
   readonly scroller?: 'body' | 'content';
-  /** A CSS length: the widest the panel gets (still never over 92 vw). */
+  /** A CSS length for the centred variant: the widest the panel gets (still never over 92 vw). */
   readonly width?: string;
   /** Tailwind's z class; dialogs are z-50. A dialog opened from inside another passes a higher one. */
   readonly zIndexClass?: string;
@@ -37,24 +43,6 @@ export type DialogProps = DialogBase &
     | { readonly title?: undefined; readonly ariaLabel: string }
   );
 
-/** Marks every other top-level element of the page `inert` while `host` is open, and undoes exactly what it marked. */
-function useInertBackground(open: boolean, host: { readonly current: HTMLElement | null }): void {
-  // A LAYOUT effect: its cleanup runs before `useDialogFocus` gives the focus back, and a focus call on an element that is
-  // still inert is refused.
-  useLayoutEffect(() => {
-    if (!open) return;
-    const marked: Element[] = [];
-    for (const child of document.body.children) {
-      if (child === host.current || child.hasAttribute('inert')) continue;
-      child.setAttribute('inert', '');
-      marked.push(child);
-    }
-    return () => {
-      for (const child of marked) child.removeAttribute('inert');
-    };
-  }, [open, host]);
-}
-
 export function Dialog({
   open,
   onClose,
@@ -63,6 +51,8 @@ export function Dialog({
   children,
   footer,
   closeLabel,
+  variant = 'centred',
+  dismissible = true,
   scroller = 'body',
   width,
   zIndexClass = 'z-50',
@@ -71,12 +61,17 @@ export function Dialog({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
-  const { onKeyDown } = useDialogFocus(open, panelRef, onClose);
-  const scrim = useScrimDismiss(onClose);
-  useInertBackground(open, hostRef);
+  const dismiss = () => {
+    if (dismissible) onClose();
+  };
+  // Restore inertness BEFORE the focus hook restores the opener, including on unmount.
+  useDialogBackground(open, hostRef);
+  const { onKeyDown } = useDialogFocus(open, panelRef, dismiss);
+  const scrim = useScrimDismiss(dismiss);
+  useBackDismiss(open && variant === 'fullscreen', onClose, { dismissible });
   if (!open || typeof document === 'undefined') return null;
   return createPortal(
-    <div className={cn('fy-dialog kt-overlay', zIndexClass)} ref={hostRef}>
+    <div className={cn('fy-dialog kt-overlay', zIndexClass)} data-variant={variant} ref={hostRef}>
       <div aria-hidden="true" className="fy-dialog__scrim" {...scrim} />
       <div
         aria-label={title === undefined ? ariaLabel : undefined}
@@ -89,7 +84,7 @@ export function Dialog({
         style={width === undefined ? undefined : ({ '--dialog-width': width } as CSSProperties)}
         tabIndex={-1}
       >
-        {title === undefined && closeLabel === undefined ? null : (
+        {title === undefined && (closeLabel === undefined || !dismissible) ? null : (
           <div className="fy-dialog__head">
             {title === undefined ? (
               <span />
@@ -98,7 +93,7 @@ export function Dialog({
                 {title}
               </h2>
             )}
-            {closeLabel === undefined ? null : (
+            {closeLabel === undefined || !dismissible ? null : (
               <button aria-label={closeLabel} className="fy-dialog__close" onClick={onClose} type="button">
                 <X aria-hidden="true" size={18} />
               </button>

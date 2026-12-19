@@ -13,6 +13,7 @@ import {
   type GateApi,
   type GateConfig,
   LIMITED_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   STEP_UP_ACTS,
 } from '@ferretry/core-gate/contract';
 import { stepUpWitnessConformance } from '@ferretry/core-gate/contract/testing';
@@ -517,6 +518,22 @@ describe('the pair session mode', () => {
       kind: 'device',
       holder: deviceId as HolderId,
       grants: FULL_DEVICE_GRANTS,
+      platform: 'browser',
+    });
+  });
+
+  test('W2 a registered worker is answered as platform worker with every grant off, so Gate admits it only on a worker route', async () => {
+    const w = world();
+    const { pairing } = await w.runtime.ready();
+    const key = await newDeviceKey();
+    const outcome = await redeem(w, { code: pairing.mint('full', undefined, 'worker').code, deviceKey: key });
+    if (outcome === 'refused') throw new Error('the worker registration was refused');
+    const { deviceId } = PairingResponseSchema.parse(outcome.fields.response);
+    expect(w.runtime.credentials.standing(deviceId as HolderId, w.clock.now())).toEqual({
+      kind: 'device',
+      holder: deviceId as HolderId,
+      grants: NO_DEVICE_GRANTS,
+      platform: 'worker',
     });
   });
 

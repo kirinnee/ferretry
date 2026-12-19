@@ -32,21 +32,32 @@
 
 import { ConfirmToSee, STEP_UP_REFUSAL_CODE, Loading } from '@ferretry/app/ui';
 import { Plus } from 'lucide-react';
-import { PanelSlot, SettingGroup, SettingRow } from '@ferretry/app';
+import { PanelSlot, Segmented, SettingGroup, SettingRow } from '@ferretry/app';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { DEVICE_NOTE_SLOT } from './device-note-slot.ts';
-import type { DeviceGrantsPatch, PairedDevicesView, PairingCodeMintResponse } from '../../../contract/index.ts';
+import type {
+  DeviceForm,
+  DeviceGrantsPatch,
+  DeviceUnlockPatch,
+  PairedDevicesView,
+  PairingCodeMintResponse,
+} from '../../../contract/index.ts';
+import { detectDeviceKind } from '../../lib/device-kind.ts';
 import { type DaemonConnection, useDaemonClient } from '../../shell-pairing.ts';
 import {
+  DEVICE_FORM_CHOICES,
+  DEVICE_FORM_SENTENCE,
   orderedPairedDevices,
   PAIRING_EXPIRY_NOTE,
   PAIRING_TICK_MS,
   pairingCountdown,
   pairingRefusal,
+  prefillDeviceForm,
 } from '../../lib/pairing-invite.ts';
 import { usePairingScreenMarker } from '../../lib/pairing-screen-marker.ts';
 import {
   changeDeviceGrants,
+  changeDeviceUnlock,
   mintPairingCode,
   type PairingClient,
   type PairingFailure,
@@ -82,11 +93,15 @@ export interface AddDeviceCardProps {
   readonly capabilitiesOpenFor?: string | undefined;
   /** Drawn under a device's revoke (the standing rules its passkey approved), when the machine offers them. */
   readonly deviceNote?: ((deviceId: string) => ReactNode) | undefined;
+  /** What the person said the device is — the answer to "Phone or laptop?" — sent with the mint. */
+  readonly form: DeviceForm;
+  readonly onChooseForm: (form: DeviceForm) => void;
   readonly onMint: () => void;
   readonly onDiscardInvite: () => void;
   readonly onRevokeCode: () => void;
   readonly onRevokeDevice: (deviceId: string) => void;
   readonly onChangeDeviceGrants: (deviceId: string, patch: DeviceGrantsPatch) => void;
+  readonly onChangeDeviceUnlock: (deviceId: string, patch: DeviceUnlockPatch) => void;
 }
 
 /**
@@ -106,11 +121,14 @@ export function AddDeviceCard({
   clientName = 'fy',
   capabilitiesOpenFor,
   deviceNote,
+  form,
+  onChooseForm,
   onMint,
   onDiscardInvite,
   onRevokeCode,
   onRevokeDevice,
   onChangeDeviceGrants,
+  onChangeDeviceUnlock,
 }: AddDeviceCardProps) {
   const devices = orderedPairedDevices(view);
   const countdown = invite === null ? null : pairingCountdown(invite.expiresAt, nowMs);
@@ -121,6 +139,23 @@ export function AddDeviceCard({
     <AccessTab name="devices">
       <div data-add-device-surface={String(connection.daemonId)}>
         <SettingGroup label="Add a device">
+          {invite === null ? (
+            <SettingRow
+              name="Phone or laptop?"
+              hint={DEVICE_FORM_SENTENCE[form]}
+              dataAttributes={{ 'data-pair-form': form }}
+              control={() => (
+                <Segmented
+                  label="Phone or laptop?"
+                  value={form}
+                  fill
+                  disabled={busy}
+                  options={DEVICE_FORM_CHOICES.map(choice => ({ id: choice.form, label: choice.label }))}
+                  onChange={onChooseForm}
+                />
+              )}
+            />
+          ) : null}
           <SettingRow
             name="Add a device"
             hint={
@@ -179,6 +214,7 @@ export function AddDeviceCard({
                 note={deviceNote?.(device.id)}
                 onRevoke={() => onRevokeDevice(device.id)}
                 onChangeGrants={patch => onChangeDeviceGrants(device.id, patch)}
+                onChangeUnlock={patch => onChangeDeviceUnlock(device.id, patch)}
               />
             ))
           )}
@@ -205,10 +241,13 @@ export function AddDeviceSurface({
   connection,
   createClient: injectedClient,
   now = Date.now,
+  initialForm,
 }: {
   readonly connection: DaemonConnection;
   readonly createClient?: PairingClientFactory;
   readonly now?: PairingClock;
+  /** What "Phone or laptop?" starts on; the browser's own guess about the device being added when not given. */
+  readonly initialForm?: DeviceForm;
 }) {
   // The carrier-routed client unless a test or the harness hands one in: a plain-network client
   // reaches no daemon at all, because a paired browser is answered only inside its own session.
@@ -224,6 +263,10 @@ export function AddDeviceSurface({
     readonly failure: PairingFailure;
   } | null>(null);
   const [invite, setInvite] = useState<HeldInvite | null>(null);
+  // A PREFILL from this browser's own kind, nothing more: the person answers, and only their answer is sent.
+  const [form, setForm] = useState<DeviceForm>(
+    () => initialForm ?? prefillDeviceForm(detectDeviceKind(globalThis.navigator)),
+  );
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<PairingFailure | null>(null);
   const [grantFailure, setGrantFailure] = useState<{
@@ -277,13 +320,13 @@ export function AddDeviceSurface({
     setBusy(true);
     setFailure(null);
     try {
-      setInvite({ daemonId: connection.daemonId, minted: await mintPairingCode(client) });
+      setInvite({ daemonId: connection.daemonId, minted: await mintPairingCode(client, form) });
     } catch (cause) {
       setFailure(pairingFailure(cause));
     } finally {
       setBusy(false);
     }
-  }, [client, connection.daemonId, loaded?.daemonId]);
+  }, [client, connection.daemonId, form, loaded?.daemonId]);
 
   const revokeCode = useCallback(async () => {
     const held = invite;
@@ -337,6 +380,25 @@ export function AddDeviceSurface({
     [client, connection.daemonId, loaded?.daemonId],
   );
 
+  const changeUnlock = useCallback(
+    async (deviceId: string, patch: DeviceUnlockPatch) => {
+      if (client === null || loaded?.daemonId !== connection.daemonId) return;
+      setBusy(true);
+      setFailure(null);
+      setGrantFailure(null);
+      try {
+        // The list the daemon answers is what is drawn: a switch that guessed its new position would read a refused
+        // loosening as done.
+        setLoaded({ daemonId: connection.daemonId, view: await changeDeviceUnlock(client, deviceId, patch) });
+      } catch (cause) {
+        setGrantFailure({ deviceId, failure: pairingFailure(cause) });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, connection.daemonId, loaded?.daemonId],
+  );
+
   if (loaded?.daemonId === connection.daemonId)
     return (
       <AddDeviceCard
@@ -352,11 +414,14 @@ export function AddDeviceSurface({
         deviceNote={deviceId => (
           <PanelSlot daemon={String(connection.daemonId)} slot={DEVICE_NOTE_SLOT} subject={deviceId} />
         )}
+        form={form}
+        onChooseForm={setForm}
         onMint={() => void mint()}
         onDiscardInvite={() => setInvite(null)}
         onRevokeCode={() => void revokeCode()}
         onRevokeDevice={deviceId => void revokeDevice(deviceId)}
         onChangeDeviceGrants={(deviceId, patch) => void changeGrants(deviceId, patch)}
+        onChangeDeviceUnlock={(deviceId, patch) => void changeUnlock(deviceId, patch)}
       />
     );
   if (loadFailure?.daemonId === connection.daemonId && loadFailure.failure.code === STEP_UP_REFUSAL_CODE)

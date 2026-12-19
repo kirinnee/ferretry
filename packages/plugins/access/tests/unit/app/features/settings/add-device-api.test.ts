@@ -10,6 +10,7 @@ import type { PairedDevicesView, PairingCodeMintResponse, PairingId } from '../.
 import should from 'should';
 import {
   changeDeviceGrants,
+  changeDeviceUnlock,
   mintPairingCode,
   PAIRED_DEVICES_PATH,
   PAIRING_CODE_PATH,
@@ -86,12 +87,13 @@ describe('the pairing routes', () => {
     const { client, calls } = recording(minted);
 
     // Act, Assert
-    return mintPairingCode(client).then(response => {
+    return mintPairingCode(client, 'laptop').then(response => {
       should(response).deepEqual(minted);
       should(calls).have.length(1);
       should(calls[0]?.path).equal(PAIRING_CODE_PATH);
       should(calls[0]?.init?.method).equal('POST');
-      should(calls[0]?.init?.body).equal('{}');
+      // The MINTER says what the device is; the redeeming device's own word is never read.
+      should(calls[0]?.init?.body).equal('{"form":"laptop"}');
     });
   });
 
@@ -156,6 +158,22 @@ describe('the pairing routes', () => {
     should(calls[0]?.path).equal(`/v1/pair/devices/${DEVICE_ID}/grants`);
     should(calls[0]?.init?.method).equal('PATCH');
     should(JSON.parse(String(calls[0]?.init?.body))).deepEqual({ terminal: { use: true } });
+  });
+
+  it('changes one device’s unlock against its own route, sending only the fields named', async () => {
+    // Arrange
+    const { client, calls } = recording(devices);
+
+    // Act
+    const view = await changeDeviceUnlock(client, DEVICE_ID, { unlock: false });
+
+    // Assert
+    should(view).deepEqual(devices);
+    should(calls[0]?.path).equal(`/v1/pair/devices/${DEVICE_ID}/unlock`);
+    should(calls[0]?.init?.method).equal('PATCH');
+    should(JSON.parse(String(calls[0]?.init?.body))).deepEqual({ unlock: false });
+    await should(changeDeviceUnlock(client, DEVICE_ID, {})).be.rejected();
+    should(calls).have.length(1);
   });
 
   it('refuses to send an empty or unknown patch rather than leaving the daemon to', async () => {

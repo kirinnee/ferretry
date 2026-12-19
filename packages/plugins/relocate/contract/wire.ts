@@ -188,7 +188,8 @@ export type BundleManifest = z.infer<typeof BundleManifestSchema>;
 
 // ─── the four routes ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const PreflightRequestSchema = z.strictObject({ to: DaemonIdSchema });
+/** The target's signed offer: the source verifies it, and the passkey a preview proves is bound to exactly this offer. */
+export const PreflightRequestSchema = z.strictObject({ offer: RelocateOfferSchema });
 export type PreflightRequest = z.infer<typeof PreflightRequestSchema>;
 
 /** The source's held move for this ferret only; never its export id or ciphertext. */

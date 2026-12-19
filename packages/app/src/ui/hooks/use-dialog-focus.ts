@@ -4,12 +4,11 @@
  *
  * Four things, none of them optional once a container claims `aria-modal="true"`:
  *
- *   ESCAPE     — closes from anywhere inside, including from a focused control.
+ *   ESCAPE     — asks the top overlay to close, including from a focused control.
+ *                The caller can require an explicit answer or dismiss action instead.
  *   FOCUS IN   — moving focus into the dialog on open, so a reader who opened it
  *                from the keyboard is inside it rather than behind it.
- *   FOCUS BACK — returning focus to whatever opened it on close. A dialog you
- *                can open with the keyboard and then not escape from is worse
- *                than no dialog.
+ *   FOCUS BACK — returning focus to whatever opened it on close or unmount.
  *   TRAP       — Tab cycles within the dialog. `aria-modal` claims the rest of
  *                the page is unreachable; a claim the reader can disprove with
  *                one keystroke is worse than not making it.
@@ -94,6 +93,15 @@ export function escapeLayerCount(): number {
   return ESCAPE_LAYERS.length;
 }
 
+/** The dialog whose focus return is still waiting for its commit to finish. A dialog that opens
+ *  in that same commit inherits its opener. Module state like the escape stack, and cleared by
+ *  the same microtask that performs (or abandons) the return, so it never outlives a commit. */
+interface ClosingDialog {
+  readonly previous: HTMLElement | null;
+  readonly panel: HTMLElement | null;
+}
+let closingNow: ClosingDialog | null = null;
+
 export interface DialogFocus {
   /** Spread onto the dialog element: implements the Tab trap. */
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
@@ -106,7 +114,6 @@ export function useDialogFocus(
   options: { autoFocus?: boolean } = {},
 ): DialogFocus {
   const { autoFocus = true } = options;
-  const restoreTo = useRef<HTMLElement | null>(null);
 
   // `onClose` is read through a ref so the effect below can depend on `open`
   // ALONE. That is not a tidiness preference — it is what keeps the stack
@@ -137,6 +144,9 @@ export function useDialogFocus(
       // completely alone — not even `stopPropagation`, or the top layer's own
       // handler could be starved depending on who registered first.
       if (!isTopEscapeLayer(token)) return;
+      // The dialog already handled Escape. Do not also deliver a platform close request to a
+      // full-screen dialog underneath (or close two layers from this one keystroke).
+      event.preventDefault();
       event.stopPropagation();
       onCloseRef.current();
     };
@@ -151,26 +161,43 @@ export function useDialogFocus(
   // deliberately focuses its search input in a child useEffect would otherwise
   // race ahead of a parent passive effect, and the restore would land on the
   // drawer's soon-to-be-removed input instead of on the trigger.
+  const focusGeneration = useRef(0);
   useLayoutEffect(() => {
-    if (open) {
-      restoreTo.current = document.activeElement as HTMLElement | null;
-      if (autoFocus) {
-        // The container itself, not its first control: landing on "Close" is a
-        // trap of a different kind (one stray Enter and the dialog is gone).
-        // Containers carry tabIndex={-1} for exactly this.
-        ref.current?.focus();
-      }
-      return;
+    if (!open) return;
+    const generation = ++focusGeneration.current;
+    const panel = ref.current;
+    // A dialog that closed in THIS commit handed over to this one (a host that shows the next
+    // waiting card the moment the first goes): its opener is still the thing the reader was on,
+    // and focus has already left it. Inherit that opener, so the last dialog of the chain gives
+    // the focus back to the page rather than to a panel that no longer exists.
+    const active = document.activeElement as HTMLElement | null;
+    const closing = closingNow;
+    const handedOver =
+      closing !== null && (active === null || active === document.body || closing.panel?.contains(active) === true);
+    const previous = closing !== null && handedOver ? closing.previous : active;
+    if (autoFocus) {
+      // The container itself, not its first control: landing on "Close" is a
+      // trap of a different kind (one stray Enter and the dialog is gone).
+      // Containers carry tabIndex={-1} for exactly this.
+      ref.current?.focus();
     }
-    const previous = restoreTo.current;
-    restoreTo.current = null;
-    // FOCUS BACK ONLY WHERE FOCUS STILL IS. A surface that closes in the same commit another dialog opens (a menu row
-    // that puts the menu away and opens a form or a sheet) runs this AFTER the new dialog has focused itself, and
-    // pulling focus back to the opener would leave the new dialog open with focus behind it: typing goes nowhere and
-    // its Tab trap is bypassed. Focus that is inside this dialog, or nowhere (the body), is ours to return.
-    const active = document.activeElement;
-    const ours = active === null || active === document.body || ref.current?.contains(active) === true;
-    if (ours && previous && typeof previous.focus === 'function' && document.contains(previous)) previous.focus();
+    return () => {
+      // Cleanup covers both a closing prop and unmount. Return focus only if it is still ours;
+      // another surface that took focus must keep it. Retain the panel itself because React may
+      // have cleared its ref already when unmounting.
+      // Layout cleanup runs during React's mutation phase. React can then restore its selection
+      // to a still-mounted hidden menu, undoing a synchronous focus return. Wait until the
+      // commit finishes, and let a StrictMode replay or a reopened dialog cancel that return.
+      const entry: ClosingDialog = { previous, panel };
+      closingNow = entry;
+      queueMicrotask(() => {
+        if (closingNow === entry) closingNow = null;
+        if (focusGeneration.current !== generation) return;
+        const now = document.activeElement;
+        const ours = now === null || now === document.body || panel?.contains(now) === true;
+        if (ours && previous && typeof previous.focus === 'function' && document.contains(previous)) previous.focus();
+      });
+    };
   }, [open, autoFocus, ref]);
 
   const onKeyDown = useCallback(
@@ -183,7 +210,11 @@ export function useDialogFocus(
       );
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (first === undefined || last === undefined) return;
+      if (first === undefined || last === undefined) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
       const active = document.activeElement;
       if (event.shiftKey && (active === first || active === root)) {
         event.preventDefault();

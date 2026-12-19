@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
+import { isRemotesWorkerImport } from './remotes-worker-imports.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
@@ -58,6 +59,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     return `a manifest imports only @ferretry/kernel/manifest, @ferretry/kernel/contract and contracts, not ${name}`;
   }
   if (toStd) return undefined;
+  if (isRemotesWorkerImport(edge)) return undefined; // The worker program's two named seams and its proof's fixtures
 
   // The app shell's public browser facilities are the common seam for app halves.
   // Tests may also use its shared harness; daemon/CLI halves and private src paths may not.

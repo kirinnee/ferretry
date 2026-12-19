@@ -445,6 +445,8 @@ export interface TestHost {
       readonly method?: string;
       /** The query the upgrade request carries, as `request` takes it. */
       readonly query?: RequestInit2['query'];
+      /** The headers the upgrade request carries (an `Authorization` bearer, for a real admission), as `request` takes them. */
+      readonly headers?: RequestInit2['headers'];
     },
   ): Promise<OpenSocket>;
   /** Delivers an event to every loaded subscriber (a wake-up from a fake). */
@@ -3207,6 +3209,7 @@ async function start(world: World): Promise<TestHost> {
       const request = makeRequest(init.method ?? 'GET', path, {
         as: init.as ?? owner(),
         ...(init.query === undefined ? {} : { query: init.query }),
+        ...(init.headers === undefined ? {} : { headers: init.headers }),
       });
       const found = socketTable.lookup(request.method, path);
       const result: {

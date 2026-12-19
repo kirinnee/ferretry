@@ -1,0 +1,26 @@
+{
+  "name": "@ferretry/plugin-devices",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Phone screens on workers: list, open, close, a newest-picture stream, touch and keys, the text tree (surfaces piece W8)",
+  "type": "module",
+  "ferretry": {
+    "id": "devices",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-remotes": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "sideEffects": false
+}
