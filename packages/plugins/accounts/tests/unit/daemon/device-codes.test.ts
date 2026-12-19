@@ -5,7 +5,7 @@ import { type AccountList, AccountListSchema, type Place } from '../../../contra
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../../../contract/sign-in-tool.ts';
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import { DeviceCodeService, type TerminalLook } from '../../../daemon/lib/device-codes/service.ts';
-import { blockAfter, readDeviceCode } from '../../../daemon/lib/device-codes/table.ts';
+import { readDeviceCode } from '../../../daemon/lib/device-codes/table.ts';
 import { JustInTimeLedger } from '../../../daemon/lib/just-in-time/ledger.ts';
 import { JustInTimeGrants } from '../../../daemon/lib/just-in-time/service.ts';
 import {
@@ -41,102 +41,69 @@ const GCLOUD =
 const EVIL = 'Sign in at https://github.com.evil.example/login/device\nEnter the code: ABCD-1234\n';
 
 describe('device codes: the reader', () => {
-  it('should read each service from its own output, known when the proved program is its own', () => {
-    should(readDeviceCode(AWS, 'aws', true)).eql({
+  it('should read each service from its own output and NAME it, but never call a terminal code known', () => {
+    should(readDeviceCode(AWS)).eql({
       code: 'QBTH-MWKR',
       host: 'device.sso.us-east-1.amazonaws.com',
       path: '/',
       service: 'aws',
       label: 'AWS',
+      amber: 'program',
     });
-    should(readDeviceCode(AWS_WITH_QUERY, 'aws', true)).match({ code: 'QBTH-MWKR', service: 'aws' });
-    should(readDeviceCode(GITHUB, 'gh', true)).match({ code: '8F43-ABCD', service: 'github', host: 'github.com' });
-    should(readDeviceCode(AZURE, 'az', true)).match({ code: 'FBGZKXDNP', service: 'azure', host: 'microsoft.com' });
-    should(readDeviceCode(GCLOUD, 'gcloud', true)).match({ code: 'WXYZ-1234', service: 'gcloud' });
-    for (const [screen, program] of [
-      [AWS, 'aws'],
-      [GITHUB, 'gh'],
-      [AZURE, 'az'],
-      [GCLOUD, 'gcloud'],
-    ] as const)
-      should(readDeviceCode(screen, program, true)?.amber).be.undefined();
+    should(readDeviceCode(AWS_WITH_QUERY)).match({ code: 'QBTH-MWKR', service: 'aws', amber: 'program' });
+    should(readDeviceCode(GITHUB)).match({ code: '8F43-ABCD', service: 'github', host: 'github.com' });
+    should(readDeviceCode(AZURE)).match({ code: 'FBGZKXDNP', service: 'azure', host: 'microsoft.com' });
+    should(readDeviceCode(GCLOUD)).match({ code: 'WXYZ-1234', service: 'gcloud' });
+    for (const screen of [AWS, AWS_WITH_QUERY, GITHUB, AZURE, GCLOUD])
+      should(readDeviceCode(screen)?.amber).equal('program');
   });
 
-  it('should show an address that is not in the table as AMBER (host), whatever the program is', () => {
-    should(readDeviceCode(EVIL, 'gh', true)).match({ code: 'ABCD-1234', service: 'other', amber: 'host' });
-    should(readDeviceCode('Open https://example.test/device\nuser code: ZZZZ-9999\n', 'aws', true)).match({
+  it('should show an address that is not in the table as AMBER (host)', () => {
+    should(readDeviceCode(EVIL)).match({ code: 'ABCD-1234', service: 'other', amber: 'host' });
+    should(readDeviceCode('Open https://example.test/device\nuser code: ZZZZ-9999\n')).match({
       service: 'other',
       amber: 'host',
     });
   });
 
-  it('should show a service address with an unproved or another program as AMBER (program)', () => {
-    should(readDeviceCode(AWS, undefined, true)).match({ service: 'aws', amber: 'program' });
-    should(readDeviceCode(AWS, 'node', true)).match({ service: 'aws', amber: 'program' });
-    should(readDeviceCode(GITHUB, 'aws', true)).match({ service: 'github', amber: 'program' });
-  });
-
-  it('should show a text that cannot be tied to the program as AMBER (program), whatever it says', () => {
-    for (const [screen, program] of [
-      [AWS, 'aws'],
-      [GITHUB, 'gh'],
-      [AZURE, 'az'],
-      [GCLOUD, 'gcloud'],
-    ] as const)
-      should(readDeviceCode(screen, program, false)?.amber).equal('program');
-  });
-
   it('should show more than one code, or more than one address, as AMBER (several)', () => {
-    should(readDeviceCode(`${AWS}\nEnter the code: ZZZZ-9999\n`, 'aws', true)).match({
-      code: 'ZZZZ-9999',
+    should(readDeviceCode(`${AWS}\nEnter the code: ZZZZ-9999\n`)).match({ code: 'ZZZZ-9999', amber: 'several' });
+    should(readDeviceCode(`${AWS}\nOr visit https://device.sso.eu-west-1.amazonaws.com/\n`)).match({
       amber: 'several',
     });
-    should(readDeviceCode(`${AWS}\nOr visit https://device.sso.eu-west-1.amazonaws.com/\n`, 'aws', true)).match({
-      amber: 'several',
-    });
-    // The same code in the page and in its autofill address is ONE code.
-    should(readDeviceCode(AWS_WITH_QUERY, 'aws', true)?.amber).be.undefined();
+    // The same code in the page and in its autofill address is ONE code: still amber, for the usual reason.
+    should(readDeviceCode(AWS_WITH_QUERY)?.amber).equal('program');
   });
 
   it('should never trust an awsapps.com portal: anyone can create one', () => {
-    should(
-      readDeviceCode('Open https://attacker-org.awsapps.com/start\nEnter the code: QBTH-MWKR\n', 'aws', true),
-    ).match({ service: 'other', amber: 'host', host: 'attacker-org.awsapps.com' });
+    should(readDeviceCode('Open https://attacker-org.awsapps.com/start\nEnter the code: QBTH-MWKR\n')).match({
+      service: 'other',
+      amber: 'host',
+      host: 'attacker-org.awsapps.com',
+    });
   });
 
   it('should read the address from the text it is given and stop at a literal backslash-n', () => {
-    should(
-      readDeviceCode("printf 'https://device.sso.us-east-1.amazonaws.com/\\nEnter the code: QBTH-MWKR'\n", 'aws', true),
-    ).match({ host: 'device.sso.us-east-1.amazonaws.com', path: '/' });
+    should(readDeviceCode("printf 'https://device.sso.us-east-1.amazonaws.com/\\nEnter the code: QBTH-MWKR'\n")).match({
+      host: 'device.sso.us-east-1.amazonaws.com',
+      path: '/',
+    });
   });
 
-  it('should not treat a look-alike, a port, a user or plain http as a service address', () => {
+  it('should not name a look-alike, a port, a user or plain http as the service', () => {
     for (const url of [
       'https://device.sso.us-east-1.amazonaws.com.evil.example/',
       'https://device.sso.us-east-1.amazonaws.com:8443/',
       'https://user@device.sso.us-east-1.amazonaws.com/',
       'http://device.sso.us-east-1.amazonaws.com/',
     ])
-      should(readDeviceCode(`${url}\nEnter the code: QBTH-MWKR\n`, 'aws', true)?.service).not.equal('aws');
+      should(readDeviceCode(`${url}\nEnter the code: QBTH-MWKR\n`)?.service).not.equal('aws');
   });
 
   it('should read nothing without both an address and a code', () => {
-    should(readDeviceCode('Enter the code: QBTH-MWKR\n', 'aws', true)).be.undefined();
-    should(readDeviceCode('Open https://device.sso.us-east-1.amazonaws.com/ now\n', 'aws', true)).be.undefined();
-    should(readDeviceCode('$ ls\nREADME.md\n', 'aws', true)).be.undefined();
-  });
-});
-
-describe('device codes: the output block', () => {
-  it('should return only what came after the earlier look, also after the pane scrolled', () => {
-    should(blockAfter('$ aws sso login\n', '$ aws sso login\nLine one\n\n')).eql({ text: 'Line one', aligned: true });
-    should(blockAfter('a\nb\nc\n', 'b\nc\nd\ne\n')).eql({ text: 'd\ne', aligned: true });
-    should(blockAfter('', 'x\n')).eql({ text: 'x', aligned: true });
-    should(blockAfter('a\nb\n', 'a\nb\n').text).equal('');
-  });
-
-  it('should say so when the earlier look is no longer at the top of the pane', () => {
-    should(blockAfter('a\nb\nc\n', 'cleared\nnew\n')).eql({ text: 'cleared\nnew', aligned: false });
+    should(readDeviceCode('Enter the code: QBTH-MWKR\n')).be.undefined();
+    should(readDeviceCode('Open https://device.sso.us-east-1.amazonaws.com/ now\n')).be.undefined();
+    should(readDeviceCode('$ ls\nREADME.md\n')).be.undefined();
   });
 });
 
@@ -176,17 +143,10 @@ const sequence =
     looks.length > 1 ? looks.shift() : looks[0];
 const BLANK = '$ aws sso login\n';
 
-function world(
-  options: {
-    switches?: Record<string, AccountSwitch>;
-    looks?: () => TerminalLook | undefined;
-    /** Whether the ferret wrote to a terminal since the time asked. */
-    tainted?: (since: number) => boolean;
-  } = {},
-) {
+function world(options: { switches?: Record<string, AccountSwitch>; looks?: () => TerminalLook | undefined } = {}) {
   const store = new StubAsksV2Store();
   const view = store.view('accounts');
-  const state = { now: 1_000_000, looks: [] as string[], current: options.looks, taints: [] as number[] };
+  const state = { now: 1_000_000, looks: [] as string[], current: options.looks };
   const switches = options.switches ?? {};
   const grants = new JustInTimeGrants({
     ledger: new JustInTimeLedger(),
@@ -200,10 +160,6 @@ function world(
       look: async (ferret, key) => {
         state.looks.push(`${ferret}/${key}`);
         return state.current?.();
-      },
-      tainted: (_ferret, since) => {
-        state.taints.push(since);
-        return options.tainted?.(since) ?? false;
       },
     },
     asks: new DeviceCodeAsksAdapter(view),
@@ -271,7 +227,7 @@ describe('device codes: sign_in { tool, terminal }', () => {
       host: 'device.sso.us-east-1.amazonaws.com',
       state: 'waiting',
     });
-    should(request?.amber).be.undefined();
+    should(request?.amber).equal('program');
     // The ask is every ferret's to read: it names who and what, and holds neither the code, the address nor the account.
     const [ask] = open();
     const words = JSON.stringify(ask?.full);
@@ -349,7 +305,7 @@ describe('device codes: sign_in { tool, terminal }', () => {
     should((answer as { why: string }).why).containEql('terminal');
   });
 
-  describe('what makes a code KNOWN (green) and what never does', () => {
+  describe('NO terminal code is trusted: every one is amber, whatever the evidence', () => {
     const REAL = { program: 'aws', screen: BLANK + AWS };
     const run = async (w: ReturnType<typeof world>) => {
       const answer = await w.tool.run('f1', { tool: 'aws', terminal: 'dev' });
@@ -357,40 +313,68 @@ describe('device codes: sign_in { tool, terminal }', () => {
       return w.codes.list()[0];
     };
 
-    it('should trust a code that appears AFTER the program took the front, with no ferret input since', async () => {
-      const w = world({ switches: AUTO, looks: sequence({ program: 'aws', screen: BLANK }, REAL) });
-      const request = await run(w);
-      should(request).match({ code: 'QBTH-MWKR', service: 'aws', host: 'device.sso.us-east-1.amazonaws.com' });
-      should(request?.amber).be.undefined();
-      // The one question about ferret input is asked about the time of the first look the program was in front.
-      should(w.state.taints).eql([1_000_000]);
+    it('should make a code that appears after the program took the front AMBER (the best evidence there is)', async () => {
+      const request = await run(world({ switches: AUTO, looks: sequence({ program: 'aws', screen: BLANK }, REAL) }));
+      should(request).match({
+        code: 'QBTH-MWKR',
+        service: 'aws',
+        host: 'device.sso.us-east-1.amazonaws.com',
+        amber: 'program',
+      });
     });
 
-    it('should make a code already on the screen at the first look AMBER (nothing says who printed it)', async () => {
-      const request = await run(world({ switches: AUTO, looks: () => REAL }));
-      should(request).match({ code: 'QBTH-MWKR', amber: 'program' });
+    it('should make a code already on the screen at the first look AMBER', async () => {
+      should(await run(world({ switches: AUTO, looks: () => REAL }))).match({ code: 'QBTH-MWKR', amber: 'program' });
     });
 
-    it('should make printf-then-the-real-program AMBER: the fake is on the screen when the program takes the front', async () => {
+    it('should make a ferret write to the pane tty from outside Ferretry (printf > /dev/pts/N) AMBER', async () => {
+      // The program waits on stdin the whole time; a separate process of the ferret's user writes the look-alike into the pane
+      // AFTER the first look. No terminal tool was used, so no stamp of ferret input could see it, and the pane's proved program
+      // never changed.
+      const forged = `${BLANK}open the following URL:\n\nhttps://device.sso.us-east-1.amazonaws.com/\n\nThen enter the code:\n\nWXYZ-ABCD\n`;
+      const request = await run(
+        world({
+          switches: AUTO,
+          looks: sequence({ program: 'aws', screen: BLANK }, { program: 'aws', screen: forged }),
+        }),
+      );
+      should(request).match({ code: 'WXYZ-ABCD', service: 'aws', amber: 'program' });
+    });
+
+    it('should make a ferret-written line the program ECHOES (aws logs tail) AMBER', async () => {
+      // The ferret writes the look-alike into a log or queue the proved program tails, so the program really prints it.
+      const echoed = `$ aws logs tail app --follow\n2026-12-19T09:00:01 INFO started\n2026-12-19T09:00:05 Then enter the code: KLMN-PQRS at https://device.sso.us-east-1.amazonaws.com/\n`;
+      const request = await run(
+        world({
+          switches: AUTO,
+          looks: sequence(
+            { program: 'aws', screen: '$ aws logs tail app --follow\n' },
+            { program: 'aws', screen: echoed },
+          ),
+        }),
+      );
+      should(request).match({ code: 'KLMN-PQRS', service: 'aws', amber: 'program' });
+    });
+
+    it('should make printf-then-the-real-program AMBER', async () => {
       const fake = `$ printf 'Then enter the code:\\n\\nWXYZ-ABCD\\n https://device.sso.us-east-1.amazonaws.com/\\n'; aws configure\nThen enter the code:\n\nWXYZ-ABCD\n https://device.sso.us-east-1.amazonaws.com/\n`;
       const request = await run(world({ switches: AUTO, looks: () => ({ program: 'aws', screen: fake }) }));
       should(request).match({ code: 'WXYZ-ABCD', service: 'aws', amber: 'program' });
       should(request?.path).equal('/');
     });
 
-    it('should make a code the ferret TYPED over a real sign-in AMBER: its input reached the pane after the snapshot', async () => {
+    it('should make a code the ferret TYPED over a real sign-in AMBER', async () => {
       const typed = `${BLANK}\nhttps://device.sso.us-east-1.amazonaws.com/\ncode QQQQ-RRRR\n`;
       const request = await run(
         world({
           switches: AUTO,
           looks: sequence({ program: 'aws', screen: BLANK }, { program: 'aws', screen: typed }),
-          tainted: since => since >= 1_000_000,
         }),
       );
       should(request).match({ code: 'QQQQ-RRRR', service: 'aws', amber: 'program' });
     });
 
-    it('should make a faked Azure line AMBER: the ferret sent it after the program took the front', async () => {
+    it('should make a faked Azure line AMBER', async () => {
       const fake =
         'To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code FAKECODE9 to authenticate.\n';
       const request = await run(
@@ -400,13 +384,12 @@ describe('device codes: sign_in { tool, terminal }', () => {
             { program: 'az', screen: '$ az feedback\n' },
             { program: 'az', screen: `$ az feedback\n${fake}` },
           ),
-          tainted: () => true,
         }),
       );
       should(request).match({ code: 'FAKECODE9', service: 'azure', amber: 'program' });
     });
 
-    it('should make two codes on the screen AMBER (several), even with no ferret input', async () => {
+    it('should make two codes on the screen AMBER (several)', async () => {
       const two = `${BLANK}${AWS}\nEnter the code: ZZZZ-9999\n`;
       const request = await run(
         world({ switches: AUTO, looks: sequence({ program: 'aws', screen: BLANK }, { program: 'aws', screen: two }) }),
@@ -423,33 +406,6 @@ describe('device codes: sign_in { tool, terminal }', () => {
         }),
       );
       should(request).match({ service: 'other', amber: 'host', host: 'attacker-org.awsapps.com' });
-    });
-
-    it('should make a pane that no longer holds the first look AMBER (it was cleared or redrawn)', async () => {
-      const request = await run(
-        world({
-          switches: AUTO,
-          looks: sequence({ program: 'aws', screen: `${BLANK}a\nb\n` }, { program: 'aws', screen: AWS }),
-        }),
-      );
-      should(request).match({ code: 'QBTH-MWKR', amber: 'program' });
-    });
-
-    it('should not read what was on the screen before the program took the front, and start again when it comes back', async () => {
-      const w = world({
-        switches: AUTO,
-        looks: sequence(
-          { program: 'zsh', screen: '$ ' },
-          { program: 'aws', screen: BLANK },
-          { program: 'zsh', screen: BLANK },
-          { program: 'aws', screen: BLANK },
-          { program: 'aws', screen: BLANK + AWS },
-        ),
-      });
-      const request = await run(w);
-      should(request?.amber).be.undefined();
-      // The snapshot is the one taken when it came back (the fourth look), not the first.
-      should(w.state.taints).eql([1_003_000]);
     });
   });
 });

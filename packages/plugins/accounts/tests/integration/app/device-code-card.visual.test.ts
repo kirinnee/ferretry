@@ -3,10 +3,14 @@
  * card (`fixtures/device-code-scene.tsx`) at a phone (390) and a desktop (1280), light and dark, and asserts the geometric rule of
  * `round-safe.ts` and that the page never scrolls sideways.
  *
- *   known     the service's own address and a proved program: the code and an "Open <address>" button
- *   host      an address that is not the service's: amber, a warning and NO button
- *   program   the service's address but an unproved program: amber, a warning and NO button
- *   finished  the program left the terminal: no button, no "Not me"
+ * EVERY terminal code is amber and no state has an open button (nothing read from a pane can be tied to a source a ferret does not
+ * control): the code and the address are text the owner compares.
+ *
+ *   service   a service's own address and a proved program: the code, the address as text, the amber warning, NO button
+ *   host      an address that is not the service's: amber warning, NO button
+ *   unproved  the service's address but an unproved program: amber warning, NO button
+ *   several   more than one code or address on the screen: amber warning, NO button
+ *   finished  the program left the terminal: no warning, no "Not me"
  *
  * Set `FY_ROUND_SAFE_SHOTS_DIR` to keep `<viewport>-<scheme>-<state>.png`.
  */
@@ -63,12 +67,13 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
   { name: '1280', width: 1_280, height: 800, phone: false },
 ] as const;
-/** Each state: what must be on the page, whether the open button shows, and whether the warning shows. */
+/** Each state: whether the warning shows. The open button never shows, and the address is always text. */
 const STATES = [
-  { name: 'known', open: true, warning: false },
-  { name: 'host', open: false, warning: true },
-  { name: 'program', open: false, warning: true },
-  { name: 'finished', open: false, warning: false },
+  { name: 'service', warning: true },
+  { name: 'host', warning: true },
+  { name: 'unproved', warning: true },
+  { name: 'several', warning: true },
+  { name: 'finished', warning: false },
 ] as const;
 
 for (const viewport of VIEWPORTS) {
@@ -99,7 +104,9 @@ for (const viewport of VIEWPORTS) {
                 path: join(shotsDir, `${viewport.name}-${scheme}-${state.name}.png`),
                 fullPage: true,
               });
-            expect(await page.locator('[data-device-code-open]').count()).toBe(state.open ? 1 : 0);
+            expect(await page.locator('[data-device-code-open]').count()).toBe(0);
+            expect(await page.locator('a').count()).toBe(0);
+            expect(await page.locator('[data-device-code-address]').count()).toBe(1);
             expect(await page.locator('[data-device-code-warning]').count()).toBe(state.warning ? 1 : 0);
             const misses = await roundSafeMisses(page);
             expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);

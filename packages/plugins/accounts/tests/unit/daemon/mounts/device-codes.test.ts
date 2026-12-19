@@ -16,7 +16,7 @@ const FERRET = 'mvwxxxhv-11b529cb';
 async function world() {
   const store = new StubAsksV2Store();
   const service = new DeviceCodeService({
-    looks: { look: async () => ({ program: 'aws', screen: AWS }), tainted: () => true },
+    looks: { look: async () => ({ program: 'aws', screen: AWS }) },
     asks: new DeviceCodeAsksAdapter(store.view('accounts')),
     now: () => 1_000_000,
     // The follower waits forever: the request stays waiting for the route to read.

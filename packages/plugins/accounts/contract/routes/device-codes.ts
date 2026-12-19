@@ -9,7 +9,8 @@ import { AgentNameSchema, InstantSchema } from './foreign.ts';
  * and the like print a short code and an address, and the person approves on their phone. The code is not a secret (the owner
  * types nothing), but it is WHAT A PHISHER WANTS the owner to approve, so the card names who asked (which ferret, which
  * terminal, which PROVEN program) and for what (service and account), and a code at an address that is not the service's own
- * is amber with no one-tap button.
+ * is amber with no one-tap button. EVERY terminal code is amber: nothing read from a pane can be tied to a source a ferret does not
+ * control (docs/input-requests.md "Device codes").
  *
  * The code and its address live only in the daemon's memory and on this card. The ask's words, the ferret's answer, the
  * security log and the push carry none of it: agenda text is every ferret's to read.
@@ -27,8 +28,8 @@ const DeviceCodeStateSchema = z.enum(['waiting', 'finished', 'expired', 'dismiss
 export type DeviceCodeState = z.infer<typeof DeviceCodeStateSchema>;
 
 /**
- * Why a code has no one-tap button: the address is not the service's own, the program that printed it is not proved to be that
- * service's (or the text cannot be tied to it), or the screen showed more than one code or address.
+ * Why the owner must check a code (every terminal code carries one; none has a one-tap button): the address is not any service's
+ * own, the text cannot be tied to the program (always, for a service address), or the screen showed more than one code or address.
  */
 const DeviceCodeAmberSchema = z.enum(['host', 'program', 'several']);
 export type DeviceCodeAmber = z.infer<typeof DeviceCodeAmberSchema>;
@@ -52,7 +53,8 @@ export const DeviceCodeSchema = z.strictObject({
   /** The address the program printed, as host and path only (no query, no user, no port): what the button opens. */
   host: z.string().min(1).max(253),
   path: z.string().max(200),
-  amber: DeviceCodeAmberSchema.optional(),
+  /** Required: no code read from a terminal is trusted, so there is no state without a warning. */
+  amber: DeviceCodeAmberSchema,
   raisedAt: InstantSchema,
   expiresAt: InstantSchema,
   state: DeviceCodeStateSchema,

@@ -7,14 +7,9 @@ import type { DeviceCodeLooks, TerminalLook } from '../../lib/device-codes/servi
  * program the kernel proved in front of it. A Vault that offers no such look answers nothing, so no request is raised.
  */
 export class VaultTerminalLooks implements DeviceCodeLooks {
-  constructor(private readonly vault: () => Pick<VaultApi, 'terminalLook' | 'tainted'>) {}
+  constructor(private readonly vault: () => Pick<VaultApi, 'terminalLook'>) {}
 
   async look(ferret: string, key: string): Promise<TerminalLook | undefined> {
     return await this.vault().terminalLook?.(ferret as FerretId, key);
-  }
-
-  /** A Vault that cannot say counts as "the ferret wrote to it". */
-  tainted(ferret: string, since: number): boolean {
-    return this.vault().tainted?.(ferret as FerretId, 'terminal', since) ?? true;
   }
 }

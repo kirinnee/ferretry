@@ -1827,32 +1827,38 @@ Design: [Signing in, "In a terminal"](https://ferretry-secrets.pages.dev/sign-in
 2. **Then the daemon reads the terminal** (the Vault's `terminalLook`, handed to Accounts alone: the screen and the program the KERNEL
    proved in front of it, never argv text) for up to 15 seconds until the program prints a code and an address. None: `stopped` at `run`.
 3. **One request per code, each time.** The ask on the agenda names who (the ferret, its terminal, the proved program) and for what (the
-   service). The owner opens the request and sees the **code in large type**, the service, the account and a button "Open <address>". The
-   owner approves on their phone, at the service; **no route approves**, and "Not me — stop" only ends the request.
+   service). The owner opens the request and sees the **code in large type**, the service, the account and the **address as plain text** to
+   compare and open themselves: **there is no one-tap Open button**. The owner approves on their phone, at the service; **no route
+   approves**, and "Not me — stop" only ends the request.
 4. **The ferret is told a request id and nothing else.** `{ status: "waiting", request }`; the code, the address and the account never
    enter its answer, the ask's words (agenda text is every ferret's), the logs or the push. They live in the daemon's memory and on the owner's
    request screen, read by a person's route (`GET /v1/device-codes`; `secrets.use` for the account).
 
-| Service       | Program (proved) | Address the request trusts                                                                            |
-| ------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
-| GitHub        | `gh`             | `github.com/login/device`                                                                             |
-| AWS           | `aws`            | `device.sso.<region>.amazonaws.com` only (`<id>.awsapps.com` is any organisation's own portal: amber) |
-| Google Cloud  | `gcloud`         | `accounts.google.com/o/oauth2/device`, `google.com/device`                                            |
-| Azure         | `az`             | `microsoft.com/devicelogin`, `login.microsoftonline.com/common/oauth2/deviceauth`                     |
-| anything else | any              | none: **always amber**                                                                                |
+| Service       | Address the table NAMES                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------- |
+| GitHub        | `github.com/login/device`                                                                               |
+| AWS           | `device.sso.<region>.amazonaws.com` only (`<id>.awsapps.com` is any organisation's own portal: unknown) |
+| Google Cloud  | `accounts.google.com/o/oauth2/device`, `google.com/device`                                              |
+| Azure         | `microsoft.com/devicelogin`, `login.microsoftonline.com/common/oauth2/deviceauth`                       |
+| anything else | none: reads as `host`                                                                                   |
 
-- **Known (green, one-tap) rests only on what a ferret cannot write.** The terminal's text proves nothing: a ferret can `printf` a
-  look-alike code and then run the real program, or type a code over a real sign-in (the tty echoes it), or use the code and address of its OWN
-  device authorization. So the daemon takes a snapshot of the pane at the first look where the kernel-proved program is the tool, and a code is known
-  only when ALL hold: (1) the code AND its address first appeared AFTER that snapshot, in that one block of output, and are the only code and the
-  only address in it; (2) the same program stayed in front at every look since (leaving the front ends the claim); (3) **no ferret input reached the
-  terminal since the snapshot** — the Vault stamps every ferret act on a terminal (`tainted`; reads do not count), and the daemon asks it about the
-  snapshot's time; (4) the address is the service's own (https, no user, no port, an exact host and path) and the program is that service's. The
-  button's address is the one printed in that same block, never a table host elsewhere on the screen.
-- **Amber means no one-tap button.** A code is amber when it is not known by the rule above: `host` (the address is not in the table: the generic
-  RFC 8628 reading, always), `program` (the address is a service's own but the program is unproved or another service's, **or the text cannot be
-  tied to the program**: it was already on the screen when the program took the front, a ferret wrote to the terminal since, or the pane no longer
-  holds the snapshot), or `several` (the block shows more than one code or more than one address). The request says why.
+The table only **names** the service so the request screen can say "AWS sign-in", and flags an address it does not know. It never makes a code
+trusted.
+
+- **No terminal code is trusted (every request is amber, with no one-tap button).** Text in a pane cannot be tied to a source a ferret does
+  not control, with anything the daemon can see today:
+  - **Any process of the ferret's user can write to the pane.** The pane's tty is an ordinary `/dev/pts/N` owned by that user; the ferret's
+    own shell can `printf … > /dev/pts/N` while the real program waits, and the pane's proved foreground program does not change. Ferretry's
+    terminal tools see only what goes through them.
+  - **The proved program's own output can carry ferret text.** `aws logs tail --follow`, `aws sqs receive-message --wait-time-seconds`,
+    `gcloud logging tail` and the like print what the ferret wrote into a log or queue, and they really are the program. Kernel
+    attribution of pty output would not close this either.
+  - The code reaches the owner as **amber** for one of three reasons the request states: `host` (the address is not in the table: the generic
+    RFC 8628 reading), `several` (the screen shows more than one code or more than one address), or `program` (everything else: the address
+    is a service's own, but nothing ties the text to the program). The owner reads the code and the address, **compares the address with
+    the service's own and opens it themselves**, and approves on their phone only if they started this sign-in.
+  - What would make a terminal code green is **not built**: the daemon would have to launch the program in a pty the ferret's user cannot
+    open AND check the output for text the program cannot echo from ferret-controlled input.
 - **Nothing is claimed that is not seen.** The request is `finished` when the program leaves the terminal or stops printing the code (the ask
   closes); Ferretry never learns that the owner approved and never says `signed-in` for a terminal tool: the ferret reads its own terminal for
   the program's result. At 10 minutes (a code lives about 15) it is `expired`; a ferret that ends takes its requests with it; a restart ends them all
@@ -1860,15 +1866,10 @@ Design: [Signing in, "In a terminal"](https://ferretry-secrets.pages.dev/sign-in
 - **GAP: no security-log line** for a device-code request yet (Gate's audit events are a closed list; adding `device-code.*` is a Gate change).
 - **GAP: "Not me" ends the request but does not stop the program** in the terminal (the daemon never types into a terminal for this); the
   ferret's next `sign_in` for the same code is `stopped`, and the owner can take the terminal over.
-- **GAP: the usual order is amber.** A ferret that starts `aws sso login` and THEN calls `sign_in` finds the code already on the screen at the
-  first look, so it is amber (nothing says who printed it). A code is known only when `sign_in` is called while the program is waiting to print it
-  and the ferret sends nothing to the terminal after that. Trust is narrow on purpose; widening it needs the kernel to attribute pty output.
-- **GAP: a background job staged BEFORE the snapshot.** A ferret that sends one command line that starts a deferred printer of a look-alike
-  code (for example `(sleep 2; printf …) & aws sso login`) writes nothing after the snapshot, and the pane cannot say which process printed what. The
-  proved FOREGROUND program and the ferret-input stamp do not see it. The only reliable cure is kernel attribution of pty output to a process.
-- **GAP: `*.awsapps.com` is always amber.** The account's configured start URL is not known to this service, so the portal address is never
-  compared with it; the owner reads the address on the request screen.
-- **GAP: the sign-in table is the code's** (`daemon/lib/device-codes/table.ts`); a service not in it is amber until a row is added.
+- **GAP: the owner's own check is the only check.** Because every code is amber, an owner who approves a look-alike code on their phone
+  without comparing the address is phished; the request screen says so in words but cannot stop it. `*.awsapps.com` is shown as an unknown address
+  (the account's configured start URL is not known to this service).
+- **GAP: the service table is the code's** (`daemon/lib/device-codes/table.ts`); a service not in it is named "an unknown service" until a row is added.
 
 ## Who reads the terminal
 

@@ -1,13 +1,13 @@
 /**
- * The device-code card (W3-2): the service, the account, who asked, the code in large type and a button that opens the
- * service's own page, so the owner approves on their phone. A code whose address or program is not the service's own is amber and
- * has NO button. Every word is `deviceCodeCardModel`'s, built from the daemon's request.
+ * The device-code card (W3-2): the service, the account, who asked, the code in large type and the address as plain text, so
+ * the owner compares it and approves on their phone. EVERY terminal code is amber and there is NO open button: nothing read from a
+ * pane can be tied to a source a ferret does not control. Every word is `deviceCodeCardModel`'s, built from the daemon's request.
  */
 import { Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { DeviceCode } from '../../../contract/routes/index.ts';
 import { DEVICE_CODE_DISMISS_WORDS, deviceCodeCardModel } from '../../lib/device-code-card.ts';
-import { ShieldCheck, TriangleAlert } from '../../shell.tsx';
+import { TriangleAlert } from '../../shell.tsx';
 
 export interface DeviceCodeCardProps {
   readonly request: DeviceCode;
@@ -20,7 +20,6 @@ export function DeviceCodeCard({ request, now, onDismiss }: DeviceCodeCardProps)
   const model = deviceCodeCardModel(request, now);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const amber = model.warning !== undefined;
 
   const dismiss = async (): Promise<void> => {
     if (sending) return;
@@ -40,14 +39,10 @@ export function DeviceCodeCard({ request, now, onDismiss }: DeviceCodeCardProps)
       className="flex min-w-0 flex-col gap-3"
       data-device-code={request.id}
       data-device-code-state={request.state}
-      data-device-code-amber={request.amber ?? 'none'}
+      data-device-code-amber={request.amber}
     >
       <div className="flex items-center gap-2 text-ui font-medium text-fg" data-device-code-title="">
-        {amber ? (
-          <TriangleAlert size={16} className="text-warn" aria-hidden="true" />
-        ) : (
-          <ShieldCheck size={16} aria-hidden="true" />
-        )}
+        <TriangleAlert size={16} className="text-warn" aria-hidden="true" />
         {model.title}
       </div>
       <p className="m-0 min-w-0 break-words text-ui text-fg" data-device-code-who="">
@@ -56,10 +51,11 @@ export function DeviceCodeCard({ request, now, onDismiss }: DeviceCodeCardProps)
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-device-code-what="">
         {model.what}
       </p>
+      <p className="m-0 min-w-0 break-all text-cell text-fg mono select-all" data-device-code-address="">
+        {model.address}
+      </p>
       <p className="m-0 text-meta text-faint">{model.asked}</p>
-      <div
-        className={`flex flex-col gap-1 rounded-panel border p-4 text-center ${amber ? 'border-warn-border bg-warn-bg' : 'border-border bg-surface-2'}`}
-      >
+      <div className="flex flex-col gap-1 rounded-panel border border-warn-border bg-warn-bg p-4 text-center">
         <span
           aria-label={`Code ${model.code}`}
           role="img"
@@ -78,18 +74,6 @@ export function DeviceCodeCard({ request, now, onDismiss }: DeviceCodeCardProps)
           <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
           {model.warning}
         </p>
-      )}
-      {model.open === undefined ? null : (
-        <a
-          className="kt-btn min-h-[44px] w-full"
-          data-device-code-open=""
-          href={model.open.href}
-          title={model.open.href}
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          {model.open.label}
-        </a>
       )}
       {model.settled === undefined ? null : (
         <p className="m-0 text-ui text-muted" data-device-code-settled="" role="status">
