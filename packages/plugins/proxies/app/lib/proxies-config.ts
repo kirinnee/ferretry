@@ -130,6 +130,11 @@ export type RouteWords = { readonly tone: 'ok' | 'warn' | 'pend'; readonly words
 export function routeWords({ machine, pool }: ProxiesStatus): RouteWords {
   if (machine.via === 'off') return { tone: 'pend', words: 'Direct: no machine proxy' };
   const found = pool.find(one => one.name === machine.via);
-  if (found?.usable === true) return { tone: 'ok', words: `Via proxy: ${machine.via}` };
+  // `usable` only means its secrets resolve; nobody has tried to reach it, so say only what is set and what happens if it is down.
+  if (found?.usable === true)
+    return {
+      tone: 'pend',
+      words: `Set to go via ${machine.via}. Not checked yet: if it is down, ferret traffic ${machine.onDown === 'direct' ? 'goes out directly' : 'stops'}.`,
+    };
   return { tone: 'warn', words: machine.onDown === 'direct' ? 'Proxy down: going direct' : 'Proxy down: stopped' };
 }

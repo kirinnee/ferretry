@@ -17,7 +17,7 @@ import {
 } from '../lib/proxies-config.ts';
 import { ProxyMachineSection } from './proxy-machine-section.tsx';
 import { ProxyPoolSection } from './proxy-pool-section.tsx';
-import type { Outcome } from './outcome.tsx';
+import { HeldNote, type Outcome } from './outcome.tsx';
 
 type Reading =
   | { readonly kind: 'reading' }
@@ -51,6 +51,8 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
       try {
         written = await writeProxies(client, reading.document, change);
       } catch (caught) {
+        // A refusal (a stale digest, a held edit) leaves the page on old bytes: read again so the next try can succeed.
+        load();
         return { kind: 'refused', sentence: reasonOf(caught) };
       }
       load();
@@ -78,8 +80,9 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
           {changeRefusalExplanation(authority.refusal)}
         </p>
       ) : null}
+      <HeldNote waiting={document.waiting} />
       <ProxyMachineSection
-        key={`${document.etag}:${document.status.machine.via}:${document.status.machine.onDown}`}
+        key={`${document.status.machine.via}:${document.status.machine.onDown}`}
         document={document}
         mayChange={mayChange(authority)}
         save={machine => save({ machine })}

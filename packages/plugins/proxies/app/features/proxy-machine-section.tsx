@@ -7,11 +7,16 @@ import { type Outcome, OutcomeNotes } from './outcome.tsx';
 
 const OFF = 'off';
 /** What each proxy-down choice does, in a sentence that says who is protected. */
-const DOWN_WORDS = {
-  stop: 'Stop: nothing a ferret starts reaches the internet while the proxy is down, so nothing leaves from your own address by surprise.',
-  direct:
-    'Direct: traffic goes out from this machine’s own address while the proxy is down. You confirm this choice before it takes effect.',
-} as const;
+const STOP_WORDS =
+  'Stop: nothing a ferret starts reaches the internet while the proxy is down, so nothing leaves from your own address by surprise.';
+const DIRECT_WORDS = 'Direct: traffic goes out from this machine’s own address while the proxy is down.';
+/** Moving to Direct loosens, so it waits for the owner; once Direct is already in effect there is nothing to confirm. */
+const downWords = (choice: 'stop' | 'direct', inEffect: 'stop' | 'direct'): string =>
+  choice === 'stop'
+    ? STOP_WORDS
+    : inEffect === 'direct'
+      ? DIRECT_WORDS
+      : `${DIRECT_WORDS} You confirm this choice before it takes effect.`;
 
 /** "Machine proxy": which pool proxy the ferrets’ traffic goes through, and what happens when it is down. */
 export function ProxyMachineSection({
@@ -64,10 +69,10 @@ export function ProxyMachineSection({
           data-proxy-on-down=""
         />
         <p className="m-0 max-w-xl text-meta leading-base text-muted" data-proxy-on-down-words="">
-          {DOWN_WORDS[onDown]}
+          {downWords(onDown, machine.onDown)}
         </p>
       </SettingFieldset>
-      <OutcomeNotes outcome={outcome} waiting={document.waiting} name="proxy-machine" />
+      <OutcomeNotes outcome={outcome} name="proxy-machine" />
       {via !== OFF && !pool.some(one => one.name === via) ? (
         <SetupNote tone="warn" name="proxy-via-missing">
           The proxy “{via}” is not in the pool, so nothing can route through it.

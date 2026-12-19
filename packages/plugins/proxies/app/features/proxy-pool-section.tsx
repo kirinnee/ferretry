@@ -228,7 +228,7 @@ export function ProxyPoolSection({
           A new proxy is held for you to confirm, because it sees every site that goes through it.
         </p>
       </SettingFieldset>
-      <OutcomeNotes outcome={outcome} waiting={document.waiting} name="proxy-add" />
+      <OutcomeNotes outcome={outcome} name="proxy-add" />
       <SettingSaveBar
         dirty={dirty}
         saving={busy}

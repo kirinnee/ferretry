@@ -29,11 +29,14 @@ interface Script {
   readonly put?: unknown;
   readonly pending?: readonly string[];
   readonly secretFails?: boolean;
+  readonly staleOnce?: boolean;
   readonly browserText?: string;
 }
 
 const tab = async (script: Script = {}) => {
   let state: 'ok' | 'pending' = 'ok';
+  let etag = 'e1';
+  let staled = false;
   const recorded = recordingClient((route, init) => {
     if (route === 'GET /v1/proxies')
       return {
@@ -46,11 +49,18 @@ const tab = async (script: Script = {}) => {
         path,
         exists: true,
         text: path === 'browsers.yaml' ? (script.browserText ?? '') : YAML,
-        etag: 'e1',
+        etag,
         state,
       };
     }
     if (route === 'PUT /v1/config/file') {
+      const sent = (init as { body: { etag: string } }).body.etag;
+      if (script.staleOnce === true && !staled) {
+        staled = true;
+        etag = 'e1+'; // another editor wrote first
+      }
+      if (sent !== etag) return new Error('the proxy file changed since it was read');
+      etag = `${etag}+`; // a write, held or not, changes the file on disk
       if (script.put !== undefined && (script.put as { outcome: string }).outcome === 'pending') state = 'pending';
       return script.put ?? { path: 'proxies.yaml', etag: 'e2', outcome: 'applied' };
     }
@@ -91,7 +101,13 @@ describe('Settings › Proxy', () => {
     const status = (via: string, onDown: 'stop' | 'direct', usable = true) =>
       routeWords({ machine: { via, onDown, scope: ['ferrets'] }, pool: [pool(usable)] });
     expect(status('off', 'stop').words).toBe('Direct: no machine proxy');
-    expect(status('us1', 'stop').words).toBe('Via proxy: us1');
+    expect(status('us1', 'stop').words).toBe(
+      'Set to go via us1. Not checked yet: if it is down, ferret traffic stops.',
+    );
+    expect(status('us1', 'direct').words).toBe(
+      'Set to go via us1. Not checked yet: if it is down, ferret traffic goes out directly.',
+    );
+    expect(status('us1', 'stop').words).not.toContain('Via proxy');
     expect(status('us1', 'stop', false).words).toBe('Proxy down: stopped');
     expect(status('us1', 'direct', false).words).toBe('Proxy down: going direct');
     const { view } = await tab({ via: 'eu1', pool: poolOf(['eu1'], ['eu1']), onDown: 'direct' });
@@ -112,6 +128,41 @@ describe('Settings › Proxy', () => {
     expect(lastPut(calls)).toContain('via: eu1');
     expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('goes through the proxy "eu1"');
     expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('stays until you confirm');
+    await view.unmount();
+  });
+
+  it('keeps the held note after the save reloads the file with a new etag, and on a revisit', async () => {
+    const held = { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' };
+    const { client, view } = await tab({ put: held, pending: ['it sends traffic through "eu1"'] });
+    await click(q(view.container, '[data-setup-choice="eu1"] input'), 'the eu1 choice');
+    await click(q(view.container, '[data-proxy-machine-save]'), 'Save machine proxy');
+    expect(q(view.container, '[data-proxy-held-why]')?.textContent).toContain('it sends traffic through "eu1"');
+    await view.unmount();
+    const again = await mount(<ProxyTab client={client} />);
+    await settle();
+    expect(q(again.container, '[data-proxy-held-why]')?.textContent).toContain('it sends traffic through "eu1"');
+    await again.unmount();
+  });
+
+  it('reads the file again after a refused write, so the next try carries the fresh etag and succeeds', async () => {
+    const { calls, view } = await tab({ staleOnce: true });
+    await click(q(view.container, '[data-proxy-on-down] [role="radio"]:last-child'), 'Direct');
+    await click(q(view.container, '[data-proxy-machine-save]'), 'Save machine proxy');
+    expect(q(view.container, '[data-setup-note="proxy-machine-refusal"]')?.textContent).toContain('changed since');
+    await click(q(view.container, '[data-proxy-machine-save]'), 'Save machine proxy');
+    const puts = calls
+      .filter(call => call.route === 'PUT /v1/config/file')
+      .map(call => (call.body as { etag: string }).etag);
+    expect(puts).toEqual(['e1', 'e1+']);
+    expect(q(view.container, '[data-setup-note="proxy-machine-refusal"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('does not ask for a confirmation to keep Direct when Direct is already in effect', async () => {
+    const { view } = await tab({ via: 'eu1', onDown: 'direct' });
+    const words = q(view.container, '[data-proxy-on-down-words]')?.textContent ?? '';
+    expect(words).toContain('Direct: traffic goes out');
+    expect(words).not.toContain('You confirm');
     await view.unmount();
   });
 
