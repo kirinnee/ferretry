@@ -8,20 +8,33 @@ import {
   type Started,
   type StartRefusal,
 } from '@ferretry/core-ferrets/contract';
+import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../lib/index.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
 import { settingsFlags } from '../../lib/settings.ts';
 import { CODEX_LAUNCH_SETTINGS, type HarnessConfig } from '../../../contract/index.ts';
-import { CODEX_QUESTIONS_OFF, codexFixedArguments, codexPermissionArguments } from '../../lib/fixed-layer.ts';
+import {
+  CODEX_QUESTIONS_OFF,
+  codexFixedArguments,
+  codexPermissionArguments,
+  codexToolsServerArguments,
+} from '../../lib/fixed-layer.ts';
 import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
 import { codexCorrelationArguments } from '../../lib/transcript/rollout.ts';
 import type { HarnessPart } from './context.ts';
 
-/** The servers the launch decides completely (`pin`), by name, as the config each is written with. */
+/**
+ * The servers the launch decides completely (`pin`), by name, as the config each is written with. Never the reserved
+ * `ferretry` name: that server is the launch's own (`codexToolsServerArguments`), and a profile cannot supply one.
+ */
 export function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unknown> {
   return Object.fromEntries(
-    parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [[part.name, part.config] as const] : [])),
+    parts.flatMap(part =>
+      part.kind === 'mcp' && part.pin === true && part.name !== FERRETRY_MCP_SERVER
+        ? [[part.name, part.config] as const]
+        : [],
+    ),
   );
 }
 
@@ -73,6 +86,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
           ...codexFixedArguments(permissionMode, spec.folder),
           ...codexCorrelationArguments(spec.home),
           ...CODEX_QUESTIONS_OFF,
+          ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
         ],
         ...(resume === undefined ? {} : { resume }),
         ...(spec.model === undefined ? {} : { model: spec.model }),
