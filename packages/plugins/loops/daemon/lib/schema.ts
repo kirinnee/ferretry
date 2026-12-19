@@ -236,6 +236,9 @@ export const LOOPS_SCHEMA: readonly string[] = [
      started_at INTEGER NOT NULL,
      generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`,
   "CREATE INDEX watches_active ON watches (state) WHERE state = 'active'",
+  // E6 fix 1 (appended): A PAUSE. The scheduler pauses a make task for an emergency: `after-round` lets the round in progress finish
+  // and opens no next one, `held` is that round ended. The run stays `active` (a pause is not an ending).
+  "ALTER TABLE round_runs ADD COLUMN pause TEXT NOT NULL DEFAULT 'none' CHECK (pause IN ('none','after-round','held'))",
   // The Log: one row per tick that was checked. The primary key is what makes a retried write a no-op.
   `CREATE TABLE checks (
      task TEXT NOT NULL,

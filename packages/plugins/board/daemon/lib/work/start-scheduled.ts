@@ -5,7 +5,7 @@
  *
  * Pure: the task arrives whole, the start itself is the caller's port.
  */
-import { type Task, formatTaskRef, writtenProgressParts } from '../../../contract/index.ts';
+import { type Task, formatTaskRef } from '../../../contract/index.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** The name of one start of one task: the same name twice is ONE ferret (the F0 crash-safe start), the next hand-over is a new one. */
@@ -13,35 +13,24 @@ export const startKeyOf = (
   task: Pick<Task, 'id'> & { readonly work?: { readonly starts?: number | undefined } },
 ): string => `work:${task.id}:${task.work?.starts ?? 0}`;
 
-const section = (heading: string, text: string): readonly string[] =>
-  text.trim() === '' ? [] : ['', `${heading}:`, text.trim()];
-
 /**
- * The first turn of a helper the scheduler starts: the task as its lead wrote it, who the lead is, and what is expected of it.
- * The ferret never picks its own task: it is handed this one.
+ * The first turn of a helper the scheduler starts. STABLE for a start key: the task's id and how to read it, and nothing that
+ * changes with the task (its title, summary, progress, spec or lead), because Ferrets binds a start key to a digest of the whole
+ * request. A start replayed after a crash, when the task was edited in between, must be byte-identical or Ferrets refuses the
+ * key for ever and the first ferret runs unrecorded. The ferret reads the task itself, so what it reads is always current.
  */
-export const scheduledBrief = (task: WorkTask, lead: string, bin: string): string => {
+export const scheduledBrief = (task: Pick<Task, 'id'>, bin: string): string => {
   const ref = formatTaskRef({ id: task.id });
-  const spec = task.work.spec?.markdown;
   return [
-    `The scheduler gave you task ${ref} (${task.work.kind}): ${task.title}.`,
-    `Your lead is ${lead}; report to it, and ask it before you widen what you were given.`,
-    ...section(`The ask, verbatim (${task.ask.source})`, task.ask.text),
-    ...section('Summary', task.summary),
-    ...section(
-      'Progress so far',
-      writtenProgressParts(task.progress)
-        .map(part => `${part.label}:\n${part.text.trim()}`)
-        .join('\n\n'),
-    ),
-    ...section('Why it exists', task.premise),
-    ...section('Context', task.context),
-    ...(spec === undefined ? [] : section('The approved spec', spec)),
-    ...section('How to test', task.howToTest),
-    '',
+    `The scheduler gave you task ${ref}.`,
+    `Read it first: \`${bin} task show ${task.id}\` prints its ask, spec, progress and how to test it.`,
+    'Your lead is the ferret that started you (your parent): report to it, and ask it before you widen what you were given.',
     `The daemon assigned ${ref} to you. \`${bin} task note\` adds progress, and \`${bin} signal done\` ends it.`,
   ].join('\n');
 };
+
+/** The ferret's title for a start: the task's ref, never its title (which can change before a replay). */
+export const scheduledTitle = (task: Pick<Task, 'id'>): string => `Work ${formatTaskRef({ id: task.id })}`;
 
 /** What a lead is told when the scheduler hands it a parent task (the message of its resume, or of a note to a live lead). */
 export const leadHandOver = (task: WorkTask): string =>

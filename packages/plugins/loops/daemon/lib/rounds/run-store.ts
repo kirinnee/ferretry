@@ -3,9 +3,10 @@
  * run; a finished one is read, never edited back to `active` (a lead who wants more rounds starts the task again, which replaces
  * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
-import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
 import {
   type RoundRunConfig,
+  type RoundRunPause,
   RoundRunConfigSchema,
   type RoundRunRow,
   type RoundRunState,
@@ -17,6 +18,7 @@ interface Stored {
   readonly project: string;
   readonly lead: string;
   readonly state: RoundRunState;
+  readonly pause: RoundRunPause;
   readonly reason: string | null;
   readonly config: string;
   readonly startedAt: number;
@@ -24,7 +26,7 @@ interface Stored {
   readonly generation: number;
 }
 
-const COLUMNS = `task, project, lead, state, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
+const COLUMNS = `task, project, lead, state, pause, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
 /** The most runs one tick drives: a machine does not run more rounds than this at once (the ceiling is far lower). */
 const MAX_ACTIVE = 200;
 
@@ -47,11 +49,47 @@ export class RunStore {
   async active(): Promise<readonly RoundRunRow[]> {
     const rows = unwrap(
       await this.db.page<Stored>(
-        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'active' ORDER BY started_at LIMIT ?`,
+        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'active' AND pause != 'held' ORDER BY started_at LIMIT ?`,
         [MAX_ACTIVE],
       ),
     );
     return rows.map(rowOf);
+  }
+
+  /**
+   * Asks an active run to pause after the round it is in (idempotent). `false`: the run is not active at that generation.
+   * Each call is its own write (a pause after a resume must land again).
+   */
+  async pauseAfterRound(run: { readonly task: string; readonly generation: number }): Promise<boolean> {
+    return await this.setPause(run, 'none', 'after-round');
+  }
+
+  /** Clears a pause (after-round or held): the round in progress goes on, or the next one opens. `false`: nothing was paused. */
+  async resume(run: { readonly task: string; readonly generation: number }): Promise<boolean> {
+    return await this.setPause(run, undefined, 'none');
+  }
+
+  private async setPause(
+    run: { readonly task: string; readonly generation: number },
+    from: RoundRunPause | undefined,
+    to: RoundRunPause,
+  ): Promise<boolean> {
+    const stamped = await this.store.write(
+      {
+        caller: SELF_CALLER,
+        requestId: `run-pause:${run.task}:${String(run.generation)}:${to}:${crypto.randomUUID()}`,
+        payload: { task: run.task, generation: run.generation, to },
+      },
+      [
+        {
+          sql: `UPDATE round_runs SET pause = ? WHERE task = ? AND state = 'active' AND generation = ? AND pause != ?${from === undefined ? '' : ` AND pause = '${from}'`}`,
+          params: [to, run.task, run.generation, to],
+          expectChanges: 1,
+        },
+      ],
+      { entity: 'round', id: run.task },
+    );
+    return stamped.ok;
   }
 
   /**
@@ -75,7 +113,7 @@ export class RunStore {
         {
           sql: `INSERT INTO round_runs (task, project, lead, state, reason, config, started_at, ended_at)
                   VALUES (?, ?, ?, 'active', NULL, ?, ?, NULL)
-                  ON CONFLICT (task) DO UPDATE SET project = excluded.project, lead = excluded.lead, state = 'active',
+                  ON CONFLICT (task) DO UPDATE SET project = excluded.project, lead = excluded.lead, state = 'active', pause = 'none',
                     reason = NULL, config = excluded.config, started_at = excluded.started_at, ended_at = NULL,
                     generation = round_runs.generation + 1
                     WHERE round_runs.state != 'active'`,

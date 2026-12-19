@@ -65,7 +65,11 @@ export type WorkOrder = z.infer<typeof WorkOrderSchema>;
 
 /** A taker's answer: it took the order, or it says why it did not (another taker may). Parsed where the board reads it. */
 export const WorkOrderAnswerSchema = z.discriminatedUnion('taken', [
-  z.strictObject({ taken: z.literal(true) }),
+  z.strictObject({
+    taken: z.literal(true),
+    /** A pause was taken but the work still runs until its round ends: the slot is not free yet. Absent: it is free. */
+    running: z.boolean().optional(),
+  }),
   z.strictObject({ taken: z.literal(false), why: z.string().min(1) }),
 ]);
 export type WorkOrderAnswer = z.infer<typeof WorkOrderAnswerSchema>;

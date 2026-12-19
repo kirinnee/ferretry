@@ -10,8 +10,10 @@ import {
   type BoardConfig,
   BoardConfigSchema,
   type Task,
+  type RoundRolesSource,
   type TaskId,
   type WorkBlock,
+  type WorkDispatchTaker,
 } from '../../../contract/index.ts';
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
@@ -61,6 +63,9 @@ const roster = (initial: string[] = ['lead']) => {
 };
 
 const world = async (tasks: readonly Task[], config: unknown = {}, ferrets = roster()) => {
+  /** Who runs rounds (the round-roles sources) and who takes a make task's orders: a test fills them. */
+  const sources: RoundRolesSource[] = [];
+  const takers: WorkDispatchTaker[] = [];
   const rig = await boardDbRig();
   rigs.push(rig);
   for (const task of tasks) await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
@@ -78,17 +83,17 @@ const world = async (tasks: readonly Task[], config: unknown = {}, ferrets = ros
     config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
     usage: () => undefined,
     projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
-    roundRoles: () => [],
+    roundRoles: () => sources,
     zone: 'UTC',
   });
   const dispatch: WorkDispatchNeeds = {
     ferrets: ferrets.ferrets as never,
     focus: async () => undefined,
     tell: async () => undefined,
-    takers: () => [],
+    takers: () => takers,
     bin: 'fy',
   };
-  return { rig, ferrets, needs, dispatch, planner: workPlanner(needs(), dispatch) };
+  return { rig, ferrets, needs, dispatch, sources, takers, planner: workPlanner(needs(), dispatch) };
 };
 
 const stored = async (rig: BoardDbRig, id: string): Promise<Task | undefined> => await rig.store.get(id as TaskId);
@@ -182,5 +187,106 @@ describe('the planning tick that acts, on board.sqlite', () => {
     should(out.dispatch?.stopped).deepEqual([{ task: 'F2', ferret: 'h-9' }]);
     should(out.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
     should((await stored(rig, 'F3'))?.assignee).equal('h-1');
+  });
+
+  const ONE_SLOT = { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } };
+
+  it.each([
+    ['no taker', [] as WorkDispatchTaker[]],
+    ['a taker with no active rounds', [{ dispatch: async () => ({ taken: false as const, why: 'no active rounds' }) }]],
+  ])(
+    'should pause a make task a live helper holds, and start the emergency in the same tick (%s)',
+    async (_name, takers) => {
+      // Arrange: the one slot is a make task held by the live helper h-9, an emergency waits
+      const ferrets = roster(['lead', 'h-9']);
+      const {
+        rig,
+        planner,
+        takers: wired,
+      } = await world(
+        [
+          top(),
+          child('F2', { kind: 'make' }, { assignee: 'h-9' }),
+          child('F3', { emergency: true, priority: 'urgent' }),
+        ],
+        ONE_SLOT,
+        ferrets,
+      );
+      wired.push(...takers);
+
+      // Act
+      const out = await planner.tick();
+
+      // Assert
+      should(out.dispatch?.paused).deepEqual([{ task: 'F2', for: 'F3' }]);
+      should(ferrets.calls.stops).deepEqual(['h-9']);
+      should((await stored(rig, 'F2'))?.work?.paused).containDeep({ for: 'F3' });
+      should(out.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+      should(out.dispatch?.refused).deepEqual([]);
+    },
+  );
+
+  it('should keep the emergency waiting while a make task’s round runs, then start it once its roles are gone', async () => {
+    // Arrange: F2 is in a round (its reviewer r-1 is live, no helper), the taker takes the pause but its round has not ended
+    const ferrets = roster(['lead', 'r-1']);
+    const { rig, planner, sources, takers } = await world(
+      [top(), child('F2', { kind: 'make' }), child('F3', { emergency: true, priority: 'urgent' })],
+      ONE_SLOT,
+      ferrets,
+    );
+    let rolesOf: { task: string; ferret: string; project: string }[] = [
+      { task: 'F2', ferret: 'r-1', project: (await stored(rig, 'F2'))?.projectId ?? '' },
+    ];
+    sources.push({ liveRoles: async () => rolesOf as never });
+    const orders: string[] = [];
+    takers.push({
+      dispatch: async order => {
+        orders.push(order.action);
+        return { taken: true as const, running: true };
+      },
+    });
+
+    // Act
+    const waiting = await planner.tick();
+    const still = await planner.tick();
+    ferrets.live.delete('r-1');
+    rolesOf = [];
+    const ended = await planner.tick();
+
+    // Assert: the pause is taken, the round is not cut short, and nothing starts until the roles are gone
+    should(waiting.dispatch?.paused).deepEqual([{ task: 'F2', for: 'F3' }]);
+    should(waiting.dispatch?.started).deepEqual([]);
+    should(still.dispatch?.started).deepEqual([]);
+    should(ferrets.calls.stops).deepEqual([]);
+    should(orders.every(action => action === 'pause')).equal(true);
+    should(ended.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+  });
+
+  it('should REPLACE a helper that stopped without a pause once, and wait for no one: cap 1, dead F2 and ready F3', async () => {
+    // Arrange: F2 is held by h-dead (not live, never paused), F3 is ready behind it
+    const ferrets = roster(['lead']);
+    const { rig, planner } = await world(
+      [top(), child('F2', { priority: 'urgent' }, { assignee: 'h-dead' }), child('F3')],
+      ONE_SLOT,
+      ferrets,
+    );
+
+    // Act
+    const first = await planner.tick();
+    const second = await planner.tick();
+    const third = await planner.tick();
+
+    // Assert: F2 got a new helper on the next tick, F3 waits for a slot, nothing is refused twice
+    should(first.dispatch?.started).deepEqual([{ task: 'F2', ferret: 'h-1' }]);
+    should(first.dispatch?.refused).deepEqual([]);
+    for (const tick of [second, third]) {
+      should(tick.dispatch?.started).deepEqual([]);
+      should(tick.dispatch?.refused).deepEqual([]);
+    }
+    should(ferrets.calls.starts).deepEqual(['work:F2:0']);
+    const task = await stored(rig, 'F2');
+    should(task?.assignee).equal('h-1');
+    should(task?.history.at(-1)).containDeep({ text: 'h-dead stopped without a pause; h-1 took the task' });
+    should((await stored(rig, 'F3'))?.assignee).equal(null);
   });
 });

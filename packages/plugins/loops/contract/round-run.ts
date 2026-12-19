@@ -14,6 +14,15 @@ export const ROUND_RUN_STATES = ['active', 'passed', 'tripped', 'stopped'] as co
 export const RoundRunStateSchema = z.enum(ROUND_RUN_STATES);
 export type RoundRunState = z.infer<typeof RoundRunStateSchema>;
 
+/**
+ * Whether an ACTIVE run is being paused (the scheduler makes room for an emergency): `after-round` says the round it is in
+ * finishes (its reviewers and fixer are not stopped) and no next round opens; `held` says that round has ended, nothing runs and
+ * the run's slot is free. A pause is never terminal: a resume clears it and the next round opens.
+ */
+export const ROUND_RUN_PAUSES = ['none', 'after-round', 'held'] as const;
+export const RoundRunPauseSchema = z.enum(ROUND_RUN_PAUSES);
+export type RoundRunPause = z.infer<typeof RoundRunPauseSchema>;
+
 const NO_CONTROL = new RegExp('^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$', 'u');
 const Path = z
   .string()
@@ -89,6 +98,8 @@ export const RoundRunRowSchema = z.strictObject({
   project: z.string().min(1),
   lead: z.string().min(1),
   state: RoundRunStateSchema,
+  /** Whether the run is being held for an emergency (see {@link ROUND_RUN_PAUSES}); `none` for a run that goes on. */
+  pause: RoundRunPauseSchema,
   /** Why it ended (or why it is not moving): a sentence for the lead. */
   reason: z.string().nullable(),
   config: RoundRunConfigSchema,

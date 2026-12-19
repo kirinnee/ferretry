@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { BoardConfigSchema, type Task, type WorkBlock } from '../../../contract/index.ts';
+import { BoardConfigSchema, type RoundRolesSource, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { MemoryBoardStore, MACHINE, PROJECT, lanes } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
@@ -13,7 +13,13 @@ const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = 
 
 const world = (
   tasks: readonly Task[],
-  extra: { live?: string[]; projects?: WorkPlannerNeeds['projects']; takers?: WorkDispatchNeeds['takers'] } = {},
+  extra: {
+    live?: string[];
+    projects?: WorkPlannerNeeds['projects'];
+    takers?: WorkDispatchNeeds['takers'];
+    roles?: readonly RoundRolesSource[];
+    config?: unknown;
+  } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
   const said = {
@@ -34,10 +40,10 @@ const world = (
     obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [] },
     machineId: () => MACHINE,
-    config: () => BoardConfigSchema.parse({}),
+    config: () => BoardConfigSchema.parse({ work: extra.config ?? {} }),
     usage: () => undefined,
     projects: extra.projects ?? (() => ({ find: async () => ({ path: '/work/p' }) }) as never),
-    roundRoles: () => [],
+    roundRoles: () => extra.roles ?? [],
     zone: 'UTC',
   };
   const dispatch: WorkDispatchNeeds = {
@@ -146,4 +152,50 @@ test('a lead is told through the board’s own words, and a helper’s stop goes
   expect(r.said.told[0]).toEqual(['lead', expect.stringContaining('gave you task &F1'), 'work-lead:work:F1:0']);
   await r.dispatch.ferrets.stop('h-1' as never, 'polite', 'why');
   expect(r.said.stops).toEqual([['h-1', 'polite', 'why']]);
+});
+
+test('an emergency waits while a round-roles source lists a live role of the make task it pauses, and starts once none is', async () => {
+  const project = 'unfiled';
+  let roles: { task: string; ferret: string; project: string }[] = [];
+  const tasks = [
+    ...tree(),
+    named('F3', { kind: 'make' }, { parent: { id: 'F1' } as never }),
+    named('F4', { emergency: true, priority: 'urgent' }, { parent: { id: 'F1' } as never }),
+  ].filter(task => task.id !== 'F2');
+  const r = world(tasks, {
+    live: ['lead', 'r-1'],
+    roles: [{ liveRoles: async () => roles as never }, { liveRoles: async () => [] }],
+    config: { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+  });
+  roles = [{ task: 'F3', ferret: 'r-1', project: r.store.cards.get('F3')?.projectId ?? project }];
+  const waiting = await r.job.tick();
+  expect(waiting.dispatch?.started).toEqual([]);
+  expect(waiting.dispatch?.refused.some(each => each.task === 'F4' && each.why.includes('to stop'))).toBe(true);
+  roles = [];
+  const free = await r.job.tick();
+  expect(free.dispatch?.started.map(each => each.task)).toEqual(['F4']);
+});
+
+test('a role the plan counted that is gone by the dispatch no longer keeps the emergency waiting', async () => {
+  let reads = 0;
+  const tasks = [
+    ...tree().filter(task => task.id !== 'F2'),
+    named('F3', { kind: 'make' }, { parent: { id: 'F1' } as never }),
+    named('F4', { emergency: true, priority: 'urgent' }, { parent: { id: 'F1' } as never }),
+  ];
+  const r = world(tasks, {
+    live: ['lead', 'r-1'],
+    // the planner reads the role once; by the time the dispatch asks, the round has ended
+    roles: [
+      {
+        liveRoles: async () => {
+          reads += 1;
+          return reads === 1 ? [{ task: 'F3', ferret: 'r-1', project: tasks[2]?.projectId ?? '' }] : [];
+        },
+      },
+    ],
+    config: { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+  });
+  const out = await r.job.tick();
+  expect(out.dispatch?.started.map(each => each.task)).toEqual(['F4']);
 });

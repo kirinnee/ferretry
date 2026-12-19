@@ -9,6 +9,7 @@ const report = (over: Partial<DispatchReport> = {}): DispatchReport => ({
   ordered: [],
   paused: [],
   stopped: [],
+  waiting: [],
   refused: [],
   freed: false,
   ...over,

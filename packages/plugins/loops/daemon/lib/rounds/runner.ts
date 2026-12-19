@@ -147,6 +147,8 @@ export class RoundRunner {
 
   async step(run: RoundRunRow): Promise<void> {
     const { board, ferrets, rounds } = this.deps;
+    // A run held for an emergency has nothing to do: its round ended and no next one opens until it is resumed.
+    if (run.pause === 'held') return;
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
     if (!(await ferrets.leadExists(run.lead)))
@@ -899,6 +901,21 @@ export class RoundRunner {
   /** The lead's own stop (`fy round stop`): every live role is asked to stop and the run ends `stopped`. */
   async stopRun(run: RoundRunRow, reason: string): Promise<void> {
     await this.end(run, 'stopped', reason);
+  }
+
+  /**
+   * The scheduler's pause (a make task makes room for an emergency): the round in progress FINISHES (its roles are not stopped)
+   * and no next round opens; the run is then held, not ended. `running` says the round has not ended yet.
+   */
+  async pauseAfterRound(run: RoundRunRow): Promise<{ readonly running: boolean }> {
+    await this.deps.runs.pauseAfterRound(run);
+    const latest = await this.deps.rounds.latestRoundMeta(run.task);
+    return { running: latest !== undefined && latest.generation === run.generation && latest.state !== 'closed' };
+  }
+
+  /** Clears a pause: the round in progress goes on, or the next one opens on the next tick. */
+  async resumeRun(run: RoundRunRow): Promise<void> {
+    await this.deps.runs.resume(run);
   }
 
   /** What `start` may say about whether a config can run (the round-start rules that need no I/O). */

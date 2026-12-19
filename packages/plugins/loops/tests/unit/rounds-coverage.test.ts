@@ -84,6 +84,7 @@ describe('the status words', () => {
       project: 'unfiled',
       lead: 'fy-lead',
       state: 'stopped',
+      pause: 'none',
       reason: 'enough',
       config: { folder: '/w', runtimes: { builder: 'a', reviewers: ['b'] } },
       startedAt: 1,

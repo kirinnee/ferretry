@@ -82,6 +82,7 @@ const merged = (first: DispatchReport, second: DispatchReport): DispatchReport =
   ordered: [...first.ordered, ...second.ordered],
   paused: [...first.paused, ...second.paused],
   stopped: [...first.stopped, ...second.stopped],
+  waiting: [...first.waiting, ...second.waiting],
   refused: [...first.refused, ...second.refused],
   freed: second.freed,
 });

@@ -5,6 +5,7 @@ import {
   leadPauseNote,
   resumeNote,
   scheduledBrief,
+  scheduledTitle,
   startKeyOf,
 } from '../../../daemon/lib/work/start-scheduled.ts';
 import { isWorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
@@ -22,33 +23,28 @@ test('a start is named by its task and how many times it was handed over', () =>
   expect(startKeyOf({ id: 'F7' })).toBe('work:F7:0');
 });
 
-test('the helper’s brief says what it was given, who leads it and how it reports, and only the parts the task has', () => {
-  const bare = scheduledBrief(task('F1'), 'lead-1', 'fy');
-  expect(bare).toContain('task &F1 (find-out): Board store');
-  expect(bare).toContain('Your lead is lead-1');
-  expect(bare).toContain('The ask, verbatim (owner):\nbuild the board');
-  expect(bare).toContain('`fy task note`');
-  expect(bare).not.toContain('The approved spec');
-  expect(bare).not.toContain('Why it exists');
-  const full = scheduledBrief(
-    {
-      ...task('F1', { spec: { version: 1, bytes: 4, markdown: 'spec' } }),
-      summary: 'a summary',
-      premise: 'because',
-      context: 'around it',
-      howToTest: 'run it',
-    },
-    'lead-1',
-    'fy',
-  );
-  for (const part of [
-    'Summary:\na summary',
-    'Why it exists:\nbecause',
-    'Context:\naround it',
-    'How to test:\nrun it',
-    'The approved spec:\nspec',
-  ])
-    expect(full).toContain(part);
+test('the helper’s brief names the task and how to read it, and how it reports', () => {
+  const brief = scheduledBrief(task('F1'), 'fy');
+  expect(brief).toContain('task &F1');
+  expect(brief).toContain('`fy task show F1`');
+  expect(brief).toContain('`fy task note`');
+  expect(brief).toContain('`fy signal done`');
+  expect(scheduledTitle(task('F1'))).toBe('Work &F1');
+});
+
+test('the brief and the title are STABLE for a start key: nothing that changes with the task is in them', () => {
+  const before = task('F1');
+  const after = {
+    ...task('F1', { spec: { version: 2, bytes: 4, markdown: 'a new spec' } }),
+    title: 'Another title',
+    summary: 'a summary',
+    premise: 'because',
+    context: 'around it',
+    howToTest: 'run it',
+  };
+  expect(scheduledBrief(after, 'fy')).toBe(scheduledBrief(before, 'fy'));
+  expect(scheduledTitle(after)).toBe(scheduledTitle(before));
+  expect(scheduledBrief(before, 'fy')).not.toContain(before.title);
 });
 
 test('what a lead and a paused helper are told names the task and says the session is never stopped', () => {
