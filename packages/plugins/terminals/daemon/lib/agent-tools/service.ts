@@ -31,7 +31,7 @@ import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
  * 2. an agent acts only on a terminal IT opened, or one a person handed to it;
  * 3. an agent is refused a terminal a person has taken over — that one terminal only;
  * 4. EVERY ACT GOES THROUGH THE KERNEL'S ACT RUNNER (§4.7): the Vault's holds are asked inside the terminal's queue
- *    immediately before the act, so a quarantine or a pending input card cannot be skipped; a write answers an Ack;
+ *    immediately before the act, so a pending input card cannot be skipped; a write answers an Ack;
  * 5. every screen text that leaves is masked inside ONE `Redaction.read`, before it is matched or clipped (I103);
  * 6. one audit record (`agent.tool`, the descriptor's) names the tool and the terminal, never the text.
  */
@@ -403,18 +403,20 @@ export class TerminalToolService {
     return this.acted(answer, surface, caller).text ?? '';
   }
 
-  /** The act's answer, or the hold that refused it in this domain's words (I72). */
+  /** The act's answer, or the hold that refused it in this domain's words (I72). A delivered secret refuses no read: masking only. */
   private acted<T>(answer: Result<T, HoldRefusal>, surface: ResolvedSurface, caller: AgentToolCaller): T {
     if (answer.ok) return answer.value;
     const reference = surfaceReference('terminal', surface.name ?? surface.id);
     switch (answer.error.refused) {
+      // Vault takes no hold after an answer (no lock after an answer), so these two arrive only from another holder of
+      // the kernel's seam; the words promise nothing the owner can end.
       case 'quarantined':
       case 'held':
         throw new AgentToolError(
           'conflict',
           caller.kind === 'agent'
-            ? `${reference} is quarantined: the owner's secret was just typed there, so you cannot read it for a short while. You can still send keys. Try again shortly, or ask the owner.`
-            : `${reference} is quarantined: a secret was just typed there. End the quarantine from its input, or try again shortly.`,
+            ? `${reference} is held back right now, so you cannot read it for a short while. You can still send keys. Try again shortly, or ask the owner.`
+            : `${reference} is held back right now. Try again shortly.`,
         );
       case 'input_pending':
         throw new AgentToolError(

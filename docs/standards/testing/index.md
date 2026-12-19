@@ -156,6 +156,24 @@ for a plugin is picked up with no list to edit: the plugin's folder is the whole
 code must live in a plugin that depends on it (a `package.json` dependency, a manifest `needs`/`uses`, or an `@ferretry/<package>` import
 all count), or its owner's tests will not run when the other plugin changes.
 
+### Where each tier runs, and what that run proves (5.0 merge train)
+
+On `rebuild/5.0-after` a pull request is proved in four places, cheapest first. Each catches what the one
+before let through; nothing a PR lands with was proved only locally. The flow and its rules are
+[Merge Train](../ci-cd/merge-train.md).
+
+| Where                             | Runs                                                                                                                                                                       | Proves                                                               | Does not prove                            |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| Local proof (`task ci:prove`)     | every pre-commit hook on the change, the scoped unit set                                                                                                                   | this tree passed them on the author's machine (a claim, not a check) | anything CI saw                           |
+| Ready CI (`ready` label)          | scoped unit + ledger, Static (format, gates, typecheck, build), counters                                                                                                   | the PR alone, on GitHub, for the packages it reaches                 | integration, SIT, perf, other PRs         |
+| Train (`train/<n>`, the full set) | every tier: unit and integration (with ledgers), SIT, compile, smoke, perf (blocking once the [perf rule](#performance-tests-the-perf-tier) lands; report-only until then) | **the members together, on the exact tree that lands**               | a member alone; the trees between members |
+| int-after (push to the base)      | the integration set, unless a green train proved this tree                                                                                                                 | the base after the merge (a backstop)                                | —                                         |
+
+A red unit or integration tier is rerun once inside the tier, in every one of these runs, **only when every failing
+test in it is listed** in [the quarantine](#flaky-tests-and-the-quarantine) and nothing failed outside a test; one
+unlisted failure leaves it red. Perf has its own one re-run of failing files. The train adds no retry of its own for
+a test.
+
 ---
 
 ## Unit Tests (White-Box)
@@ -555,6 +573,14 @@ never in `tests/unit/`.
   (`scripts/ci/perf-tier.sh`, [CI/CD](../ci-cd/index.md#performance-tests-report-only-on-prs-blocking-on-main)). A budget measured next to other test processes measures the neighbours: on the first run of the parallel
   unit groups a slice budget read 128-164 ms against 100 because of where the test sat, not what the code did.
   `task test:perf` runs it locally - on a quiet machine, or the numbers mean nothing.
+- **What blocks, on a train (owner, 2026-12-18): p90, never a max.** A perf test takes enough samples for a
+  percentile and **fails only when its p90 is over the budget, or any one sample is over 10× the budget** (a real
+  stall, which a percentile would hide). **p99 is reported, never blocking**: a warning line with the value and its
+  trend. A test that measures main-thread slices subtracts the time the thread spent waiting for a CPU (the
+  scheduler's run-queue wait, as `/proc/<pid>/schedstat` reports it), so a busy runner is not charged to the code.
+  The shared helper owns the arithmetic; a test does not compute its own percentile. This replaces "p99 of ≥ 101
+  samples, ≤ 2 over, none over 10×". The [merge train](../ci-cd/merge-train.md) is where it blocks, once the shared
+  helper carries the rule; until then a train runs perf report-only, as a pull request does today.
 - **The correctness half stays in unit at a small size.** A file that proved both "the answer is right" and "it came
   fast" splits: the answer is checked in unit on an input small enough to be instant, the budget moves to perf at the
   size that makes it meaningful. The unit coverage ledger must stay green without the perf tier - perf has no ledger.
@@ -635,6 +661,13 @@ a passing run of the same files at the same commit, so this proves nothing a gre
 **Leaving the quarantine.** Fix the test, delete its entry, and close the issue in the same PR. An
 entry older than 14 days still works, and its warning says it has outstayed the budget.
 
+**Integration shard-b flakes (2026-12-18).** Across 300 shard-b runs (2026-12-14 → 12-17), 63 had a failing
+test and 39 of those (62%) were one file, `layout-shift.visual.test.ts` (route `projects`, 39 / 300 = 13%). No
+shard hit the timeout and `oom_kill` was 0 in all 300, so memory is not the cause. Rows 1, 3 and 4 (layout-shift
+`projects`, `relaunch-origin-real-disk`, `receipts-caps`) are listed while their fix PRs (#3582, #3591, #3592)
+are open, and each is deleted when its fix merges; rows 5–10 (1–2 sightings each, not investigated) stay until
+their issue is fixed. Real base reds (worker-grants-hardening, carrier-listener, state-upgrade) are never listed.
+
 ---
 
 ### A group that runs several processes (last resort)
@@ -648,6 +681,11 @@ tmux sockets in their own home, so the processes share nothing. Files are split 
 (`scripts/test/partition-files.ts`), never one package across two processes, because the coverage ledger
 passes a source file only when ONE run covers it to 100%: a split by test directory was measured and failed
 that. `scripts/validate/test-tiers.sh` holds the bounds.
+
+**Where the homes live.** `swept.sh` makes its run root under `/tmp`; `FY_TEST_TMP_BASE` moves it. On a host whose `/tmp` is
+an overlay with split devices and `xino` off (a container, some CI runners) the private-files fence refuses any walk through a folder of that overlay
+(`docs/design/kernel-fence.md`), so set `FY_TEST_TMP_BASE` to a folder on a tmpfs or the host disk, as
+`scripts/ci/test-tmp-base.sh` does on CI (it prints the facts it decided on and mounts `/fyt` only when needed).
 
 ### A group that fails leaks (`leakGuard`)
 

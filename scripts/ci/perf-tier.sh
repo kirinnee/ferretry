@@ -96,6 +96,19 @@ for ((index = 0; index < processes; index++)); do
   fi
 done
 
+# p99 is REPORTED, never blocking (docs/standards/testing/index.md, "What blocks, on a train"): the shared helper
+# (packages/std/testing/gaps.ts) prints one `perf-warn: <test file>:<line>: p99 X ms over budget Y ms (...)` line when a
+# p99 is over its budget. They are collected here, once, so a trend is one grep over the job summary; they never change the verdict.
+warnings() {
+  local lines count
+  lines="$(cat "${out}"/attempt-1/process-*/console.log 2>/dev/null | grep -E '^perf-warn: ' | sort -u || true)"
+  [[ -n ${lines} ]] || return 0
+  count="$(wc -l <<<"${lines}")"
+  say ""
+  say "perf-warn: ${count} p99 over budget (reported, not blocking)"
+  while IFS= read -r line; do say "- ${line}"; done <<<"${lines}"
+}
+
 slowest() {
   say ""
   say "Slowest perf tests (attempt 1):"
@@ -106,6 +119,7 @@ slowest() {
 
 if [[ ${#failed_files[@]} -eq 0 ]]; then
   say "✅ perf: all ${#files[@]} files within budget"
+  warnings
   slowest
   exit 0
 fi
@@ -125,6 +139,7 @@ done
 if [[ ${report_only} == true ]]; then
   say "⚠ perf: ${failed_tests} over budget (report-only on PRs)"
   say "perf-failed: ${failed_files[*]}"
+  warnings
   echo "::warning title=Performance Tests (report-only on PRs)::${failed_tests} over budget in ${#failed_files[@]} file(s): ${failed_files[*]}"
   slowest
   exit 0
@@ -149,6 +164,7 @@ for index in "${!failed_files[@]}"; do
   if [[ ${status} -eq 0 ]]; then flaked+=("${file}"); else twice+=("${file}"); fi
 done
 
+warnings
 [[ ${#flaked[@]} -gt 0 ]] && say "perf-flaked (failed once, passed on the re-run): ${flaked[*]}"
 slowest
 if [[ ${#twice[@]} -gt 0 ]]; then

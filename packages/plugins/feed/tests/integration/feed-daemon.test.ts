@@ -16,7 +16,15 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testArrival, owner } from '@ferretry/kernel/testing';
 import { FEED_MAX_BYTES, FeedViewSchema } from '../../contract/index.ts';
 import { feedDaemon } from '../../daemon/index.ts';
-import { body, rawFeed, signed, testKey } from '../unit/support.ts';
+import { body, DAY, rawFeed, signed, testKey } from '../unit/support.ts';
+
+/** The daemon reads the real clock, so a feed it must accept is issued now, not at the unit tests' fixed NOW. */
+const liveFeed = (overrides: Record<string, unknown>): Record<string, unknown> =>
+  rawFeed({
+    issuedAt: new Date(Date.now() - 60_000).toISOString(),
+    expires: new Date(Date.now() + 7 * DAY - 60_000).toISOString(),
+    ...overrides,
+  });
 
 const gate = definePlugin({
   id: 'gate',
@@ -107,7 +115,7 @@ describe('a sandbox daemon reading a local signed feed', () => {
     const key = await testKey();
     const home = join(await mkdtemp(join(tmpdir(), 'fy-feed-')), 'home');
     homes.push(join(home, '..'));
-    const origin = loopbackOrigin(body(await signed(key, rawFeed({ sequence: 3 }))));
+    const origin = loopbackOrigin(body(await signed(key, liveFeed({ sequence: 3 }))));
 
     // The hourly job fires as the daemon starts, so the first feed is read with nobody asking.
     const host = await boot(home, [key.spki], origin.url);
@@ -120,14 +128,14 @@ describe('a sandbox daemon reading a local signed feed', () => {
     expect(origin.state.asked).toBe(1);
 
     // A newer feed is taken by Refresh, which is a read now.
-    origin.state.text = body(await signed(key, rawFeed({ sequence: 4, models: { openai: ['gpt-6.3'] } })));
+    origin.state.text = body(await signed(key, liveFeed({ sequence: 4, models: { openai: ['gpt-6.3'] } })));
     const refreshed = await view(host, 'POST', '/v1/feed/refresh');
     expect(refreshed.models).toEqual({ openai: ['gpt-6.3'] });
     expect(refreshed.status).toMatchObject({ sequence: 4, last: { outcome: 'updated' } });
     expect(origin.state.asked).toBe(2);
 
     // A bad feed after a good one: refused, the good one stays, and the sentence says so.
-    const good = await signed(key, rawFeed({ sequence: 5 }));
+    const good = await signed(key, liveFeed({ sequence: 5 }));
     origin.state.text = body({ ...good, feed: { ...good.feed, models: { openai: ['gpt-evil'] } } });
     const bad = await view(host, 'POST', '/v1/feed/refresh');
     expect(bad.models).toEqual({ openai: ['gpt-6.3'] });
@@ -186,7 +194,7 @@ describe('a sandbox daemon reading a local signed feed', () => {
       { mode: 0o600 },
     );
     await writeFile(join(home, 'state/feed/feed/held.json'), '{ not json', { mode: 0o600 });
-    const origin = loopbackOrigin(body(await signed(key, rawFeed({ sequence: 9 }))));
+    const origin = loopbackOrigin(body(await signed(key, liveFeed({ sequence: 9 }))));
     const host = await boot(home, [key.spki], origin.url);
     const read = await eventually(
       () => view(host),

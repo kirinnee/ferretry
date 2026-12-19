@@ -26,3 +26,5 @@ route	POST /v1/skill-installs/local/project	removed	owner decision !A466 (2026-1
 route	POST /v1/skill-installs/local/project/preview	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
 route	POST /v1/skill-installs/local/runtime	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
 route	POST /v1/skill-installs/local/runtime/preview	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	GET /v1/sessions/:sessionId/input-quarantines	removed	the terminal quarantine is deleted with its owner list and end routes: no lock after an answer (owner decisions !A607, 2026-11-23, and 2026-12-17)
+route	POST /v1/sessions/:sessionId/input-quarantines/:key/end	removed	the terminal quarantine is deleted with its owner list and end routes: no lock after an answer (owner decisions !A607, 2026-11-23, and 2026-12-17)

@@ -144,11 +144,23 @@ export interface VoiceSpan {
   readonly end: number;
 }
 
+/** What one interim decode covered: the audio it was the first to hear (`fromMs` to `toMs`), and the words it timed (the whole turn's, when it decoded the whole turn). */
+export interface TurnDecode {
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly words?: readonly HeardWord[] | undefined;
+}
+
 /**
  * One turn of speech, heard as it is spoken: the voice stream feeds it the audio as it arrives and asks for the words when the
  * pause comes. A turn holds the engine until it is finished or given up.
  */
 export interface VoiceTurn {
+  /**
+   * What the text the last `push` answered was decoded from: the audio it covered, from where the decode before it ended (ms from the
+   * start of the turn's audio), and its words with their times when the engine reports them. Absent from an engine that cannot say.
+   */
+  readonly decoded?: TurnDecode | undefined;
   /** The next audio of the turn (16 kHz mono, [-1, 1]). Answers the words heard so far when they changed, else `undefined`. */
   push(samples: Float32Array): Promise<string | undefined>;
   /** The turn is over: every word of it. */

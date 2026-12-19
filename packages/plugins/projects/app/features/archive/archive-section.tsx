@@ -9,7 +9,7 @@ import { Archive, ArchiveRestore, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { SaveState } from '../project-setup/section-panel.tsx';
 import type { CleanableWorktree } from './archive-api.ts';
-import { ARCHIVE_LINE, cleanupLine } from './archive-model.ts';
+import { ARCHIVE_LINE, cleanupLine, runningLine } from './archive-model.ts';
 
 export interface ArchiveSectionProps {
   readonly name: string;
@@ -17,6 +17,8 @@ export interface ArchiveSectionProps {
   readonly state: SaveState;
   /** Reads the worktrees whose pull requests merged. Asked when the person opens the ask, never before. */
   readonly loadCleanable: () => Promise<readonly CleanableWorktree[]>;
+  /** How many ferrets are still running in the project. Asked with the cleanup, when the person opens the ask. */
+  readonly loadRunning: () => Promise<number>;
   /** Archive, cleaning these worktrees first (none when the person left the box empty). */
   readonly onArchive: (clean: readonly CleanableWorktree[]) => void;
   readonly onUnarchive: () => void;
@@ -27,11 +29,13 @@ export function ArchiveSection({
   archivedAt,
   state,
   loadCleanable,
+  loadRunning,
   onArchive,
   onUnarchive,
 }: ArchiveSectionProps) {
   const [asking, setAsking] = useState(false);
   const [cleanable, setCleanable] = useState<readonly CleanableWorktree[] | null>(null);
+  const [running, setRunning] = useState<number | null>(null);
   const [clean, setClean] = useState(true);
   const saving = state.phase === 'saving';
   const shown = useHeldLoading(saving);
@@ -40,13 +44,17 @@ export function ArchiveSection({
     if (!asking) return;
     let alive = true;
     setCleanable(null);
+    setRunning(null);
     void loadCleanable().then(rows => {
       if (alive) setCleanable(rows);
+    });
+    void loadRunning().then(count => {
+      if (alive) setRunning(count);
     });
     return () => {
       alive = false;
     };
-  }, [asking, loadCleanable]);
+  }, [asking, loadCleanable, loadRunning]);
 
   if (archivedAt !== undefined)
     return (
@@ -74,6 +82,16 @@ export function ArchiveSection({
       <p className="m-0 text-ui text-muted">{ARCHIVE_LINE}</p>
       {asking ? (
         <div className="grid min-w-0 gap-sm" data-archive-panel="">
+          {running === null ? (
+            <p className="m-0 text-ui text-muted" role="status" data-archive-count-pending="">
+              Checking running ferrets…
+            </p>
+          ) : running > 0 ? (
+            <p className="m-0 flex items-start gap-xs text-ui text-warn" role="status" data-archive-running="">
+              <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+              {runningLine(running)}
+            </p>
+          ) : null}
           {rows.length > 0 ? (
             <label className="flex items-start gap-xs text-ui" data-archive-cleanup="">
               <input
@@ -92,7 +110,7 @@ export function ArchiveSection({
               variant="primary"
               className="min-h-control"
               busy={saving}
-              disabled={cleanable === null}
+              disabled={cleanable === null || running === null}
               onClick={() => onArchive(clean ? rows : [])}
               data-archive-confirm=""
             >
@@ -114,7 +132,11 @@ export function ArchiveSection({
         <Button
           variant="outline"
           className="min-h-control justify-self-start"
-          onClick={() => setAsking(true)}
+          onClick={() => {
+            setRunning(null);
+            setCleanable(null);
+            setAsking(true);
+          }}
           data-archive-ask=""
         >
           <Archive size={14} aria-hidden="true" />

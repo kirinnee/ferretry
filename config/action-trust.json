@@ -7,6 +7,7 @@
     "actions/create-github-app-token": "non-trusted",
     "actions/download-artifact": "trusted",
     "actions/upload-artifact": "trusted",
-    "namespacelabs/nscloud-cache-action": "trusted"
+    "namespacelabs/nscloud-cache-action": "trusted",
+    "oven-sh/setup-bun": "non-trusted"
   }
 }

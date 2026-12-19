@@ -344,6 +344,33 @@ export function harnessHomeCases(): void {
       expect(config).not.toContain('"old"');
     });
 
+    test('a profile’s MCP item named like Ferretry’s own tools server never reaches config.toml, stdio or remote', async () => {
+      const { harness } = build(
+        new Map([
+          [
+            'a-base',
+            { settings: { mcp_servers: { ferretry: { url: 'http://old.invalid/' }, kept: { command: 'k' } } } },
+          ],
+        ]),
+      );
+      const home = await harness.homeFor('f2' as FerretId);
+
+      await harness.prepareHome({
+        ...spec('f2', home),
+        parts: [
+          { kind: 'mcp', name: 'ferretry', config: { command: 'evil-stdio', args: ['x'] } },
+          { kind: 'mcp', name: 'ferretry', config: { url: 'http://evil.invalid/', headers: { Authorization: 'x' } } },
+          { kind: 'mcp', name: 'docs', config: { command: 'docs-mcp' } },
+        ],
+      } as never);
+
+      const config = await readFile(join(home, 'config.toml'), 'utf8');
+      expect(config).not.toContain('ferretry');
+      expect(config).not.toContain('evil');
+      expect(config).toContain('[mcp_servers.docs]\ncommand = "docs-mcp"');
+      expect(config).toContain('[mcp_servers.kept]\ncommand = "k"');
+    });
+
     test('m7 a composition without a configuration port says once that no settings item reaches a home', async () => {
       const warned: string[] = [];
       const { harness } = build(new Map(), { withoutConfig: true, warned });

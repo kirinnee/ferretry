@@ -25,10 +25,10 @@ describe('logins contract', () => {
         declared => declared.path.startsWith('/v1/logins') || declared.path.startsWith('/v1/models'),
       ),
     ).toBe(true);
-    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual([
-      ...LOGIN_KINDS.map(kind => `logins:${kind}`),
-      'machine.credentials:antigravity',
-    ]);
+    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : undefined}`)).toEqual(
+      // the five login keys, the doctor row for the login folders (`logins-store`), then the machine credential (Antigravity)
+      [...LOGIN_KINDS.map(kind => `logins:${kind}`), 'doctor.checks:undefined', 'machine.credentials:antigravity'],
+    );
   });
 
   test('both token-login routes are person acts on fleet/configure, never stored, and audited', () => {

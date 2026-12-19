@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test';
 import { link, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err, ok } from '@ferretry/std';
@@ -319,8 +319,29 @@ function servedLooks(l: Layout, decisions: readonly Decision[]): readonly string
   });
 }
 
+/**
+ * The look interval is measured on the monotonic clock ({@link privateIndexOf}'s `now`, `performance.now`) and a folder's
+ * age on the wall clock (`Date.now`), and both are read when asked, so this file drives them rather than sleeping: the
+ * monotonic clock stands still and the wall clock is the real one plus how far the test has moved time. A `wait` is
+ * then exactly "this much time has passed" for the interval and for every file's age (the files' own times are real and
+ * only ever fall behind), and a look happens when the test says it does, never because a loaded machine let a timer run
+ * early or late, nor because one read took longer than the interval and looked a second time.
+ */
+const clock = {
+  skewMs: 0,
+  mono: performance.now(), // not-a-budget: the origin of the clock this file drives, nothing is bounded
+  wall: Date.now.bind(Date),
+  now: performance.now.bind(performance), // not-a-budget: kept to restore the real clock, nothing is bounded
+};
+performance.now = () => clock.mono + clock.skewMs; // not-a-budget: replaces the clock, nothing is bounded
+Date.now = () => clock.wall() + clock.skewMs;
+afterAll(() => {
+  performance.now = clock.now;
+  Date.now = clock.wall;
+});
+
 const wait = async (ms: number): Promise<void> => {
-  await new Promise(done => setTimeout(done, ms));
+  clock.skewMs += ms;
 };
 
 /**

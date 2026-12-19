@@ -145,6 +145,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '#{window_height}',
       '#{pane_id}',
       '#{pane_pid}',
+      '#{pane_current_command}',
+      '#{pane_dead}',
     ].join(SEPARATOR);
     const result = await this.tmux.execute(['list-sessions', '-F', format]);
     if (result.code !== 0) {
@@ -169,6 +171,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         rows = '',
         paneId = '',
         panePid = '',
+        command = '',
+        dead = '',
       ] = line.split(SEPARATOR);
       const parsedCreatedAtMs = Date.parse(created);
       // An unreadable or unwritten opener contributes no key at all, so the view
@@ -201,8 +205,18 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         ...(opener === undefined ? {} : { openedBy: opener }),
         ...(name === '' ? {} : { name }),
         ...(/^%(?:0|[1-9][0-9]*)$/u.test(paneId) ? { paneId } : {}),
+        ...(command === '' ? {} : { foreground: command }),
       };
       if (!tmuxSession.startsWith('fy-webterm-') || !isRecordId(id) || !ownerId || !root.startsWith('/')) continue;
+      if (dead === '1') {
+        // A shell that exited while tmux kept its pane (`remain-on-exit`) is an ended terminal, not a running one —
+        // and tmux would keep that dead session forever, so it is killed here, where it is first noticed: a close
+        // or a clear can no longer find it once it is not listed. A kill tmux refuses is retried by the next listing.
+        const killed = await this.tmux.execute(['kill-session', '-t', tmuxSession]).catch(() => undefined);
+        if (killed?.code === 0 || /can't find session/iu.test(killed?.stderr ?? ''))
+          this.knownSessions.delete(tmuxSession);
+        continue;
+      }
       const pid = Number(panePid);
       this.knownSessions.set(tmuxSession, [
         ...new Set([
@@ -355,9 +369,12 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '-p',
       '-t',
       target,
-      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}',
+      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}|#{pane_dead}',
     ]);
     if (result.code !== 0) throw new TerminalRuntimeError('terminal no longer exists');
+    // The pane outlived its shell (tmux `remain-on-exit`): the capture still works, but the terminal is over.
+    const geometry = result.stdout.replace(/\n$/u, '').split('\n').at(-1) ?? '';
+    if (geometry.trim().split('|')[5] === '1') throw new TerminalRuntimeError('terminal no longer exists');
     return parseTerminalCapture(result.stdout);
   }
 
