@@ -1,6 +1,7 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
+import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
@@ -1180,7 +1181,10 @@ export default definePlugin({
         schema: AccountsConfigSchema,
         axis: 'configure',
         // Only an ADDED or CHANGED line is a lasting choice made in the owner's name; removing one never is.
-        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
+        loosens: (before, after) => [
+          ...accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
+          ...signInApprovalDifferences(before ?? {}, after),
+        ],
       }) as ConfigDef,
     ],
     readModels: ['sign-ins'],
