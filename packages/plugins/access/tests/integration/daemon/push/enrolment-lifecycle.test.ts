@@ -12,6 +12,7 @@ import {
   type CapabilityGuard,
   DEFAULT_CAPABILITY_GRANTS,
   DeviceGrantService,
+  DeviceUnlockService,
   decideCapability,
   describeGrantRefusal,
   type GrantEvaluation,
@@ -168,7 +169,16 @@ async function daemon() {
     clientName: 'fy',
   });
 
-  const routes = [...pairingRoutes(pairing, deviceGrants), ...pushRoutes(push, guardOver(DEFAULT_CAPABILITY_GRANTS))];
+  const deviceUnlocks = new DeviceUnlockService({
+    devices: pairing,
+    audit: noAudit,
+    clock: { nowMs: () => Date.parse(AT) },
+  });
+
+  const routes = [
+    ...pairingRoutes(pairing, deviceGrants, deviceUnlocks),
+    ...pushRoutes(push, guardOver(DEFAULT_CAPABILITY_GRANTS)),
+  ];
   /** One call as Gate admits it: a device carries its own record's grants and whether it has confirmed. */
   const dispatch = async (key: string, overrides: CallOverrides = {}) =>
     await respond(

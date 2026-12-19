@@ -154,6 +154,25 @@ export function recoveryPlan(
   ];
 }
 
+/**
+ * Whether the ONE route the graph would sign `host` back in by is the route the owner cleared (W1-14): it lives in
+ * `chain.profile`, its first sign-in is `chain.target`, and every provider it goes through is a node of the chain. Anything
+ * else is `false`: no route, several, or one that belongs to ANOTHER account than the one chosen. The machine runs the
+ * graph's route, so it must stop here rather than act outside what the owner allowed.
+ */
+export function routeIsCleared(
+  links: readonly IdentityLink[],
+  list: Listing,
+  host: PlaceKey,
+  chain: Pick<SignInChain, 'profile' | 'target' | 'nodes'>,
+): boolean {
+  const [only, ...rest] = [...routesFor(links, list, host).values()];
+  if (only === undefined || rest.length > 0 || only.length !== 1) return false;
+  const [site, ...providers] = (only[0] as Route).path;
+  if ((only[0] as Route).identity !== chain.profile || site?.id !== chain.target) return false;
+  return providers.every(provider => chain.nodes.some(node => node.signIn === provider.id));
+}
+
 // ── The sign-in tree of one profile (W1-6) ───────────────────────────────────────────────────────────────────────
 
 /** The profile's edge for a sign-in, if it has one. A sign-in is live in a profile once, never twice (`withEdges`). */
@@ -336,4 +355,11 @@ export function chainAsk(chain: SignInChain): ChainAsk | undefined {
     root: chain.root,
     covers: chain.needs,
   };
+}
+
+/** Every profile's tree (W1-7): one per profile that holds a sign-in, in profile key order. */
+export function signInTrees(links: readonly IdentityLink[], list: Listing): readonly SignInTree[] {
+  const known = new Set(list.signIns.map(each => each.id));
+  const profiles = [...new Set(links.filter(link => known.has(link.signIn)).map(link => link.identity))].sort();
+  return profiles.map(profile => signInTree(links, list, profile));
 }

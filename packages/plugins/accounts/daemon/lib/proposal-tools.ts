@@ -32,6 +32,7 @@ export interface ProposalToolDeps {
       target: { readonly signIn: SignInId },
       recipe: string,
       why: string,
+      hosts?: readonly string[],
     ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }>;
   };
   /** Holds "S lives in I" for the owner's decision: a pending proposal, never an edge of the graph. */
@@ -129,7 +130,7 @@ export function proposalTools(deps: ProposalToolDeps): {
     if (call.recipe !== undefined) {
       let proposed: LoginRecipeProposed & { readonly signIn: SignInId };
       try {
-        proposed = await deps.recipes.propose(ferret, { signIn: call.signIn }, call.recipe, call.why);
+        proposed = await deps.recipes.propose(ferret, { signIn: call.signIn }, call.recipe, call.why, call.hosts);
       } catch (error) {
         return await say(refusalWords(error, RECIPE_FAILED), true);
       }

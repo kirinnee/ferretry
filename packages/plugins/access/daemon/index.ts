@@ -59,6 +59,7 @@ export default implementDaemon(manifest, {
         'GET /v1/pair/devices': route('GET /v1/pair/devices'),
         'DELETE /v1/pair/devices/:deviceId': route('DELETE /v1/pair/devices/:deviceId'),
         'PATCH /v1/pair/devices/:deviceId/grants': route('PATCH /v1/pair/devices/:deviceId/grants'),
+        'PATCH /v1/pair/devices/:deviceId/unlock': route('PATCH /v1/pair/devices/:deviceId/unlock'),
         'GET /v1/pair/identity': route('GET /v1/pair/identity'),
         'POST /v1/pair/redirect': route('POST /v1/pair/redirect'),
         'GET /v1/passkeys': route('GET /v1/passkeys'),

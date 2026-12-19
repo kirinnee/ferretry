@@ -72,7 +72,7 @@ G70	removed	access	-	-	grants	-
 G71	removed	access	-	-	grants	-
 G72	removed	access	-	-	grants	-
 G73	kept	repo-tooling	-	`scripts/validate/conflict-markers.sh`	grants	G73
-G74	kept	gate	access	behaviour as written	grants	G74
+G74	kept	gate	access	`unlockRequired(device)` (the device's own `unlock`)	grants	G74
 G75	kept	gate	access	`unlockValidityHours`	grants	G75
 G76	kept	access	gate	`state/unlocks.json`	grants	G76
 G77	kept	gate	access	behaviour as written	grants	G77

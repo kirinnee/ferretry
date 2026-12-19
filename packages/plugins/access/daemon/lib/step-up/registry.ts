@@ -272,6 +272,10 @@ export class StepUpRegistry {
     const proof = this.#fresh.get(key(subject));
     if (notAfterMs !== undefined && (proof === undefined || proof.provedAtMs > notAfterMs)) return false;
     if (act !== undefined && proof?.act !== act) return false;
+    // AN ACT-LESS CLAIM TAKES ONLY AN ACT-LESS PROOF: a proof the person gave for one named act (`register-worker`,
+    // `add-device`, …) never confirms an act that names none, or one act would buy another (a worker proof minting a
+    // full-access device code). Every route that demands an act claims that act by name.
+    if (act === undefined && proof?.act !== undefined) return false;
     if (proof?.bound !== bound) return false;
     this.#fresh.delete(key(subject));
     return true;

@@ -9,6 +9,8 @@ import type { ToolHandler } from '@ferretry/kernel/manifest';
 import { routeHandlers } from './lib/http/routes.ts';
 import { type CopyListing, type RuleProgramHomes, secureCopyRoutes } from './lib/runtime/mounts/secure-copy.ts';
 import { phoneApprovalRoutes } from './lib/runtime/mounts/phone-approvals.ts';
+import { deviceCodeRoutes } from './lib/runtime/mounts/device-codes.ts';
+import type { DeviceCodeService } from './lib/device-codes/service.ts';
 import { signInRuleRoutes } from './lib/runtime/mounts/sign-in-rules.ts';
 import { taskPlanRoutes } from './lib/runtime/mounts/task-plans.ts';
 import { PhoneApprovalHook } from './lib/phone-approval/provider.ts';
@@ -36,6 +38,8 @@ export interface HalfBServices {
   readonly plans: TaskPlanService;
   /** Approve on your phone (docs/input-requests.md): the RAM store, its watch and its owner routes. */
   readonly phone: PhoneApprovalService;
+  /** Device codes for any terminal program (W3-2): the RAM store and its owner routes. */
+  readonly deviceCodes: DeviceCodeService;
   readonly copies: CopyListing;
   /** What the Vault's input bridge reads of the copies and rules (`input.secure-copy:copy`). */
   readonly secureCopyHook: SecureCopyHook;
@@ -88,6 +92,7 @@ export function halfB(services: HalfBServices): HalfB {
       ...signInRuleRoutes(services.rules, services.prepareAuto),
       ...taskPlanRoutes(services.plans),
       ...phoneApprovalRoutes(services.phone),
+      ...deviceCodeRoutes(services.deviceCodes),
       ...secureCopyRoutes(
         services.copies,
         services.pasteRules,
@@ -108,6 +113,7 @@ export function halfB(services: HalfBServices): HalfB {
         if (gone === true || state === 'stopped') {
           services.sessionEnded(ferret);
           await services.phone.ferretEnded(ferret);
+          await services.deviceCodes.ferretEnded(ferret);
         }
       },
     },

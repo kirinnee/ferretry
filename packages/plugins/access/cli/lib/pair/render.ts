@@ -184,9 +184,13 @@ function grantsNotice(invitation: PairingInvitation): string {
       'LIMITED: a device paired with this code can only read the fleet and chat with sessions until you ' +
       `widen it with \`${bin} device grant\`.`
     );
+  const form =
+    invitation.mint.form === 'phone'
+      ? 'The device that scans this is a PHONE: it is asked for no unlock, its own screen lock is the check, and it can do anything on this machine. '
+      : 'The device that scans this is a LAPTOP: it can do anything on this machine once it unlocks it with its passkey. ';
   return (
-    'The device that scans this can do anything on this machine once it unlocks it with its passkey. ' +
-    `To pair a device that can only read and chat, run \`${bin} pair --limited\`.`
+    form +
+    `Run \`${bin} pair --phone\` for a phone, or \`${bin} pair --limited\` for a device that can only read and chat.`
   );
 }
 
