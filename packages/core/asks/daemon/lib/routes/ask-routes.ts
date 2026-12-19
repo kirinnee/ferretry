@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type ApiActor, ferretOf, isHumanAdminActor, parseActor } from '@ferretry/core-gate/contract';
+import { clipText } from '../../../contract/v2/text.ts';
 import {
   answerWhenChanged,
   type ApiResponse,
@@ -126,7 +127,7 @@ export function actorId(call: Call): string {
  * The id the kernel keeps a request once by; a client always sends one, so a missing one is a fresh one. One that is present but
  * unusable is refused: a silent fresh id would turn the client's retry into a second ask.
  */
-const requestIdOf = (call: Call): string => {
+export const requestIdOf = (call: Call): string => {
   const header = call.request.headers.get('x-fy-request-id');
   if (header == null) return crypto.randomUUID();
   if (!/^[A-Za-z0-9_.:-]{1,128}$/u.test(header))
@@ -147,7 +148,7 @@ const STATUS: Readonly<Record<string, number>> = {
 };
 
 /** A store or domain refusal as its HTTP answer. */
-function refusal(error: unknown): never {
+export function refusal(error: unknown): never {
   if (error instanceof NoEffectError) throw error;
   if (error instanceof AskNotFoundError) return notThere();
   if (error instanceof AskForbiddenError) throw new NoEffectError(403, error.message, 'forbidden');
@@ -607,10 +608,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       ...(request.recommendation === undefined
         ? {}
         : {
-            recommendation: [request.recommendation.decision, request.recommendation.why]
-              .filter(part => part !== undefined)
-              .join(' — ')
-              .slice(0, 2_048),
+            recommendation: clipText(
+              [request.recommendation.decision, request.recommendation.why]
+                .filter(part => part !== undefined)
+                .join(' — '),
+              2_048,
+            ),
           }),
       ...tabsOf(request),
       // `fy notify --buzz` is a notice that asks for the phone: its urgency is the line Access buzzes from.

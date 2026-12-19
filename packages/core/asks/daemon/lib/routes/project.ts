@@ -30,6 +30,9 @@ const KIND: Readonly<Record<AskKind, AgendaKind>> = {
   reply: 'reply',
   form: 'form',
   input: 'input',
+  // Never reached: the per-ferret board holds neither object (`planBoard` leaves them out; their own routes read them).
+  topic: 'info',
+  agenda: 'reply',
 };
 
 /** The ask an item of that kind carries; `undefined` for a notice and an input (neither has one). */
@@ -127,7 +130,7 @@ export function responseOf(row: Pick<AskDb, 'kind' | 'answer_json'>): AgendaResp
     effect: string;
     choice?: string;
     text?: string;
-    values?: Record<string, string>;
+    values?: Record<string, string | string[]>;
   };
   if (answer.effect === 'approve' || answer.effect === 'reject')
     return row.kind === 'permission' ? { kind: 'permission', decision: answer.effect } : undefined;

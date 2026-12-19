@@ -407,6 +407,7 @@ describe('the asks a card may be made to carry out', () => {
       raisedByFerret: 'f1',
       gate: false,
       notice: false,
+      topic: false,
       card: null,
     });
     expect(await threads.open('f1', gateOf!)).toMatchObject({ raisedBy: 'daemon', gate: true, notice: false });
@@ -414,6 +415,19 @@ describe('the asks a card may be made to carry out', () => {
     expect(await threads.open('f1', closed)).toBeUndefined();
     expect(await threads.open('f1', 'A99')).toBeUndefined();
     expect(await threads.link()).toEqual({ ok: false, message: expect.stringContaining('cannot be linked') });
+  });
+
+  test('a topic is a thread of many tasks, and says so', async () => {
+    const topic = { state: 'open', type: 'topic', raisedBy: 'agent', from: 'f1' };
+    const threads = new AsksThreads({ show: async () => topic } as never);
+    expect(await threads.open('f1', 'A1')).toEqual({
+      raisedBy: 'ferret',
+      raisedByFerret: 'f1',
+      gate: false,
+      notice: false,
+      topic: true,
+      card: null,
+    });
   });
 });
 

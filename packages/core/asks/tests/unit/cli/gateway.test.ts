@@ -178,6 +178,23 @@ describe('RouteAgendaGateway speaks the document routes', () => {
     });
   });
 
+  test('readDocument reads an item stored with a NUL byte as it is, and a put the daemon cannot vouch for reconciles on it', async () => {
+    const stored = { ...document, tabs: [{ name: 'notes', body: 'first\u0000rest' }] };
+    expect(await world({ document: stored, etag: 'A1.v1' }).gateway.readDocument(SESSION, 'A1')).toEqual({
+      document: stored,
+      etag: 'A1.v1',
+    });
+    const client = {
+      call: async (route: string) => {
+        if (route.startsWith('PUT'))
+          throw Object.assign(new Error('unknown'), { status: 409, code: 'outcome_unknown' });
+        return { document: { ...stored, etag: 'A1.v2' }, etag: 'A1.v2' };
+      },
+    } as unknown as PluginClient;
+    const gateway = new RouteAgendaGateway(client, undefined, () => undefined);
+    expect(await gateway.putDocument(SESSION, 'A1', document)).toEqual({ etag: 'A1.v2', changed: true });
+  });
+
   test('putDocument sends the checked document under one request id and returns the daemon’s answer', async () => {
     const { calls, gateway } = world({ etag: 'A1.v2', changed: true, warnings: ['shorter'] });
     expect(await gateway.putDocument(SESSION, 'A1', document)).toEqual({

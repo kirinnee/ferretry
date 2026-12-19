@@ -15,6 +15,7 @@ export * from './track-ask.ts';
 export * from './wire.ts';
 export * from './work-blocks.ts';
 export * from './work-lanes.ts';
+export * from './work-topics.ts';
 export * from './work-wire.ts';
 export * from './wire-keys.ts';
 export * from './work/index.ts';

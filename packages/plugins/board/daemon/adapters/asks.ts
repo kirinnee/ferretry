@@ -317,6 +317,7 @@ export class AsksThreads implements BoardThreads {
       ...(ask.raisedBy === 'agent' && ask.from !== undefined ? { raisedByFerret: ask.from } : {}),
       gate: ask.raisedBy === 'daemon' && ask.about.kind === 'task',
       notice: ask.type === 'notice',
+      topic: ask.type === 'topic',
       card: null,
     };
   }

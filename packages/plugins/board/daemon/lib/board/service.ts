@@ -15,7 +15,6 @@ import {
   type TaskActor,
   type BoardIdsResponse,
   type BoardMergeGateResponse,
-  type AskRef,
   type BoardProjectId,
   type BoardQuery,
   type BoardReopenAttachments,
@@ -105,7 +104,7 @@ import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneLane, doneMove, doneNote } from './signal-done.ts';
 import { helperCloseReason } from './sub-task-close.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
+import { linkThread, requireThread } from '../work/threads.ts';
 import {
   closedScopeOf,
   daemonStamp,
@@ -610,7 +609,7 @@ export class BoardService {
       named: request.approval,
       cards: async () => (await this.ports.store.read()).cards,
     });
-    const thread = await this.requireThread(caller, request.thread);
+    const thread = await requireThread(this.ports.threads, caller, request.thread);
     // The counter and the insert are ONE mutation under the stamp (no second task, no second id on a retry).
     const build = async () =>
       await this.ports.store.create(
@@ -643,7 +642,7 @@ export class BoardService {
     const task = created.result;
     if (request.files.length === 0 && queueMoved(undefined, task)) await this.settleAfterWrite();
     // After the insert: a failed create never leaves a thread linked to a task that does not exist.
-    const unlinked = await this.linkThread(thread, { id, machineId }).then(
+    const unlinked = await linkThread(this.ports.threads, thread, { id, machineId }).then(
       () => undefined,
       (error: unknown) => error,
     );
@@ -1418,42 +1417,6 @@ export class BoardService {
   private requireCard(current: Task | undefined, id: TaskId): Task {
     if (current === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);
     return current;
-  }
-
-  /**
-   * The thread a new task is made to carry out, when it names one: an OPEN item on the CALLER's own agenda that the
-   * caller raised, neither a gate item nor a notice, and not linked to a task already. Throws the refusal.
-   */
-  private async requireThread(caller: BoardCaller, named: string | undefined): Promise<AskRef | undefined> {
-    if (named === undefined) return undefined;
-    const ref = `${ASK_REFERENCE_SIGIL}${named}`;
-    if (caller.kind !== 'ferret') {
-      throw new BoardError('invalid', `--thread names a thread on a ferret's own asks; ${ref} is not yours to name`);
-    }
-    const item = await this.ports.threads?.open(caller.ferret, named).catch(() => undefined);
-    if (item === undefined) throw new BoardError('invalid', `${ref} is not an open ask of yours`);
-    if (item.raisedBy !== 'ferret' || item.raisedByFerret !== caller.ferret) {
-      throw new BoardError('invalid', `${ref} is not an ask you raised`);
-    }
-    if (item.gate || item.notice) {
-      throw new BoardError('invalid', `${ref} is not a thread: a gate ask or a notice carries no task`);
-    }
-    if (item.card !== null) {
-      throw new BoardError('invalid', `${ref} is already linked to ${formatTaskRef(item.card)}: one thread, one task`);
-    }
-    return { ferret: caller.ferret, id: named };
-  }
-
-  /** The thread becomes the new task's own: linked, nothing else (the task stays as external as any other). */
-  private async linkThread(thread: AskRef | undefined, task: TaskRef): Promise<void> {
-    if (thread === undefined || this.ports.threads === undefined) return;
-    const linked = await this.ports.threads.link(thread.ferret, thread.id, task).catch(() => undefined);
-    if (linked !== undefined && linked.ok) return;
-    const why = linked === undefined ? 'its asks could not be read' : linked.message;
-    throw new BoardError(
-      'invalid',
-      `${ASK_REFERENCE_SIGIL}${thread.id} was not linked to the new task, which was created without it: ${why}`,
-    );
   }
 
   /**

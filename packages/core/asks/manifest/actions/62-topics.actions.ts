@@ -1,0 +1,66 @@
+/**
+ * The two objects' verbs (Work wiring E7a): `fy topic new|show|put|ls` and `fy topic agenda new|show|put|ls|answer`. A topic and an
+ * agenda are written WHOLE, from a file, with the etag the last read printed; there is no verb that appends to either. They speak
+ * `/v1/topics…` and `/v1/agendas…`, which are Asks' own routes. (The v4 `fy agenda add|patch|…` verbs keep their own routes.)
+ */
+import { manifestFragment, verb } from '@ferretry/kernel/manifest';
+import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
+
+const ID: VerbArgDecl = { name: 'id', help: 'the topic or agenda, like A12' };
+const FILE: VerbOptionDecl = { flag: '-f, --file <path>', help: 'the document, YAML or JSON, or - for stdin' };
+const AS_FILE: VerbOptionDecl = { flag: '--yaml', help: 'print the whole document as the file `put` takes back' };
+
+export default manifestFragment({
+  cli: [
+    verb('topic new', {
+      summary: 'create a topic: premise, context and free-form tabs, from a file',
+      args: [],
+      options: [FILE],
+    }),
+    verb('topic show <id>', { summary: 'print a topic and the agendas open on it', args: [ID], options: [AS_FILE] }),
+    verb('topic put <id>', {
+      summary:
+        'replace the whole topic with the edited file `topic show <id> --yaml` printed (refused if it changed since)',
+      args: [ID],
+      options: [FILE],
+    }),
+    verb('topic ls', { summary: 'list the open topics', args: [], options: [] }),
+    verb('topic agenda new', {
+      summary: 'create an agenda on a topic: one ask or update, with its first round and action',
+      args: [],
+      options: [FILE],
+    }),
+    verb('topic agenda show <id>', {
+      summary: 'print an agenda: its thread of rounds, links and current action',
+      args: [ID],
+      options: [AS_FILE],
+    }),
+    verb('topic agenda put <id>', {
+      summary:
+        'replace the whole agenda (rewrite the last round, or add one after a reply); refused if it changed since',
+      args: [ID],
+      options: [FILE],
+    }),
+    verb('topic agenda ls', {
+      summary: 'list the agendas on a topic, newest first',
+      args: [],
+      options: [
+        { flag: '--topic <id>', help: 'the topic, like A12' },
+        { flag: '--state <state>', help: 'only this state, like open or closed' },
+        { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
+      ],
+    }),
+    verb('topic agenda answer <id>', {
+      summary: 'reply to the current round (owner): the reply must fit the round’s action',
+      args: [ID],
+      options: [
+        { flag: '--etag <etag>', help: 'the etag `topic agenda show` printed: a rewritten round is refused' },
+        { flag: '--reply <word>', help: 'got-it: reply to a got-it round' },
+        { flag: '--choice <option>', help: 'the id of the option you choose' },
+        { flag: '--text <words>', help: 'a note with a choice' },
+        { flag: '--values <path>', help: 'a form’s values, a file of field: value, or - for stdin' },
+        { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
+      ],
+    }),
+  ],
+});

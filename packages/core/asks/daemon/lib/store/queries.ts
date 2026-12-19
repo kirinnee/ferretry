@@ -21,6 +21,9 @@ export const searchedId = (search: string | undefined): number | undefined => {
 export const isWordSearch = (query: AskFindParsed): boolean =>
   query.search !== undefined && searchedId(query.search) === undefined;
 
+/** One ask's whole row by its number (the read `AsksStorePort.ask` makes, as a plan a transaction of reads can carry). */
+export const planAskRow = (id: number): Plan => ({ sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [id] });
+
 export interface FeedScope {
   readonly ask?: number;
   readonly raiseKey?: string;
@@ -57,8 +60,8 @@ export function planFeed(raiser: string, afterSeq: number, scope: FeedScope, lim
  * A row in both arms (a ferret's own ask about itself) is one row: `UNION` removes the repeat.
  */
 export const planBoard = (ferret: string, state: 'open' | 'answered' | 'dismissed', limit: number): Plan => ({
-  sql: `SELECT * FROM (SELECT * FROM asks WHERE from_ferret = ? AND state = ? ORDER BY raised_at DESC, id DESC LIMIT ?)
-        UNION SELECT * FROM (SELECT * FROM asks WHERE about_kind = 'ferret' AND about_ref = ? AND state = ? ORDER BY raised_at DESC, id DESC LIMIT ?)
+  sql: `SELECT * FROM (SELECT * FROM asks WHERE from_ferret = ? AND state = ? AND kind NOT IN ('topic', 'agenda') ORDER BY raised_at DESC, id DESC LIMIT ?)
+        UNION SELECT * FROM (SELECT * FROM asks WHERE about_kind = 'ferret' AND about_ref = ? AND state = ? AND kind NOT IN ('topic', 'agenda') ORDER BY raised_at DESC, id DESC LIMIT ?)
         ORDER BY raised_at DESC, id DESC LIMIT ?`,
   params: [ferret, state, limit, ferret, state, limit, limit],
 });
@@ -85,4 +88,23 @@ export const planCloseNotes = (ids: readonly number[]): Plan => ({
         JOIN ask_messages m ON m.ask_id = a.id AND m.seq = (SELECT MAX(seq) FROM ask_messages WHERE ask_id = a.id)
         WHERE a.id IN (${ids.map(() => '?').join(', ')}) AND a.close_reason IS NOT NULL AND m.at = a.closed_at LIMIT ?`,
   params: [...ids, ids.length],
+});
+
+/**
+ * The tabs of one ask, in order, WITHOUT their bodies (name and length in BYTES): a body is read in parts, see {@link planTabPart}.
+ * The length is of the stored bytes, never of the text: a text function stops at a NUL character a stored body may hold.
+ */
+export const planTabHeads = (id: number, limit: number): Plan => ({
+  sql: 'SELECT tab, ord, length(CAST(body AS BLOB)) AS len FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT ?',
+  params: [id, limit],
+});
+
+/**
+ * `size` BYTES from the 1-based byte `from` of the body of the tab at position `at` (0 is the first) of one ask, as hex (two characters
+ * a byte, so the JSON of a part is its own size doubled and a NUL in the body travels as `00`). Parts are joined as bytes and decoded
+ * once (see `decodeTabParts`), so a part may end inside a character.
+ */
+export const planTabPart = (id: number, at: number, from: number, size: number): Plan => ({
+  sql: 'SELECT hex(substr(CAST(body AS BLOB), ?, ?)) AS part FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT 1 OFFSET ?',
+  params: [from, size, id, at],
 });

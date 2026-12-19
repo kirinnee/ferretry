@@ -1,10 +1,11 @@
-import { implementCli } from '@ferretry/kernel/manifest';
+import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
+import { TopicsController } from './lib/topics.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
@@ -20,8 +21,53 @@ export default implementCli(manifest, {
   build(ctx) {
     const { client, io } = ctx;
     const { item } = itemVerbs(ctx, (...deps) => new AsksController(...deps));
+    // The two objects: `fy topic …` and `fy topic agenda …`. A failure is its sentence with exit 1.
+    const topics =
+      (run: (c: TopicsController, invocation: VerbInvocation) => Promise<void>) =>
+      async (invocation: VerbInvocation) => {
+        try {
+          await run(
+            new TopicsController(client as never, {
+              success: message => io.out(`${message}\n`),
+              readFile: async path => {
+                if (ctx.readText === undefined) throw new Error(`${path} cannot be read here`);
+                return await ctx.readText(path);
+              },
+            }),
+            invocation,
+          );
+          return 0;
+        } catch (error) {
+          io.err(`${error instanceof Error ? error.message : String(error)}\n`);
+          return 1;
+        }
+      };
+    const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
+    const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
     return {
       verbs: {
+        'topic new': topics((c, v) => c.newTopic(word(v, 'file'))),
+        'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true)),
+        'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
+        'topic ls': topics(c => c.listTopics()),
+        'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'))),
+        'topic agenda show <id>': topics((c, v) => c.showAgenda(id(v), v.options.yaml === true)),
+        'topic agenda put <id>': topics((c, v) => c.putAgenda(id(v), word(v, 'file'))),
+        'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
+        'topic agenda answer <id>': topics((c, v) =>
+          c.answerAgenda(id(v), {
+            ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
+            ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
+            ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
+            ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
+            ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
+            ...(v.options.later === true
+              ? { later: true as const }
+              : word(v, 'later') === undefined
+                ? {}
+                : { later: word(v, 'later') as string }),
+          }),
+        ),
         'agenda add [ask...]': item('add', async (c, args, f) => void (await c.add(args, f))),
         'agenda answer <id> <text...>': item(
           'answer',
