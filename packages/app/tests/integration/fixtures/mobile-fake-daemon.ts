@@ -1134,7 +1134,7 @@ const MACHINE_VIEW = {
 // ─── devices (Settings › Devices: the paired-device list; `Liftoff Browser` is the one this phone is) ───────────
 const capabilityGrants = (narrow: (capability: string) => { use: boolean; configure: boolean }) =>
   Object.fromEntries(
-    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice'].map(
+    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice', 'device'].map(
       capability => [capability, narrow(capability)],
     ),
   );
