@@ -160,6 +160,28 @@ describe('the sweep asking the model about a quiet ferret', () => {
     should(subject.state().triageDay?.jevUsd).equal(0.002);
   });
 
+  it('should send nothing, say unsure and journal it when the redactor throws', async () => {
+    // Arrange
+    const subject = harness({
+      config: withJev(),
+      fleet: [session({ id: 's1' })],
+      guard: [{ otherwise: yes(0.95) }],
+      redact: () => {
+        throw new Error('cannot scrub');
+      },
+    });
+
+    // Act
+    const asked = await new WardenStuckAsker(subject.ports).ask(look());
+
+    // Assert
+    should(asked).deepEqual({ verdict: 'unsure' });
+    should(subject.judged).be.empty();
+    should(subject.journal).deepEqual([
+      { type: 'fleet.warden_guard_unredacted', data: { sessionId: 's1', kind: 'reflex_quiet' } },
+    ]);
+  });
+
   it('should leave the ferret alone (unsure) when the guard itself throws', async () => {
     // Arrange
     const subject = harness({ config: withJev(), fleet: [session({ id: 's1' })], guard: [new Error('boom')] });
