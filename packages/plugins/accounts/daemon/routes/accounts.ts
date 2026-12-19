@@ -346,7 +346,10 @@ function widenRefusal(governance: CallerGovernance | undefined): ApiResponse | u
  */
 function heldEditRefusal(call: Call): ApiResponse | undefined {
   if (call.governance?.governed !== true) return undefined;
-  if (claimOwnerOnly(call, `put a default account into ${ACCOUNT_DEFAULTS_FILE}`) === undefined) return undefined;
+  if (
+    claimOwnerOnly(call, `put a default account into ${ACCOUNT_DEFAULTS_FILE}`, STEP_UP_ACTS.loosenConfig) === undefined
+  )
+    return undefined;
   return stepUpRequired(`putting this change to ${ACCOUNT_DEFAULTS_FILE} into effect needs a passkey confirmation`, {
     capability: 'secrets',
     axis: 'configure',
