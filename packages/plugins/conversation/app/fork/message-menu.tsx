@@ -3,7 +3,7 @@
  * the row used to carry (owner, 10 Dec 2026: "the fork button doesn't need to be there — add a context menu or triple dot
  * for operations"): the row now shows one quiet "⋯", and the operations live behind it.
  *
- *   - Fork from here… opens {@link ForkDialog} on this message: the form lists what was said, opened on this one, and the
+ *   - Fork from here… opens the fork dialog on this message: the form lists what was said, opened on this one, and the
  *     fork keeps the conversation through the end of its turn. Offered only where this device may fork on the machine.
  *   - Copy message puts the words on the clipboard.
  *
@@ -23,9 +23,9 @@ import {
   useInputModality,
 } from '@ferretry/app/ui';
 import { Copy, Ellipsis, GitFork } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useRowSlotPlace } from '../chat/row-slots.tsx';
-import { ForkDialog, useForkControl } from './fork-dialog.tsx';
+import { LazyForkDialog, prefetchForkDialog, useForkControl } from './fork-control.ts';
 
 /** What the menu says for each of its entries; the words a reader sees and a test looks for. */
 const MESSAGE_MENU_WORDS = {
@@ -58,6 +58,11 @@ export function MessageMenu({ offsets, text }: { readonly offsets: readonly numb
     message.addEventListener('contextmenu', onContext);
     return () => message.removeEventListener('contextmenu', onContext);
   }, []);
+
+  // The menu is open: Fork may be next, so the dialog starts loading now and is there by the time it is picked.
+  useEffect(() => {
+    if (anchor !== null && canFork) prefetchForkDialog();
+  }, [anchor, canFork]);
 
   const items = useMemo<readonly ContextMenuItem[]>(
     () => [
@@ -118,7 +123,11 @@ export function MessageMenu({ offsets, text }: { readonly offsets: readonly numb
         touch={modality.touchAffected}
         triggerRef={trigger}
       />
-      {opened === null ? null : <ForkDialog at={opened} ferret={place.ferret} onClose={() => setOpened(null)} />}
+      {opened === null ? null : (
+        <Suspense fallback={null}>
+          <LazyForkDialog at={opened} ferret={place.ferret} onClose={() => setOpened(null)} />
+        </Suspense>
+      )}
     </>
   );
 }

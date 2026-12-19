@@ -401,6 +401,7 @@ export class SessionSendService {
     return await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined) throw new SendRefused(`session ${id} has no send ${sendId}`);
+      if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered') throw new SendRefused(`send ${sendId} is already delivered`);
       // A PERSON may only retry what the daemon proved absent (or force an unconfirmed one); an open
       // send is the tracker's alone to retype, because only the tracker has just proven it absent.
@@ -1017,6 +1018,7 @@ export class SessionSendService {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined || current.fate === 'withdrawn')
         throw new SendRefused(`session ${id} has no send ${sendId}`);
+      if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered' || current.fate === 'cancelled')
         throw new SendRefused(`send ${sendId} is ${current.fate}; there is nothing to submit`);
       // THE ONE GUARD for every caller (the route, the Warden's port, a composer act): an Enter is a key, and only a
@@ -1053,7 +1055,7 @@ export class SessionSendService {
       if (current === undefined) return undefined;
       // The tracker watches open sends only; a delivered pointer the harness took back is the Warden's, the
       // queue's and the next send's to finish (&B153), never a nudge's.
-      if (current.fate === 'delivered') return current;
+      if (current.fate === 'delivered' || current.passive === true) return current;
       const outcome = await this.enterOwnText(id, current, 'daemon', STRANDED_ENTER_LIMIT);
       return outcome.record;
     });
@@ -1102,7 +1104,7 @@ export class SessionSendService {
   async resubmitStuck(id: SessionId, sendId: string): Promise<StrandedEnterOutcome> {
     const outcome = await this.ports.serial.run(id, async (): Promise<StrandedEnterOutcome> => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
-      if (current === undefined) return 'refused';
+      if (current === undefined || current.passive === true) return 'refused';
       const pane = await this.ports.terminal.observe(id);
       await this.noteRewinds(id, pane);
       if (this.finishable(pane) && pane.draft === undefined) return 'absent';
@@ -1127,7 +1129,7 @@ export class SessionSendService {
   ): Promise<{ readonly outcome: StrandedEnterOutcome; readonly record: SendRecord }> {
     // A send the update left unconfirmed is a person's to retry: no automatic Enter is pressed for it, and no Enter
     // here is consent to resend it (`isUpdateUnconfirmed`).
-    if (isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
+    if (record.passive === true || isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
     // The same refusal a normal send gets (`authorizeSend`): an open structured question is a form, and an Enter there
     // answers it for the person. Refused before the pane is read; the pane's own form check is the second line.
     if (await this.sendRefusedByPolicy(id)) return { outcome: 'refused', record };

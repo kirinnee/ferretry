@@ -38,7 +38,7 @@ export const DEFAULT_MAX_READ_BYTES = 32 * 1024 * 1024;
  * (CI's memory-capped budget, 273 ms in a window of a 100 MB transcript). 8 MiB costs a few more
  * reads and no data: a record longer than a step is carried across steps as before.
  */
-const DEFAULT_MAX_STEP_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_MAX_STEP_BYTES = 8 * 1024 * 1024;
 
 /**
  * The most bytes retained for one unterminated record while waiting for its newline.
@@ -621,6 +621,29 @@ async function reconcileFollow(
     },
     observer,
   );
+  // Parsing yields to the loop: the pre-parse stat cannot prove that these bytes still reach EOF.
+  try {
+    afterInfo = await runtime.info(file);
+    if (
+      afterInfo !== undefined &&
+      (!afterInfo.isFile || afterInfo.identity !== info.identity || afterInfo.size < byteOffset)
+    )
+      throw new Error('transcript changed during parsing');
+  } catch {
+    const next = { ...state, initialized: true, availability: 'error' as const };
+    return {
+      state: next,
+      batch: batchOf(
+        parser,
+        file,
+        next,
+        reset,
+        [],
+        [sourceIssue(parser, file, 'source-read-failed', 'transcript metadata could not be verified after parsing')],
+      ),
+    };
+  }
+  if (afterInfo === undefined) return missingResult(parser, file, state, observer);
   const next: FollowState = {
     initialized: true,
     seekToEnd: false,
@@ -653,7 +676,10 @@ async function reconcileFollow(
       }),
     );
   }
-  if (read.truncated) {
+  // Final metadata can see bytes appended after readFrom measured its read. They are still owed,
+  // except beyond a caller's explicit window end; a clean prefix alone is never complete evidence.
+  const more = read.truncated || byteOffset < Math.min(afterInfo.size, end ?? afterInfo.size);
+  if (more) {
     issues.push(
       sourceIssue(parser, file, 'source-truncated', 'transcript read stopped at the bounded read limit', {
         byteOffset,
@@ -668,7 +694,7 @@ async function reconcileFollow(
     ...(changed
       ? { batch: batchOf(parser, file, next, reset, parsed.events, issues, parsed.observedInputs, parsed.rawRecords) }
       : {}),
-    more: read.truncated,
+    more,
   };
 }
 
