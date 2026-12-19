@@ -1,10 +1,10 @@
 import { AskIdSchema, type AskRow, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { InstantSchema } from '@ferretry/std';
 import { instantMs, type RawWork, askKey } from '../lib/documents.ts';
-import type { WorkSource } from '../lib/service.ts';
+import type { WorkSource, WorkSourceAnswer, WorkSourceExcerpts, WorkSourceSearch } from '../../../contract/index.ts';
 
 /** What work search needs of Asks: one page of summary rows at a time. */
-export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show'>;
+export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show' | 'search'>;
 
 /** A query that is an ask's own reference (`^A12`, `A12`, `!A12`): it names ONE ask. */
 const NAMED = /^[!^]?A([1-9][0-9]{0,8})$/iu;
@@ -20,10 +20,10 @@ const standing = (ask: AskRow): string =>
   ask.state === 'open' ? 'open' : ask.state === 'answered' ? 'answered' : 'closed';
 
 /** An ask as work: its title and the one-line summary its row carries (the body is a point read, never a list's). */
-const asWork = (ask: AskRow): RawWork => ({
+const asWork = (ask: AskRow, found: RawWork['fields'] = [], touchedAt: string = ask.at): RawWork => ({
   key: askKey(ask.id),
   kind: 'ask',
-  updatedAtMs: instantMs(ask.at),
+  updatedAtMs: instantMs(touchedAt),
   identity: {
     kind: 'ask',
     id: ask.id,
@@ -31,12 +31,13 @@ const asWork = (ask: AskRow): RawWork => ({
     title: ask.title,
     state: ask.state === 'open' ? 'open' : 'closed',
     standing: standing(ask),
-    updatedAt: InstantSchema.parse(ask.at),
+    updatedAt: InstantSchema.parse(touchedAt),
   },
   fields: [
     ['id', ask.id],
     ['title', ask.title],
     ...(ask.summary === undefined ? [] : [['summary', ask.summary] as const]),
+    ...found,
   ],
 });
 
@@ -66,8 +67,74 @@ async function listed(asks: AsksSourcePort): Promise<readonly AskRow[]> {
  */
 export function asksSource(asks: AsksSourcePort): WorkSource {
   const kept = new Map<string, { readonly signature: string; readonly work: RawWork }>();
+  const search = asks.search?.bind(asks);
   return {
     id: 'asks',
+    holds: 'ask',
+    // The agenda's own full-text index finds the candidates, in a bounded read: a search never lists the asks.
+    ...(search === undefined
+      ? {}
+      : {
+          // read-scoped: none — Asks answers masked text only (its index holds nothing else)
+          search: async (request: WorkSourceSearch): Promise<WorkSourceAnswer> => {
+            const answer = await search(
+              {
+                q: request.q,
+                state: request.state,
+                limit: request.limit,
+                ...(request.closedSince === undefined ? {} : { closedSince: request.closedSince }),
+                ...(request.olderOnly === true ? { olderOnly: true } : {}),
+                ...(request.named === undefined ? {} : { named: request.named }),
+                ...(request.topic === undefined ? {} : { topic: request.topic }),
+                ...(request.caller === undefined ? {} : { caller: request.caller }),
+              },
+              { deadline: request.deadline },
+            );
+            return {
+              works: answer.hits.map(hit => ({
+                // A Warden notice carries the sentences a ferret reads in the ask's place (fixed public words); every other text comes as an excerpt.
+                work: asWork(
+                  hit.ask,
+                  hit.body === '' ? [] : [['body', hit.body]],
+                  // The one instant the window and the answer both use (when the ask closed, else when it was raised).
+                  hit.updatedAt,
+                ),
+                relevance: hit.relevance,
+                ...(hit.named === true ? { named: true as const } : {}),
+              })),
+              more: answer.more,
+              partial: answer.partial,
+              ...(answer.building === true ? { building: true as const } : {}),
+            };
+          },
+        }),
+    // The excerpts of the texts that matched, for the answer's page: the same search, for these asks, authorized alike, read from the masked index.
+    ...(search === undefined
+      ? {}
+      : {
+          // read-scoped: none — Asks answers masked text only (its index holds nothing else)
+          excerpts: async (request: WorkSourceExcerpts): Promise<ReadonlyMap<string, RawWork['fields']>> => {
+            const answer = await search(
+              {
+                q: request.q,
+                state: 'all',
+                limit: request.ids.length,
+                excerpts: [...request.ids],
+                ...(request.caller === undefined ? {} : { caller: request.caller }),
+              },
+              { deadline: request.deadline },
+            );
+            return new Map(
+              answer.hits.map(hit => [
+                hit.ask.id,
+                [
+                  ['body', hit.body],
+                  ['note', hit.tabs],
+                ],
+              ]),
+            );
+          },
+        }),
     lookup: async query => {
       const number = NAMED.exec(query.trim())?.[1];
       if (number === undefined) return [];

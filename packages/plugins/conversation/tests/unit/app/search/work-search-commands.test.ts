@@ -4,7 +4,11 @@ import type { WorkHit, WorkSearchResponse } from '../../../../contract/index.ts'
 import {
   MAX_WORK_ROWS_PER_KIND,
   WORK_GROUPS,
+  WORK_INCOMPLETE_LINE,
+  WORK_INDEXING_LINE,
   WORK_SEARCH_LIMIT,
+  WORK_SEARCH_RETRIES,
+  WORK_SEARCH_RETRY_MS,
   workHitEntry,
   workHitHref,
   workSearchCommandSource,
@@ -341,6 +345,107 @@ describe('S11 the work search chips, pending line and muted rows', () => {
     expect(again.entries).toHaveLength(1);
     // nothing asked below two characters: no line
     expect(answered('r')).toEqual({ entries: [] });
+  });
+
+  describe('an answer that says the index is still being filled, or ran out of time, is never a finished empty result', () => {
+    const building: WorkSearchResponse = { ...answer(), partial: true, building: true };
+
+    it('says "still indexing", keeps what is ready, asks again after a pause, and lists the finished answer when it lands', async () => {
+      const { answered, pending, timers, pause, land } = harness();
+      answered('relay');
+      pause();
+      pending[0]?.resolve(building);
+      await land();
+      // The line stands where the answer is: the search is not "out" any more, it is being asked again.
+      expect(answered('relay')).toEqual({ entries: [], notice: WORK_INDEXING_LINE });
+      // The retry is for the SAME words and chips, after its own pause, and says nothing new to the bar's other rows.
+      expect(timers.at(-1)?.delayMs).toBe(WORK_SEARCH_RETRY_MS);
+      pause();
+      expect(pending).toHaveLength(2);
+      expect(pending[1]?.request).toEqual(pending[0]?.request);
+      pending[1]?.resolve(answer(task('F10')));
+      await land();
+      const done = answered('relay');
+      expect(done.entries.map(entry => entry.id)).toEqual(['work-card:F10']);
+      expect(done).not.toHaveProperty('pending');
+      expect(done).not.toHaveProperty('notice');
+      expect(pending).toHaveLength(2);
+    });
+
+    it('keeps the rows of a partial answer while it says so, and asks again', async () => {
+      const { answered, pending, pause, land } = harness();
+      answered('relay');
+      pause();
+      pending[0]?.resolve({ ...answer(task('F10')), partial: true });
+      await land();
+      const shown = answered('relay') as { entries: unknown[]; pending?: string; notice?: string };
+      expect(shown.entries).toHaveLength(1);
+      // BESIDE the ready rows, not instead of them.
+      expect(shown.notice).toBe(WORK_INDEXING_LINE);
+      expect(shown).not.toHaveProperty('pending');
+      pause();
+      expect(pending).toHaveLength(2);
+    });
+
+    it('asks again a bounded number of times, then says the search is incomplete: an empty list is never a finished search', async () => {
+      const { answered, pending, pause, land } = harness();
+      answered('relay');
+      for (let attempt = 0; attempt <= WORK_SEARCH_RETRIES; attempt += 1) {
+        pause();
+        pending[attempt]?.resolve(building);
+        await land();
+        // While it still asks again it says it is indexing; once it will not ask again it says it is incomplete.
+        expect(answered('relay')).toEqual({
+          entries: [],
+          notice: attempt < WORK_SEARCH_RETRIES ? WORK_INDEXING_LINE : WORK_INCOMPLETE_LINE,
+        });
+      }
+      pause();
+      expect(pending).toHaveLength(WORK_SEARCH_RETRIES + 1);
+      expect(answered('relay')).toEqual({ entries: [], notice: WORK_INCOMPLETE_LINE });
+    });
+
+    it('keeps the ready rows and says incomplete beside them once it asks no more, and says nothing of a whole answer after', async () => {
+      const { answered, pending, pause, land } = harness();
+      answered('relay');
+      for (let attempt = 0; attempt <= WORK_SEARCH_RETRIES; attempt += 1) {
+        pause();
+        pending[attempt]?.resolve({ ...answer(task('F10')), partial: true });
+        await land();
+      }
+      const shown = answered('relay');
+      expect(shown.entries.map(entry => entry.id)).toEqual(['work-card:F10']);
+      expect(shown.notice).toBe(WORK_INCOMPLETE_LINE);
+    });
+
+    it('says incomplete, not indexing, once the new ask of an answer that was not whole is refused: nothing is being retried', async () => {
+      const { answered, pending, pause, land } = harness();
+      answered('relay');
+      pause();
+      pending[0]?.resolve(building);
+      await land();
+      expect(answered('relay')).toEqual({ entries: [], notice: WORK_INDEXING_LINE });
+      pause();
+      pending[1]?.reject(new Error('offline'));
+      await land();
+      // The retry failed: no line says "searching" or "indexing" for a search nobody is asking any more.
+      expect(answered('relay')).toEqual({ entries: [], notice: WORK_INCOMPLETE_LINE });
+    });
+
+    it('stops asking when the words change: the retry belongs to the search that owns the bar, and no other', async () => {
+      const { answered, pending, pause, land } = harness();
+      answered('relay');
+      pause();
+      pending[0]?.resolve(building);
+      await land();
+      answered('quokka');
+      pause();
+      expect(pending.map(request => request.request.q)).toEqual(['relay', 'quokka']);
+      expect(pending[1]?.request.q).toBe('quokka');
+      // The old words' retry never fires: nothing else is asked.
+      pause();
+      expect(pending).toHaveLength(2);
+    });
   });
 
   it('S11 a search that fails is no longer "searching": the line goes and the last rows stay', async () => {

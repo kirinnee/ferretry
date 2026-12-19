@@ -127,6 +127,8 @@ the value's whole length, and the first 12 characters of most real keys are publ
 for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
 asynchronous and are awaited inside the read. **Large text is masked in slices**, below. Nothing a log, route or event carries holds a digest or the key.
 
+**A masked search index is made under every durable saved value, and named by their sealed entries.** The work search's full-text indexes ([work-search.md](work-search.md#indexed-search-50-work-wiring-e22)) hold text masked with the vault's secrets AND the logins' passwords and 2FA seeds Accounts holds (typed values and unsaved memory-only stages are left to the answer), so a prefix search cannot read one back a character at a time. They are named by one SHA-256 over the sorted sealed entries of both stores (the vault's names, nonces and ciphertext; Accounts' ids and ciphertext), computed once when each document is loaded or written; `vault.json` carries no counter or token of its own for it, so a binary rollback that changes either file is seen on the next start. A declared Accounts source that cannot be opened or cannot name its identity makes the index job write nothing and a search refuse.
+
 ### Masking large text
 
 Masking never holds the daemon's main thread for long, whatever the size of the text. Two paths:

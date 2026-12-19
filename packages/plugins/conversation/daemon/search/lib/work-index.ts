@@ -22,7 +22,12 @@
  * found by its reference (`^A12`), which the service reads with a point `show` (`WorkSource.lookup`).
  */
 import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
-import { type WorkHit, type WorkSearchQuery, WORK_SEARCH_CLOSED_WINDOW_DAYS } from '../../../contract/index.ts';
+import {
+  SNIPPET_MAX_CHARS,
+  type WorkHit,
+  type WorkSearchQuery,
+  WORK_SEARCH_CLOSED_WINDOW_DAYS,
+} from '../../../contract/index.ts';
 import type { WorkDocument, WorkField } from './documents.ts';
 import { matchLine, meaningfulTokens, normalizePhrase, tokensOf } from './text.ts';
 
@@ -65,7 +70,8 @@ const MATCH_ORDER: readonly WorkField[] = (Object.keys(FIELD_WEIGHT) as WorkFiel
 /** The fields a related check weighs: what a piece of work is ABOUT, not every word said near it. */
 const CORE_FIELDS: ReadonlySet<WorkField> = new Set(['title', 'summary', 'ask']);
 
-const ID_SCORE = 1_000;
+/** What an exact id scores: above any text. */
+export const ID_SCORE = 1_000;
 const PHRASE_BONUS = 15;
 /** A word matched only as a prefix counts for this much of a whole-word match. */
 const PREFIX_FACTOR = 0.8;
@@ -93,6 +99,15 @@ interface Indexed {
   readonly core: ReadonlySet<string>;
   readonly title: ReadonlySet<string>;
   readonly phrase: string;
+}
+
+/** A document a store's index matched, with the score its rank earned (an exact id: {@link ID_SCORE}). */
+export interface DirectHit {
+  readonly document: WorkDocument;
+  readonly score: number;
+  readonly named: boolean;
+  /** The fields whose text is the store's own excerpt around the words ITS index matched: a hit shows that line, and judges no word again. */
+  readonly excerpted?: readonly WorkField[];
 }
 
 export interface WorkSearchResult {
@@ -194,28 +209,50 @@ export class WorkIndex {
     });
   }
 
+  /**
+   * The ranked answer to a query over what is indexed here AND over `direct`: documents a store's own index MATCHED for this very
+   * search, each with the score the service gave its rank. They are never matched again here (the store's index is the one matcher
+   * for them) and never put into this index, so a search over hundreds of candidates builds no postings and no vocabulary.
+   * Every document is ranked in ONE order.
+   */
   // read-scoped: none — an index over documents already scrubbed at index time; it holds no unmasked text
-  search(query: WorkSearchQuery, nowMs: number): WorkSearchResult {
-    const { tokens, scores, named } = this.scored(query);
-    const candidates = [...scores]
-      .map(([key, score]) => ({ indexed: this.documents.get(key), score }))
-      .filter((entry): entry is { indexed: Indexed; score: number } => entry.indexed !== undefined)
-      .filter(({ indexed }) => passes(query, indexed.document));
+  search(query: WorkSearchQuery, nowMs: number, direct: readonly DirectHit[] = []): WorkSearchResult {
+    const { tokens, scores, named: indexedNames } = this.scored(query);
+    const named = new Set(indexedNames);
+    const raw = new Map(scores);
+    const found: { document: WorkDocument; score: number }[] = [];
+    const excerpted = new Map<string, readonly WorkField[]>();
+    for (const [key, score] of scores) {
+      const indexed = this.documents.get(key);
+      if (indexed !== undefined) found.push({ document: indexed.document, score });
+    }
+    for (const { document, score, named: isNamed, excerpted: fields } of direct) {
+      raw.set(document.key, score);
+      if (fields !== undefined) excerpted.set(document.key, fields);
+      if (isNamed) named.add(document.key);
+      found.push({ document, score });
+    }
+    const candidates = found.filter(({ document }) => passes(query, document));
     const visible = candidates.filter(
-      ({ indexed }) => query.all === true || named.has(indexed.document.key) || withinWindow(indexed.document, nowMs),
+      ({ document }) => query.all === true || named.has(document.key) || withinWindow(document, nowMs),
     );
     const ranked = visible
-      .map(({ indexed, score }) => ({ indexed, score: boosted(score, indexed.document, nowMs) }))
+      .map(({ document, score }) => ({ document, score: boosted(score, document, nowMs) }))
+      // One order: score, then the newest, then the key, so equal hits never swap places between two searches.
       .sort(
         (left, right) =>
-          right.score - left.score || right.indexed.document.updatedAtMs - left.indexed.document.updatedAtMs,
+          right.score - left.score ||
+          right.document.updatedAtMs - left.document.updatedAtMs ||
+          (left.document.key < right.document.key ? -1 : left.document.key > right.document.key ? 1 : 0),
       );
     return {
       total: ranked.length,
       olderHidden: candidates.length - visible.length,
       hits: ranked
-        .slice(0, query.limit)
-        .map(({ indexed, score }) => hitOf(indexed.document, score, tokens, scores.get(indexed.document.key) ?? 0)),
+        .slice(query.offset, query.offset + query.limit)
+        .map(({ document, score }) =>
+          hitOf(document, score, tokens, raw.get(document.key) ?? 0, excerpted.get(document.key)),
+        ),
     };
   }
 
@@ -471,7 +508,8 @@ const withinWindow = (document: WorkDocument, nowMs: number): boolean =>
 
 const passes = (query: WorkSearchQuery, document: WorkDocument): boolean => {
   if (query.kind !== undefined && document.kind !== query.kind) return false;
-  if (query.open && document.identity.state !== 'open') return false;
+  if (query.state === 'open' && document.identity.state !== 'open') return false;
+  if (query.state === 'closed' && document.identity.state === 'open') return false;
   if (query.project !== undefined && document.identity.kind === 'card' && document.identity.project !== query.project)
     return false;
   return true;
@@ -484,22 +522,47 @@ const boosted = (score: number, document: WorkDocument, nowMs: number): number =
 };
 
 /** The answer row: who it is, and the one line that shows why it matched. */
-const hitOf = (document: WorkDocument, score: number, tokens: readonly string[], raw: number): WorkHit => {
+const hitOf = (
+  document: WorkDocument,
+  score: number,
+  tokens: readonly string[],
+  raw: number,
+  excerpted: readonly WorkField[] = [],
+): WorkHit => {
   const match =
     raw >= ID_SCORE && tokens.length <= 1
-      ? { field: 'id' as const, line: document.identity.title }
-      : matchOf(document, tokens);
+      ? { field: 'id' as const, line: snippetOf(document.identity.title) }
+      : matchOf(document, tokens, excerpted);
   return { ...document.identity, match, score: Math.round(score * 100) / 100 } as WorkHit;
 };
 
-const matchOf = (document: WorkDocument, tokens: readonly string[]): WorkHit['match'] => {
+/**
+ * The line a hit shows. A field whose text is the store's own EXCERPT is shown as the store cut it: the store's index matched words in it
+ * (SQLite's own rules: its tokenizer's case and accent folding), so no second tokenizer is asked whether they are there. Any other field
+ * is read for its first line holding a word.
+ */
+const matchOf = (
+  document: WorkDocument,
+  tokens: readonly string[],
+  excerpted: readonly WorkField[],
+): WorkHit['match'] => {
+  // Indexed evidence is authoritative across ALL fields before the legacy matcher is considered.
+  for (const field of MATCH_ORDER) {
+    const found = document.fields.find(candidate => candidate.field === field);
+    if (found !== undefined && excerpted.includes(field))
+      return { field, line: snippetOf(found.text.replace(/\s+/gu, ' ')) };
+  }
   for (const field of MATCH_ORDER) {
     const found = document.fields.find(candidate => candidate.field === field);
     const line = found === undefined ? undefined : matchLine(found.text, tokens);
     if (line !== undefined) return { field, line };
   }
-  return { field: 'title', line: document.identity.title };
+  return { field: 'title', line: snippetOf(document.identity.title) };
 };
+
+/** A line a hit shows, at most {@link SNIPPET_MAX_CHARS} characters whatever its words are (one long token is still one token). */
+const snippetOf = (line: string): string =>
+  line.length <= SNIPPET_MAX_CHARS ? line : `${line.slice(0, SNIPPET_MAX_CHARS - 1)}…`;
 
 /** The weight two token sets share over the weight of both together. */
 const weightedJaccard = (

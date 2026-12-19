@@ -40,6 +40,21 @@ export const MAX_WORK_ROWS_PER_KIND = 6;
 const WORK_PENDING_LINE = 'Searching tasks and agenda…';
 
 /**
+ * The words the bar shows while the daemon says its index is still being filled (`building`) or that it ran out of time (`partial`):
+ * what is listed is what is ready, never a finished answer, and the bar asks again.
+ */
+export const WORK_INDEXING_LINE = 'Still indexing, showing what is ready…';
+/**
+ * The words the bar shows once it has stopped asking about an answer that was not whole (it asked as often as it will, or a new ask
+ * failed): what is listed is only what was ready, an empty list is NOT a finished search, and nothing is being retried any more.
+ */
+export const WORK_INCOMPLETE_LINE = 'Search is incomplete, results may be missing. Change the words to search again.';
+/** How long the bar waits before it asks again about an answer that said it was not whole. */
+export const WORK_SEARCH_RETRY_MS = 2_000;
+/** How many times the bar asks again about one search before it lets the answer stand as it is. */
+export const WORK_SEARCH_RETRIES = 5;
+
+/**
  * The chips the bar draws for this source (S11), as today's palette drew them: which kind, and whether closed work is
  * among the answer. The first option of each is the resting one: everything, so a finished task is still findable.
  */
@@ -171,7 +186,16 @@ export function workSearchCommandSource(
   let cancel: (() => void) | undefined;
   /** The words and chips whose search failed: not pending any more. */
   let failed: string | null = null;
-  let answer: { readonly key: string; readonly query: string; readonly response: WorkSearchResponse } | null = null;
+  let answer: {
+    readonly key: string;
+    readonly query: string;
+    readonly response: WorkSearchResponse;
+    /**
+     * Whether the daemon said the answer was whole: `whole`; not whole and the bar is asking again: `retrying` (its rows are what was
+     * ready); not whole and the bar is not asking any more (it asked as often as it will, or the new ask failed): `incomplete`.
+     */
+    readonly completeness: 'whole' | 'retrying' | 'incomplete';
+  } | null = null;
 
   /** The name lists already listened to: each provider's list is one object per daemon, listened to once. */
   const listened = new Set<ConversationNameList>();
@@ -200,31 +224,47 @@ export function workSearchCommandSource(
     }
   };
 
-  const ask = (query: string, kind: WorkKind | undefined, open: boolean, key: string): void => {
+  const ask = (query: string, kind: WorkKind | undefined, open: boolean, key: string, attempt = 0): void => {
     cancel?.();
     const controller = new AbortController();
-    const unschedule = schedule(() => {
-      // "Everything" also lifts the daemon's 30-day window; "Open" has no closed work to window (today's palette).
-      port
-        .search(
-          { q: query, ...(kind === undefined ? {} : { kind }), open, all: !open, limit: WORK_SEARCH_LIMIT },
-          controller.signal,
-        )
-        .then(
-          response => {
-            if (controller.signal.aborted) return;
-            answer = { key, query, response };
-            context.changed();
-          },
-          () => {
-            // A failed search keeps the last good answer on screen; the bar's own entries stand regardless. It is no
-            // longer "searching", so the bar is asked to list again without that line.
-            if (controller.signal.aborted) return;
-            failed = key;
-            context.changed();
-          },
-        );
-    }, debounceMs);
+    const unschedule = schedule(
+      () => {
+        // "Everything" also lifts the daemon's 30-day window; "Open" has no closed work to window (today's palette).
+        port
+          .search(
+            { q: query, ...(kind === undefined ? {} : { kind }), open, all: !open, limit: WORK_SEARCH_LIMIT },
+            controller.signal,
+          )
+          .then(
+            response => {
+              if (controller.signal.aborted) return;
+              // An index still being filled, or a search that ran out of time, is not a finished answer however few rows it holds: its
+              // rows stay, the bar says so, and it asks again (a bounded number of times, and only while this search is the current one).
+              const notWhole = response.building === true || response.partial === true;
+              const retrying = notWhole && attempt < WORK_SEARCH_RETRIES;
+              answer = {
+                key,
+                query,
+                response,
+                completeness: !notWhole ? 'whole' : retrying ? 'retrying' : 'incomplete',
+              };
+              context.changed();
+              if (retrying) ask(query, kind, open, key, attempt + 1);
+            },
+            () => {
+              // A failed search keeps the last good answer on screen; the bar's own entries stand regardless. It is no
+              // longer "searching", so the bar is asked to list again without that line. An answer that was not whole and
+              // whose retry failed is not being retried any more: it stays on screen as incomplete.
+              if (controller.signal.aborted) return;
+              failed = key;
+              if (answer?.key === key && answer.completeness === 'retrying')
+                answer = { ...answer, completeness: 'incomplete' };
+              context.changed();
+            },
+          );
+      },
+      attempt === 0 ? debounceMs : WORK_SEARCH_RETRY_MS,
+    );
     cancel = () => {
       unschedule();
       controller.abort();
@@ -249,8 +289,14 @@ export function workSearchCommandSource(
         asked = key;
         ask(trimmed, kind, open, key);
       }
-      // Still out for these words and chips: say so; the rows of the last answer stay meanwhile.
-      const pending = answer?.key === key || failed === key ? {} : { pending: WORK_PENDING_LINE };
+      // Still out for these words and chips: say so; the rows of the last answer stay meanwhile. An answer that is not whole says so
+      // BESIDE its rows (and an empty one is never a finished search): retrying says it is indexing, otherwise it says it is incomplete.
+      const here = answer?.key === key ? answer : undefined;
+      const pending = here === undefined && failed !== key ? { pending: WORK_PENDING_LINE } : {};
+      const notice =
+        here === undefined || here.completeness === 'whole'
+          ? {}
+          : { notice: here.completeness === 'retrying' ? WORK_INDEXING_LINE : WORK_INCOMPLETE_LINE };
       if (answer === null) return { entries: [], ...pending };
       const shown = answer;
       const listed = { card: 0, ask: 0 };
@@ -274,7 +320,7 @@ export function workSearchCommandSource(
         listed[hit.kind] += 1;
         return [entry];
       });
-      return { entries, ...pending };
+      return { entries, ...pending, ...notice };
     },
   };
 }

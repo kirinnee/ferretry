@@ -53,6 +53,7 @@ export default implementDaemon(manifest, {
     const v2 = new AsksService({
       store,
       redaction: kernel.redaction,
+      reach: context.reach,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {
@@ -71,6 +72,15 @@ export default implementDaemon(manifest, {
       nowMs: () => clock.nowMs(),
       warn,
     });
+    // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
+    kernel.jobs.add({
+      id: 'asks-search-index',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        v2.kickSearchIndex();
+      },
+    });
+    kernel.lifecycle.onStop(async () => await v2.closeSearchIndex());
     kernel.jobs.add({
       id: 'asks-drain',
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },

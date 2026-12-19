@@ -12,6 +12,7 @@ import {
   type SealedName,
   SealedNameSchema,
 } from '../../../contract/index.ts';
+import { sealedIdentity } from '../../lib/secrets/sealed-identity.ts';
 import { SecretStoreError } from '../../lib/secrets/types.ts';
 import type { FileSecretKey } from './webcrypto-secret-cipher.ts';
 
@@ -43,6 +44,12 @@ const decode = (value: string): CryptoBytes => owned(Buffer.from(value, 'base64'
 export class KernelSealedDocuments implements SealedDocumentsApi {
   /** One write at a time per (caller folder, document): today's `inTurn`, keyed by the caller's own port. */
   readonly #turns = new WeakMap<StatePort, Map<string, Promise<unknown>>>();
+  /**
+   * The identity of each document's sealed entries, kept from the one time it was loaded or written through this class (keyed like the
+   * turns). Valid because a document is written only through a handle here while the daemon runs; a write by another binary between two
+   * runs is seen by the next process's first load.
+   */
+  readonly #identities = new WeakMap<StatePort, Map<string, string>>();
 
   constructor(
     private readonly keys: FileSecretKey,
@@ -86,8 +93,20 @@ export class KernelSealedDocuments implements SealedDocumentsApi {
       return parsed.data;
     };
 
+    const identities = (): Map<string, string> => {
+      let byDocument = this.#identities.get(own);
+      if (byDocument === undefined) {
+        byDocument = new Map();
+        this.#identities.set(own, byDocument);
+      }
+      return byDocument;
+    };
+
     const write = async (next: SealedDocument): Promise<void> => {
+      // Unknown while the write is in flight; known again only once it has landed.
+      identities().delete(document.state.name);
       await own.write(document.state as never, `${JSON.stringify(next, undefined, 2)}\n` as never);
+      identities().set(document.state.name, sealedIdentity(next.entries));
     };
 
     const inTurn = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -130,6 +149,14 @@ export class KernelSealedDocuments implements SealedDocumentsApi {
 
     return {
       names: async () => Object.keys((await read()).entries),
+      identity: async () => {
+        const kept = identities().get(document.state.name);
+        if (kept !== undefined) return kept;
+        const found = sealedIdentity((await read()).entries);
+        // A write that landed while the read was in flight has named it already: that one is the newer.
+        if (!identities().has(document.state.name)) identities().set(document.state.name, found);
+        return identities().get(document.state.name) ?? found;
+      },
       put: async (name, value) => {
         named(name);
         await inTurn(async () => {

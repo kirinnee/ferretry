@@ -8,6 +8,16 @@ import type {
   FileEventsPort,
   SelfCountersPort,
   UpdateHostPort,
+  Clock,
+  ConfigFilesWriter,
+  ConfigPort,
+  FetchPort,
+  KernelPorts,
+  SpawnPort,
+  StateDamage,
+  StatePort,
+  WebSocketPort,
+  WorkersPort,
 } from '../contract/ports.ts';
 import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
@@ -53,18 +63,6 @@ import {
   PluginsChanged,
   SessionModes,
 } from '../contract/kernel.ts';
-import type {
-  Clock,
-  ConfigFilesWriter,
-  ConfigPort,
-  FetchPort,
-  KernelPorts,
-  SpawnPort,
-  StateDamage,
-  StatePort,
-  WebSocketPort,
-  WorkersPort,
-} from '../contract/ports.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
@@ -78,6 +76,7 @@ import type {
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
 import { RetentionConfigFile } from '../contract/retention-config.ts';
+import { savedView } from './saved-view.ts';
 import kernelManifest, {
   HostConfigFile,
   PluginsConfig,
@@ -903,6 +902,7 @@ async function bootLocked(
         throw new ApiError(503, 'Masking is unavailable, so nothing is shown.', 'redaction_unavailable');
       return await bound.redaction.read(fn);
     },
+    saved: savedView(() => bound.redaction),
   };
   let frozen: PostBuildSnapshot | undefined;
   let phase: 'building' | 'bound' | 'started' = 'building';

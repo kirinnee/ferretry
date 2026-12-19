@@ -424,6 +424,12 @@ whole. A ferret's board `updatedAt` is the store's version of its board.
 Declared limit: the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the plugin),
 held equal to it by a committed test.
 
+**Work search reads through the same projection.** `GET /v1/search` and the `search_work` tool pass the calling ferret to Asks' own
+search ([work-search.md](work-search.md)), which applies the visibility and the projection BEFORE it matches, counts, ranks or quotes
+a word: a ferret finds an ask only on a board it may read, reads a Warden notice it may know of as the three sentences (the
+investigator's words find nothing), and for every other Warden ask the answer, its count and its continuation are those of a word
+nobody wrote. The owner and a device read every ask whole. The related check offers a ferret only the asks it reads whole.
+
 **Updating the daemon is `fleet`.** Reading `GET /v1/daemon/update` is `use`; starting an update and
 changing automatic install are `configure`, and a governed device also gives a passkey step-up for that
 act alone (turning automatic install off never needs one). See [updating.md](updating.md).

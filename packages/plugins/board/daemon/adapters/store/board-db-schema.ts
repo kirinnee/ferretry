@@ -1,3 +1,5 @@
+import { TASK_SEARCH_SCHEMA } from './task-search-schema.ts';
+
 /**
  * The board's own tables, built once in an empty file beside the standard `requests` / `outbox` / `changes` tables the
  * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is an append-only list: later PRs append their
@@ -101,4 +103,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // filtered columns as trailing keys so the read is covering (as at `tasks_lane_count`). No backfill, nothing written.
   `CREATE INDEX tasks_dropped ON tasks (project, lane, visibility, dropped, archived_at)
      WHERE ${DROPPED_FILTER_SQL}`,
+  // Work wiring E22 (appended): the full-text index of tasks and the triggers that keep it current (a file that already holds tasks is filled by a background job, never here).
+  ...TASK_SEARCH_SCHEMA,
 ];
