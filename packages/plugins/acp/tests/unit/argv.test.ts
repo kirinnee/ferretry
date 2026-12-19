@@ -114,3 +114,72 @@ describe('variables a command may set', () => {
     expect(isSettableName(name)).toBe(true);
   });
 });
+
+/** A CLI whose ACP mode is a flag (`copilot --acp`) takes only a CLOSED list of options after it: `--port` would make it a listener. */
+describe('the flag-mode shape (`<cli> --acp` and its closed options)', () => {
+  const CLI = '/opt/copilot/copilot';
+  const TRUSTED = new Set([CLI]);
+  const REFUSED = 'the agent command is not a known ACP launch shape';
+  const SECRET = '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY';
+
+  test('the bare flag and every allowed option, in any order and with unsets in front, pass', () => {
+    expect(refusedArgv(['env', CLI, '--acp'], TRUSTED)).toBeUndefined();
+    expect(
+      refusedArgv(
+        [
+          'env',
+          '-u',
+          'GH_TOKEN',
+          CLI,
+          '--acp',
+          '--no-auto-update',
+          SECRET,
+          '--no-ask-user',
+          '--yolo',
+          '--model',
+          'gpt-6',
+          '--effort',
+          'high',
+        ],
+        TRUSTED,
+      ),
+    ).toBeUndefined();
+    expect(
+      refusedArgv(['env', CLI, '--acp', '--effort', 'max', '--model', 'auto', '--no-auto-update'], TRUSTED),
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ['a listener port', ['--acp', '--port', '3000']],
+    ['a listener port spelled joined', ['--acp', '--port=3000']],
+    ['a host flag', ['--acp', '--host', '0.0.0.0']],
+    ['a flag nobody listed', ['--acp', '--allow-all']],
+    ['an option repeated', ['--acp', '--yolo', '--yolo']],
+    ['a model repeated', ['--acp', '--model', 'a', '--model', 'b']],
+    ['a model with no value', ['--acp', '--model']],
+    ['a model whose value is a flag', ['--acp', '--model', '--port']],
+    ['a model with a path for a value', ['--acp', '--model', '/tmp/x']],
+    ['an effort that is not a level', ['--acp', '--effort', 'extreme']],
+    ['secret names that are not variable names', ['--acp', '--secret-env-vars=bad name']],
+    ['secret names with an empty entry', ['--acp', '--secret-env-vars=A,,B']],
+    ['the secret list with no value', ['--acp', '--secret-env-vars=']],
+    ['the secret flag with its value in the next word', ['--acp', '--secret-env-vars', 'A']],
+    ['a bare option given a joined value', ['--acp', '--yolo=1']],
+    ['a stray word', ['--acp', 'web']],
+    ['the options without the flag', ['--yolo']],
+    ['the options before the flag', ['--yolo', '--acp']],
+    ['the flag twice', ['--acp', '--acp']],
+  ])('%s is refused', (_name, rest) => {
+    expect(refusedArgv(['env', CLI, ...rest], TRUSTED)).toBe(REFUSED);
+  });
+
+  test('a program nobody registered is refused whatever the options look like', () => {
+    expect(refusedArgv(['env', '/tmp/other', '--acp', '--yolo'], TRUSTED)).toBe(
+      'the agent command names an executable no harness registered',
+    );
+  });
+
+  test('the older shapes still take no options', () => {
+    expect(refusedArgv(['env', CLI, 'acp', '--yolo'], TRUSTED)).toBe(REFUSED);
+  });
+});

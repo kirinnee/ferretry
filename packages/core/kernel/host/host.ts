@@ -151,6 +151,7 @@ import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-ho
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
+import { overlayFenceNotes } from './fence-overlay.ts';
 import { doctorReport, StoreWatch } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
 import { relayDirectoryFrom } from './relay-directory.ts';
@@ -720,6 +721,11 @@ async function bootLocked(
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
+  // Said once here: a home on an overlay whose folder inodes are not persistent (the fence closes that disk; fence-overlay.ts).
+  for (const note of await overlayFenceNotes(adapters.fs, home).catch(() => [])) {
+    bootNotes.push(note);
+    log.warn(note.detail);
+  }
   /**
    * The private places that are past their budget now (§7.7). Each one makes every other root on that device refuse
    * everything, so it is never silent: one log line per change, and a standing doctor line until it fits again.

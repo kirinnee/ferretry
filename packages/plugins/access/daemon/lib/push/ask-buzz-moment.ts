@@ -5,13 +5,15 @@ import {
   type BuzzWords,
   buzzBody,
   buzzTitle,
+  isRequestAsk,
   NOTICE_BUZZ_URGENCY,
+  requestBuzzWords,
 } from '@ferretry/core-asks/contract/v2';
 
 /** An ask as the buzz reads it: the full ask Asks keeps (v2 has no `blocking` flag; see {@link NOTICE_BUZZ_URGENCY}). */
 export type BuzzableAsk = Pick<
   AskFull,
-  'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from'
+  'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from' | 'raiseKey'
 >;
 
 /** The ledger key of an ask's own buzz: at most one per ask (a notice's `--buzz`, a card's ask). Ids are machine-wide. */
@@ -35,13 +37,18 @@ export function askBuzzKind(ask: BuzzableAsk): AskBuzzKind | undefined {
 /** The ferret an ask opens in: the one it is about, else the one that raised it, else none (the machine's Agenda page). */
 const ferretOf = (ask: BuzzableAsk): string => (ask.about.kind === 'ferret' ? ask.about.ref : (ask.from ?? ''));
 
-/** What the one buzz for an ask says: its title as title and body, a tap opens the ask. */
+/**
+ * What the one buzz for an ask says: its title as title and body, a tap opens the ask. A REQUEST says only "A ferret needs
+ * your approval" (owner ruling 17 Dec 2026): none of its words reach a lock screen, the modal a tap opens has them.
+ */
 export function askBuzzWords(ask: BuzzableAsk): BuzzWords {
   const ferret = ferretOf(ask);
+  if (isRequestAsk(ask))
+    return requestBuzzWords({ tag: agendaAskBuzzTag(ferret, ask.id), url: askBuzzPath(ferret, ask.id, 'input') });
   return {
     tag: agendaAskBuzzTag(ferret, ask.id),
     title: buzzTitle(ask.title),
     body: buzzBody(ask.title),
-    url: askBuzzPath(ferret, ask.id),
+    url: askBuzzPath(ferret, ask.id, ask.type),
   };
 }

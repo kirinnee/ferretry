@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { callProblems, describeCalls, P90_CALLS, timeCalls } from '@ferretry/std/testing/gaps';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
 import { rootsPortFor } from '../../../host/roots.ts';
 import type { FencedPath } from '../../../contract/bound.ts';
@@ -8,7 +9,7 @@ import type { RootHandle } from '../../../contract/ports.ts';
 
 let box: string, root: RootHandle, file: FencedPath, folder: FencedPath;
 beforeAll(async () => {
-  box = await mkdtemp('/tmp/pf2-perf-box-');
+  box = await mkdtemp(`${tmpdir()}/pf2-perf-box-`);
   const home = `${box}/home`,
     base = `${home}/state/codex/agent-homes/f1/proj/sub/deep`;
   await mkdir(base, { recursive: true, mode: 0o700 });

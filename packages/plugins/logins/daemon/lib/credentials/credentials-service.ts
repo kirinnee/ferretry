@@ -150,6 +150,11 @@ export interface FleetCredentialCatalogDeps {
   inspect(resolution: StoredCredentialResolution): Promise<CredentialStoreInspection>;
   /** Creates a directory a sign-in writes into (0700). */
   ensureDirectory(path: string): Promise<void>;
+  /**
+   * Runs one harness child whose home is the login folder `folder`, sweeping the harness's caches out of it before and after
+   * (never while another child is still running there). Absent: the child just runs.
+   */
+  aroundChild?<T>(folder: string, run: () => Promise<T>): Promise<T>;
 }
 
 // ── The catalog: which credentials exist and where each one's login lives ───────────────────────
@@ -222,6 +227,13 @@ export class FleetCredentialCatalog {
     );
   }
 
+  /** Runs one harness child in this store's folder with the cache sweeps around it (see `aroundChild`). */
+  async aroundChild<T>(resolution: StoredCredentialResolution, run: () => Promise<T>): Promise<T> {
+    const folder = resolution.ownedDirectory;
+    if (folder === undefined || this.deps.aroundChild === undefined) return await run();
+    return await this.deps.aroundChild(folder, run);
+  }
+
   /** Where the harness recorded this login's email, for display. */
   emailSource(entry: CredentialEntry): CredentialEmailSource | undefined {
     const resolution = stored(entry.resolution);
@@ -287,6 +299,7 @@ export class FleetCredentialCatalog {
       prepare: async () => {
         for (const directory of launch.directories) await ensure(directory);
       },
+      around: run => this.aroundChild(resolution, run),
       check,
     };
   }
@@ -316,6 +329,8 @@ export type CredentialSignInTarget =
       readonly arguments: readonly string[];
       /** Creates the directories the login writes into. */
       prepare(): Promise<void>;
+      /** Runs one harness child with the login folder's cache sweeps around it: the child's whole life goes through this. */
+      around<T>(run: () => Promise<T>): Promise<T>;
       /** Whether the store now holds a usable login, and what was found when it does not. Re-reads every call. */
       check(): Promise<SignInCheck>;
     }
@@ -844,10 +859,14 @@ export class FleetCredentialsService {
       };
     }
     const launch = credentialLaunch(resolution);
-    const code = await this.deps.run({
-      command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
-      environment: { ...this.deps.baseEnvironment(), ...launch.environment },
-    });
+    const code = await this.deps.catalog.aroundChild(
+      resolution,
+      async () =>
+        await this.deps.run({
+          command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
+          environment: { ...this.deps.baseEnvironment(), ...launch.environment },
+        }),
+    );
     this.#forgetLists();
     const credential = await answer();
     if (credential.status.word === 'needs_sign_in') return { outcome: 'signed-out', credential };

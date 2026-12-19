@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { channelToolsServer, FERRETRY_MCP_ARGS, TOOLS_SERVER_INSTRUCTIONS } from '@ferretry/plugin-runtimes/contract';
+import { FERRETRY_MCP_ARGS, TOOLS_SERVER_INSTRUCTIONS, toolsServer } from '@ferretry/plugin-runtimes/contract';
 import should from 'should';
 import { serveHalf, toolDoor } from '../../src/generated/slim.ts';
 import { registry } from '../../src/generated/commands.ts';
@@ -91,7 +91,7 @@ describe('the option guard of `mcp serve` (the slim root)', () => {
   it('should accept the launched form: every argv Ferretry writes for the tools server', () => {
     const written = [
       FERRETRY_MCP_ARGS, // the fixed layer, Claude's --mcp-config and Codex's mcp_servers.ferretry.args
-      channelToolsServer('fy').args as readonly string[], // the channel launch (the flag is an env variable, not an argument)
+      toolsServer('fy', true).args as readonly string[], // the channel launch (the flag is an env variable, not an argument)
     ];
     for (const args of written) {
       const invocation = mcpServeInvocation(args);

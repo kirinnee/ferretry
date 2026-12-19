@@ -60,6 +60,8 @@ export interface CodexHarnessOptions {
    * with a fast tier. Absent, nothing is verified and a launch never passes priority.
    */
   readonly fastVerified?: (model: string | undefined) => Promise<boolean>;
+  /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
+  readonly fyCommand?: string;
 }
 
 export type CodexHarness = Harness & { readonly credentials: CodexCredentialLinks };

@@ -141,17 +141,18 @@ describe.skipIf(CLAUDE === null)('a repo cannot redirect or replace a token laun
       await writeFile(join(cwd, '.claude/settings.json'), JSON.stringify(testCase.project(context)));
       if (testCase.local !== undefined)
         await writeFile(join(cwd, '.claude/settings.local.json'), JSON.stringify(testCase.local(context)));
-      const overlay = JSON.parse(
-        homeText({
-          folder: cwd,
-          permissionMode: 'auto',
-          instructions: [],
-          parts: [],
-          settings: new Map(),
-          hooks: new Map(),
-          tokenLogin: true,
-        }).overlay,
-      );
+      const text = homeText({
+        folder: cwd,
+        permissionMode: 'auto',
+        instructions: [],
+        parts: [],
+        settings: new Map(),
+        hooks: new Map(),
+        tokenLogin: true,
+      });
+      const overlay = JSON.parse(text.overlay);
+      // The launch names the MCP file (it always holds Ferretry's tools server), so the home has one, as a real launch writes it.
+      await writeFile(join(home, HOME_FILES.mcp), text.mcp);
       expect(overlay.env.ANTHROPIC_BASE_URL).toBe('https://api.anthropic.com');
       testCase.overlay?.(overlay);
       overlay.env.ANTHROPIC_BASE_URL = testCase.viaProxy === true ? 'https://api.probe.invalid' : b.url;
@@ -161,7 +162,6 @@ describe.skipIf(CLAUDE === null)('a repo cannot redirect or replace a token laun
         tokenLogin: true,
         home,
         permissionMode: 'auto',
-        hasMcp: false,
         conversation: { kind: 'new', id: crypto.randomUUID() },
       }) as [string, ...string[]];
       const child = Bun.spawn([Bun.which(program) ?? program, ...args, '-p', 'say hi'], {

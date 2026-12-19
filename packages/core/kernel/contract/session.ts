@@ -17,7 +17,7 @@ export type Protocol = typeof PROTOCOL;
  * imports no core contract; Gate re-exports it.
  */
 export interface SessionPrincipal {
-  readonly kind: 'device' | 'member';
+  readonly kind: 'device' | 'member' | 'link';
   /** For a Catalogs member session: the member KEY id (SessionMember.keyId), for per-key tracking, unlock and revoke. */
   readonly holder: HolderId;
   readonly session: SessionId;
@@ -368,7 +368,7 @@ export interface ModeRedeemed {
  * refusal (R605) and the kernel's `endMode` closes every session it verified.
  */
 export interface SessionMode {
-  readonly principalKind: 'device' | 'member' | 'none';
+  readonly principalKind: 'device' | 'member' | 'link' | 'none';
   /** The holder a credential names and its key; `undefined` for unknown, revoked or expired, all one refusal. Asked again at every lease renewal. */
   holder?(proof: ModeProof): Promise<ModeHolder | undefined>;
   /** Track a verified session; the release stops it. `undefined` refuses the session (the key went away meanwhile). */
@@ -379,4 +379,43 @@ export interface SessionMode {
   rotateBy?(holder: HolderId): Instant | undefined;
   /** Redeems a one-time record (an invite, a pairing code); one attempt per session is the kernel's limit, not the mode's. */
   redeem?(attempt: ModeRedemption): Promise<ModeRedeemed | 'refused'>;
+}
+
+/**
+ * The daemon's end of ONE host link, as the layer hands it over: the sealed session as a byte pipe (docs/relay-protocol.md §18).
+ * The bytes are the process bus's own length-prefixed frames, so a bus transport sits on this unchanged. It never waits.
+ */
+export interface LinkDownstream {
+  /** Aborted as soon as this session ends, including while admission is pending. */
+  readonly signal?: AbortSignal;
+  /** Bytes taken, 0 to `bytes.length`; 0 is "full": the layer calls `onWritable` when it can take more. A closed session takes none. */
+  write(bytes: Uint8Array): number;
+  onWritable(listener: () => void): () => void;
+  /** End the session. */
+  close(): void;
+}
+
+/** What accepts the inbound half of a host link: the bytes in order, and the end. */
+export interface LinkEndpoint {
+  /** One run of inbound bytes, in order. */
+  receive(bytes: Uint8Array): void;
+  /** The session ended, from either side, for any reason. Called once. */
+  closed(): void;
+}
+
+/** Who opened a host link, as the layer proved it: the holder the `link` mode named, over this session's transcript. */
+export interface LinkOpen {
+  readonly holder: HolderId;
+  /** The id the credential named (the host key's id). */
+  readonly linkId: string;
+  readonly session: SessionId;
+  readonly carrier: CarrierKey;
+}
+
+/**
+ * What serves host links: the kernel's bus side. `accept` answers the endpoint for this link, or `undefined` to refuse it
+ * (the peer is told the one refusal every unknown holder is). A throw is a refusal too.
+ */
+export interface LinkDispatch {
+  accept(open: LinkOpen, downstream: LinkDownstream): Promise<LinkEndpoint | undefined>;
 }

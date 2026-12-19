@@ -87,7 +87,7 @@ describe('RedactingTerminalStreamService', () => {
     should(redaction.opens).equal(1);
   });
 
-  it('I77 should show a notice of the pane size, and nothing of the pane, while the terminal is held', async () => {
+  it('should show a notice of the pane size, and nothing of the pane, while the terminal is held', async () => {
     // Arrange
     const asked: string[] = [];
     const inner = new RecordingService();

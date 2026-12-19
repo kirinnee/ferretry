@@ -1,30 +1,20 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
-  type HoldEvidence,
-  HoldEvidenceSchema,
-  HoldsFile,
   type InputRaise,
   InputRequestFiles,
   type InputRequestRecord,
   InputRequestRecordSchema,
 } from '../../../contract/index.ts';
 import type { InputJournal } from '../../lib/inputs/ports.ts';
-import {
-  type AgendaId,
-  INPUT_JOURNAL_EVENT_TYPES,
-  INPUT_QUARANTINE_EVENT_TYPES,
-  type InputEvent,
-  type InputQuarantineEvent,
-  type InputRequest,
-} from '../../lib/inputs/wire.ts';
+import { type AgendaId, INPUT_JOURNAL_EVENT_TYPES, type InputEvent, type InputRequest } from '../../lib/inputs/wire.ts';
 
 /**
  * THE INPUT JOURNAL ON THE VAULT'S OWN STATE (§9.2). Today the input service journals into each session's journal;
- * in 5.0 it keeps `state/vault/input-requests/<id>.json` (the request without any value) and `state/vault/holds.jsonl`
- * (hold evidence, never reset, §9.3). Nothing written here has a field for a value, its length or a digest of it.
+ * in 5.0 it keeps `state/vault/input-requests/<id>.json` (the request without any value). Nothing written here has a
+ * field for a value, its length or a digest of it.
  *
- * Holds: `holds.jsonl` carries today's original per-attempt hold id, complete alias set and session identity.
- * Its evidence is self-contained: a request ending or becoming unreadable cannot discard a still-live hold.
+ * Holds: none. A delivered value takes no hold (no lock after an answer), so this journal neither writes nor reads
+ * `state/vault/holds.jsonl`; a file an older daemon left there is ignored.
  */
 
 /** Which card a request is drawn on: found again through Asks after a restart (`(input, <request id>)`). */
@@ -60,7 +50,6 @@ export class InputStateJournal implements InputJournal {
   constructor(
     private readonly state: Pick<StatePort, 'read' | 'write' | 'list' | 'append' | 'lines'>,
     private readonly cardOf: CardOf,
-    private readonly now: () => string,
   ) {}
 
   async publish(sessionId: string, event: InputEvent, request?: InputRequest): Promise<void> {
@@ -104,48 +93,6 @@ export class InputStateJournal implements InputJournal {
       });
     }
     return events;
-  }
-
-  async quarantine(sessionId: string, event: InputQuarantineEvent): Promise<void> {
-    const request = event.hold.split('/')[0];
-    const [name] = event.names;
-    if (name === undefined) throw new Error('a hold needs at least one surface name');
-    const line: HoldEvidence = HoldEvidenceSchema.parse({
-      format: 1,
-      ferret: sessionId,
-      hold: event.hold,
-      names: event.names,
-      at: event.at as HoldEvidence['at'],
-      target: { kind: 'terminal', key: name },
-      event: event.type === INPUT_QUARANTINE_EVENT_TYPES.started ? 'began' : 'ended',
-      ...(request !== undefined && /^[0-9a-f]{32}$/u.test(request) ? { request } : {}),
-      ...(event.unresolved === true ? { unresolved: true } : { until: event.until as HoldEvidence['until'] }),
-    });
-    await this.state.append(HoldsFile, line);
-  }
-
-  async quarantines(): Promise<readonly InputQuarantineEvent[]> {
-    const events: InputQuarantineEvent[] = [];
-    for await (const line of this.state.lines(HoldsFile)) {
-      if (line.event === 'revealed') continue;
-      events.push({
-        type: line.event === 'began' ? INPUT_QUARANTINE_EVENT_TYPES.started : INPUT_QUARANTINE_EVENT_TYPES.ended,
-        sessionId: line.ferret,
-        names: line.names,
-        hold: line.hold,
-        ...(line.unresolved === true ? { unresolved: true as const } : {}),
-        until: line.until ?? this.now(),
-        at: line.at,
-      });
-    }
-    return events;
-  }
-
-  /** The hold log owns its session identities; request records are never needed to discover or replay it. */
-  async quarantineSessions(): Promise<readonly string[]> {
-    const sessions = new Set<string>();
-    for await (const line of this.state.lines(HoldsFile)) sessions.add(line.ferret);
-    return [...sessions];
   }
 
   /** The prompt a request was raised with, for its card after a restart. */

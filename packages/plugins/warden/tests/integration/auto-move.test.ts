@@ -117,6 +117,9 @@ function world(
     /** The owner answers: as the host's admin token, the only caller whose answer the Warden's apply accepts as theirs. */
     approve: async (ref: AskRef, requestId = 'approve-1') =>
       await store.view('asks').answer(ref, { effect: 'approve' }, { requestId, by: 'host' }),
+    /** The owner turns the proposal down. */
+    reject: async (ref: AskRef, requestId = 'reject-1') =>
+      await store.view('asks').answer(ref, { effect: 'reject' }, { requestId, by: 'host' }),
     /** Anyone else answering the same ask. */
     approveAs: async (ref: AskRef, by: string) =>
       await store.view('asks').answer(ref, { effect: 'approve' }, { requestId: `as-${by}`, by }),
@@ -163,6 +166,22 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     should(w.ferrets.moves.map(move => [move.ferret, move.runtime])).eql([['f1', 'claude-b-wrapper']]);
     should(w.ferrets.moves[0]?.options.actor).equal('warden');
     should(w.ferrets.moves[0]?.options.forceInflight).be.undefined();
+  });
+
+  it('should record the owner’s No, move nothing, and not ask again on the next sweeps', async () => {
+    // Arrange
+    const w = world({ held: false });
+    await w.sweep();
+    const [asked] = await w.proposals();
+
+    // Act
+    await w.reject(asked!.ref);
+    await w.sweep();
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.moves).eql([]);
+    should(await w.proposals()).eql([]);
   });
 
   it('should refuse an approval from anyone but the owner, and leave the ferret where it is', async () => {
