@@ -6,7 +6,7 @@ import type { TerminalStreamService } from './stream-bridge.ts';
 /**
  * One viewer capture as an act (§4.7): `kernel.act(terminal, 'stream', …)` asks the Vault's holds inside the
  * terminal's queue, immediately before `read` runs, and `read` masks inside ONE `Redaction.read` (§7.3). `held` when
- * a hold refuses the viewer (a terminal in quarantine after a secret, I72/I77).
+ * a hold refuses the viewer (none is taken after a secret: no lock after an answer).
  */
 export type StreamAct = (
   sessionId: string,
@@ -44,6 +44,10 @@ export class RedactingTerminalStreamService implements TerminalStreamService {
     private readonly act: StreamAct,
     private readonly generation: HoldGeneration,
   ) {}
+
+  async ended(sessionId: string, terminalId: string): Promise<boolean> {
+    return (await this.inner.ended?.(sessionId, terminalId)) ?? false;
+  }
 
   async write(sessionId: string, terminalId: string, bytes: Uint8Array): Promise<void> {
     await this.inner.write(sessionId, terminalId, bytes);

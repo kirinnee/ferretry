@@ -16,7 +16,8 @@ export interface FolderAccount {
 }
 
 /**
- * Match actual Git identity to registered repositories, including worktrees anywhere on disk. Plain folders and
+ * Match actual Git identity to registered repositories, including worktrees anywhere on disk and every clone a grouped
+ * repository holds (`checkoutPaths`). Plain folders and
  * group-shaped names prove nothing. A repository from elsewhere is judged by the same rule and takes the project's first
  * account (it names none of its own). Ambiguous ownership is refused. A missing account keeps its link for no-identity SSH.
  */
@@ -33,9 +34,15 @@ export async function accountForFolder(
     const repos = project.repos ?? [];
     const candidates = repos.some(repo => repo.path === '.') ? repos : [{ path: '.' }, ...repos];
     for (const repo of candidates) {
-      if ((await commonDirectory(resolve(project.path, repo.path))) !== common) continue;
       const id = repo.account ?? project.accounts?.[0];
       if (id === undefined) continue;
+      // A repository grouped from several clones stands for each of them: any one's common directory is this repository's.
+      let owns = false;
+      for (const checkout of new Set([repo.path, ...(repo.checkoutPaths ?? [])])) {
+        owns = (await commonDirectory(resolve(project.path, checkout))) === common;
+        if (owns) break;
+      }
+      if (!owns) continue;
       matches.push({ account: id as GitAccountId, project: project.id, available: exists(id), repo });
     }
     const first = project.accounts?.[0];

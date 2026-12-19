@@ -44,6 +44,7 @@ const events: readonly TranscriptEvent[] = [
     ...stamped,
     kind: 'tool-call',
     role: 'assistant',
+    messageId: 'msg_1',
     call: {
       id: 'toolu_1',
       name: 'Bash',
@@ -61,7 +62,7 @@ const events: readonly TranscriptEvent[] = [
       isError: false,
     },
   },
-  { kind: 'message', harness: 'claude', role: 'assistant', text: 'opened it' },
+  { kind: 'message', harness: 'claude', role: 'assistant', text: 'opened it', messageId: 'msg_2' },
 ] as unknown as readonly TranscriptEvent[];
 
 const service = (redactor: TranscriptReadRedactor, tail?: { kind: 'unresolved' } | { kind: 'unreadable' }) =>
@@ -75,6 +76,17 @@ const service = (redactor: TranscriptReadRedactor, tail?: { kind: 'unresolved' }
   );
 
 describe('the transcript tail carries the tool calls of a turn', () => {
+  test('a message and a call carry the harness id of the assistant message they belong to, and only when they have one', async () => {
+    const tail = await service(masking()).transcriptEvents('s1', undefined);
+    expect(tail.events.map(event => (event.kind === 'tool-result' ? undefined : event.messageId))).toEqual([
+      undefined,
+      undefined,
+      'msg_1',
+      undefined,
+      'msg_2',
+    ]);
+  });
+
   test('messages, tool calls and their results come in the order the harness wrote them; reasoning does not', async () => {
     const tail = await service(masking()).transcriptEvents('s1', undefined);
     expect(tail.events.map(event => event.kind)).toEqual(['message', 'message', 'tool-call', 'tool-result', 'message']);
@@ -122,6 +134,40 @@ describe('the transcript tail carries the tool calls of a turn', () => {
       .transcriptEvents('s1', undefined)
       .catch((caught: unknown) => caught);
     expect(unreadable).toMatchObject({ failure: 'transcript_unreadable' });
+  });
+
+  test('a safety read refuses missing integrity evidence, parser issues, partial bytes and an undrained window', async () => {
+    for (const integrity of [
+      undefined,
+      { issues: 1, pendingBytes: 0, complete: true },
+      { issues: 0, pendingBytes: 3, complete: true },
+      { issues: 0, pendingBytes: 0, complete: false },
+    ]) {
+      const reads = new TranscriptReadService(
+        { tail: async () => ({ kind: 'read', events, ...(integrity === undefined ? {} : { integrity }) }) },
+        { read: async () => ({ kind: 'unresolved' }) },
+        CODEC,
+        masking(),
+      );
+      await expect(reads.transcriptEvents('s1', 20, true)).rejects.toMatchObject({ failure: 'transcript_unreadable' });
+      // Ordinary display reads keep their existing lenient behavior.
+      expect((await reads.transcriptEvents('s1', 20)).events.length).toBeGreaterThan(0);
+    }
+    let strict: boolean | undefined;
+    const reads = new TranscriptReadService(
+      {
+        tail: async (_session, _limit, requireIntegrity) => {
+          strict = requireIntegrity;
+          return { kind: 'read', events, integrity: { issues: 0, pendingBytes: 0, complete: true } };
+        },
+      },
+      { read: async () => ({ kind: 'unresolved' }) },
+      CODEC,
+      masking(),
+    );
+    const answer = await reads.transcriptEvents('s1', 20, true);
+    expect(strict).toBe(true);
+    expect(JSON.stringify(answer)).not.toContain(SECRET);
   });
 
   test('a vault that cannot be opened refuses the read rather than serving raw tool input', async () => {

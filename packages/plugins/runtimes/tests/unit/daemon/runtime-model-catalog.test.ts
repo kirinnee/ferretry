@@ -1,7 +1,7 @@
 /**
  * What a published runtime serves, as a move, a handover or a live model switch plans against it (`runtime.start`
- * `catalog?`): its servable models with the context window each one gets (the launch gate's own `launchContextWindow`,
- * so there is no second spelling of a window), the default, the harness and the model catalog it came from. ONE mapper
+ * `catalog?`): its servable models with the context window each one gets (the one `windowOf` rule, through the launch gate's
+ * `launchWindow`, so there is no second spelling of a window), the default, the harness and the model catalog it came from. ONE mapper
  * from Runtimes' `RuntimeView` to the contract's `RuntimeModelCatalog`. Values-free: model ids, labels and numbers, never
  * a credential, a profile, a path or a note.
  */
@@ -63,13 +63,14 @@ describe('runtimeModelCatalog › a runtime whose login reads a model catalog', 
           label: 'Opus',
           tier: 'best',
           context: 500_000,
+          contextSource: 'list',
           isDefault: true,
           reasoningEfforts: [{ value: 'low' }, { value: 'high' }],
           defaultReasoningEffort: 'high',
           fast: true,
         },
-        // No window declared anywhere: v4's 200k.
-        { value: 'haiku', label: 'Haiku', tier: 'fast', context: 200_000, reasoningEfforts: [], fast: false },
+        // No window declared anywhere: UNKNOWN. No number is made up.
+        { value: 'haiku', label: 'Haiku', tier: 'fast', reasoningEfforts: [], fast: false },
       ],
       catalog: { id: 'anthropic', label: 'Anthropic', customIds: true },
     });
@@ -89,8 +90,46 @@ describe('runtimeModelCatalog › a runtime whose login reads a model catalog', 
 
     expect(answer.choices.map(entry => [entry.value, entry.context])).toEqual([
       ['opus[1m]', 1_000_000],
-      ['opus', 200_000],
+      ['opus', undefined],
     ]);
+  });
+
+  test('Codex lets a conversation use 95 % of a listed window: 500,000 listed is 475,000 usable', () => {
+    const answer = runtimeModelCatalog(
+      view({
+        harness: 'codex',
+        models: {
+          catalog: catalogMeta,
+          choices: [choice('gpt-6.2-sol', { context: 500_000 })],
+          default: 'gpt-6.2-sol',
+        },
+      }),
+    );
+
+    expect(answer.choices[0]?.context).toBe(475_000);
+    expect(answer.choices[0]?.contextSource).toBe('list');
+  });
+
+  test("the owner's own number is used as it stands and is marked as the owner's", () => {
+    const answer = runtimeModelCatalog(
+      view({
+        harness: 'codex',
+        models: {
+          catalog: catalogMeta,
+          choices: [choice('gpt-6.2-sol', { context: 300_000, contextOwn: true })],
+          default: 'gpt-6.2-sol',
+        },
+      }),
+    );
+
+    expect(answer.choices[0]).toMatchObject({ context: 300_000, contextSource: 'owner' });
+  });
+
+  test('a model that states no window offers none, and a 1M model is never read against a guessed 200,000', () => {
+    const answer = runtimeModelCatalog(withModels([choice('mystery')], { default: 'mystery' }));
+
+    expect(answer.choices[0]).not.toHaveProperty('context');
+    expect(answer.choices[0]).not.toHaveProperty('contextSource');
   });
 
   test('a default that is not servable marks nothing', () => {
@@ -139,7 +178,7 @@ describe('runtimeModelCatalog › a runtime with no model catalog', () => {
     expect(answer).toEqual({
       harness: 'claude',
       source: 'wrapper-inventory',
-      choices: [{ value: 'sonnet', label: 'sonnet', context: 200_000, isDefault: true, reasoningEfforts: [] }],
+      choices: [{ value: 'sonnet', label: 'sonnet', isDefault: true, reasoningEfforts: [] }],
     });
   });
 

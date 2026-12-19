@@ -7,6 +7,8 @@
  * ways a reader cannot predict, and the last word of a query already matches as a prefix.
  */
 
+import { foldPlural } from '@ferretry/std';
+
 const WORD = /[\p{L}\p{N}]+/gu;
 const MARKS = /\p{M}+/gu;
 
@@ -22,17 +24,20 @@ const STOP_WORDS: ReadonlySet<string> = new Set(
 );
 
 /** One word as both sides compare it. */
+const PLAIN_WORD = /^[A-Za-z0-9]+$/u;
+
 const normalizeToken = (word: string): string => {
+  // The common word needs no Unicode work: lower case letters and digits are already as both sides compare them.
+  if (PLAIN_WORD.test(word)) return foldPlural(word.toLowerCase());
   const plain = word.normalize('NFKD').replace(MARKS, '').toLowerCase();
-  // Plural `s`, but not `ss` ("access") and not a short word ("is", "gas").
-  return plain.length > 3 && plain.endsWith('s') && !plain.endsWith('ss') ? plain.slice(0, -1) : plain;
+  // Plural `s`, one rule with the index's query (`foldPlural`).
+  return foldPlural(plain);
 };
 
 /** Every token of a text, in order, repeats kept. */
 export const tokensOf = (text: string): readonly string[] => {
-  const tokens: string[] = [];
-  for (const match of text.matchAll(WORD)) tokens.push(normalizeToken(match[0]));
-  return tokens;
+  // `match` hands back the words themselves, with none of `matchAll`'s per-word match objects: this runs over every candidate.
+  return (text.match(WORD) ?? []).map(normalizeToken);
 };
 
 /** The distinct tokens of a text that carry meaning: no stop words, no single letters. */
@@ -54,8 +59,10 @@ const MATCH_LINE_LENGTH = 140;
 export const matchLine = (text: string, tokens: readonly string[]): string | undefined => {
   for (const raw of text.split(/\r?\n/u)) {
     const line = raw.trim();
-    const hit = [...line.matchAll(WORD)].find(word => tokens.some(token => normalizeToken(word[0]).startsWith(token)));
-    if (hit !== undefined) return around(line, hit.index ?? 0);
+    // The words are read one at a time and the first that begins a token ends the look: a text of 200,000 characters is never
+    // split into all its words to find the first.
+    for (const word of line.matchAll(WORD))
+      if (tokens.some(token => normalizeToken(word[0]).startsWith(token))) return around(line, word.index ?? 0);
   }
   return undefined;
 };

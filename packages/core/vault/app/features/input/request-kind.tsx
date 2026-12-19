@@ -1,0 +1,60 @@
+/**
+ * VAULT'S REQUEST KIND: how this machine's input cards (a code, a password, a value a ferret asked for) join the one
+ * Requests modal that Asks owns. Vault owns the cards and how each is drawn and answered; Asks owns the queue, the seat,
+ * the tap and the dialog (`@ferretry/core-asks` app, `features/requests`). The two meet only in the shell's request seam.
+ *
+ * - THE LIST is the machine's own (`GET /v1/input-requests`, a quiet read), and a change is an ask changing.
+ * - A CODE shows first (rank 0): it expires in seconds. Everything else is rank 1; the host puts the newest first.
+ * - A STALE CARD (raised over a minute ago) is observed by the daemon the moment it opens (`observe`).
+ * - NOTHING SECRET is read or kept here: a card is facts and prompts, and the value is typed into `InputCard`, which
+ *   sends it and forgets it.
+ *
+ * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself.
+ */
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { useMemo } from 'react';
+import type { InputRequest } from '../../../contract/index.ts';
+import { listAllInputRequests, observeInput } from '../../lib/input-api.ts';
+import { asksCode, titleWords } from '../../lib/input-card.ts';
+import type { VaultClient } from '../../shell.tsx';
+import { InputCard } from './input-card.tsx';
+
+/** A card older than this was observed a while ago: opening it reads the request again at once. */
+export const STALE_CARD_MS = 60_000;
+
+/** One input request as a card of the Requests modal. */
+export function inputCard(client: VaultClient, request: InputRequest): RequestCard {
+  return {
+    key: request.id,
+    ask: request.agendaItemId,
+    pending: request.state === 'pending',
+    rank: asksCode(request) ? 0 : 1,
+    raisedAt: request.raisedAt,
+    title: titleWords(request, 'The ferret'),
+    staleAfterMs: STALE_CARD_MS,
+    observe: () => observeInput(client, request),
+    render: ({ onDone, onRefresh }) => (
+      <InputCard client={client} embedded onDone={onDone} onRefresh={onRefresh} request={request} />
+    ),
+  };
+}
+
+/** The kind over one machine's client. */
+export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient, 'subscribe'>>): RequestKind {
+  return {
+    list: async () => {
+      const listed = await listAllInputRequests(client);
+      return listed.flatMap(each => (each.kind === 'open' ? [inputCard(client, each.request)] : []));
+    },
+    subscribe: changed => client.subscribe?.(AsksChangedV2, changed) ?? (() => undefined),
+  };
+}
+
+/** Mounted once per paired machine (`shell.background`): gives that machine's input cards to the Requests modal. Draws nothing. */
+export function InputRequestSource({ daemon, client }: BackgroundViewProps) {
+  const kind = useMemo(() => inputRequestKind(client), [client]);
+  useRegisterRequestKind(daemon, 'vault.input', kind);
+  return null;
+}

@@ -1,0 +1,46 @@
+import { expect, test } from 'bun:test';
+import { relative } from 'node:path';
+import type { Area, ImportEdge } from '../lib/imports.ts';
+import type { WorkspacePackage } from '../lib/workspace.ts';
+import { refusal } from '../../validate/context-imports.ts';
+
+const warden = {
+  name: '@ferretry/plugin-warden',
+  dir: '/repo/packages/plugins/warden',
+  kind: 'plugin',
+} as WorkspacePackage;
+const asks = { name: '@ferretry/core-asks', dir: '/repo/packages/core/asks', kind: 'core' } as WorkspacePackage;
+const from = `${warden.dir}/tests/integration/move-approval-veto.test.ts`;
+const edge = (file: string, toArea: Area): ImportEdge => ({
+  from,
+  fromPkg: warden,
+  fromArea: 'tests',
+  specifier: relative(`${warden.dir}/tests/integration`, `${asks.dir}/${file}`),
+  toPkg: asks,
+  toArea,
+  kind: 'import',
+  line: 1,
+  typeOnly: false,
+});
+
+for (const [file, area] of [
+  ['tests/support/daemon/asks-db-rig.ts', 'tests'],
+  ['daemon/adapters/store/retention-db.ts', 'daemon'],
+] as const) {
+  test(`only the named Warden integration test may reach Asks ${file}`, () => {
+    const allowed = edge(file, area);
+    expect(refusal(allowed)).toBeUndefined();
+    expect(refusal({ ...allowed, typeOnly: true })).toBeUndefined();
+    expect(refusal({ ...allowed, from: `${warden.dir}/tests/integration/other.test.ts` })).toBeDefined();
+    expect(refusal({ ...allowed, from: `${warden.dir}/daemon/asks.ts`, fromArea: 'daemon' })).toBeDefined();
+    expect(refusal({ ...allowed, fromPkg: { ...warden, name: '@ferretry/plugin-other' } })).toBeDefined();
+    expect(refusal({ ...allowed, toPkg: { ...asks, name: '@ferretry/core-other' } })).toBeDefined();
+  });
+}
+
+test('the exemption grants no other Asks implementation or test path', () => {
+  expect(refusal(edge('daemon/lib/service.ts', 'daemon'))).toBeDefined();
+  expect(refusal(edge('tests/support/daemon/asks-half.ts', 'tests'))).toBeDefined();
+  expect(refusal(edge('tests/support/daemon/asks-db-rig.ts', 'daemon'))).toBeDefined();
+  expect(refusal(edge('daemon/adapters/store/retention-db.ts', 'tests'))).toBeDefined();
+});

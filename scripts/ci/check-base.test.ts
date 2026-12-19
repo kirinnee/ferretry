@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { cleanGitEnv } from '../test/git-env';
 
 // check-base.sh + unit-budgets.sh over throwaway repositories with a local remote, as CI runs them: a one-commit
 // checkout of the candidate, the base reachable only by fetching it. FY_BUDGET_BASE (the perf-pending ratchet's base)
@@ -24,7 +25,7 @@ const run = (cwd: string, args: string[], env: Record<string, string> = {}) => {
   const result = spawnSync(args[0] as string, args.slice(1), {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, FY_CHECK_BASE: '', FY_BUDGET_BASE: '', ...env },
+    env: { ...cleanGitEnv(), FY_CHECK_BASE: '', FY_BUDGET_BASE: '', GITHUB_ACTIONS: 'true', ...env },
   });
   return { status: result.status, out: `${result.stdout}${result.stderr}` };
 };

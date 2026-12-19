@@ -150,6 +150,22 @@ describe('commands parity: runtimes', () => {
     );
   });
 
+  it('V-0393b fy runtime set <name> --channel stages the Replies change alone, and refuses a word that is not one', async () => {
+    const gateway = LISTS;
+    expect(await staged('runtime set', ['claude-work'], { channel: 'typed' }, gateway)).toEqual([
+      { kind: 'runtime.channel', name: 'claude-work', channel: 'typed' },
+    ]);
+    const both = fakeWorld({ gateway });
+    await runVerb(both, 'runtime set', ['claude-work'], { yes: true, channel: 'default', login: 'other' });
+    expect(both.gateway.called('stage').map(call => call.args[0])).toEqual([
+      { kind: 'runtime.channel', name: 'claude-work', channel: 'default' },
+      { kind: 'runtime.put', name: 'claude-work', credential: 'other', profile: 'default', create: false },
+    ]);
+    await expect(runVerb(fakeWorld({ gateway }), 'runtime set', ['claude-work'], { channel: 'live' })).rejects.toThrow(
+      /--channel is one of default, typed, protocol \(not "live"\)/,
+    );
+  });
+
   it('V-0388 fy runtime disable <name> --reason <text> --until <when> stages a switch-off that running ferrets outlive', async () => {
     await declaredAndRefusesWithoutName('runtime disable');
     expect(await staged('runtime disable', ['claude-work'], { reason: 'quota', until: '2030-01-01' }, LISTS)).toEqual([

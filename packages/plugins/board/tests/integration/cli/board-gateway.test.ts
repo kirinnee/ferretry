@@ -87,7 +87,7 @@ describe('the board gateway', () => {
   });
 
   it('should ask for the merge gate of one PR', async () => {
-    const { client, calls } = recording({ pr: PR, unit: [], waits: [], unreadable: [] });
+    const { client, calls } = recording({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] });
     await new ClientBoardGateway(client).mergeGate(PR);
     should(calls[0]).eql({ route: 'GET /v1/board/merge-gate', init: { query: { pr: PR } } });
   });

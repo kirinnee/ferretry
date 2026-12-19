@@ -38,8 +38,18 @@ root_dir="$(git rev-parse --show-toplevel)"
 # are length-sensitive: a socket path has a 104-108 byte sun_path limit, and a turn instruction that
 # names a deeper file crosses the send-vs-paste threshold. `nix develop` on CI and macOS both set a
 # TMPDIR far longer than /tmp, so a run root under it broke a lifecycle test that passed before.
-base="/tmp"
-[ ! -w "${base}" ] && base="${TMPDIR:-/tmp}"
+# FY_TEST_TMP_BASE moves it where /tmp cannot pin folders by identity (scripts/ci/test-tmp-base.sh says when).
+if [ -n "${FY_TEST_TMP_BASE:-}" ]; then
+  # Asked for by name: falling back to /tmp would silently put the homes back on the overlay it was set to avoid.
+  [ -d "${FY_TEST_TMP_BASE}" ] && [ -w "${FY_TEST_TMP_BASE}" ] || {
+    echo "swept.sh: FY_TEST_TMP_BASE=${FY_TEST_TMP_BASE} is not a writable folder" >&2
+    exit 1
+  }
+  base="${FY_TEST_TMP_BASE}"
+else
+  base=/tmp
+  [ ! -w "${base}" ] && base="${TMPDIR:-/tmp}"
+fi
 run_tmp=""
 
 cleanup() {
@@ -85,6 +95,13 @@ done
 export FY_TEST_REAL_HOME="${FY_TEST_REAL_HOME:-${HOME}}"
 export HOME="${run_tmp}/home"
 mkdir -p "${HOME}"
+
+# NO REPOSITORY OF THE CALLER'S. A hook exports GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR … for the
+# repository being committed to or pushed, and a fixture that inherits them and runs `git init`, `commit` or
+# `fetch --depth` acts on THAT repository: one set `core.bare=true` in the shared config and moved the shared `main`.
+# Git's own list, so a newer git's variables are covered; `root_dir` is already resolved above.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 export TMPDIR="${run_tmp}"
 export FERRETRY_TEST=1

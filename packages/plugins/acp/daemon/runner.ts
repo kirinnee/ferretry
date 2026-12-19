@@ -126,8 +126,13 @@ interface Live {
   readonly queue: string[];
   /** While the pending-turn marker is being kept, ahead of the prompt: a cancel must not overtake the prompt it cancels. */
   sending: Promise<void> | undefined;
-  /** A `session/load` replays the old conversation as updates: they are dropped, so the transcript is not doubled. */
+  /**
+   * A `session/load` replays the old conversation as updates: they are dropped, so the transcript is not doubled. It stays true
+   * past the load's answer until the replay has gone quiet ({@link LOAD_SETTLE_MS}): an agent may keep streaming history after it.
+   */
   replaying: boolean;
+  /** How many updates were dropped as replay: the settle wait sees the replay is still going when it moves. */
+  replayed: number;
   /** True from the spawn until the handshake is done: an update then counts only if it is numbered (a resumed agent re-sending what was cut off). */
   starting: boolean;
   /**
@@ -146,6 +151,10 @@ interface Live {
 /** A delivery failure the contract names (`runnerDeliveryFailure` reads it): nothing was sent. */
 const notReady = (why: 'busy' | 'dialog' | 'exited'): Error =>
   Object.assign(new Error(`the agent is not ready: ${why}`), { deliveryFailure: { kind: 'not_ready', why } });
+
+/** How long a loaded session's replay must be quiet before the agent counts as live, and the most a start waits for that. */
+const LOAD_SETTLE_MS = 150;
+const LOAD_SETTLE_MAX_MS = 1_000;
 
 const bounded = (promise: Promise<void>, clock: Clock, ms: number): Promise<void> =>
   new Promise(resolve => {
@@ -323,6 +332,7 @@ export class AcpRunner implements Runner, AcpApi {
       queue: [],
       sending: undefined,
       replaying: false,
+      replayed: 0,
       starting: true,
       seen: 0,
       warnedBackwards: false,
@@ -373,6 +383,7 @@ export class AcpRunner implements Runner, AcpApi {
         },
         deadline,
       );
+      if (reopened.ok) await this.#settleReplay(live);
       live.replaying = false;
       if (!reopened.ok) return this.#failed(live, launch.data.resume, reopened.error);
     }
@@ -393,6 +404,22 @@ export class AcpRunner implements Runner, AcpApi {
     this.#byFerret.set(spec.ferret, live);
     log.info('an ACP agent started', { ferret: spec.ferret, pid: child.pid, resumed: conversation !== undefined });
     return ok({ handle: live.handle, pid: child.pid, startedAt: live.startedAt });
+  }
+
+  /**
+   * A `session/load` counts as done when its replay goes QUIET, not on its answer alone: the wait ends once no replayed update has
+   * come for {@link LOAD_SETTLE_MS}, or after {@link LOAD_SETTLE_MAX_MS} whatever the agent still sends. Replay taken for live would
+   * open a message the next turn writes out as the agent's reply, and would show as a draft.
+   */
+  async #settleReplay(live: Live): Promise<void> {
+    if (!live.replaying) return;
+    const { clock } = this.deps;
+    const end = clock.nowMs() + LOAD_SETTLE_MAX_MS;
+    for (;;) {
+      const before = live.replayed;
+      await new Promise<void>(resolve => clock.after(milliseconds(LOAD_SETTLE_MS), resolve));
+      if (live.replayed === before || clock.nowMs() >= end) return;
+    }
   }
 
   /** A start that did not come up: the child is ended and the reason is the method and an error CODE, never the agent's words. */
@@ -491,7 +518,11 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   #onNotification(live: Live, method: string, params: unknown): void {
-    if (method !== 'session/update' || live.replaying) return;
+    if (method !== 'session/update') return;
+    if (live.replaying) {
+      live.replayed += 1;
+      return;
+    }
     const envelope = UpdateParamsSchema.safeParse(params);
     if (!envelope.success || envelope.data.sessionId !== live.sessionId) return;
     const meta = metaOf(params, envelope.data.update);

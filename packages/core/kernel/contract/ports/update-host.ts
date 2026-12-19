@@ -34,4 +34,12 @@ export interface UpdateHostPort {
   executable(): Promise<ExecutableFacts>;
   /** `target` is a release number (`5.1.0`, `v5.1.0-rc.1`); anything else is refused without a launch. */
   launchUpdate(target: string): Promise<UpdateLaunchOutcome>;
+  /**
+   * `<fy> daemon restart`, detached the same way: the client's own restart verb, so the restart takes the same lifecycle
+   * claim, hands the daemon back to whatever supervises it (or starts it again itself) and keeps ferrets running. The
+   * launch does not wait: the daemon that asked goes down a moment later and the answer to the asker is already sent.
+   * `failed` (no client beside the daemon, a refused spawn) means nothing was started and nothing will bring the daemon back
+   * by itself, so the caller says how to restart by hand.
+   */
+  launchRestart(): Promise<UpdateLaunchOutcome>;
 }

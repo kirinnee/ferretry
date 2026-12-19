@@ -64,8 +64,8 @@ test('KCB-S resume actor warden is accepted from the Warden, and a plain resume 
   ).toBe(true);
   expect((await w.port('board').resume(F1, 'carry on', { origin: PERSON_ORIGIN, automatic: true })).ok).toBe(true);
   expect(w.reached.map(r => [r.member, r.args[2]])).toEqual([
-    ['resume', { origin: PERSON_ORIGIN, automatic: true, actor: 'warden' }],
-    ['resume', { origin: PERSON_ORIGIN, automatic: true }],
+    ['resume', { origin: PERSON_ORIGIN, causeActor: { kind: 'warden' }, automatic: true, actor: 'warden' }],
+    ['resume', { origin: PERSON_ORIGIN, causeActor: { kind: 'plugin', id: 'board' }, automatic: true }],
   ]);
 });
 
@@ -74,9 +74,9 @@ test('KCB-S resume actor peer is forwarded from any consumer, unbound, while war
   for (const consumer of ['board', 'lessons', 'warden'])
     expect((await w.port(consumer).resume(F1, 'carry on', { origin: PERSON_ORIGIN, actor: 'peer' })).ok).toBe(true);
   expect(w.reached.map(r => [r.member, r.args[2]])).toEqual([
-    ['resume', { origin: PERSON_ORIGIN, actor: 'peer' }],
-    ['resume', { origin: PERSON_ORIGIN, actor: 'peer' }],
-    ['resume', { origin: PERSON_ORIGIN, actor: 'peer' }],
+    ['resume', { origin: PERSON_ORIGIN, causeActor: { kind: 'plugin', id: 'board' }, actor: 'peer' }],
+    ['resume', { origin: PERSON_ORIGIN, causeActor: { kind: 'plugin', id: 'lessons' }, actor: 'peer' }],
+    ['resume', { origin: PERSON_ORIGIN, causeActor: { kind: 'warden' }, actor: 'peer' }],
   ]);
   w.reached.length = 0;
   expect(await w.port('board').resume(F1, 'carry on', { origin: PERSON_ORIGIN, actor: 'warden' })).toEqual(

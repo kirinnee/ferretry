@@ -1,4 +1,4 @@
-import type { Harness } from '@ferretry/core-ferrets/contract';
+import type { Harness, RunnerReplyPane } from '@ferretry/core-ferrets/contract';
 import type {
   FencedPath,
   FerretId,
@@ -30,6 +30,11 @@ export interface ClaudeHarnessDeps {
   readonly probe: Probe;
   readonly update: HarnessUpdateSubsystem & { settled(): Promise<void> };
   readonly panes: PaneDirectory;
+  /**
+   * ONE masked capture of the ferret's pane for a pane draft (`docs/reply-streaming.md`), through Ferrets' harness seam so
+   * the runner's own read guards apply; `undefined` when the ferret has no live pane to read. Absent: no draft is offered.
+   */
+  readonly replyPane?: (ferret: FerretId) => Promise<RunnerReplyPane | undefined>;
   readonly permission: PermissionAnswerService;
   readonly dialog: DialogAnswerService;
   /**

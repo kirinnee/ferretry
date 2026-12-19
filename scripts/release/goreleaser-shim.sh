@@ -9,8 +9,9 @@ dest="$1"
 # package may ship a helper beside its own executable. The first key of each package is still checked to
 # exist, because it is the package's own executable name (the two-name model). The Browsers package ships
 # the daemon's browser worker (compile.sh's BROWSERS_PKG): the kernel never points into a plugin.
+# The Remotes package ships the worker program `fyw` (compile.sh's REMOTES_PKG).
 prefix=""
-for package in packages/cli packages/core/kernel packages/plugins/browsers; do
+for package in packages/cli packages/core/kernel packages/plugins/browsers packages/plugins/remotes; do
   own="$(jq -r '.bin | to_entries[0].key' "${package}/package.json")"
   [ -z "${own}" ] || [ "${own}" = "null" ] && echo "❌ no .bin entry in ${package}/package.json" >&2 && exit 1
   while IFS= read -r candidate; do

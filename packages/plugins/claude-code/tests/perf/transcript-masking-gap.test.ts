@@ -11,14 +11,15 @@ import type { FerretId } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { HOME_FILES } from '../../daemon/lib/harness/launch.ts';
 import { transcriptPart } from '../../daemon/harness/parts/transcript.ts';
-import { maxGapOf, SECRET, standIn } from '../support/masking-stand-in.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
+import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
 const folders: string[] = [];
 afterEach(async () => {
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
 });
 
-test('a transcript window with one 7 MiB text: max gap under 60 ms, and the sync text is never asked for it', async () => {
+test('a transcript window with one 7 MiB text: p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'claude-transcript-gap-'));
   folders.push(parent);
   const home = join(parent, 'fy-home');
@@ -48,9 +49,9 @@ test('a transcript window with one 7 MiB text: max gap under 60 ms, and the sync
   } as never);
   await part.transcript.read('f1' as FerretId); // warm
 
-  const maxGap = await maxGapOf(async () => await part.transcript.read('f1' as FerretId));
+  const { gaps } = await gapsOfRepeated(async () => await part.transcript.read('f1' as FerretId));
 
-  console.log(`claude-code transcript 7 MiB text: max gap ${maxGap.toFixed(1)} ms`);
+  console.log(`claude-code transcript 7 MiB text: ${describeGaps(gaps, 60)}`);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);

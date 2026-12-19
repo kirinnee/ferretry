@@ -124,8 +124,16 @@ const CatalogModelSchema = z
       .string()
       .regex(/^\[[a-z0-9]{1,8}\]$/u)
       .optional(),
-    /** The context window, in tokens. */
+    /**
+     * The context window of the MODEL, in tokens: its FULL window. The harness may let a conversation use less (Codex: 95 %,
+     * `usableOf` in the Ferrets contract), and a harness reports the usable number each turn.
+     */
     context: z.number().int().positive().max(100_000_000).optional(),
+    /**
+     * The OWNER's own number for this model, set in a machine's `config/models/<id>.yaml`. It wins over the list and over the
+     * harness's report (`windowOf`), and every reader uses it as it stands.
+     */
+    ownContext: z.number().int().positive().max(100_000_000).optional(),
     /** Whether the model reasons (thinks) at all, adjustable or not. Implied by a non-empty `efforts`. */
     reasoning: z.boolean().optional(),
     /** The efforts it takes, lowest first, in the CLI's own words. */

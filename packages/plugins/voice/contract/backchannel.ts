@@ -92,6 +92,22 @@ export function isBackchannel(text: string): boolean {
   return wordsOf(text).length > 0 && realWords(text).length === 0;
 }
 
+/**
+ * Which of these words (as {@link wordsOf} gives them) belong to a stop: a stop word, or either word of a stop phrase
+ * ("hold on", "shut up"). The words that repair or rewrite a turn read it, so no repair can lose a stop.
+ */
+export function stopMarks(words: readonly string[]): readonly boolean[] {
+  const marks = words.map(() => false);
+  for (let at = 0; at < words.length; at += 1) {
+    if (STOP_WORDS.has(words[at] ?? '')) marks[at] = true;
+    if (startsPhrase(words, at, STOP_PHRASES)) {
+      marks[at] = true;
+      marks[at + 1] = true;
+    }
+  }
+  return marks;
+}
+
 /** True when the words hold a word that stops the reply by itself. */
 export function hasStopWord(text: string): boolean {
   const words = wordsOf(text);
@@ -118,6 +134,12 @@ export function isStopWordOnly(text: string): boolean {
   }
   return stopped;
 }
+
+/**
+ * True when the words are a bare stop whose stop word is "stop" itself (`Stop.`, `Stop!`, `Okay, stop`, `Stop, er.`). Said with nothing
+ * playing it is still the person stopping the ferret (its timers and watchers), where `Cancel.` or `Wait.` may answer a question.
+ */
+export const isStopOnly = (text: string): boolean => isStopWordOnly(text) && wordsOf(text).includes('stop');
 
 /** Real words that stop the SPOKEN reply. */
 export const STOP_SPEECH_WORDS = 2;

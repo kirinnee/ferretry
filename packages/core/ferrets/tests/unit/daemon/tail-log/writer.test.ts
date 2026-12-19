@@ -1,0 +1,350 @@
+import { describe, expect, test } from 'bun:test';
+import { SELF_CALLER } from '@ferretry/kernel/worker-db';
+import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
+import { BATCH_LIMITS, batchOf, createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
+import { MAX_BODY_BYTES } from '../../../../daemon/lib/tail-log/schema.ts';
+import { clock, entry, ferret, logRows, sqliteDouble, until } from './support.ts';
+
+const rig = (limits = BATCH_LIMITS) => {
+  const db = sqliteDouble();
+  const time = clock();
+  return { db, time, writer: createTailLogWriter({ db, clock: time, limits }) };
+};
+
+describe('the tail log writer batches records into one transaction', () => {
+  test('a record waits for 100 ms, then goes in with its head and its receipt in ONE transaction', async () => {
+    const { db, time, writer } = rig();
+    const first = writer.append(entry({ n: 1, view: { registers: '{"turn":"working"}', cursors: '{"at":100}' } }));
+    expect(db.posted).toHaveLength(0);
+    await time.advance(99);
+    expect(db.posted).toHaveLength(0);
+    await time.advance(1);
+    expect(await first).toEqual({ ok: true, value: { outcome: 'appended', head: { epoch: 1, seq: 1 } } });
+    expect(db.posted).toHaveLength(1);
+    expect(logRows(db)).toEqual([{ ferret: 'oak', epoch: 1, v: 1, record_id: 'r1', size: 7 }]);
+    expect(db.raw.query('SELECT epoch, v, registers, cursors, bytes FROM tail_view').all()).toEqual([
+      { epoch: 1, v: 1, registers: '{"turn":"working"}', cursors: '{"at":100}', bytes: 7 },
+    ]);
+    // The receipt is the store's own request row, from the same transaction.
+    expect(db.raw.query('SELECT caller, result FROM requests').all()).toEqual([
+      { caller: 'self', result: '{"records":1}' },
+    ]);
+  });
+
+  test('64 records flush at once, without waiting for the timer', async () => {
+    const { db, time, writer } = rig();
+    const all = Array.from({ length: 64 }, (_, i) => writer.append(entry({ n: i + 1 })));
+    const results = await Promise.all(all);
+    expect(db.posted).toHaveLength(1);
+    expect(results.every(r => r.ok && r.value.outcome === 'appended')).toBe(true);
+    expect(logRows(db).map(row => row.v)).toEqual(Array.from({ length: 64 }, (_, i) => i + 1));
+    expect(time.pending()).toBe(0);
+  });
+
+  test('1 MiB flushes at once, and a record over the body cap is refused before it is queued', async () => {
+    const { db, writer } = rig();
+    const big = 'x'.repeat(MAX_BODY_BYTES - 2);
+    const writes = Array.from({ length: 8 }, (_, i) => writer.append(entry({ n: i + 1, body: JSON.stringify(big) })));
+    await Promise.all(writes);
+    expect(db.posted).toHaveLength(1);
+    const refused = await writer.append(entry({ n: 99, body: 'x'.repeat(MAX_BODY_BYTES + 1) }));
+    expect(refused).toEqual({
+      ok: false,
+      error: { kind: 'too-large', bytes: MAX_BODY_BYTES + 1, cap: MAX_BODY_BYTES },
+    });
+  });
+
+  test('the version is chosen by the store: ferrets count apart, a repeat is stored once and leaves no hole', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 5 });
+    const results = await Promise.all([
+      writer.append(entry({ n: 1 })),
+      writer.append(entry({ n: 2, ferret: ferret('elm') })),
+      writer.append(entry({ n: 1, sourceOffset: 999 })),
+      writer.append(entry({ n: 3 })),
+      writer.append(entry({ n: 4 })),
+    ]);
+    expect(results.map(r => r.ok && r.value.outcome)).toEqual([
+      'appended',
+      'appended',
+      'duplicate',
+      'appended',
+      'appended',
+    ]);
+    expect(results.map(r => r.ok && r.value.outcome !== 'replayed' && r.value.head)).toEqual([
+      { epoch: 1, seq: 3 },
+      { epoch: 1, seq: 1 },
+      { epoch: 1, seq: 3 },
+      { epoch: 1, seq: 3 },
+      { epoch: 1, seq: 3 },
+    ]);
+    expect(logRows(db).map(row => `${row.ferret}:${row.v}`)).toEqual(['oak:1', 'elm:1', 'oak:2', 'oak:3']);
+    // The repeat did not count its bytes, nor move the offset the reader resumes from.
+    expect(db.raw.query("SELECT bytes FROM tail_view WHERE ferret = 'oak'").get()).toEqual({ bytes: 21 });
+  });
+
+  test('a rebuilt tail starts a new epoch at version 1', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    const [a, b] = await Promise.all([writer.append(entry({ n: 1 })), writer.append(entry({ n: 2, newEpoch: true }))]);
+    expect(a.ok && a.value).toEqual({ outcome: 'appended', head: { epoch: 2, seq: 1 } });
+    expect(b.ok && b.value).toEqual({ outcome: 'appended', head: { epoch: 2, seq: 1 } });
+    expect(logRows(db).map(row => `${row.epoch}:${row.v}`)).toEqual(['1:1', '2:1']);
+  });
+
+  test('a duplicate record that asks for a new epoch opens none, and the next record lands in the epoch it was in', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    await Promise.all([writer.append(entry({ n: 1 })), writer.append(entry({ n: 2, newEpoch: true }))]);
+    // r2 again, batched with a new record (a failed batch re-cut: another request id, so r2 is only ignored).
+    const [again, next] = await Promise.all([
+      writer.append(entry({ n: 2, newEpoch: true })),
+      writer.append(entry({ n: 3 })),
+    ]);
+    expect(again.ok && again.value).toEqual({ outcome: 'duplicate', head: { epoch: 2, seq: 2 } });
+    expect(next.ok && next.value).toEqual({ outcome: 'appended', head: { epoch: 2, seq: 2 } });
+    expect(logRows(db).map(row => `${row.epoch}:${row.v}`)).toEqual(['1:1', '2:1', '2:2']);
+    const page = await createTailLogReader(db).page(ferret('oak'), 2, 1);
+    expect(page.ok && page.value.gapBefore).toBe(false);
+    expect(page.ok && page.value.rows.map(row => row.recordId)).toEqual(['r3']);
+  });
+
+  test('the newest view of a batch wins, and an entry with none leaves the view as it was', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    await Promise.all([
+      writer.append(entry({ n: 1, view: { registers: '{"a":1}', cursors: '{"c":1}' } })),
+      writer.append(entry({ n: 2, view: { registers: '{"a":2}' } })),
+    ]);
+    const third = writer.append(entry({ n: 3 }));
+    await writer.flush();
+    await third;
+    expect(db.raw.query('SELECT registers, cursors FROM tail_view').get()).toEqual({
+      registers: '{"a":2}',
+      cursors: '{"c":1}',
+    });
+  });
+});
+
+describe('a batch is written whole or not at all', () => {
+  test('killed mid-batch: nothing of it is there, and the same batch sent again writes it once', async () => {
+    const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 3 });
+    db.killAfter = 4; // the head row, two inserts and an advance are done; the commit never happens
+    const writes = Array.from({ length: 3 }, (_, i) => writer.append(entry({ n: i + 1 })));
+    await Promise.resolve();
+    await Promise.resolve();
+    // The first try was killed: no record, no head, no receipt.
+    expect(logRows(db)).toEqual([]);
+    expect(db.raw.query('SELECT count(*) AS n FROM tail_view').get()).toEqual({ n: 0 });
+    expect(db.raw.query('SELECT count(*) AS n FROM requests').get()).toEqual({ n: 0 });
+    const results = await until(time, Promise.all(writes));
+    expect(results.every(r => r.ok)).toBe(true);
+    expect(db.posted).toHaveLength(2);
+    expect(db.posted[1]?.request.requestId).toBe(db.posted[0]?.request.requestId);
+    expect(logRows(db).map(row => row.v)).toEqual([1, 2, 3]);
+  });
+
+  test('a batch that was written but whose answer was lost is answered `replayed`, not written twice', async () => {
+    const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    const mutate = db.mutate;
+    let first = true;
+    db.mutate = async mutation => {
+      const answer = await mutate(mutation);
+      if (!first) return answer;
+      first = false;
+      return { ok: false, error: { kind: 'timeout' } };
+    };
+    const write = writer.append(entry({ n: 1 }));
+    expect(await until(time, write)).toEqual({ ok: true, value: { outcome: 'replayed' } });
+    expect(logRows(db)).toHaveLength(1);
+  });
+
+  test('a worker that stays busy answers the failure to every record of the batch, after two tries more', async () => {
+    const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    db.fail.push({ kind: 'busy' }, { kind: 'busy' }, { kind: 'busy' });
+    const writes = [writer.append(entry({ n: 1 })), writer.append(entry({ n: 2 }))];
+    expect(await until(time, Promise.all(writes))).toEqual([
+      { ok: false, error: { kind: 'busy' } },
+      { ok: false, error: { kind: 'busy' } },
+    ]);
+    expect(db.posted).toHaveLength(3);
+  });
+
+  test('a failure that is not worth a retry answers at once', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    db.fail.push({ kind: 'damaged', damage: {} as never });
+    const result = await writer.append(entry());
+    expect(result.ok).toBe(false);
+    expect(db.posted).toHaveLength(1);
+  });
+
+  test('the same records sent again with other offsets or sizes are a conflict: the whole batch fails, with no retry and nothing stored twice', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    await Promise.all([writer.append(entry({ n: 1 })), writer.append(entry({ n: 2 }))]);
+    // Same ids, so the same request id; another source offset, so another digest. The kernel's own `mutate` refuses it.
+    const results = await Promise.all([
+      writer.append(entry({ n: 1, sourceOffset: 7 })),
+      writer.append(entry({ n: 2 })),
+    ]);
+    const failure = {
+      ok: false as const,
+      error: { kind: 'conflict' as const, caller: SELF_CALLER, requestId: expect.any(String) as unknown as string },
+    };
+    expect(results).toEqual([failure, failure]);
+    expect(db.posted).toHaveLength(2);
+    expect(logRows(db)).toHaveLength(2);
+    expect(db.raw.query('SELECT src_offset FROM tail_log ORDER BY v').all()).toEqual([
+      { src_offset: 100 },
+      { src_offset: 200 },
+    ]);
+  });
+});
+
+describe('stopping', () => {
+  test('stop writes what is queued, then refuses', async () => {
+    const { db, writer } = rig();
+    const queued = writer.append(entry({ n: 1 }));
+    await writer.stop();
+    expect((await queued).ok).toBe(true);
+    expect(logRows(db)).toHaveLength(1);
+    expect(await writer.append(entry({ n: 2 }))).toEqual({
+      ok: false,
+      error: { kind: 'failed', message: 'the tail log is stopped' },
+    });
+  });
+
+  test('a flush with nothing queued is a no-op', async () => {
+    const { db, writer } = rig();
+    await writer.flush();
+    expect(db.posted).toHaveLength(0);
+  });
+});
+
+describe('the batch statements', () => {
+  test('an id names the records, so the same records in the same order are the same request', () => {
+    const a = batchOf([entry({ n: 1 }), entry({ n: 2 })]).mutation.request;
+    const b = batchOf([entry({ n: 1 }), entry({ n: 2 })]).mutation.request;
+    const c = batchOf([entry({ n: 1 })]).mutation.request;
+    expect(a).toEqual(b);
+    expect(a.requestId).not.toBe(c.requestId);
+  });
+});
+
+describe('contiguous source checkpoints and durable provenance', () => {
+  test('checkpoint advances the resume offset and merges provenance without adding a row', async () => {
+    // Arrange
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    await writer.append(entry({ body: JSON.stringify({ recordId: 'r1', text: 'hello', seenVia: ['protocol'] }) }));
+    // Act
+    const actual = await writer.checkpoint({
+      ferret: ferret('oak'),
+      sourceOffset: 900,
+      registers: '{}',
+      cursors: '{"transcript":{"offset":900}}',
+      records: [{ recordId: 'r1', seenVia: ['transcript', 'protocol'] }],
+    });
+    // Assert
+    expect(actual.ok).toBe(true);
+    const rows = db.raw.query('SELECT CAST(body AS TEXT) AS body, size, src_offset FROM tail_log').all() as {
+      body: string;
+      size: number;
+      src_offset: number;
+    }[];
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]!.body)).toEqual({ recordId: 'r1', text: 'hello', seenVia: ['protocol', 'transcript'] });
+    expect(rows[0]!.size).toBe(Buffer.byteLength(rows[0]!.body));
+    expect(rows[0]!.src_offset).toBe(900);
+    expect(db.raw.query('SELECT bytes, cursors FROM tail_view').get()).toEqual({
+      bytes: rows[0]!.size,
+      cursors: '{"transcript":{"offset":900}}',
+    });
+  });
+
+  test('a checkpoint with no records still saves a register-only or duplicate-only input', async () => {
+    // Arrange
+    const { db, writer } = rig();
+    // Act
+    const actual = await writer.checkpoint({
+      ferret: ferret('oak'),
+      sourceOffset: 0,
+      registers: '{"new":true}',
+      cursors: '{}',
+      records: [],
+    });
+    // Assert
+    expect(actual.ok).toBe(true);
+    expect(logRows(db)).toEqual([]);
+    expect(db.raw.query('SELECT registers FROM tail_view').get()).toEqual({ registers: '{"new":true}' });
+  });
+
+  test('a failed checkpoint changes neither provenance, source offset nor cursor and can be retried', async () => {
+    // Arrange
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    await writer.append(entry({ body: '{"text":"😀"}' }));
+    const input = {
+      ferret: ferret('oak'),
+      sourceOffset: 999,
+      registers: '{}',
+      cursors: '{"new":true}',
+      records: [{ recordId: 'r1', seenVia: ['pane' as const] }],
+    };
+    db.fail.push({ kind: 'failed', message: 'disk' });
+    // Act
+    const actual = await writer.checkpoint(input);
+    // Assert
+    expect(actual.ok).toBe(false);
+    expect(db.raw.query('SELECT src_offset FROM tail_log').get()).toEqual({ src_offset: 100 });
+    expect(db.raw.query('SELECT cursors FROM tail_view').get()).toEqual({ cursors: '{}' });
+    expect((await writer.checkpoint(input)).ok).toBe(true);
+    const row = db.raw.query('SELECT CAST(body AS TEXT) AS body, size FROM tail_log').get() as {
+      body: string;
+      size: number;
+    };
+    expect(row.size).toBe(Buffer.byteLength(row.body));
+    expect(JSON.parse(row.body).seenVia).toEqual(['pane']);
+  });
+
+  test('checkpoint waits for earlier queued writes and is refused after stop', async () => {
+    // Arrange
+    const { db, writer } = rig();
+    const pending = writer.append(entry());
+    const input = {
+      ferret: ferret('oak'),
+      sourceOffset: 200,
+      registers: '{}',
+      cursors: '{}',
+      records: [{ recordId: 'absent' }],
+    };
+    // Act
+    const actual = await writer.checkpoint(input);
+    await writer.stop();
+    // Assert
+    expect(actual.ok).toBe(true);
+    expect((await pending).ok).toBe(true);
+    expect(db.raw.query('SELECT src_offset FROM tail_log').get()).toEqual({ src_offset: 200 });
+    expect((await writer.checkpoint(input)).ok).toBe(false);
+  });
+});
+
+test('a checkpoint interrupted after provenance writes rolls back the entire transaction before its retry', async () => {
+  // Arrange
+  const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+  await writer.append(entry({ body: '{"seenVia":["protocol"]}' }));
+  db.killAfter = 3;
+  const pending = writer.checkpoint({
+    ferret: ferret('oak'),
+    sourceOffset: 900,
+    registers: '{"new":true}',
+    cursors: '{"next":1}',
+    records: [{ recordId: 'r1', seenVia: ['transcript'] }],
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  // Assert: the interrupted transaction exposed none of its changes.
+  expect(db.raw.query('SELECT CAST(body AS TEXT) AS body, src_offset FROM tail_log').get()).toEqual({
+    body: '{"seenVia":["protocol"]}',
+    src_offset: 100,
+  });
+  expect(db.raw.query('SELECT registers, cursors FROM tail_view').get()).toEqual({ registers: '{}', cursors: '{}' });
+  // Act
+  const actual = await until(time, pending);
+  // Assert
+  expect(actual.ok).toBe(true);
+  expect(db.raw.query('SELECT src_offset FROM tail_log').get()).toEqual({ src_offset: 900 });
+});

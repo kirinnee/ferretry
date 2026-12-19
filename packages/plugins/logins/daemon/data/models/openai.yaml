@@ -32,7 +32,7 @@ codex:
         verified: '2026-12-12'
       label: GPT-6.2 Sol
       tier: balanced
-      context: 1050000
+      context: 500000 # the full window; Codex lets a conversation use 95 % (475,000), the number it reports each turn
       efforts: [low, medium, high, xhigh, max, ultra]
       defaultEffort: medium
       default: true
@@ -47,7 +47,7 @@ codex:
         verified: '2026-10-20'
       label: GPT-6.1 Sol
       tier: balanced
-      context: 1050000
+      context: 500000 # the full window; Codex reports 475,000 usable (95 %), so the list must not claim more
       efforts: [low, medium, high, xhigh, max, ultra]
       defaultEffort: medium
     - id: gpt-6-luna

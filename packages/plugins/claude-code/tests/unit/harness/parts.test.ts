@@ -17,6 +17,7 @@ import { CLAUDE_PARTS } from '../../../daemon/harness/parts/list.ts';
 const SERVED = {
   deliverPart: ['deliver'],
   dialogsPart: ['dialogs'],
+  draftPart: ['replyDraft'],
   forkPart: ['fork'],
   historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation'],
   homePart: ['homeFor', 'prepareHome'],
@@ -32,8 +33,8 @@ const SERVED = {
 /** What `Harness` declares and Claude Code does not serve (its own conversation naming, no protocol send, no move). */
 const NOT_SERVED = [
   'screenReader',
-  // Reply streaming (docs/reply-streaming.md): served by the pane-draft part once it lands.
-  'replyDraft',
+  // Claude Code has one route (a pane), so it never picks a runner per runtime.
+  'runnerFor',
   'adoptConversation',
   'exportConversation',
   'inject',
@@ -94,6 +95,7 @@ describe('the Claude harness parts', () => {
       provedConversation: true,
       resume: true,
       runner: true,
+      runnerFor: true,
       runtime: true,
       runtimeSwitch: true,
       start: true,

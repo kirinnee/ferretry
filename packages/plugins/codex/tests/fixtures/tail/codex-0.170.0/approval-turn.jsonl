@@ -1,0 +1,11 @@
+{"ordinal":31,"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"sess-0.170.0","session_id":"sess-0.170.0","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/demo/project","originator":"codex-tui","cli_version":"0.170.0","source":"cli","model_provider":"demo"}}
+{"ordinal":32,"timestamp":"2026-12-01T10:00:00.100Z","type":"event_msg","payload":{"type":"task_started","turn_id":"0000demo-01700-turn-a","model_context_window":200000,"root_turn_id":"0000demo-01700-turn-a","collaboration_mode_kind":"default"}}
+{"ordinal":33,"timestamp":"2026-12-01T10:00:00.110Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Demo developer note."}]}}
+{"ordinal":34,"timestamp":"2026-12-01T10:00:00.120Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>demo</environment_context>"}]}}
+{"ordinal":35,"timestamp":"2026-12-01T10:00:00.130Z","type":"turn_context","payload":{"turn_id":"0000demo-01700-turn-a","cwd":"/demo/project","model":"demo-model","effort":"medium"}}
+{"ordinal":36,"timestamp":"2026-12-01T10:00:00.140Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Remove the build folder."}]}}
+{"ordinal":37,"timestamp":"2026-12-01T10:00:00.141Z","type":"event_msg","payload":{"type":"user_message","message":"Remove the build folder.","images":[],"local_images":[],"text_elements":[]}}
+{"ordinal":38,"timestamp":"2026-12-01T10:00:20.000Z","type":"response_item","payload":{"type":"function_call","id":"fc_demo_rm","call_id":"call_demo_rm","name":"shell","arguments":"{\"command\":[\"rm\",\"-rf\",\"build\"]}"}}
+{"ordinal":39,"timestamp":"2026-12-01T10:00:20.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_demo_rm","output":"removed"}}
+{"ordinal":40,"timestamp":"2026-12-01T10:00:21.000Z","type":"response_item","payload":{"type":"message","id":"msg_demo_rm","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"The build folder is gone."}]}}
+{"ordinal":41,"timestamp":"2026-12-01T10:00:21.100Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"0000demo-01700-turn-a","last_agent_message":null,"duration_ms":1000}}

@@ -23,6 +23,12 @@ export interface SpeakerThresholds {
   readonly longSeconds: number;
   /** A short turn is accepted on its score alone when it is at least this strong. */
   readonly shortStrongScore: number;
+  /**
+   * A BARE STOP the lock is unsure of (or one dropped over the reply) is the caller's only when its best window scores at least this. Measured:
+   * the enrolled voice's short stops scored 0.42-0.45 (6 of 8 on the 574b rig; the first lost stop scored 0.43); other voices topped at 0.35 and a TV at 0.32.
+   * Its own number, so it retunes alone (`voice.stream.bare_stop` logs every score).
+   */
+  readonly bareStopScore: number;
   /** A short turn within this long after the last accepted turn ended is accepted (a "yeah" in the middle of talking). */
   readonly shortGraceMs: number;
   /**
@@ -54,26 +60,27 @@ export interface SpeakerThresholds {
   readonly stageTwoMidScore: number;
   readonly stageTwoMaxSeconds: number;
   /**
-   * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): the new print is learned only from windows at least
-   * `relearnLoudDb` above the median level of the windows that matched the voice thrown away (the TV that enrolled first) in the
-   * last `roomWindowMs`, and not the voice thrown away. The `other` windows are never the reference. With none of that voice in
-   * that span there is no loudness rule.
+   * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): a window counts (is learned, and its words may be
+   * sent) when it is at least `relearnLoudAnyDb` above the median level of the windows that matched the voice thrown away (the TV
+   * that enrolled first) in the last `roomWindowMs`, WHATEVER its cosine to the thrown prints (but under `relearnThrownSame`: that is the thrown voice itself), or at least `relearnLoudDb` above
+   * it AND under `thrownScore` to every thrown print. The `other` windows are never the reference. With none of that voice in
+   * that span there is no loudness rule (a window counts unless it matches a thrown print).
    */
   readonly relearnLoudDb: number;
-  /** The bar after `relearnRelaxAfterVoicedSeconds` of quiet voiced windows with none learned (a person quieter than the room). */
-  readonly relearnLoudRelaxedDb: number;
-  readonly relearnRelaxAfterVoicedSeconds: number;
+  readonly relearnLoudAnyDb: number;
+  /** A window at least this alike a thrown print is that voice again: it never counts, whatever its loudness. */
+  readonly relearnThrownSame: number;
   readonly roomWindowMs: number;
   /** After any answer the question is not asked again for this long. */
   readonly askCooldownMs: number;
 }
 
-/** A re-learned voice must be this much louder than the room (dB of window RMS). */
-export const RELEARN_LOUD_DB = 5;
-/** The bar once the person has gone this long unlearned ({@link RELEARN_RELAX_AFTER_VOICED_SECONDS}): the rule is relaxed, never dropped. */
-export const RELEARN_LOUD_RELAXED_DB = 3;
-/** Seconds of windows turned away only for being quiet (a voice that is not the one thrown away) since the answer, after which the bar relaxes. */
-export const RELEARN_RELAX_AFTER_VOICED_SECONDS = 8;
+/** A re-learned window this much over the room (dB of window RMS) counts if it is also under `thrownScore` to every thrown print: loudness keeps the TV out. */
+export const RELEARN_LOUD_DB = 3;
+/** A re-learned window this much over the room counts WHATEVER its cosine to the thrown prints: the owner and the TV voice can be lookalikes (measured: 30% of the owner's windows scored >= .40). */
+export const RELEARN_LOUD_ANY_DB = 6;
+/** A window this alike a thrown print IS the thrown voice (a loud ad or scene on the TV): never counted, however loud (owner p95 .53-.60, the TV's own windows p95 .69-.74). */
+export const RELEARN_THROWN_SAME = 0.65;
 /** No new question for this long after any answer. */
 export const ASK_COOLDOWN_MS = 120_000;
 
@@ -84,6 +91,7 @@ export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   loneScore: 0.33,
   longSeconds: 1,
   shortStrongScore: 0.45,
+  bareStopScore: 0.4,
   shortGraceMs: 8_000,
   updateScore: 0.55,
   enrolShareMin: 0.5,
@@ -98,8 +106,8 @@ export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   stageTwoMidScore: 0.4,
   stageTwoMaxSeconds: 6,
   relearnLoudDb: RELEARN_LOUD_DB,
-  relearnLoudRelaxedDb: RELEARN_LOUD_RELAXED_DB,
-  relearnRelaxAfterVoicedSeconds: RELEARN_RELAX_AFTER_VOICED_SECONDS,
+  relearnLoudAnyDb: RELEARN_LOUD_ANY_DB,
+  relearnThrownSame: RELEARN_THROWN_SAME,
   roomWindowMs: 60_000,
   askCooldownMs: ASK_COOLDOWN_MS,
 };

@@ -269,6 +269,12 @@ const sessionCases: SchemaCase[] = [
   { name: 'session idle frame', schema: session.FyEventStreamFrameSchema, value: sessionIdleFrame },
   { name: 'fleet idle frame', schema: session.FyEventStreamFrameSchema, value: fleetIdleFrame },
   { name: 'live frame', schema: session.FyEventStreamFrameSchema, value: liveFrame },
+  { name: 'reset', schema: session.FyEventStreamResetSchema, value: { sessionId: 'session-1', after: 5_000 } },
+  {
+    name: 'reset frame',
+    schema: session.FyEventStreamFrameSchema,
+    value: { kind: 'reset', reset: { sessionId: 'session-1', after: 0 } },
+  },
   {
     name: 'start request',
     schema: session.StartSessionRequestSchema,
@@ -765,6 +771,17 @@ describe('session schemas', () => {
         name: 'a live frame carrying a malformed sample',
         schema: session.FyEventStreamFrameSchema,
         value: { kind: 'live', live: { ...liveFrame.live, outputTokens: -1 } },
+      },
+      {
+        // A reset is a statement about one session's cursor: no session or no cursor is not one.
+        name: 'a reset frame with no session, a negative cursor or a smuggled event',
+        schema: session.FyEventStreamFrameSchema,
+        value: { kind: 'reset', reset: { sessionId: '', after: -1 }, event: fyEvent },
+      },
+      {
+        name: 'a reset frame with an unknown key',
+        schema: session.FyEventStreamFrameSchema,
+        value: { kind: 'reset', reset: { sessionId: 'session-1', after: 1, replay: true } },
       },
       {
         name: 'a live frame that also smuggles an event',

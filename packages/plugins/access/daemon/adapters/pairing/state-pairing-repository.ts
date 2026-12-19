@@ -4,6 +4,7 @@ import {
   CapabilityGrantsSchema,
   type DaemonId,
   DaemonIdSchema,
+  type DeviceForm,
   DaemonNameSchema,
   DeviceRecordSchema,
   DevicesFile,
@@ -106,6 +107,14 @@ export class StatePairingRepository implements PairingDeviceStore {
     return await this.write(records =>
       records.some(existing => existing.id === id)
         ? records.map(existing => (existing.id === id ? { ...existing, grants: parsed } : existing))
+        : undefined,
+    );
+  }
+
+  async setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
+    return await this.write(records =>
+      records.some(existing => existing.id === id)
+        ? records.map(existing => (existing.id === id ? parseRecord({ ...existing, form, unlock }) : existing))
         : undefined,
     );
   }

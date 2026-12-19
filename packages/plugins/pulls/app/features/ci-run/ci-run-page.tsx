@@ -6,7 +6,7 @@
  * person's own open/close is kept while the run refreshes underneath.
  */
 import { ExternalLink, Loading } from '@ferretry/app/ui';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { CiRun } from '../../../contract/wire.ts';
 import { CiFailedPanel } from './ci-failed.tsx';
 import { type CiClient, type CiScope, fetchRun } from './ci-api.ts';
@@ -22,8 +22,9 @@ import {
   triggerWord,
 } from './ci-format.ts';
 import { CiJobView } from './ci-job.tsx';
+import { RerunButton } from '../rerun/rerun-button.tsx';
 import { StatusMark } from './ci-status.tsx';
-import { useLiveRead, useSecondClock } from './use-ci.ts';
+import { useAttemptWatch, useLiveRead, useSecondClock } from './use-ci.ts';
 import { slowestStep } from '../../../contract/ci-timing.ts';
 
 export interface CiRunPageProps {
@@ -40,8 +41,11 @@ function RunView({
   nowMs,
   refreshFailed,
   logs,
+  onSent,
 }: {
   readonly logs: { readonly client: CiClient; readonly scope: CiScope };
+  /** A re-run went out (or may have): read the run again until its new attempt shows. */
+  readonly onSent: () => void;
   readonly run: CiRun;
   readonly nowMs: number;
   readonly refreshFailed: string | undefined;
@@ -89,6 +93,7 @@ function RunView({
           {run.jobs.length > 0 && <Fact term="Queue wait" value={formatDuration(run.queuedMs)} />}
           {run.jobs.length > 0 && <Fact term="Jobs" value={String(run.jobs.length)} />}
         </dl>
+        <RerunButton client={logs.client} scope={logs.scope} run={run} onSent={onSent} />
         {slowest !== undefined && (
           <p className="m-0 text-meta text-fg-soft [overflow-wrap:anywhere]" data-ci-slowest-line="true">
             {slowestSentence(slowest.job.name, slowest.step.name, slowestMs)}
@@ -144,15 +149,26 @@ function Fact({ term, value }: { readonly term: string; readonly value: string }
 
 export function CiRunPage({ client, scope, runId, attempt, nowMs: fixedNow }: CiRunPageProps) {
   const key = `${scope.project}/${scope.repo.owner}/${scope.repo.name}/${runId}/${attempt ?? ''}`;
-  const { state, reload } = useLiveRead(
+  const { watch, watching } = useAttemptWatch();
+  const { state, reload, refresh } = useLiveRead(
     key,
     (signal, press) => fetchRun(client, scope, runId, attempt, signal, press),
-    isLive,
+    run => isLive(run) || watching(),
   );
+  const onSent = useCallback(() => {
+    watch();
+    refresh();
+  }, [watch, refresh]);
   const now = useSecondClock(state.kind === 'ready' && isLive(state.value), fixedNow);
   if (state.kind === 'loading') return <Loading kind="page" compact label="Reading this run…" />;
   if (state.kind === 'failed') return <CiFailedPanel failure={state.failure} onRetry={reload} />;
   return (
-    <RunView logs={{ client, scope }} run={state.value} nowMs={now} refreshFailed={state.refreshFailed?.message} />
+    <RunView
+      logs={{ client, scope }}
+      run={state.value}
+      nowMs={now}
+      refreshFailed={state.refreshFailed?.message}
+      onSent={onSent}
+    />
   );
 }

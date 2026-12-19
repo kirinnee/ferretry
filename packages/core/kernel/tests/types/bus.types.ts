@@ -333,3 +333,8 @@ export const looserWelcome: WelcomeFrame = {
 export const beatRange: number = BUS_HEARTBEAT_RANGE.heartbeatMs.max + BUS_HEARTBEAT_RANGE.missedBeats.max;
 // @ts-expect-error a kind loosens its beat only: it cannot change a frame size or any other limit
 export const kindSetsFrameSize: KindHeartbeat = { heartbeatMs: 5_000, missedBeats: 6, maxFrameBytes: 1 };
+
+// ---- FT-0: a linked Tail host is a principal kind of its own; ids only, and nothing about it widens a grant ----
+export const hostPrincipal: HostPrincipal = { kind: 'host', hostId: 'tails-1' };
+// @ts-expect-error a host principal is ids only: no key rides on it
+export const hostPrincipalWithKey: HostPrincipal = { kind: 'host', hostId: 'tails-1', hostKey: 'x' };

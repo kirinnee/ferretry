@@ -1,0 +1,24 @@
+   New session                   +
+  ┃  Read the file /home/user/.ferretry/state/ferrets/sessions/
+  ┃  mx00000000000000/turns/turn-001.md now, then carefully follow every
+  ┃  instruction inside it. This is your complete task for this turn.
+  ┃
+
+     + 1 thought
+
+     I'll read the file you specified to see what instructions I need to
+     follow.
+
+     + 1 thought, 1 read
+
+     ok
+
+     Build · GLM-4.7-Flash · 1m 28s · 70.0 tok/s
+
+  ┃
+  ┃  Reply with the single word ok again.
+  ┃
+  ┃  Build auto · GLM-4.7-Flash Z.AI
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/project:main                              6.2K (3%)  ctrl+p commands
+

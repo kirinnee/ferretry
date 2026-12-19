@@ -32,6 +32,13 @@ function facts(displayName: string): HarnessFacts {
     mcp: { format: 'json', file: 'mcp.json', acp: true },
     transcriptFormat: 'acp-v1',
     catalogHalf: 'ferretry',
+    // ACP is this harness's only route (no pane), and it was measured to stream.
+    protocol: {
+      kind: 'acp',
+      streams: true,
+      typedRoute: false,
+      evidence: 'fy acp v5, 2026-12-17: 139 chunks over 14.7 s, the first at 0.14 s (free mode; strict 141)',
+    },
   };
 }
 
