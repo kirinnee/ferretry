@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { CLAUDE_DIALOG_RULES, CODEX_DIALOG_RULES, DIALOG_NUDGES } from '../support/dialog-rules.ts';
 import type { FerretHarness, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { DialogRule } from '../../contract/dialog-rules.ts';
 import { ferretClearPane } from '../../daemon/dialog-clear.ts';
 import { type FormKey, RecordedHarnessSchema } from '@ferretry/core-ferrets/contract';
 import { DialogRuleSchema, DialogRulesFileSchema, isGrantLabel } from '../../contract/dialog-rules.ts';
@@ -17,6 +18,7 @@ import {
   WardenDialogWatch,
   type WatchedDialog,
   type ClearableDialogWords,
+  type ScreenState,
 } from '../../daemon/lib/index.ts';
 
 /**
@@ -238,7 +240,11 @@ function fakePane(screen: Screen, options: { readonly stuck?: boolean; readonly 
   return { state, ports };
 }
 
-function stand(pane: Pick<DialogClearPorts, 'frame' | 'key' | 'words'>, rules = BUILT_IN) {
+function stand(
+  pane: Pick<DialogClearPorts, 'frame' | 'key' | 'words'>,
+  rules = BUILT_IN,
+  extra: Partial<DialogClearPorts> = {},
+) {
   let memory: Record<string, readonly string[]> = {};
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
@@ -259,6 +265,7 @@ function stand(pane: Pick<DialogClearPorts, 'frame' | 'key' | 'words'>, rules = 
     record: (type, data) => {
       events.push({ type, data });
     },
+    ...extra,
   });
   return { clear, events, nudges, memory: () => memory };
 }
@@ -266,9 +273,11 @@ function stand(pane: Pick<DialogClearPorts, 'frame' | 'key' | 'words'>, rules = 
 const watched = (
   screen: Screen,
   harness: WatchedDialog['harness'] = screen.dialog.harness as WatchedDialog['harness'],
+  mode: WatchedDialog['mode'] = 'auto',
 ): WatchedDialog => ({
   sessionId: 'f1',
   name: 'ada',
+  ...(mode === undefined ? {} : { mode }),
   dialog: screen.dialog,
   ...(harness === undefined ? {} : { harness }),
 });
@@ -942,5 +951,203 @@ describe('a key is sent only if the live notice is still on screen when it is wr
       frameShows(rule, chrome.dialog, shown(['  Claude in Chrome', '  ❯ ', '  esc to interrupt'].join('\n'))),
     ).equal(false);
     should(frameShows(rule, chrome.dialog, shown(NOTICE, NOTICE_READING))).equal(true);
+  });
+});
+
+describe('a ferret the owner drives: only the owner’s list, only while idle', () => {
+  const LISTED = [
+    'claude-mcp-servers',
+    'claude-settings-error',
+    'claude-lsp-recommendation',
+    'claude-chrome-notice',
+    'codex-update',
+    'codex-model-successor',
+  ];
+  const OFF_LIST = ['claude-dangerous-rm', 'codex-hooks-review', 'codex-hooks-list'];
+  const screenOf = (rule: string): Screen => SCREENS.find(each => each.rule === rule) as Screen;
+  const states = (...seen: ScreenState[]) => {
+    const asked: string[] = [];
+    let at = 0;
+    return {
+      asked,
+      port: async (sessionId: string): Promise<ScreenState> => {
+        asked.push(sessionId);
+        return seen[Math.min(at++, seen.length - 1)] as ScreenState;
+      },
+    };
+  };
+
+  it('should know every built-in rule: listed or off the list, never neither', () => {
+    // Assert
+    should([...LISTED, ...OFF_LIST].sort()).eql(BUILT_IN.map(rule => rule.id).sort());
+  });
+
+  for (const rule of LISTED) {
+    const screen = screenOf(rule);
+    it(`should answer ${rule} in an interactive ferret that is idle, and tell nobody`, async () => {
+      // Arrange
+      const { state, ports } = fakePane(screen);
+      const gate = states('idle');
+      const { clear, events } = stand(ports, BUILT_IN, { screenState: gate.port });
+
+      // Act
+      const result = await clear.clear([watched(screen, undefined, 'interactive')]);
+
+      // Assert
+      should(state.pressed).eql(screen.keys);
+      should(result).eql({ toTell: [], cleared: 1 });
+      should(events.map(event => event.type)).eql(['fleet.warden_dialog_autocleared']);
+      should(gate.asked.length).be.aboveOrEqual(screen.keys.length);
+    });
+
+    for (const held of ['held', 'typing'] as const)
+      it(`should type nothing, ever, and say nothing on ${rule} while the screen is ${held}`, async () => {
+        // Arrange
+        const { state, ports } = fakePane(screen);
+        const { clear, events, memory } = stand(ports, BUILT_IN, { screenState: states(held).port });
+
+        // Act
+        const result = await clear.clear([watched(screen, undefined, 'interactive')]);
+
+        // Assert
+        should(state.pressed).eql([]);
+        should(result).eql({ toTell: [], cleared: 0 });
+        should(events).eql([]);
+        should(memory()).eql({});
+      });
+
+    it(`should type nothing on ${rule} when the screen cannot be read, and tell the owner`, async () => {
+      // Arrange
+      const { state, ports } = fakePane(screen);
+      const { clear } = stand(ports, BUILT_IN, { screenState: states('unknown').port });
+      const dialog = watched(screen, undefined, 'interactive');
+
+      // Act
+      const result = await clear.clear([dialog]);
+
+      // Assert
+      should(state.pressed).eql([]);
+      should(result.toTell).eql([dialog]);
+    });
+  }
+
+  it('should never press when no gate is wired, or when the gate throws', async () => {
+    // Arrange
+    const screen = screenOf('claude-settings-error');
+    const bare = fakePane(screen);
+    const broken = fakePane(screen);
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    const none = await stand(bare.ports).clear.clear([dialog]);
+    const thrown = await stand(broken.ports, BUILT_IN, {
+      screenState: async () => {
+        throw new Error('no pane');
+      },
+    }).clear.clear([dialog]);
+
+    // Assert
+    should(bare.state.pressed).eql([]);
+    should(broken.state.pressed).eql([]);
+    should(none.toTell).eql([dialog]);
+    should(thrown.toTell).eql([dialog]);
+  });
+
+  for (const rule of OFF_LIST)
+    it(`should leave ${rule} on screen in an interactive ferret and tell the owner (it stays on the notice path)`, async () => {
+      // Arrange
+      const screen = screenOf(rule);
+      const { state, ports } = fakePane(screen);
+      const gate = states('idle');
+      const { clear, events } = stand(ports, BUILT_IN, { screenState: gate.port });
+      const dialog = watched(screen, undefined, 'interactive');
+
+      // Act
+      const result = await clear.clear([dialog]);
+
+      // Assert
+      should(state.pressed).eql([]);
+      should(result).eql({ toTell: [dialog], cleared: 0 });
+      should(events).eql([]);
+      should(gate.asked).eql([]);
+    });
+
+  it('should never press a rule the owner taught on an interactive ferret, however plain it is', async () => {
+    // Arrange
+    const screen = screenOf('claude-settings-error');
+    const taught = [{ ...BUILT_IN.find(rule => rule.id === screen.rule), id: 'taught-settings' } as DialogRule];
+    const { state, ports } = fakePane(screen);
+    const { clear } = stand(ports, taught, { screenState: states('idle').port });
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    const result = await clear.clear([dialog]);
+
+    // Assert
+    should(state.pressed).eql([]);
+    should(result.toTell).eql([dialog]);
+  });
+
+  it('should stop at the next key when a person starts typing mid-answer, and press nothing more', async () => {
+    // Arrange: three keys (Up, Up, Enter); the person types after the first.
+    const screen = screenOf('claude-lsp-recommendation');
+    const { state, ports } = fakePane(screen);
+    const gate = states('idle', 'idle', 'typing');
+    const { clear, memory } = stand(ports, BUILT_IN, { screenState: gate.port });
+
+    // Act
+    const result = await clear.clear([watched(screen, undefined, 'interactive')]);
+
+    // Assert
+    should(state.pressed).eql(['Up']);
+    should(result).eql({ toTell: [], cleared: 0 });
+    should(memory()).eql({});
+  });
+
+  it('should treat a ferret with no recorded mode as the owner’s, never as autonomous', async () => {
+    // Arrange
+    const screen = screenOf('claude-settings-error');
+    const { state, ports } = fakePane(screen);
+    const { clear } = stand(ports);
+
+    // Act
+    const { mode: _mode, ...unknown } = watched(screen);
+    const result = await clear.clear([unknown]);
+
+    // Assert
+    should(state.pressed).eql([]);
+    should(result.toTell).eql([unknown]);
+  });
+
+  it('should not ask the gate at all for an autonomous ferret, and press as before', async () => {
+    // Arrange
+    const screen = screenOf('codex-hooks-review');
+    const { state, ports } = fakePane(screen);
+    const gate = states('held');
+    const { clear } = stand(ports, BUILT_IN, { screenState: gate.port });
+
+    // Act
+    const result = await clear.clear([watched(screen)]);
+
+    // Assert
+    should(state.pressed).eql(screen.keys);
+    should(result).eql({ toTell: [], cleared: 1 });
+    should(gate.asked).eql([]);
+  });
+
+  it('should hand a listed screen whose keys did not take to the notice on the next look, as an autonomous one', async () => {
+    // Arrange
+    const screen = screenOf('claude-settings-error');
+    const { ports } = fakePane(screen, { stuck: true });
+    const { clear } = stand(ports, BUILT_IN, { screenState: states('idle').port });
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    const first = await clear.clear([dialog]);
+    const second = await clear.clear([dialog]);
+
+    // Assert
+    should(first.toTell).eql([]);
+    should(second.toTell).eql([dialog]);
   });
 });

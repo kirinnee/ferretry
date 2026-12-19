@@ -55,6 +55,7 @@ import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { ferretCommandPrompt } from './command-prompt.ts';
 import { dialogRulesInEffect, ferretClearPane } from './dialog-clear.ts';
+import { ferretScreenState } from './screen-state.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
 import { builtInDialogRules, type DialogRuleProvision } from './dialog-rules-source.ts';
 import type { DialogLearnAnswer, DialogLearnRequest, DialogRulesView } from '../contract/dialog-rules.ts';
@@ -738,8 +739,19 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
   // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
+  // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
+  const screenStateOf = ferretScreenState(ferrets, {
+    accountsHold: id => host.accounts?.()?.ownerHold?.(id),
+    viewers: async id => {
+      const open = await terminals()?.of(id as FerretId);
+      return open?.reduce((sum, terminal) => sum + terminal.viewers, 0);
+    },
+    // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
+    pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
+  });
   const dialogClear = new WardenDialogClear({
     rules: dialogRulesInEffect(kernel.config, builtInRules),
+    screenState: screenStateOf,
     nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
@@ -748,6 +760,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),
+    screenState: screenStateOf,
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
