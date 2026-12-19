@@ -186,7 +186,12 @@ export function readPendingEntries(root: string): PendingEntry[] {
  * folder layout still answers). Throws when git cannot list the ref.
  */
 export function readPendingEntriesAt(root: string, ref: string): PendingEntry[] {
-  const listed = spawnSync('git', ['ls-tree', '-r', '--name-only', ref], { cwd: root, encoding: 'utf8' });
+  const listed = spawnSync('git', ['ls-tree', '-r', '--name-only', ref], {
+    cwd: root,
+    encoding: 'utf8',
+    // The tree list passed 1 MiB (the default) in December 2026; a larger buffer keeps the base readable.
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (listed.status !== 0) throw new Error(`git cannot list ${ref}`);
   const entries: PendingEntry[] = [];
   const legacy: { where: string; text: string }[] = [];
