@@ -238,13 +238,22 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
     return (own || input.getAttribute('aria-label') || named || input.placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
   };
   const inputs = [...document.querySelectorAll('input')].filter(shown).slice(0, 12).map(input => ({
-    selector: path(input), type: input.getAttribute('type') || 'text', autocomplete: input.getAttribute('autocomplete') || '',
+    selector: path(input), role: input.getAttribute('role') || '', type: input.getAttribute('type') || 'text', autocomplete: input.getAttribute('autocomplete') || '',
     label: labelOf(input), name: input.name || '', id: input.id || '', inputmode: input.getAttribute('inputmode') || '',
     maxlength: input.getAttribute('maxlength') || '', formAction: input.form ? hostOf(input.form.action) : '',
   }));
   const pageText = (document.body ? document.body.innerText : '').slice(0, 32000);
-  const asking = /\\b(?:wants? to|would like to|is requesting|requests?|permissions?|authori[sz]e)\\b/i.test(pageText.slice(0, 4000))
-    && [...document.querySelectorAll('button, [role=button], input[type=submit]')].some(each => /\\b(?:allow|authori[sz]e|accept|grant)\\b/i.test(each.innerText || each.value || ''));
+  // A consent screen is OAuth-shaped: an authorize address (where "accept" may be the button), or a form or dialog that owns
+  // the allow button AND says what it asks; a cookie banner's "Accept all" on a sign-in page is neither.
+  const asks = /\\b(?:wants? to|would like to|is requesting|requests?|permissions?|authori[sz]e)\\b/i;
+  const oauthUrl = /\\/(?:oauth2?|authori[sz]e|consent|grant)\\b|[?&](?:client_id|response_type|scope)=/i.test(location.pathname + location.search);
+  const asking = asks.test(pageText.slice(0, 4000))
+    && [...document.querySelectorAll('button, [role=button], input[type=submit]')].some(each => {
+      const label = each.innerText || each.value || '';
+      if (oauthUrl) return /\\b(?:allow|authori[sz]e|accept|grant)\\b/i.test(label);
+      const owner = each.closest('form, [role=dialog]');
+      return /\\b(?:allow|authori[sz]e|grant)\\b/i.test(label) && owner !== null && asks.test(owner.innerText || '');
+    });
   const consent = asking ? [...document.querySelectorAll('main li, form li, [role=dialog] li, [role=listitem]')].filter(shown)
     .slice(0, 20).map(each => (each.innerText || '').trim().slice(0, 120)) : undefined;
   const buttons = [...document.querySelectorAll('a[href], button, [role=button], input[type=submit], input[type=button]')]
@@ -339,7 +348,7 @@ function stepInputs(read: unknown): BrowserStepInput[] {
   const boxes: BrowserStepInput[] = [];
   for (const each of Array.isArray(read) ? read.slice(0, STEP_INPUTS_MAX) : []) {
     if (!isRecord(each) || !nonEmpty(each.selector, 512)) continue;
-    const [type, autocomplete, label, name, id, inputmode, maxlength, formAction] = [
+    const [type, autocomplete, label, name, id, inputmode, maxlength, formAction, role] = [
       'type',
       'autocomplete',
       'label',
@@ -348,9 +357,11 @@ function stepInputs(read: unknown): BrowserStepInput[] {
       'inputmode',
       'maxlength',
       'formAction',
+      'role',
     ].map(key => word(each[key]));
     boxes.push({
       selector: each.selector,
+      ...(role === undefined ? {} : { role }),
       ...(type === undefined ? {} : { type }),
       ...(autocomplete === undefined ? {} : { autocomplete }),
       ...(label === undefined ? {} : { label }),

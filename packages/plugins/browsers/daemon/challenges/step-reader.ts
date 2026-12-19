@@ -1,4 +1,4 @@
-import { isCodeBox, type PageFieldAttributes } from '@ferretry/core-vault/contract';
+import { isCodeBox, saysCode, type PageFieldAttributes } from '@ferretry/core-vault/contract';
 import type {
   BrowserStepEvidence,
   BrowserStepField,
@@ -20,6 +20,8 @@ const MAX_ASKS = 20;
 const MAX_ASK_LENGTH = 120;
 /** Types that are never a sign-in box: a "remember me" tick, a button, a hidden value. */
 const NOT_A_BOX = new Set(['hidden', 'checkbox', 'radio', 'submit', 'button', 'image', 'reset', 'file', 'search']);
+/** A search box (type, role or the word) is never a sign-in box. */
+const SEARCH_WORD = /(?:^|[^a-z])search/iu;
 const USER_WORD = /user|e-?mail|log-?in|account|identifier|phone/iu;
 const USER_PURPOSE = new Set(['username', 'email', 'tel', 'webauthn']);
 
@@ -45,10 +47,14 @@ function boxed(input: BrowserStepInput): Boxed | undefined {
   const purpose = (input.autocomplete ?? '').toLowerCase().split(/\s+/u);
   const at = (role: Role): Boxed => ({ selector: input.selector, role });
   if (purpose.includes('new-password')) return 'signup';
-  if (purpose.includes('current-password') || type === 'password') return at('password');
+  if (purpose.includes('current-password') || type === 'password') {
+    // A code box drawn as a password box (masked digits) is not the password box: it says two things, so it is unclear.
+    return purpose.includes('one-time-code') || saysCode(attributesOf(input)) ? 'unclear' : at('password');
+  }
+  const words = [input.label, input.name, input.id].filter((word): word is string => word !== undefined);
+  if (input.role?.toLowerCase() === 'searchbox' || words.some(word => SEARCH_WORD.test(word))) return undefined;
   if (purpose.includes('one-time-code')) return at('code');
   if (purpose.some(each => USER_PURPOSE.has(each))) return at('username');
-  const words = [input.label, input.name, input.id].filter((word): word is string => word !== undefined);
   const code = isCodeBox(attributesOf(input));
   const user = type === 'email' || words.some(word => USER_WORD.test(word));
   if (code === user) return 'unclear';

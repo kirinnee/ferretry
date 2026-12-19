@@ -57,6 +57,10 @@ export function codeBoxScore(shown: PageFieldAttributes, candidate: PageFieldAtt
   return [purpose, role, attributes, form];
 }
 
+/** Whether a box's label, `name` or `id` (a placeholder or aria-label is read into the label) says a code word. */
+export const saysCode = (attributes: PageFieldAttributes): boolean =>
+  said(attributes).some(word => word !== undefined && CODE_WORD.test(word));
+
 /**
  * Whether `attributes` describe a code box by what it is FOR: an `input` that is not a password field and that is either
  * `autocomplete="one-time-code"` or says a code word in its label, `name` or `id`. It is never "the same as itself": an
@@ -65,8 +69,7 @@ export function codeBoxScore(shown: PageFieldAttributes, candidate: PageFieldAtt
 export const isCodeBox = (attributes: PageFieldAttributes): boolean =>
   attributes.tag === 'input' &&
   attributes.type !== 'password' &&
-  (attributes.autocomplete === 'one-time-code' ||
-    said(attributes).some(word => word !== undefined && CODE_WORD.test(word)));
+  (attributes.autocomplete === 'one-time-code' || saysCode(attributes));
 
 const compare = (left: CodeBoxScore, right: CodeBoxScore): number => {
   for (let tier = 0; tier < left.length; tier += 1) {

@@ -8,6 +8,7 @@
 /** One visible box a sign-in page shows, as its attributes say what it is for. Never its value. */
 export interface BrowserStepInput {
   readonly selector: string;
+  readonly role?: string;
   readonly type?: string;
   readonly autocomplete?: string;
   readonly label?: string;

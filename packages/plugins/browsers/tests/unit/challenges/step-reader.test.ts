@@ -63,6 +63,40 @@ describe('readStep: one box at a time', () => {
     should(readStep(page({ inputs: [CODE] })).kind).equal('code');
   });
 
+  it('should read a code box drawn as a password box as unclear, never as the password box', () => {
+    // Arrange: masked code boxes some banks and payment sites draw as type=password.
+    const masked = [
+      box('#p1', { type: 'password', autocomplete: 'one-time-code', name: 'otp' }),
+      box('#p2', { type: 'password', label: 'Security code', name: 'security_code_x' }),
+      box('#p3', { type: 'password', name: 'verification_code' }),
+      box('#p4', { type: 'password', autocomplete: 'current-password', id: 'otp' }),
+    ];
+    // Act + Assert
+    for (const each of masked)
+      should(readStep(page({ inputs: [each] }))).deepEqual({ kind: 'unknown', why: 'unclear-box' });
+    should(readStep(page({ inputs: [EMAIL, masked[0] as BrowserStepInput] }))).deepEqual({
+      kind: 'unknown',
+      why: 'unclear-box',
+    });
+    // A plain password box is still the password box.
+    should(readStep(page({ inputs: [box('#pw', { type: 'password', name: 'password' })] })).kind).equal('password');
+  });
+
+  it('should skip a search box, by type, role or word, and never read it as the username', () => {
+    // Arrange
+    const searches = [
+      box('#s1', { type: 'search', label: 'Search accounts' }),
+      box('#s2', { role: 'searchbox', label: 'Find' }),
+      box('#s3', { label: 'Search accounts' }),
+      box('#s4', { name: 'q', label: 'Search' }),
+    ];
+    // Act + Assert
+    for (const each of searches) {
+      should(readStep(page({ inputs: [each, PASSWORD] })).kind).equal('password');
+      should(readStep(page({ inputs: [each] }))).deepEqual({ kind: 'unknown', why: 'no-step' });
+    }
+  });
+
   it('should ignore a remember-me tick and a hidden box', () => {
     should(
       readStep(
@@ -214,5 +248,8 @@ describe('what the page answered (recogniseLogin)', () => {
     should(source).containEql('inputs');
     should(source).containEql('consent');
     should(source).not.containEql('input.value');
+    // A consent screen is OAuth-shaped: an authorize address, or a form or dialog that owns the allow button.
+    should(source).containEql('oauthUrl');
+    should(source).containEql("closest('form, [role=dialog]')");
   });
 });
