@@ -1,4 +1,6 @@
-import type { SpeakerVerdict } from '../../../contract/index.ts';
+import { isStopWordOnly, type SpeakerVerdict } from '../../../contract/index.ts';
+import type { ScoredWindow } from '../speaker/reading.ts';
+import { heldByCaller, type StopSpan, workStops } from '../speaker/stop-spans.ts';
 import { SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 
 /**
@@ -21,4 +23,20 @@ export function bareStopFields(
   sent: boolean,
 ): Record<string, string | number | boolean> {
   return { stream, turn, score: Math.round(best * 100) / 100, verdict, sent };
+}
+
+/**
+ * Whether a turn the lock dropped as another voice's still holds the CALLER's stop word: a window of hers holds it whole by the
+ * engine's word times (`timedStops`), and it is a word that would stop the work said alone (`workStops`: a TV in the room never
+ * changes what her words mean). Only over or just after the reply, and never for a bare stop (that has its own path). The window
+ * tie alone (`tie`) never counts. A yes means the caller stops the ferret, once; the turn's words stay unsent.
+ */
+export function stopInOtherTurn(
+  windows: readonly ScoredWindow[],
+  timedStops: readonly StopSpan[],
+  overReply: boolean,
+  nearReply: boolean,
+  words: string,
+): boolean {
+  return (overReply || nearReply) && !isStopWordOnly(words) && heldByCaller(windows, workStops(timedStops, overReply));
 }

@@ -77,14 +77,18 @@ export function joinHeld(held: string, next: string): string {
 /**
  * The words that have not gone yet (chat only), from the moment the person stops on an unfinished sentence until a send takes
  * them: ONE transcript, so a close can never lose it and a proof failure can never keep it twice.
- *  - WAITING: unfinished words, waiting for the person to carry on. `speechEndMs` is on the STREAM clock, not the sample clock:
+ *  - WAITING: unfinished words, waiting for the person to carry on. A `short` wait (V2) is words the speaker lock could not judge
+ *    (too short to tell): they are NEVER sent from here, only joined to the next turn that the lock lets through, else dropped
+ *    when the wait ends. `speechEndMs` is on the STREAM clock, not the sample clock:
  *    samples are dropped and shifted by every scan, and the hold is a wall-clock wait that must not move with them. `heard` is
  *    the length of the speech in the chain so far (samples), so a chain never outgrows `TURN_MAX_MS`.
  *  - PROVING: the words are final and wait for the phone's fresh nonce. They stay here until the proof succeeds (delivery takes
  *    over) so that a close, End or a failed proof still finds them: {@link take} is what keeps them, once.
  */
 export class HeldWords {
-  private held: { text: string; turn: number; speechEndMs: number; heard: number; behindMs: number } | undefined;
+  private held:
+    | { text: string; turn: number; speechEndMs: number; heard: number; behindMs: number; short: boolean }
+    | undefined;
   private proving: { text: string; turn: number } | undefined;
 
   /** Whether unfinished words are waiting for the person to carry on. */
@@ -97,17 +101,33 @@ export class HeldWords {
     return this.held === undefined ? text : joinHeld(this.held.text, text);
   }
 
-  /** Whether these words (the held ones joined with a new take of `heard` more samples) are to be held again. */
-  holds(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
+  /** Whether these words (the held ones joined with a new take of `heard` more samples) may be held further: room in the chain, and the person has not ended it. */
+  room(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
     const total = (this.held?.heard ?? 0) + heard;
     // A chain too long to be kept if the stream closed is sent instead of held further: it must never be only half-kept.
     if (utf8Bytes(words) > KEPT_WORDS_MAX_BYTES) return false;
-    return !ending.muted && !ending.capped && total < TURN_MAX_SAMPLES && looksUnfinished(words);
+    return !ending.muted && !ending.capped && total < TURN_MAX_SAMPLES;
   }
 
-  /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. */
-  hold(text: string, turn: number, speechEndMs: number, heard: number, behindMs: number): void {
-    this.held = { text, turn, speechEndMs, heard: (this.held?.heard ?? 0) + heard, behindMs: Math.max(0, behindMs) };
+  /** Whether a too-short turn may wait too: room in the chain, and no unfinished sentence is waiting (those words were judged and accepted). */
+  shortRoom(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
+    return (this.held === undefined || this.held.short) && this.room(words, heard, ending);
+  }
+
+  /** Whether these words are to be held again because they read as unfinished. */
+  holds(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
+    return this.room(words, heard, ending) && looksUnfinished(words);
+  }
+
+  /** Whether the waiting words are a short turn the lock could not judge (never sent from the hold). */
+  get short(): boolean {
+    return this.held?.short === true;
+  }
+
+  /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. `short`: held for the lock, not for the sentence. */
+  hold(text: string, turn: number, speechEndMs: number, heard: number, behindMs: number, short = false): void {
+    const total = (this.held?.heard ?? 0) + heard;
+    this.held = { text, turn, speechEndMs, heard: total, behindMs: Math.max(0, behindMs), short };
   }
 
   /**
@@ -119,7 +139,7 @@ export class HeldWords {
   }
 
   /** The waiting words, still held. */
-  waiting(): { readonly text: string; readonly turn: number } | undefined {
+  waiting(): { readonly text: string; readonly turn: number; readonly short: boolean } | undefined {
     return this.held;
   }
 
@@ -145,7 +165,7 @@ export class HeldWords {
   }
 
   /** The one transcript that has not gone (waiting or proving), and nothing is held any more: whoever takes it keeps or sends it. */
-  take(): { readonly text: string; readonly turn: number } | undefined {
+  take(): { readonly text: string; readonly turn: number; readonly short?: boolean } | undefined {
     const words = this.proving ?? this.held;
     this.held = undefined;
     this.proving = undefined;
