@@ -39,6 +39,11 @@ export const HELLO_REFUSALS = {
   'protocol-mismatch': 'This process speaks another bus protocol than the daemon; they come from different builds.',
   'build-mismatch': 'This process is not the program the daemon started or approved.',
   'unknown-process': 'The daemon did not start a process with this identity.',
+  /** A linked Tail host whose build is not this daemon's: it is told to update that machine, never negotiated with. */
+  'host-build-mismatch':
+    'This Tail host runs another build than the daemon. Update that machine so it runs the same build as the daemon.',
+  /** A link whose host key the daemon holds no live record for, or whose hello names another host than the key proved. */
+  'unknown-host': 'The daemon holds no paired host with this identity. Pair the host again from this daemon.',
   /** A hello from an epoch older than the one the host holds: an orphan of an earlier start. */
   'stale-epoch': 'This process is from an earlier start and is no longer wanted.',
   parked: BUS_ERROR_SENTENCES.parked,

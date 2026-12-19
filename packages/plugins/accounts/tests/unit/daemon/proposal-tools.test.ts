@@ -112,7 +112,7 @@ describe('account_propose', () => {
     const answer = await run(tools.account_propose, PROPOSE);
 
     should(answer.isError).not.equal(true);
-    should(seen.recipes).eql([['F1', { signIn: SIGN_IN }, PROPOSE.recipe, PROPOSE.why]]);
+    should(seen.recipes).eql([['F1', { signIn: SIGN_IN }, PROPOSE.recipe, PROPOSE.why, undefined]]);
     should(seen.suggestions).eql([]);
     should(answer.text)
       .containEql('Proposed a recipe')

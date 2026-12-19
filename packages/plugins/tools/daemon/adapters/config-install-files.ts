@@ -15,7 +15,10 @@ function refusalOf(outcome: Exclude<ConfigWriteOutcome, { kind: 'written' | 'hel
 /** The per-project install files through the kernel's config writer: a caller's write, so an owner's act goes into effect and anyone else's is held. */
 export class ConfigInstallFiles implements InstallFiles {
   constructor(
-    private readonly config: Pick<ConfigPort, 'collection' | 'etag' | 'fileState' | 'writeAsCaller' | 'remove'>,
+    private readonly config: Pick<
+      ConfigPort,
+      'collection' | 'etag' | 'fileState' | 'writeAsCaller' | 'remove' | 'watch'
+    >,
   ) {}
 
   all(): ReadonlyMap<string, ProjectToolsFile> {
@@ -28,6 +31,10 @@ export class ConfigInstallFiles implements InstallFiles {
 
   held(project: string): boolean {
     return this.config.fileState(DEF, project).state === 'held';
+  }
+
+  onChange(listener: () => void): () => void {
+    return this.config.watch(DEF, listener);
   }
 
   async write(project: string, file: ProjectToolsFile | undefined, ifMatch: string): Promise<InstallWrite> {

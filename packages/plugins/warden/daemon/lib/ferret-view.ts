@@ -130,6 +130,7 @@ const INVESTIGATION_FIELDS = [
 ] as const;
 const ACTION_FIELDS = ['at', 'ferret', 'action', 'outcome', 'by', 'anomalyKind'] as const;
 const BLESSING_FIELDS = ['ferret', 'kinds', 'expiresAt', 'by', 'streak', 'untilChange'] as const;
+const LADDER_FIELDS = ['ferret', 'step', 'since'] as const;
 const JEV_CHECK_FIELDS = [
   'at',
   'ferret',
@@ -228,6 +229,8 @@ export function ferretStatusView(owner: Status, scope: WardenReadScope): Status 
       detail: actionSentence(row.action as ActionKind, row.outcome as ActionOutcome),
     })),
     blessings: lineageRows(owner.blessings, 'ferret', BLESSING_FIELDS, scope),
+    // The lineage's own steps, and nothing of another ferret.
+    ...(owner.ladder === undefined ? {} : { ladder: lineageRows(owner.ladder, 'ferret', LADDER_FIELDS, scope) }),
     ...(jevChecks === undefined ? {} : { jevChecks }),
   });
 }
