@@ -9,7 +9,7 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
 
 describe('accounts manifest', () => {
   test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
-    expect(routes).toHaveLength(65);
+    expect(routes).toHaveLength(67);
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
@@ -42,9 +42,10 @@ describe('accounts manifest', () => {
       }
     }
   });
-  test('lists the agent tools (account_hint, the four secure-copy tools and the asking tools, signin_plan with its old name task_plan), none showing a value', () => {
+  test('lists the agent tools (account_hint, sign_in, the four secure-copy tools and the asking tools, signin_plan with its old name task_plan), none showing a value', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
+      'sign_in',
       'secure_copy',
       'secure_list',
       'secure_discard',

@@ -244,6 +244,35 @@ export type BrowserSignInLease =
     }
   | { readonly refused: string };
 
+/**
+ * THE MACHINE'S OWN SIGN-IN WINDOW (W1-14): Accounts has cleared a sign-in for `ferret` in `profile`, and Browsers opens ITS OWN
+ * page there (never one the ferret holds), runs the recovery on it, and closes it. Names only, both ways: no value, no address
+ * beyond the host Accounts named, no page text. `signed-in` only on the identity observer's proof since the run began.
+ */
+export type BrowserMachineSignInAnswer =
+  | { readonly status: 'signed-in' }
+  /** The owner has this request to answer (their input card); the window stays until it settles, then closes. */
+  | { readonly status: 'waiting'; readonly request: string }
+  /** Why it stopped, in a fixed sentence a ferret can act on. */
+  | { readonly status: 'stopped'; readonly why: string };
+
+/** What the owner cleared for a machine sign-in, by id only: the sign-in to run and the sign-ins (it and its providers) it may raise. */
+export interface BrowserClearedSignIn {
+  readonly signIn: string;
+  readonly nodes: readonly string[];
+}
+
+/** Accounts' one door to the machine's own window; present for Accounts only. */
+export interface BrowsersMachineSignIn {
+  run(ask: {
+    readonly ferret: FerretId;
+    readonly profile: string;
+    readonly host: string;
+    /** What the owner cleared, by id only: the sign-in to run and the sign-ins (it and its providers) the run may raise. Anything else stops. */
+    readonly cleared: BrowserClearedSignIn;
+  }): Promise<BrowserMachineSignInAnswer>;
+}
+
 /** Where Accounts hands Browsers its guide. */
 export interface BrowsersIdentities {
   guide(guide: BrowserIdentityGuide): void;
@@ -262,6 +291,8 @@ export interface BrowsersApi {
   readonly copy?: BrowsersCopyApi;
   /** Which identity a site lives in and how a login page is signed back in (W-124 U7): present for Accounts only. */
   readonly identities?: BrowsersIdentities;
+  /** The machine's own window for a cleared sign-in (W1-14): present for Accounts only. */
+  readonly signIn?: BrowsersMachineSignIn;
   state(): Promise<BrowserStateView>;
   /** The pages one ferret holds, by id and name only. */
   pagesOf(ferret: FerretId): Promise<readonly BrowserPageRef[]>;

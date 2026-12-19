@@ -1,6 +1,12 @@
 import { ApiError, jsonResponse, type PlainApiResponse } from '@ferretry/kernel/contract';
 import { markProofClaimed } from './claimed-standings.ts';
-import { STEP_UP_REQUIRED_CODE, type StepUpRequiredBody } from './policy.ts';
+import {
+  type EveryCallerStepUpAct,
+  STEP_UP_REQUIRED_CODE,
+  type StepUpRequiredBody,
+  type StepUpSubjectOf,
+  type StoredProofStepUpAct,
+} from './policy.ts';
 import {
   type ApiActor,
   type AuthenticatedCredential,
@@ -72,4 +78,22 @@ export function claimOwnerOnly(call: OwnerOnlyCall, act: string): PlainApiRespon
   // THIS claim): one proof, one act. The mark is Gate-private (`claimed-standings.ts`).
   markProofClaimed(claim);
   return undefined;
+}
+
+/**
+ * An EVERY-CALLER act's own proof, claimed before the act writes (e.g. `approve-account-default`, `approve-plugin`).
+ * Atomic like {@link claimOwnerOnly}, and bound to `subject`: a proof challenged for one default or plugin takes no
+ * other. A caller that proved nothing (the machine's admin token has no device) is answered `false`, never skipped.
+ * On `true` the standing is marked as having claimed its proof, so Gate's config judge lets the act's own loosening write
+ * ride on THIS claim instead of asking a second passkey (the mark is Gate-private, `claimed-standings.ts`).
+ */
+export function claimEveryCallerProof<A extends Exclude<EveryCallerStepUpAct, StoredProofStepUpAct>>(
+  call: OwnerOnlyCall,
+  act: A,
+  subject: StepUpSubjectOf<A>,
+): boolean {
+  const claim = call.claimFreshStepUp;
+  if (claim?.(act, subject) !== true) return false;
+  markProofClaimed(claim);
+  return true;
 }

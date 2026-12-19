@@ -1100,6 +1100,15 @@ export class BrowserTools {
     return { summary: `Done on ${reference}${at}.${notesOf(answer, surface.id, read)}${healed}` };
   }
 
+  /** What the machine's own sign-in window hands a recovery (W1-14): the page is the ferret's session's, never its own. */
+  machineControl(ferret: string, page: string, lifetime: PageLifetime | undefined): RecoveryControl {
+    return this.recoveryControl(
+      { kind: 'agent', sessionId: ferret },
+      { surface: 'browser', id: page, opened: true },
+      lifetime,
+    );
+  }
+
   /** What Browsers hands a sign-in recovery to read, press and hand over on one of the ferret's pages. */
   private recoveryControl(
     caller: ToolCaller,
