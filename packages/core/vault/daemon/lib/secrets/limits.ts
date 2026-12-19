@@ -153,11 +153,13 @@ export async function admitUse(
       return refuse({ secret: name, kind: 'unreadable', target: program, why: limitsUnreadable(name) });
     if (answer.limits.programs.length > 0) limited.push({ name, limits: answer.limits });
   }
-  if (limited.length === 0) return { kind: 'admitted' };
+  const [first] = limited;
+  if (first === undefined) return { kind: 'admitted' };
   const proven = await proof.prove(program);
+  // Unproven fails closed on the first limited secret: no path to compare, so none may be run.
+  if (proven === undefined)
+    return refuse({ secret: first.name, kind: 'program', target: program, why: programUnproven(first.name, program) });
   for (const { name, limits: own } of limited) {
-    if (proven === undefined)
-      return refuse({ secret: name, kind: 'program', target: program, why: programUnproven(name, program) });
     if (!programPermitted(own, proven.path))
       return refuse({
         secret: name,
@@ -166,9 +168,7 @@ export async function admitUse(
         why: programRefusal(name, proven.path, own),
       });
   }
-  return proven === undefined
-    ? { kind: 'admitted' }
-    : { kind: 'admitted', proven, limited: limited.map(item => item.name) };
+  return { kind: 'admitted', proven, limited: limited.map(item => item.name) };
 }
 
 /** What setting limits answered: the limits now in effect (and what still waits for the owner), or why it was refused. */

@@ -21,6 +21,8 @@ import {
   type LimitsAnswer,
   type ProgramProof,
   type ProvenProgram,
+  admitUse,
+  hostOf,
   refuseHost,
   refuseUnnamedHost,
   type SecretLimitsSource,
@@ -515,6 +517,77 @@ describe("a secret's host limit on the kernel's own send path (mayGoTo)", () => 
     should(refuseUnnamedHost(listed, refusals, 'OTHER_KEY' as SecretName)).be.undefined();
     should(events.map(event => event.kind)).deepEqual(['host', 'unreadable']);
     should(JSON.stringify(events)).not.containEql(VALUE);
+  });
+});
+
+describe('the host a request URL names', () => {
+  it('is the lowercased host, with its port', () => {
+    should(hostOf('https://API.Groq.com/openai/v1')).equal('api.groq.com');
+    should(hostOf('https://api.groq.com:8443/x')).equal('api.groq.com:8443');
+  });
+
+  it('is undefined for a URL that does not parse, so a caller can refuse it rather than guess', () => {
+    should(hostOf('not a url')).be.undefined();
+    should(hostOf('')).be.undefined();
+  });
+});
+
+describe('admitting a use against several limited secrets', () => {
+  const OTHER = 'OTHER_KEY' as SecretName;
+  const both = limitsOf({
+    [NAME]: { hosts: [], programs: ['curl'] },
+    [OTHER]: { hosts: [], programs: ['wget'] },
+  });
+  const proving = (path: string): ProgramProof => ({ prove: async () => ({ path, verify: async () => true }) });
+
+  it('admits with the proven program and every limited name when each list permits it', async () => {
+    const { events, refusals } = sink();
+    const permissive = limitsOf({
+      [NAME]: { hosts: [], programs: ['curl'] },
+      [OTHER]: { hosts: [], programs: ['curl'] },
+    });
+    const admission = await admitUse(permissive, proving('/usr/bin/curl'), refusals, [NAME, OTHER], 'curl');
+    should(admission.kind).equal('admitted');
+    should(admission.kind === 'admitted' ? admission.limited : undefined).deepEqual([NAME, OTHER]);
+    should(events).deepEqual([]);
+  });
+
+  it('refuses at the first secret whose list does not name the proven program, and records that one', async () => {
+    const { events, refusals } = sink();
+    const admission = await admitUse(both, proving('/usr/bin/wget'), refusals, [NAME, OTHER], 'wget');
+    should(admission.kind).equal('refused');
+    should(events.map(event => [event.secret, event.kind, event.target])).deepEqual([
+      [NAME, 'program', '/usr/bin/wget'],
+    ]);
+  });
+
+  it('fails closed on the first limited secret when the program cannot be proven, proving once', async () => {
+    const { events, refusals } = sink();
+    let proofs = 0;
+    const unproven: ProgramProof = {
+      prove: async () => {
+        proofs += 1;
+        return undefined;
+      },
+    };
+    const admission = await admitUse(both, unproven, refusals, [NAME, OTHER], 'curl');
+    should(admission.kind).equal('refused');
+    should(proofs).equal(1);
+    should(events.map(event => [event.secret, event.kind, event.target])).deepEqual([[NAME, 'program', 'curl']]);
+  });
+
+  it('proves nothing when no named secret limits programs', async () => {
+    const { refusals } = sink();
+    let proofs = 0;
+    const counting: ProgramProof = {
+      prove: async () => {
+        proofs += 1;
+        return undefined;
+      },
+    };
+    const admission = await admitUse(limitsOf({}), counting, refusals, [NAME, OTHER], 'curl');
+    should(admission).deepEqual({ kind: 'admitted' });
+    should(proofs).equal(0);
   });
 });
 
