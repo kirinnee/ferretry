@@ -137,4 +137,65 @@ describe('the async text, data and cells give the right masks, at every slice ed
       clock.mockRestore();
     }
   }, 60_000);
+
+  it('a walk of many plain nodes and odd keys hands the loop a turn at every look and still gives the same masks', async () => {
+    // Leaves that are not text (numbers, booleans, null), keys that mask to the same name, and a key named __proto__ (an own property, as Object.fromEntries makes it).
+    const wide: Record<string, unknown> = {};
+    for (let index = 0; index < 600; index++)
+      wide[`n${index}`] = index % 3 === 0 ? null : index % 3 === 1 ? true : index;
+    wide[`first ${KEY}`] = 1;
+    wide[`first ${KEY.slice(0, 20)}`] = 'kept';
+    const tree = {
+      numbers: Array.from({ length: 2000 }, (_, index) => (index % 5 === 0 ? `item ${KEY}` : index)),
+      wide,
+      ...(JSON.parse('{"__proto__": {"inner": 1}}') as object),
+    };
+    const redactor = new SecretRedactor(await matchers());
+    const expected = (await redactor.batch(s => s.data(tree))) as Record<string, unknown>;
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => (now += 9));
+    let sliced: Record<string, unknown>;
+    try {
+      sliced = (await redactor.redactData(tree)) as Record<string, unknown>;
+    } finally {
+      clock.mockRestore();
+    }
+    expect(sliced).toEqual(expected);
+    expect(Object.keys(sliced)).toEqual(Object.keys(expected));
+    expect(Object.getOwnPropertyDescriptor(sliced, '__proto__')?.value).toEqual({ inner: 1 });
+    expect(Object.getPrototypeOf(sliced)).toBe(Object.prototype);
+    expect(JSON.stringify(sliced).includes(KEY)).toBe(false);
+  }, 60_000);
+
+  it('a build that hands the loop a turn after every step finds a multi-line value in every spelling the unsliced build did', async () => {
+    const pem = `-----BEGIN KEY-----\n${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(6)}\n-----END KEY-----\n`;
+    const values = new Map([
+      ['PEM', pem],
+      ['TOKEN', KEY],
+    ]);
+    const plain = await KeyedMatcher.build(values);
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => (now += 9));
+    let sliced: KeyedMatcher;
+    try {
+      sliced = await KeyedMatcher.build(values);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(sliced.valueDigests).toEqual(plain.valueDigests);
+    const spellings = [
+      pem,
+      pem.replaceAll('\n', '\r\n'),
+      pem.slice(0, -1),
+      pem.slice(0, -1).replaceAll('\n', '\r\n'),
+      `x${KEY}y`,
+      'not a key at all',
+    ];
+    for (const spelling of spellings) {
+      const bytes = new TextEncoder().encode(spelling);
+      expect(await sliced.holds(bytes)).toBe(await plain.holds(bytes));
+      expect(await sliced.namesIn(bytes)).toEqual(await plain.namesIn(bytes));
+    }
+    expect(await sliced.namesIn(new TextEncoder().encode(spellings[1] as string))).toEqual(['PEM']);
+  }, 60_000);
 });

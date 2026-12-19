@@ -315,6 +315,26 @@ export type PairingGrantSet = (typeof PAIRING_GRANT_SETS)[number];
 export const PairingGrantSetSchema = z.enum(PAIRING_GRANT_SETS);
 
 /**
+ * WHAT KIND OF DEVICE A CODE IS FOR (owner ruling 2026-12-17: "the 2-minute screen lock that blocks everything … it goes").
+ *
+ * - `phone` — the machine unlock is OFF for the device: its own screen lock is the check.
+ * - `laptop` — the machine unlock is ON: a laptop browser left open has no phone lock to lean on.
+ *
+ * THE MINTER CHOOSES, AT MINT, and the daemon holds it with the code: the machine cannot tell a phone from a laptop,
+ * and what the redeeming device says about itself is untrusted, so it is never read. A mint that says nothing is a
+ * `laptop` (unlock on): the safe answer. `docs/pairing.md`, "Phone or laptop". A worker has no form: see {@link PAIRING_KINDS}.
+ */
+export const DEVICE_FORMS = ['phone', 'laptop'] as const;
+export type DeviceForm = (typeof DEVICE_FORMS)[number];
+export const DeviceFormSchema = z.enum(DEVICE_FORMS);
+/** The form of a mint that names none, and the form read for a record that carries none. */
+export const DEFAULT_DEVICE_FORM: DeviceForm = 'laptop';
+/** The unlock a form starts with: off for a phone, on for a laptop. */
+export const formStartsUnlocked = (form: DeviceForm): boolean => form === 'laptop';
+/** Whether a record asks its device for the machine unlock. A record without the field asks (the safe reading of an old one). */
+export const deviceUnlockOn = (record: { readonly unlock?: boolean | undefined }): boolean => record.unlock !== false;
+
+/**
  * WHAT KIND OF THING a code registers (`docs/pairing.md`, "Workers"): a `device` — a browser a person uses — or a `worker`,
  * another machine that dials this daemon to be driven. One redemption path, two records: a worker holds NO grant at all
  * (`NO_DEVICE_GRANTS`), so a registered worker can ask this daemon for nothing.
@@ -336,19 +356,21 @@ export const PairingMintGrantsSchema = z.enum([...PAIRING_GRANT_SETS, 'none']);
 export type PairingMintGrants = z.infer<typeof PairingMintGrantsSchema>;
 
 /**
- * Minting names no device — the redeeming device supplies its own bounded name — only what it will hold.
+ * Minting names no device — the redeeming device supplies its own bounded name — only what it will hold and what it is.
  *
- * A `worker` code carries no `grants`: a worker holds none, so a request that names a set beside that kind is refused
- * rather than ignored (a code that says one thing and does another is how a grant gets widened by accident).
+ * A `worker` code carries no `grants` and no `form`: a worker holds no grant and has no unlock, so a request that names
+ * either beside that kind is refused rather than ignored (a code that says one thing and does another is how a grant
+ * gets widened by accident).
  */
 export const PairingCodeMintRequestSchema = z
   .strictObject({
     kind: PairingKindSchema.optional(),
     grants: PairingGrantSetSchema.optional(),
+    form: DeviceFormSchema.optional(),
   })
   .refine(
-    request => request.kind !== 'worker' || request.grants === undefined,
-    'a worker code holds no grants, so it cannot name a set',
+    request => request.kind !== 'worker' || (request.grants === undefined && request.form === undefined),
+    'a worker code holds no grants and has no form, so it cannot name either',
   );
 export type PairingCodeMintRequest = z.infer<typeof PairingCodeMintRequestSchema>;
 
@@ -433,6 +455,8 @@ const mintedFields = z.strictObject({
    * `none` for a worker code.
    */
   grants: PairingMintGrantsSchema,
+  /** The form the device that redeems this code will be (`DeviceFormSchema`). This daemon always writes it for a device; a daemon from before it was kept omits it, and a reader then reads `laptop`. A worker code carries none. */
+  form: DeviceFormSchema.optional(),
   /** What redeeming registers. Absent from a daemon that predates workers, which minted devices only: absent reads as `device`. The daemon always sends it. */
   kind: PairingKindSchema.optional(),
 });
@@ -603,6 +627,10 @@ export const PairedDeviceSchema = z.strictObject({
    * unlock, unless its code was minted `--limited`. The owner's admin token at the machine is ungoverned.
    */
   grants: CapabilityGrantsSchema,
+  /** What the minter said this device is (`DeviceFormSchema`). This daemon always writes it; absent (an older daemon) reads `laptop`. */
+  form: DeviceFormSchema.optional(),
+  /** Whether this device must unlock the machine with a passkey before it is served. This daemon always writes it; absent (an older daemon) reads ON. */
+  unlock: z.boolean().optional(),
 });
 export type PairedDevice = z.infer<typeof PairedDeviceSchema>;
 
@@ -681,3 +709,18 @@ export const DeviceGrantsPatchSchema = z
     'a device grant patch must change something',
   );
 export type DeviceGrantsPatch = z.infer<typeof DeviceGrantsPatchSchema>;
+
+/**
+ * A change to ONE device's unlock and form — `PATCH /v1/pair/devices/:deviceId/unlock` (owner ruling 2026-12-17).
+ *
+ * Naming a `form` and no `unlock` takes that form's starting unlock (phone off, laptop on). Turning the unlock OFF — by
+ * either field — is a LOOSENING: the owner at the machine may do it for any device, a device only for itself and only
+ * with a passkey proved for it (`widen-device`). Turning it ON is free.
+ */
+export const DeviceUnlockPatchSchema = z
+  .strictObject({ unlock: z.boolean().optional(), form: DeviceFormSchema.optional() })
+  .refine(
+    patch => patch.unlock !== undefined || patch.form !== undefined,
+    'a device unlock patch must change something',
+  );
+export type DeviceUnlockPatch = z.infer<typeof DeviceUnlockPatchSchema>;

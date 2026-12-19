@@ -6,6 +6,7 @@ export * from './gate.ts';
 export * from './history.ts';
 export * from './hooks.ts';
 export * from './lanes.ts';
+export * from './merge-waits.ts';
 export * from './patch.ts';
 export * from './policy.ts';
 export * from './port.ts';

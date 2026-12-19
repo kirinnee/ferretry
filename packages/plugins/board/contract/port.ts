@@ -3,6 +3,7 @@ import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { TaskId } from './refs.ts';
 import type {
+  BoardMergeGateResponse,
   BoardQuery,
   BoardSwitch,
   Task,
@@ -80,6 +81,12 @@ export interface BoardApi {
    * `unfiled` when it has none): a project's id, never a path. Accounts orders a sign-in task by it (I184). Additive.
    */
   projectOf?(ferret: FerretId): Promise<string>;
+  /**
+   * Whether a PR may merge as far as the board's queue goes (the same read as `GET /v1/board/merge-gate`). Merge paths
+   * read its `repoWaits` (the project's repo order) before a merge goes out. Throws when the board cannot be read:
+   * a caller that gates a merge treats that as "not now". Additive.
+   */
+  mergeGate?(pr: string): Promise<BoardMergeGateResponse>;
   /**
    * Work (E14): what a watch window's end does to tasks. The loops plugin tells the board HOW a window ended (its counter's facts);
    * the board decides: the watch task is done, and a quiet, covered window proves its parent make task when that task's approved

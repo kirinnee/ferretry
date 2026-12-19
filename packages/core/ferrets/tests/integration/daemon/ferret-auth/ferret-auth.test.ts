@@ -326,16 +326,8 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
     expect(pane).toContain(FAKE_REPLY);
   });
 
-  /** Starts a ferret on `login` without waiting for a reply, and returns once the stand-in claude has been launched. */
-  const startAndLaunch = async (daemon: Daemon, login: string) => {
-    const started = await daemon.call(
-      'POST',
-      '/v1/ferrets',
-      { harness: 'claude-code', login, folder: daemon.folder, prompt: 'say hello', mode: 'interactive' },
-      { 'x-fy-request-id': crypto.randomUUID() },
-    );
-    // A project's own settings are never a reason to refuse the start.
-    expect(started.status, `start: ${started.text}`).toBeLessThan(300);
+  /** Waits for the stand-in claude to be launched, and returns its record. */
+  const waitForLaunch = async (daemon: Daemon) => {
     const until = Date.now() + SEE_MS;
     while (Date.now() < until) {
       const launched = daemon.launches().filter(record => record.binary === 'claude');
@@ -345,8 +337,66 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
     throw new Error('the stand-in claude was never launched');
   };
 
+  /**
+   * Starts a ferret on `login` in a repository whose own settings file sets `env`, the way an owner meets it (Registry W1d,
+   * docs/repo-trust.md): the repository's environment is code it brings, so the start is REFUSED until the owner approves
+   * exactly those files (the refusal names the file and nothing is launched), and the approval, a person's act on the fleet,
+   * starts the ferret by itself. Returns the launch the approval caused.
+   */
+  const startRefusedThenApproved = async (daemon: Daemon, login: string, settingsFile: string) => {
+    const started = await daemon.call(
+      'POST',
+      '/v1/ferrets',
+      { harness: 'claude-code', login, folder: daemon.folder, prompt: 'say hello', mode: 'interactive' },
+      { 'x-fy-request-id': crypto.randomUUID() },
+    );
+    // Not started, and the sentence names the repository file that waits for the approval.
+    expect(started.status, `start: ${started.text}`).toBe(503);
+    expect(started.text).toContain(settingsFile);
+    expect(started.text).toContain('Approve them once for this repository');
+    expect(daemon.launches().filter(record => record.binary === 'claude')).toEqual([]);
+
+    // The refused ferret waits for that digest: read what the files say, approve exactly it.
+    const listed = await daemon.call('GET', '/v1/ferrets');
+    expect(listed.status, `list: ${listed.text}`).toBe(200);
+    const rows = JSON.parse(listed.text) as { id: string }[];
+    expect(rows.length).toBe(1);
+    const id = rows[0]?.id as string;
+    const read = await daemon.call('GET', `/v1/ferrets/${id}/mcp/repo-files`);
+    expect(read.status, `repo-files: ${read.text}`).toBe(200);
+    const files = JSON.parse(read.text) as { state: string; digest?: string };
+    expect(files.state).toBe('pending');
+    const approved = await daemon.call(
+      'POST',
+      `/v1/ferrets/${id}/mcp/repo-files/approve`,
+      { digest: files.digest },
+      { 'x-fy-request-id': crypto.randomUUID() },
+    );
+    expect(approved.status, `approve: ${approved.text}`).toBeLessThan(300);
+    expect(JSON.parse(approved.text)).toEqual({ approval: 'approved', changed: true, resumed: 1 });
+    const launched = await waitForLaunch(daemon);
+    // A start that waited for an approval comes back by a resume, which carries no first message: the owner types it, as here.
+    let sent = await daemon.call(
+      'POST',
+      `/v1/ferrets/${id}/send`,
+      { message: 'say hello' },
+      { 'x-fy-request-id': crypto.randomUUID() },
+    );
+    for (let tries = 0; sent.status >= 300 && tries < 40; tries += 1) {
+      await Bun.sleep(500);
+      sent = await daemon.call(
+        'POST',
+        `/v1/ferrets/${id}/send`,
+        { message: 'say hello' },
+        { 'x-fy-request-id': crypto.randomUUID() },
+      );
+    }
+    expect(sent.status, `send: ${sent.text}`).toBeLessThan(300);
+    return launched;
+  };
+
   /** What no launch may hold: the credential, in an argv, a pane's recorded start command, a process listing or a file. */
-  const expectNoCredentialAnywhere = (daemon: Daemon, argv: unknown) => {
+  const expectNoCredentialAnywhere = (daemon: Daemon, argv: unknown, projectEnv: Record<string, string>) => {
     expect(JSON.stringify(argv)).not.toContain(FAKE_TOKEN);
     const tmux = Bun.which('tmux') ?? 'tmux';
     const paneCommands = spawnSync(
@@ -363,13 +413,14 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
       .find(path => existsSync(join(path, 'launch-settings.json')));
     expect(ferretHome).toBeDefined();
     const overlay = join(ferretHome as string, 'launch-settings.json');
-    // No login environment is pinned in the ferret's private settings file: a project's own settings win over it.
-    expect(JSON.parse(readFileSync(overlay, 'utf8')).env).toBeUndefined();
+    // The login pins NO environment in the ferret's private settings file (a project's own settings win over it): the only
+    // `env` there is what the owner approved from the repository, as it read when approved (docs/repo-trust.md).
+    expect(JSON.parse(readFileSync(overlay, 'utf8')).env).toEqual(projectEnv);
     expect(readFileSync(overlay, 'utf8')).not.toContain(FAKE_TOKEN);
     expect(statSync(overlay).mode & 0o777).toBe(0o600);
   };
 
-  test('(d) Claude env login in a project whose .claude/settings.local.json blanks ANTHROPIC_BASE_URL: the PROJECT wins, the start is not refused, and no credential is in an argv (^A500)', async () => {
+  test('(d) Claude env login in a project whose .claude/settings.local.json blanks ANTHROPIC_BASE_URL: the PROJECT wins once the owner approved it, and no credential is in an argv (^A500)', async () => {
     const provider = startFakeProvider(FAKE_TOKEN);
     cleanups.push(() => provider.stop());
     const daemon = await boot(provider, () => ({}), FAKE_TOKEN, undefined, {
@@ -385,7 +436,7 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
       JSON.stringify({ env: { ANTHROPIC_BASE_URL: '' } }),
     );
 
-    const launched = await startAndLaunch(daemon, 'envblank');
+    const launched = await startRefusedThenApproved(daemon, 'envblank', '.claude/settings.local.json');
 
     // 1. The project's blank beat the login's base URL (the login's value is in the process environment only), so the
     //    provider was never reached BY THE FERRET. (The daemon's own model-list read of this ON login, to its own base URL
@@ -394,10 +445,10 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
     await Bun.sleep(1_000);
     expect(ferretSeen(provider)).toEqual([]);
     // 2. Still no credential anywhere, and no pin in the ferret's private settings file.
-    expectNoCredentialAnywhere(daemon, launched?.argv);
+    expectNoCredentialAnywhere(daemon, launched?.argv, { ANTHROPIC_BASE_URL: '' });
   });
 
-  test('(d2) Claude env login whose store-held token the project also sets: not refused, the project’s value wins, no credential in an argv (^A500)', async () => {
+  test('(d2) Claude env login whose store-held token the project also sets: refused until approved, then the project’s value wins, no credential in an argv (^A500)', async () => {
     const provider = startFakeProvider(FAKE_TOKEN);
     cleanups.push(() => provider.stop());
     const daemon = await boot(provider, () => ({}), FAKE_TOKEN, undefined, {
@@ -412,7 +463,7 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
       JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: 'project-token' } }),
     );
 
-    const launched = await startAndLaunch(daemon, 'envtoken');
+    const launched = await startRefusedThenApproved(daemon, 'envtoken', '.claude/settings.json');
 
     // The base URL is the login's (the project did not set it); the token the provider sees is the project's.
     expect(launched?.baseUrl).toBe(provider.url);
@@ -421,7 +472,7 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
     expect(ferretSeen(provider).map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
       ['/v1/messages', ['authorization'], false],
     ]);
-    expectNoCredentialAnywhere(daemon, launched?.argv);
+    expectNoCredentialAnywhere(daemon, launched?.argv, { ANTHROPIC_AUTH_TOKEN: 'project-token' });
   });
 
   test('(c) Codex login: a fake auth.json where Logins stores it reaches the ferret', async () => {

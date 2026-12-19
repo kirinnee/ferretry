@@ -1,3 +1,4 @@
+import { useViewPlace } from '@ferretry/app';
 import type { PanelProps, RendererProps } from '@ferretry/kernel/manifest';
 import { SignInApprovalOnScreenSchema, signInApprovalRefOfKey } from '../contract/sign-in-approval-keys.ts';
 import { AccountsSurface } from './features/accounts/accounts-surface.tsx';
@@ -10,11 +11,13 @@ import { SignInRuleSuggestionHost } from './features/secure-copy/sign-in-rule-su
 import { SignInRulesSurface } from './features/secure-copy/sign-in-rules-surface.tsx';
 import { TaskPlanHost } from './features/secure-copy/task-plan-host.tsx';
 import { TaskPlansSurface } from './features/secure-copy/task-plans-surface.tsx';
+import { OpenRequest } from './features/sign-in-approval/open-request.tsx';
 import { PhoneApprovalHost } from './features/sign-in-approval/phone-approval-host.tsx';
 import { RecipeProposalHost } from './features/sign-in-approval/recipe-proposal-host.tsx';
 import { InputCodesPanel } from './features/two-factor/input-codes-panel.tsx';
 import { TwoFactorSeedHost } from './features/two-factor/two-factor-seed-host.tsx';
 import type { RuleLinkHold } from './lib/rule-link.ts';
+import { requestCardOf } from './lib/sign-in-request.ts';
 import { type AccountsPasskeys, useAccountsPasskeys } from './passkeys.ts';
 import type { AccountsClient } from './shell.tsx';
 
@@ -126,16 +129,27 @@ const PLAIN_FALLBACK = 'Answer it with fy.';
  */
 export function signInApprovalRenderer(client: AccountsClient) {
   return function SignInApproval({ value }: RendererProps) {
-    return signInApprovalCard(client, value, useAccountsPasskeys(client));
+    return signInApprovalCard(client, value, useAccountsPasskeys(client), useViewPlace()?.daemon);
   };
 }
 
-/** The card for one ask, with the passkey asks of its machine (`undefined` where nothing can ask). */
-export function signInApprovalCard(client: AccountsClient, value: unknown, asks: AccountsPasskeys | undefined) {
+/**
+ * The card for one ask, with the passkey asks of its machine (`undefined` where nothing can ask). On a machine the ask
+ * page knows (`daemon`), an approve-on-phone, a recipe suggestion and a 2FA key are answered in the Requests modal, which
+ * names the ferret, account, site and profile: the page draws the daemon's words and a button that opens it there.
+ */
+export function signInApprovalCard(
+  client: AccountsClient,
+  value: unknown,
+  asks: AccountsPasskeys | undefined,
+  daemon?: string,
+) {
   const ask = SignInApprovalOnScreenSchema.safeParse(value);
   if (!ask.success) return null;
   const card = signInApprovalRefOfKey(ask.data.raiseKey);
   const { ferret, subject, why, context } = ask.data;
+  if (daemon !== undefined && ask.data.ask !== undefined && requestCardOf(ask.data.raiseKey) !== undefined)
+    return <OpenRequest daemon={daemon} ask={ask.data.ask} subject={subject} why={why} />;
   if (card !== undefined) {
     if (card.kind === 'two-factor-seed')
       return (
