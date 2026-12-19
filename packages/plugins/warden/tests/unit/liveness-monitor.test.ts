@@ -332,3 +332,45 @@ describe('the liveness monitor', () => {
     should([before, first, monitor.observedSince('s1')]).deepEqual([undefined, new Date(NOW).toISOString(), undefined]);
   });
 });
+
+describe('a ferret that said honest long work is under way (`fy signal working --for`)', () => {
+  const UNTIL_TICK = 40;
+  const until = new Date(NOW + UNTIL_TICK * TICK_MS).toISOString();
+
+  /** Ticks every 30 s through 25 minutes of total silence and answers `tick:kind` for each event. */
+  async function silence(workingUntil: string | undefined): Promise<string[]> {
+    const { monitor, advance } = subject({
+      targets: () => [target(workingUntil === undefined ? {} : { workingUntil })],
+    });
+    monitor.arm();
+    const events: string[] = [];
+    for (let tick = 0; tick <= 50; tick += 1) {
+      events.push(...(await monitor.tick({ nudgeAllowed: true })).map(event => `${tick}:${event.kind}`));
+      advance(TICK_MS);
+    }
+    return events;
+  }
+
+  it('should hold the nudge and the frozen verdict back until the expected-until, and judge the silence after it', async () => {
+    // Arrange: without the declaration the same silence is nudged at tick 10 and frozen at tick 31.
+    const plain = await silence(undefined);
+
+    // Act
+    const declared = await silence(until);
+
+    // Assert
+    should(plain).deepEqual(['10:nudge', '31:frozen']);
+    should(declared.length).equal(2);
+    should(declared[0]).equal(`${UNTIL_TICK}:nudge`);
+    should(declared[1]?.endsWith(':frozen')).equal(true);
+    for (const event of declared) should(Number(event.split(':')[0])).be.aboveOrEqual(UNTIL_TICK);
+  });
+
+  it('should hold nothing back when the instant it declared will not parse', async () => {
+    // Act
+    const events = await silence('not-an-instant');
+
+    // Assert
+    should(events).deepEqual(['10:nudge', '31:frozen']);
+  });
+});

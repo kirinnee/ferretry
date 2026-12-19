@@ -22,10 +22,19 @@
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
     "@ferretry/app": "workspace:*",
-    "@ferretry/plugin-connections": "workspace:*"
+    "@ferretry/plugin-connections": "workspace:*",
+    "react": "^19.0.0"
   },
   "sideEffects": false,
   "bin": {
     "fyw": "./agent/main.ts"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^20.11.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-test-renderer": "^19.0.0",
+    "@types/react-test-renderer": "^19.0.0"
   }
 }

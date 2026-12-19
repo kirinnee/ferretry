@@ -675,12 +675,12 @@ export class TmuxRunner implements Runner {
    * longer the one bound is a stop at a gone ferret pane). A hold that refused the press is its closed code.
    */
   async stopTurn(handle: RunnerHandle, stop: RunnerStop, ferret?: FerretId): Promise<RunnerStopOutcome> {
-    return await this.#stop(handle, stop, false, ferret);
+    return await this.#stop(handle, stop, stop.refuseOverPrompt === true, ferret);
   }
 
   /**
    * `stopTurn`'s press. `overPrompt: false` is the person's own interrupt (today's rule: pressed whenever
-   * `shouldPressStopKey` says so). `true` is a send-now's stop: the frame read INSIDE the act must also show no
+   * `shouldPressStopKey` says so). `true` is a send-now's stop and an unattended caller's (`RunnerStop.refuseOverPrompt`): the frame read INSIDE the act must also show no
    * blocking prompt and no startup wait, since a permission that came up after the caller's own read can sit beneath a
    * still-drawn active-work line, and Escape would then answer it "no" for the person. Nothing is pressed then.
    */

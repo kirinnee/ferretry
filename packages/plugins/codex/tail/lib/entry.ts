@@ -1,0 +1,296 @@
+import type { SendProof, UnifiedRecord, UsageValue } from '@ferretry/core-ferrets/contract';
+import { InstantSchema, type Instant } from '@ferretry/std';
+import { usableTurnId } from './cursor.ts';
+
+/**
+ * ONE LINE OF A CODEX ROLLOUT as the unified conversation sees it. Codex writes one JSON object per line
+ * (`{ timestamp, type, payload }`): `event_msg` lines for what happened, `response_item` lines for what the model
+ * saw and said, plus bookkeeping (`session_meta`, `turn_context`, `compacted`, …). A line that is not part of the
+ * conversation is `undefined` here: the harness writes many other kinds, and none of them is an error.
+ *
+ * The person's words come from the `user_message` event and the model's from the `response_item` message, because
+ * Codex writes each of them twice (an event and an item) and the item side carries the harness's own id. The turn
+ * boundaries (`task_started`, `task_complete`, `turn_aborted`) carry the turn id every proof is keyed by.
+ *
+ * Pure: the time of everything comes from the line itself.
+ */
+
+type Json = Record<string, unknown>;
+
+/** The turn the reader is inside, carried from one line to the next (and one call to the next, in the cursor). */
+export interface TurnContext {
+  readonly turn?: string;
+  /** Whether this turn's first user message has been given its send proof. */
+  readonly proved: boolean;
+}
+
+/** Whether a line says the turn is at work or ended, and when. */
+export interface TurnDecision {
+  readonly state: 'working' | 'idle';
+  readonly at?: Instant;
+  readonly turnId?: string;
+}
+
+export interface Interpreted {
+  readonly records: readonly UnifiedRecord[];
+  readonly proofs: readonly SendProof[];
+  readonly turn?: TurnDecision;
+  readonly usage?: UsageValue;
+  readonly at?: Instant;
+  readonly context: TurnContext;
+}
+
+/** One line, read once: what every kind of line needs to know about where it is. */
+interface Frame {
+  readonly payload: Json;
+  readonly at: Instant | undefined;
+  readonly offset: number;
+  readonly context: TurnContext;
+}
+
+const asObject = (value: unknown): Json | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : undefined;
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== '' ? value : undefined;
+
+const asInstant = (value: unknown): Instant | undefined => {
+  const parsed = InstantSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+};
+
+const asCount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+const stamp = (at: Instant | undefined): { readonly at?: Instant } => (at === undefined ? {} : { at });
+
+/** The record id of a line that carries no id of its own: where it begins in the file, so a re-read gives the same id. */
+const positional = (offset: number): string => `codex:${offset}`;
+
+/** The text blocks of a content list, joined; `undefined` when there is none. */
+function textOf(content: unknown, types: readonly string[]): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const parts = content.flatMap(block => {
+    const object = asObject(block);
+    const text = asString(object?.text);
+    return text !== undefined && types.includes(asString(object?.type) ?? '') ? [text] : [];
+  });
+  return parts.length === 0 ? undefined : parts.join('\n');
+}
+
+/** What a tool's output holds as words: a string, or the text blocks of a list (images are left out). */
+const outputText = (output: unknown): string | undefined =>
+  typeof output === 'string' ? asString(output) : textOf(output, ['input_text', 'output_text', 'text']);
+
+/** The turn lifecycle: a boundary is a `turn` record and the one thing that says a turn began or ended. */
+function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted {
+  const named = usableTurnId(frame.payload.turn_id);
+  const turnId = label === 'start' ? named : (named ?? frame.context.turn);
+  const record: UnifiedRecord = {
+    recordId: turnId === undefined ? positional(frame.offset) : `${turnId}:${label}`,
+    kind: 'turn',
+    text: label,
+    ...(turnId === undefined ? {} : { turnId }),
+    ...stamp(frame.at),
+  };
+  return {
+    records: [record],
+    proofs: [],
+    turn: {
+      state: label === 'start' ? 'working' : 'idle',
+      ...stamp(frame.at),
+      ...(turnId === undefined ? {} : { turnId }),
+    },
+    ...stamp(frame.at),
+    // A turn that ended leaves no turn open; one that began opens its own, with nothing proved yet.
+    context: label === 'start' && turnId !== undefined ? { turn: turnId, proved: false } : { proved: false },
+  };
+}
+
+/** The person's message: a record, and the one proof of the turn it opened (keyed by Codex's turn id). */
+function userMessage(frame: Frame): Interpreted | undefined {
+  const text = asString(frame.payload.message);
+  if (text === undefined) return undefined;
+  const recordId = positional(frame.offset);
+  const { turn, proved } = frame.context;
+  const proves = turn !== undefined && !proved;
+  return {
+    records: [{ recordId, kind: 'user', text, ...(turn === undefined ? {} : { turnId: turn }), ...stamp(frame.at) }],
+    proofs: proves ? [{ key: turn, recordId, via: 'transcript' }] : [],
+    ...stamp(frame.at),
+    context: proves ? { turn, proved: true } : frame.context,
+  };
+}
+
+/** One `token_count`: the usage of the call just made. A row that counts nothing is no change. */
+function tokenCount(frame: Frame): Interpreted | undefined {
+  const last = asObject(asObject(frame.payload.info)?.last_token_usage);
+  const input = asCount(last?.input_tokens);
+  const output = asCount(last?.output_tokens);
+  if (frame.at === undefined || (input ?? 0) + (output ?? 0) === 0) return undefined;
+  return {
+    records: [],
+    proofs: [],
+    usage: {
+      ...(input === undefined ? {} : { inputTokens: input }),
+      ...(output === undefined ? {} : { outputTokens: output }),
+      at: frame.at,
+    },
+    at: frame.at,
+    context: frame.context,
+  };
+}
+
+/** A line that is work in the turn (a reply, a call, a result, a thought): the turn is at work, whatever else it adds. */
+function working(frame: Frame, records: readonly UnifiedRecord[]): Interpreted {
+  const { turn } = frame.context;
+  return {
+    records: records.map(record => (turn === undefined ? record : { ...record, turnId: turn })),
+    proofs: [],
+    turn: { state: 'working', ...stamp(frame.at), ...(turn === undefined ? {} : { turnId: turn }) },
+    ...stamp(frame.at),
+    context: frame.context,
+  };
+}
+
+function message(frame: Frame): Interpreted | undefined {
+  const role = frame.payload.role;
+  const text = textOf(frame.payload.content, ['input_text', 'output_text', 'text']);
+  // A message with no words (an image alone, an empty block) is neither work nor a record.
+  if (text === undefined) return undefined;
+  // The person's words are the `user_message` event; this item is its copy (and Codex's own context notes).
+  if (role === 'user') return working(frame, []);
+  if (role !== 'assistant') return undefined;
+  return working(frame, [
+    {
+      recordId: asString(frame.payload.id) ?? positional(frame.offset),
+      kind: 'assistant-text',
+      text,
+      ...stamp(frame.at),
+    },
+  ]);
+}
+
+/** Tool calls Codex writes, and the name a call that carries none is given. */
+const TOOL_CALLS: Readonly<Record<string, string>> = {
+  function_call: '',
+  custom_tool_call: '',
+  tool_call: '',
+  local_shell_call: 'local_shell',
+  web_search_call: 'web_search',
+  computer_call: 'computer',
+  apply_patch_call: 'apply_patch',
+  mcp_call: 'mcp',
+  tool_search_call: 'tool_search',
+  image_generation_call: 'image_generation',
+};
+
+const TOOL_OUTPUTS: ReadonlySet<string> = new Set([
+  'function_call_output',
+  'custom_tool_call_output',
+  'local_shell_call_output',
+  'web_search_call_output',
+  'computer_call_output',
+  'apply_patch_call_output',
+  'mcp_call_output',
+  'tool_call_output',
+  'tool_search_output',
+]);
+
+/** A call's arguments as text: Codex writes them as a string (JSON, or a raw patch); anything else is serialised. */
+function argumentsText(payload: Json): string {
+  const given = payload.arguments ?? payload.input ?? payload.action;
+  return typeof given === 'string' ? given : JSON.stringify(given ?? {});
+}
+
+function toolCall(kind: string, frame: Frame): Interpreted | undefined {
+  const callId = asString(frame.payload.call_id) ?? asString(frame.payload.id);
+  const name = asString(frame.payload.name) ?? asString(TOOL_CALLS[kind]);
+  if (callId === undefined || name === undefined) return undefined;
+  return working(frame, [
+    {
+      recordId: asString(frame.payload.id) ?? callId,
+      kind: 'tool-call',
+      text: argumentsText(frame.payload),
+      tool: { name, id: callId },
+      ...stamp(frame.at),
+    },
+  ]);
+}
+
+function toolOutput(frame: Frame): Interpreted | undefined {
+  const callId = asString(frame.payload.call_id) ?? asString(frame.payload.id);
+  if (callId === undefined) return undefined;
+  const body = outputText(frame.payload.output ?? frame.payload.result ?? frame.payload.content);
+  return working(frame, [
+    {
+      recordId: asString(frame.payload.id) ?? `${callId}:result`,
+      kind: 'tool-result',
+      // The rollout names a tool only on its call: a result is matched to its call by `tool.id`.
+      tool: { name: '', id: callId },
+      ...(body === undefined ? {} : { text: body }),
+      ...stamp(frame.at),
+    },
+  ]);
+}
+
+function responseItem(kind: string | undefined, frame: Frame): Interpreted | undefined {
+  if (kind === 'message') return message(frame);
+  if (kind === 'reasoning') return working(frame, []);
+  if (kind === undefined) return undefined;
+  if (Object.hasOwn(TOOL_CALLS, kind)) return toolCall(kind, frame);
+  return TOOL_OUTPUTS.has(kind) ? toolOutput(frame) : undefined;
+}
+
+function eventMessage(kind: string | undefined, frame: Frame): Interpreted | undefined {
+  if (kind === 'task_started') return boundary('start', frame);
+  if (kind === 'task_complete') return boundary('end', frame);
+  if (kind === 'turn_aborted') return boundary('aborted', frame);
+  if (kind === 'user_message') return userMessage(frame);
+  // Older Codex writes its thinking as an event as well as an item: work, never a record.
+  if (kind === 'agent_reasoning') return working(frame, []);
+  if (kind === 'token_count') return tokenCount(frame);
+  return undefined;
+}
+
+/**
+ * The line as records, send proofs, and what it says of the turn. `offset` is where the line begins in the file: the
+ * id of a line that carries no id of its own. `context` is the turn the reader is inside; the answer carries the next.
+ */
+export function interpretLine(record: Json, offset: number, context: TurnContext): Interpreted | undefined {
+  const type = record.type;
+  const payload = asObject(record.payload) ?? {};
+  const kind = asString(payload.type);
+  const frame: Frame = { payload, at: asInstant(record.timestamp), offset, context };
+
+  if (type === 'event_msg') return eventMessage(kind, frame);
+  if (type === 'response_item') return responseItem(kind, frame);
+
+  if (type === 'turn_context') {
+    // The turn's id again, ahead of the prompt: it is how a reader that joined mid-turn learns which turn it is in.
+    const turn = usableTurnId(payload.turn_id);
+    return turn === undefined || turn === context.turn
+      ? undefined
+      : { records: [], proofs: [], context: { turn, proved: false } };
+  }
+
+  if (type === 'compacted') {
+    // The harness rewrote its context. It says nothing of whose turn it is: compaction runs inside a turn.
+    const window = asString(payload.window_id);
+    return {
+      records: [
+        {
+          recordId: window === undefined ? positional(offset) : `compacted:${window}`,
+          kind: 'turn',
+          text: 'compaction',
+          ...(context.turn === undefined ? {} : { turnId: context.turn }),
+          ...stamp(frame.at),
+        },
+      ],
+      proofs: [],
+      ...stamp(frame.at),
+      context,
+    };
+  }
+  return undefined;
+}

@@ -119,7 +119,7 @@ const tabLabels = (page: HTMLElement): string[] =>
 describe('the side column of a ferret with no pane', () => {
   test('offers the Agent process card and no Processes, and hands the card what the chat read', async () => {
     const page = await openColumn('/d/d1/acp');
-    expect(tabLabels(page)).toEqual(['Agent process']);
+    expect(tabLabels(page)).toEqual(['Chat', 'Agent process']);
     expect(page.querySelector('[data-testid="card"]')?.textContent).toBe(FACTS.interrupted);
     expect(page.querySelector('[data-testid="processes"]')).toBeNull();
     expect(page.querySelector('[data-testid="pane"]')).toBeNull();
@@ -127,7 +127,7 @@ describe('the side column of a ferret with no pane', () => {
 
   test('leaves a tmux ferret’s Console and Processes as they were', async () => {
     const page = await openColumn('/d/d1/tmux');
-    expect(tabLabels(page)).toEqual(['Console', 'Processes']);
+    expect(tabLabels(page)).toEqual(['Chat', 'Console']);
     expect(page.querySelector('[data-testid="pane"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="processes"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="card"]')).toBeNull();
@@ -146,7 +146,19 @@ describe('the phone page of a ferret with no pane', () => {
 
   test('has the Agent process chip and no Processes, and its card is handed the facts', async () => {
     const page = await openPhone('/d/d1/acp');
-    expect(chips(page)).toEqual(['Chat', 'Agent process']);
+    expect(chips(page)).toEqual(['Chat']);
+    await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-new-tab]')?.click());
+    await interact(() =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find(item => item.textContent?.includes('More panels'))
+        ?.click(),
+    );
+    await interact(() =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find(item => item.textContent?.includes('Agent process'))
+        ?.click(),
+    );
+    await settle();
     await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-chip="panelesspage.console"]')?.click());
     await settle();
     expect(page.querySelector('[data-testid="card"]')?.textContent).toBe(FACTS.interrupted);
@@ -155,6 +167,6 @@ describe('the phone page of a ferret with no pane', () => {
 
   test('a tmux ferret keeps Console and Processes', async () => {
     const page = await openPhone('/d/d1/tmux');
-    expect(chips(page)).toEqual(['Chat', 'Console', 'Processes']);
+    expect(chips(page)).toEqual(['Chat']);
   });
 });

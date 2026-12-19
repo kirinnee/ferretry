@@ -10,7 +10,14 @@ import {
   targetEvents,
   type TaskContext,
 } from '../../../daemon/lib/board/index.ts';
-import { blockCycle, freeDependency, freeWorldBlock, putWorldBlock } from '../../../daemon/lib/work/blocks-service.ts';
+import {
+  blockCycle,
+  cycleCheck,
+  freeDependency,
+  freeWorldBlock,
+  putWorldBlock,
+} from '../../../daemon/lib/work/blocks-service.ts';
+import { effectiveBlocks } from '../../../daemon/lib/work/holds.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../board/support.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -282,6 +289,36 @@ describe('a cycle of open blocks is refused at write', () => {
   });
 });
 
+describe('the cycle rule is one lazy view per board (round 9)', () => {
+  test('a card is read at most once however many questions are asked, and a card no walk reaches is never read', () => {
+    // Arrange: F1 -> F2 -> F3, and F4..F50 that nothing reaches.
+    const tasks = [
+      boardTask({ id: 'F1', dependsOn: [dep('F2', 'build-after')] }),
+      boardTask({ id: 'F2', dependsOn: [dep('F3', 'done-after')] }),
+      boardTask({ id: 'F3' }),
+      ...Array.from({ length: 47 }, (_, n) => boardTask({ id: `F${String(n + 4)}` as Task['id'] })),
+    ];
+    const read: string[] = [];
+    const check = cycleCheck(index(...tasks), (task, board) => {
+      read.push(task.id);
+      return effectiveBlocks(task, board);
+    });
+
+    // Act
+    const answers = [
+      check('F3', { id: 'F1' }),
+      check('F3', { id: 'F1' }),
+      check('F1', { id: 'F3' }),
+      check('F9', { id: 'F2' }),
+      check('F3', { id: 'nothing' as Task['id'] }),
+    ];
+
+    // Assert
+    expect(answers).toEqual(['&F3 -> &F1 -> &F2 -> &F3', '&F3 -> &F1 -> &F2 -> &F3', null, null, null]);
+    expect(read.toSorted()).toEqual(['F1', 'F2', 'F3']);
+  });
+});
+
 describe('the actions', () => {
   const context = (all: BoardIndex): TaskContext => ({
     now: NOW,
@@ -345,7 +382,54 @@ describe('the actions', () => {
     ).toThrow('&F1 -> &F2 -> &F1');
   });
 
-  test('the older spelling keeps its own full-graph cycle walk', () => {
+  test.each(['done-after', 'shipped'])(
+    'the %s writer sees a stored hold after undepend, and still sees it once the legacy child closes (it can reopen)',
+    until => {
+      const parent = workTask({
+        discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F2'] } },
+      });
+      const child = boardTask({ id: 'F2' });
+      const action = { action: 'depend', task: { id: 'F1' }, until };
+      expect(() => run(child, action, [parent])).toThrow('&F2 -> &F1 -> &F2');
+      expect(() => run({ ...child, laneId: 'closed' }, action, [parent])).toThrow('&F2 -> &F1 -> &F2');
+    },
+  );
+
+  // 3492 round 8 #2: the hold survives the child's close, so the cycle is refused at the write that would add it.
+  test('a closed legacy fan-out child cannot be made to wait on its parent, so reopening it never closes a loop', () => {
+    const parent = workTask({
+      discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F2'] } },
+    });
+    const closed = boardTask({ id: 'F2', laneId: 'closed' });
+    expect(() => run(closed, { action: 'depend', task: { id: 'F1' }, until: 'done-after' }, [parent])).toThrow('cycle');
+  });
+
+  describe('reopen of a dropped child brings its recorded hold back, under the one cycle rule', () => {
+    const dropped = { reason: 'not needed', at: NOW };
+    const reopen = { action: 'reopen', to: 'todo', reason: 'needed after all', ask: { text: 'again', source: 'chat' } };
+    const parent = (): Task =>
+      workTask({
+        discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F2'] } },
+      });
+
+    test('refuses a reopen that would close a loop, naming it like depend does', () => {
+      // F2 waits on F1 (written while F2 was dropped, so the hold did not count); reopening F2 revives F1 -> F2.
+      const child = boardTask({ id: 'F2', dropped, dependsOn: [dep('F1', 'done-after')] });
+      expect(() => run(child, reopen, [parent()])).toThrow('that dependency would close a cycle: &F1 -> &F2 -> &F1');
+    });
+
+    test('reopens when no loop would close, and when the dropped task has no holder', () => {
+      const clean = boardTask({ id: 'F2', dropped });
+      expect(run(clean, reopen, [parent()]).dropped).toBeNull();
+      expect(run(clean, reopen, []).dropped).toBeNull();
+    });
+
+    test('an ordinary reopen of a task that is not dropped asks nothing of the graph', () => {
+      const child = boardTask({ id: 'F2', laneId: 'closed', dependsOn: [dep('F1', 'done-after')] });
+      expect(run(child, reopen, [parent()]).laneId).toBe('todo');
+    });
+  });
+  test('the older spelling shares the effective cycle walk', () => {
     const f2Waits = boardTask({ id: 'F2', dependsOn: [dep('F1', 'shipped')] });
     expect(() => run(boardTask({ id: 'F1' }), { action: 'depend', task: { id: 'F2' } }, [f2Waits])).toThrow('cycle');
   });

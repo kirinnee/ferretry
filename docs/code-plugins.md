@@ -106,6 +106,8 @@ an added plugin cannot take a built-in id.
 `whatChanged`, `osLimits` (default false), `loadsCodeAtRunTime` (default false) and `programs` (programs it may start; naming any is a red flag and lets the build keep `Bun.spawn` and `child_process`). `plugin.yaml` is **generated** from the manifest after every
 approval (a listing for the registry, written next to the folder, left out of the hash); it is never hand-written.
 
+Two more optional fields belong to **built-in** plugins only, because only they can be in simple mode's fixed chat set ([simple-mode.md](simple-mode.md)): `chatSet: true` keeps the plugin on when simple mode turns every other plugin off, and `simpleModeUi: 'hidden'` (with `chatSet`) leaves its **UI** out of the app on a machine in simple mode: every screen, panel, settings tab and renderer its manifest's `ui` section declares, while its daemon half, its routes and the shell parts its app half gives the app (the carriers, the pairing walk) are untouched. The daemon says it booted in simple mode on `GET /v1/plugins` (`simpleMode: true`), and the app's one listing of what a person is offered (`ShellRuntime.listedSurfaces`) does the leaving out. An added plugin's manifest is read for its known fields only, so neither means anything there: an added plugin is never in the chat set.
+
 ## The folder
 
 ```text
