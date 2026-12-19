@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import should from 'should';
 import { PROTECTED_PATHS_VARIABLE } from '../../support/ambient-session.ts';
+import { rootRefusal } from '../../../../../../../scripts/test/tmux-sweep.ts';
 
 const SWEEP = resolve(import.meta.dir, '../../../../../../../scripts/test/tmux-sweep.ts');
 const TMUX = Bun.which('tmux');
@@ -75,6 +76,18 @@ describe('the run’s tmux sweep', () => {
     // Assert
     should(code).equal(2);
     should(said).match(/refusing to sweep: .* is not inside a temporary directory — nothing was killed/u);
+  });
+
+  it('should accept a run root under the base swept.sh was told to use (FY_TEST_TMP_BASE), and still refuse the base itself or `/`', () => {
+    // Act
+    const base = resolve(import.meta.dir);
+    const under = join(base, 'run-root');
+
+    // Assert — a base outside every system temporary folder makes a root strictly inside it disposable
+    should(rootRefusal(under, [], tmpdir(), base)).be.undefined();
+    should(rootRefusal(base, [], tmpdir(), base)).match(/is not inside a temporary directory/u);
+    should(rootRefusal(under, [], tmpdir(), '/')).match(/is not inside a temporary directory/u);
+    should(rootRefusal(under, [], tmpdir(), undefined)).match(/is not inside a temporary directory/u);
   });
 
   it('should refuse a root that holds a protected home, and leave the server in it running', async () => {
