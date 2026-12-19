@@ -47,6 +47,7 @@ import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
 import { LoginRecovery } from './tools/recovery.ts';
+import { MACHINE_WINDOW, type MachineWindowPorts, machineSignIn } from './tools/machine-window.ts';
 import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
 import { SealedPages } from './sealed/page-guards.ts';
@@ -421,9 +422,22 @@ export function buildBrowsers(
         if (ended === 'timeout') return 'timeout';
         return (await vault.inputState(made.value).catch(() => undefined)) === 'delivered' ? 'answered' : 'refused';
       });
-      return { outcome: 'asked', settled };
+      return { outcome: 'asked', settled, request: String(made.value) };
     },
   });
+  const machineWindow: MachineWindowPorts = {
+    allowed: async ferret => (await policy.allows(ferret, 'browser')) === true,
+    // The ferret's session, the profile's identity, opened `local`: not the ferret's page, so it never lists or drives it.
+    open: async ({ ferret, identity, url }) => {
+      const page = await pages.openPage(ferret, MACHINE_WINDOW, { url, openedBy: { by: 'local' }, identity });
+      return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
+    },
+    close: async (ferret, page) => {
+      await pages.closePage(ferret, page).catch(() => undefined);
+    },
+    control: (ferret, page, lifetime) => tools.machineControl(ferret, page, lifetime),
+    recovery,
+  };
   const tools = new BrowserTools({
     browser: pages,
     recovery,
@@ -533,6 +547,7 @@ export function buildBrowsers(
             ? {
                 copy: secureCopy,
                 profiles: { profileOf: (ferret: FerretId, key: string) => pages.profileOf(ferret, key) },
+                signIn: { run: async ask => await machineSignIn(machineWindow, ask) },
                 pageAddressOf: async (ferret: FerretId, name: string) => await tools.pageAddressOf(ferret, name),
                 identities: {
                   guide: (guide: BrowserIdentityGuide) => {

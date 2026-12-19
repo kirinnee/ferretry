@@ -2,6 +2,7 @@ import type { InputRaise } from '@ferretry/core-vault/contract';
 import type { ActRunner } from '@ferretry/kernel/contract';
 import { loginAddress } from '../challenges/recognise.ts';
 import type {
+  BrowserClearedSignIn,
   BrowserIdentityGuide,
   BrowserLoginFacts,
   BrowserRecoveryAct,
@@ -67,6 +68,20 @@ const VERIFY_TRIES = 4;
 export interface RecoveryRaised {
   readonly outcome: 'filled' | 'asked' | 'refused';
   readonly settled: Settled;
+  /** The owner's request, once one is open: its id, for the machine's own sign-in to tell the ferret (names the request, never a value). */
+  readonly request?: string;
+}
+
+/**
+ * How one recovery came out, for a caller that needs more than a sentence (the machine's own window, W1-14): `signed-in`
+ * only on the identity observer's fresh proof; `waiting` while the owner has a request or the page; `stopped` for anything
+ * else it could not do; `nothing` when no login was showing, which proves nothing about being signed in.
+ */
+export interface RecoveryResult {
+  readonly kind: 'signed-in' | 'waiting' | 'stopped' | 'nothing';
+  readonly say: string | undefined;
+  /** The open request's id, for `waiting` on a card. */
+  readonly request?: string;
 }
 
 export interface LoginRecoveryPorts {
@@ -108,7 +123,18 @@ export interface LoginRecoveryAsk {
   readonly identity: string;
   readonly from: string;
   readonly origin: string;
+  /** Only the machine's own window sets it: the sign-ins the owner cleared. A step that raises any other sign-in stops. */
+  readonly cleared?: BrowserClearedSignIn;
 }
+
+/** What a finished stretch means to a caller: only a verified wall-gone is `signed-in`; an open owner part is `waiting`. */
+const resultOf = (segment: Segment): RecoveryResult => {
+  if (segment.signedIn === true) return { kind: 'signed-in', say: segment.say };
+  if (segment.say === undefined) return { kind: 'nothing', say: undefined };
+  return segment.until !== undefined && segment.request !== undefined
+    ? { kind: 'waiting', say: segment.say, request: segment.request }
+    : { kind: 'stopped', say: segment.say };
+};
 
 /** The turn ended (released, or dropped at its hold limit) while the recovery was waiting on the owner. */
 const lost = (run: Run): boolean => run.turn.live?.() === false;
@@ -139,6 +165,9 @@ interface Turn {
   readonly live?: () => boolean;
 }
 
+const UNCLEARED =
+  'Sign-in recovery stopped: the next sign-in is not one the owner allowed for this request. Nothing more was pressed, typed or raised. Read the page.';
+
 const TURN_ENDED =
   'Sign-in recovery stopped: its turn on this browser profile ended before it could go on. Nothing more was pressed, typed or raised. Read the page.';
 
@@ -166,6 +195,9 @@ interface Run {
 interface Segment {
   readonly say: string | undefined;
   readonly until?: Settled;
+  /** The wall was gone AND the identity observer vouched for it since this recovery began. */
+  readonly signedIn?: true;
+  readonly request?: string;
 }
 
 /** A recovery under way for one (profile, sign-in root): `owner` once it waits on the owner's request. */
@@ -222,20 +254,38 @@ export class LoginRecovery {
 
   /** Signs the page back in when it shows a login the graph holds; the line to tell the ferret, or nothing to say. */
   async recover(ask: LoginRecoveryAsk, control: RecoveryControl): Promise<string | undefined> {
+    return (await this.signIn(ask, control)).say;
+  }
+
+  /**
+   * {@link recover}, with how it came out. `over` is called exactly once when the whole recovery is over, whichever way it
+   * ends (at once, or after the owner's part settles): the machine's own window closes there. It never throws.
+   */
+  async signIn(ask: LoginRecoveryAsk, control: RecoveryControl, over?: () => Promise<void>): Promise<RecoveryResult> {
+    const finish = async (result: RecoveryResult): Promise<RecoveryResult> => {
+      await over?.().catch(() => undefined);
+      return result;
+    };
+    const nothing = (say?: string): RecoveryResult => ({ kind: 'nothing', say });
     const guide = this.ports.guide();
-    if (guide === undefined) return undefined;
+    if (guide === undefined) return await finish(nothing());
     // Only the page's live SHARED profile, and only the one that holds this site: incognito and throwaway pages never heal.
     const profile = await this.ports.profileOf(ask.sessionId, ask.page).catch(() => undefined);
-    if (profile === undefined || profile !== ask.identity) return undefined;
+    if (profile === undefined || profile !== ask.identity) return await finish(nothing());
     // The canonical sign-in ROOT, resolved before anything queues: two sites under one provider are one recovery.
     const root =
       (await guide.root?.({ identity: ask.identity, from: ask.from }).catch(() => undefined)) ?? `site:${ask.from}`;
     const key = JSON.stringify([profile, root]);
     const under = this.active.get(key);
     if (under !== undefined)
-      return under.owner
-        ? `Sign-in recovery for ${ask.from} is already under way on this browser profile (one sign-in, one request to the owner). Nothing more was started or asked; wait for it.`
-        : undefined;
+      return await finish(
+        under.owner
+          ? {
+              kind: 'stopped',
+              say: `Sign-in recovery for ${ask.from} is already under way on this browser profile (one sign-in, one request to the owner). Nothing more was started or asked; wait for it.`,
+            }
+          : nothing(),
+      );
     const mine: Active = { owner: false };
     // Registered before any await below, so two overlapping acts cannot both pass.
     this.active.set(key, mine);
@@ -245,7 +295,7 @@ export class LoginRecovery {
       // A page that needs nothing neither waits for the profile's turn nor takes it: only a login wall queues.
       if (!(await this.needsSignIn(guide, ask, control))) {
         end();
-        return undefined;
+        return await finish(nothing());
       }
       // One login at a time per profile: this one starts when its turn comes, or says why it did not. It reads the page
       // and asks again once it has the turn, so a ferret that waited finds a profile the other one signed in.
@@ -254,7 +304,7 @@ export class LoginRecovery {
         .catch(() => undefined)) ?? { release: () => undefined };
       if ('refused' in lease) {
         end();
-        return lease.refused;
+        return await finish({ kind: 'stopped', say: lease.refused });
       }
       const turn: Turn = lease;
       held = turn;
@@ -274,7 +324,7 @@ export class LoginRecovery {
       if (first.until === undefined) {
         turn.release();
         end();
-        return first.say;
+        return await finish(resultOf(first));
       }
       // The owner is acting (a card is open, a page is handed over): the recovery, its turn and its state go on until
       // that settles, then the live page is read again.
@@ -282,11 +332,13 @@ export class LoginRecovery {
       void this.resume(guide, ask, run, first.until, () => {
         turn.release();
         end();
+        void over?.().catch(() => undefined);
       });
-      return first.say;
+      return resultOf(first);
     } catch (error) {
       held?.release();
       end();
+      await over?.().catch(() => undefined);
       throw error;
     }
   }
@@ -368,7 +420,9 @@ export class LoginRecovery {
           say: 'Sign-in recovery stopped: the provider click landed outside the authorized sign-in destination. Read the page.',
         };
       const act = await guide.next({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, facts });
-      if (act.do === 'none') return { say: run.did === 0 ? undefined : await this.ended(guide, ask, facts, run) };
+      if (act.do === 'none') return run.did === 0 ? { say: undefined } : await this.ended(guide, ask, facts, run);
+      if (act.do === 'raise' && ask.cleared !== undefined && !ask.cleared.nodes.includes(act.signIn))
+        return { say: UNCLEARED };
       if (lost(run)) return { say: TURN_ENDED };
       // A login wall is showing: the page is signed out, so any earlier "signed in" proof for it is void.
       await guide.walled?.({ page: ask.page, identity: ask.identity, host: ask.from }).catch(() => undefined);
@@ -416,6 +470,7 @@ export class LoginRecovery {
         return {
           say: `Sign-in recovery reached the login at ${facts.host}. No standing rule covers it, so the owner has an input request to answer; wait with input_wait. Nothing was typed.`,
           until: raised.settled,
+          ...(raised.request === undefined ? {} : { request: raised.request }),
         };
       }
       if (raised.outcome === 'refused')
@@ -429,7 +484,7 @@ export class LoginRecovery {
     ask: LoginRecoveryAsk,
     facts: BrowserLoginFacts,
     run: Run,
-  ): Promise<string> {
+  ): Promise<Segment> {
     // VERIFIED only: the live page is the site again with nothing left to do, AND the identity observer saw this page signed
     // in there. A same-site wall with no field and no recognised next action is still a wall; a page with no login control
     // is not proof either. Neither is ever logged as a success.
@@ -441,7 +496,9 @@ export class LoginRecovery {
       !facts.passwordForm &&
       !facts.verify;
     if (clear && !(await this.verified(guide, ask, run)))
-      return `Sign-in recovery stopped at ${facts.host}: no login is showing, but Ferretry could not confirm you are signed in, so nothing was logged. Read the page.`;
+      return {
+        say: `Sign-in recovery stopped at ${facts.host}: no login is showing, but Ferretry could not confirm you are signed in, so nothing was logged. Read the page.`,
+      };
     const back = clear;
     // Never silent: Accounts puts the sign-back-in on the security log (names only). A log that cannot take it is said so.
     const logged =
@@ -452,8 +509,11 @@ export class LoginRecovery {
           )
         : true;
     return back
-      ? `${ask.from} had logged out; it is signed back in (identity ${ask.identity}).${logged ? '' : ' The security log could not take a note of it.'}`
-      : `Sign-in recovery stopped at ${facts.host}. Read the page.`;
+      ? {
+          say: `${ask.from} had logged out; it is signed back in (identity ${ask.identity}).${logged ? '' : ' The security log could not take a note of it.'}`,
+          signedIn: true,
+        }
+      : { say: `Sign-in recovery stopped at ${facts.host}. Read the page.` };
   }
 
   /** The identity observer's word that this page is signed in at the site, asked a few times: its notice may land just after the page. */

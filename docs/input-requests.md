@@ -1878,7 +1878,7 @@ as a call error, never ignored), and the answer is one of three, holding names a
 | ----------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `signed-in` | the account (id, label) and the profile | the chain's every sign-in is already live in the ferret's browser profile                                                       |
 | `waiting`   | the request id                          | an account on the chain is Ask first and not yet covered: one request under the chain's root ([grant](#the-just-in-time-grant)) |
-| `stopped`   | the login, the step, why                | the call, the cap, the account, the switch (Never), the chain, the request, or the run (see the GAP)                            |
+| `stopped`   | the login, the step, why                | the call, the cap, the account, the switch (Never), the chain, the request, or the run (the machine's window could not finish)  |
 
 - **Which account.** The owner's remembered pick (project, folder, site line: `chosenSignIn`) always wins; a ferret's words never
   override it. The switch comes first: Never is not "on", so words cannot reach it, and a remembered pick that names a Never account
@@ -1888,18 +1888,24 @@ as a call error, never ignored), and the answer is one of three, holding names a
   `agent`. Until W1-1 merges every ferret signs in under `agent`. One account per site per profile: a profile already signed in at the
   site as ANOTHER account stops at `chain`.
 - **The switch decides** (`JustInTimeGrants.need`, the first production caller): Use automatically → go; Ask first → the one
-  just-in-time grant request for the chain; Never → stopped; strength `off` → go.
+  just-in-time grant request for the chain; Never → stopped; strength `off` → go. **"Go" means the machine runs it** (next bullet).
+- **The machine runs it, in its own window (W1-14).** A cleared sign-in is not reported as done: Browsers opens ITS OWN page in the profile
+  (never the ferret's page), the profile's login turn is taken, the existing recovery runs there (the saved login typed only through the
+  Vault's own request, the rules engine and every kept check unchanged), the identity observer must vouch for it since this run began,
+  and the window closes ([browser-mode.md](browser-mode.md#the-machines-own-window-sign_in)). `signed-in` is only that proof;
+  `waiting` carries the owner's open request id; anything the machine cannot do is `stopped` at `run` with a fixed sentence, the page
+  handed to the owner where a passkey or verification is asked. No result holds a username, a value or page text.
 - **Capped per ferret: 10 calls an hour** (a sliding window, memory only; a refused call counts, so a stopped ferret cannot call for free).
   The 11th is `stopped` at `limit`.
-- **A tool** (`sudo`): the account is chosen the same way and a Never account stops it, then it stops at `run`: a terminal signs in at the
-  program's own password prompt (`terminal_request_input`), which the machine does not run for it yet.
+- **A tool** (`sudo`): the account is chosen the same way and a Never account stops it, then it stops at `run`: **no terminal sign-in is built**,
+  so nothing runs and it never reaches `JustInTimeGrants.need`; a terminal signs in at the program's own password prompt
+  (`terminal_request_input`). When one is built it must go through `need` first.
 - **Audit and redaction.** Each call is one `agent.tool` line (the tool and ids, never a value); every sentence goes through the vault redactor.
-- **GAP (W1-14): the machine does not run the sign-in yet.** "The machine runs the sign-in in its own window of the profile" is the next
-  piece. Until then a cleared sign-in (Use automatically, a yes already given, or strength off) is **`stopped` at `run`**, with words that send
-  the ferret down the existing path (`browser_open`, then the Vault's input on the page), and is NEVER reported as `signed-in`:
-  `signed-in` is only said when the profile already holds the sign-in.
-- **GAP: the always-on agent instruction does not mention `sign_in` yet.** The tool's own description carries it; the one-line addition to
-  the fixed prompt waits for W1-14, because that prompt is pinned by every launch golden and `sign_in` is not yet the whole path.
+- **GAP: the always-on agent instruction names `sign_in` but a terminal sign-in is not built.** The fixed prompt says "To sign in to a site, call sign_in;
+  never type a password"; it says nothing of tools, because `sign_in { tool }` is always `stopped`.
+- **GAP: the saved-login fill still goes through the existing rules engine.** The machine's window raises the Vault's ordinary input request, so a
+  just-in-time yes does not itself type the password: with no standing rule the owner's input request is the `waiting` answer. The two meet when
+  the standing rules are removed (W1-12).
 
 ## Who reads the terminal
 
