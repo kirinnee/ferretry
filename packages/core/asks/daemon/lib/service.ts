@@ -149,6 +149,8 @@ export interface AsksServiceDeps {
 const APPLY_DEADLINE_MS = 30_000;
 /** How much longer than the apply deadline a round may be answering before an expiry settles it with its raiser itself. */
 const SETTLE_MARGIN_MS = 30_000;
+/** The longest the expiry sweep waits for one raiser's `apply` of an overdue round: short, so one dead raiser costs a sweep seconds, not a minute. */
+const SETTLE_DEADLINE_MS = 5_000;
 
 /** What a decision wants committed: the statements, the marks and effects that ride in the same transaction, and what to publish afterwards. */
 interface Decision {
@@ -1046,10 +1048,11 @@ export class AsksService {
   }
 
   /**
-   * Called INSIDE the ask's queue (an expiry): a round whose answer has been out for longer than the apply deadline plus a margin is
-   * settled with its raiser now, exactly as a restart settles a left-over one (the raiser applies it at most once by its answer id), so an
-   * `apply` that never came back cannot keep the round answering for ever. `true` when the round is no longer answering; `false` when it
-   * is still (young, or the raiser still has not answered: the next call asks again).
+   * The expiry sweep's way of freeing a round whose answer has been out longer than the apply deadline plus a margin: it asks the raiser
+   * to apply it AGAIN (by the same answer id, which the raiser applies at most once, exactly as a restart does), OUTSIDE the ask's queue
+   * and within a SHORT deadline, so a raiser that never answers costs the sweep seconds and holds no ask (nor any later Request's expiry)
+   * back. The outcome is recorded inside the queue: applied -> answered, refused -> open again. `true` when the round is no longer
+   * answering; `false` when it is still (young, no raiser to ask, or the raiser has still not answered: the next sweep asks again).
    */
   async settleOverdue(ref: AskRef): Promise<boolean> {
     const row = await this.#deps.store.ask(askNumber(ref));
@@ -1058,14 +1061,47 @@ export class AsksService {
     if (pending === undefined) return true;
     const waited = Date.parse(this.#deps.clock.now()) - Date.parse(pending.at);
     if (waited <= (this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS) + SETTLE_MARGIN_MS) return false;
-    // This process has been "landing" the attempt all that time: it is as good as left over, and is applied again by the same answer id.
-    this.#owned.delete(row.id);
-    try {
-      await this.#settle(row);
-    } catch {
-      return false;
-    }
+    const source = this.#sources.get(row.raiser);
+    if (source?.apply === undefined) return false;
+    const outcome = await this.#reapply(source.apply, {
+      answerId: pending.answerId,
+      ask: ref,
+      by: pending.by,
+      answer: pending.answer,
+      at: pending.at as Instant,
+      ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+    });
+    if (outcome === 'silent') return false;
+    await this.#single(row.id, async () => {
+      const fresh = await this.#deps.store.ask(row.id);
+      if (fresh !== undefined) await this.#resolve(fresh, ref, pending, outcome);
+    });
     return (await this.#pendingAnswer(row.id)) === undefined;
+  }
+
+  /** One `apply` of a left-over answer within the short sweep deadline: what the raiser said, or `silent` when it did not say in time. */
+  async #reapply(
+    apply: NonNullable<AskSourceV2['apply']>,
+    applying: ApplyingAnswer,
+  ): Promise<'applied' | 'refused' | 'silent'> {
+    let cancel: (() => void) | undefined;
+    const timedOut = new Promise<'silent'>(resolve => {
+      cancel = this.#deps.clock.after(
+        Math.min(this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS, SETTLE_DEADLINE_MS),
+        () => resolve('silent'),
+      );
+    });
+    const asked = Promise.resolve()
+      .then(() => apply(applying))
+      .then(
+        value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
+        () => 'refused' as const,
+      );
+    try {
+      return await Promise.race([asked, timedOut]);
+    } finally {
+      cancel?.();
+    }
   }
 
   /** The answer a round of this agenda is applying, if any. */

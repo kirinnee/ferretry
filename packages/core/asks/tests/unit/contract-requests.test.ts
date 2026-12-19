@@ -12,6 +12,7 @@ import {
   LEAD_CANNOT_ANSWER,
   LEAD_CANNOT_CLOSE,
   daemonMayJoin,
+  SHARED_KEY_PROMOTION,
   expiryAnswer,
   ferretExpiry,
   isYes,
@@ -151,10 +152,10 @@ describe('what the fields must fit', () => {
     expect(LEAD_CANNOT_CLOSE).toContain('A lead cannot close a Request');
   });
 
-  test('a daemon part joins only what a part raised or a lead promoted, never a ferret’s own raise', () => {
-    expect(daemonMayJoin(null, {})).toBe(true);
-    expect(daemonMayJoin('f-1', { promotedBy: 'f-lead' })).toBe(true);
-    expect(daemonMayJoin('f-1', {})).toBe(false);
+  test('a daemon part joins ONLY what a part raised: a ferret’s row, promoted by its lead or not, never shares a yes with it', () => {
+    expect(daemonMayJoin(null)).toBe(true);
+    expect(daemonMayJoin('f-1')).toBe(false);
+    expect(SHARED_KEY_PROMOTION).toContain('sign-in');
   });
 
   test('a ferret’s expiry is kept at a day: a shorter one as it is, a longer one at the bound', () => {

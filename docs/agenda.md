@@ -54,10 +54,12 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
 - **One per problem.** A raise with the key an open Request holds **joins** it: the waiting ferret is added and the same id comes back
   (`joined`). Everything that makes or joins a Request runs in one queue per key. A late joiner is `covered` only when the owner's last act CHOSE a yes option
   (never a refusal, a got-it, a form, a dismissal or any other option), and only until the Request expires. A ferret joins only a Request it is party to
-  (its raiser, a waiting ferret, or in the lineage of one) or a shared key (`signin:`); any other ferret's raise is its own Inbox item. **A fixed part never
-  joins a row a ferret raised and no lead promoted** (problem keys are free text a ferret chooses, and a sign-in key is predictable): it raises its OWN Request,
-  both may share the key, and the lookup walks the rows oldest first and SKIPS the ones the joiner may not join. So a ferret's question is never lifted into the
-  Requests, and the owner's yes to it never marks the part's raise `covered`. A ferret's raise waits at most 24 hours (`expiresAt` is kept there), so a stale
+  (its raiser, a waiting ferret, or in the lineage of one) or, on a key shared by design (`signin:`), the row the logins part raised; any other ferret's raise,
+  a sign-in raise included, is its own row. **The one rule: a fixed part (and the owner's own path) joins ONLY a row a daemon part raised.** A row a ferret
+  raised, promoted by its lead or not, NEVER shares a yes with a part (problem keys are free text a ferret or its lead chooses, `signin:` and `warden:npm-publish`
+  alike): the part always makes its OWN Request, both may hold the key, and the lookup walks the rows oldest first and SKIPS the ones the joiner may not join.
+  A promotion moves a ferret's row to the owner's Requests and nothing more, and **a promotion onto a sign-in key is refused** (only the logins part raises
+  one). So a ferret's question is never lifted into the Requests, and the owner's yes to it never marks the part's raise `covered`. A ferret's raise waits at most 24 hours (`expiresAt` is kept there), so a stale
   row of its own holds nothing for long.
 - **Expiry.** The sweep is the job that already wakes snoozes (`asks-wake`, every 30 s); there is no second timer. In the ask's own queue and ONE
   transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`), moves the
@@ -65,8 +67,9 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
   nothing. The agenda stays open: **the owner can still answer it in the Inbox.**
 - **Nothing says yes for the owner.** A choice round names its yes options (`yes`), a default can never be one, and the rule is re-checked on EVERY write of the
   round (a promotion, the raiser's whole write, the round after a reply): a round that drops an option the Request names is refused. The sweep skips a Request
-  whose round is answering (the owner's answer is still being applied), so a default never follows a yes; a round that has been answering longer than the apply
-  deadline plus 30 s is settled with its raiser right there, as a restart settles one, so the default is never stuck behind an `apply` that never came back.
+  whose round is answering (the owner's answer is still being applied), so a default never follows a yes and a stuck row never holds the head of the sweep; a round
+  that has been answering longer than the apply deadline plus 30 s is settled with its raiser by the sweep, as a restart settles one, outside the ask's queue,
+  within 5 s and once per raiser per sweep, so one raiser that never answers cannot hold back any other Request's expiry.
 - **Only the owner answers one.** A lead cannot answer or snooze a Request (one in the Requests, or one whose default already ran), even one it promoted:
   `403 A lead cannot answer a Request`. A lead cannot promote an expired one either (`409`: its default was already applied: raise it again), and cannot
   close or dismiss a promoted or expired one (`403 A lead cannot close a Request`): that is the owner's, and the raiser keeps `end`.

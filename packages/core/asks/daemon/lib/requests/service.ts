@@ -35,6 +35,7 @@ import {
   raiserProblem,
   requestProblem,
   requireOwnerOrRaiser,
+  SHARED_KEY_PROMOTION,
   sharedProblemKey,
 } from '../../../contract/v2/index.ts';
 import { deliveryText } from '../delivery-text.ts';
@@ -47,7 +48,9 @@ import { type TopicsService, whoOf } from '../topics/service.ts';
 import { type ObjectDb, planObject } from '../topics/statements.ts';
 import {
   planDueRequests,
+  planStuckRequests,
   planKeyed,
+  type KeyedScope,
   planLastPush,
   planOpenRequests,
   setRequest,
@@ -71,6 +74,8 @@ export interface RequestsServiceDeps {
 
 /** The most expired Requests one sweep applies (the next sweep takes the rest). */
 const SWEEP_CHUNK = 200;
+/** The most raisers whose stuck rounds one sweep tries to free (one row each). */
+const STUCK_CHUNK = 10;
 /** The most Requests one list reads. */
 const LISTED = 200;
 /** The caller the daemon's own acts are recorded under (never the owner's). */
@@ -136,7 +141,7 @@ export class RequestsService {
 
   /** The topic a raise lands on: the open Request's own when the problem is already raised, else a small one made for it (D19). */
   async #topicOf(caller: string, raise: RequestRaise, requestId: string): Promise<AskId> {
-    const found = await this.#joinable(raise.request.problemKey);
+    const found = await this.#joinable(raise.request.problemKey, 'part');
     if (found?.topic_id != null) return idText(found.topic_id);
     const made = await this.deps.topics.createTopic(
       caller,
@@ -185,7 +190,7 @@ export class RequestsService {
       if (seen.digest !== digest) throw reused(requestId);
       return replayed(JSON.parse(seen.result) as Partial<RequestRaised>);
     }
-    const found = await this.#joinable(request.problemKey, who);
+    const found = await this.#joinable(request.problemKey, who.raisedBy === 'agent' ? 'any' : 'part', who);
     if (found === undefined) {
       const made = await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey, waiter);
       return { ...made, joined: false, covered: false };
@@ -196,18 +201,20 @@ export class RequestsService {
   /**
    * The Request a raise of this problem would join: the OLDEST live agenda that holds the key (open or answered, default not applied, not
    * ended, not past its expiry) that the joiner may join; a row it may not join is SKIPPED, never the end of the search.
-   * - A ferret joins only a Request it is party to (its raiser, a waiting ferret, or in the lineage of one) or a key shared by design (a sign-in).
-   * - A daemon part (and a promoting lead, who names no `who`) joins only what a daemon part raised or a lead promoted: a ferret's own
-   *   Inbox raise never holds a key against it, so a part never lifts a ferret's question into the Requests nor counts the owner's yes
-   *   to it as its own (`daemonMayJoin`). The query itself keeps only those rows, so older ferret rows cannot crowd a part's own out.
+   * - A ferret (`any`) joins only a Request it is party to (its raiser, a waiting ferret, or in the lineage of one), or, on a key shared by
+   *   design (a sign-in), the row a daemon part raised: never ANOTHER ferret's row, so each ferret's sign-in raise lands in its own row.
+   * - A daemon part (and the owner's own path, `part`) joins ONLY a row a daemon part raised (`daemonMayJoin`): a ferret's raise, promoted or
+   *   not, never shares a yes with a part. The query itself keeps only those rows, so older ferret rows cannot crowd a part's own out.
+   * - A promotion (`holder`, no `who`) looks for a row that already holds the key in the owner's Requests: a part's, or another promotion.
    */
-  async #joinable(problemKey: string, who?: ReturnType<typeof whoOf>): Promise<KeyedDb | undefined> {
-    const ferret = who?.raisedBy === 'agent';
-    const rows = await this.deps.store.rows<KeyedDb>(planKeyed(problemKey, this.deps.clock.now(), !ferret));
+  async #joinable(problemKey: string, scope: KeyedScope, who?: ReturnType<typeof whoOf>): Promise<KeyedDb | undefined> {
+    const rows = await this.deps.store.rows<KeyedDb>(planKeyed(problemKey, this.deps.clock.now(), scope));
     for (const row of rows) {
       if (row.request_json === null) continue;
       if (
-        !ferret ? daemonMayJoin(row.from_ferret, storedOf(row.request_json)) : await this.#mayJoin(who, problemKey, row)
+        scope === 'any'
+          ? await this.#mayJoin(who as ReturnType<typeof whoOf>, problemKey, row)
+          : scope === 'holder' || daemonMayJoin(row.from_ferret)
       )
         return row;
     }
@@ -215,7 +222,7 @@ export class RequestsService {
   }
 
   async #mayJoin(who: ReturnType<typeof whoOf>, problemKey: string, row: KeyedDb): Promise<boolean> {
-    if (sharedProblemKey(problemKey)) return true;
+    if (sharedProblemKey(problemKey) && daemonMayJoin(row.from_ferret)) return true;
     const ferret = who.from ?? '';
     const parties = [row.from_ferret, ...storedOf(row.request_json as string).waiting].filter(
       (party): party is string => party !== null,
@@ -270,6 +277,8 @@ export class RequestsService {
     if (row === undefined || row.kind !== 'agenda') throw new AskNotFoundError(ref);
     if (row.from_ferret === null || !(await this.deps.lineage.isLeadOf(by, row.from_ferret)))
       throw new AskForbiddenError(`only the lead of the ferret that raised ${ref} may promote it`);
+    // Only the logins part raises a sign-in: a promotion cannot put a ferret's row on a key shared by design.
+    if (sharedProblemKey(parsed.request.problemKey)) throw new AskRefusedError(SHARED_KEY_PROMOTION, 'invalid');
     return await this.#keyed(parsed.request.problemKey, () =>
       this.deps.asks.exclusive(ref, async () => {
         const seen = await this.deps.store.seen(by, requestId);
@@ -287,7 +296,7 @@ export class RequestsService {
         const before = object.request_json === null ? undefined : storedOf(object.request_json);
         if (before?.promotedBy !== undefined || before?.place === 'request')
           throw new AskRefusedError(`${ref} was already promoted: a lead promotes an agenda once`, 'invalid');
-        const holder = await this.#joinable(parsed.request.problemKey);
+        const holder = await this.#joinable(parsed.request.problemKey, 'holder');
         if (holder !== undefined && holder.ask_id !== fresh.id)
           throw new AskRefusedError(
             `${idText(holder.ask_id)} already holds that problem: raise it to join it`,
@@ -385,11 +394,21 @@ export class RequestsService {
 
   /** Applies the default of every Request whose time has come. One chunk per call; the number applied. */
   async expireDue(): Promise<number> {
+    await this.#freeStuck();
     const due = await this.deps.store.rows<{ ask_id: number }>(planDueRequests(this.deps.clock.now(), SWEEP_CHUNK));
     let applied = 0;
     for (const { ask_id } of due)
       if (await this.deps.asks.exclusive(idText(ask_id), () => this.#expire(ask_id))) applied += 1;
     return applied;
+  }
+
+  /**
+   * Frees the rounds that stayed ANSWERING past their expiry, each OUTSIDE the ask's queue with a short deadline (`settleOverdue`): one try
+   * per raiser per sweep. A round it frees (applied: answered; refused: open again) is then expired, or not, by the plan below like any other.
+   */
+  async #freeStuck(): Promise<void> {
+    const stuck = await this.deps.store.rows<{ ask_id: number }>(planStuckRequests(this.deps.clock.now(), STUCK_CHUNK));
+    for (const { ask_id } of stuck) await this.deps.asks.settleOverdue(idText(ask_id));
   }
 
   /** In the ask's queue and ONE transaction: the default as a recorded act, the move to the Inbox and the mark that it happened. */
@@ -400,13 +419,9 @@ export class RequestsService {
     const at = clock.now();
     if (row === undefined || row.state !== 'open' || object?.request_json == null || object.expired_at !== null)
       return false;
-    // The owner's answer is still being applied by the raiser: the default must not follow a yes. One that has been out longer than the
-    // apply deadline plus a margin is settled with the raiser now (as a restart would), so the default is never stuck behind it; a round
-    // that is still answering after that is looked at again by the next sweep.
-    if (object.answering !== null) {
-      if (!(await this.deps.asks.settleOverdue(idText(id)))) return false;
-      return await this.#expire(id);
-    }
+    // The owner's answer is still being applied by the raiser: the default must not follow a yes. The plan never lists such a round
+    // (`freeStuck` settles the overdue ones outside this queue), so this is only a round that began answering since the plan was read.
+    if (object.answering !== null) return false;
     const stored = storedOf(object.request_json);
     if (stored.expiresAt > at) return false;
     const ref = idText(id);

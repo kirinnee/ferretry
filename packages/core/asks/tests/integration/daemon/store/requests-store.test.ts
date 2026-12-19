@@ -4,6 +4,7 @@ import {
   planKeyed,
   planLastPush,
   planOpenRequests,
+  planStuckRequests,
 } from '../../../../daemon/lib/requests/statements.ts';
 import { human, jsonBody } from '../../../unit/daemon/routes/support.ts';
 import { CHOICE, GOT_IT, minutes, requestsRig } from '../../../unit/daemon/requests/support.ts';
@@ -24,16 +25,19 @@ const scans = (plan: readonly string[]): string[] =>
 test('the Requests’ reads and the sweep walk only their indexes', async () => {
   const shapes = [
     planKeyed('k', '2999-01-01T00:00:00.000Z'),
-    planKeyed('k', '2999-01-01T00:00:00.000Z', true),
+    planKeyed('k', '2999-01-01T00:00:00.000Z', 'part'),
+    planKeyed('k', '2999-01-01T00:00:00.000Z', 'holder'),
+    planStuckRequests('2999-01-01T00:00:00.000Z', 10),
     planOpenRequests(200),
     planDueRequests('2999-01-01T00:00:00.000Z', 200),
     planLastPush('k'),
   ];
   for (const shape of shapes) expect(scans(await planOf(shape.sql, shape.params as unknown[]))).toEqual([]);
   expect((await planOf(planKeyed('k', 'x').sql, ['k', 'x'])).join('\n')).toContain('ask_requests_problem');
-  expect((await planOf(planKeyed('k', 'x', true).sql, ['k', 'x'])).join('\n')).toContain('ask_requests_problem');
+  expect((await planOf(planKeyed('k', 'x', 'part').sql, ['k', 'x'])).join('\n')).toContain('ask_requests_problem');
   expect((await planOf(planOpenRequests(1).sql, [1])).join('\n')).toContain('ask_requests_stack');
   expect((await planOf(planDueRequests('x', 1).sql, ['x', 1])).join('\n')).toContain('ask_requests_expiry');
+  expect((await planOf(planStuckRequests('x', 1).sql, ['x', 1])).join('\n')).toContain('ask_requests_expiry');
 });
 
 test('a Request, its expiry and an agenda written before the fields all read back through the routes, and survive a restart', async () => {

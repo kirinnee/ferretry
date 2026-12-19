@@ -83,14 +83,16 @@ describe('a ferret’s raise and a daemon part’s never join each other (class:
     expect(joined).toMatchObject({ id: mine.id, joined: true });
   });
 
-  test('a promoted ferret row IS joinable by a part (its lead vouched for it), an unpromoted one is not', async () => {
+  test('a part joins no ferret row, promoted or not (round 3 re-rules the round-2 "a promoted row is joinable")', async () => {
     r.rig.leads.set('f-pj', 'f-pj-lead');
     const item = await inboxRaise('f-pj', 'k-pj');
     expect((await raise({ key: 'k-pj' })).id).not.toBe(item.id);
     expect((await promote('f-pj-lead', item.id, { problemKey: 'k-pj' })).status).toBe(400);
     const other = await inboxRaise('f-pj', 'k-pj-2');
     expect((await promote('f-pj-lead', other.id, { problemKey: 'k-pj-3' })).status).toBe(200);
-    expect(await raise({ key: 'k-pj-3', waiting: 'api-fix' })).toMatchObject({ id: other.id, joined: true });
+    const mine = await raise({ key: 'k-pj-3', waiting: 'api-fix' });
+    expect(mine).toMatchObject({ joined: false, covered: false });
+    expect(mine.id).not.toBe(other.id);
   });
 
   test('a ferret squatting a key does not block its lead’s promotion of another ferret’s item that names it', async () => {

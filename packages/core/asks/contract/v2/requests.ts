@@ -242,12 +242,17 @@ export const LEAD_CANNOT_ANSWER = 'A lead cannot answer a Request: only the owne
 export const sharedProblemKey = (key: string): boolean => key.startsWith('signin:');
 
 /**
- * Whether a DAEMON part (or the owner) raising a problem may join the agenda that holds its key: only one a daemon part raised or a lead
- * promoted. A ferret's own Inbox raise never holds a key against a daemon part (problem keys are free text a ferret chooses, and a sign-in
- * key is predictable): the part raises its OWN Request, and the owner's yes to the ferret's question never covers it.
+ * THE JOIN RULE of a keyed Request, said once: a daemon part (and the owner's own raise path) joins ONLY a row a daemon part raised
+ * (`from_ferret` is null). A row a ferret raised, promoted by its lead or not, NEVER shares a yes with a part: problem keys are free text a
+ * ferret (or its lead, in a promotion) chooses, `signin:` and `warden:npm-publish` alike, so the part always makes its OWN Request and
+ * the owner's yes to a ferret's question never covers it. A promotion moves a ferret's row to the owner's Requests and nothing more.
+ * The SQL of `planKeyed` spells this same predicate (`a.from_ferret IS NULL`) and the service calls this one on what it returns.
  */
-export const daemonMayJoin = (raisedByFerret: string | null, stored: Pick<StoredRequest, 'promotedBy'>): boolean =>
-  raisedByFerret === null || stored.promotedBy !== undefined;
+export const daemonMayJoin = (raisedByFerret: string | null): boolean => raisedByFerret === null;
+
+/** What a lead is told when it promotes a ferret's raise on a key only a daemon part may raise (a sign-in). */
+export const SHARED_KEY_PROMOTION =
+  'A sign-in key is raised by the logins part only: a lead cannot promote an agenda onto it';
 
 /** The longest a ferret's own raise may wait for its expiry (24 hours): a stale row of its own cannot hold a key for months. */
 export const FERRET_EXPIRY_MS = 24 * 60 * 60 * 1000;

@@ -19,18 +19,28 @@ export interface KeyedDb {
 /** The most agendas one key lists (the oldest first: the Request that was there before anyone shadowed its key). */
 const KEYED_LIMIT = 20;
 
+/** Which live rows of a key a caller sees: see {@link planKeyed}. */
+export type KeyedScope = 'any' | 'part' | 'holder';
+
+const SCOPE_SQL: Readonly<Record<KeyedScope, string>> = {
+  any: '',
+  part: ' AND a.from_ferret IS NULL',
+  holder: " AND (a.from_ferret IS NULL OR json_extract(r.request_json, '$.promotedBy') IS NOT NULL)",
+};
+
 /**
  * The LIVE agendas that hold a problem key (open or answered, default not applied, not ended, not past its expiry), oldest first
- * (`ask_requests_problem`, joined to its ask and its object by primary key). `daemonOnly` keeps only the rows a daemon part may join (see
- * `daemonMayJoin`: raised by a part or promoted by a lead) IN THE QUERY, so ferret rows older than a part's own Request cannot push it past the limit.
+ * (`ask_requests_problem`, joined to its ask and its object by primary key). `scope` says which rows the caller may see, IN THE QUERY, so
+ * older rows it may not join cannot push the one it may past the limit:
+ * - `any`: every live row (a ferret, which then asks its own party rules);
+ * - `part`: only rows a daemon part raised (the SQL spelling of `daemonMayJoin`);
+ * - `holder`: a part's rows and a lead's promotions, the rows that hold the key in the owner's Requests (a promotion's own check).
  */
-export const planKeyed = (problemKey: string, now: string, daemonOnly = false): Plan => ({
+export const planKeyed = (problemKey: string, now: string, scope: KeyedScope = 'any'): Plan => ({
   sql: `SELECT r.ask_id, o.topic_id, a.state, a.version, r.request_json, r.expires_at, r.expired_at, a.from_ferret, a.answer_json
         FROM ask_requests r INDEXED BY ask_requests_problem JOIN asks a ON a.id = r.ask_id JOIN ask_objects o ON o.ask_id = r.ask_id
         WHERE r.problem_key = ? AND a.state IN ('open', 'answered') AND r.expired_at IS NULL AND r.expires_at > ?
-          AND json_extract(r.request_json, '$.ended') IS NULL${
-            daemonOnly ? " AND (a.from_ferret IS NULL OR json_extract(r.request_json, '$.promotedBy') IS NOT NULL)" : ''
-          }
+          AND json_extract(r.request_json, '$.ended') IS NULL${SCOPE_SQL[scope]}
         ORDER BY r.ask_id ASC LIMIT ${KEYED_LIMIT}`,
   params: [problemKey, now],
 });
@@ -43,10 +53,25 @@ export const planOpenRequests = (limit: number): Plan => ({
   params: [limit],
 });
 
-/** The open agendas whose Request has run out of time and has not had its default applied (`ask_requests_expiry`). */
+/**
+ * The open agendas whose Request has run out of time and has not had its default applied (`ask_requests_expiry`). A round still ANSWERING
+ * is not due: its owner's answer is with the raiser, and a row stuck there must never hold the head of this plan, so one dead raiser cannot
+ * starve every later Request's expiry (see {@link planStuckRequests}, which frees such rows on their own, bounded).
+ */
 export const planDueRequests = (now: string, limit: number): Plan => ({
-  sql: `SELECT r.ask_id FROM ask_requests r INDEXED BY ask_requests_expiry JOIN asks a ON a.id = r.ask_id
-        WHERE r.expires_at <= ? AND r.expired_at IS NULL AND a.state = 'open' ORDER BY r.expires_at, r.ask_id LIMIT ?`,
+  sql: `SELECT r.ask_id FROM ask_requests r INDEXED BY ask_requests_expiry JOIN asks a ON a.id = r.ask_id JOIN ask_objects o ON o.ask_id = r.ask_id
+        WHERE r.expires_at <= ? AND r.expired_at IS NULL AND a.state = 'open' AND o.answering IS NULL ORDER BY r.expires_at, r.ask_id LIMIT ?`,
+  params: [now, limit],
+});
+
+/**
+ * The OLDEST past-expiry Request of each raiser whose round is still answering: one try per raiser per sweep, so a raiser that never
+ * answers costs one attempt (not one per stuck row), and the other raisers' rows are reached whatever its pile looks like.
+ */
+export const planStuckRequests = (now: string, limit: number): Plan => ({
+  sql: `SELECT min(r.ask_id) AS ask_id FROM ask_requests r INDEXED BY ask_requests_expiry JOIN asks a ON a.id = r.ask_id JOIN ask_objects o ON o.ask_id = r.ask_id
+        WHERE r.expires_at <= ? AND r.expired_at IS NULL AND a.state = 'open' AND o.answering IS NOT NULL
+        GROUP BY a.raiser ORDER BY min(r.ask_id) LIMIT ?`,
   params: [now, limit],
 });
 
