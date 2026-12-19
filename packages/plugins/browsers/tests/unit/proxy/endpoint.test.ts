@@ -1,8 +1,15 @@
 import { describe, it } from 'bun:test';
-import { BrowserProxySettingSchema } from '../../../contract/index.ts';
+import { BrowserProxySettingSchema, PROXY_SECRET_NAMES } from '../../../contract/index.ts';
 import should from 'should';
 import { BrowserControlError } from '../../../daemon/worker/control/policy.ts';
-import { browserProxyStatus, proxyEndpoint, resolveBrowserProxy } from '../../../daemon/proxy/endpoint.ts';
+import {
+  browserProxyStatus,
+  type ProxySecretReader,
+  type ProxySecretRefusal,
+  proxyEndpoint,
+  readProxySecrets,
+  resolveBrowserProxy,
+} from '../../../daemon/proxy/endpoint.ts';
 
 const setting = (extra: Record<string, unknown> = {}) =>
   BrowserProxySettingSchema.parse({ url: 'http://proxy.example:8080', ...extra });
@@ -89,5 +96,96 @@ describe('resolving a browser proxy', () => {
 
     // Assert
     should(act).throw(/PROXY_USER, PROXY_PASSWORD/u);
+  });
+});
+
+describe('reading the secrets a browser proxy names', () => {
+  const signedIn = setting({ username: '${secret:PROXY_USER}', password: '${secret:PROXY_PASSWORD}' });
+  const held: Readonly<Record<string, string>> = { PROXY_USER: 'alice', PROXY_PASSWORD: 's3cret-value' };
+  const reading =
+    (refusals: Readonly<Record<string, ProxySecretRefusal>> = {}): ProxySecretReader =>
+    async name => {
+      const refused = refusals[name];
+      if (refused !== undefined) return { refused };
+      return { reveal: () => held[name] ?? '' };
+    };
+
+  it('should read both secrets, so the launch can answer the proxy', async () => {
+    // Act
+    const values = await readProxySecrets(signedIn, reading(), PROXY_SECRET_NAMES);
+
+    // Assert
+    should(resolveBrowserProxy(signedIn, values).credentials).eql({ username: 'alice', password: 's3cret-value' });
+  });
+
+  it('should read nothing for a proxy that does not sign in', async () => {
+    // Act
+    const values = await readProxySecrets(setting(), reading({ PROXY_USER: 'unknown' }), PROXY_SECRET_NAMES);
+
+    // Assert
+    should(values.size).equal(0);
+  });
+
+  it('should leave out a secret the store does not hold, so the launch refuses naming it and `fy secret set`', async () => {
+    // Act
+    const values = await readProxySecrets(signedIn, reading({ PROXY_PASSWORD: 'unknown' }), PROXY_SECRET_NAMES);
+
+    // Assert
+    should(values.has('PROXY_PASSWORD')).be.false();
+    should(() => resolveBrowserProxy(signedIn, values)).throw(/fy secret set PROXY_PASSWORD/u);
+  });
+
+  it('should refuse a name Browsers may not read, naming it and the allowed names, never a value', async () => {
+    // Act
+    const act = readProxySecrets(signedIn, reading({ PROXY_USER: 'not_declared' }), PROXY_SECRET_NAMES);
+
+    // Assert
+    const error = await act.then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    should(error).be.instanceOf(BrowserControlError);
+    const message = (error as Error).message;
+    should(message).containEql('PROXY_USER');
+    should(message).containEql('PROXY_USER and PROXY_PASSWORD');
+    should(message).not.containEql('s3cret-value');
+    should(message).not.containEql('alice');
+  });
+
+  it('should refuse a name outside the proxy allowlist BEFORE the resolver runs, so no other Browsers secret can reach the proxy', async () => {
+    // Arrange
+    const other = setting({ username: '${secret:CAPSOLVER_API_KEY}', password: '${secret:PROXY_PASSWORD}' });
+    const asked: string[] = [];
+    const spy: ProxySecretReader = async name => {
+      asked.push(name);
+      return { reveal: () => 'capsolver-key-value' };
+    };
+
+    // Act
+    const error = await readProxySecrets(other, spy, PROXY_SECRET_NAMES).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    should(asked).eql([]);
+    should(error).be.instanceOf(BrowserControlError);
+    should((error as Error).message).containEql('CAPSOLVER_API_KEY');
+    should((error as Error).message).containEql('PROXY_USER and PROXY_PASSWORD');
+    should((error as Error).message).not.containEql('capsolver-key-value');
+  });
+
+  it('should refuse a secret the saved settings do not name yet, saying to save the proxy first', async () => {
+    // Act
+    const act = readProxySecrets(signedIn, reading({ PROXY_PASSWORD: 'not_configured' }), PROXY_SECRET_NAMES);
+
+    // Assert
+    await act.then(
+      () => should.fail(undefined, undefined, 'it should have refused'),
+      (caught: unknown) => {
+        should(caught).be.instanceOf(BrowserControlError);
+        should((caught as Error).message).match(/PROXY_PASSWORD.*Save the proxy/u);
+      },
+    );
   });
 });

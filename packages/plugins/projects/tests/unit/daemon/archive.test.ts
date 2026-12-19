@@ -9,7 +9,12 @@ import {
   type ProjectTombstone,
   type RegisterProjectRequest,
 } from '../../../contract/index.ts';
-import { archivedStartDecision, archivedStartMessage } from '../../../daemon/features/archive/start.ts';
+import {
+  archivedStartDecision,
+  archivedStartMessage,
+  DAMAGED_PROJECTS_START_MESSAGE,
+  startDecision,
+} from '../../../daemon/features/archive/start.ts';
 import { archiveRoute, goneGuard, registerRoute } from '../../../daemon/lib/routes.ts';
 import { fakeMachine, registryOver, testJobs } from './support.ts';
 
@@ -292,6 +297,21 @@ describe('POST /v1/projects offers a deleted board back', () => {
     expect(String(lines[0]?.event)).toContain('restored');
   });
 
+  test('a person naming a deleted id for a folder it was not offered for is refused, and nothing is made', async () => {
+    const { registry, id, store } = await withDeleted();
+    const refused = await failure(() =>
+      registerRoute(registry, testJobs())(callWith({ ...existing('/work/other'), restore: id }, {}, person)),
+    );
+    expect(refused).toMatchObject({ status: 422, code: 'project_registration_failed' });
+    expect(refused.message).toContain('Start fresh instead');
+    expect(store.file.projects).toEqual([]);
+    expect(await registry.tombstone(id)).toBeDefined();
+    const unknown = await failure(() =>
+      registerRoute(registry, testJobs())(callWith({ ...existing('/work/alpha'), restore: UNKNOWN }, {}, person)),
+    );
+    expect(unknown).toMatchObject({ status: 422 });
+  });
+
   test('starting fresh registers a new project and writes no restore line', async () => {
     const { registry, id } = await withDeleted();
     const lines: AuditDraft[] = [];
@@ -404,5 +424,27 @@ describe('a new ferret in an archived project', () => {
     const around = project('33333333-3333-4333-8333-333333333333', '/work', { archivedAt });
     expect(archivedStartDecision([around, live], { folder: '/work/live/x', by: 'owner' }).allow).toBe(true);
     expect(archivedStartDecision([around, live], { folder: '/work/else', by: 'owner' }).allow).toBe(false);
+  });
+});
+
+describe('a start when the projects file cannot be read', () => {
+  const damaged = async (): Promise<readonly ProjectInfo[]> => {
+    throw new Error('the project registry is damaged and cannot be read');
+  };
+
+  test('is refused with a sentence that names the file and the way out, not "failed while deciding"', async () => {
+    const decision = await startDecision(damaged, { folder: '/work/any', by: 'owner' });
+    expect(decision).toEqual({ allow: false, reason: DAMAGED_PROJECTS_START_MESSAGE });
+    expect(DAMAGED_PROJECTS_START_MESSAGE).toContain('state/projects/projects.json');
+    expect(DAMAGED_PROJECTS_START_MESSAGE).toContain('move the file aside');
+  });
+
+  test('lets a resume through without reading the file, and judges a readable one as before', async () => {
+    expect(await startDecision(damaged, { folder: '/work/any', by: 'resume' })).toEqual({ allow: true });
+    const old = project('22222222-2222-4222-8222-222222222222', '/work/old', {
+      archivedAt: '2026-11-07T10:00:00.000Z' as Instant,
+    });
+    expect((await startDecision(async () => [old], { folder: '/work/old', by: 'owner' })).allow).toBe(false);
+    expect((await startDecision(async () => [old], { folder: '/work/else', by: 'owner' })).allow).toBe(true);
   });
 });
