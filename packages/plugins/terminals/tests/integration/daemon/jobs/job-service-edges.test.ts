@@ -5,6 +5,7 @@ import { memoryService } from '../../../support/daemon/job-fakes.ts';
 
 const person = { by: 'person' } as const;
 const agent = { by: 'agent', sessionId: 'f1' } as const;
+const owner = { by: 'owner' } as const;
 
 describe('JobService refusals and edges', () => {
   it('should refuse an unknown ferret, an empty command and a folder that does not exist', async () => {
@@ -48,7 +49,7 @@ describe('JobService refusals and edges', () => {
     const { service, files, runtime } = memoryService();
     const job = await service.start('f1', { command: 'sleep 99' }, person);
 
-    const stopped = await service.stop('f1', job.id);
+    const stopped = await service.stop('f1', job.id, owner);
 
     should(files.stops.has(`f1/${job.id}`)).be.true();
     should(runtime.killed).deepEqual([job.id]);
@@ -60,7 +61,7 @@ describe('JobService refusals and edges', () => {
     const { service, files, runtime } = memoryService();
     const job = await service.start('f1', { command: 'a' }, person);
     files.exits.set(`f1/${job.id}`, { code: 5, endedAt: '2026-11-16T00:00:01.000Z' as never });
-    const stopped = await service.stop('f1', job.id);
+    const stopped = await service.stop('f1', job.id, owner);
     should(stopped.exitCode).equal(5);
     should(runtime.killed).deepEqual([]);
   });
@@ -168,7 +169,7 @@ describe('JobService stop when the wrapper does not finish in time', () => {
     starts.set(303, '7777'); // reused by an unrelated process: never signalled
 
     // Act
-    const stopped = await service.stop('f1', job.id);
+    const stopped = await service.stop('f1', job.id, owner);
 
     // Assert
     should(killed).deepEqual([301, 302]);
@@ -187,7 +188,7 @@ describe('JobService stop when the wrapper does not finish in time', () => {
     immortal.add(401);
 
     // Act + Assert
-    await should(service.stop('f1', job.id)).be.rejectedWith(
+    await should(service.stop('f1', job.id, owner)).be.rejectedWith(
       /could not stop job stuck: 401 still running after SIGKILL/u,
     );
     should(killed).deepEqual([401]);
@@ -208,7 +209,7 @@ describe('JobService stop when the wrapper does not finish in time', () => {
     starts.set(502, 'unknown');
 
     // Act + Assert
-    await should(service.stop('f1', job.id)).be.rejectedWith(/501, 502 still running after SIGKILL/u);
+    await should(service.stop('f1', job.id, owner)).be.rejectedWith(/501, 502 still running after SIGKILL/u);
     should(killed).deepEqual([]);
     should(runtime.killed).deepEqual([]);
     should(files.exits.has(`f1/${job.id}`)).be.false();
@@ -268,5 +269,51 @@ describe("JobService's completion backstop cut-over", () => {
 
     should(written).equal(first);
     should(again).equal(first);
+  });
+});
+
+describe('JobService remembers who stopped a job', () => {
+  it('should show an owner stop as stoppedBy owner, in the stop file and on the view, with the time', async () => {
+    const { service, files } = memoryService();
+    const job = await service.start('f1', { command: 'sleep 99' }, agent);
+
+    const stopped = await service.stop('f1', job.id, owner);
+
+    should(stopped.stoppedBy).deepEqual({ by: 'owner' });
+    should(files.stops.get(`f1/${job.id}`)?.stoppedBy).deepEqual({ by: 'owner' });
+    should((await service.get('f1', job.id)).stoppedBy).deepEqual({ by: 'owner' });
+  });
+
+  it('should show a ferret stop as that ferret, and a Warden stop as the Warden', async () => {
+    const { service } = memoryService();
+    const own = await service.start('f1', { command: 'a', name: 'own' }, agent);
+    const judged = await service.start('f1', { command: 'b', name: 'judged' }, agent);
+
+    const byFerret = await service.stop('f1', own.id, { by: 'ferret', sessionId: 'f1' });
+    const byWarden = await service.stop('f1', judged.id, { by: 'warden' });
+
+    should(byFerret.stoppedBy).deepEqual({ by: 'ferret', sessionId: 'f1' });
+    should(byWarden.stoppedBy).deepEqual({ by: 'warden' });
+  });
+
+  it('should keep the FIRST request: a later stop never rewrites who asked', async () => {
+    const { service, files } = memoryService();
+    const job = await service.start('f1', { command: 'a' }, agent);
+    await files.requestStop('f1', job.id, { stoppedBy: { by: 'owner' }, at: '2026-11-16T00:00:00.000Z' as never });
+
+    const stopped = await service.stop('f1', job.id, { by: 'warden' });
+
+    should(stopped.stoppedBy).deepEqual({ by: 'owner' });
+  });
+
+  it('should show no stoppedBy on a job that ended on its own', async () => {
+    const { service, files } = memoryService();
+    const job = await service.start('f1', { command: 'a' }, agent);
+    files.exits.set(`f1/${job.id}`, { code: 0, endedAt: '2026-11-16T00:00:01.000Z' as never });
+
+    const stopped = await service.stop('f1', job.id, owner);
+
+    should(stopped.stoppedBy).be.undefined();
+    should(files.stops.size).equal(0);
   });
 });

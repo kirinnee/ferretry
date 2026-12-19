@@ -15,6 +15,7 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 const person = { by: 'person' } as const;
+const owner = { by: 'owner' } as const;
 const exists = async (path: string) =>
   await stat(path).then(
     () => true,
@@ -170,11 +171,11 @@ describe('tmux format expansion (a private tmux server)', () => {
     const keep = await jobs.start('ferret-a', { command: 'sleep 30' }, person);
 
     // Act — a stop of an unknown id must not touch the running job.
-    await should(jobs.stop('ferret-a', 'ffffffffffff')).be.rejected();
+    await should(jobs.stop('ferret-a', 'ffffffffffff', owner)).be.rejected();
 
     // Assert
     should((await jobs.get('ferret-a', keep.id)).state).equal('running');
-    await jobs.stop('ferret-a', keep.id);
+    await jobs.stop('ferret-a', keep.id, owner);
   }, 30_000);
 });
 
@@ -203,7 +204,7 @@ describe('stopping a job whose parent exits first (a private tmux server)', () =
     should(await running(pid)).be.true();
 
     // Act
-    const stopped = await jobs.stop('ferret-a', job.id);
+    const stopped = await jobs.stop('ferret-a', job.id, owner);
     const survivedAt = await running(pid);
 
     // Assert
@@ -242,7 +243,7 @@ describe('stopping a job whose tree ignores TERM and HUP (a private tmux server,
 
     try {
       // Act
-      const stopped = await jobs.stop('ferret-a', job.id);
+      const stopped = await jobs.stop('ferret-a', job.id, owner);
       const seen = (await readFile(pids, 'utf8')).split('\n').filter(Boolean).map(Number);
 
       // Assert

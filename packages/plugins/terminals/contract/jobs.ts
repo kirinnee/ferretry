@@ -61,6 +61,21 @@ export const JobStartedBySchema = z.discriminatedUnion('by', [
 ]);
 export type JobStartedBy = z.infer<typeof JobStartedBySchema>;
 
+/**
+ * Who asked for a job to stop, decided from the caller's credential (never a request value): the owner (a person or a device of
+ * theirs), a ferret (itself, by its own token) or the Warden. Written into the `stop` file, shown as `stoppedBy`.
+ */
+export const JobStoppedBySchema = z.discriminatedUnion('by', [
+  z.strictObject({ by: z.literal('owner') }),
+  z.strictObject({ by: z.literal('ferret'), sessionId: z.string().min(1).max(128) }),
+  z.strictObject({ by: z.literal('warden') }),
+]);
+export type JobStoppedBy = z.infer<typeof JobStoppedBySchema>;
+
+/** `stop`: written by the daemon when a stop is asked for; the wrapper only looks that it exists. The FIRST request stands. */
+export const JobStopSchema = z.strictObject({ stoppedBy: JobStoppedBySchema, at: InstantSchema });
+export type JobStop = z.infer<typeof JobStopSchema>;
+
 /** `job.json`: written by the daemon once, before the command starts. */
 export const JobMetaSchema = z.strictObject({
   id: z.string().regex(JOB_ID_SHAPE),
@@ -101,6 +116,8 @@ export const JobViewSchema = z.strictObject({
   state: JobStateSchema,
   startedAt: InstantSchema,
   startedBy: JobStartedBySchema,
+  /** Present once somebody asked it to stop: who. A job that ended on its own, or by a move, has none. */
+  stoppedBy: JobStoppedBySchema.optional(),
   /** Present once it ended. A signal death reads 128 + the signal's number, as a shell reports it. */
   exitCode: NonNegativeIntegerSchema.optional(),
   signal: z.string().optional(),

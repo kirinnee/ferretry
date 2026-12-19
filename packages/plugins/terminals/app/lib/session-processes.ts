@@ -17,6 +17,7 @@ import {
   type SessionProcessStopResult,
   SessionProcessStopResultSchema,
 } from './protocol/session-processes.ts';
+import { type JobView, JobViewSchema } from '../../contract/index.ts';
 import {
   assertScopeDaemon,
   type DaemonConnection,
@@ -272,4 +273,19 @@ export const applyOutput = (held: HeldOutput, answer: SessionProcessOutput): Hel
   const joined = held.text + answer.text;
   if (joined.length <= PROCESS_OUTPUT_HELD_MAX) return { ...base, text: joined, skipped: held.skipped };
   return { ...base, text: joined.slice(joined.length - PROCESS_OUTPUT_HELD_MAX), skipped: true };
+};
+
+/** The job stop route, by manifest key (the daemon records who asked from the credential, never from this call). */
+const JOB_STOP_ROUTE = 'POST /v1/ferrets/:ferretId/jobs/:jobId/stop' as const;
+
+/** Asks the daemon to stop one background job and its whole tree; answers the job as it stands after (`stoppedBy` set). */
+export const stopJob = async (client: ProcessCalls, scope: DaemonSessionScope, jobId: string): Promise<JobView> => {
+  const stopped = JobViewSchema.parse(
+    await client.call(JOB_STOP_ROUTE, {
+      params: { ferretId: scope.sessionId, jobId },
+      headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() } as { readonly 'x-fy-request-id': string },
+    }),
+  );
+  if (stopped.id !== jobId) throw mismatch('daemon stopped another job');
+  return stopped;
 };

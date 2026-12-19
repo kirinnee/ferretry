@@ -467,3 +467,22 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.fy-proc-job__head {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding-right: var(--gap-md);
+}
+.fy-proc-job__head .fy-proc-job__row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fy-proc-job__stop {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .fy-proc-job__stop {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
