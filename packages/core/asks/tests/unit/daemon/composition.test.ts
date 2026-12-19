@@ -1,0 +1,59 @@
+import { expect, test } from 'bun:test';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { testHost } from '@ferretry/kernel/testing';
+import { AsksPortV2 } from '../../../contract/v2/index.ts';
+import asks from '../../../daemon/index.ts';
+
+test('the composed startup, held-delivery and archive jobs retain an ask by reference', async () => {
+  const host = await testHost({ plugins: [asks], fakes: { gate: new FakeGate() }, everyDirectory: true });
+  try {
+    await host.runJob('topics-reconcile');
+    await host.runJob('topics-reconcile-tick');
+    // No delivery provider is present: a drain must leave the store usable.
+    await host.runJob('asks-drain');
+    const api = host.provided(AsksPortV2);
+    const id = await api.raise(
+      { kind: 'notice', title: 'Retained notice', why: 'The request ended.', raisedBy: 'daemon' },
+      { requestId: 'composed-retention' },
+    );
+    await api.close(id, { reason: 'withdrawn' }, { requestId: 'composed-close' });
+    const due = await host.retention.due('ask', 'archive', host.clock.now(), 100);
+    expect(due.map(item => item.id)).toContain(id);
+    expect(await host.retention.archive('ask', id)).toEqual({ done: true });
+    expect(await api.show(id)).toMatchObject({ id, state: 'archived', title: 'Retained notice' });
+  } finally {
+    await host.stop();
+  }
+});
+
+test('the composed daemon raises, pushes, expires and ends a Request through the view and the one wake job', async () => {
+  const host = await testHost({ plugins: [asks], fakes: { gate: new FakeGate() }, everyDirectory: true });
+  try {
+    const warden = host.provided(AsksPortV2, {
+      id: 'warden',
+      permissions: {},
+      ownedSecretReferences: () => new Set<string>(),
+    });
+    const expiresAt = new Date(host.clock.nowMs() + 10 * 60_000).toISOString();
+    const raise = (key: string) =>
+      warden.raiseRequest?.(
+        {
+          title: 'Disk full',
+          premise: 'Ferrets are paused.',
+          round: { action: { type: 'got-it' }, after: 'Work resumes.' },
+          request: { place: 'request', expiresAt, default: 'fail', problemKey: key, cause: 'disk-full' },
+        },
+        { requestId: `composed-${key}` },
+      );
+    const ended = await raise('composed-end');
+    expect(await warden.requestPush?.(ended?.id as never)).toEqual({ push: true });
+    await warden.endRequest?.(ended?.id as never, 'resolved', { requestId: 'composed-end-1' });
+    const expiring = await raise('composed-expire');
+    await host.clock.advance(11 * 60_000);
+    await host.runJob('asks-wake');
+    expect(await warden.show(expiring?.id as never)).toMatchObject({ state: 'open' });
+    expect((await warden.answers({ ask: expiring?.id as never })).rows).toHaveLength(1);
+  } finally {
+    await host.stop();
+  }
+});

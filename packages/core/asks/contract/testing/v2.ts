@@ -39,6 +39,11 @@ import {
   isOwner,
   isOwnerOrLead,
   type NoticeInput,
+  type OneOffInput,
+  OneOffSchema,
+  type OneOffRef,
+  oneOffHash,
+  oneOffKey,
   type OwnerAction,
   OwnerActionSchema,
   type Page,
@@ -430,9 +435,19 @@ export class StubAsksV2 implements AsksApiV2 {
   async find(query: AskFindQuery): Promise<Page<AskRow>> {
     const store = this.#store;
     const key = query.key === undefined ? undefined : store.raiseKeys.get(`${this.#caller}\u0000${query.key}`);
+    const own = `${this.#caller}\u0000`;
+    const prefixed =
+      query.keyPrefix === undefined
+        ? undefined
+        : new Set(
+            [...store.raiseKeys]
+              .filter(([name]) => name.startsWith(own) && name.slice(own.length).startsWith(query.keyPrefix as string))
+              .map(([, id]) => id),
+          );
     return findRows(
       [...store.asks.values()]
         .filter(({ full }) => query.key === undefined || full.id === key)
+        .filter(({ full }) => prefixed === undefined || prefixed.has(full.id))
         .map(({ full }) => {
           const {
             id,
@@ -1329,4 +1344,33 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
 }
 
 /** Re-exported for a consumer's test: what a view's `by` means. */
+/**
+ * A view with the one-off port a build with topics has. The stub keeps no topics, so a one-off request is ONE ask (a task) under its
+ * one-off key, made once per key, and it stands for both of its ids. Opt-in: a view without it behaves as a build with no topics.
+ */
+export const withOneOff = (view: AsksApiV2): AsksApiV2 =>
+  new Proxy(view, {
+    get: (target, name) => {
+      if (name === 'oneOff')
+        return async (input: OneOffInput): Promise<OneOffRef> => {
+          const parsed = OneOffSchema.parse(input);
+          const id = (await target.raise(
+            {
+              kind: 'task',
+              title: parsed.title,
+              why: parsed.premise,
+              context: parsed.context,
+              about: { kind: 'machine' },
+              raisedBy: 'daemon',
+              urgency: parsed.urgency,
+            },
+            { requestId: `oneoff:${oneOffHash(parsed.key)}`, raiseKey: oneOffKey(parsed.key) },
+          )) as AskId;
+          return { topic: id, agenda: id };
+        };
+      const value = Reflect.get(target, name) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
 export { actorOf, isOwner };

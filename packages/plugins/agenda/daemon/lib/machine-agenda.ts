@@ -1,5 +1,5 @@
 import type { AsksApiV2, AskFull, AskId, AskListSnapshot, AskRow } from '@ferretry/core-asks/contract/v2';
-import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema, RAISE_KINDS } from '@ferretry/core-asks/contract/v2';
 import type { DaemonAgenda, DaemonAgendaAction, DaemonAgendaAnswer } from '../../contract/index.ts';
 import { DAEMON_AGENDA_ID } from '../../contract/index.ts';
 import { readRows } from './find-pages.ts';
@@ -14,6 +14,12 @@ export class MachineAgendaError extends Error {
     super(message);
   }
 }
+
+/**
+ * What this view lists and acts on: the old kinds of ask. A topic and an agenda (the Work model's two objects) are read and answered
+ * through their own routes, which check a reply against its round: this view's verbs (dismiss, resolve, snooze) would skip the checks.
+ */
+const LISTED = [...RAISE_KINDS];
 
 /** The most open machine asks one read details (each is one `show`): the machine's own agenda is small. */
 const MAX_DETAILED = 100;
@@ -44,10 +50,10 @@ export class MachineAgendaView {
   async list(): Promise<DaemonAgenda> {
     // The machine's OWN asks (about the machine, raised by no ferret), asked for by scope: a busy machine's other asks never crowd one out.
     // Open ones get their own bounded walk, closed ones one small page; a cap hit is said (`truncated`), never silent.
-    const open = await readRows(this.asks, { state: ['open'], in: 'machine-own' });
+    const open = await readRows(this.asks, { state: ['open'], in: 'machine-own', type: LISTED });
     const closed = await readRows(
       this.asks,
-      { state: ['answered', 'dismissed'], in: 'machine-own', limit: MAX_RESOLVED },
+      { state: ['answered', 'dismissed'], in: 'machine-own', type: LISTED, limit: MAX_RESOLVED },
       1,
     );
     const openRows = open.rows.slice(0, MAX_DETAILED);

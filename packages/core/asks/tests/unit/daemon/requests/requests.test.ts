@@ -1,0 +1,518 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { AskRef, RequestInput, RequestRaiseInput } from '../../../../contract/v2/index.ts';
+import { RequestsService } from '../../../../daemon/lib/requests/service.ts';
+import { agentIn, device, human } from '../routes/support.ts';
+import { CHOICE, GOT_IT, bodyOf, minutes, type RequestsRig, requestsRig } from './support.ts';
+
+let r: RequestsRig;
+let seq = 0;
+const rid = (): string => {
+  seq += 1;
+  return `req-${seq}`;
+};
+
+beforeAll(async () => {
+  r = await requestsRig();
+});
+afterAll(async () => await r.dispose());
+
+const raise = (
+  over: Omit<Partial<RequestRaiseInput>, 'request'> & { key?: string; request?: Partial<RequestInput> } = {},
+  caller = 'warden',
+) => {
+  const { key, request, ...rest } = over;
+  return r.requests.raise(
+    caller,
+    {
+      title: 'Allow npm publish?',
+      premise: 'api-fix wants to run npm publish.',
+      round: CHOICE,
+      request: {
+        expiresAt: r.iso(minutes(10)),
+        default: 'deny',
+        problemKey: key ?? `k-${rid()}`,
+        yes: ['allow'],
+        ...request,
+      },
+      ...rest,
+    } as RequestRaiseInput,
+    { requestId: rid() },
+  );
+};
+/** What a refused call says (the call runs to its end, whatever it throws). */
+const sentence = async (call: Promise<unknown>): Promise<string> => {
+  try {
+    await call;
+    return '';
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
+// biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
+const agenda = async (id: string) => bodyOf(await r.send('GET', `/v1/agendas/${id}`, human)) as any;
+const feed = async (id: string, raiser = 'warden') =>
+  (
+    await r.rig
+      .service()
+      .view(raiser)
+      .answers({ ask: id as never })
+  ).rows;
+
+describe('raising a Request', () => {
+  test('a daemon part raises one: the fields read back, the push lives as long as it, the topic is its own', async () => {
+    const made = await raise({ key: 'k-fields', request: { login: 'github', unlocks: '2 ferrets', cause: 'code' } });
+    expect(made).toMatchObject({ joined: false, covered: false });
+    const read = await agenda(made.id);
+    expect(read.request).toMatchObject({
+      place: 'request',
+      expiresAt: r.iso(minutes(10)),
+      pushUntil: r.iso(minutes(10)),
+      default: 'deny',
+      problemKey: 'k-fields',
+      login: 'github',
+      cause: 'code',
+      unlocks: '2 ferrets',
+      waiting: ['warden'],
+    });
+    expect(read.topic).toMatch(/^A[0-9]+$/u);
+  });
+
+  test('refuses a Request with no expiry or no default, and a default that says yes', async () => {
+    const send = (request: object) =>
+      r.send('POST', '/v1/agendas', agentIn('f-a'), {
+        agenda: { title: 'T', topic: 'A1', premise: 'P', whereWeAre: 'W', rounds: [GOT_IT] },
+        request,
+      });
+    expect((await send({ default: 'deny', problemKey: 'k' })).status).toBe(400);
+    expect((await send({ expiresAt: r.iso(minutes(5)), problemKey: 'k' })).status).toBe(400);
+    for (const yes of ['allow', 'yes', 'approve', 'use-option:']) {
+      const refused = await send({ expiresAt: r.iso(minutes(5)), default: yes, problemKey: 'k' });
+      expect([yes, refused.status]).toEqual([yes, 400]);
+    }
+  });
+
+  test('refuses an expiry in the past, an option that is not offered, and a match on a default option', async () => {
+    const refusals = [
+      { request: { expiresAt: r.iso(-minutes(1)) }, say: 'expires in the future' },
+      { request: { default: 'use-option:maybe' }, say: 'not an option' },
+      { request: { match: { yes: 'nothing', text: 'main' } }, say: 'does not offer' },
+      { request: { default: 'use-option:deny', match: { yes: 'allow', text: 'main' } }, say: 'needs a match' },
+    ];
+    for (const { request, say } of refusals) expect(await sentence(raise({ request }))).toContain(say);
+  });
+
+  test('only a fixed daemon part may set place=request; a ferret and the owner are refused, a stranger plugin too', async () => {
+    await expect(raise({ key: 'k-x' }, 'some-plugin')).rejects.toThrow('only a fixed daemon part');
+    const topic = bodyOf(
+      await r.send('POST', '/v1/topics', agentIn('f-1'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
+    ) as { id: string };
+    const agendaBody = {
+      agenda: { title: 'Code?', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+      request: {
+        place: 'request',
+        expiresAt: r.iso(minutes(5)),
+        default: 'deny',
+        problemKey: 'k-ferret',
+        yes: ['allow'],
+      },
+    };
+    const ferret = await r.send('POST', '/v1/agendas', agentIn('f-1'), agendaBody);
+    expect([ferret.status, ferret.body]).toEqual([403, expect.stringContaining('a ferret cannot raise a Request')]);
+    const owner = await r.send('POST', '/v1/agendas', human, agendaBody);
+    expect(owner.status).toBe(403);
+    // …and that the join does not let a ferret in either: raise a real one, then name its problem as place=request.
+    await raise({ key: 'k-ferret' });
+    expect((await r.send('POST', '/v1/agendas', agentIn('f-1'), agendaBody)).status).toBe(403);
+  });
+
+  test('a ferret’s raise lands in the Inbox, with no default applied until it is promoted', async () => {
+    const topic = bodyOf(
+      await r.send('POST', '/v1/topics', agentIn('f-2'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
+    ) as { id: string };
+    const made = bodyOf(
+      await r.send('POST', '/v1/agendas', agentIn('f-2'), {
+        agenda: { title: 'Login full', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'k-inbox', yes: ['allow'] },
+      }),
+    ) as { id: string };
+    expect((await agenda(made.id)).request).toMatchObject({ place: 'inbox', waiting: ['f-2'] });
+    const stack = bodyOf(await r.send('GET', '/v1/requests', human)) as { rows: { id: string }[] };
+    expect(stack.rows.map(row => row.id)).not.toContain(made.id);
+  });
+
+  test('an agenda written before the fields reads with none, and is no Request', async () => {
+    const topic = bodyOf(
+      await r.send('POST', '/v1/topics', human, { topic: { title: 'Old', premise: 'P', tabs: [] } }),
+    ) as { id: string };
+    const old = bodyOf(
+      await r.send('POST', '/v1/agendas', human, {
+        agenda: { title: 'Old ask', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [GOT_IT] },
+      }),
+    ) as { id: string };
+    expect('request' in (await agenda(old.id))).toBe(false);
+    expect(await sentence(r.requests.end('warden', old.id as AskRef, 'reset', { requestId: rid() }))).toContain(
+      'not a Request',
+    );
+    expect(await sentence(r.requests.push(old.id as AskRef))).toContain('not a Request');
+  });
+});
+
+describe('one per problem', () => {
+  test('a second raise with the key joins: the same id, the waiting ferret added, once however often', async () => {
+    const first = await raise({ key: 'k-join', waiting: 'f-1' });
+    const second = await raise({ key: 'k-join', waiting: 'f-2' });
+    const again = await raise({ key: 'k-join', waiting: 'f-2' });
+    expect([second.id, again.id]).toEqual([first.id, first.id]);
+    expect(second).toMatchObject({ joined: true, covered: false });
+    expect((await agenda(first.id)).request.waiting).toEqual(['f-1', 'f-2']);
+  });
+
+  test('raises that race for one problem make ONE Request', async () => {
+    const made = await Promise.all([1, 2, 3, 4].map(n => raise({ key: 'k-race', waiting: `f-${n}` })));
+    expect(new Set(made.map(m => m.id)).size).toBe(1);
+    expect(made.filter(m => !m.joined)).toHaveLength(1);
+    expect((await agenda(made[0]?.id as string)).request.waiting).toHaveLength(4);
+  });
+
+  test('a retry of the raise that made it is the same raise, and so is a retry of a join', async () => {
+    const meta = { requestId: 'retry-1' };
+    const input = {
+      title: 'T',
+      premise: 'P',
+      round: CHOICE,
+      request: { expiresAt: r.iso(minutes(10)), default: 'deny' as const, problemKey: 'k-retry', yes: ['allow'] },
+    };
+    const first = await r.requests.raise('warden', input, meta);
+    expect(await r.requests.raise('warden', input, meta)).toEqual(first);
+    const joined = await r.requests.raise('warden', { ...input, waiting: 'f-9' }, { requestId: 'retry-2' });
+    expect(await r.requests.raise('warden', { ...input, waiting: 'f-9' }, { requestId: 'retry-2' })).toEqual(joined);
+    expect(await sentence(r.requests.raise('warden', { ...input, title: 'Other' }, meta))).toContain('already used');
+  });
+
+  test('a yes covers a late joiner only until the Request expires', async () => {
+    const first = await raise({ key: 'k-late' });
+    const yes = await r.send('POST', `/v1/agendas/${first.id}/answer`, human, {
+      etag: first.etag,
+      reply: { type: 'choice', choice: 'allow' },
+    });
+    expect(yes.status).toBe(200);
+    const late = await raise({ key: 'k-late', waiting: 'f-late' });
+    expect(late).toMatchObject({ id: first.id, joined: true, covered: true });
+    r.at += minutes(11);
+    const after = await raise({ key: 'k-late' });
+    expect(after.id).not.toBe(first.id);
+    expect(after.joined).toBe(false);
+    r.at -= minutes(11);
+  });
+
+  test('a fixed part joining a ferret’s Inbox raise lifts it to the Requests', async () => {
+    const topic = bodyOf(
+      await r.send('POST', '/v1/topics', agentIn('f-3'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
+    ) as { id: string };
+    const inbox = bodyOf(
+      await r.send('POST', '/v1/agendas', agentIn('f-3'), {
+        agenda: { title: 'Same login', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'k-lift', yes: ['allow'] },
+      }),
+    ) as { id: string; etag: string };
+    const lifted = await raise({ key: 'k-lift' });
+    expect(lifted).toMatchObject({ id: inbox.id, joined: true });
+    expect(lifted.etag).not.toBe(inbox.etag);
+    expect((await agenda(inbox.id)).request.place).toBe('request');
+  });
+});
+
+describe('expiry', () => {
+  test('applies the default once, moves the Request to the Inbox and says so; the owner can still answer it', async () => {
+    const made = await raise({ key: 'k-exp', request: { default: 'deny' } });
+    expect(await r.requests.expireDue()).toBe(0);
+    r.at += minutes(11);
+    expect(await r.requests.expireDue()).toBeGreaterThanOrEqual(1);
+    expect(await r.requests.expireDue()).toBe(0);
+    const read = await agenda(made.id);
+    expect(read).toMatchObject({ state: 'open', waiting: 'owner' });
+    expect(read.request).toMatchObject({ place: 'inbox', expired: { default: 'deny' } });
+    const acts = await feed(made.id);
+    expect(acts).toHaveLength(1);
+    expect(acts[0]).toMatchObject({ by: 'asks', answer: { effect: 'reject', text: 'expired: deny was used' } });
+    const messages = await r.rig.service().child(made.id as AskRef, 'messages');
+    expect(JSON.stringify(messages)).toContain('expired: deny was used');
+    expect(r.rig.published.answered.some(p => p.ask === made.id)).toBe(true);
+    // The owner can still answer it from the Inbox.
+    const fresh = await agenda(made.id);
+    const answered = await r.send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: fresh.etag,
+      reply: { type: 'choice', choice: 'allow' },
+    });
+    expect(answered.status).toBe(200);
+    r.at -= minutes(11);
+  });
+
+  test('the other defaults answer park, wait and fail, or choose the named option; none is ever a yes', async () => {
+    const want = [
+      ['park', 'needs-info'],
+      ['wait-for-reset', 'needs-info'],
+      ['fail', 'reject'],
+      ['use-option:deny', 'choose'],
+    ] as const;
+    const made = await Promise.all(want.map(([def]) => raise({ key: `k-def-${def}`, request: { default: def } })));
+    r.at += minutes(11);
+    await r.requests.expireDue();
+    for (const [index, [def, effect]] of want.entries()) {
+      const [act] = await feed(made[index]?.id as string);
+      expect([def, act?.answer.effect]).toEqual([def, effect]);
+      expect(act?.answer.effect).not.toBe('approve');
+    }
+    r.at -= minutes(11);
+  });
+
+  test('a restart between the expiry and its sweep, or two sweeps at once, still applies it once', async () => {
+    const made = await raise({ key: 'k-crash' });
+    r.at += minutes(11);
+    const both = await Promise.all([r.requests.expireDue(), r.requests.expireDue()]);
+    expect(both.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1);
+    await r.restart();
+    expect(await r.requests.expireDue()).toBe(0);
+    expect(await feed(made.id)).toHaveLength(1);
+    r.at -= minutes(11);
+  });
+
+  test('a Request that was answered before its time is not expired, and one a lead closed is left alone', async () => {
+    const made = await raise({ key: 'k-answered' });
+    await r.send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: made.etag,
+      reply: { type: 'choice', choice: 'deny' },
+    });
+    r.at += minutes(11);
+    await r.requests.expireDue();
+    expect(await feed(made.id)).toHaveLength(1);
+    expect((await feed(made.id))[0]?.by).toBe('host');
+    r.at -= minutes(11);
+  });
+});
+
+describe('the stack, ending and promotion', () => {
+  test('the stack lists open Requests soonest expiry first, to the owner alone', async () => {
+    const late = await raise({ key: 'k-s3', request: { expiresAt: r.iso(minutes(50)) } });
+    const soon = await raise({ key: 'k-s1', request: { expiresAt: r.iso(minutes(20)) } });
+    const ids = ((bodyOf(await r.send('GET', '/v1/requests', human)) as { rows: { id: string }[] }).rows ?? []).map(
+      row => row.id,
+    );
+    expect(ids.indexOf(soon.id)).toBeLessThan(ids.indexOf(late.id));
+    // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
+    const row = ((bodyOf(await r.send('GET', '/v1/requests', device())) as { rows: any[] }).rows ?? []).find(
+      each => each.id === soon.id,
+    );
+    expect(row).toMatchObject({ expiresAt: r.iso(minutes(20)), default: 'deny', cause: 'other', waiting: 1 });
+    expect((await r.send('GET', '/v1/requests', agentIn('f-1'))).status).toBe(404);
+    const stack = await r.requests.list();
+    expect(stack.map(each => each.expiresAt)).toEqual([...stack.map(each => each.expiresAt)].sort());
+  });
+
+  test('a Request ends with a reason when its cause ends; only its raiser or the owner may', async () => {
+    const made = await raise({ key: 'k-end', request: { login: 'claude' } });
+    await expect(r.requests.end('f-1', made.id, 'reset', { requestId: rid() })).rejects.toThrow();
+    const ended = await r.send('POST', `/v1/requests/${made.id}/end`, human, { reason: 'signed-in-elsewhere' });
+    expect(ended.status).toBe(200);
+    expect(await agenda(made.id)).toMatchObject({ state: 'dismissed' });
+    expect(JSON.stringify(await r.rig.service().child(made.id, 'messages'))).toContain('ended: signed-in-elsewhere');
+    expect((await r.send('POST', `/v1/requests/${made.id}/end`, human, { reason: 'bogus' })).status).toBe(400);
+  });
+
+  test('a lead promotes its sub-ferret’s Inbox raise once; a stranger and a second try are refused', async () => {
+    r.rig.leads.set('f-sub', 'f-lead');
+    const topic = bodyOf(
+      await r.send('POST', '/v1/topics', agentIn('f-sub'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
+    ) as { id: string };
+    const made = bodyOf(
+      await r.send('POST', '/v1/agendas', agentIn('f-sub'), {
+        agenda: { title: 'Prod login fails', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+      }),
+    ) as { id: string };
+    const fields = { expiresAt: r.iso(minutes(60)), default: 'park', problemKey: 'k-promote', yes: ['allow'] };
+    const promote = (who: object, request: object = fields, id = made.id) =>
+      r.send('POST', `/v1/agendas/${id}/promote`, who, { request });
+    expect((await promote(agentIn('f-stranger'))).status).toBe(403);
+    expect((await promote(agentIn('f-lead'), { ...fields, expiresAt: r.iso(-minutes(1)) })).status).toBe(400);
+    const done = await promote(agentIn('f-lead'));
+    expect(done.status).toBe(200);
+    expect(await agenda(made.id)).toMatchObject({
+      request: { place: 'request', promotedBy: 'f-lead', waiting: ['f-sub'] },
+    });
+    expect((await promote(agentIn('f-lead'))).status).toBe(400);
+    // Another agenda cannot take the problem the promoted one holds.
+    const other = bodyOf(
+      await r.send('POST', '/v1/agendas', agentIn('f-sub'), {
+        agenda: { title: 'Same', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+      }),
+    ) as { id: string };
+    expect((await promote(agentIn('f-lead'), fields, other.id)).status).toBe(400);
+    expect((await promote(agentIn('f-lead'), fields, 'A99999')).status).toBe(404);
+    // A closed agenda has nothing to promote; an agenda no ferret raised has no lead.
+    await r.send('POST', `/v1/agendas/${other.id}/answer`, human, {
+      etag: `${other.id}.v1`,
+      reply: { type: 'choice', choice: 'deny' },
+    });
+    expect((await promote(agentIn('f-lead'), { ...fields, problemKey: 'k-other' }, other.id)).status).toBe(409);
+    const ownerMade = bodyOf(
+      await r.send('POST', '/v1/agendas', human, {
+        agenda: { title: 'Owner', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+      }),
+    ) as { id: string };
+    expect((await promote(agentIn('f-lead'), fields, ownerMade.id)).status).toBe(403);
+  });
+});
+
+describe('no storms', () => {
+  test('one urgent push per cause per 10 minutes; the skipped one is written on the agenda', async () => {
+    const made = await raise({ key: 'k-push', request: { expiresAt: r.iso(minutes(30)) } });
+    expect(await r.requests.push(made.id)).toEqual({ push: true });
+    r.at += minutes(3);
+    const held = await r.requests.push(made.id);
+    expect(held).toMatchObject({ push: false, reason: 'capped' });
+    expect(JSON.stringify(await r.rig.service().child(made.id, 'messages'))).toContain('push skipped');
+    r.at += minutes(8);
+    expect(await r.requests.push(made.id)).toEqual({ push: true });
+    r.at -= minutes(11);
+  });
+
+  test('the cap is per cause, across Requests of the same problem', async () => {
+    const first = await raise({ key: 'k-cause' });
+    expect(await r.requests.push(first.id)).toEqual({ push: true });
+    await r.requests.end('warden', first.id, 'cleared', { requestId: rid() });
+    const second = await raise({ key: 'k-cause' });
+    expect(second.id).not.toBe(first.id);
+    expect(await r.requests.push(second.id)).toMatchObject({ push: false, reason: 'capped' });
+    const other = await raise({ key: 'k-cause-2' });
+    expect(await r.requests.push(other.id)).toEqual({ push: true });
+  });
+
+  test('a code and the four loudest kinds skip the cap', async () => {
+    for (const cause of ['code', 'daemon-down', 'disk-full', 'unknown-device'] as const) {
+      const made = await raise({ key: `k-loud-${cause}`, request: { cause } });
+      expect(await r.requests.push(made.id)).toEqual({ push: true });
+      expect(await r.requests.push(made.id)).toEqual({ push: true });
+    }
+  });
+
+  test('a Request that has expired or ended is never pushed', async () => {
+    const made = await raise({ key: 'k-dead' });
+    r.at += minutes(11);
+    expect(await r.requests.push(made.id)).toEqual({ push: false, reason: 'ended' });
+    await r.requests.expireDue();
+    expect(await r.requests.push(made.id)).toEqual({ push: false, reason: 'ended' });
+    r.at -= minutes(11);
+  });
+});
+
+describe('a risky yes needs a match', () => {
+  test('the yes is refused without the typed match or with a wrong one, and accepted with it; the other option needs none', async () => {
+    const reply = (id: string, etag: string, choice: string, match?: string) =>
+      r.send('POST', `/v1/agendas/${id}/answer`, human, {
+        etag,
+        reply: { type: 'choice', choice, ...(match === undefined ? {} : { match }) },
+      });
+    const made = await raise({ key: 'k-match', request: { match: { yes: 'allow', text: 'feature/x' } } });
+    expect(await agenda(made.id)).toMatchObject({ request: { match: { yes: 'allow', text: 'feature/x' } } });
+    const bare = await reply(made.id, made.etag, 'allow');
+    expect([bare.status, bare.body]).toEqual([400, expect.stringContaining('type feature/x exactly')]);
+    expect((await reply(made.id, made.etag, 'allow', 'feature/y')).status).toBe(400);
+    expect((await reply(made.id, made.etag, 'allow', 'feature/x')).status).toBe(200);
+    const no = await raise({ key: 'k-match-2', request: { match: { yes: 'allow', text: 'feature/x' } } });
+    expect((await reply(no.id, no.etag, 'deny')).status).toBe(200);
+  });
+});
+
+describe('what a race or a retry leaves alone', () => {
+  /** A rig whose store writes a row of its own first, as another writer would between this service's read and its write. */
+  const racing = async (before: (id: number) => Promise<void>) => {
+    const real = r.rig.store();
+    const store = new Proxy(real, {
+      get: (target, key) =>
+        key === 'commit'
+          ? async (mutation: Parameters<typeof real.commit>[0]) => {
+              const ask = /A([0-9]+)/u.exec(JSON.stringify(mutation.changes ?? []));
+              if (ask !== null) await before(Number(ask[1]));
+              return await real.commit(mutation);
+            }
+          : Reflect.get(target, key, target) instanceof Function
+            ? (Reflect.get(target, key, target) as (...a: unknown[]) => unknown).bind(target)
+            : Reflect.get(target, key, target),
+    });
+    return new RequestsService({
+      store,
+      topics: r.topics,
+      asks: r.rig.service(),
+      lineage: { isLeadOf: async (lead, ferret) => r.rig.leads.get(ferret) === lead },
+      clock: { now: () => r.iso() },
+      publish: { changed: () => undefined, answered: () => undefined },
+    });
+  };
+  const moved = (id: number) =>
+    r.rig.db().mutate({
+      request: { caller: 'test', requestId: `moved-${id}-${rid()}`, digest: 'x', result: '{}' },
+      statements: [
+        { sql: "UPDATE ask_requests SET request_json = request_json || ' ' WHERE ask_id = ?", params: [id] },
+      ],
+    });
+
+  test('a join that somebody else moved first is refused, not lost', async () => {
+    const first = await raise({ key: 'k-race-join' });
+    const service = await racing(async id => void (await moved(id)));
+    const input = {
+      title: 'T',
+      premise: 'P',
+      round: CHOICE,
+      request: { expiresAt: r.iso(minutes(10)), default: 'deny' as const, problemKey: 'k-race-join' },
+    };
+    expect(await sentence(service.raise('warden', { ...input, waiting: 'f-x' }, { requestId: rid() }))).toContain(
+      'changed while you joined',
+    );
+    expect(first.id).toMatch(/^A/u);
+  });
+
+  test('a promotion that somebody else moved first is refused; a retry of the one that landed is the same promotion', async () => {
+    r.rig.leads.set('f-sub-2', 'f-lead-2');
+    const topic = bodyOf(
+      await r.send('POST', '/v1/topics', agentIn('f-sub-2'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
+    ) as { id: string };
+    const make = async (title: string) =>
+      (
+        bodyOf(
+          await r.send('POST', '/v1/agendas', agentIn('f-sub-2'), {
+            agenda: { title, topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+          }),
+        ) as { id: string }
+      ).id;
+    const fields = (key: string) => ({
+      expiresAt: r.iso(minutes(60)),
+      default: 'park' as const,
+      problemKey: key,
+      yes: ['allow'],
+    });
+    const racer = await racing(async id => {
+      await r.rig.db().mutate({
+        request: { caller: 'test', requestId: `bump-${id}-${rid()}`, digest: 'x', result: '{}' },
+        statements: [{ sql: 'UPDATE asks SET version = version + 1 WHERE id = ?', params: [id] }],
+      });
+    });
+    const lost = await make('Raced');
+    expect(
+      await sentence(racer.promote('f-lead-2', lost as never, { request: fields('k-lost') }, { requestId: rid() })),
+    ).toContain('changed while you promoted');
+    const landed = await make('Landed');
+    const meta = { requestId: rid() };
+    const once = await r.requests.promote('f-lead-2', landed as never, { request: fields('k-landed') }, meta);
+    expect(await r.requests.promote('f-lead-2', landed as never, { request: fields('k-landed') }, meta)).toEqual(once);
+    expect(
+      await sentence(r.requests.promote('f-lead-2', landed as never, { request: fields('k-other') }, meta)),
+    ).toContain('already used');
+    // Its default is applied for the ferret that raised it: the expiry tells it in its own terminal (one delivery).
+    r.at += minutes(61);
+    expect(await r.requests.expireDue()).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(await r.rig.service().child(landed as never, 'messages'))).toContain(
+      'expired: park was used',
+    );
+    r.at -= minutes(61);
+  });
+});

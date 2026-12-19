@@ -8,10 +8,15 @@ export * from './authority.ts';
 export * from './find.ts';
 export * from './ids.ts';
 export * from './input.ts';
+export * from './one-off.ts';
+export * from './reconcile-one-off.ts';
+export { clipText, unstorablePath, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';
 export * from './state.ts';
+export * from './requests.ts';
+export * from './topics.ts';
 
 // Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
 export {
@@ -33,7 +38,14 @@ export {
   askReference,
   stripAskReferenceSigil,
 } from '../snapshot/ask-reference.ts';
-export { type AgendaBoardContext, AgendaContext } from '../context.ts';
+export {
+  type AgendaBoardContext,
+  AgendaContext,
+  TOPIC_ACTIVITY_KEYS,
+  TopicActivity,
+  type TopicActivitySource,
+  type WatchActivitySource,
+} from '../context.ts';
 export { ownerAsks } from '../owner-asks.ts';
 export {
   AGENDA_PUSH_BODY_LENGTH,

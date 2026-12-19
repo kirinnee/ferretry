@@ -54,4 +54,34 @@ export const ASKS_SCHEMA: readonly string[] = [
   'CREATE INDEX ask_acts_ask ON ask_acts (ask_id, seq)',
   'CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID',
   "INSERT INTO counters (name, value) VALUES ('ask-id', 0), ('owner-seq', 0)",
+  // Work wiring E7a (appended): the TOPIC and AGENDA objects. Each is an `asks` row (kind `topic` / `agenda`, so its `^A12` is an AskRef
+  // like any other) and the part an ask row has no column for is the document here: a topic's tabs, an agenda's rounds and links.
+  // `topic_id` is an agenda's topic. A one-off request that belongs to no work gets its own small topic, pruned like any other.
+  // Its columns past the document: `action` is the type of an agenda's current action, written with its document, so a list of agendas
+  // reads rows and never a document. `answering` is a round's answer that is being applied (JSON `{ answerId, by, at }`), written BEFORE the
+  // raiser's `apply` starts and cleared when the answer is recorded or refused: while it is set the agenda is not rewritten, and a timed-out
+  // answer that succeeds later is recorded on the round it answered. `verify_pending` is an archive whose second activity read has not
+  // finished (a mark: the instant it was archived or last touched, then a random suffix; NULL once the reader of that mark finished): only
+  // these rows are re-checked after a crash. They are columns of the ONE CREATE (never an ALTER): an existing file builds only an appended
+  // tail of CREATE TABLE / INDEX / VIEW / TRIGGER statements, so an ALTER here would leave every existing asks.sqlite unopened.
+  `CREATE TABLE ask_objects (
+     ask_id INTEGER PRIMARY KEY, topic_id INTEGER,
+     body_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+     action TEXT, answering TEXT, verify_pending TEXT)`,
+  'CREATE INDEX ask_objects_topic ON ask_objects (topic_id, ask_id) WHERE topic_id IS NOT NULL',
+  // The topics, by state: what the pruning job and a topic list walk (never the whole of `asks`).
+  "CREATE INDEX asks_topics ON asks (state, id) WHERE kind = 'topic'",
+  'CREATE INDEX ask_objects_verify ON ask_objects (ask_id) WHERE verify_pending IS NOT NULL',
+  // Work wiring E24 (appended): the REQUEST fields of an agenda, in a TABLE OF THEIR OWN (`ask_objects` is released: an existing file only ever gets
+  // CREATE statements appended, never an ALTER). One row per agenda that carries them, none for any other. `request_json` is the document (place, expiry,
+  // default, yes, problem key, who waits…); the columns beside it are what the sweeps and the one-per-problem join read WITHOUT parsing it.
+  `CREATE TABLE ask_requests (
+     ask_id INTEGER PRIMARY KEY, request_json TEXT NOT NULL, place TEXT NOT NULL,
+     expires_at TEXT NOT NULL, expired_at TEXT, problem_key TEXT NOT NULL, pushed_at TEXT)`,
+  // The expiry sweep: the Requests still waiting for their time, soonest first.
+  'CREATE INDEX ask_requests_expiry ON ask_requests (expires_at, ask_id) WHERE expired_at IS NULL',
+  // The stack of Requests (place request), soonest expiry first.
+  "CREATE INDEX ask_requests_stack ON ask_requests (expires_at, ask_id) WHERE place = 'request'",
+  // One per problem: the agendas that carry a key, by key.
+  'CREATE INDEX ask_requests_problem ON ask_requests (problem_key, ask_id)',
 ];

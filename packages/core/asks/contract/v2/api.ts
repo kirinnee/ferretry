@@ -14,6 +14,8 @@ import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
+import type { EndReason, RequestEnded } from './requests.ts';
+import type { OneOffInput, OneOffRef, RequestRaiseInput, RequestRaised } from './topics.ts';
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -95,6 +97,34 @@ export interface AsksApiV2 {
    * Vault's and Accounts' views have this; every other caller's view has no `tell`. The text is the caller's and never a secret.
    */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
+  /**
+   * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
+   * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
+   * Absent on a build with no topics.
+   */
+  oneOff?(input: OneOffInput): Promise<OneOffRef>;
+  /**
+   * ONLY a fixed daemon part (Warden, the board, logins, detected prompts, held changes, health checks) raises a Request: an agenda that
+   * blocks work, with its expiry and default (never an implicit yes). One per problem: a raise with the key an open Request holds JOINS it
+   * (`joined`; `covered` when a yes already given covers the late joiner). Any other caller is refused. Absent on a build with no topics.
+   */
+  raiseRequest?(input: RequestRaiseInput, meta: RequestMeta): Promise<RequestRaised>;
+  /** A Request ends because its cause did (a reset, a signed-in-elsewhere): closed by its raiser with the reason written on it. */
+  endRequest?(ref: AskRef, reason: EndReason, meta: RequestMeta): Promise<RequestEnded>;
+  /**
+   * May an urgent push about this Request go out now? At most one per cause per 10 minutes; codes and the four loudest kinds skip the cap;
+   * an ended Request is never pushed. A push the cap holds back is written on the agenda (the Log), never dropped silently.
+   */
+  requestPush?(
+    ref: AskRef,
+  ): Promise<
+    { readonly push: true } | { readonly push: false; readonly reason: 'ended' | 'capped'; readonly again?: string }
+  >;
+  /**
+   * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
+   * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
+   */
+  touchTopic?(topic: AskRef): Promise<void>;
   /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */

@@ -1,0 +1,518 @@
+import { createHash } from 'node:crypto';
+import type { Instant } from '@ferretry/std';
+import type { ChangeMark, Statement } from '@ferretry/kernel/worker-db';
+import {
+  type AgendaCreate,
+  AgendaCreateSchema,
+  type AskId,
+  AskForbiddenError,
+  type AskLineage,
+  AskNotFoundError,
+  AskRefusedError,
+  type AskRef,
+  type EndReason,
+  EndReasonSchema,
+  MAX_WAITING,
+  type Promote,
+  PromoteSchema,
+  type RequestMeta,
+  RequestMetaSchema,
+  type RequestRaise,
+  type RequestRaised,
+  RequestRaiseSchema,
+  type RequestRaiseInput,
+  REQUEST_PLACES,
+  type RequestPlace,
+  type RequestEnded,
+  type RequestSummary,
+  type StoredRequest,
+  StoredRequestSchema,
+  actorOf,
+  digestOf,
+  expiryAnswer,
+  isYes,
+  pushVerdict,
+  raiserProblem,
+  requestProblem,
+  requireOwnerOrRaiser,
+  sharedProblemKey,
+} from '../../../contract/v2/index.ts';
+import { deliveryText } from '../delivery-text.ts';
+import type { AsksService } from '../service.ts';
+import { type AsksStorePort, unwrap } from '../store/ports.ts';
+import { planAskRow } from '../store/queries.ts';
+import { idNumber, idText } from '../store/rows.ts';
+import { insertAct, insertMessage } from '../store/statements.ts';
+import { type TopicsService, whoOf } from '../topics/service.ts';
+import { type ObjectDb, planObject } from '../topics/statements.ts';
+import {
+  planDueRequests,
+  planKeyed,
+  planLastPush,
+  planOpenRequests,
+  setRequest,
+  stampExpired,
+  stampPush,
+  type KeyedDb,
+} from './statements.ts';
+
+export interface RequestsServiceDeps {
+  readonly store: AsksStorePort;
+  readonly topics: Pick<TopicsService, 'createTopic' | 'createAgenda'>;
+  /** The asks service's own queue (one act at a time per ask) and its `close`: the exactly-once path a Request ends by. */
+  readonly asks: Pick<AsksService, 'exclusive' | 'close'>;
+  readonly lineage: AskLineage;
+  readonly clock: { now(): string };
+  readonly publish: {
+    changed(payload: { readonly ask: AskId }): void;
+    answered(payload: { readonly ask: AskId; readonly answerId: string; readonly raiser: string }): void;
+  };
+}
+
+/** The most expired Requests one sweep applies (the next sweep takes the rest). */
+const SWEEP_CHUNK = 200;
+/** The most Requests one list reads. */
+const LISTED = 200;
+/** The caller the daemon's own acts are recorded under (never the owner's). */
+const SELF = 'asks';
+
+const reused = (requestId: string): AskRefusedError =>
+  new AskRefusedError(`request ${requestId} was already used for a different request`, 'request_id_reused');
+
+const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
+
+/** The answer id of an expiry: one per agenda, however often the sweep runs. */
+const expiryAnswerId = (ref: string): string =>
+  `an_${createHash('sha256').update(`expiry\u0000${ref}`).digest('hex').slice(0, 24)}`;
+
+const storedOf = (json: string): StoredRequest => StoredRequestSchema.parse(JSON.parse(json));
+
+/**
+ * REQUESTS over the asks store (Work wiring E24): the lifecycle of an agenda that carries the request fields.
+ *
+ * - **One per problem**: a raise with the key an open Request holds JOINS it (the waiting ferret is added, the same id comes back).
+ *   Everything that makes or joins one runs in ONE queue per key, so two raises of a problem never both create.
+ * - **Expiry** applies the default exactly once, in the ask's own queue, in ONE transaction (the act in the answers feed, the move to the
+ *   Inbox, the mark that says it happened): the sweep is the asks job that already wakes snoozes, and a crash leaves it all or nothing.
+ * - **A ferret's raise lands in the Inbox**; its lead may promote it once. A Request ends itself when its cause does.
+ *
+ * The rules (which defaults exist, who may raise, the match, the push cap) are the contract's and are only CALLED here.
+ */
+export class RequestsService {
+  /** The tail of each problem key's queue: what makes or joins a Request for that key waits its turn (one process, one writer). */
+  readonly #keys = new Map<string, Promise<unknown>>();
+
+  constructor(private readonly deps: RequestsServiceDeps) {}
+
+  // ─── raising ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Creates an agenda; when it carries a Request whose problem an open Request already holds, joins that one instead (`joined`), adding
+   * `waiter` (default: who wrote it). A yes already given covers the late joiner while the Request is unexpired (`covered`).
+   */
+  async create(
+    caller: string,
+    input: AgendaCreate,
+    meta: RequestMeta,
+    raiseKey?: string,
+  ): Promise<RequestRaised | { readonly id: AskId; readonly etag: string }> {
+    const parsed = AgendaCreateSchema.parse(input);
+    if (parsed.request === undefined) return await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey);
+    return await this.#keyed(parsed.request.problemKey, () => this.#createLocked(caller, parsed, meta, raiseKey));
+  }
+
+  /** What a fixed daemon part raises: the agenda and its Request fields in one call, on its topic or a small one of its own. */
+  async raise(caller: string, input: RequestRaiseInput, meta: RequestMeta): Promise<RequestRaised> {
+    const parsed = RequestRaiseSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const refused = raiserProblem(parsed.request.place, { raisedBy: 'daemon' }, caller);
+    if (refused !== undefined) throw new AskForbiddenError(refused);
+    return await this.#keyed(parsed.request.problemKey, async () => {
+      const topic = parsed.topic ?? (await this.#topicOf(caller, parsed, requestId));
+      const agenda = this.#agendaOf(parsed, topic);
+      return (await this.#createLocked(caller, agenda, meta, undefined, parsed.waiting)) as RequestRaised;
+    });
+  }
+
+  /** The topic a raise lands on: the open Request's own when the problem is already raised, else a small one made for it (D19). */
+  async #topicOf(caller: string, raise: RequestRaise, requestId: string): Promise<AskId> {
+    const found = await this.#joinable(raise.request.problemKey);
+    if (found?.topic_id != null) return idText(found.topic_id);
+    const made = await this.deps.topics.createTopic(
+      caller,
+      {
+        topic: { title: raise.title, premise: raise.premise, context: raise.context, tabs: [] },
+        urgency: raise.urgency,
+      },
+      { requestId: `${requestId}:topic` },
+    );
+    return made.id;
+  }
+
+  #agendaOf(raise: RequestRaise, topic: AskId): AgendaCreate {
+    return AgendaCreateSchema.parse({
+      agenda: {
+        title: raise.title,
+        topic,
+        premise: raise.premise,
+        context: raise.context,
+        whereWeAre: raise.premise,
+        rounds: [raise.round],
+      },
+      urgency: raise.urgency,
+      request: raise.request,
+    });
+  }
+
+  async #createLocked(
+    caller: string,
+    parsed: AgendaCreate,
+    meta: RequestMeta,
+    raiseKey?: string,
+    waiter?: string,
+  ): Promise<RequestRaised> {
+    const request = parsed.request as NonNullable<AgendaCreate['request']>;
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'raise');
+    const digest = digestOf('agenda.create', parsed);
+    // Who may set the place is decided BEFORE a join too: a ferret cannot reach a Request by naming a problem that already has one.
+    const who = whoOf(by, caller);
+    const refused = raiserProblem(request.place, who, caller);
+    if (refused !== undefined) throw new AskForbiddenError(refused);
+    // A retry of a create or a join answers from the first one's stamp (the digest is the same for both).
+    const seen = await this.deps.store.seen(by, requestId);
+    if (seen !== undefined) {
+      if (seen.digest !== digest) throw reused(requestId);
+      return replayed(JSON.parse(seen.result) as Partial<RequestRaised>);
+    }
+    const found = await this.#joinable(request.problemKey, who);
+    if (found === undefined) {
+      const made = await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey, waiter);
+      return { ...made, joined: false, covered: false };
+    }
+    return await this.#join(by, requestId, digest, found, waiter ?? by, request.place);
+  }
+
+  /**
+   * The Request a raise of this problem would join: the OLDEST live agenda that holds the key (open or answered, default not applied, not
+   * past its expiry) that the joiner may join. A ferret may join only a Request it is party to (its raiser, a waiting ferret, or in the
+   * lineage of one) or a key shared by design (a sign-in); any other ferret's raise is a new Inbox item. A daemon part and a promoting
+   * lead name no joiner.
+   */
+  async #joinable(problemKey: string, who?: ReturnType<typeof whoOf>): Promise<KeyedDb | undefined> {
+    const rows = await this.deps.store.rows<KeyedDb>(planKeyed(problemKey, this.deps.clock.now()));
+    for (const row of rows)
+      if (row.request_json !== null && (who === undefined || (await this.#mayJoin(who, problemKey, row)))) return row;
+    return undefined;
+  }
+
+  async #mayJoin(who: ReturnType<typeof whoOf>, problemKey: string, row: KeyedDb): Promise<boolean> {
+    if (who.raisedBy !== 'agent' || sharedProblemKey(problemKey)) return true;
+    const ferret = who.from ?? '';
+    const parties = [row.from_ferret, ...storedOf(row.request_json as string).waiting].filter(
+      (party): party is string => party !== null,
+    );
+    for (const party of parties)
+      if (
+        party === ferret ||
+        (await this.deps.lineage.isLeadOf(ferret, party)) ||
+        (await this.deps.lineage.isLeadOf(party, ferret))
+      )
+        return true;
+    return false;
+  }
+
+  async #join(
+    by: string,
+    requestId: string,
+    digest: string,
+    found: KeyedDb,
+    waiter: string,
+    place: RequestPlace,
+  ): Promise<RequestRaised> {
+    const stored = storedOf(found.request_json as string);
+    const waiting =
+      stored.waiting.includes(waiter) || stored.waiting.length >= MAX_WAITING
+        ? stored.waiting
+        : [...stored.waiting, waiter];
+    // A joiner that outranks the place the Request holds (a fixed daemon part joining a ferret's Inbox raise) lifts it there, and the etag moves.
+    const lifted = REQUEST_PLACES.indexOf(place) < REQUEST_PLACES.indexOf(stored.place);
+    const result: RequestRaised = {
+      id: idText(found.ask_id),
+      etag: `${idText(found.ask_id)}.v${found.version + (lifted ? 1 : 0)}`,
+      joined: true,
+      // Only the owner's yes covers a late joiner: an answer that refused, got-it, a form or any other option does not.
+      covered:
+        found.state === 'answered' &&
+        isYes(stored, found.answer_json === null ? undefined : (JSON.parse(found.answer_json) as { effect: string })),
+    };
+    const done = await this.deps.store.commit({
+      request: { caller: by, requestId, digest, result: JSON.stringify(result) },
+      statements: [
+        setRequest(found.ask_id, found.request_json as string, { ...stored, waiting, ...(lifted ? { place } : {}) }),
+        ...(lifted
+          ? [
+              {
+                sql: 'UPDATE asks SET version = version + 1 WHERE id = ? AND version = ?',
+                params: [found.ask_id, found.version],
+                expectChanges: 1 as const,
+              },
+            ]
+          : []),
+      ],
+      changes: [mark(found.ask_id)],
+    });
+    // Somebody moved the Request between the read and the write (an expiry, a promotion): the raise is read again, never lost.
+    if (!done.ok && done.error.kind === 'stale')
+      throw new AskRefusedError('that Request changed while you joined it: raise it again', 'stale');
+    if (!unwrap(done).replayed) this.deps.publish.changed({ ask: result.id });
+    return result;
+  }
+
+  // ─── promotion and ending ───────────────────────────────────────────────────────────────────────────────────
+
+  /** A lead promotes its sub-ferret's raise to a Request, ONCE per agenda; the daemon raises it, naming the lead. */
+  async promote(caller: string, ref: AskRef, input: Promote, meta: RequestMeta): Promise<{ readonly etag: string }> {
+    const parsed = PromoteSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'patch');
+    const digest = digestOf('request.promote', [ref, parsed]);
+    const row = await this.deps.store.one<{ kind: string; from_ferret: string | null }>(planAskRow(idNumber(ref)));
+    if (row === undefined || row.kind !== 'agenda') throw new AskNotFoundError(ref);
+    if (row.from_ferret === null || !(await this.deps.lineage.isLeadOf(by, row.from_ferret)))
+      throw new AskForbiddenError(`only the lead of the ferret that raised ${ref} may promote it`);
+    return await this.#keyed(parsed.request.problemKey, () =>
+      this.deps.asks.exclusive(ref, async () => {
+        const seen = await this.deps.store.seen(by, requestId);
+        if (seen !== undefined) {
+          if (seen.digest !== digest) throw reused(requestId);
+          return JSON.parse(seen.result) as { etag: string };
+        }
+        const fresh = await this.deps.store.ask(idNumber(ref));
+        if (fresh === undefined || fresh.state !== 'open')
+          throw new AskRefusedError(`${ref} is not open: there is nothing to promote`, 'closed');
+        const object = (await this.deps.store.one<ObjectDb>(planObject(fresh.id))) as ObjectDb;
+        // An expired Request has had its default; a promotion would make one that never expires and is never pushed.
+        if (object.expired_at !== null)
+          throw new AskRefusedError(`${ref} expired: its default was already applied: raise it again`, 'closed');
+        const before = object.request_json === null ? undefined : storedOf(object.request_json);
+        if (before?.promotedBy !== undefined || before?.place === 'request')
+          throw new AskRefusedError(`${ref} was already promoted: a lead promotes an agenda once`, 'invalid');
+        const holder = await this.#joinable(parsed.request.problemKey);
+        if (holder !== undefined && holder.ask_id !== fresh.id)
+          throw new AskRefusedError(
+            `${idText(holder.ask_id)} already holds that problem: raise it to join it`,
+            'invalid',
+          );
+        const action = (JSON.parse(object.body_json) as { rounds: readonly { action: never }[] }).rounds.at(-1)
+          ?.action as never;
+        const fields = { ...parsed.request, place: 'request' as const };
+        const problem = requestProblem(fields, action, this.deps.clock.now());
+        if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+        const next: StoredRequest = {
+          ...fields,
+          waiting: before?.waiting ?? [row.from_ferret as string],
+          promotedBy: by,
+        };
+        const etag = `${ref}.v${fresh.version + 1}`;
+        const done = await this.deps.store.commit({
+          request: { caller: by, requestId, digest, result: JSON.stringify({ etag }) },
+          statements: [
+            setRequest(fresh.id, object.request_json, next),
+            {
+              sql: "UPDATE asks SET version = version + 1 WHERE id = ? AND state = 'open' AND version = ?",
+              params: [fresh.id, fresh.version],
+              expectChanges: 1,
+            },
+          ],
+          changes: [mark(fresh.id)],
+        });
+        if (!done.ok && done.error.kind === 'stale')
+          throw new AskRefusedError(`${ref} changed while you promoted it: read it again`, 'stale');
+        if (!unwrap(done).replayed) this.deps.publish.changed({ ask: ref });
+        return { etag };
+      }),
+    );
+  }
+
+  /** A Request ends because its cause did (a reset, a sign-in elsewhere): the raiser's or the owner's close, saying why. */
+  async end(caller: string, ref: AskRef, reason: EndReason, meta: RequestMeta): Promise<RequestEnded> {
+    const why = EndReasonSchema.parse(reason);
+    const object = await this.deps.store.one<ObjectDb>(planObject(idNumber(ref)));
+    if (object?.request_json == null) throw new AskRefusedError(`${ref} is not a Request`, 'invalid');
+    const row = (await this.deps.store.ask(idNumber(ref))) as NonNullable<Awaited<ReturnType<AsksStorePort['ask']>>>;
+    requireOwnerOrRaiser(actorOf(caller, meta.by, 'close'), row.raiser);
+    // An answered, closed or archived Request has nothing to end: say so, never a silent success.
+    if (row.state !== 'open') return { ended: false, reason: `${ref} is already ${row.state}: nothing was ended` };
+    await this.deps.asks.close(caller, ref, { reason: 'source-gone', note: `ended: ${why}` }, meta);
+    return { ended: true };
+  }
+
+  // ─── the stack and the sweep ────────────────────────────────────────────────────────────────────────────────
+
+  /** The Requests waiting for the owner, soonest expiry first. */
+  async list(): Promise<readonly RequestSummary[]> {
+    const rows = await this.deps.store.rows<KeyedDb & { title: string; urgency: number }>(planOpenRequests(LISTED));
+    return rows.map(row => {
+      const stored = storedOf(row.request_json as string);
+      return {
+        id: idText(row.ask_id),
+        title: row.title,
+        topic: idText(row.topic_id as number),
+        expiresAt: stored.expiresAt,
+        default: stored.default,
+        cause: stored.cause,
+        ...(stored.login === undefined ? {} : { login: stored.login }),
+        ...(stored.unlocks === undefined ? {} : { unlocks: stored.unlocks }),
+        ...(stored.undo === undefined ? {} : { undo: stored.undo }),
+        waiting: stored.waiting.length,
+        urgency: row.urgency,
+      };
+    });
+  }
+
+  /** Applies the default of every Request whose time has come. One chunk per call; the number applied. */
+  async expireDue(): Promise<number> {
+    const due = await this.deps.store.rows<{ ask_id: number }>(planDueRequests(this.deps.clock.now(), SWEEP_CHUNK));
+    let applied = 0;
+    for (const { ask_id } of due)
+      if (await this.deps.asks.exclusive(idText(ask_id), () => this.#expire(ask_id))) applied += 1;
+    return applied;
+  }
+
+  /** In the ask's queue and ONE transaction: the default as a recorded act, the move to the Inbox and the mark that it happened. */
+  async #expire(id: number): Promise<boolean> {
+    const { store, clock } = this.deps;
+    const row = await store.ask(id);
+    const object = await store.one<ObjectDb>(planObject(id));
+    const at = clock.now();
+    if (row === undefined || row.state !== 'open' || object?.request_json == null || object.expired_at !== null)
+      return false;
+    // The owner's answer is still being applied by the raiser: the default must not follow a yes. The next sweep looks again.
+    if (object.answering !== null) return false;
+    const stored = storedOf(object.request_json);
+    if (stored.expiresAt > at) return false;
+    const ref = idText(id);
+    const answer = expiryAnswer(stored.default);
+    const answerId = expiryAnswerId(ref);
+    const text = answer.text;
+    const statements: Statement[] = [
+      stampExpired(id, at, { ...stored, place: 'inbox', expired: { at: at as Instant, default: stored.default } }),
+      {
+        sql: "UPDATE asks SET version = version + 1 WHERE id = ? AND state = 'open' AND version = ?",
+        params: [id, row.version],
+        expectChanges: 1,
+      },
+      ...insertAct({ answerId, askId: id, raiser: row.raiser, raiseKey: row.raise_key, by: SELF, answer, at }),
+      insertMessage(id, SELF, text, at),
+    ];
+    const done = await store.commit({
+      request: { caller: SELF, requestId: `expire:${ref}`, digest: digestOf('request.expire', ref), result: '{}' },
+      statements,
+      changes: [mark(id)],
+      outbox:
+        row.raised_by === 'agent' && row.from_ferret !== null
+          ? [
+              {
+                effectId: `deliver:${answerId}`,
+                kind: 'deliver',
+                payload: JSON.stringify({
+                  ferret: row.from_ferret,
+                  text: deliveryText(`^${ref}`, row.title, answer, SELF),
+                }),
+              },
+            ]
+          : [],
+    });
+    if (!done.ok && done.error.kind === 'stale') return false;
+    if (unwrap(done).replayed) return false;
+    this.deps.publish.changed({ ask: ref });
+    this.deps.publish.answered({ ask: ref, answerId, raiser: row.raiser });
+    return true;
+  }
+
+  // ─── the push cap ───────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * May an urgent push about this Request go out now? One per cause (problem key) per 10 minutes; a code and the four loudest kinds skip the
+   * cap; a Request that has ended is never pushed (the push lives as long as the Request). A push the cap holds back is written on the agenda,
+   * so the Log says it, and is never dropped silently.
+   */
+  async push(
+    ref: AskRef,
+  ): Promise<
+    { readonly push: true } | { readonly push: false; readonly reason: 'ended' | 'capped'; readonly again?: string }
+  > {
+    const { store, clock } = this.deps;
+    const object = await store.one<ObjectDb>(planObject(idNumber(ref)));
+    if (object?.request_json == null) throw new AskRefusedError(`${ref} is not a Request`, 'invalid');
+    const stored = storedOf(object.request_json);
+    return await this.#keyed(stored.problemKey, async () => {
+      const id = idNumber(ref);
+      const row = await store.ask(id);
+      const at = clock.now();
+      if (row?.state !== 'open' || stored.place !== 'request' || stored.expiresAt <= at || object.expired_at !== null)
+        return { push: false as const, reason: 'ended' as const };
+      const last = await store.one<{ last: string | null }>(planLastPush(stored.problemKey));
+      const verdict = pushVerdict(stored.cause, last?.last ?? undefined, at);
+      if (verdict.push) {
+        unwrap(
+          await store.commit({
+            request: {
+              caller: SELF,
+              requestId: `push:${ref}:${at}`,
+              digest: digestOf('request.push', ref),
+              result: '{}',
+            },
+            statements: [stampPush(id, at)],
+          }),
+        );
+        return { push: true as const };
+      }
+      unwrap(
+        await store.commit({
+          request: {
+            caller: SELF,
+            requestId: `skipped:${ref}:${at}`,
+            digest: digestOf('request.skipped', ref),
+            result: '{}',
+          },
+          statements: [
+            insertMessage(
+              id,
+              SELF,
+              `push skipped: one urgent push per cause every 10 minutes (next ${verdict.again})`,
+              at,
+            ),
+          ],
+          changes: [mark(id)],
+        }),
+      );
+      return { push: false as const, reason: 'capped' as const, again: verdict.again };
+    });
+  }
+
+  /** Runs `run` after everything already queued for this problem key. */
+  async #keyed<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const queued = this.#keys.get(key) ?? Promise.resolve();
+    const turn = queued.then(run, run);
+    const tail = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#keys.set(key, tail);
+    try {
+      return await turn;
+    } finally {
+      if (this.#keys.get(key) === tail) this.#keys.delete(key);
+    }
+  }
+}
+
+/** A stamp written by a create has no `joined`; one written by a join has. */
+const replayed = (stored: Partial<RequestRaised>): RequestRaised => ({
+  id: stored.id as AskId,
+  etag: stored.etag as string,
+  joined: stored.joined ?? false,
+  covered: stored.covered ?? false,
+});

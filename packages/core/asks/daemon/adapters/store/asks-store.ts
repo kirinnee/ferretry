@@ -3,16 +3,16 @@ import {
   type Mutation,
   type MutationAnswer,
   SELF_CALLER,
-  type WorkerDb,
+  type SnapshotWorkerDb,
   requestDigest,
 } from '@ferretry/kernel/worker-db';
-import type { Plan } from '../../lib/store/queries.ts';
+import { type Plan, planAskRow } from '../../lib/store/queries.ts';
 import { type AsksStorePort, type RequestSeen, unwrap } from '../../lib/store/ports.ts';
 import type { AskDb } from '../../lib/store/rows.ts';
 
 /** The thin end over the worker: every call is one message, deadline-bound, answering a typed failure. */
 export class AsksStore implements AsksStorePort {
-  constructor(readonly db: WorkerDb) {}
+  constructor(readonly db: SnapshotWorkerDb) {}
 
   /** The store's write counter: the last `changes` version (every committed write counts). */
   async version(): Promise<number> {
@@ -72,7 +72,7 @@ export class AsksStore implements AsksStorePort {
   }
 
   async ask(id: number): Promise<AskDb | undefined> {
-    return unwrap(await this.db.read<AskDb>('SELECT * FROM asks WHERE id = ? LIMIT 1', [id]))[0];
+    return await this.one<AskDb>(planAskRow(id));
   }
 
   /** The ask a raise key names for this raiser (one row: the key ledger is unique per `(raiser, key)`). */
@@ -91,6 +91,10 @@ export class AsksStore implements AsksStorePort {
 
   async one<Row>(plan: Plan): Promise<Row | undefined> {
     return unwrap(await this.db.read<Row>(plan.sql, plan.params))[0];
+  }
+
+  async together(plans: readonly Plan[]): Promise<readonly (readonly unknown[])[]> {
+    return unwrap(await this.db.readTx(plans.map(plan => ({ sql: plan.sql, params: plan.params, shape: 'point' }))));
   }
 
   /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. */

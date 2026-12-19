@@ -1,0 +1,230 @@
+import {
+  AgendaCreateSchema,
+  AgendaReplaceSchema,
+  AgendaReplyInputSchema,
+  MAX_OBJECT_FILE_BYTES,
+  TopicCreateSchema,
+  TopicReplaceSchema,
+} from '@ferretry/core-asks/contract/v2';
+import { documentYaml, readConfigText } from '@ferretry/std/yaml';
+import type { z } from 'zod';
+
+/** The daemon calls the two objects' verbs need; the controller never sees a status code. */
+export interface TopicsClient {
+  call(
+    route: string,
+    request?: {
+      readonly params?: Record<string, string>;
+      readonly query?: Record<string, string>;
+      readonly body?: unknown;
+      readonly headers?: Record<string, string>;
+    },
+  ): Promise<unknown>;
+}
+
+export interface TopicsIo {
+  success(message: string): void;
+  readFile(path: string): Promise<string>;
+}
+
+/**
+ * `fy topic …` and `fy topic agenda …`: create, read and replace a topic or an agenda, and answer an agenda round. A document is
+ * a YAML (or JSON) file; `show --yaml` prints the very file `put` takes back (the etag it was read at inside it), so a rewrite is
+ * always the whole document and never a fragment. Every call carries one request id, so the daemon applies it once.
+ */
+export class TopicsController {
+  constructor(
+    private readonly client: TopicsClient,
+    private readonly io: TopicsIo,
+  ) {}
+
+  async newTopic(file: string | undefined): Promise<void> {
+    const document = await this.#document(file, 'topic new --file <path | ->');
+    const wrapped = wrap(document, 'topic');
+    this.#made('topic', await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
+  }
+
+  async showTopic(id: string, yaml: boolean): Promise<void> {
+    const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as { etag: string; topic: unknown };
+    this.io.success(
+      yaml
+        ? documentYaml({ etag: read.etag, topic: read.topic as Record<string, unknown> }, [
+            `${id} as one document: edit it, then \`fy topic put ${id} --file <this file>\`.`,
+            'A topic is written whole: send every tab you keep. `etag` is the read-before-write token: leave it.',
+          ])
+        : JSON.stringify(read, null, 2),
+    );
+  }
+
+  async putTopic(id: string, file: string | undefined): Promise<void> {
+    const document = await this.#document(file, `topic put ${id} --file <path | ->`);
+    this.#put(id, await this.#send('PUT /v1/topics/:id', this.#parse(TopicReplaceSchema, document, file), { id }));
+  }
+
+  async listTopics(): Promise<void> {
+    const page = (await this.client.call('GET /v1/topics')) as {
+      rows: readonly { id: string; title: string; state: string }[];
+    };
+    this.io.success(page.rows.length === 0 ? 'no topics' : page.rows.map(row => `${row.id}  ${row.title}`).join('\n'));
+  }
+
+  async newAgenda(file: string | undefined): Promise<void> {
+    const document = await this.#document(file, 'topic agenda new --file <path | ->');
+    const wrapped = wrap(document, 'agenda');
+    this.#made('agenda', await this.#send('POST /v1/agendas', this.#parse(AgendaCreateSchema, wrapped, file)));
+  }
+
+  async showAgenda(id: string, yaml: boolean): Promise<void> {
+    const read = (await this.client.call('GET /v1/agendas/:id', { params: { id } })) as {
+      etag: string;
+      agenda: unknown;
+    };
+    this.io.success(
+      yaml
+        ? documentYaml({ etag: read.etag, agenda: read.agenda as Record<string, unknown> }, [
+            `${id} as one document: edit it, then \`fy topic agenda put ${id} --file <this file>\`.`,
+            'An agenda is written whole. Keep the rounds already answered as they are; rewrite the last in place, or add one after a reply.',
+          ])
+        : JSON.stringify(read, null, 2),
+    );
+  }
+
+  async putAgenda(id: string, file: string | undefined): Promise<void> {
+    const document = await this.#document(file, `topic agenda put ${id} --file <path | ->`);
+    const body = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
+    this.#put(id, await this.#send('PUT /v1/agendas/:id', body, { id }));
+  }
+
+  async listAgendas(topic: string | undefined, state: string | undefined, before?: string): Promise<void> {
+    if (topic === undefined) throw new Error('say which topic: `fy topic agenda ls --topic A12`');
+    const read = (await this.client.call('GET /v1/agendas', {
+      query: { topic, ...(state === undefined ? {} : { state }), ...(before === undefined ? {} : { before }) },
+    })) as {
+      agendas: readonly { id: string; title: string; state: string; action: string }[];
+      next?: string;
+    };
+    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}`);
+    this.io.success(
+      read.agendas.length === 0
+        ? 'no agendas'
+        : [
+            ...rows,
+            ...(read.next === undefined
+              ? []
+              : [`more: ${state === undefined ? '' : `--state ${state} `}--before ${read.next}`]),
+          ].join('\n'),
+    );
+  }
+
+  /** `fy topic agenda answer <id> --etag E --got-it | --choice <option> | --values <file> | --later <instant>`. */
+  async answerAgenda(
+    id: string,
+    flags: {
+      readonly etag?: string;
+      readonly reply?: string;
+      readonly choice?: string;
+      readonly values?: string;
+      /** An instant, or `true` for a bare `--later`: 14 days. */
+      readonly later?: string | true;
+      readonly text?: string;
+      /** What a risky yes needs typed in full (a Request's match, like a branch name). */
+      readonly match?: string;
+    },
+  ): Promise<void> {
+    const named = [
+      flags.reply !== undefined,
+      flags.choice !== undefined,
+      flags.values !== undefined,
+      flags.later !== undefined,
+    ].filter(Boolean).length;
+    if (named !== 1)
+      throw new Error(
+        'give exactly one reply: --reply got-it, --choice <option id>, --values <file> or --later <instant>',
+      );
+    if (flags.reply !== undefined && flags.reply !== 'got-it') throw new Error('--reply takes got-it');
+    if (flags.etag === undefined) throw new Error('give --etag: the one `fy topic agenda show` printed');
+    const reply =
+      flags.reply === 'got-it'
+        ? { type: 'got-it' }
+        : flags.later !== undefined
+          ? { type: 'later', ...(flags.later === true ? {} : { until: flags.later }) }
+          : flags.choice !== undefined
+            ? {
+                type: 'choice',
+                choice: flags.choice,
+                ...(flags.text === undefined ? {} : { text: flags.text }),
+                ...(flags.match === undefined ? {} : { match: flags.match }),
+              }
+            : { type: 'form', values: await this.#document(flags.values, 'topic agenda answer --values <path | ->') };
+    const sent = await this.#send(
+      'POST /v1/agendas/:id/answer',
+      this.#parse(AgendaReplyInputSchema, { etag: flags.etag, reply }, undefined),
+      { id },
+    );
+    this.io.success(`${id} answered${sent.until === undefined ? '' : `, back on ${sent.until}`}`);
+  }
+
+  // ─── private ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async #document(path: string | undefined, usage: string): Promise<unknown> {
+    if (path === undefined) throw new Error(`say which file: \`fy ${usage}\``);
+    const written = await this.io.readFile(path);
+    if (Buffer.byteLength(written) > MAX_OBJECT_FILE_BYTES)
+      throw new Error(`${path} is larger than a topic or an agenda may be: cut it down to the document itself`);
+    const read = readConfigText(written, MAX_OBJECT_FILE_BYTES);
+    if (!read.ok)
+      throw new Error(
+        `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
+      );
+    return read.read.value;
+  }
+
+  #parse<Schema extends z.ZodType>(schema: Schema, value: unknown, path: string | undefined): z.output<Schema> {
+    const parsed = schema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    throw new Error(
+      `${path ?? 'the reply'} is not a valid document — ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'file'}: ${issue.message}`).join('; ')}`,
+    );
+  }
+
+  async #send(
+    route: string,
+    body: unknown,
+    params?: Record<string, string>,
+  ): Promise<{ readonly id?: string; readonly etag?: string; readonly changed?: boolean; readonly until?: string }> {
+    // One id per call, on every send of it: the daemon applies a request once per id.
+    const headers = { 'x-fy-request-id': crypto.randomUUID() };
+    return (await this.client.call(route, { ...(params === undefined ? {} : { params }), body, headers })) as never;
+  }
+
+  #made(what: string, result: { readonly id?: string; readonly etag?: string }): void {
+    this.io.success(`${what} ${result.id ?? ''} created (${result.etag ?? ''})`);
+  }
+
+  #put(id: string, result: { readonly etag?: string; readonly changed?: boolean }): void {
+    this.io.success(result.changed === true ? `${id} written (${result.etag ?? ''})` : `${id}: no change`);
+  }
+}
+
+/** A file may be the document itself or the document under its key (`topic:` / `agenda:`); anything else is wrapped for the schema to refuse. */
+function wrap(document: unknown, key: string): unknown {
+  return document !== null && typeof document === 'object' && key in document ? document : { [key]: document };
+}
+
+/** A written agenda carries no replies (they are the owner's, frozen by the daemon): a file read back from `show` drops them. */
+function withoutReplies(document: unknown): unknown {
+  const doc = document as { agenda?: { rounds?: unknown } };
+  const rounds = doc.agenda?.rounds;
+  if (!Array.isArray(rounds)) return document;
+  return {
+    ...doc,
+    agenda: {
+      ...doc.agenda,
+      rounds: rounds.map(round => {
+        if (round === null || typeof round !== 'object') return round;
+        const { reply: _reply, ...written } = round;
+        return written;
+      }),
+    },
+  };
+}

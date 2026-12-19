@@ -54,7 +54,7 @@ describe('the raise verbs, with the Agenda plugin off', () => {
   test('Asks declares every item verb and notify, and the half implements exactly those', () => {
     const declared = (manifest.actions?.cli ?? []).map(entry => entry.verb).sort();
     // The v4 verbs edit, rest, log, merge, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
-    expect(declared).toHaveLength(11);
+    expect(declared).toHaveLength(20);
     expect(declared).toContain('notify');
     for (const gone of [
       'edit',
