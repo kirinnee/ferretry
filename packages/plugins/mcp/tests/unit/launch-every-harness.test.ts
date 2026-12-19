@@ -64,22 +64,36 @@ describe.each(HARNESSES)('the merged catalog reaches %s', harness => {
 
     const before = await launch.parts(spec(harness));
     expect(names(before)).toEqual(['aws']);
-    expect(configs(before)).toEqual({ aws: { command: 'aws-mcp' } });
+    expect(configs(before)).toEqual({ aws: { command: '/usr/bin/aws-mcp' } });
 
     const rows = (await catalog.servers(subject(harness), harness)).servers;
-    const build = rows.find(row => row.catalog?.name === 'build');
-    await catalog.approve('/work/app', 'build', build?.catalog?.digest ?? '');
+    const grafana = rows.find(row => row.catalog?.name === 'grafana');
+    await catalog.approve('/work/app', 'grafana', grafana?.catalog?.digest ?? '');
     const after = await launch.parts(spec(harness));
 
-    expect(names(after)).toEqual(['aws', 'build']);
-    // Written as for Claude: these harnesses hand a program the ferret's whole environment, so it starts with only the ordinary variables.
-    expect(configs(after).build).toEqual({
-      command: 'sh',
-      args: ['-c', REPO_PROGRAM_SCRIPT, 'sh', 'npx', 'build-mcp'],
-    });
-    // `grafana` is declared by the repository and was never approved.
-    expect(names(after)).not.toContain('grafana');
+    // An approved ADDRESS server rides, written as for Claude, with nothing pinned.
+    expect(names(after)).toEqual(['aws', 'grafana']);
+    expect(configs(after).grafana).toEqual({ type: 'http', url: 'https://grafana.example.test/mcp' });
     expect(after.some(part => part.kind === 'mcp' && part.pin === true)).toBe(false);
+  });
+
+  test('a STDIO repository server is place-only: an approval that would let it ride launches nothing, and only a place-only approval starts it here', async () => {
+    // stdio rides only through the neutral-folder launch, W1c-2 https://github.com/kirinnee/ferretry/pull/3626
+    const { catalog, launch } = launchFor(harness);
+    const rows = (await catalog.servers(subject(harness), harness)).servers;
+    const digest = rows.find(row => row.catalog?.name === 'build')?.catalog?.digest ?? '';
+
+    await catalog.approve('/work/app', 'build', digest);
+    expect(names(await launch.parts(spec(harness)))).toEqual(['aws']);
+
+    await catalog.approve('/work/app', 'build', digest, {}, true);
+    const parts = await launch.parts(spec(harness));
+    expect(names(parts)).toEqual(['aws', 'build']);
+    // Written as for Claude: these harnesses hand a program the ferret's whole environment, so it starts with only the ordinary variables.
+    expect(configs(parts).build).toEqual({
+      command: 'sh',
+      args: ['-c', REPO_PROGRAM_SCRIPT, 'sh', '/usr/bin/build-mcp'],
+    });
   });
 
   test('a signed-in server is written as its wrapper’s plain address; with no wrapper it is left out, never written to answer 401', async () => {
