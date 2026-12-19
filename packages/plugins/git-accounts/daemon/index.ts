@@ -378,7 +378,6 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             reconcile();
             backup.changed();
           },
-          // A scan or a move that drops a repository's account pin retires that project's key at once, not at the next boot.
           'projects.changed': () => {
             reconcile();
             backup.changed();

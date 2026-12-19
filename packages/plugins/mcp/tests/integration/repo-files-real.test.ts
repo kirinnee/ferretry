@@ -95,7 +95,7 @@ async function service(
   return { files, resumed };
 }
 
-describe.skipIf(CLAUDE === undefined)('Claude Code (real)', () => {
+describe.skipIf(CLAUDE === null)('Claude Code (real)', () => {
   test('a repository hook and env run with no approval; the service lists exactly them; the gate refuses before Claude starts', async () => {
     const parent = join(work, 'claude');
     await mkdir(parent, { recursive: true });
@@ -152,7 +152,7 @@ describe.skipIf(CLAUDE === undefined)('Claude Code (real)', () => {
   }, 60_000);
 });
 
-describe.skipIf(CLAUDE === undefined)(
+describe.skipIf(CLAUDE === null)(
   'Claude Code reads exactly the settings sources the service judges (real Claude, real git)',
   () => {
     /** Claude's own env: the nested-session variables a ferret's own Claude sets must not reach the probe. */
@@ -262,7 +262,7 @@ describe.skipIf(CLAUDE === undefined)(
   },
 );
 
-describe.skipIf(CODEX === undefined)('Codex (real)', () => {
+describe.skipIf(CODEX === null)('Codex (real)', () => {
   /** A fake Responses server: the model's one tool call is `touch ran.txt`, then it says it is done. */
   function fakeModel() {
     const server = Bun.serve({
