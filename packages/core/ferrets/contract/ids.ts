@@ -260,6 +260,18 @@ export const FerretWaitingSchema = z.strictObject({
 export type FerretWaiting = z.infer<typeof FerretWaitingSchema>;
 
 /**
+ * Long work a ferret declared with `signal working --for <duration>`: it is NOT parked (it keeps working and keeps its
+ * turn), but it said it will be quiet until `until`, so the Warden holds its nudge and frozen reflex back until then.
+ * `since` is when it said so; `why` is its own short reason, shown beside the summary.
+ */
+export const FerretWorkingSchema = z.strictObject({
+  since: InstantSchema,
+  until: InstantSchema,
+  why: z.string().min(1).max(280).optional(),
+});
+export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
+
+/**
  * What other subsystems and the app read about a ferret: its record without the format stamp and runner handle, and
  * today's view fields Ferrets keeps beside it — the model and task it was started with and its task title (from its
  * `details.json`), the instant the owner pinned it, and its quota (no core source; see {@link FerretQuotaSchema}).
@@ -300,6 +312,8 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   quota: FerretQuotaSchema.optional(),
   /** Present exactly while the ferret has a declared wait (`signal waiting`); `signal working` clears it. */
   waiting: FerretWaitingSchema.optional(),
+  /** Present while the ferret has declared long work (`signal working --for`); the Warden holds its reflex until `until`. */
+  working: FerretWorkingSchema.optional(),
   /**
    * When the ferret said `signal done`, present only while it is stopped on that word: a stopped ferret that did not
    * say it (the owner stopped it, a launch failed) has none, and a resumed one is no longer finished.

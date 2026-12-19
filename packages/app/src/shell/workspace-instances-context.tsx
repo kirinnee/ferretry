@@ -1,0 +1,52 @@
+import { createContext, type ReactNode, useContext, useEffect, useRef } from 'react';
+import type { InstanceActions, WorkspaceInstances } from './workspace-instances.ts';
+
+const Instances = createContext<WorkspaceInstances | null>(null);
+export const WorkspaceInstancesProvider = ({
+  store,
+  children,
+}: {
+  readonly store: WorkspaceInstances;
+  readonly children: ReactNode;
+}) => <Instances.Provider value={store}>{children}</Instances.Provider>;
+export const useWorkspaceInstances = (): WorkspaceInstances | null => useContext(Instances);
+
+/** A panel publishes its existing list; no second polling or transport in the shell. */
+export function useWorkspaceInstanceList(
+  panel: string,
+  items: readonly { readonly id: string; readonly label: string }[],
+  actions: { readonly select: (id: string) => void; readonly close: (id: string) => unknown },
+  ready = true,
+): WorkspaceInstances | null {
+  const store = useWorkspaceInstances();
+  const latest = useRef(actions);
+  latest.current = actions;
+  const previous = useRef<readonly string[]>(
+    store
+      ?.list()
+      .filter(tab => tab.key.startsWith(`${panel}:`))
+      .map(tab => tab.key) ?? [],
+  );
+  const first = useRef(true);
+  const identity = JSON.stringify(items);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: identity is the complete list value
+  useEffect(() => {
+    if (store === null || !ready) return;
+    const keys = items.map(item => `${panel}:${item.id}`);
+    for (const key of previous.current) if (!keys.includes(key)) store.remove(key);
+    for (const item of items) {
+      const callbacks: InstanceActions = {
+        select: () => latest.current.select(item.id),
+        close: () => latest.current.close(item.id),
+      };
+      store.open({ key: `${panel}:${item.id}`, panel, label: item.label }, callbacks);
+    }
+    const added = keys.filter(key => !previous.current.includes(key));
+    if (added.length > 0 && store.active() === panel) store.select(added.at(-1) ?? panel);
+    // A breakpoint remounts the panel; restore the instance this workspace still shows.
+    else if (first.current && keys.includes(store.active())) store.select(store.active());
+    previous.current = keys;
+    first.current = false;
+  }, [store, panel, identity, ready]);
+  return store;
+}
