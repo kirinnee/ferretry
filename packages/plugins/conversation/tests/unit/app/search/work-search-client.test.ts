@@ -33,7 +33,9 @@ describe('the work search client', () => {
   it('asks GET /v1/search with only the filters given, and parses the answer', async () => {
     const client = fakeClient({ 'GET /v1/search': () => EMPTY });
     const answer = await fetchWorkSearch(client, { q: ' relay ', kind: 'ask', open: true, limit: 5 });
-    expect(client.calls.map(call => call.query)).toEqual([{ q: 'relay', kind: 'ask', open: 'true', limit: '5' }]);
+    expect(client.calls.map(call => call.query)).toEqual([
+      { q: 'relay', v: '2', kind: 'ask', open: 'true', limit: '5' },
+    ]);
     expect(answer.indexed).toEqual({ cards: 3, asks: 2 });
   });
 
@@ -41,7 +43,10 @@ describe('the work search client', () => {
     const client = fakeClient({ 'GET /v1/search': () => EMPTY });
     await fetchWorkSearch(client, { q: 'relay', open: false });
     await workSearchPort(client).search({ q: 'relay', all: true });
-    expect(client.calls.map(call => call.query)).toEqual([{ q: 'relay' }, { q: 'relay', all: 'true' }]);
+    expect(client.calls.map(call => call.query)).toEqual([
+      { q: 'relay', v: '2' },
+      { q: 'relay', v: '2', all: 'true' },
+    ]);
   });
 
   it("passes on the daemon's refusal, and rejects an answer that breaks the contract", async () => {

@@ -63,9 +63,15 @@ import { BoardWorkSource } from './adapters/work-source.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
 import { SqliteRequestReceipts } from './adapters/store/request-receipts.ts';
 import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
-import { archiveStepsOnFerretArchive, boardTaskArchivable, settlingSteps } from './lib/retention/index.ts';
+import {
+  archiveStepsOnFerretArchive,
+  boardTaskArchivable,
+  kickingAfterArchive,
+  settlingSteps,
+} from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
+import { TaskSearch } from './adapters/store/task-search.ts';
 import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
@@ -154,6 +160,10 @@ export interface BoardWorld {
   readonly counts: CountsReader;
   /** Board's tasks as work, for Conversation's `search.sources`: `fy search` and `search_work` find them. */
   readonly workSource: BoardWorkSource;
+  /** Starts the task index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
+  readonly kickSearchIndex: () => void;
+  /** Stops the search index job's retry timer and waits for the job in flight, on shutdown. */
+  readonly closeSearchIndex: () => Promise<void>;
   readonly lanes: LaneSetService;
   readonly switches: BoardSwitchService;
   readonly gates: GateItems;
@@ -304,6 +314,18 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const reopen: ReopenNotifier = new ReopenDeliveryLadder(messages, diagnostics);
   const done: DoneNotifier = new DoneDeliveryLadder(messages, diagnostics);
 
+  // ── the search index: a trigger only MARKS a written task; this job (never waited for) masks and indexes it ────
+  // The job masks every field's whole text with the vault's SAVED-secrets redaction before it writes it, and a search reads that set's durable version.
+  const taskSearch = new TaskSearch(cardsDb, {
+    clock: kernel.clock,
+    warn: message => diagnostics.warn(message),
+    // read-scoped: none — the job opens each read itself and writes only text the vault already masked
+    mask: kernel.redaction.saved ?? kernel.redaction,
+  });
+
+  // A write that landed starts the job, so the next search finds what was written (a search never waits for it).
+  const indexed = (): void => taskSearch.kick();
+
   // ── the service ───────────────────────────────────────────────────────────────────────────────────────────────
   const answerLog = new KernelAnswerLog(kernel.state, defs.answers, diagnostics);
   const obligations = new AsksTaskObligations(asks, async () => await answerFeed.answered());
@@ -337,6 +359,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks: askLinks,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
+        // The job is started first: a publication that fails must not leave a written task unindexed.
+        indexed();
         kernel.events.publish(BoardChanged, event);
         needs.onChanged?.();
       },
@@ -798,7 +822,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     find,
     counts,
-    workSource: new BoardWorkSource(service),
+    kickSearchIndex: indexed,
+    closeSearchIndex: async () => await taskSearch.close(),
+    workSource: new BoardWorkSource(service, {
+      settled: async () => await taskSearch.settled(),
+      find: async request => await taskSearch.find(request),
+      excerpts: async (ids, q, deadline) => await taskSearch.excerpts(ids, q, deadline),
+      laneSets: async projects => await service.laneSetsFor(projects as readonly BoardProjectId[]),
+    }),
     lanes,
     switches,
     gates,
@@ -818,11 +849,19 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     applyAnswer,
     drainAnswers: async signal => await drainWithoutHalting(signal),
-    archivable: boardTaskArchivable(retention, () => kernel.clock.now() as string),
+    archivable: kickingAfterArchive(
+      boardTaskArchivable(retention, () => kernel.clock.now() as string),
+      indexed,
+    ),
     // A ferret's archive takes its open steps out of the board the clash queue reads (and a revive gives them back): it settles the queue.
     ferretArchived: settlingSteps(
       archiveStepsOnFerretArchive({ store: retention, now: () => kernel.clock.now() as string }),
-      { settle: async () => await service.settleAfterWrite() },
+      {
+        settle: async () => {
+          await service.settleAfterWrite();
+          indexed();
+        },
+      },
     ),
     sweepTick: async signal => {
       await sweep.tick(signal);

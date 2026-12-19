@@ -92,6 +92,27 @@ describe('the vault at rest', () => {
     should((await stat(join(folder, SECRETS_KEY))).mode & 0o777).equal(0o600);
   });
 
+  it('names the saved secrets by a durable identity over the sealed entries: moved by every write, kept across a restart, and never a value', async () => {
+    // Arrange
+    const first = await vault('identity');
+    const empty = await first.documents.identity();
+    should(await first.vault.savedVersion()).equal(empty);
+
+    // Act
+    await first.directory.put('TOKEN', TOKEN);
+    const one = await first.documents.identity();
+    await first.directory.put('OTHER', 'another-long-enough-value');
+    const two = await first.documents.identity();
+    const restarted = reopen(first);
+
+    // Assert
+    should(one).not.equal(empty);
+    should(two).not.equal(one);
+    should(await restarted.documents.identity()).equal(two);
+    should(JSON.parse(await readFile(join(first.folder, SECRETS_DOCUMENT), 'utf8')).revision).be.undefined();
+    should(two).not.containEql(TOKEN);
+  });
+
   it('should round-trip a value through real AES-GCM', async () => {
     // Arrange
     const { directory, vault: opened } = await vault('roundtrip');
@@ -391,4 +412,48 @@ describe('the masking matcher over the real document store', () => {
     should(before.matches(`${TOKEN}-second`).map(match => match.name)).not.containEql('SECOND');
     should(after.matches(`${TOKEN}-second`).map(match => match.name)).containEql('SECOND');
   });
+});
+
+it('keeps the loaded sealed identity without another file read, and refuses an unsettled write snapshot', async () => {
+  const v = await vault('identity-overlap');
+  await v.directory.put('FIRST', TOKEN);
+  const cold = reopen(v);
+  await cold.documents.read();
+  const read = cold.files.readText.bind(cold.files);
+  cold.files.readText = async () => {
+    throw new Error('must use the loaded identity');
+  };
+  const prior = await cold.documents.identity();
+  cold.files.readText = read;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const write = v.files.writeText.bind(v.files);
+  v.files.writeText = async (slot, text) => {
+    entered.resolve();
+    await release.promise;
+    await write(slot, text);
+  };
+  const pending = v.directory.put('SECOND', `${TOKEN}-second`);
+  try {
+    await entered.promise;
+    await should(v.documents.identity()).be.rejectedWith('vault.json changed while its sealed identity was loaded');
+  } finally {
+    release.resolve();
+    await pending;
+    v.files.writeText = write;
+  }
+  should(await v.documents.identity()).not.equal(prior);
+});
+
+it('reloads a failed write identity from the unchanged durable file', async () => {
+  const v = await vault('identity-write-failed');
+  await v.directory.put('FIRST', TOKEN);
+  const prior = await v.documents.identity();
+  const write = v.files.writeText.bind(v.files);
+  v.files.writeText = async () => {
+    throw new Error('disk full');
+  };
+  await should(v.directory.put('SECOND', `${TOKEN}-second`)).be.rejectedWith('disk full');
+  v.files.writeText = write;
+  should(await v.documents.identity()).equal(prior);
 });

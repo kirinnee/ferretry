@@ -17,14 +17,30 @@ const answer = (hits: WorkHit[], rest: Partial<WorkSearchResponse> = {}): WorkSe
   ({ hits, total: hits.length, indexed: { cards: 0, asks: 0 }, ...rest }) as WorkSearchResponse;
 
 describe('renderSearch', () => {
+  test('says the index is still being built, instead of that the search ran out of time', () => {
+    const building = renderSearch('relay', 'card', answer([], { partial: true, building: true }));
+    expect(building).toContain('No tasks found for “relay” yet.');
+    expect(building).toContain('The index is still being built');
+    expect(building).not.toContain('ran out of time');
+  });
+
   test('says which kind matched nothing, and how many older closed items were left out', () => {
     expect(renderSearch('relay', undefined, answer([]))).toBe('No tasks or asks match “relay”.');
+    expect(renderSearch('relay', 'ask', answer([], { partial: true }))).toContain('No asks found for “relay” yet.');
+    expect(renderSearch('relay', 'ask', answer([hit({})], { partial: true }))).toContain('ran out of time');
     expect(renderSearch('relay', 'card', answer([]))).toBe('No tasks match “relay”.');
     expect(renderSearch('relay', 'ask', answer([], { olderHidden: 1 }))).toBe(
       'No asks match “relay”.\n1 older closed item hidden — search_work again with all: true',
     );
     expect(renderSearch('relay', 'ask', answer([], { olderHidden: 3 }))).toContain('3 older closed items hidden');
     expect(renderSearch('relay', 'ask', answer([], { olderHidden: 0 }))).toBe('No asks match “relay”.');
+  });
+
+  test('says the pages end before every match when the window was full: narrow the query', () => {
+    expect(renderSearch('relay', undefined, answer([hit({})], { truncated: true }))).toContain(
+      'More matched than the search looked at: only the best matches of each store are listed. Narrow the query.',
+    );
+    expect(renderSearch('relay', undefined, answer([hit({})]))).not.toContain('More matched');
   });
 
   test('draws one line per hit: reference, kind, standing, owner of an ask, title, and the line that matched', () => {

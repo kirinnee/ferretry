@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { closeSync, fsyncSync, openSync } from 'node:fs';
 import type { AskState } from '../../../contract/v2/index.ts';
 
 /**
@@ -150,5 +151,13 @@ export function seedAsks(
     return { lastId: id, firstIdOf };
   } finally {
     db.close();
+    // The file is on disk before anything is timed: a multi-gigabyte seed left in the page cache is paid for by the FIRST checkpoint of
+    // the first write that follows (seconds, once), which is the seed's cost and no measure of what a run does.
+    const handle = openSync(path, 'r+');
+    try {
+      fsyncSync(handle);
+    } finally {
+      closeSync(handle);
+    }
   }
 }

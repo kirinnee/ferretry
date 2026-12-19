@@ -1,12 +1,14 @@
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
-import type {
-  KeepResult,
-  LinkListing,
-  LinkPreview,
-  TranscriptPage,
-  WorkHit,
-  WorkSearchResponse,
+import {
+  type KeepResult,
+  type LinkListing,
+  type LinkPreview,
+  MAX_WORK_SEARCH_OFFSET,
+  WORK_SEARCH_WIRE_VERSION,
+  type TranscriptPage,
+  type WorkHit,
+  type WorkSearchResponse,
 } from '../../contract/index.ts';
 import { CHECK_READ_BYTES, checkMessage, diagnosticText, findingLine } from './check.ts';
 import { RENDER_GUIDE_TOPICS, renderGuideSection, renderGuideSectionName } from './guide.ts';
@@ -191,18 +193,32 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       const query = words(invocation);
       if (query === '') throw new Usage(`say what to look for: ${BIN} search <words...>`);
       const kind = option(invocation, 'kind');
-      // `card` is the name this option took before the rename; the daemon reads both (`wire-search.ts`).
-      if (kind !== undefined && kind !== 'task' && kind !== 'card' && kind !== 'ask')
-        throw new Usage('--kind is one of task | ask');
+      // The daemon reads every spelling (`wire-search.ts`): `card` and `agenda` are the names these took before the rename.
+      if (kind !== undefined && kind !== 'task' && kind !== 'card' && kind !== 'ask' && kind !== 'agenda')
+        throw new Usage('--kind is one of task | ask (agenda is another name for ask)');
+      const state = option(invocation, 'state');
+      if (state !== undefined && state !== 'open' && state !== 'closed' && state !== 'all')
+        throw new Usage('--state is one of open | closed | all');
       const limit = number(invocation, 'limit');
+      const offset = number(invocation, 'offset');
+      if (offset !== undefined && offset > MAX_WORK_SEARCH_OFFSET)
+        throw new Usage(`--offset is at most ${String(MAX_WORK_SEARCH_OFFSET)}: narrow the search instead`);
+      const cursor = option(invocation, 'cursor');
+      const topic = option(invocation, 'topic');
       const answer = await client.call<WorkSearchResponse>('GET /v1/search', {
         query: {
           q: query,
+          // The paging metadata (`next`, `partial`, `truncated`) is sent only to a caller that asks for it.
+          v: String(WORK_SEARCH_WIRE_VERSION),
           ...(kind === undefined ? {} : { kind }),
+          ...(state === undefined ? {} : { state }),
           ...(flag(invocation, 'open') ? { open: 'true' } : {}),
           ...(flag(invocation, 'all') ? { all: 'true' } : {}),
           ...(option(invocation, 'project') === undefined ? {} : { project: option(invocation, 'project') as string }),
+          ...(topic === undefined ? {} : { topic }),
           ...(limit === undefined ? {} : { limit: String(limit) }),
+          ...(offset === undefined ? {} : { offset: String(offset) }),
+          ...(cursor === undefined ? {} : { cursor }),
         },
       });
       if (flag(invocation, 'json')) return print(JSON.stringify(answer, null, 2));
@@ -212,17 +228,48 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
           : [
               `${String(answer.olderHidden)} older closed ${answer.olderHidden === 1 ? 'item' : 'items'} hidden — ${BIN} search --all ${query}`,
             ];
-      if (answer.hits.length === 0) {
-        const subject = kind === 'card' || kind === 'task' ? 'tasks' : kind === 'ask' ? 'asks' : 'tasks or asks';
-        return print([`No ${subject} match “${query}”.`, ...older].join('\n'));
-      }
-      const more =
-        answer.total > answer.hits.length
+      // A search that ran out of its time says so: an empty answer is then "not found yet", never "nothing there".
+      const partial =
+        answer.building === true
           ? [
-              `Showing ${String(answer.hits.length)} of ${String(answer.total)}; narrow it with --kind, --open or --project, or raise --limit.`,
+              `The index is still being built (a one-time job after an upgrade): the tasks are not searched yet. Try again in a moment.`,
+            ]
+          : answer.partial === true
+            ? [
+                `The search ran out of time before every store answered: this is only what was read. Try again, or narrow it with --kind, --open, --topic or --project.`,
+              ]
+            : [];
+      if (answer.hits.length === 0) {
+        const subject =
+          kind === 'card' || kind === 'task' ? 'tasks' : kind === 'ask' || kind === 'agenda' ? 'asks' : 'tasks or asks';
+        return print(
+          [
+            answer.partial === true ? `No ${subject} found for “${query}” yet.` : `No ${subject} match “${query}”.`,
+            ...partial,
+            ...older,
+          ].join('\n'),
+        );
+      }
+      const first = (offset ?? 0) + 1;
+      const shown = (offset ?? 0) + answer.hits.length;
+      const more =
+        answer.next !== undefined
+          ? [
+              `Showing ${String(first)}-${String(shown)} of ${String(answer.total)}; the next page is --cursor ${answer.next}`,
             ]
           : [];
-      print([...renderHits(answer.hits, option(invocation, 'ferret')), ...more, ...older].join('\n'));
+      // The pages end before every match: the search keeps the best of each store, so the way to the rest is a narrower query.
+      const truncated =
+        answer.truncated === true
+          ? [
+              `More matched than the search looked at (${String(answer.total)} reachable); narrow it with --kind, --open, --topic or --project.`,
+            ]
+          : [];
+      print(
+        [...renderHits(answer.hits, option(invocation, 'ferret')), ...more, ...truncated, ...partial, ...older].join(
+          '\n',
+        ),
+      );
     }),
 
     /** `fy render` with nothing after it is the guide, as it always was. */
