@@ -3,6 +3,9 @@ import { DoctorReportSchema } from '../../../contract/doctor.ts';
 import { doctorReport } from '../../../host/doctor-report.ts';
 import { hostProgramLines } from '../../../host/doctor-programs.ts';
 
+/** The core-dump read of a host that closed them: the row is the same wherever the suite runs. */
+const CLOSED = () => ({ platform: 'linux', soft: 0, hard: 0 });
+
 /** A host whose PATH holds exactly the programs named (each at /usr/bin/<name>). */
 const hostWith =
   (present: readonly string[]) =>
@@ -12,7 +15,12 @@ const hostWith =
 const EVERYTHING = ['bash', 'git', 'systemctl', 'launchctl', 'cat', 'tail', 'ps', 'nix-store', 'jq', 'gh'];
 
 test('V-0257 the host program rows are v4’s inventory, in v4’s order, each naming the path it found', async () => {
-  const lines = await hostProgramLines({ which: hostWith(EVERYTHING), platform: 'linux', binary: 'fy' });
+  const lines = await hostProgramLines({
+    which: hostWith(EVERYTHING),
+    platform: 'linux',
+    binary: 'fy',
+    coreDumps: CLOSED,
+  });
   expect(lines.map(line => line.name)).toEqual([
     'bash',
     'git',
@@ -24,6 +32,7 @@ test('V-0257 the host program rows are v4’s inventory, in v4’s order, each n
     'nix-store',
     'jq',
     'gh',
+    'core dumps',
   ]);
   const bash = lines.find(line => line.name === 'bash');
   expect(bash).toMatchObject({
@@ -36,7 +45,12 @@ test('V-0257 the host program rows are v4’s inventory, in v4’s order, each n
 });
 
 test('V-0257 a missing required program fails; a missing capability or optional one is a warning that names what it breaks', async () => {
-  const lines = await hostProgramLines({ which: hostWith(['systemctl']), platform: 'linux', binary: 'fy' });
+  const lines = await hostProgramLines({
+    which: hostWith(['systemctl']),
+    platform: 'linux',
+    binary: 'fy',
+    coreDumps: CLOSED,
+  });
   const by = (name: string) => lines.find(line => line.name === name);
   expect(by('bash')).toMatchObject({
     state: 'fail',
@@ -64,7 +78,7 @@ test('V-0257 a missing required program fails; a missing capability or optional 
 });
 
 test('V-0257 the service manager of the other operating system is n/a, never looked up and never a warning', async () => {
-  const linux = await hostProgramLines({ which: hostWith([]), platform: 'linux', binary: 'fy' });
+  const linux = await hostProgramLines({ which: hostWith([]), platform: 'linux', binary: 'fy', coreDumps: CLOSED });
   expect(linux.find(line => line.name === 'launchctl')).toMatchObject({
     state: 'ok',
     notApplicable: true,
@@ -75,7 +89,7 @@ test('V-0257 the service manager of the other operating system is n/a, never loo
     requirement: 'capability',
     fix: '`fy daemon install` cannot install or manage its systemd user service.',
   });
-  const mac = await hostProgramLines({ which: hostWith([]), platform: 'darwin', binary: 'fy' });
+  const mac = await hostProgramLines({ which: hostWith([]), platform: 'darwin', binary: 'fy', coreDumps: CLOSED });
   expect(mac.find(line => line.name === 'systemctl')).toMatchObject({ notApplicable: true });
   expect(mac.find(line => line.name === 'launchctl')).toMatchObject({
     state: 'warn',
@@ -84,7 +98,12 @@ test('V-0257 the service manager of the other operating system is n/a, never loo
 });
 
 test('V-0257 the report keeps v4’s row names, requirements and not-applicable status; only a required miss makes it not ready', async () => {
-  const lines = await hostProgramLines({ which: hostWith(['bash']), platform: 'linux', binary: 'fy' });
+  const lines = await hostProgramLines({
+    which: hostWith(['bash']),
+    platform: 'linux',
+    binary: 'fy',
+    coreDumps: CLOSED,
+  });
   const report = DoctorReportSchema.parse(doctorReport(lines));
   const row = (name: string) => report.checks.find(check => check.name === name);
   expect(row('bash')).toMatchObject({ requirement: 'required', status: 'present' });
@@ -96,7 +115,7 @@ test('V-0257 the report keeps v4’s row names, requirements and not-applicable 
   });
   expect(report.ready).toBe(true);
   const none = DoctorReportSchema.parse(
-    doctorReport(await hostProgramLines({ which: hostWith([]), platform: 'linux', binary: 'fy' })),
+    doctorReport(await hostProgramLines({ which: hostWith([]), platform: 'linux', binary: 'fy', coreDumps: CLOSED })),
   );
   expect(none.ready).toBe(false);
 });

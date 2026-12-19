@@ -602,21 +602,27 @@ test('a corrupt shard refuses only its identity bucket across restart and leaves
   const w = await world();
   const store = departedStore(w.fs, w.home);
   const device = (await w.fs.identity(w.base))!.device;
+  // Fake rows on the REAL device must not name a real file: a freshly mounted tmpfs (CI's test base) numbers its inodes
+  // from 2 upwards, so inodes 128-191 can be the home's own folders or the control file, which this shard then holds.
+  // 2^40 is far above any inode a test box hands out and a multiple of the 64-row shard size.
+  const far = 1n << 40n;
   const row = (inode: bigint, birthNs = 1n): IndexedPlace => ({
-    ...place(w.home, inode, birthNs),
+    ...place(w.home, far + inode, birthNs),
     device,
-    key: `${device}:${inode}`,
+    inode: far + inode,
+    key: `${device}:${far + inode}`,
   });
   await store.hold([row(10n)], declarations);
   await store.hold([row(128n), row(256n)], declarations);
-  const shard = `${w.home}/state/kernel/fence-departed/${device}-2.json`;
+  const shard = `${w.home}/state/kernel/fence-departed/${device}-${(far + 128n) / 64n}.json`;
   await writeFile(shard, 'FAKE-corrupt-shard');
   const restarted = nodeFs(() => 'restart');
   const guard = await privateGuardOf(restarted, w.home, w.base, declarations, 5000);
-  for (let inode = 128n; inode < 192n; inode += 1n) expect(guard.holds?.({ device, inode, birthNs: 999n })).toBe(true);
-  for (const inode of [127n, 192n]) expect(guard.holds?.({ device, inode, birthNs: 1n })).toBe(false);
-  expect(guard.holds?.({ device: device + 1n, inode: 128n, birthNs: 1n })).toBe(false);
-  expect(guard.holds?.({ device, inode: 256n, birthNs: 1n })).toBe(true);
+  for (let inode = far + 128n; inode < far + 192n; inode += 1n)
+    expect(guard.holds?.({ device, inode, birthNs: 999n })).toBe(true);
+  for (const inode of [far + 127n, far + 192n]) expect(guard.holds?.({ device, inode, birthNs: 1n })).toBe(false);
+  expect(guard.holds?.({ device: device + 1n, inode: far + 128n, birthNs: 1n })).toBe(false);
+  expect(guard.holds?.({ device, inode: far + 256n, birthNs: 1n })).toBe(true);
   expect(await w.read(w.make(restarted))).toBe('FAKE-public');
   // Later observations must neither overwrite the damaged shard nor weaken its unknown-birth refusal.
   const again = departedStore(
@@ -624,7 +630,7 @@ test('a corrupt shard refuses only its identity bucket across restart and leaves
     w.home,
   );
   const history = await again.hold([row(129n, 999n)], declarations);
-  expect(history.departed.get(`${device}:129`)?.birthNs).toBe(0n);
+  expect(history.departed.get(`${device}:${far + 129n}`)?.birthNs).toBe(0n);
   expect(history.closed.size).toBe(0);
   expect(await readFile(shard, 'utf8')).toBe('FAKE-corrupt-shard');
   expect((await w.fs.identity(`${w.home}/state/kernel/fence-departed`))?.mode).toBe(0o700);

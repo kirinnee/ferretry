@@ -105,7 +105,7 @@ const open = async (viewport: Viewport, mode: Mode, query = '') => {
   tab.setDefaultTimeout(15_000);
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
-  await tab.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${mode}&agenda=off&asks=0${query}`);
+  await tab.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${mode}&agenda=off&asks=0&instances=1${query}`);
   const entry = viewport.phone ? '[data-phone-chip]' : TOGGLE;
   try {
     await tab.waitForSelector(entry, { timeout: 20_000 });
@@ -160,20 +160,10 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
   }, scope);
 
 /** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
-/** The group a tab is filed under (`groupTabs`): the first row's button a person taps before the tab itself. */
-const GROUP_OF: Readonly<Record<string, string>> = {
-  Console: 'Live',
-  Processes: 'Live',
-  Terminals: 'Live',
-  Browser: 'Live',
-  Files: 'Live',
-  Usage: 'Stats',
-  Insights: 'Stats',
-};
+const instanceLabel = (label: string): string =>
+  label === 'Terminals' ? 'dev' : label === 'Browser' ? 'Invoice 88' : label;
 const pickTab = async (tab: Page, label: string): Promise<void> => {
-  const group = GROUP_OF[label];
-  if (group !== undefined) await tab.locator(`${ASIDE} [data-tab-group="${group}"]`).click();
-  await tab.locator(TABS, { hasText: label }).first().click();
+  await tab.getByRole('tab', { name: instanceLabel(label), exact: true }).click();
 };
 
 const openColumn = async (tab: Page): Promise<void> => {
@@ -215,32 +205,17 @@ describe('the ferret page’s side panel at a desk', () => {
         expect(await tab.locator(ASIDE).count(), 'closed draws no column').toBe(0);
         await openColumn(tab);
         const labels = await tab.locator(TABS).allInnerTexts();
-        expect(labels[0], 'the Console is the first tab, so it is easy to find').toBe('Console');
-        // TWO short rows: the groups first, then the open group's tabs under them. No long scroller, no menu.
-        expect(await tab.locator(`${ASIDE} [data-phone-more]`).count(), 'no More menu').toBe(0);
-        expect(await tab.locator(`${ASIDE} [data-tab-groups] [data-tab-group]`).allTextContents()).toEqual([
-          'Live',
-          'Work',
-          'Setup',
-          'Stats',
-        ]);
-        expect(labels, 'the open group draws only its own tabs').toEqual(
-          expect.arrayContaining(['Processes', 'Terminals', 'Browser', 'Files']),
-        );
-        expect(labels).not.toContain('Usage');
-        expect(
-          await tab.evaluate(aside => {
-            return [...document.querySelectorAll<HTMLElement>(`${aside} [data-side-tab-row] *`)].filter(
-              node => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== 'visible',
-            ).length;
-          }, ASIDE),
-          'nothing in the tab rows scrolls sideways',
-        ).toBe(0);
-        await tab.locator(`${ASIDE} [data-tab-group="Stats"]`).click();
-        expect(await tab.locator(TABS).allInnerTexts(), 'Stats shows its own tabs').toEqual(
-          expect.arrayContaining(['Usage', 'Insights']),
-        );
-        await tab.locator(`${ASIDE} [data-tab-group="Live"]`).click();
+        expect(labels[0], 'Chat has the same tab on phone and desktop').toBe('Chat');
+        expect(await tab.locator('[data-tab-groups]').count(), 'the kind/group row is removed').toBe(0);
+        expect(labels).toEqual(expect.arrayContaining(['Console', 'dev', 'Invoice 88']));
+        for (const kind of ['Terminals', 'Browser', 'Files', 'Queue', 'Warden', 'MCP'])
+          expect(labels).not.toContain(kind);
+        await tab.locator('[data-phone-new-tab]').click();
+        const choices = await tab.getByRole('menuitem').allTextContents();
+        for (const kind of ['Terminal', 'Browser', 'Files', 'Queue', 'Warden', 'MCP']) expect(choices).toContain(kind);
+        await tab.keyboard.press('Escape');
+        const rowHeight = await widthOf(tab, '[data-side-tab-row]');
+        expect(rowHeight).toBeGreaterThan(0);
         expect(await shownPanels(tab)).toEqual(['terminals.console']);
         expect(await tab.locator(TOGGLE_SHOWN).count(), 'one toggle, in the top bar').toBe(1);
         expect(await tab.locator(`${ASIDE} ${TOGGLE_SHOWN}`).count(), 'and not in the tab row').toBe(0);
@@ -268,7 +243,9 @@ describe('the ferret page’s side panel at a desk', () => {
         expect(await shownPanels(tab)).toEqual(['browsers.browser']);
         expect(await clippedText(tab, ASIDE), 'the Browser tab clips no text').toEqual([]);
         await shot(tab, DESK, mode, 'open-browser');
-        expect(await tab.getAttribute(`${ASIDE} [data-phone-chip="browsers.browser"]`, 'aria-selected')).toBe('true');
+        expect(await tab.getAttribute(`${ASIDE} [data-phone-chip="browsers.browser:p2"]`, 'aria-selected')).toBe(
+          'true',
+        );
       } finally {
         await close();
       }
@@ -378,12 +355,7 @@ describe('the ferret page’s side panel at a desk', () => {
 
 /** A phone's tab: its chip when the row has room for it, else the entry in "More tabs" (the row never shows half a label). */
 const tapTab = async (tab: Page, label: string): Promise<void> => {
-  const chip = tab.locator('[data-phone-chip]', { hasText: label });
-  if ((await chip.count()) > 0) await chip.tap();
-  else {
-    await tab.locator('[data-phone-more]').tap();
-    await tab.locator('[role="menuitem"]', { hasText: label }).tap();
-  }
+  await tab.getByRole('tab', { name: instanceLabel(label), exact: true }).tap();
 };
 
 describe('the ferret page on a phone keeps its chips', () => {
@@ -431,7 +403,7 @@ describe('the ferret page on a phone keeps its chips', () => {
  * so the chat is never narrower than 320px whether the column is open or closed.
  */
 describe('the chat keeps its floor at mid widths', () => {
-  for (const viewport of [TABLET, MIDDLE])
+  for (const viewport of [TABLET, MIDDLE, { name: '980', width: 980, height: 900, phone: false }])
     for (const mode of MODES)
       it(`${viewport.name} ${mode}: with the column open the chat is still >= 320px and the column stays on screen`, async () => {
         const { tab, close } = await open(viewport, mode);
@@ -460,7 +432,7 @@ describe('the chat keeps its floor at mid widths', () => {
  * tabs sit in one row; 1280 keeps the column beside the chat.
  */
 describe('an open side panel at the Fold width', () => {
-  const FOLD = { name: '884', width: 884, height: 1_000, phone: false } as const;
+  const FOLD = { name: '880', width: 880, height: 1_000, phone: false } as const;
   const WIDE = { name: '1280', width: 1_280, height: 900, phone: false } as const;
   const tabTops = async (tab: Page): Promise<number[]> =>
     await tab.evaluate(
@@ -475,7 +447,7 @@ describe('an open side panel at the Fold width', () => {
         const chat = await chatWidth(tab);
         expect(chat, `the chat is ${chat}px beside an open column at 884`).toBeGreaterThanOrEqual(420);
         const tops = await tabTops(tab);
-        expect(tops.length, 'the Live tabs are drawn').toBeGreaterThanOrEqual(5);
+        expect(tops.length, 'only open instances are drawn').toBeGreaterThanOrEqual(3);
         expect(new Set(tops).size, `the tabs wrap onto ${new Set(tops).size} rows`).toBe(1);
         expect(await clippedText(tab, ASIDE)).toEqual([]);
         await shot(tab, FOLD, mode, 'open-console');
@@ -610,34 +582,33 @@ describe('the ferret page clips no text and keeps its composer', () => {
     });
 
   for (const mode of MODES)
-    it(`${mode}: the phone's tab row shows whole labels only, and Browser and Files are one tap away`, async () => {
+    it(`${mode}: the phone scrolls one thin row and opens kinds only from +`, async () => {
       const { tab, close } = await open(PHONE, mode);
       try {
-        const half = await tab.evaluate(() => {
-          const row = document.querySelector('[data-phone-tab-row] [role="tablist"]');
-          if (row === null) throw new Error('no tab row');
-          const edge = row.getBoundingClientRect();
-          return [...row.querySelectorAll<HTMLElement>('[data-phone-chip]')]
-            .filter(chip => {
-              const box = chip.getBoundingClientRect();
-              return box.left < edge.left - 0.5 || box.right > edge.right + 0.5;
-            })
-            .map(chip => chip.textContent);
+        const row = tab.locator('[data-side-tab-row]');
+        expect(await row.locator('[data-tab-groups]').count()).toBe(0);
+        const dimensions = await row.evaluate(element => {
+          const list = element.querySelector('[role="tablist"]');
+          const chip = element.querySelector('[role="tab"]');
+          if (list === null || chip === null) throw new Error('missing instance row');
+          return {
+            overflow: getComputedStyle(list).overflowX,
+            height: element.getBoundingClientRect().height,
+            control: parseFloat(getComputedStyle(chip).height),
+            tops: [...element.querySelectorAll('[role="tab"]')].map(node => node.getBoundingClientRect().top),
+          };
         });
-        expect(half, 'no chip is cut by the row edge').toEqual([]);
-        await shot(tab, PHONE, mode, 'r7-tabs');
-        await tab.locator('[data-phone-more]').tap();
-        const reachable = await tab.locator('[role="menuitem"]').allInnerTexts();
-        expect(reachable.join('|')).toContain('Browser');
-        expect(reachable.join('|')).toContain('Files');
-        await shot(tab, PHONE, mode, 'r7-tabs-more');
-        await tab.locator('[role="menuitem"]', { hasText: 'Browser' }).tap();
+        expect(dimensions.overflow).toBe('auto');
+        expect(dimensions.height).toBeLessThanOrEqual(dimensions.control + 6);
+        expect(new Set(dimensions.tops).size).toBe(1);
+        await shot(tab, PHONE, mode, 'instance-tabs');
+        await tab.locator('[data-phone-new-tab]').tap();
+        const choices = await tab.getByRole('menuitem').allTextContents();
+        for (const kind of ['Terminal', 'Browser', 'Files', 'Queue', 'Warden', 'MCP']) expect(choices).toContain(kind);
+        await shot(tab, PHONE, mode, 'instance-menu');
+        await tab.keyboard.press('Escape');
+        await tapTab(tab, 'Browser');
         await tab.waitForSelector('[data-panel="browsers.browser"][data-phone-shown]');
-        expect(
-          await tab.locator('[data-phone-chip="browsers.browser"]').count(),
-          'a tab chosen from More takes a place in the row',
-        ).toBe(1);
-        await shot(tab, PHONE, mode, 'r7-tabs-browser');
       } finally {
         await close();
       }
@@ -678,4 +649,98 @@ describe('the ferret page clips no text and keeps its composer', () => {
           await close();
         }
       });
+});
+
+/** OB-S1: the same instance row at phone, both fold widths and a desktop, in both themes. */
+describe('open instances replace the kind row', () => {
+  for (const width of [390, 880, 980, 1280])
+    for (const mode of MODES) {
+      const viewport = { name: String(width), width, height: 900, phone: width === 390 };
+      it(`${width} ${mode}: two shells, a page, a file and an opened queue; then no surfaces`, async () => {
+        const { tab, close } = await open(viewport, mode);
+        try {
+          if (!viewport.phone) await openColumn(tab);
+          await tab.getByRole('tab', { name: 'logs', exact: true }).waitFor();
+          await tab.getByRole('button', { name: 'New tab', exact: true }).click();
+          await tab.getByRole('menuitem', { name: 'Files', exact: true }).click();
+          await tab
+            .getByRole('button', { name: /^Open file main.ts/ })
+            .first()
+            .click();
+          await tab.getByRole('tab', { name: 'main.ts', exact: true }).waitFor();
+          await tab.getByRole('button', { name: 'New tab', exact: true }).click();
+          await tab.getByRole('menuitem', { name: 'Queue', exact: true }).click();
+          const labels = await tab.locator('[data-side-tab-row] [role="tab"]').allTextContents();
+          expect(labels).toEqual(expect.arrayContaining(['dev', 'logs', 'Invoice 88', 'main.ts', 'Queue']));
+          expect(await tab.locator('[data-tab-groups]').count()).toBe(0);
+          expect(await tab.locator('[data-side-tab-row] [role="tab"][aria-selected="true"]').count()).toBe(1);
+          const listBox = await tab.locator('[data-tab-list]').boundingBox();
+          const closeBox = await tab
+            .locator('[data-instance-pill="conversation.queue"] [data-close-instance]')
+            .boundingBox();
+          const plusBox = await tab.locator('[data-phone-new-tab]').boundingBox();
+          if (listBox === null || closeBox === null || plusBox === null) throw new Error('instance controls missing');
+          expect(closeBox.x).toBeGreaterThanOrEqual(listBox.x);
+          expect(closeBox.x + closeBox.width, 'selected × stays inside the scroller').toBeLessThanOrEqual(
+            listBox.x + listBox.width + 0.5,
+          );
+          expect(plusBox.x - listBox.x - listBox.width, 'gap before pinned +').toBeGreaterThanOrEqual(4);
+          expect(plusBox.x - listBox.x - listBox.width).toBeLessThanOrEqual(6.5);
+          if (viewport.phone) {
+            // The glyph is small but the hit area is a thumb: every × is at least 44 x 44, and the bar did not grow for it.
+            const boxes = await tab.locator('[data-side-tab-row] [data-close-instance]').evaluateAll(nodes =>
+              nodes.map(node => {
+                const box = node.getBoundingClientRect();
+                return { width: box.width, height: box.height };
+              }),
+            );
+            expect(boxes.length).toBeGreaterThan(0);
+            for (const box of boxes) {
+              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(44);
+              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(44);
+            }
+            const bar = await tab.locator('[data-side-tab-row]').boundingBox();
+            // 49px at 390 before the 44px hit area, and still 49px with it.
+            expect(bar?.height ?? 99, 'the 44px hit area does not grow the bar').toBeLessThanOrEqual(49.5);
+          }
+          await shot(tab, viewport, mode, 'many-instances');
+          // INTERIM (T3): a shell asks before it ends. Declining keeps the tab; accepting closes it.
+          const asked: string[] = [];
+          let answer = false;
+          tab.on('dialog', dialog => {
+            asked.push(dialog.message());
+            void (answer ? dialog.accept() : dialog.dismiss());
+          });
+          await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
+          await tab.waitForTimeout(300);
+          expect(asked[0], 'asks before ending the shell').toContain('This ends its shell process');
+          expect(await tab.getByRole('tab', { name: 'dev', exact: true }).count(), 'declined: the tab stays').toBe(1);
+          answer = true;
+          await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
+          await tab.getByRole('tab', { name: 'dev', exact: true }).waitFor({ state: 'detached' });
+          await tab.getByRole('button', { name: 'Close Invoice 88', exact: true }).click();
+          await tab.getByRole('tab', { name: 'Invoice 88', exact: true }).waitFor({ state: 'detached' });
+          expect(await tab.getByRole('tab', { name: 'logs', exact: true }).count()).toBe(1);
+        } finally {
+          await close();
+        }
+        const empty = await open(viewport, mode, '&instances=none');
+        try {
+          if (!viewport.phone) {
+            await openColumn(empty.tab);
+            await empty.tab.getByRole('button', { name: 'Close Console', exact: true }).click();
+          }
+          expect(await empty.tab.locator('[data-close-instance]').count()).toBe(0);
+          expect(await empty.tab.getByRole('tab', { name: 'Chat', exact: true }).getAttribute('aria-selected')).toBe(
+            'true',
+          );
+          expect(await empty.tab.locator('[data-workspace-empty]').textContent()).toContain(
+            'Nothing open. Press + to open a terminal, browser, file or queue.',
+          );
+          await shot(empty.tab, viewport, mode, 'no-instances');
+        } finally {
+          await empty.close();
+        }
+      });
+    }
 });
