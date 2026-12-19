@@ -12,6 +12,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   realpath,
   rename,
@@ -23,9 +24,10 @@ import {
 import { tmpdir } from 'node:os';
 import { err } from '@ferretry/std';
 import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
+import type { FerretId } from '../../../contract/ids.ts';
 import { defineState } from '../../../contract/define.ts';
 import type { RootHandle, RootName, RootsPort, SharedCredential } from '../../../contract/ports.ts';
-import { type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
+import { type HostFs, type OpenedDirectory, nodeFs } from '../../../host/adapters/node-fs.ts';
 import { ensureInternalRootBases, RootError, rootsPortFor } from '../../../host/roots.ts';
 import {
   credentialFileListed,
@@ -44,17 +46,72 @@ const PRIVATE = ['state/logins/credentials'];
 const parents: string[] = [];
 afterEach(async () => {
   beforeSymlink = undefined;
+  beforeReadlink = undefined;
+  afterSymlink = undefined;
+  afterReadlink = undefined;
+  beforeRename = undefined;
+  beforeUnlink = undefined;
+  observeFs = undefined;
+  withoutDescriptor = false;
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
 const baseFs = nodeFs(() => crypto.randomUUID());
 /** A hook run just before the kernel makes a symlink: where a test swaps the source after the kernel judged it. */
 let beforeSymlink: undefined | (() => Promise<void>);
+let beforeReadlink: undefined | (() => Promise<void>);
+let afterSymlink: undefined | (() => Promise<void>);
+let afterReadlink: undefined | ((path: string) => Promise<void>);
+let beforeRename: undefined | ((from: string, to: string) => Promise<void>);
+let beforeUnlink: undefined | (() => Promise<void>);
+let observeFs: undefined | ((operation: string, path: string) => void);
+let withoutDescriptor = false;
+function noPaths(folder: OpenedDirectory): OpenedDirectory {
+  return {
+    ...folder,
+    entryPath: () => undefined,
+    openChild: async (leaf, make) => {
+      const child = await folder.openChild(leaf, make);
+      return { ...child, folder: noPaths(child.folder) };
+    },
+  };
+}
 const fs: HostFs = {
   ...baseFs,
+  openDirectory: async path => {
+    const folder = await baseFs.openDirectory(path);
+    return withoutDescriptor && /\/state\/(antigravity|codex)\/agent-homes/.test(path) ? noPaths(folder) : folder;
+  },
+  realpath: async path => {
+    observeFs?.('realpath', path);
+    return await baseFs.realpath(path);
+  },
+  identity: async path => {
+    observeFs?.('identity', path);
+    return await baseFs.identity(path);
+  },
+  openRead: async path => {
+    observeFs?.('openRead', path);
+    return await baseFs.openRead(path);
+  },
+  readlink: async path => {
+    await beforeReadlink?.();
+    const target = await baseFs.readlink(path);
+    await afterReadlink?.(path);
+    return target;
+  },
+  rename: async (from, to) => {
+    await beforeRename?.(from, to);
+    await baseFs.rename(from, to);
+  },
+  unlink: async path => {
+    await beforeUnlink?.();
+    await baseFs.unlink(path);
+  },
   symlink: async (target, path) => {
     await beforeSymlink?.();
     await baseFs.symlink(target, path);
+    await afterSymlink?.();
   },
 };
 
@@ -62,6 +119,7 @@ interface PortOptions {
   readonly shareCredentials?: readonly string[];
   /** The Codex home the kernel names for a host sign-in; `null` names none. Default: the world's fake one. */
   readonly hostCodexHome?: string | null;
+  readonly hostAntigravityHome?: string | null;
 }
 
 /** A home with login `work`'s fake `auth.json`, pinned the way Logins' manifest pins it. */
@@ -72,18 +130,24 @@ async function world() {
   await mkdir(`${home}/state/logins/credentials/work`, { recursive: true, mode: 0o700 });
   await writeFile(`${home}/state/logins/credentials/work/auth.json`, '{"fake":"tokens"}\n', { mode: 0o600 });
   await ensureInternalRootBases(fs, { home, plugin: 'logins' }, ['credentials', 'agent-homes']);
-  for (const plugin of ['codex', 'skills', 'claude-code'])
+  for (const plugin of ['codex', 'skills', 'claude-code', 'antigravity'])
     await ensureInternalRootBases(fs, { home, plugin }, ['agent-homes']);
   // The person's own Codex home: a fixture OUTSIDE the state home, never the real one.
   const hostHome = `${parent}/host/.codex`;
   await mkdir(hostHome, { recursive: true, mode: 0o700 });
   await writeFile(`${hostHome}/auth.json`, '{"fake":"host"}\n', { mode: 0o600 });
+  const hostAntigravityHome = `${parent}/host/.gemini/antigravity-cli`;
+  await mkdir(hostAntigravityHome, { recursive: true, mode: 0o700 });
+  const hostAntigravityFile = `${hostAntigravityHome}/antigravity-oauth-token-unified`;
+  await writeFile(hostAntigravityFile, 'fake agy credential', { mode: 0o600 });
   const workFolders: WorkFolders = { folderOf: () => undefined, check: () => err('outside') };
   const stops: (() => void)[] = [];
   const port = (plugin: string, declared: readonly RootName[], options: PortOptions = {}): RootsPort =>
     rootsPortFor(fs, { home, plugin, worktrees: `${home}-worktrees` }, declared, () => workFolders, {
       ...(options.shareCredentials === undefined ? {} : { shareCredentials: options.shareCredentials }),
       hostCodexHome: () => (options.hostCodexHome === null ? undefined : (options.hostCodexHome ?? hostHome)),
+      hostAntigravityHome: () =>
+        options.hostAntigravityHome === null ? undefined : (options.hostAntigravityHome ?? hostAntigravityHome),
       stateFiles: [CREDENTIALS],
       privateFiles: PRIVATE,
       onStop: fn => stops.push(fn),
@@ -105,15 +169,264 @@ async function world() {
     canonical,
     hostHome,
     hostFile: `${hostHome}/auth.json`,
+    hostAntigravityFile,
     stopLogins: () => {
       for (const fn of stops.splice(0)) fn();
     },
     /** A ferret's own home, scoped the way the Codex harness scopes it. */
-    homeOf: (root: RootsPort, ferret = 'f1'): RootHandle => root.root('agent-homes', { subfolder: ferret }),
+    homeOf: (root: RootsPort, ferret = 'f1'): RootHandle =>
+      root.root('agent-homes', { ferret: ferret as FerretId, subfolder: ferret }),
     homePath: (plugin: string, ferret = 'f1') => `${home}/state/${plugin}/agent-homes/${ferret}`,
   };
 }
 type World = Awaited<ReturnType<typeof world>>;
+
+const AGY_FILE = 'antigravity-oauth-token-unified';
+const AGY_PLACE = `home/.gemini/antigravity-cli/${AGY_FILE}`;
+const agySource = { host: 'antigravity', file: AGY_FILE, receiver: 'antigravity' } as const;
+
+describe('host Antigravity sign-in shared in place', () => {
+  const agy = (w: World) => ({
+    logins: w.port('logins', ['credentials'], { shareCredentials: [AGY_FILE] }),
+    home: w.homeOf(w.port('antigravity', ['agent-homes'])),
+  });
+
+  test('credential placement fails closed without descriptor paths', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const credential = await logins.shareCredential(agySource);
+    withoutDescriptor = true;
+    const attempt = home.linkCredential(credential, resolved(home, AGY_PLACE));
+    await expect(attempt).rejects.toThrow('Credential links require descriptor paths');
+    expect(await refusalOf(attempt)).toBe('root:no_descriptor_reach');
+    await expect(lstat(`${w.homePath('antigravity')}/${AGY_PLACE}`)).rejects.toThrow();
+  });
+
+  test('R2 cleanup: a replacement after the last link check survives removal', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    const credential = await logins.shareCredential(agySource);
+    // Change the source after identifying our link, then replace the vendor's well-known name between
+    // cleanup's last link-text check and its actual unlink. Only a quarantined unlink preserves that replacement.
+    afterReadlink = async () => {
+      afterReadlink = undefined;
+      await rename(w.hostAntigravityFile, `${w.hostAntigravityFile}.saved`);
+      await writeFile(w.hostAntigravityFile, 'fake refreshed credential', { mode: 0o600 });
+    };
+    let removed = false;
+    beforeUnlink = async () => {
+      beforeUnlink = undefined;
+      removed = true;
+      await rm(at, { force: true });
+      await writeFile(at, 'replacement', { mode: 0o600 });
+    };
+    expect(await refusalOf(home.linkCredential(credential, resolved(home, AGY_PLACE)))).toBe('root:changed');
+    expect(removed).toBe(true);
+    expect(await readFile(at, 'utf8')).toBe('replacement');
+  });
+
+  test('R2 cleanup: a replacement captured by quarantine is preserved without unlinking it', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    const credential = await logins.shareCredential(agySource);
+    afterReadlink = async () => {
+      afterReadlink = undefined;
+      await rename(w.hostAntigravityFile, `${w.hostAntigravityFile}.saved`);
+      await writeFile(w.hostAntigravityFile, 'fake refreshed credential', { mode: 0o600 });
+    };
+    let quarantined: string | undefined;
+    beforeRename = async (from, to) => {
+      if (!from.endsWith(`/${AGY_FILE}`)) return;
+      beforeRename = undefined;
+      quarantined = to.slice(to.lastIndexOf('/') + 1);
+      await rm(at);
+      await writeFile(at, 'replacement', { mode: 0o600 });
+    };
+    expect(await refusalOf(home.linkCredential(credential, resolved(home, AGY_PLACE)))).toBe('root:changed');
+    expect(quarantined).toBeDefined();
+    const folder = at.slice(0, at.lastIndexOf('/'));
+    expect(await readdir(folder)).toContain(quarantined as string);
+    expect(await readFile(`${folder}/${quarantined}`, 'utf8')).toBe('replacement');
+  });
+
+  test('R2 proof: an unrelated destination symlink is refused without following or opening its target', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    const other = `${w.parent}/unrelated`;
+    await writeFile(other, 'unrelated');
+    const observed: string[] = [];
+    observeFs = (operation, path) => {
+      if (
+        path === other ||
+        (operation === 'realpath' && path.endsWith(`/${AGY_FILE}`) && path !== w.hostAntigravityFile)
+      )
+        observed.push(`${operation}:${path}`);
+    };
+    afterSymlink = async () => {
+      afterSymlink = undefined;
+      await rm(at);
+      await symlink(other, at);
+    };
+    expect(
+      await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+    ).toBe('root:changed');
+    expect(await readlink(at)).toBe(other);
+    expect(observed).toEqual([]);
+  });
+
+  for (const replacement of ['file', 'link'] as const)
+    test(`a failed fresh proof preserves a replacement ${replacement} at the destination`, async () => {
+      const w = await world();
+      const { logins, home } = agy(w);
+      await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+      const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+      const other = `${w.parent}/other`;
+      await writeFile(other, 'unrelated');
+      afterSymlink = async () => {
+        afterSymlink = undefined;
+        await rm(at);
+        if (replacement === 'file') await writeFile(at, 'replacement');
+        else await symlink(other, at);
+      };
+      expect(
+        await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+      ).toBe('root:changed');
+      if (replacement === 'file') expect(await readFile(at, 'utf8')).toBe('replacement');
+      else expect(await readlink(at)).toBe(other);
+    });
+
+  test('a parent swapped after placement cannot redirect cleanup or retain a misplaced credential', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    const folder = `${w.homePath('antigravity')}/home/.gemini/antigravity-cli`;
+    const moved = `${w.parent}/moved`;
+    const outside = `${w.parent}/outside`;
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    await mkdir(outside);
+    await writeFile(`${outside}/${AGY_FILE}`, 'keep me');
+    afterSymlink = async () => {
+      afterSymlink = undefined;
+      await rename(folder, moved);
+      await symlink(outside, folder);
+    };
+    expect(
+      await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+    ).toBe('root:changed');
+    expect(await readFile(`${outside}/${AGY_FILE}`, 'utf8')).toBe('keep me');
+    await expect(lstat(`${moved}/${AGY_FILE}`)).rejects.toThrow();
+  });
+
+  test('links exactly the private HOME token, preserves rename refresh, and revives idempotently', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    const place = resolved(home, AGY_PLACE);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    expect(await readlink(at)).toBe(w.hostAntigravityFile);
+    expect((await lstat(at)).isSymbolicLink()).toBe(true);
+    await writeFile(`${w.hostAntigravityFile}.new`, 'fake refreshed credential');
+    await rename(`${w.hostAntigravityFile}.new`, w.hostAntigravityFile);
+    expect(await realpath(at)).toBe(w.hostAntigravityFile);
+    expect((await stat(at)).ino).toBe((await stat(w.hostAntigravityFile)).ino);
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    expect(await readlink(at)).toBe(w.hostAntigravityFile);
+    expect(await refusalOf(home.readText(place))).toBe('root:link_escape');
+    expect(await refusalOf(home.readBytes(place))).toBe('root:link_escape');
+  });
+
+  test('a later host-side symlink retargets the running child; a new mint refuses it', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    const place = resolved(home, AGY_PLACE);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    const other = `${w.parent}/host/.gemini/other-file`;
+    await writeFile(other, 'unrelated owner file');
+    await rm(w.hostAntigravityFile);
+    await symlink(other, w.hostAntigravityFile);
+    expect((await stat(place)).ino).toBe((await stat(other)).ino);
+    expect(await refusalOf(logins.shareCredential(agySource))).toBe('not_own');
+  });
+
+  test('refuses another receiver, filename, destination, and an absent host sign-in', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    expect(await refusalOf(logins.shareCredential({ ...agySource, receiver: 'codex' }))).toBe('not_own');
+    expect(await refusalOf(logins.shareCredential({ ...agySource, file: 'auth.json' }))).toBe('not_permitted');
+    const credential = await logins.shareCredential(agySource);
+    expect(await refusalOf(w.homeOf(w.codex).linkCredential(credential, resolved(w.homeOf(w.codex), AGY_PLACE)))).toBe(
+      'not_receiver',
+    );
+    for (const wrong of [AGY_FILE, `home/${AGY_FILE}`, `other/${AGY_PLACE}`])
+      expect(await refusalOf(home.linkCredential(credential, resolved(home, wrong)))).toBe('root:outside');
+    await rm(w.hostAntigravityFile);
+    expect(await refusalOf(logins.shareCredential(agySource))).toBe('absent');
+  });
+
+  test('does not overwrite an existing token or follow a linked parent', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    const folder = `${w.homePath('antigravity')}/home/.gemini/antigravity-cli`;
+    await mkdir(folder, { recursive: true });
+    await writeFile(`${folder}/${AGY_FILE}`, 'unrelated');
+    expect(
+      await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+    ).toBe('root:outside');
+    await rm(folder, { recursive: true });
+    await mkdir(`${w.parent}/outside`);
+    await symlink(`${w.parent}/outside`, folder);
+    expect(
+      await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+    ).toStartWith('root:');
+    await expect(lstat(`${w.parent}/outside/${AGY_FILE}`)).rejects.toThrow();
+  });
+
+  test('only the existing host onboarding record is linked, with no generated consent', async () => {
+    const w = await world();
+    const logins = w.port('logins', ['credentials'], { shareCredentials: [AGY_FILE, 'onboarding.json'] });
+    const home = w.homeOf(w.port('antigravity', ['agent-homes']));
+    const source = { ...agySource, file: 'onboarding.json' };
+    expect(await refusalOf(logins.shareCredential(source))).toBe('absent');
+    const parent = w.hostAntigravityFile.slice(0, w.hostAntigravityFile.lastIndexOf('/'));
+    await mkdir(`${parent}/cache`, { mode: 0o700 });
+    expect(await refusalOf(logins.shareCredential(source))).toBe('absent');
+    await writeFile(`${parent}/cache/onboarding.json`, '{"onboardingComplete":false}');
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli/cache'), { mode: 0o700 });
+    const placement = 'home/.gemini/antigravity-cli/cache/onboarding.json';
+    await home.linkCredential(await logins.shareCredential(source), resolved(home, placement));
+    expect(await readlink(`${w.homePath('antigravity')}/${placement}`)).toBe(`${parent}/cache/onboarding.json`);
+    await home.linkCredential(await logins.shareCredential(source), resolved(home, placement));
+    expect(await refusalOf(home.readText(resolved(home, placement)))).toBe('root:link_escape');
+    expect(await refusalOf(logins.shareCredential({ ...source, file: 'settings.json' }))).toBe('not_permitted');
+  });
+
+  test('a source swapped during reuse fails its proof and takes back only the matching link', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const place = resolved(home, AGY_PLACE);
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    const credential = await logins.shareCredential(agySource);
+    beforeReadlink = async () => {
+      beforeReadlink = undefined;
+      await writeFile(`${w.hostAntigravityFile}.new`, 'fake new identity');
+      await rename(`${w.hostAntigravityFile}.new`, w.hostAntigravityFile);
+    };
+    expect(await refusalOf(home.linkCredential(credential, place))).toBe('root:changed');
+    await expect(lstat(`${w.homePath('antigravity')}/${AGY_PLACE}`)).rejects.toThrow();
+    expect((await stat(w.hostAntigravityFile)).isFile()).toBe(true);
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    expect(await readlink(`${w.homePath('antigravity')}/${AGY_PLACE}`)).toBe(w.hostAntigravityFile);
+  });
+});
 
 const resolved = (root: RootHandle, path: string): FencedPath => {
   const answer = root.resolve(path);
@@ -244,6 +557,26 @@ describe('a shared credential is unforgeable, bound to its receiver, and lives a
 });
 
 describe('RootHandle.linkCredential: where it may land', () => {
+  for (const source of ['owned', 'host'] as const)
+    test(`R2 compatibility: Codex ${source} placement and revive keep the checked-path fallback`, async () => {
+      const w = await world();
+      const home = w.homeOf(w.codex);
+      const fresh = async () =>
+        source === 'owned'
+          ? await mint(w)
+          : await w.logins.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' });
+      const expected = source === 'owned' ? w.canonical : w.hostFile;
+      await home.makeDirectory(resolved(home, '.'), { mode: 0o700 });
+      withoutDescriptor = true;
+      await home.linkCredential(await fresh(), resolved(home, 'auth.json'));
+      const at = `${w.homePath('codex')}/auth.json`;
+      expect(await readlink(at)).toBe(expected);
+      // Codex clears its previous auth link before placing a freshly minted credential on revive.
+      await home.unlink(resolved(home, 'auth.json'));
+      await home.linkCredential(await fresh(), resolved(home, 'auth.json'));
+      expect(await readlink(at)).toBe(expected);
+    });
+
   test('6: a handle not scoped to a subfolder, a nested path or another name is refused outside', async () => {
     const w = await world();
     const credential = await mint(w);

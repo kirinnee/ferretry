@@ -144,6 +144,36 @@ describe('pair --open', () => {
   });
 });
 
+describe('pair --phone | --laptop', () => {
+  it('should say nothing about the form unless asked, so the daemon reads a laptop', async () => {
+    const { code, gateway } = run(['--no-wait']);
+    await code;
+    should(gateway.mintedForm).eql([undefined]);
+  });
+
+  it('should mint a phone under --phone and a laptop under --laptop', async () => {
+    const phone = run(['--phone', '--no-wait']);
+    await phone.code;
+    const laptop = run(['--laptop', '--no-wait']);
+    await laptop.code;
+    should(phone.gateway.mintedForm).eql(['phone']);
+    should(laptop.gateway.mintedForm).eql(['laptop']);
+  });
+
+  it('should refuse both flags at once and mint nothing', async () => {
+    const { code, errors, gateway } = run(['--phone', '--laptop', '--no-wait']);
+    should(await code).equal(1);
+    should(errors.join('')).containEql('pick one');
+    should(gateway.minted).equal(0);
+  });
+
+  it('should name both flags and the default in the help', () => {
+    const text = help('foo').replace(/\s+/gu, ' ');
+    should(text).containEql('--phone');
+    should(text).containEql('--laptop (the default is --laptop)');
+  });
+});
+
 describe('pair --limited', () => {
   it('should mint the full set unless asked', async () => {
     // Arrange + Act
@@ -187,5 +217,43 @@ describe('pair --limited', () => {
     should(text).containEql('`foo device grant`');
     should(text).not.containEql('--full');
     should(text).not.match(/\bfy device/u);
+  });
+});
+
+describe('pair --worker', () => {
+  it('W21 asks the daemon for a worker code and carries its refusal sentence to the person, drawing nothing', async () => {
+    // Arrange: the host admin token is refused by the daemon with the sentence that names the app.
+    const sentence = 'a worker machine is registered from the app, with your passkey';
+    const gateway = new ScriptedPairGateway([expired], new Error(sentence));
+    const screen = new CapturingScreen();
+    const controller = new PairController({
+      gateway,
+      screen,
+      progress: new RecordingProgress(),
+      exit: new CapturingExit(),
+      clock: new FakeClock(),
+      qr: new StubQrEncoder(),
+      terminal: new FixedTerminalSize(100),
+      browser: new RecordingBrowserOpener(),
+      redirectSweeper: new RecordingRedirectSweeper(),
+      binaryName: 'fy',
+    });
+
+    // Act + Assert
+    await should(controller.pair({ worker: true, wait: false })).be.rejectedWith(sentence);
+    should(gateway.mintedKinds).eql(['worker']);
+    should(screen.writes).be.empty();
+  });
+
+  it('W21b parses --worker as a switch of the pair verb', async () => {
+    const { code, gateway } = run(['--worker', '--no-wait']);
+    await code;
+    should(gateway.mintedKinds).eql(['worker']);
+  });
+
+  it('W22 mints a device unless --worker is named', async () => {
+    const { code, gateway } = run(['--no-wait']);
+    await code;
+    should(gateway.mintedKinds).eql(['device']);
   });
 });

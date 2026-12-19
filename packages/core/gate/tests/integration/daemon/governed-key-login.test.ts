@@ -41,9 +41,20 @@ async function machine(perAct = false, withRuntimes = false, locks = false) {
   let beforeLoginWrite: (() => Promise<void>) | undefined;
   const access = fixture({
     nowMs: NOW,
-    settings: { stepUpOnActions: perAct, stepUpWindowMinutes: perAct ? 0 : 15, unlockOnOpen: false },
+    // Gate asks ACCESS whether this device must unlock (`unlockRequired`), so the machine that locks is set up there:
+    // the machine asks devices to unlock on opening, and this phone unlocked a moment ago (a restored ledger entry).
+    settings: {
+      stepUpOnActions: perAct,
+      stepUpWindowMinutes: perAct ? 0 : 15,
+      unlockOnOpen: locks,
+      unlockValidityHours: 1,
+    },
     window: { minutes: perAct ? 0 : 15 },
+    ...(locks
+      ? { unlocks: { read: async () => new Map([[phone.deviceId, NOW - 1_000]]), write: async () => undefined } }
+      : {}),
   });
+  await access.service.restore();
   const subject = { deviceId: phone.deviceId, appSession: `session-${phone.deviceId}` };
   access.registry.open(subject);
   const devices = new FakeDeviceProvider();
@@ -475,11 +486,14 @@ for (const mutation of ['revoke', 'narrow', 'lock'] as const) {
     const judge = m.gate.judgeConfigWrite.bind(m.gate);
     m.gate.judgeConfigWrite = input => {
       if (mutation === 'revoke') m.devices.revoke(holder(phone.deviceId));
-      else if (mutation === 'lock') m.devices.unlock(holder(phone.deviceId), instantFromEpochMs(NOW));
+      else if (mutation === 'lock')
+        m.access.clock.now = NOW - 1_000 + 3_600_000; // the unlock's validity lapses IN ACCESS
       else m.devices.narrow(holder(phone.deviceId), { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } });
       return judge(input);
     };
     expect((await apply(m.host, id)).json()).toMatchObject({ outcome: 'held' });
+    // The lock is Access's own verdict: the device must unlock again, which is what Gate asks it.
+    if (mutation === 'lock') expect(m.access.service.unlockRequired(m.subject)).toBe(true);
     expect(m.files.port('logins').collection(loginCollection).has(change.id)).toBe(false);
     expect(m.files.writer().held()).toHaveLength(1);
   });

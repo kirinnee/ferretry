@@ -47,13 +47,15 @@ export interface LaunchSpec {
   /** What `launch.parts` takers added for this ferret. */
   readonly parts: readonly LaunchPart[];
   /**
-   * The login's sign-in FILE, shared with this harness (`LoginKind.credential`): Codex's `auth.json`, which the harness
-   * asks the kernel to link into its own home (`RootHandle.linkCredential`). Set by Ferrets from the login only, never by
+   * The login's or machine's sign-in FILE, shared with this harness (`LoginKind.credential`, `MachineCredentials`), which
+   * the harness asks the kernel to link into its own home (`RootHandle.linkCredential`). Set by Ferrets from Logins only, never by
    * a `launch.parts` taker, so no plugin can put a credential into another's launch; and a taker is never handed it
    * (`LaunchPartSource.parts` takes the spec without it). It is single-use in the kernel: the one link the harness makes
    * spends it, and each launch mints its own. Absent: nothing to link.
    */
   readonly credential?: SharedCredential;
+  /** Optional companion sign-in files from Logins, named by the source. Only the kernel decides each link's destination. Never handed to launch.parts. */
+  readonly credentialFiles?: Readonly<Record<string, SharedCredential>>;
   /** The first message, when the owner gave one. */
   readonly prompt?: string;
   readonly harnessConversation?: string;
@@ -114,6 +116,23 @@ export type LaunchPart =
       readonly pathPrepend?: readonly string[];
     }
   /**
+   * The PROJECT settings a harness is pinned to (Registry W1d, docs/repo-trust.md): the repository's own settings files as the
+   * owner approved them, read ONCE by the plugin that judged them and handed here as data, so the harness never opens the
+   * live files. `documents` are the parsed settings documents, lowest precedence first. A harness that reads project settings
+   * from files of its own (Claude: `.claude/settings*.json`) reads only these instead, and still loads the repository's memory
+   * files from `directories`; a harness with no such layer ignores it. A launch is refused, never started on the live files,
+   * by the same plugin's required source when it cannot be pinned. `content` is set when the repository is TRUSTED by the
+   * owner: only then are its own skills, agents and commands (which can run shell lines, skip permission prompts or carry
+   * their own tools) loaded for the ferret; absent or false, none of them is.
+   */
+  | {
+      readonly kind: 'project-settings';
+      readonly plugin: string;
+      readonly documents: readonly JsonValue[];
+      readonly directories: readonly string[];
+      readonly content?: boolean;
+    }
+  /**
    * Where the harness squeezes its own conversation, in tokens (a login's `compactAt`, once it is a number: `auto` adds
    * nothing). The Claude harness writes it into its private settings file as `autoCompactWindow`.
    */
@@ -138,7 +157,7 @@ export interface LaunchPartSource {
    * addition (lessons, a skill) leaves this off and is skipped when it fails.
    */
   readonly required?: boolean;
-  parts(spec: Omit<LaunchSpec, 'parts' | 'credential'>): Promise<readonly LaunchPart[]>;
+  parts(spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>): Promise<readonly LaunchPart[]>;
 }
 
 /**

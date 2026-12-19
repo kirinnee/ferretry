@@ -4,6 +4,8 @@
  * Sending is shown as sending; "merged" appears only when GitHub says so. A rule the account cannot meet ("needs another
  * reviewer", a failing required check) is shown in words, never hidden behind a button that does nothing.
  * Where the branch has GitHub's merge queue the same button joins the queue, and the queue spot shows.
+ * When the project's repo order holds the pull request back (an earlier repo's PR of the same card is still open) the bar
+ * says which one and asks before it merges anyway: the person may, a ferret may not.
  */
 import { Button, SelectBox, Spinner, useHeldLoading } from '@ferretry/app/ui';
 import { Check, GitMerge, ListOrdered, TriangleAlert } from 'lucide-react';
@@ -16,6 +18,11 @@ import {
   MERGED_WORDS,
   METHOD_WORDS,
   modeOf,
+  ORDER_ANYWAY_QUEUE_WORDS,
+  ORDER_ANYWAY_WORDS,
+  ORDER_ASK_WORDS,
+  ORDER_CANCEL_WORDS,
+  orderOf,
   NEEDS_REVIEWER_DETAIL,
   NEEDS_REVIEWER_WORDS,
   QUEUE_BUTTON_WORDS,
@@ -59,6 +66,8 @@ export function MergeBar({
   // and the bar is the plain merge it always was.
   const [mergeState, setMergeState] = useState<MergeState | null | undefined>(undefined);
   const [stateAgain, setStateAgain] = useState(0);
+  // Merging anyway is two taps: the first only asks.
+  const [confirming, setConfirming] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stateAgain` and the head and review words are read nowhere inside, on purpose: each asks for another read.
   useEffect(() => {
     let live = true;
@@ -78,11 +87,21 @@ export function MergeBar({
     onAccountChanged: () => setAgain(count => count + 1),
   });
   const mode = modeOf(mergeState);
+  const order = orderOf(mergeState);
   const sending = phase.status === 'sending';
   const sendingShown = useHeldLoading(sending);
   if (!canOfferMerge(pull) && phase.status !== 'merged' && phase.status !== 'unknown' && phase.status !== 'queued')
     return null;
   const queueing = mode.kind === 'queue';
+  // The action's own words; with the repo order holding it back they say "anyway".
+  const verb =
+    order === undefined
+      ? queueing
+        ? QUEUE_BUTTON_WORDS
+        : 'Merge'
+      : queueing
+        ? ORDER_ANYWAY_QUEUE_WORDS
+        : ORDER_ANYWAY_WORDS;
   const spot =
     mode.kind === 'in-queue'
       ? queueSpotWords(mode.entry)
@@ -135,7 +154,7 @@ export function MergeBar({
               />
             )}
             <Button
-              variant="primary"
+              variant={order === undefined || confirming ? 'primary' : 'outline'}
               className="min-h-control"
               busy={sending}
               disabled={
@@ -145,19 +164,47 @@ export function MergeBar({
                 mergeState === undefined ||
                 phase.status === 'unknown'
               }
-              onClick={() => void (queueing ? enqueue(pull.headSha) : merge(method, pull.headSha))}
+              onClick={() => {
+                if (order !== undefined && !confirming) return setConfirming(true);
+                setConfirming(false);
+                void (queueing
+                  ? enqueue(pull.headSha, order !== undefined)
+                  : merge(method, pull.headSha, order !== undefined));
+              }}
               data-merge-button=""
             >
               {sendingShown ? <Spinner size={14} wait /> : <GitMerge size={14} aria-hidden="true" />}
               {sendingShown
                 ? SENDING_WORDS
                 : poster === undefined || poster === null
-                  ? queueing
-                    ? QUEUE_BUTTON_WORDS
-                    : 'Merge'
-                  : `${queueing ? QUEUE_BUTTON_WORDS : 'Merge'} as @${poster.login}`}
+                  ? verb
+                  : `${verb} as @${poster.login}${order !== undefined && !confirming ? '…' : ''}`}
             </Button>
+            {order !== undefined && confirming ? (
+              <Button
+                variant="quiet"
+                className="min-h-control"
+                onClick={() => setConfirming(false)}
+                data-merge-cancel=""
+              >
+                {ORDER_CANCEL_WORDS}
+              </Button>
+            ) : null}
           </div>
+          {order === undefined ? null : (
+            <div
+              className="grid gap-xs"
+              role="status"
+              data-merge-order=""
+              data-merge-order-asking={confirming ? '' : undefined}
+            >
+              <p className="m-0 flex items-start gap-xs text-ui text-warn">
+                <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+                {order.words}
+              </p>
+              {confirming ? <p className="m-0 text-meta text-muted">{ORDER_ASK_WORDS}</p> : null}
+            </div>
+          )}
           <p className="m-0 text-meta text-muted">
             {queueing
               ? 'GitHub merges it for you when its turn comes and its checks pass.'
