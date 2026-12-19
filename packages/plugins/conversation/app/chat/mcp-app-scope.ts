@@ -10,7 +10,7 @@ import { APP_CALL_ROUTE, APP_GET_ROUTE } from '@ferretry/plugin-ferretry-harness
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CONVERSATION_CONFIG_FILE, MCP_APPS_KEY } from '../../contract/index.ts';
 import { appDraftToComposer } from '../composer/mcp-app-draft.ts';
-import { McpAppGrants } from '../render/mcp-app-bridge.ts';
+import { McpAppGrants } from '../render/mcp-app-grants.ts';
 import type { McpAppMountContext } from '../render/mcp-app-mount.tsx';
 import { daemonMcpAppPorts, openInNewTab } from '../render/mcp-app-ports.ts';
 import { McpAppRuns } from '../render/mcp-app-runs.ts';
