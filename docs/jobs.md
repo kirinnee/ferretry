@@ -22,13 +22,13 @@ one did (the integration tests build a second service over the same folder to pr
 
 `<home>/state/terminals/jobs/<ferret>/<job id>/` (the kernel's state port owns the folder; the paths are not hard-coded):
 
-| File         | Written by | Holds                                                                             |
-| ------------ | ---------- | --------------------------------------------------------------------------------- |
-| `job.json`   | daemon     | `{id, name, command, cwd, startedAt, startedBy}`, once, before the command starts |
-| `output.log` | wrapper    | stdout and stderr of the job, appended, **capped at 64 MiB** (below)              |
-| `exit.json`  | wrapper    | `{code, signal?, endedAt}`, atomic (temp file + `mv`)                             |
-| `stop`       | daemon     | an empty file: "stop this job". The wrapper's watcher turns it into SIGTERM       |
-| `tracked`    | wrapper    | the incarnations (`pid=start`) of the job's tree; the daemon's fallback reads it  |
+| File         | Written by | Holds                                                                                |
+| ------------ | ---------- | ------------------------------------------------------------------------------------ |
+| `job.json`   | daemon     | `{id, name, command, cwd, startedAt, startedBy}`, once, before the command starts    |
+| `output.log` | wrapper    | stdout and stderr of the job, appended, **capped at 64 MiB** (below)                 |
+| `exit.json`  | wrapper    | `{code, signal?, endedAt}`, atomic (temp file + `mv`)                                |
+| `stop`       | daemon     | `{stoppedBy, at}`: "stop this job", and who asked. The watcher turns it into SIGTERM |
+| `tracked`    | wrapper    | the incarnations (`pid=start`) of the job's tree; the daemon's fallback reads it     |
 
 State is **derived**: an `exit.json` means `exited`; otherwise a live tmux session means `running`; neither means `lost` (the host
 rebooted or tmux was killed under it).
@@ -47,6 +47,11 @@ rebooted or tmux was killed under it).
 - After it exits the pane closes. The files stay (retention below).
 - **A job is never idle-reaped.** The terminal idle deadline is not applied to jobs at all; a job ends when it ends, is stopped, or its
   ferret is removed from the machine's point of view (files age out).
+- **Who stopped a job** is remembered: `stop` holds `stoppedBy` — `{by: 'owner'}` (a person, or a device of theirs), `{by: 'ferret', sessionId}`
+  or `{by: 'warden'}` — decided by the daemon from the caller's credential (Gate's standing), never from the request. The job view
+  shows it as `stoppedBy`, and the Jobs section reads an owner stop as "stopped by you". The first request stands (a second never
+  rewrites who asked); a job that ended on its own, or was stopped by a move, has none. A `stop` file an earlier daemon wrote (empty)
+  reads as no one. Today's route admits owners and ferrets; the Warden mapping is ready for when it may stop a job.
 - **Stopping** (`fy job stop`): the daemon writes `stop`; within about a fifth of a second the wrapper takes ONE snapshot of the job's
   whole **process tree** (children read from `/proc/<pid>/task/*/children` on Linux, `pgrep -P` elsewhere; no per-subtree re-walk), sends
   SIGTERM to every process in it, and **starts the 5 s KILL clock at that moment** — a slow host cannot push the deadline out, and

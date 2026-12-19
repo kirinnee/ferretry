@@ -127,4 +127,15 @@ describe('sameSignIn: the replacement must itself be a code box', () => {
     for (const type of ['password', 'PASSWORD'])
       should(sameSignIn(shown(), redrawn({ type, autocomplete: 'one-time-code' }), { movedBy: 'site' })).be.false();
   });
+
+  it('should compare a form action that is not an address as written, so the same bad action passes and another does not', () => {
+    const withAction = (formAction: string, navigationId: string): InputTargetFacts =>
+      signIn({ navigationId }, [pageField('code', { backendNodeId: 7, ...PROVED }, { ...SHOWN, formAction })]);
+    should(
+      sameSignIn(withAction('not an address', 'n1'), withAction('not an address', 'n2'), { movedBy: 'site' }),
+    ).be.true();
+    should(
+      sameSignIn(withAction('not an address', 'n1'), withAction('another one', 'n2'), { movedBy: 'site' }),
+    ).be.false();
+  });
 });

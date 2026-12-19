@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { GitAccountDisconnected } from '@ferretry/plugin-git-accounts/contract';
-import { ProjectRemoved } from '@ferretry/plugin-projects/contract';
+import { ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import daemon from '../../daemon/index.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
@@ -40,6 +40,28 @@ describe('pulls daemon', () => {
     host.emit(ProjectRemoved, { id: P1 as never });
     await host.settle();
     expect(folder.rawBytes(PULLS_CACHE, `${P1}/github-4242-aaaa.json`)).toBeUndefined();
+  });
+
+  test('projects.changed takes down the hook of a repository the project no longer lists, and keeps the others', async () => {
+    const github = new FakeGithub();
+    const host = await boot(github, [
+      { id: P1, repos: [{ path: 'kept', provider: 'github', remote: 'https://github.com/octo/kept' }] } as never,
+    ]);
+    const { WEBHOOK_STATE } = await import('../../contract/index.ts');
+    const folder = host.state('pulls');
+    const hook = (hookId: string, repo: string) => ({ hookId, project: P1, owner: 'octo', repo, account: 'github-1' });
+    folder.plant(
+      WEBHOOK_STATE,
+      JSON.stringify({
+        format: 1,
+        hooks: [hook('a'.repeat(32), 'kept'), hook('b'.repeat(32), 'dropped')],
+        retiring: [],
+      }),
+    );
+    host.emit(ProjectChanged, { id: P1 as never });
+    await host.settle();
+    const left = JSON.parse(folder.raw(WEBHOOK_STATE) ?? '{}');
+    expect(left.hooks.map((each: { repo: string }) => each.repo)).toEqual(['kept']);
   });
 
   test('git-accounts.removed purges that account’s files in every project at once, before any reconnect can read them', async () => {
