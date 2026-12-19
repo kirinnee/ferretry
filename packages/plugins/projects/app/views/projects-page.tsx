@@ -33,6 +33,7 @@ import { projectPath } from '../lib/paths.ts';
 import { tombstoneOf } from '../features/archive/archive-api.ts';
 import { alreadyRegistered, insideProjectOf, isHomeFolderRefusal, registerProject } from '../lib/projects-api.ts';
 import type { ProjectRegistrationStatus } from '../lib/registration-model.ts';
+import { useProjectPins } from '../features/project-switch/pins-store.ts';
 import { projectsStoreFor } from './context.ts';
 import { ProjectsHub } from './projects-hub.tsx';
 
@@ -41,6 +42,7 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
   const { navigate } = useRouter();
   const now = useNow();
   const slice = useProjectsSlice(store);
+  const pinned = useProjectPins();
   // The list is across machines: the same project on two of them is one row with a chip each. Boards stay per machine.
   const groups = useMachineGroups(daemon, store);
   // Git accounts' connect card, if this machine has that plugin: read here so the flow below is handed what it draws.
@@ -148,6 +150,7 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
       ferrets={ferrets.rows}
       daemon={daemon}
       groups={groups}
+      pins={{ keys: pinned.pins, toggle: pinned.toggle }}
       status={status}
       onRegister={register}
       onDismiss={() => setStatus(null)}

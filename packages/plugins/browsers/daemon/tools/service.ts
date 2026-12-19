@@ -43,6 +43,7 @@ import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
 import { pairingScreenGuard } from './pairing-screen.ts';
 import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
 import type { LoginRecovery } from './recovery.ts';
+import { settledWhen } from './settle.ts';
 import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
 import { maskedPageText } from '../masked-text.ts';
@@ -314,6 +315,9 @@ type LifecycleSend = (
 
 /** How far up a popup's opener chain ownership is followed. */
 const MAX_OPENER_DEPTH = 8;
+/** How often, and for how long at most (the profile lock's own hold limit), a handed-over page is checked for coming back. */
+const HAND_BACK_POLL_MS = 2_000;
+const HAND_BACK_CAP_MS = 10 * 60_000;
 
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
@@ -731,6 +735,23 @@ export class BrowserTools {
     }
   }
 
+  /**
+   * Settles when the owner is done with a page handed to them: not asked, not taken over (a takeover ends the ask but the
+   * person is still in the page), or the page is gone. Polled, and capped at {@link HAND_BACK_CAP_MS} so it cannot run forever.
+   */
+  private async handedBack(sessionId: string, surface: ResolvedSurface): Promise<void> {
+    const { clock } = this.ports.kernel;
+    await settledWhen({
+      open: async () => {
+        const view = await this.ports.control.view(sessionId, surface.surface);
+        return [...view.asked, ...view.takeovers].some(entry => entry.id === surface.id);
+      },
+      sleep: async ms => await clock.sleep(ms as Parameters<typeof clock.sleep>[0]),
+      pollMs: HAND_BACK_POLL_MS,
+      capMs: HAND_BACK_CAP_MS,
+    });
+  }
+
   /** The driving marker after a ferret's page input act; a courtesy, so a failure is swallowed. */
   async droveOn(caller: ToolCaller, surface: ResolvedSurface): Promise<void> {
     if (caller.kind !== 'agent') return;
@@ -797,12 +818,14 @@ export class BrowserTools {
               undefined,
               revalidate,
             ),
-          handOver: async () =>
+          handOver: async () => {
             await this.askOwner(
               caller,
               surface,
               'Complete the passkey or identity verification on this page, then hand it back.',
-            ),
+            );
+            return { handedBack: this.handedBack(sessionId, surface) };
+          },
         });
         return {
           summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}${back === undefined ? '' : ` ${back}`}`,

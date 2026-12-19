@@ -1,4 +1,4 @@
-import { auditKind, cap } from '@ferretry/core-gate/contract';
+import { auditKind, cap, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import type { AuditDeclaration, GuardDeclaration } from '@ferretry/kernel/contract';
 
 /**
@@ -10,7 +10,13 @@ import type { AuditDeclaration, GuardDeclaration } from '@ferretry/kernel/contra
  * the owner's other configure acts do: a governed device must hold `fleet.configure` and have UNLOCKED the machine with
  * a passkey, and when the owner turned on a per-act step-up it is asked here too. It is the same wall that guards a
  * login, a profile or a runtime, which also decide what code a ferret runs and with which secrets.
+ *
+ * AND A PASSKEY FOR THIS ONE YES, WHATEVER THE UNLOCK SAYS (owner ruling 2026-12-17): approving is a lasting act, because
+ * what runs is code with the owner's rights. It claims a fresh `approve-plugin` proof bound to `<plugin id>@<the hash the
+ * owner read>`, asked of EVERY caller (the machine's admin token too: there is no `fy plugin approve`), so turning the
+ * unlock off, or never turning on the per-act step-up, leaves it asking.
  */
+export const APPROVE_PLUGIN = STEP_UP_ACTS.approvePlugin;
 export const CONFIGURE_FLEET = cap('fleet', 'configure');
 export const USE_FLEET = cap('fleet', 'use');
 
