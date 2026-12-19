@@ -117,6 +117,30 @@ const registerByHand = async (mounted: Mounted, _path: string): Promise<void> =>
 const registry = (rows: readonly ProjectInfo[], ferrets: readonly FerretRow[] = []) =>
   scripted({ [LIST]: rows, [FERRETS]: ferrets });
 
+describe('ProjectsPage: a project whose folder is gone', () => {
+  const FOLDER = 'GET /v1/projects/:id/folder';
+  const GONE = ProjectInfoSchema.parse({ ...ANSWERED, id: '33333333-3333-4333-8333-333333333333', name: 'gone' });
+
+  it('says "Folder not found" on that project’s row only, and not for a read that failed', async () => {
+    const client = scripted({
+      [LIST]: [PROJECT, ANSWERED, GONE],
+      [FERRETS]: [],
+      [FOLDER]: (call: Call) => {
+        if (call.params?.id === GONE.id) return { present: false };
+        if (call.params?.id === PROJECT.id) return { present: true };
+        return refusal(500, 'the daemon could not read it');
+      },
+    });
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-folder-missing]') !== null, 'the missing mark');
+    const marked = [...mounted.container.querySelectorAll('[data-project-folder-missing]')].map(mark =>
+      mark.closest('[data-project-card]')?.getAttribute('data-project-card'),
+    );
+    expect(marked).toEqual(['gone']);
+    await mounted.unmount();
+  });
+});
+
 describe('ProjectsPage', () => {
   it('opens the add form at once when the address asks for it (?add=1), and keeps it closed otherwise', async () => {
     // The DOM is installed by the first mount; the address is set before the page under test draws.

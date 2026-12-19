@@ -8,8 +8,8 @@ Later, background jobs and terminals will too.
   They are types in `packages/core/kernel/contract/bus/`, imported as `@ferretry/kernel/contract/bus`.
 - **Built (FT-2):** the engine and the byte transports (`MessagePort`, stdio pipes, a socket), in `packages/core/kernel/bus/` (imported as `@ferretry/kernel/bus`): [what the engine does](#what-the-engine-does), [what the transports do](#what-the-transports-do).
 - **Built (FT-3):** launch in a slice, hello checks, grants from the manifest and the crash supervisor, in `packages/core/kernel/host/hosted/`: [what hosting does](#what-hosting-does).
-- **Built (FT-4, the session):** the host link, the process bus over a sealed session to a process the daemon did not launch: [relay-protocol §18](relay-protocol.md#18-host-link). The reconnecting link and the id forwarder follow.
-- **Not built yet:** the reconnecting link and the id forwarder (FT-4), and anything that starts the supervisor at boot (the Tail host's own PR).
+- **Built (FT-4, `host/link/lib/forward.ts`, [§18](relay-protocol.md#request-ids-across-the-link)):** the host link, the process bus over a sealed session to a process the daemon did not launch: [relay-protocol §18](relay-protocol.md#18-host-link).
+- **Not built yet:** the reconnecting link (FT-4), and anything that starts the supervisor at boot (the Tail host's own PR).
 - **Build on it now:** CP-3 (`@ferretry/plugin-sdk`) can write against these types today.
 
 ## The rules
@@ -269,7 +269,7 @@ The engine is library code. Nothing boots it yet. It implements the frames above
   whichever comes first, then the bus is closed with the `overflow` code. That is a local close, not the other side
   ending it. **The host's supervisor counts it as a crash anyway** (FT-3, decided on purpose): on the host's side it means the
   process stopped reading, so a restart meets the same wall, and an uncounted `overflow` would restart for ever without reaching the park. Events, beats and stream items are never held.
-- **Ids are matched by caller, principal and id.** Over the host link a forwarder prefixes its own name onto an id (FT-4); the engine reads an id as opaque text.
+- **Ids are matched by caller, principal and id.** The host link forwarder stamps every outward request, reply and stream id with its trusted crossing name and routes inward exchanges only to that name (relay protocol §18). The parser keeps the full raw request-id budget (128 characters) and stream-id budget (64), with one bounded 64-character namespace in addition. The engine reads an id as opaque text.
 
 ## What the transports do
 
