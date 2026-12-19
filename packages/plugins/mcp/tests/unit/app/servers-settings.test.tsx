@@ -34,6 +34,7 @@ const settings = async (answers: Answers = {}, calls: Call[] = []) => {
       'GET /v1/runtimes': RUNTIMES,
       'GET /v1/mcp/auth': { connections: [mcpConnection()] },
       'GET /v1/grants': GRANTS_OPEN,
+      'GET /v1/mcp/trust': { items: [] },
       ...answers,
     },
     calls,

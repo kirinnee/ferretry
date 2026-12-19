@@ -27,8 +27,8 @@ export interface ProxyProbe {
 export interface BrowserProxyTestPorts {
   /** The proxy saved in this machine's configuration, or nothing. */
   readonly saved: () => Promise<BrowserProxySetting | null | undefined>;
-  /** The secret store's values; they are read here and go no further than the probe. */
-  readonly secrets: () => Promise<ReadonlyMap<string, string>>;
+  /** The values of the secrets `setting` names; they are read here and go no further than the probe. */
+  readonly secrets: (setting: BrowserProxySetting) => Promise<ReadonlyMap<string, string>>;
   readonly probe: ProxyProbe;
   /** A monotonic clock in milliseconds. */
   readonly now: () => number;
@@ -65,7 +65,7 @@ export class BrowserProxyTester {
     }
     let resolved: ReturnType<typeof resolveBrowserProxy>;
     try {
-      resolved = resolveBrowserProxy(setting, await this.ports.secrets());
+      resolved = resolveBrowserProxy(setting, await this.ports.secrets(setting));
     } catch (error) {
       if (!(error instanceof BrowserControlError)) throw error;
       return { reachable: false, tested, errorClass: 'secret', message: error.message };

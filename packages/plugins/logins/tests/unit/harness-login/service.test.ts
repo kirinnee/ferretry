@@ -95,6 +95,7 @@ function storeTarget(overrides: Partial<Omit<StoreTarget, 'kind'>> = {}): StoreT
     },
     arguments: overrides.arguments ?? [],
     prepare: overrides.prepare ?? (async () => undefined),
+    around: overrides.around ?? (async run => await run()),
     check: overrides.check ?? (async () => ({ signedIn: true })),
   };
 }

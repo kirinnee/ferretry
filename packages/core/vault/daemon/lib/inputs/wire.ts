@@ -288,36 +288,6 @@ export const InputEventSchema = z.strictObject({
 });
 export type InputEvent = z.infer<typeof InputEventSchema>;
 
-/**
- * The journal event that keeps a quarantine across a restart: the terminal's names (its key and its id, because
- * a reader may hold either), when the window ends, and nothing else. `ended` closes the window early.
- *
- * `hold` is an opaque id for one hold. A later `started` with the same `hold` replaces its end time (or, with
- * `unresolved`, says a write may be in flight and the hold has none), and an `ended` with it lets go of that
- * hold alone, so an attempt that failed, or an owner ending one delivered value, never lifts another hold.
- */
-export const INPUT_QUARANTINE_EVENT_TYPES = {
-  started: 'surface.input_quarantined',
-  ended: 'surface.input_quarantine_ended',
-} as const;
-const InputQuarantineEventSchema = z.strictObject({
-  type: z.enum([INPUT_QUARANTINE_EVENT_TYPES.started, INPUT_QUARANTINE_EVENT_TYPES.ended]),
-  sessionId: boundedLine(128),
-  names: z.array(SurfaceKeySchema).min(1).max(4),
-  hold: boundedLine(128),
-  /** The write under this hold may be in flight or may have landed: it holds until a later event for the same hold settles it. */
-  unresolved: z.literal(true).optional(),
-  until: InstantSchema,
-  at: InstantSchema,
-});
-export type InputQuarantineEvent = z.infer<typeof InputQuarantineEventSchema>;
-
-/** One terminal that is quarantined now and when its window ends, as the owner's client reads it. */
-const InputQuarantineSchema = z.strictObject({ key: SurfaceKeySchema, until: InstantSchema });
-export type InputQuarantine = z.infer<typeof InputQuarantineSchema>;
-const InputQuarantineListSchema = z.strictObject({ quarantines: z.array(InputQuarantineSchema) });
-export type InputQuarantineList = z.infer<typeof InputQuarantineListSchema>;
-
 /** The audit events this feature writes (general store, activity). Wired into `AUDIT_EVENTS` by the daemon PR. */
 export const INPUT_AUDIT_EVENTS = [
   'input.requested',
@@ -327,8 +297,6 @@ export const INPUT_AUDIT_EVENTS = [
   'input.rebound',
   'input.expired',
   'input.cancelled',
-  'input.quarantine_ended',
-  'input.quarantine_revealed',
 ] as const;
 const InputAuditEventSchema = z.enum(INPUT_AUDIT_EVENTS);
 export type InputAuditEvent = z.infer<typeof InputAuditEventSchema>;

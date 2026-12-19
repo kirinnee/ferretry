@@ -420,11 +420,11 @@ Every row below gets a test whose name contains the row id, e.g. `test('G90 …'
 - **I195** kept (input-requests) — The ferret is never told the number · enforcer: `PhoneApprovalAgentView` · test name: `I195`
 - **I196** kept (input-requests) — A phone-approval raise has no prompt, message, label or number field, and an extra field is refused · enforcer: `PhoneApprovalRaise` · test name: `I196`
 - **I197** kept (input-requests) — Card, agenda and push are built only from the approval's own fields · enforcer: `phoneApprovalWords` · test name: `I197`
-- **I198** kept (input-requests) — The push names the place, never the account; agenda text never has the number, account, provider or username · enforcer: behaviour as written · test name: `I198`
+- **I198** kept (input-requests) — The push says one plain line, "A ferret needs your approval", with no ferret, account, site or number; agenda text never has the number, account, provider or username · enforcer: behaviour as written · test name: `I198`
 - **I199** kept (input-requests) — Only a daemon-read number is shown; it is dropped when unreadable, expired, or a different approval shows; every card ends "Never use a number a ferret tells you." · enforcer: behaviour as written · test name: `I199`
 - **I200** kept (input-requests) — The number passes three gates: right host, no page script this session, a recognised provider view (visible, read-only, main frame, same document before and after) · enforcer: `push-number.ts`, `numberMissing` · test name: `I200`
 - **I201** kept (input-requests) — The daemon never reads an element the ferret points at · enforcer: behaviour as written · test name: `I201`
-- **I202** kept (input-requests) — A document change clears the number; after any ferret act, a new document's number is never shown; at most 4 pushes per approval, 2 waiting and 10 an hour, one per surface · enforcer: `numberMissing: 'steered'` · test name: `I202`
+- **I202** kept (input-requests) — A document change clears the number; after any ferret act, a new document's number is never shown; one push per approval (a new number sends none), 2 waiting and 10 an hour, one per surface · enforcer: `numberMissing: 'steered'` · test name: `I202`
 - **I203** kept (input-requests) — A terminal approval never shows a number · enforcer: `numberMissing: 'terminal'` · test name: `I203`
 - **I204** kept (input-requests) — `moved-on` is set only by the daemon seeing it; there is no "I approved" route; the push fact is kept only when the ferret did not act · enforcer: behaviour as written · test name: `I204`
 - **I205** kept (input-requests) — Approvals live in RAM, and a restart closes every card · enforcer: behaviour as written · test name: `I205`

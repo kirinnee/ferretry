@@ -10,6 +10,7 @@ import { boardPerfExemption } from './board-perf-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
+import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -282,6 +283,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
   if (mcpCodexRealExemption(edge)) return undefined; // MCP’s real-Codex proof
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
+  if (wardenMoveApprovalExemption(edge)) return undefined; // One real Asks/Warden approval-race integration test
   if (streamingRealRedactionExemption(edge)) return undefined; // Live replies' real-redaction test, named in its own file
   // Another package.
   switch (to) {

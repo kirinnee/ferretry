@@ -33,7 +33,10 @@ export const BuzzSchema = z.strictObject({
    * ferret, twelve across the daemon. A high buzz that names none counts against the daemon's twelve only.
    */
   ferret: z.string().min(1).max(200).optional(),
-  /** What the push is about, for the device's own filter (a no-session kind: `pr`, `ci`). Absent: never hidden by kind. */
-  kind: z.enum(['pr', 'ci']).optional(),
+  /**
+   * What the push is about, for the device's own filter and the worker's rules (a no-session kind: `pr`, `ci`, or
+   * `request`: a Request, which the worker never groups and keeps on screen until it is acted on). Absent: never hidden by kind.
+   */
+  kind: z.enum(['pr', 'ci', 'request']).optional(),
 });
 export type Buzz = z.infer<typeof BuzzSchema>;

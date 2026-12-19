@@ -258,3 +258,12 @@ describe('decideTerminalSend', () => {
     should(decision).deepEqual(expected);
   });
 });
+
+describe('the ended close', () => {
+  it('should be a final application code, apart from every failure close', () => {
+    // Assert
+    should(TERMINAL_STREAM_CLOSES.exited).deepEqual({ code: 4001, reason: 'terminal ended' });
+    for (const [name, close] of Object.entries(TERMINAL_STREAM_CLOSES))
+      if (name !== 'exited') should(close.code).not.equal(TERMINAL_STREAM_CLOSES.exited.code);
+  });
+});

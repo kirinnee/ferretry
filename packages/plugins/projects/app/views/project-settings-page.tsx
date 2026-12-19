@@ -45,5 +45,13 @@ export function ProjectSettingsPage({
         </section>
       </main>
     );
-  return <ProjectSettings client={client} daemon={daemon} project={parsed.data} onNavigate={navigate} />;
+  return (
+    <ProjectSettings
+      key={`${daemon}/${projectId}`}
+      client={client}
+      daemon={daemon}
+      project={parsed.data}
+      onNavigate={navigate}
+    />
+  );
 }
