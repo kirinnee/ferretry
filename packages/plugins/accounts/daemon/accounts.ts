@@ -110,7 +110,7 @@ export function buildAccounts(
   const store: AccountSealedStore = vaultSealedStore(ctx.needs.sealed.open(kernel.state, LOGIN_SECRETS));
   const { sealed, cipher } = store;
   const lock = new LoginStoreLock();
-  const vault = new AccountVault(index, sealed, cipher);
+  const vault = new AccountVault(index, sealed, cipher, { lock, clock: kernel.clock });
   const narrowed = vault === undefined ? undefined : narrowAccountVault(vault);
   const declared = ctx.manifest.data.config[0];
   if (declared?.shape !== 'file') throw new Error('accounts declares accounts.yaml as its one config file');
@@ -194,6 +194,21 @@ export function buildAccounts(
         await defaults.upgradeSwitches(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'switch-upgrade')));
       } catch (error) {
         kernel.log.warn('accounts: the switch upgrade did not run; it tries again at the next start', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  });
+
+  // The kinds upgrade runs once too (W3-1): a marker in state/, and a failure tries again at the next start.
+  kernel.jobs.add({
+    id: 'accounts.kinds-upgrade',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      try {
+        await accounts.upgradeKinds(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'kinds-upgrade')));
+      } catch (error) {
+        kernel.log.warn('accounts: the kinds upgrade did not run; it tries again at the next start', {
           why: error instanceof Error ? error.message : String(error),
         });
       }
