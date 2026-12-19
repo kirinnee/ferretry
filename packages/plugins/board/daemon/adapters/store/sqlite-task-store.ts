@@ -214,7 +214,7 @@ export class SqliteTaskStore implements BoardStore {
       nextOf: prefix => this.nextOf(prefix),
       cardStatements: (task, loaded, category) => this.cardStatements(task, loaded, category),
       unwrap: result => this.unwrap(result),
-      woke: async (task, previous) => await this.topicWake.written(task, previous),
+      wrote: async (task, before) => await this.topicWake.written(task, before),
     };
   }
 
