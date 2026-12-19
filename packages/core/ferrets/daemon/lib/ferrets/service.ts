@@ -38,6 +38,7 @@ import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariabl
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
+import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
 import {
   type FerretBirth,
@@ -210,6 +211,12 @@ export interface FerretsPorts {
    * resume refuses. Unbound only in a unit fixture, where no document says so.
    */
   stopUnconfirmed?(ferret: FerretId): Promise<boolean>;
+  /**
+   * Whether the project holding `folder` asks for secure browsing by default (Projects' `browser.secure`). Every start asks it
+   * (`secure-browser.ts`); unbound, no project asks. A read that throws refuses the start: it cannot tell, so it does not
+   * guess "not secure".
+   */
+  projectSecureBrowser?(folder: string): Promise<boolean>;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -992,6 +999,19 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
+    // Secure browsing is decided HERE, for every caller of `FerretsApi.start`: a helper inherits it from its parent and a project's
+    // default applies, whatever the request carries; the effective value is what the record persists.
+    try {
+      request = await withEffectiveSecureBrowser(request, origin, {
+        secureFerret: ferret => this.registry.detailsOf(ferret)?.options?.secureBrowser === true,
+        projectDefault: async folder => (await this.ports.projectSecureBrowser?.(folder)) ?? false,
+      });
+    } catch (error) {
+      return failed(
+        'refused',
+        `secure browsing could not be decided for this start (${error instanceof Error ? error.message : String(error)}), so nothing was started`,
+      );
+    }
     const id = admission.ferret ?? this.ports.newId();
     const named = await this.takeName(id, request);
     if (!named.ok) return named;

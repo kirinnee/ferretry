@@ -439,6 +439,9 @@ call.
   throwaway browser context — its own cookies and storage, nothing shared with the profile or with
   any other page — discarded when the page closes or its session ends. Pages and events carry
   `incognito: true`.
+- **Secure mode** (`fy start --secure-browser`) makes that the ferret's only way to browse: see
+  [Secure mode](browser-mode.md#secure-mode-a-fresh-profile-every-time). It is the way to give a ferret none of the
+  profile's sign-ins.
 - **Every page belongs to the session that opened it**, opens in its own window, and is listed to and
   actable by that session alone; a popup belongs to its opener's session. Chrome renders and streams
   a tab only while it is visible in its window, which is why each page gets its own window — and a
