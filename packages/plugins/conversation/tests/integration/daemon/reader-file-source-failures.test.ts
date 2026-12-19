@@ -280,7 +280,7 @@ describe('ReturnType<typeof newSource> follow when the file misbehaves', () => {
     };
 
     // Act
-    const actual = await followUntilStopped(sourceOver(runtime), runtime, { stopAtInfoCall: 4 });
+    const actual = await followUntilStopped(sourceOver(runtime), runtime, { stopAtInfoCall: 5 });
 
     // Assert
     should(actual).have.length(2);
@@ -328,12 +328,12 @@ describe('ReturnType<typeof newSource> follow when the file misbehaves', () => {
     runtime.onInfo = call => {
       // The tail keeps arriving with no terminator, then the record ends and a whole one follows.
       if (call === 3) runtime.append('y'.repeat(5));
-      if (call === 5) runtime.append(`zzz\n${userLine('after the skip')}`);
+      if (call === 6) runtime.append(`zzz\n${userLine('after the skip')}`);
       return 'real';
     };
 
     // Act
-    const actual = await followUntilStopped(sourceOver(runtime, 8), runtime, { startAt: 'end', stopAtInfoCall: 7 });
+    const actual = await followUntilStopped(sourceOver(runtime, 8), runtime, { startAt: 'end', stopAtInfoCall: 9 });
 
     // Assert
     const events = actual.flatMap(batch => batch.events);

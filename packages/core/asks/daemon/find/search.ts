@@ -60,6 +60,8 @@ export interface AskSearchDeps {
     nowMs(): number;
     /** The kernel clock's timer: the turn of the event loop the index job gives back between batches. */
     after(delayMs: number, fn: () => void): () => void;
+    /** The kernel clock's own turn of the event loop, preferred to the zero timer when the host lends it. */
+    yieldToLoop?(): Promise<void>;
   };
   /**
    * The vault's read-scoped redaction. The index job masks the whole text of every field with its `saved` view (the saved secrets only,

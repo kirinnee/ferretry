@@ -55,7 +55,12 @@ export default implementDaemon(manifest, {
       redaction: kernel.redaction,
       reach: context.reach,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
-      clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
+      clock: {
+        now,
+        nowMs: () => clock.nowMs(),
+        after: (ms, fn) => clock.after(milliseconds(ms), fn),
+        yieldToLoop: () => clock.sleep(milliseconds(0)),
+      },
       publish: {
         answered: payload => kernel.events.publish(AskAnsweredV2, payload),
         changed: payload => kernel.events.publish(AsksChangedV2, payload),
