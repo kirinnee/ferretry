@@ -46,6 +46,8 @@ export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOT
 export const PhoneApprovalIdSchema = z
   .string()
   .regex(/^pa_[0-9a-f]{24}$/u, 'a phone approval id is pa_ and 24 hex digits');
+/** A device-code request's id: `dc_` and 24 hex digits. */
+export const DeviceCodeIdSchema = z.string().regex(/^dc_[0-9a-f]{24}$/u, 'a device-code id is dc_ and 24 hex digits');
 export const PlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
 
 // ─── places ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -149,6 +151,8 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('rule-suggestion'), suggestion: SignInRuleSuggestionIdSchema }),
   z.strictObject({ kind: z.literal('rule-suspended'), rule: SignInRuleIdSchema }),
   z.strictObject({ kind: z.literal('phone-approval'), id: PhoneApprovalIdSchema }),
+  /** A device code a terminal program printed, shown on the owner's card only (W3-2). */
+  z.strictObject({ kind: z.literal('device-code'), id: DeviceCodeIdSchema }),
   z.strictObject({ kind: z.literal('recipe-proposal'), signIn: SignInIdSchema, proposal: LoginRecipeProposalIdSchema }),
   /** A forgotten account<->identity link a fresh fill would have restored: yes links it again, no keeps it forgotten. */
   z.strictObject({
@@ -165,6 +169,17 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
     profile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
     root: SignInIdSchema,
   }),
+  /**
+   * THE JUST-IN-TIME GRANT (W1-8): the one yes a ferret asks for to sign in through a chain in a browser profile. One ask per
+   * ferret, profile and chain root; the card is STANDING, so a second site on the same root joins the open card and a root
+   * that expired is a new card. It names ids only.
+   */
+  z.strictObject({
+    kind: z.literal('sign-in-grant'),
+    ferret: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u),
+    profile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
+    root: SignInIdSchema,
+  }),
   /** A staged 2FA seed waiting for the owner's passkey (S101): the stage alone, never the account. */
   z.strictObject({ kind: z.literal('two-factor-seed'), stage: TwoFactorStageIdSchema }),
 ]);
@@ -174,15 +189,32 @@ export type SignInApprovalRef = z.infer<typeof SignInApprovalRefSchema>;
 
 const hasDotSegment = (path: string): boolean => path.split('/').some(segment => segment === '.' || segment === '..');
 
+/**
+ * THE ACCOUNT SWITCH (W1-10; owner ruling 17 Dec): the one setting that says what a ferret may do with an account.
+ * `auto` = Use automatically (never asks), `ask-first` = the just-in-time grant asks, `never` = a ferret never fills it.
+ */
+export const ACCOUNT_SWITCHES = ['ask-first', 'auto', 'never'] as const;
+export const AccountSwitchSchema = z.enum(ACCOUNT_SWITCHES);
+export type AccountSwitch = z.infer<typeof AccountSwitchSchema>;
+
+/** The accounts whose switch the owner set, by handle. An account with no entry reads as {@link accountSwitchOf} says. */
+export const AccountSwitchesSchema = z
+  .record(AccountIdSchema, AccountSwitchSchema)
+  .refine(map => Object.keys(map).length <= MAX_LOGIN_ENTRIES, `at most ${String(MAX_LOGIN_ENTRIES)} accounts`);
+
 const DefaultsMapSchema = z
   .record(LoginMatchSchema, AccountIdSchema)
   .refine(map => Object.keys(map).length <= MAX_LOGIN_ENTRIES, `at most ${String(MAX_LOGIN_ENTRIES)} lines`);
 
 /**
  * WHICH ACCOUNT A SIGN-IN CARD OFFERS FIRST, as the owner wrote it. It orders buttons only: the owner's tap is still
- * the permission, and a line can only choose among the sign-ins the daemon matched. So no edit loosens anything.
+ * the permission, and a line can only choose among the sign-ins the daemon matched. So no LINE loosens anything; a `switches` entry set to `auto` does, and `signInApproval` does when turned down.
  */
 export const AccountsConfigSchema = z.strictObject({
+  /** How strong a just-in-time grant's yes is (W1-8); absent is `app`. Turning it DOWN is a loosening ({@link signInApprovalDifferences}). */
+  signInApproval: z.enum(['app', 'passkey', 'off']).optional(),
+  /** Each account's ferret switch (W1-10). Setting one to `auto` is a loosening ({@link accountSwitchDifferences}). */
+  switches: AccountSwitchesSchema.optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */

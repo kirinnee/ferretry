@@ -20,7 +20,7 @@ import {
 import { FailClosedStepUps } from '../../../../daemon/lib/step-up/witness.ts';
 import { admit, descriptor, fleetConfigure, terminalUse, world } from '../support.ts';
 
-/** What `fy-try up` seeds: the unlock off, so every act asks a step-up. */
+/** What `fy-try up` seeds: the unlock off. Since owner ruling 2026-12-17 that alone asks nothing more per act. */
 const tryGate = { ...DEFAULT_GATE_CONFIG, security: { ...DEFAULT_GATE_SECURITY, unlockOnOpen: false } };
 const configureWrite = descriptor({
   method: 'PATCH',
@@ -29,13 +29,14 @@ const configureWrite = descriptor({
 });
 const terminalOpen = descriptor({ method: 'POST', path: '/v1/terminals', capability: cap('terminal', 'use') });
 
-describe('define OFF: every other build still asks the passkey', () => {
-  test('a configure act asks a step-up when the unlock is off (the owner\'s measured "needs a passkey confirmation")', () => {
+describe('define OFF: every other build keeps the passkey the owner asked for', () => {
+  test("turning the unlock off is not a passkey on every act; the owner's per-act switch is", () => {
     const w = world({ policy: tryGate });
     w.enrol('phone', FULL_DEVICE_GRANTS, false);
-    expect(admit(w, configureWrite, { device: 'phone' }).outcome).toBe('403 grant_step_up_required');
-    // A plain use asks nothing on this gate; the owner's per-act switch is what makes it ask.
+    expect(admit(w, configureWrite, { device: 'phone' }).outcome).toBe('admitted');
+    expect(admit(w, terminalOpen, { device: 'phone' }).outcome).toBe('admitted');
     w.policy = { ...tryGate, security: { ...tryGate.security, stepUpOnActions: true } };
+    expect(admit(w, configureWrite, { device: 'phone' }).outcome).toBe('403 grant_step_up_required');
     expect(admit(w, terminalOpen, { device: 'phone' }).outcome).toBe('403 grant_step_up_required');
   });
 

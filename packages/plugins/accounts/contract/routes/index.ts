@@ -2,6 +2,7 @@
 export * from './account-ids.ts';
 export * from './accounts.ts';
 export * from './common.ts';
+export * from './device-codes.ts';
 export * from './foreign.ts';
 export * from './identity-link-view.ts';
 export * from './identity-links.ts';

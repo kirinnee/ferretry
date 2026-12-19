@@ -10,6 +10,7 @@ import { SignInRuleSuggestionHost } from './features/secure-copy/sign-in-rule-su
 import { SignInRulesSurface } from './features/secure-copy/sign-in-rules-surface.tsx';
 import { TaskPlanHost } from './features/secure-copy/task-plan-host.tsx';
 import { TaskPlansSurface } from './features/secure-copy/task-plans-surface.tsx';
+import { DeviceCodeHost } from './features/sign-in-approval/device-code-host.tsx';
 import { PhoneApprovalHost } from './features/sign-in-approval/phone-approval-host.tsx';
 import { RecipeProposalHost } from './features/sign-in-approval/recipe-proposal-host.tsx';
 import { InputCodesPanel } from './features/two-factor/input-codes-panel.tsx';
@@ -167,6 +168,7 @@ export function signInApprovalCard(client: AccountsClient, value: unknown, asks:
       );
     if (card.kind === 'phone-approval')
       return <PhoneApprovalHost client={client} approvalId={card.id} ferret={ferret} />;
+    if (card.kind === 'device-code') return <DeviceCodeHost client={client} requestId={card.id} ferret={ferret} />;
     if (card.kind === 'recipe-proposal')
       return <RecipeProposalHost client={client} signIn={card.signIn} proposal={card.proposal} />;
   }
