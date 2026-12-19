@@ -41,7 +41,7 @@ describe('a pane capture never holds the main thread for long', () => {
     ['coloured plain output', (row: number) => `${ESC}[32mok${ESC}[0m line ${row} of plain output with some words`],
     ['wide characters', (row: number) => `日本語のテキスト ${row} ${'終わり'.repeat(20)}`],
   ] as const)
-    it(`a 5,000-line x 192-column capture (${kind}): p99 gap under 60 ms, and the timer keeps ticking`, async () => {
+    it(`a 5,000-line x 192-column capture (${kind}): p90 gap under 60 ms, and the timer keeps ticking`, async () => {
       const capture = captureOf(5000, 192, line);
       await read({ ...capture, lines: capture.lines.slice(0, 20) }); // warm
       const { gaps, total, ticks, runs } = await gapsOfRepeated(async () => await read(capture));

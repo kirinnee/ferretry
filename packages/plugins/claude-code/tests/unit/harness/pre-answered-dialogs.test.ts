@@ -25,7 +25,6 @@ describe('the screens a Claude home pre-answers', () => {
         binary: '/opt/bin/claude',
         home: '/h/f1',
         permissionMode,
-        hasMcp: false,
         conversation: { kind: 'new', id: 'c-1' },
       });
 

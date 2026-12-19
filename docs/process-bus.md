@@ -8,7 +8,8 @@ Later, background jobs and terminals will too.
   They are types in `packages/core/kernel/contract/bus/`, imported as `@ferretry/kernel/contract/bus`.
 - **Built (FT-2):** the engine and the byte transports (`MessagePort`, stdio pipes, a socket), in `packages/core/kernel/bus/` (imported as `@ferretry/kernel/bus`): [what the engine does](#what-the-engine-does), [what the transports do](#what-the-transports-do).
 - **Built (FT-3):** launch in a slice, hello checks, grants from the manifest and the crash supervisor, in `packages/core/kernel/host/hosted/`: [what hosting does](#what-hosting-does).
-- **Not built yet:** the host link (FT-4), and anything that starts the supervisor at boot (the Tail host's own PR).
+- **Built (FT-4, the session):** the host link, the process bus over a sealed session to a process the daemon did not launch: [relay-protocol §18](relay-protocol.md#18-host-link). The reconnecting link and the id forwarder follow.
+- **Not built yet:** the reconnecting link and the id forwarder (FT-4), and anything that starts the supervisor at boot (the Tail host's own PR).
 - **Build on it now:** CP-3 (`@ferretry/plugin-sdk`) can write against these types today.
 
 ## The rules

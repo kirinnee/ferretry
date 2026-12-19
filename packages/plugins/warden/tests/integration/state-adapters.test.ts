@@ -1,3 +1,6 @@
+import { recordWardenAction } from '../../daemon/lib/record-action.ts';
+import type { WardenAction } from '../../daemon/lib/protocol.ts';
+import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
@@ -31,6 +34,86 @@ describe('the sweep memory and the move ledger', () => {
     // Assert
     should(((await store.read()) as { lastSweepAt: string }).lastSweepAt).equal('2026-11-06T09:00:00.000Z');
     should(await ledger.read()).eql({ moves: [] });
+  });
+
+  it('should preserve an atomic move explanation when a sweep writes an older state snapshot', async () => {
+    const state = wardenState();
+    const store = new StateWardenStateStore(state);
+    const ledger = new StateAutoMoveLedger(state);
+    const stale = (await store.read()) as WardenRuntimeState | undefined;
+    const action: WardenAction = {
+      at: '2026-11-06T09:00:00.000Z',
+      sessionId: 'f1',
+      action: 'failover',
+      outcome: 'held',
+      by: 'warden',
+      actor: 'auto',
+      detail: 'Automatic moves stay off because of your No.',
+    };
+    await ledger.write({ sessions: { f1: { moves: [], vetoTold: 'rate_limited|a|reset' } } }, [action]);
+    await store.write({ ...stale, lastSweepAt: '2026-11-06T09:01:00.000Z' });
+    const read = (await store.read()) as WardenRuntimeState;
+    should(read.actions).deepEqual([action]);
+    should(read.daily?.[0]?.asked.auto).equal(1);
+    should(((await ledger.read()) as { sessions: { f1: { vetoTold: string } } }).sessions.f1.vetoTold).equal(
+      'rate_limited|a|reset',
+    );
+  });
+
+  it('should keep the history bound without recounting a row that the newer snapshot already evicted', async () => {
+    const state = wardenState();
+    const store = new StateWardenStateStore(state);
+    const ledger = new StateAutoMoveLedger(state);
+    const old: WardenAction = {
+      at: '2026-11-06T09:00:00.000Z',
+      sessionId: 'old',
+      action: 'failover',
+      outcome: 'held',
+      by: 'warden',
+      actor: 'auto',
+      detail: 'Old hold.',
+    };
+    await ledger.write({ sessions: {} }, [old]);
+    let newer = (await store.read()) as WardenRuntimeState;
+    for (let index = 0; index < 50; index++)
+      newer = recordWardenAction(newer, {
+        ...old,
+        at: new Date(Date.parse(old.at) + (index + 1) * 1000).toISOString(),
+        sessionId: 'f' + index,
+      });
+    await store.write(newer);
+    const read = (await store.read()) as WardenRuntimeState;
+    should(read.actions).have.length(50);
+    should(read.actions?.some(action => action.sessionId === 'old')).be.false();
+    should(read.daily?.[0]?.asked.auto).equal(51);
+  });
+
+  it('should preserve identical owner acts committed after a stale writer read its first occurrence', async () => {
+    const state = wardenState();
+    const store = new StateWardenStateStore(state);
+    const owner: WardenAction = {
+      at: '2026-11-06T09:00:00.000Z',
+      sessionId: 'f1',
+      action: 'nudge',
+      outcome: 'held',
+      by: 'owner',
+      actor: 'owner',
+      detail: 'Nudged it.',
+    };
+    const stale = recordWardenAction({}, owner);
+    state.folder.plant(
+      WARDEN_STATE,
+      JSON.stringify({
+        format: 1,
+        ...stale,
+        actions: [owner, owner],
+        daily: stale.daily?.map(day => ({ ...day, asked: { ...day.asked, owner: 2 } })),
+      }),
+    );
+    await store.write(stale);
+    const read = (await store.read()) as WardenRuntimeState;
+    should(read.actions).have.length(2);
+    should(read.daily?.[0]?.asked.owner).equal(2);
   });
 
   it('should read nothing before the first sweep, and never the format stamp', async () => {

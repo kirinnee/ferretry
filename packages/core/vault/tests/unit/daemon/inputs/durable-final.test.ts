@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import should from 'should';
-import { HoldsFile, InputRequestFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import type { InputCaller } from '../../../../daemon/lib/inputs/ports.ts';
 import { type AgendaId, padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
@@ -21,7 +21,7 @@ const settle = async () => {
 /** The real journal over `folder`; a write of a request record in a state `hold` names waits for `release()` or fails. */
 function world(options: { readonly hold?: 'delivered'; readonly fail?: 'delivered' } = {}) {
   const folder = new MemoryStateFolder();
-  const real = folder.port([HoldsFile, InputRequestFiles]);
+  const real = folder.port([InputRequestFiles]);
   let release = (): void => undefined;
   const gate = new Promise<void>(resolve => {
     release = resolve;
@@ -34,12 +34,7 @@ function world(options: { readonly hold?: 'delivered'; readonly fail?: 'delivere
       return await (real.write as (...args: unknown[]) => Promise<unknown>)(file, value, name);
     }) as StatePort['write'],
   };
-  const journal = () =>
-    new InputStateJournal(
-      port,
-      async () => CARD,
-      () => '2026-10-30T12:00:00.000Z',
-    );
+  const journal = () => new InputStateJournal(port, async () => CARD);
   /** A service over the SAME folder: the first is the daemon that ran, the next is the daemon after a restart. */
   const boot = () => inputRequestService({ journal: journal() });
   return { folder, boot, release };

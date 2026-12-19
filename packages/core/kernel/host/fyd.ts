@@ -7,11 +7,11 @@ import { chmod, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import pkg from '../package.json' with { type: 'json' };
 import { childEnvironments } from './adapters/process.ts';
+import { closeCoreDumpsAtStart, readCoreDumpState } from './adapters/core-dumps.ts';
 import { answerArguments, EXIT_USAGE } from './arguments.ts';
 import type { GeneratedRegistry } from './generated-registry.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
-import { PLUGIN_CHILD_FLAG, runPluginChild } from './plugin-child.ts';
-import { runHostedWord } from './hosted/entry.ts';
+import { isChildWord, runChildWord } from './hosted/entry.ts';
 import { runCheck } from './check-run.ts';
 import { bootLog } from './boot-log.ts';
 import { drainOnExit, fileLogWriter } from './log-writer.ts';
@@ -33,9 +33,9 @@ const BINARY = process.env.FY_BINARY_NAME ?? PRODUCT_BINARIES.client;
 async function main(): Promise<number> {
   // FIRST: the yaml library prints what it parses when these are set, and a config may hold a credential.
   clearYamlLogSwitches();
-  if (process.argv[2] === PLUGIN_CHILD_FLAG) return await runPluginChild(process.argv.slice(3)); // a plugin's child, not a daemon
-  const hosted = await runHostedWord(process.argv[2]); // `fyd tails` / `fyd work`: a process the daemon hosts, not a daemon
-  if (hosted !== undefined) return hosted;
+  // SECOND: no core file may ever hold what this process learns (docs/secrets.md).
+  closeCoreDumpsAtStart(line => void process.stderr.write(`fyd: ${line}\n`));
+  if (isChildWord(process.argv)) return await runChildWord(process.argv); // a plugin's child or a hosted process, not a daemon
   // The command line is answered BEFORE anything with a side effect: a query (--version, --help) stays a query.
   const usage = { daemonName: PRODUCT_BINARIES.daemon, clientName: BINARY, version: VERSION };
   const answer = answerArguments(process.argv.slice(2), usage);
@@ -72,6 +72,7 @@ async function main(): Promise<number> {
       port: resolved.settings.port.value,
       daemonName: usage.daemonName,
       version: VERSION,
+      coreDumps: readCoreDumpState,
       loadImplementations,
     });
   }
