@@ -407,6 +407,36 @@ FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package);
 - **The link may be copied onto the owner's agenda item.** That is an owner-accepted residual for try instances only: the copy is a
   live credential until its code is paired or expires (two hours at most).
 
+### Workers: another machine that dials in
+
+A **worker** is a second kind of grant for the SAME redemption path: a machine (a build box, a Mac, a VM) that dials this
+daemon to be driven. A mint takes `kind: "device" | "worker"` (absent is `device`); the redemption is the sealed `pair` record
+above, unchanged, so a worker registers its own key and the daemon keeps only the public half.
+
+- **Minted from the app only, with a passkey for this act.** The refusal for a governed caller who has not confirmed is
+  `403 grant_step_up_required` with `demand.act: "register-worker"`. It is its own act: a passkey proved for `add-device` buys
+  no worker, and one proved for `register-worker` buys no device. The owner's passkey, once, is the whole authorisation —
+  no approval waits anywhere.
+- **The host admin token is refused**, not asked: `fy pair --worker` answers `403 worker_registration_from_app` with a
+  sentence that names the app (Machines › Add machine). A host command line cannot give a passkey, and a browser on the host
+  is an ordinary governed device that can.
+- **Every grant is off.** The record is `platform: "worker"` with `NO_DEVICE_GRANTS`; a worker code names no grant set (a request
+  that does is refused) and the mint answers `grants: "none"`. No route can give a worker grants — the machine included:
+  `PATCH /v1/pair/devices/:deviceId/grants` refuses it. To change what a worker is, remove it and register it again.
+- **A live link counts as seen.** While the worker holds a session it never idles out, a lease renewal keeps the on-disk
+  "last seen" moving (so a restart after weeks connected does not expire it), and its idle period counts from the moment
+  the link ended. A worker offline for **30 days** expires like a device. A browser's open tab does NOT count: only a
+  worker is kept alive by a link.
+- **It is audited by its own kinds** — `worker.registered` (instead of `device.paired`) and `worker.revoked` (instead of
+  `device.expired`) — and still counts toward the 32-device ceiling and the hourly grant limit below. The other devices are
+  still sent the new-device alert.
+
+- **It reaches one route.** Gate admits a worker session only on a route that declares `principal: 'worker'` and refuses it on every
+  other (`403 worker_not_admitted`), the pairing mint and the passkey routes included; see [grants.md](grants.md#a-worker-machine-reaches-only-its-own-route).
+
+The worker program that registers is [`fyw register`](remotes.md#the-worker-program-registering); staying connected, and what the daemon then asks of it, are other pieces
+([surfaces design](https://ferretry-surfaces.pages.dev/workers/)); this section is the registration.
+
 ### What bounds how many devices
 
 A paired device may mint a code and redeem it itself, so guesses are not the only thing to bound. A

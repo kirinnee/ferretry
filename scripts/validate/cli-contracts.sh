@@ -44,6 +44,8 @@ daemon_name="$(jq -r '.bin | to_entries[0].key' "${daemon_pkg}/package.json")"
 [ -z "${daemon_name}" ] || [ "${daemon_name}" = "null" ] && echo "❌ no .bin entry in ${daemon_pkg}/package.json" >&2 && exit 1
 # The daemon's browser worker is the Browsers package's bin (the kernel never points into a plugin).
 browsers_pkg="packages/plugins/browsers"
+# The worker program ships beside the daemon too, for the machines that dial it (it is compiled, not yet released: W5 owns install).
+remotes_pkg="packages/plugins/remotes"
 # EVERY executable the daemon ships with — its own, any helper its package declares beside it, and the
 # Browsers package's worker. Each one must reach every release channel, or the daemon ships without it.
 daemon_bins="$(jq -sc 'map(.bin | keys_unsorted) | add' "${daemon_pkg}/package.json" "${browsers_pkg}/package.json")"
@@ -336,7 +338,7 @@ release-helpers)
   # compile.sh builds exactly the CLI's, the daemon's and the Browsers package's executables.
   compiled="$(./scripts/release/compile.sh --list)"
   compiled_names="$(cut -f3 <<<"${compiled}" | jq -Rsc 'split("\n") | map(select(length > 0)) | sort')"
-  expected_names="$(jq -sc 'map(.bin | keys_unsorted) | add | sort' "${cli_pkg}/package.json" "${daemon_pkg}/package.json" "${browsers_pkg}/package.json")"
+  expected_names="$(jq -sc 'map(.bin | keys_unsorted) | add | sort' "${cli_pkg}/package.json" "${daemon_pkg}/package.json" "${browsers_pkg}/package.json" "${remotes_pkg}/package.json")"
   [ "${compiled_names}" != "${expected_names}" ] &&
     echo "❌ compile.sh builds ${compiled_names}, but the shipped packages declare ${expected_names}" >&2 && exit 1
   while IFS=$'\t' read -r package entry _; do
