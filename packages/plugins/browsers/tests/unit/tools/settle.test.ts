@@ -24,7 +24,7 @@ describe('waiting for the owner’s part of a sign-in to be over', () => {
 
   it('should settle as soon as the request is no longer open (answered, refused, expired, cancelled)', async () => {
     const { ports, slept } = world([true, true, false]);
-    await settledWhen(ports);
+    should(await settledWhen(ports)).equal('over');
     should(slept).eql([2, 2]);
   });
 
@@ -36,12 +36,12 @@ describe('waiting for the owner’s part of a sign-in to be over', () => {
 
   it('should give up at the cap for a request that never settles', async () => {
     const { ports, asked } = world([true]);
-    await settledWhen(ports);
+    should(await settledWhen(ports)).equal('timeout');
     should(asked()).equal(5);
   });
 
   it('should treat a question that throws as over, so a failure never holds the turn', async () => {
     const { ports } = world([true, 'throws']);
-    await settledWhen(ports);
+    should(await settledWhen(ports)).equal('over');
   });
 });

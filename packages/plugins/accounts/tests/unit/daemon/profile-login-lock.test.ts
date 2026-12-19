@@ -100,6 +100,19 @@ describe('one login at a time per browser profile', () => {
     should(await third).have.property('release');
   });
 
+  it('should say a turn is live only until it is released or dropped at its hold bound', async () => {
+    const { lock, advance } = lockWorld(profiles);
+    const first = (await lock.begin({ ferret: 'a', page: 'p' })) as { release(): void; live(): boolean };
+    should(first.live()).equal(true);
+    advance(5000);
+    should(first.live()).equal(false);
+
+    const second = (await lock.begin({ ferret: 'a', page: 'p' })) as { release(): void; live(): boolean };
+    should(second.live()).equal(true);
+    second.release();
+    should(second.live()).equal(false);
+  });
+
   it('should ignore a second release and leave no timer behind', async () => {
     const { lock, pending } = lockWorld(profiles);
     const lease = (await lock.begin({ ferret: 'a', page: 'p' })) as { release(): void };
