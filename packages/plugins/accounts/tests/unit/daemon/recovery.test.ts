@@ -104,6 +104,18 @@ describe('the next step of a login page', () => {
     ]);
   });
 
+  it('should answer a probe the same but log no press, since nothing is pressed yet', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+
+    const act = await guide.next({
+      ...ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+      probe: true,
+    });
+
+    should(act).eql({ do: 'click', selector: 'a:nth-of-type(1)', origins: ['https://idp.example'], provider: true });
+    should(presses).eql([]);
+  });
+
   it('should press nothing when the log cannot be written', async () => {
     const { guide } = recovery([edge(1, 'work')], {
       audit: async () => {
@@ -272,5 +284,38 @@ describe('the next step of a login page', () => {
       ).eql({ do: 'none' });
     }
     should(presses).eql([]);
+  });
+});
+
+describe('the sign-in turn Accounts gives Browsers', () => {
+  it('should ask the profile lock when one is held, and hand back its lease', async () => {
+    const asked: unknown[] = [];
+    const lease = { release: () => undefined };
+    const recovery = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+      loginLock: {
+        begin: async ask => {
+          asked.push(ask);
+          return lease;
+        },
+      },
+    });
+
+    should(await recovery.beginSignIn({ ferret: 'f1', page: 'site' })).equal(lease);
+    should(asked).eql([{ ferret: 'f1', page: 'site' }]);
+  });
+
+  it('should give a turn at once when no lock is held', async () => {
+    const recovery = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+    });
+
+    should(await recovery.beginSignIn({ ferret: 'f1', page: 'site' })).have.property('release');
   });
 });

@@ -492,8 +492,12 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
           ({
             identityFor: async host => await recovery.identityFor(host),
             names: async ask => await recovery.names(ask),
+            // The profile's sign-in turn: the recovery holds it until the owner's request or hand-over settles.
+            beginSignIn: async ask => await recovery.beginSignIn(ask),
             next: async ask => {
               const next = await recovery.next(ask);
+              // The read-only probe (does this page need a sign-in at all?) is not the decision the test interrupts.
+              if (ask.probe === true) return next;
               const intervene = duringDecision;
               duringDecision = undefined;
               await intervene?.();
@@ -528,7 +532,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         raise: async (ferret, raise) => {
           const view = await inputs.raise(ferret, raise);
           transcript.push(JSON.stringify(view));
-          return view.state === 'delivered' ? 'filled' : view.state === 'pending' ? 'asked' : 'refused';
+          const outcome = view.state === 'delivered' ? 'filled' : view.state === 'pending' ? 'asked' : 'refused';
+          return { outcome, settled: Promise.resolve() };
         },
       }),
     });
@@ -667,7 +672,13 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(askedBefore + 1);
     should(presses.length).equal(before);
     should(await pendingCards()).eql([]);
+    // The owner gives the page back: the recovery holds this profile's turn until they do, and the next test needs it free.
+    const row = (await pages.status(SESSION)).pages.find(each => each.name === 'verification');
+    if (row === undefined) throw new Error('expected the handed-over page');
+    await control.handback(SESSION, { surface: 'browser', id: row.id });
     await pages.closePage(SESSION, 'verification');
+    // The recovery notices the hand-back on its next poll (HAND_BACK_POLL_MS, 2 s), re-reads the closed page and lets go.
+    await Bun.sleep(8_000);
   }, 120_000);
 
   it('should refuse a queued recovery press after owner takeover', async () => {
