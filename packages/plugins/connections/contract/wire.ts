@@ -138,6 +138,21 @@ export type CarrierKind = z.infer<typeof CarrierKindSchema>;
 
 export const MAX_PUBLISHED_CARRIERS = 8;
 
+/**
+ * WHY a daemon dials no relay, said with its `relay-off` entry (docs/relay-protocol.md §13):
+ *
+ * - `owner-off`: the operator wrote `enabled: false` on a relay entry. Nothing failed, so a device shows no warning.
+ * - `operator-disabled`: Ferretry switched its own hosted relay off. The relay is gone for everyone, so a device says so.
+ * - `discovery-failed`: the daemon is configured to ask the hosted directory and could not read it, while another relay
+ *   entry is switched off. The relay is wanted and absent, so a device says the directory could not be read.
+ *
+ * A reason this reader does not know reads as no reason (`.catch`), and no reason means "show the warning": a newer
+ * daemon's new reason can never hide one.
+ */
+export const RELAY_OFF_REASONS = ['owner-off', 'operator-disabled', 'discovery-failed'] as const;
+export type RelayOffReason = (typeof RELAY_OFF_REASONS)[number];
+export const RelayOffReasonSchema = z.enum(RELAY_OFF_REASONS).optional().catch(undefined).optional();
+
 /** One way a device may dial this daemon. WebRTC is not published: it is signalled inside a session. */
 export const PublishedCarrierSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('direct'), url: DaemonOriginSchema }),
@@ -152,13 +167,40 @@ export const PublishedCarrierSchema = z.discriminatedUnion('kind', [
     source: z.literal('configured').optional(),
   }),
   z.strictObject({ kind: z.literal('tunnel'), url: TunnelOriginSchema }),
+  /**
+   * The daemon's own word that it dials NO relay because the relay is switched off (its own block with `enabled:
+   * false`, or Ferretry's hosted relay disabled). It is not an address and is never dialled. Absence of any relay entry
+   * means only "this daemon published none", which an older daemon also does, so a device keeps trying the hosted
+   * relay it discovered for itself; THIS entry is what tells it to stop.
+   *
+   * `reason` says WHY, so a device blames the right thing (see {@link RelayOffReasonSchema}). It is optional on the
+   * wire: an older daemon publishes none, and a reason a reader does not know reads as none, so neither hides a warning.
+   */
+  z.strictObject({ kind: z.literal('relay-off'), reason: RelayOffReasonSchema }),
 ]);
 export type PublishedCarrier = z.infer<typeof PublishedCarrierSchema>;
 
 export const PublishedCarriersSchema = z.array(PublishedCarrierSchema).max(MAX_PUBLISHED_CARRIERS).readonly();
 export type PublishedCarriers = z.infer<typeof PublishedCarriersSchema>;
 
-export const CarriersViewSchema = z.strictObject({ carriers: PublishedCarriersSchema });
+/**
+ * The daemon's OWN round trip to one rendezvous's edge, in milliseconds (`docs/relay-protocol.md`, "What a relay ping
+ * measures"): its `fy-ping` timed against the auto-responder's `fy-pong`, newest and rolling median, FOR THE RELAY NAMED
+ * BY `url` (the same address that relay is published under). Added to a device's own ping on that same relay it is the
+ * whole phone → rendezvous → daemon path; a device never adds it to a ping taken on another path. Absent from an older
+ * daemon, and while no relay socket carries or no answer is fresh: a device then keeps the figure labelled "to Cloudflare".
+ */
+export const RelayLegSchema = z.strictObject({
+  url: SocketEndpointSchema,
+  nowMs: z.number().finite().nonnegative(),
+  medianMs: z.number().finite().nonnegative(),
+});
+export type RelayLeg = z.infer<typeof RelayLegSchema>;
+
+export const CarriersViewSchema = z.strictObject({
+  carriers: PublishedCarriersSchema,
+  relayLegs: z.array(RelayLegSchema).max(MAX_PUBLISHED_CARRIERS).readonly().optional(),
+});
 export type CarriersView = z.infer<typeof CarriersViewSchema>;
 
 // ─── tunnel (`GET|PUT /v1/tunnel`) ────────────────────────────────────────────────────────────────────────────────
@@ -174,6 +216,17 @@ export const TunnelStatusViewSchema = z.strictObject({
   sentence: z.string(),
 });
 export type TunnelStatusView = z.infer<typeof TunnelStatusViewSchema>;
+
+/**
+ * `PUT /v1/tunnel` answers **202** with this when the change loosens how the machine is reached and so waits for the
+ * owner's confirmation: `held` is the kernel's own sentences, and `view` is the tunnel as it still is (nothing changed).
+ * A change that took effect answers 200 with the bare view, as before.
+ */
+export const TunnelHeldAnswerSchema = z.strictObject({
+  held: z.array(z.string()),
+  view: TunnelStatusViewSchema,
+});
+export type TunnelHeldAnswer = z.infer<typeof TunnelHeldAnswerSchema>;
 
 export const TunnelChangeSchema = z.strictObject({ enabled: z.boolean() });
 export type TunnelChange = z.infer<typeof TunnelChangeSchema>;
@@ -292,7 +345,17 @@ export function connectionsLoosens(before: ConnectionsConfig | undefined, after:
  */
 export const RELAY_KEEPALIVE_INTERVAL_MS = 5_000;
 export const RELAY_KEEPALIVE_DEADLINE_MS = 5_000;
-/** How often the daemon asks the rendezvous itself whether it still holds the claim (wakes the object, so slower). */
-export const RELAY_CLAIM_PROBE_INTERVAL_MS = 20_000;
+/**
+ * How long the daemon goes without hearing `held` before it asks the rendezvous ITSELF whether it still holds the
+ * claim (`probe`, §5).
+ *
+ * NOT ON EVERY KEEPALIVE. A ping is answered by the edge and costs nothing; a `probe` is a binary frame, and every
+ * binary frame wakes the Durable Object — a probe every twenty seconds with the rendezvous's own sweep kept an idle
+ * rendezvous awake, and billed, around the clock. A current rendezvous sends `held` unasked on each sweep (every four
+ * minutes), so against one the daemon never probes; against an older one it probes once per this interval. Five
+ * minutes, because the rendezvous also repairs a lost claim on its own whenever anything arrives (§9): the probe is
+ * only the backstop.
+ */
+export const RELAY_CLAIM_PROBE_INTERVAL_MS = 300_000;
 /** How long the rendezvous gets to answer a claim probe (an object that was asleep must wake first). */
 export const RELAY_CLAIM_PROBE_DEADLINE_MS = 10_000;

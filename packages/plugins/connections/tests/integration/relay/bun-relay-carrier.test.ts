@@ -3,7 +3,7 @@
  *
  * What is real: the socket (Bun's WebSocket, redialled by the carrier's own factory), the server on `127.0.0.1:0`,
  * the relay link and every wire frame in both directions. What is a stand-in: the rendezvous's decisions (a scripted
- * server says what each connection is told), the signer, and the CLOCK — the carrier's keepalive is five seconds (its claim probe twenty) and
+ * server says what each connection is told), the signer, and the CLOCK — the carrier's keepalive is five seconds (its claim probe five minutes) and
  * its connect deadline fifteen, so time is a fake the test advances while the sockets run on the real event loop.
  * Nothing here waits for time to pass: a test waits for an observable event, bounded by `waitFor`'s safety net.
  */
@@ -24,6 +24,7 @@ import {
 } from '@ferretry/kernel/wire';
 import {
   BunRelayCarrier,
+  RELAY_LEG_STALE_MS,
   RelayCarrier,
   type RelayWebSocket,
 } from '../../../daemon/adapters/relay/bun-relay-carrier.ts';
@@ -340,7 +341,7 @@ function harness(options: HarnessOptions = {}) {
 }
 
 describe('the relay carrier over real sockets', () => {
-  it('should claim the rendezvous, carry, answer a keepalive with a probe, and close its socket on stop', async () => {
+  it('should claim the rendezvous, carry, answer keepalives without waking it with a probe, and close its socket on stop', async () => {
     // Arrange
     const h = harness({ claimed: PROBING });
 
@@ -350,7 +351,7 @@ describe('the relay carrier over real sockets', () => {
     await h.carrying();
 
     // Assert — the dial asks for the features in the query, never the path, and the claim was accepted once.
-    should(peer.url.searchParams.get('features')).equal('claim-probe,claim-handover');
+    should(peer.url.searchParams.get('features')).equal('claim-probe,claim-handover,hibernate-v1');
     should(peer.url.pathname).match(/^\/v1\/rendezvous\/fy_daemon_[A-Za-z0-9_-]{43}\/daemon$/u);
     should(peer.claims).have.length(1);
     should(peer.claims[0]?.replaces).equal(undefined);
@@ -363,16 +364,15 @@ describe('the relay carrier over real sockets', () => {
     );
     should(h.carrier.status().detail).equal(undefined);
 
-    // Act — four five-second keepalive rounds, each answered before the next: a ping every round, the claim probe only on
-    // the fourth (20 s), because the probe wakes the rendezvous and the ping does not.
+    // Act — four five-second keepalive rounds, each answered before the next: a ping every round and no claim probe,
+    // because the probe wakes the rendezvous and the ping does not (the probe waits five minutes for a `held`).
     let seen = h.tapAt(0).messages;
     for (let round = 1; round <= 4; round += 1) {
       h.clock.advance(5_000);
       await waitFor(() => peer.pings === round, `keepalive ping ${String(round)}`);
-      const answers = round === 4 ? 2 : 1;
-      await h.delivered(0, seen + answers);
-      seen += answers;
-      should(peer.probes).equal(round === 4 ? 1 : 0);
+      await h.delivered(0, seen + 1);
+      seen += 1;
+      should(peer.probes).equal(0);
     }
     h.clock.advance(4_000);
 
@@ -389,6 +389,67 @@ describe('the relay carrier over real sockets', () => {
     should(peer.closed).deepEqual({ code: 1000, reason: 'the daemon is shutting down' });
     should(h.carrier.status().phase).equal('stopped');
     should(h.taps).have.length(1);
+  });
+
+  it("should time its own ping against the real pong and report the newest and rolling median as the daemon's leg", async () => {
+    // Arrange — a rendezvous that answers a ping only when the test says, so the clock can move between ping and pong.
+    const h = harness();
+    h.server.defaults.pong = false;
+    h.carrier.start();
+    const peer = await h.peerAt(0);
+    await h.carrying();
+    should(h.carrier.relayLeg()).be.undefined();
+
+    // Act — keepalive rounds whose pong takes 30, 50, 90 and 120 ms. A jump moves time without firing a timer, so the
+    // next advance is shortened by what the jump already took.
+    let waited = 0;
+    const round = async (index: number, ms: number): Promise<void> => {
+      const seen = h.tapAt(0).messages;
+      h.clock.advance(5_000 - waited);
+      await waitFor(() => peer.pings === index, `keepalive ping ${String(index)}`);
+      h.clock.jump(ms);
+      waited = ms;
+      peer.ws.send('fy-pong');
+      await h.delivered(0, seen + 1);
+    };
+    await round(1, 30);
+    await round(2, 50);
+    await round(3, 90);
+    should(h.carrier.relayLeg()).deepEqual({ nowMs: 90, medianMs: 50 });
+    await round(4, 120);
+
+    // Assert — numbers only: the newest, and the median over every answered ping (even count: the middle two averaged).
+    should(h.carrier.relayLeg()).deepEqual({ nowMs: 120, medianMs: 70 });
+
+    // A pong with no ping outstanding adds nothing, and a leg nobody refreshed is withdrawn.
+    const seen = h.tapAt(0).messages;
+    peer.ws.send('fy-pong');
+    await h.delivered(0, seen + 1);
+    should(h.carrier.relayLeg()?.nowMs).equal(120);
+    h.clock.jump(RELAY_LEG_STALE_MS + 1);
+    should(h.carrier.relayLeg()).be.undefined();
+  });
+
+  it('should count a held the rendezvous sent unasked as the claim confirmed, and probe nothing', async () => {
+    // Arrange — a current rendezvous says `held` on every sweep without being asked.
+    const h = harness({ claimed: PROBING });
+    h.carrier.start();
+    const peer = await h.peerAt(0);
+    await h.carrying();
+    let seen = h.tapAt(0).messages;
+    peer.ws.send(controlFrame({ t: 'held' }));
+    await h.delivered(0, seen + 1);
+    seen += 1;
+
+    // Act — the next keepalive tick reads it.
+    h.clock.advance(5_000);
+    await waitFor(() => peer.pings === 1, 'the keepalive ping');
+    await h.delivered(0, seen + 1);
+
+    // Assert
+    should(peer.probes).equal(0);
+    should(peer.closed).equal(undefined);
+    should(h.carrier.status().phase).equal('carrying');
   });
 
   it('should report a relay it was never given, and dial nothing', () => {
@@ -465,7 +526,7 @@ describe('the relay carrier over real sockets', () => {
 
     // Act
     let seen = h.tapAt(0).messages;
-    for (let round = 1; round <= 4; round += 1) {
+    for (let round = 1; peer.probes === 0 && round <= 100; round += 1) {
       h.clock.advance(5_000);
       await waitFor(() => peer.pings === round, `keepalive ping ${String(round)}`);
       await h.delivered(0, seen + 1);
@@ -588,6 +649,29 @@ describe('the relay carrier told to go away', () => {
       /refused: the relay's per-daemon or account connection ceiling is full \(4432 hosted relay/u,
     );
     should(h.clock.delays.at(-1)).equal(120_000);
+  });
+
+  it('should say it is too old for the relay, and ask again only once an hour, when the relay requires a feature it lacks', async () => {
+    // Arrange
+    const h = harness({ claimed: undefined });
+    h.carrier.start();
+    const peer = await h.peerAt(0);
+    await h.opened(0);
+
+    // Act — the Worker's refusal: explained in-band, then closed with the upgrade-required code.
+    peer.ws.close(SESSION_CLOSE_CODES.upgradeRequired, 'this relay requires a newer Ferretry: update the daemon');
+    await waitFor(() => h.lines.length > 0, 'the refusal to be reported');
+
+    // Assert — the sentence a person reads, one slow question, and no redial before it.
+    should(h.carrier.status().detail).match(/^This Ferretry is too old for the hosted relay: update it/u);
+    should(h.lines[0]).match(
+      /refused: This Ferretry is too old for the hosted relay: update it .* asking again in 3600\.0s/u,
+    );
+    should(h.clock.delays.at(-1)).equal(3_600_000);
+    h.clock.advance(3_599_999);
+    should(h.taps).have.length(1);
+    h.clock.advance(1);
+    should(h.taps).have.length(2);
   });
 
   it('should wait for a spent relay data allowance to reset, naming whose it is and which window', async () => {
@@ -847,6 +931,25 @@ describe('the relay carrier as the kernel hosts it', () => {
     // Assert
     should(peer.closed).deepEqual({ code: 1000, reason: 'the daemon is shutting down' });
     should(wrapper.status()).deepEqual({ state: 'off', sentence: 'the relay carrier is stopped' });
+  });
+
+  it("should report the running carrier's own leg to Cloudflare once a ping has been answered, and none before it runs", async () => {
+    // Arrange
+    const h = harness();
+    const wrapper = new RelayCarrier(h.dependencies);
+    should(wrapper.relayLeg()).be.undefined();
+    const live = new AbortController();
+    await wrapper.start(new FakeSessions(), live.signal);
+    await waitFor(() => wrapper.status().state === 'ready', 'the rendezvous to hold the claim');
+    should(wrapper.relayLeg()).be.undefined();
+
+    // Act — one keepalive tick: the rendezvous answers the ping at once, and the fake clock has not moved.
+    h.clock.advance(5_000);
+    await waitFor(() => wrapper.relayLeg() !== undefined, 'the pong to be timed');
+
+    // Assert
+    should(wrapper.relayLeg()).deepEqual({ nowMs: 0, medianMs: 0 });
+    live.abort();
   });
 
   it('should say why it is off when no relay is configured', async () => {

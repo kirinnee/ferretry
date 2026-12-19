@@ -48,6 +48,7 @@ import {
   landingEvidence,
   paneHoldOf,
   paneResponded,
+  paneShowsQuestionForm,
   readComposer,
   type TmuxController,
 } from '../../lib/tmux/index.ts';
@@ -124,6 +125,13 @@ export interface ComposerFillSettings extends LandingWindow {
 /** The first look for landing evidence: an echo on a healthy host is drawn within a few tens of ms. */
 const LANDING_FIRST_LOOK_MS = 100;
 
+/**
+ * One look before the first, which may only ACCEPT: an echo on a healthy host is drawn within a few tens of ms,
+ * and a composer already showing the payload proves the landing sooner. Anything else it sees decides nothing —
+ * not a response, not a deadline — and the looks after it run on the same clock as if it had never been taken.
+ */
+const LANDING_GLANCE_MS = 25;
+
 /** Looks back off to this, so a stalled pane is not polled hot for the whole of its window. */
 const LANDING_LOOK_CEILING_MS = 1_000;
 
@@ -166,14 +174,17 @@ async function readComposerInk(
 
 /** One capture, shaped the way the decision layer reads a pane. */
 export async function captureFrame(tmux: TmuxController, session: string): Promise<DeliveryFrame> {
-  const state = await tmux.state(session);
+  // The scrollback — tens of kB on a long session — is read only for a pane that died, whose exit reason it holds.
+  const state = await tmux.state(session, { history: false });
+  const history = state.alive && state.dead ? await tmux.capture(session, true) : state.history;
   const ink = state.alive && !state.dead ? await readComposerInk(tmux, session, state.visible) : undefined;
   return {
     alive: state.alive,
     dead: state.dead,
     promptReady: state.promptReady,
     visible: state.visible,
-    ...(state.dead ? { history: state.history } : {}),
+    ...(state.screen === undefined ? {} : { screen: state.screen }),
+    ...(state.dead ? { history } : {}),
     ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
     ...(state.cursorX === undefined ? {} : { cursorX: state.cursorX }),
     ...(state.cursorY === undefined ? {} : { cursorY: state.cursorY }),
@@ -247,7 +258,14 @@ async function watchLanding(
   let looks = 0;
   for (let deadline = landingDeadlineMs(settings, undefined); waited < deadline || looks < LANDING_MIN_LOOKS; looks++) {
     const wait = waited < deadline ? Math.min(look, deadline - waited) : LANDING_FIRST_LOOK_MS;
-    await sleep(wait);
+    if (looks === 0 && wait > LANDING_GLANCE_MS) {
+      await sleep(LANDING_GLANCE_MS);
+      const glance = await captureFrame(tmux, session);
+      const seen = composerLanding(glance, text, paste);
+      if (seen === 'chars' || seen === 'placeholder')
+        return { kind: 'landed', evidence: seen, chip: chipOf(glance, text, seen) };
+      await sleep(wait - LANDING_GLANCE_MS);
+    } else await sleep(wait);
     waited += wait;
     look = Math.min(look * 2, LANDING_LOOK_CEILING_MS);
     last = await captureFrame(tmux, session);
@@ -258,7 +276,7 @@ async function watchLanding(
       return { kind: 'landed', evidence: read, chip: chipOf(last, text, read) };
     // A composer the reading cannot place falls back to the payload newly on screen. A composer the
     // cursor PROVES holds other text as well is never "landed": Enter would submit it too.
-    if (read !== 'unreadable') continue;
+    if (last.screen !== undefined || read !== 'unreadable') continue;
     const proved = landingEvidence(baseline, composerEvidence(last.visible, text));
     if (proved === 'chars' || (proved === 'placeholder' && paste))
       return { kind: 'landed', evidence: proved, chip: chipOf(last, text, proved) };
@@ -267,7 +285,7 @@ async function watchLanding(
   // there (a repaint can hide the counter bump, and re-pasting identical text may not move it). A
   // literal payload never draws one, so for it a placeholder somewhere in the frame proves nothing.
   // Submitting that is correct; retyping would duplicate it.
-  if (paste && composerEvidence(last.visible, text).placeholders > 0)
+  if (last.screen === undefined && paste && composerEvidence(last.visible, text).placeholders > 0)
     return { kind: 'landed', evidence: 'placeholder' };
   const responded = respondedAt !== undefined;
   const empty = composerState(last).kind === 'empty';
@@ -318,6 +336,12 @@ export async function fillComposerLanding(
   let typings = 0;
   for (let attempt = 0; attempt < settings.composerAttempts; attempt++) {
     const { state, frame } = await readComposerState(tmux, sleep, settings, session);
+    // An open structured-question form takes every key as an answer, and its queued-message line reads as a draft:
+    // nothing is typed until it closes, whatever the composer line seems to hold.
+    if (paneShowsQuestionForm(frame.visible) !== undefined)
+      throw new ComposerUnreadableError(
+        `a structured question is open in tmux session ${session}; nothing was typed until it is answered`,
+      );
     if (state.kind !== 'empty') {
       if (typings > 0)
         throw new ComposerUnconfirmedError(

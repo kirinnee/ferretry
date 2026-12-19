@@ -23,6 +23,7 @@ import {
   SESSION_CLOSE_CODES,
   RELAY_PROTOCOL_ID,
   RENDEZVOUS_SESSION_ID,
+  RENDEZVOUS_SWEEP_SECONDS,
   type SessionFrame,
   type RendezvousEffect,
   type RendezvousState,
@@ -109,8 +110,62 @@ describe('rendezvous: claiming the slot', () => {
       host,
       deadlineSeconds: CLAIM_DEADLINE_SECONDS,
     });
-    should(step.effects.some(effect => effect.kind === 'schedule-alarm')).be.true();
+    // The alarm is the unclaimed socket's own deadline, not a heartbeat-cadence sweep.
+    should(step.effects).containEql({ kind: 'schedule-alarm', at: 1_000 + CLAIM_DEADLINE_SECONDS * 1_000 });
     should(step.state.pending.length).equal(1);
+  });
+
+  it('should tell a probing daemon held on every sweep it survives, so it never has to wake the object to ask', () => {
+    const arrived = reduceRendezvous(initialRendezvousState(daemonId), {
+      kind: 'daemon-arrived',
+      socketId: 'daemon',
+      challenge: new Uint8Array(32).fill(7),
+      host,
+      features: ['claim-probe'],
+      at: 1_000,
+    });
+    const claimed = reduceRendezvous(arrived.state, {
+      kind: 'claim-verdict',
+      socketId: 'daemon',
+      verdict: goodVerdict,
+      at: 1_500,
+    });
+    const at = 1_500 + RENDEZVOUS_SWEEP_SECONDS * 1_000;
+    const alive = reduceRendezvous(claimed.state, { kind: 'alarm', at, lastSeen: { daemon: at - 1_000 } });
+    should(messagesTo(alive.effects, 'daemon')).deepEqual([{ t: 'held' }]);
+
+    const silent = reduceRendezvous(claimed.state, { kind: 'alarm', at, lastSeen: {} });
+    should(messagesTo(silent.effects, 'daemon')).not.containEql({ t: 'held' });
+  });
+
+  it('should wake an idle claimed rendezvous only at the slow sweep, never at the heartbeat cadence', () => {
+    // An alarm is the one thing the edge cannot answer for the object; at the heartbeat's cadence it
+    // kept every idle rendezvous awake, and billed, around the clock.
+    const arrived = reduceRendezvous(initialRendezvousState(daemonId), {
+      kind: 'daemon-arrived',
+      socketId: 'daemon',
+      challenge: new Uint8Array(32).fill(7),
+      host,
+      at: 1_000,
+    });
+    const verdict = reduceRendezvous(arrived.state, {
+      kind: 'claim-verdict',
+      socketId: 'daemon',
+      verdict: goodVerdict,
+      at: 1_500,
+    });
+    const alarms = verdict.effects.filter(effect => effect.kind === 'schedule-alarm');
+    should(alarms).deepEqual([{ kind: 'schedule-alarm', at: 1_500 + RENDEZVOUS_SWEEP_SECONDS * 1_000 }]);
+    should(RENDEZVOUS_SWEEP_SECONDS).be.above(HEARTBEAT_GRACE_SECONDS * 4);
+
+    const swept = reduceRendezvous(verdict.state, {
+      kind: 'alarm',
+      at: 1_500 + RENDEZVOUS_SWEEP_SECONDS * 1_000,
+      lastSeen: { daemon: 1_500 + RENDEZVOUS_SWEEP_SECONDS * 1_000 - 5_000 },
+    });
+    // Nothing stale: the state is the same object, so an adapter sweeping before an arrival writes nothing.
+    should(swept.state).equal(verdict.state);
+    should(swept.effects).containEql({ kind: 'schedule-alarm', at: 1_500 + 2 * RENDEZVOUS_SWEEP_SECONDS * 1_000 });
   });
 
   guarantee(['R44'], 'should verify a claim out of band and then hand over the slot', () => {
@@ -1088,7 +1143,7 @@ describe('rendezvous: reconciling the stored state with the attached sockets', (
         restored: true,
         features: ['claim-probe'],
       });
-      should(step?.effects).containEql({ kind: 'schedule-alarm', at: 5_000 + 30_000 });
+      should(step?.effects).containEql({ kind: 'schedule-alarm', at: 5_000 + RENDEZVOUS_SWEEP_SECONDS * 1_000 });
 
       const phone = reduceRendezvous(step?.state ?? forgotten, {
         kind: 'client-arrived',

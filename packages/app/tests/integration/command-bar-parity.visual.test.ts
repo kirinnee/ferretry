@@ -118,12 +118,14 @@ describe('the command bar at v4 parity', () => {
       try {
         await tab.waitForSelector(`${BAR} [role="option"]:has-text("Fixture running")`);
         const labels = await options(tab);
-        expect(labels.slice(0, 11)).toEqual([
+        expect(labels.slice(0, 13)).toEqual([
           'Ferrets',
           'Agenda',
-          'Conversations',
+          'Waiting on you',
+          'Queue',
           'Board',
           'Projects',
+          'PRs & CI',
           'Sharing',
           'Subscriptions',
           'Publish skills…',
@@ -131,6 +133,7 @@ describe('the command bar at v4 parity', () => {
           'Warden',
           'Lessons',
         ]);
+        expect(labels, 'O8-12: Conversations is no place any more').not.toContain('Conversations');
         expect(new Set(labels).size, 'no place twice').toBe(labels.length);
         expect(labels).toContain('New ferret');
         const text = await tab.locator(`${BAR} [role="listbox"]`).innerText();
@@ -168,4 +171,121 @@ describe('the command bar at v4 parity', () => {
       await close();
     }
   });
+});
+
+describe('the command bar ranks the best match first (E114, E159, E216, E231)', () => {
+  const typed = async (variant: (typeof VARIANTS)[number], query: string) => {
+    const { tab, close } = await open(variant);
+    await tab.waitForSelector(`${BAR} [role="option"]:has-text("Fixture running")`);
+    await tab.locator(`${BAR} input[role="combobox"]`).fill(query);
+    return { tab, close };
+  };
+
+  for (const variant of VARIANTS) {
+    it(`${variant.name}: puts the ferret named "shivam" above every fuzzy destination, and Enter opens it`, async () => {
+      const { tab, close } = await typed(variant, 'shivam');
+      try {
+        const labels = await options(tab);
+        // A ferret with no task of its own is titled by its folder, with its callsign under it.
+        expect(await tab.locator(`${BAR} [role="option"]`).first().innerText()).toContain('Shivam');
+        expect(labels[0]).toBe('lab');
+        await shotOf(tab, variant, 'search-shivam');
+        await tab.locator(`${BAR} input[role="combobox"]`).press('Enter');
+        expect(await tab.evaluate(() => document.body.getAttribute('data-went'))).toContain('shivam');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${variant.name}: puts the ferret titled "Cascade failure review" above Subscriptions`, async () => {
+      const { tab, close } = await typed(variant, 'Cascade');
+      try {
+        const labels = await options(tab);
+        expect(labels.indexOf('Cascade failure review')).toBeGreaterThanOrEqual(0);
+        expect(labels.indexOf('Cascade failure review')).toBeLessThan(
+          labels.includes('Subscriptions') ? labels.indexOf('Subscriptions') : Number.MAX_SAFE_INTEGER,
+        );
+        expect(labels[0]).toBe('Cascade failure review');
+        await shotOf(tab, variant, 'search-cascade');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${variant.name}: offers "Pair a device" as a destination, and Enter opens the Connect page (E139b)`, async () => {
+      const { tab, close } = await typed(variant, 'pair a device');
+      try {
+        const labels = await options(tab);
+        expect(labels[0]).toBe('Pair a device');
+        await shotOf(tab, variant, 'search-pair');
+        await tab.locator(`${BAR} input[role="combobox"]`).press('Enter');
+        expect(await tab.evaluate(() => document.body.getAttribute('data-went'))).toContain('/pair');
+      } finally {
+        await close();
+      }
+    });
+  }
+});
+
+describe('the work search says what it is doing, beside its rows (the notice line)', () => {
+  const typedWork = async (variant: (typeof VARIANTS)[number], work: string, words = 'relay') => {
+    const { tab, close } = await open(variant, `&work=${work}`);
+    await tab.waitForSelector(`${BAR} [role="option"]:has-text("Fixture running")`);
+    await tab.locator(`${BAR} input[role="combobox"]`).fill(words);
+    return { tab, close };
+  };
+  const notice = async (tab: Page): Promise<string | null> =>
+    await tab.locator(`${BAR} [data-command-bar-notice]`).first().textContent({ timeout: 8_000 });
+  const INDEXING = 'Still indexing, showing what is ready…';
+  const INCOMPLETE = 'Search is incomplete, results may be missing. Change the words to search again.';
+
+  for (const variant of VARIANTS) {
+    it(`${variant.name}: an index still being made says so and is never "Nothing matches"`, async () => {
+      const { tab, close } = await typedWork(variant, 'building');
+      try {
+        expect(await notice(tab)).toBe(INDEXING);
+        expect(await tab.locator(BAR).innerText()).not.toContain('Nothing matches');
+        await shotOf(tab, variant, 'work-indexing-empty');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${variant.name}: a partial answer keeps its ready row and says so beside it`, async () => {
+      const { tab, close } = await typedWork(variant, 'partial');
+      try {
+        expect(await notice(tab)).toBe(INDEXING);
+        await tab.waitForSelector(`${BAR} [role="option"]:has-text("Relay handshake drops")`);
+        await shotOf(tab, variant, 'work-indexing-rows');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${variant.name}: a new ask that is refused leaves "incomplete", not "indexing" for ever`, async () => {
+      const { tab, close } = await typedWork(variant, 'refused');
+      try {
+        await tab.waitForFunction(
+          text => document.querySelector('[data-command-bar-notice]')?.textContent === text,
+          INCOMPLETE,
+          { timeout: 8_000 },
+        );
+        await tab.waitForSelector(`${BAR} [role="option"]:has-text("Relay handshake drops")`);
+        await shotOf(tab, variant, 'work-incomplete-rows');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${variant.name}: a whole answer with nothing in it says "Nothing matches" and no notice`, async () => {
+      const { tab, close } = await typedWork(variant, 'empty', 'zzqqxx');
+      try {
+        await tab.locator(BAR).getByText('Nothing matches').waitFor();
+        expect(await tab.locator(`${BAR} [data-command-bar-notice]`).count()).toBe(0);
+        await shotOf(tab, variant, 'work-empty');
+      } finally {
+        await close();
+      }
+    });
+  }
 });

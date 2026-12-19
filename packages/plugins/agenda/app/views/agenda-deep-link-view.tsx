@@ -27,11 +27,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   type AgendaDeepLink,
   agendaDeepLinkFromHash,
-  inboxTargetPath,
+  askTargetPath,
   machineForAgendaLink,
-} from '../lib/agenda-inbox.ts';
+} from '../lib/agenda-link.ts';
 import { type AgendaFleet, fleetIn } from '../lib/agenda-fleet.ts';
-import type { FleetSnapshot } from '../lib/ferret-store.ts';
+import type { FerretName } from '../lib/ferret-names.ts';
 import { type DaemonId, daemonId } from '../lib/machine.ts';
 
 /** The fragment key Agenda declares. */
@@ -67,14 +67,14 @@ function useLinkMachines(
           daemon,
           row,
           never: reasons.get(daemon)?.waiting === false,
-          ferrets: row === undefined || row.locked ? undefined : fleet.runtimeOf(row.client).ferrets,
+          names: row === undefined || row.locked ? undefined : fleet.runtimeOf(row.client).names,
         };
       }),
     [fleet, paired, rows, reasons],
   );
   const subscribe = useCallback(
     (listener: () => void) => {
-      const stops = sources.map(source => source.ferrets?.subscribe(listener));
+      const stops = sources.map(source => source.names?.subscribe(listener));
       return () => {
         for (const stop of stops) stop?.();
       };
@@ -83,23 +83,30 @@ function useLinkMachines(
   );
   const held = useRef<{
     readonly sources: unknown;
-    readonly snapshots: readonly (FleetSnapshot | undefined)[];
+    readonly snapshots: readonly (ReadonlyMap<string, FerretName> | undefined)[];
+    readonly states: readonly (string | undefined)[];
     readonly machines: readonly LinkMachine[];
-  }>({ sources: null, snapshots: [], machines: [] });
+  }>({ sources: null, snapshots: [], states: [], machines: [] });
   const read = useCallback((): readonly LinkMachine[] => {
-    const snapshots = sources.map(source => source.ferrets?.getSnapshot());
+    const snapshots = sources.map(source => source.names?.getSnapshot());
+    const states = sources.map(source => source.names?.state());
     const last = held.current;
     // The same sources and the same snapshots: nothing a machine is read from has moved (a reason, a row or a lock does).
-    if (last.sources === sources && last.snapshots.every((snapshot, i) => snapshot === snapshots[i]))
+    if (
+      last.sources === sources &&
+      last.snapshots.every((snapshot, i) => snapshot === snapshots[i] && last.states[i] === states[i])
+    )
       return last.machines;
     const machines = sources.map(({ daemon, row, never }, i): LinkMachine => {
       const id = daemonId(daemon);
       if (row === undefined) return { daemonId: id, sessionIds: never ? [] : null };
       if (row.locked) return { daemonId: id, sessionIds: [] };
-      const sessions = snapshots[i]?.daemons.get(id)?.sessions ?? null;
-      return { daemonId: id, sessionIds: sessions === null ? null : sessions.map(session => session.config.id) };
+      const state = states[i];
+      // A machine whose list has not answered yet is waited for; one whose read failed is read as "not this one".
+      if (state === 'unread') return { daemonId: id, sessionIds: null };
+      return { daemonId: id, sessionIds: [...(snapshots[i]?.keys() ?? [])] };
     });
-    held.current = { sources, snapshots, machines };
+    held.current = { sources, snapshots, states, machines };
     return machines;
   }, [sources]);
   return useSyncExternalStore(subscribe, read, read);
@@ -138,6 +145,11 @@ function DeepLink({ navigate, fleet }: DeviceViewProps & { readonly fleet: Agend
   );
   const reasons = useNoReaches(paired);
   const machines = useLinkMachines(fleet, paired, link === null ? NO_ROWS : rows, reasons);
+  // The ferret lists are read only while a link waits (a held read: a `304` when nothing moved).
+  useEffect(() => {
+    if (link === null) return;
+    for (const row of rows) if (!row.locked) void fleet.runtimeOf(row.client).names.read(row.client);
+  }, [link, rows, fleet]);
   useEffect(() => {
     if (link === null || link.sessionId === undefined) return;
     // A link that names a paired machine opens there once its row exists (the plugin is on and allowed there), not
@@ -149,7 +161,7 @@ function DeepLink({ navigate, fleet }: DeviceViewProps & { readonly fleet: Agend
     const found = machineForAgendaLink(link, machines);
     if (found === 'wait') return;
     setLink(null);
-    if (found !== undefined) navigate(inboxTargetPath(found, link.sessionId, link.id));
+    if (found !== undefined) navigate(askTargetPath(found, link.sessionId, link.id));
   }, [link, machines, rows, navigate]);
   return null;
 }

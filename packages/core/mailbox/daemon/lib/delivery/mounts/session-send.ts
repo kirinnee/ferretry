@@ -4,6 +4,7 @@ import {
   ComposerDraftRequestSchema,
   type ComposerDraftResult,
   FY_REQUEST_ID_HEADER,
+  type InterruptCause,
   InterruptSessionRequestSchema,
   type PeerMessageLabel,
   type QueuedMessage,
@@ -72,7 +73,8 @@ import {
 /** Talking to one running session. Both requests are the parsed wire shapes, unchanged. */
 export interface SessionSendSubsystem {
   send(sessionId: string, request: SendInput): Promise<SendResult>;
-  interrupt(sessionId: string): Promise<SessionView>;
+  /** `cause` is the caller's word for why, when a machine rule stops the turn (voice mode's `speech-wins`); none is a person. */
+  interrupt(sessionId: string, cause?: InterruptCause): Promise<SessionView>;
   /** Every send this session's ledger holds, newest first, each with the fate proven so far. */
   sends(sessionId: string): Promise<readonly SendRecord[]>;
   /**
@@ -257,7 +259,7 @@ async function interrupt(subsystem: SessionSendSubsystem, context: RouteContext)
         'appeared afterwards — releasing the wrong overlay is worse than refusing',
       'question_abandon_unsupported',
     );
-  const view = await subsystem.interrupt(id).catch(refuse);
+  const view = await subsystem.interrupt(id, request.cause).catch(refuse);
   return jsonResponse(view);
 }
 

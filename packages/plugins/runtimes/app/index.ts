@@ -2,7 +2,7 @@ import type { AppComponent, PanelProps, SettingsProps } from '@ferretry/kernel/m
 import { implementApp } from '@ferretry/kernel/manifest';
 import { forSubject, provideToShell } from '@ferretry/app';
 import manifest from '../manifest.ts';
-import type { LiveRuntimesClient, RuntimesClient } from './lib/client.ts';
+import type { LiveRuntimesClient } from './lib/client.ts';
 import { lazyComponent } from './lazy.ts';
 import { MACHINES_SECTION } from './features/fleet/shell/machine-route.ts';
 
@@ -28,19 +28,19 @@ const stepView = (name: StepView, factory: string, client: LiveRuntimesClient): 
     ((await loadView(name))[factory] as (client: LiveRuntimesClient) => AppComponent<SettingsProps>)(client),
   );
 
-/** The first-run Start page: a panel, so it is handed the setup flow's `step` host. */
-const startPanel = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
+/** The first-run "Bring your setup over?" page: a panel, so it is handed the setup flow's `step` host. */
+const yourSetupPanel = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
   lazyComponent<PanelProps>(async () =>
-    ((await loadView('setup-transfer')).createStartStep as (client: LiveRuntimesClient) => AppComponent<PanelProps>)(
-      client,
-    ),
+    (
+      (await loadView('setup-transfer')).createYourSetupStep as (client: LiveRuntimesClient) => AppComponent<PanelProps>
+    )(client),
   );
 
-const pickerView = (client: RuntimesClient): AppComponent<PanelProps> =>
+const pickerView = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
   lazyComponent<PanelProps>(async () =>
-    ((await loadView('runtime-picker')).createRuntimePicker as (client: RuntimesClient) => AppComponent<PanelProps>)(
-      client,
-    ),
+    (
+      (await loadView('runtime-picker')).createRuntimePicker as (client: LiveRuntimesClient) => AppComponent<PanelProps>
+    )(client),
   );
 
 /** The import wizard (Settings › Import): its module loads when the tab is first drawn. */
@@ -84,8 +84,8 @@ export default provideToShell(
         'runtime-picker': pickerView(client),
         'new-ferret-account': accountPanel(client, 'createNewFerretAccountPanel'),
         'move-account': accountPanel(client, 'createMoveAccountPanel'),
-        // The first-run "Start fresh / Copy from another machine" page, only for its own step.
-        'onboarding-start': forSubject('runtimes.start', startPanel(client)),
+        // The first-run "Bring your setup over?" page, only for its own step.
+        'onboarding-your-setup': forSubject('runtimes.your-setup', yourSetupPanel(client)),
       },
     }),
   }),

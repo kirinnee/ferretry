@@ -31,6 +31,7 @@ import {
   ProfileClaudeSettingsSource,
   RuntimesPort,
 } from '@ferretry/plugin-runtimes/contract';
+import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude } from '@ferretry/plugin-warden/contract';
 
 /**
@@ -46,6 +47,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['harness', 'command', 'view'],
   words: CLAUDE_CODE_WORDS,
 
@@ -53,7 +55,8 @@ export default definePlugin({
   needs: { ferrets: FerretsPort },
   // Which settings and hooks components a runtime's profile selects (`RuntimesApi.layers`), read live and late (Runtimes
   // takes this plugin's component sources, so it cannot be a build edge): only those items reach that runtime's home.
-  uses: { runtimes: RuntimesPort },
+  // Projects answers the registered folders a person's Approve may write in (with Ferrets' live worktrees); off = none.
+  uses: { runtimes: RuntimesPort, projects: ProjectsPort },
   provides: { claudeCode: ClaudeCodePort },
 
   actions: {
@@ -228,18 +231,9 @@ export default definePlugin({
     panels: [
       panel('conversation.above-composer', { id: 'permission-request', order: 20 }),
       panel('conversation.above-composer', { id: 'harness-dialog', order: 30 }),
-      // The Claude segment's first-run pages (r10 O7); each draws only for its own step. The import pages (O7b) are the seven after the choice.
+      // The Claude segment's first-run pages; each draws only for its own step. What Claude Code keeps on this computer is brought
+      // over on Runtimes' "Bring your setup over?" page.
       panel('onboarding.step', { id: 'onboarding-installed', order: 20 }),
-      panel('onboarding.step', { id: 'onboarding-sign-in', order: 21 }),
-      panel('onboarding.step', { id: 'onboarding-import-choice', order: 22 }),
-      panel('onboarding.step', { id: 'onboarding-import-settings', order: 23 }),
-      panel('onboarding.step', { id: 'onboarding-import-model-set', order: 24 }),
-      panel('onboarding.step', { id: 'onboarding-import-instructions', order: 25 }),
-      panel('onboarding.step', { id: 'onboarding-import-skills', order: 26 }),
-      panel('onboarding.step', { id: 'onboarding-import-mcp', order: 27 }),
-      panel('onboarding.step', { id: 'onboarding-conversations', order: 28 }),
-      panel('onboarding.step', { id: 'onboarding-import-run', order: 29 }),
-      panel('onboarding.step', { id: 'onboarding-permission', order: 30 }),
     ],
     settings: [settingsTab('claude-code', { icon: 'sparkles', group: 'tools', label: 'Claude Code', order: 20 })],
   },
@@ -266,30 +260,35 @@ export default definePlugin({
   // The one sentence that keeps Claude's dangerous-rm guard from stopping a Claude ferret (c58 O11b). Claude only: Codex has no such guard.
   instructions: [{ id: 'rm-targets', text: 'instructions/rm.md', when: { role: 'any', harness: CLAUDE_CODE } }],
 
-  // The Claude segment (side: daemon, group: Claude Code: both are the defaults). The import steps 23-29 have their pages
-  // in O7b; the retired `harness` step is replaced by `installed`.
-  onboarding: [
-    { id: 'installed', title: 'Install Claude Code', order: 20, stepHost: true },
-    { id: 'sign-in', title: 'Sign in to Claude', order: 21, stepHost: true },
-    { id: 'import-choice', title: 'What to bring over', order: 22, stepHost: true },
-    { id: 'import-settings', title: 'Settings', order: 23, stepHost: true },
-    { id: 'import-model-set', title: 'Models', order: 24, stepHost: true },
-    { id: 'import-instructions', title: 'CLAUDE.md', order: 25, stepHost: true },
-    { id: 'import-skills', title: 'Skills', order: 26, stepHost: true },
-    { id: 'import-mcp', title: 'MCP servers', order: 27, stepHost: true },
-    { id: 'conversations', title: 'Conversations', order: 28, stepHost: true },
-    { id: 'import-run', title: 'Bring it over', order: 29, stepHost: true },
-    { id: 'permission', title: 'Permissions', order: 30, stepHost: true },
-  ],
+  // The Claude segment (side: daemon, group: Claude Code: both are the defaults).
+  onboarding: [{ id: 'installed', title: 'Install Claude Code', order: 20, stepHost: true }],
   doctor: ['claude-code-paths'],
 
   permissions: {
     // Every ferret home links these entries to one pool of this plugin's own (`RootHandle.linkHistory`).
     historyPool: { state: CLAUDE_CODE_HISTORY_POOL.name, entries: CLAUDE_CODE_HISTORY_ENTRIES },
-    roots: ['agent-homes', 'harness-history'],
+    // `work`: a trusted repository's own .claude/skills, agents and commands are copied from the ferret's folder into its home (`daemon/harness/parts/home.ts`).
+    roots: ['agent-homes', 'harness-history', 'project-files', 'downloads', 'work'],
+    // A project's own local Claude settings: read for the servers it approves, and ONE key written when a person approves a `.mcp.json` server (`daemon/lib/project-settings.ts`).
+    projectFiles: ['.claude/settings.local.json'],
+    // The registry answers the newest-version question AND serves the one pinned tarball (`downloads`); `tar` unpacks its verified bytes.
     network: ['registry.npmjs.org'],
     // tmux: the answers type into the ferret's pane; which, readlink, uname, printenv: the facts the kernel has no port for.
-    spawn: ['claude', 'npm', 'pnpm', 'bun', 'volta', 'brew', 'nix', 'tmux', 'which', 'readlink', 'uname', 'printenv'],
+    spawn: [
+      'claude',
+      'npm',
+      'pnpm',
+      'bun',
+      'volta',
+      'brew',
+      'nix',
+      'tmux',
+      'which',
+      'readlink',
+      'uname',
+      'printenv',
+      'tar',
+    ],
     secrets: [],
   },
 });

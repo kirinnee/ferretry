@@ -31,4 +31,55 @@
       hash = "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
     };
   });
+  # Node 24.23.0 for dsh (DeepSeek's harness) ONLY: the official nodejs.org build, unpacked as shipped. dsh's native
+  # addon finds Node's private internals by symbol and the nixpkgs Node does not expose them (every dsh profile crashes at
+  # boot on nixos Node 24.21), so dsh gets this one. It is NOT in the dev shell or any env group: the repo stays on
+  # nixpkgs' nodejs_24, and only the dsh realworld leg runs this one (FY_DSH_NODE). The release and its SHA-256 are
+  # nodejs.org's own SHASUMS256.txt for v24.23.0 (the .tar.xz entries); the plugin's pinned download uses the .tar.gz ones.
+  nodejs_dsh =
+    let
+      version = "24.23.0";
+      archives = {
+        x86_64-linux = {
+          name = "linux-x64";
+          hash = "sha256-L8Ihh/8PhBQgYRErs0+o4fUWEXLwc1uKqYukWRf6I2k=";
+        };
+        aarch64-linux = {
+          name = "linux-arm64";
+          hash = "sha256-KIenh+YAWIwLrGl0j4VEtWJ6/x5pV2NCJeb1mUApfXs=";
+        };
+        x86_64-darwin = {
+          name = "darwin-x64";
+          hash = "sha256-gBOnxyNwg49yXBvTjKaSm4DFX+7FegUDsOrg7ZeVWLA=";
+        };
+        aarch64-darwin = {
+          name = "darwin-arm64";
+          hash = "sha256-SCa4FVQ4nlBbOTKCclVEoNvzYEcB1qHzcBgQYyIAwBc=";
+        };
+      };
+      system = pkgs.stdenvNoCC.hostPlatform.system;
+      archive = archives.${system} or (throw "nix/packages.nix pins no dsh Node archive for ${system}");
+    in
+    pkgs.stdenvNoCC.mkDerivation {
+      pname = "nodejs-dsh";
+      inherit version;
+      src = pkgs.fetchurl {
+        url = "https://nodejs.org/dist/v${version}/node-v${version}-${archive.name}.tar.xz";
+        inherit (archive) hash;
+      };
+      # A prebuilt ELF on Linux needs its interpreter and libstdc++ found in the store; the macOS build runs as is.
+      nativeBuildInputs = pkgs.lib.optionals pkgs.stdenvNoCC.hostPlatform.isLinux [
+        pkgs.autoPatchelfHook
+      ];
+      buildInputs = pkgs.lib.optionals pkgs.stdenvNoCC.hostPlatform.isLinux [ pkgs.stdenv.cc.cc.lib ];
+      installPhase = ''
+        runHook preInstall
+        mkdir -p $out
+        cp -r bin include lib share $out/
+        runHook postInstall
+      '';
+      # Stripping would remove the symbols dsh's addon looks Node's internals up by.
+      dontStrip = true;
+      meta.mainProgram = "node";
+    };
 }

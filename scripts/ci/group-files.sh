@@ -2,7 +2,8 @@
 set -euo pipefail
 #
 # The test files one test GROUP (config/test-groups.json) runs, one `./path` per line on stdout; every message goes to
-# stderr. `test.sh` runs them, and `quick.sh`'s dry run prints them without installing or testing.
+# stderr. Which group owns a file is scripts/ci/test-group-owners.ts's answer (prefix pins, then a stable hash of a
+# plugin or core folder no pin claims, int tier only). `test.sh` runs them, and `quick.sh`'s dry run prints them without installing or testing.
 #
 #   group-files.sh <unit|int> <group>
 #
@@ -33,11 +34,7 @@ trap 'rm -rf "${work}"' EXIT
 if ! {
   find packages -path '*/node_modules' -prune -o -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) \
     -not -path "*/tests/${other_tier}/*" -not -path '*/tests/sit/*' -not -path '*/tests/realworld/*' -not -path '*/tests/perf/*' -print | sort |
-    jq -R -r --slurpfile groups "${groups}" --arg mode "${mode}" --arg group "${group}" '
-      . as $file
-      | [$groups[0][$mode][] | select(any(.prefixes[]; . as $prefix | $file | startswith($prefix)))][0].name
-      | select(. == $group) | "./" + $file
-    '
+    bun scripts/ci/test-group-owners.ts "${mode}" "${group}"
 } >"${work}/files"; then
   echo "❌ could not enumerate the ${mode} test files of group ${group}" >&2 && exit 1
 fi

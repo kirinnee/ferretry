@@ -24,6 +24,12 @@ const halfOf = (calls: string[]): AppHalf<typeof manifest> =>
   app.build?.({ manifest, client: clientOf(calls) }) as AppHalf<typeof manifest>;
 
 describe('Layouts’ app half', () => {
+  test("the Layout tab is a device's own look: filed in Appearance, kept on this device, never under the machine", () => {
+    const tab = manifest.ui.settings.find(entry => entry.id === 'layout');
+    expect(tab?.group).toBe('appearance');
+    expect(tab?.scope).toBe('device');
+  });
+
   test('it draws exactly the settings tab the manifest declares, the first-run step panel, and no screen', () => {
     const half = halfOf([]);
     expect(Object.keys(half.settings ?? {})).toEqual(manifest.ui.settings.map(tab => tab.id));
@@ -42,7 +48,7 @@ describe('Layouts’ app half', () => {
     );
     await settle();
     expect([...calls].sort()).toEqual(['GET /v1/layouts', 'GET /v1/layouts/current']);
-    expect(view.container.textContent).toContain('Navigation side');
+    expect(view.container.textContent).toContain('Navigation');
     await view.unmount();
   });
 });

@@ -155,4 +155,34 @@ describe('AttachController', () => {
     should(code).equal(2);
     should(calls).deepEqual([]);
   });
+
+  it('should print the daemon’s one sentence for a ferret with no terminal, exit 1, and attach to nothing', async () => {
+    // Arrange — a dsh (ACP) ferret: the daemon refuses with its plain sentence; nothing else is printed.
+    const sentence =
+      'This ferret runs as an agent process, not in a terminal, so there is nothing to attach to or type into. Use its chat.';
+    const { client } = recordingClient(() => {
+      throw new Error(sentence);
+    });
+    const io = capturedIo();
+    let attached = false;
+    const sut = new AttachController(
+      client,
+      {
+        attach: async () => {
+          attached = true;
+          return 0;
+        },
+      },
+      io,
+    );
+
+    // Act
+    const code = await sut.attach(invocation(['dsh-ferret']));
+
+    // Assert
+    should(code).equal(1);
+    should(io.errors).deepEqual([`${sentence}\n`]);
+    should(io.printed).deepEqual([]);
+    should(attached).be.false();
+  });
 });

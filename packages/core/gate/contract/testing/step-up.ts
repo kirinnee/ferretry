@@ -38,6 +38,8 @@ export interface FakeStepUpWitnessOptions {
   readonly settings?: () => SecuritySettings | undefined;
   /** Until when (epoch ms) a device's unlock holds, or `undefined` when it holds none. */
   readonly unlockedUntil?: (deviceId: string) => number | undefined;
+  /** Whether the machine asks THIS device to unlock (owner ruling 2026-12-17). Absent asks every device. */
+  readonly unlockOn?: (deviceId: string) => boolean;
 }
 
 /**
@@ -99,9 +101,18 @@ export class FakeStepUpWitness implements StepUpWitness {
     return until !== undefined && until > this.options.nowMs();
   }
 
+  #unlockAsked(deviceId: string): boolean {
+    return this.options.unlockOn?.(deviceId) ?? true;
+  }
+
   held(subject: StepUpSubject): boolean {
     const settings = this.options.settings?.();
-    if (settings !== undefined && !asksStepUpPerAction(settings) && this.#unlocked(subject.deviceId)) return true;
+    if (
+      settings !== undefined &&
+      !asksStepUpPerAction(settings) &&
+      (!settings.unlockOnOpen || !this.#unlockAsked(subject.deviceId) || this.#unlocked(subject.deviceId))
+    )
+      return true;
     return this.#windowHeld(subject);
   }
 
@@ -115,10 +126,17 @@ export class FakeStepUpWitness implements StepUpWitness {
   unlockRequired(subject: StepUpSubject): boolean {
     const settings = this.options.settings?.();
     if (settings !== undefined && !settings.unlockOnOpen) return false;
+    if (!this.#unlockAsked(subject.deviceId)) return false;
     return !this.#unlocked(subject.deviceId);
   }
 
-  claimFresh = ((subject: StepUpSubject, act?: StepUpAct, bound?: string, notAfterMs?: number): boolean => {
+  claimFresh = ((
+    subject: StepUpSubject,
+    act?: StepUpAct,
+    bound?: string,
+    notAfterMs?: number,
+    spentAtAdmission = false,
+  ): boolean => {
     if (act !== undefined && !stepUpSkippableAtMachine(act)) {
       if (stepUpKeepsProof(act)) return false;
       const proof = this.#liveBound(subject, act, bound);
@@ -126,10 +144,14 @@ export class FakeStepUpWitness implements StepUpWitness {
       this.#bound.delete(key(subject));
       return true;
     }
-    if (!this.freshlyHeld(subject)) return false;
+    if (!spentAtAdmission && !this.freshlyHeld(subject)) return false;
     const proof = this.#fresh.get(key(subject));
+    if (spentAtAdmission && (proof === undefined || this.options.nowMs() - proof.provedAtMs >= FAKE_PROOF_TTL_MS))
+      return false;
     if (notAfterMs !== undefined && (proof === undefined || proof.provedAtMs > notAfterMs)) return false;
     if (act !== undefined && proof?.act !== act) return false;
+    // Like the real registry: an act-less claim takes only an UNSTAMPED proof, never one given for a named act.
+    if (act === undefined && proof?.act !== undefined) return false;
     this.#fresh.delete(key(subject));
     return true;
   }) as StepUpWitness['claimFresh'];

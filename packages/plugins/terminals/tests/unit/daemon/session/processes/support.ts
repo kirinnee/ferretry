@@ -191,11 +191,11 @@ class FakeRedactor implements ProcessTextRedactor {
 
   constructor(private readonly secrets: ReadonlyMap<string, string> = new Map()) {}
 
-  async batch<T>(work: (scrub: { text(text: string): string }) => T): Promise<T> {
+  async batch<T>(work: (scrub: { text(text: string): Promise<string> }) => Promise<T>): Promise<T> {
     this.batches += 1;
     if (this.failure !== undefined) throw this.failure;
     return work({
-      text: text => {
+      text: async text => {
         let scrubbed = text;
         for (const [name, value] of this.secrets) scrubbed = scrubbed.replaceAll(value, `‹secret:${name}›`);
         return scrubbed;

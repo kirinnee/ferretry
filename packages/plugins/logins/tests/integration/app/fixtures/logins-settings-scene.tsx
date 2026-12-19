@@ -6,19 +6,25 @@
  *   page    one signed-in login's own page
  *   env     an environment login's own page (its variables, its Test)
  *   needs   a login that needs signing in
+ *   needs-codex  a Codex login that needs signing in; its sign-in answers with the link flow (C59 O8-1 review: the 604px panel)
  *   add     the add-a-login panel: the sign-in form and the provider tiles
  *
+ *   ?tools=none  the machine has no harness CLI (L195)
  *   ?theme=<family>-<mode>   ?panel=<px>  the width of the Settings panel the tab sits in (default: fills the window)
  */
 import { createRoot } from 'react-dom/client';
+import { noteClientDaemon } from '@ferretry/app/testing/settings-shell';
 import { SignInsTab } from '../../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../../../unit/cli/fakes.ts';
 import { scripted } from '../../../unit/app/support/client.ts';
+import { codexFlow } from '../../../unit/app/support/harness-login.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const view = params.get('view') ?? 'list';
 const panel = Number(params.get('panel') ?? 0);
+/** `?tools=none`: this machine has no harness CLI, so a login that nothing uses says what to install (L195). */
+const noCli = params.get('tools') === 'none';
 
 const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
 
@@ -34,7 +40,9 @@ const glm = login({
   id: 'glm-env',
   store: 'environment',
   email: undefined,
-  usedBy: ['main'],
+  // `env-auto`: the key's only runtime is the one Runtimes made from it (no runtime file), as a new key login shows.
+  usedBy: view === 'env-auto' ? ['glm-env'] : ['main'],
+  ...(view === 'env-auto' ? { usedByDerived: ['glm-env'] } : {}),
   environment: {
     preset: { id: 'zai-glm', label: 'GLM / Z.ai', docs: 'https://docs.z.ai/devpack/tool/claude' },
     variables: [
@@ -64,7 +72,27 @@ const logins = [
     usedBy: [],
     usage: { fiveHour: {}, weekly: {} },
   }),
-  login({ id: 'claude-slot', email: undefined, usedBy: [], status: needsSignIn }),
+  login({
+    id: 'claude-slot',
+    email: undefined,
+    usedBy: [],
+    status: needsSignIn,
+    ...(noCli ? { cliMissing: true as const } : {}),
+  }),
+  // Only on its own view, so no other view's list or count changes.
+  ...(view === 'needs-codex'
+    ? [
+        login({
+          id: 'codex-slot',
+          harness: 'codex',
+          harnesses: ['codex'],
+          email: undefined,
+          usedBy: [],
+          status: needsSignIn,
+          ...(noCli ? { cliMissing: true as const } : {}),
+        }),
+      ]
+    : []),
 ];
 
 const presetOf = (id: string, label: string, group: string, harness = 'claude-code') => ({
@@ -105,13 +133,22 @@ const presets = [
 ];
 
 const shown = view === 'empty' ? [] : logins;
-const target = { page: 'claude-personal', env: 'glm-env', needs: 'claude-slot' }[view as 'page' | 'env' | 'needs'];
+const target = {
+  page: 'claude-personal',
+  env: 'glm-env',
+  'env-auto': 'glm-env',
+  needs: 'claude-slot',
+  'needs-codex': 'codex-slot',
+}[view as 'page' | 'env' | 'env-auto' | 'needs' | 'needs-codex'];
 window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
 if (target !== undefined) window.location.hash = `#machines/box/sign-ins/${target}`;
 
 const client = scripted({
   'GET /v1/logins': loginList(...shown),
   'GET /v1/grants': OPEN,
+  // The Codex link sign-in the fixture "starts": waiting for the address the browser ends on.
+  'POST /v1/logins/sign-in': () => codexFlow('awaiting-callback'),
+  'GET /v1/logins/sign-in/:flowId': () => codexFlow('awaiting-callback'),
   'GET /v1/logins/presets': { presets },
   'POST /v1/logins/changes': (call: { body: unknown }) => ({
     id: 'chg1',
@@ -122,6 +159,9 @@ const client = scripted({
     state: 'pending',
   }),
 });
+
+// The shell tells a half which machine its client is for; the runtime's name links to that machine's Runtimes page.
+noteClientDaemon(client, 'box');
 
 const root = document.getElementById('root');
 if (root !== null)

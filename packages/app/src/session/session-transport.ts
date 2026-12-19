@@ -13,6 +13,7 @@ import {
   type DeviceKeyRotation,
   RelayClientSession,
   RelaySessionError,
+  RelayStreamRefusedError,
   type RelayClientSessionDependencies,
   type RelayClientSocket,
   type RelayStreamFrame,
@@ -27,6 +28,8 @@ import {
   type PrivateKeyHandle,
   RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE,
   RELAY_CLOSE_CODES,
+  TUNNEL_BASE64URL_TRANSFER,
+  TUNNEL_TRANSFER_ENCODING_HEADER,
   type RelayCrypto,
   toBase64Url,
 } from './wire/index.ts';
@@ -37,15 +40,14 @@ import {
  * proved against the fingerprint the pairing pinned before anything is sent, and the device proves its grant by
  * signing each session's transcript with its non-extractable key: nothing on the wire replays.
  *
- * WHICH CARRIER is Connections' choice (direct, WebRTC, tunnel, relay; §4.8): it hands the shell a {@link CarrierDial}
- * that opens one socket to wherever it decided. The shell never names an address and holds no global network
- * function; the socket factory is injected at the composition root.
+ * Connections chooses the carrier (§4.8) through a {@link CarrierDial}; the socket factory is injected at composition.
  */
 
 export interface CarrierSocketEvents {
   readonly onBinary: (bytes: Uint8Array) => void;
   readonly onText: (text: string) => void;
-  readonly onClose: (code: number, reason: string) => void;
+  /** Replacement and pairing/preference fences are local verdicts, never fields read from a peer. */
+  readonly onClose: (code: number, reason: string, identityReplaced?: true, localFence?: true) => void;
   /** This socket carries one live stream (an event or terminal stream), not request sessions. */
   readonly stream?: boolean;
 }
@@ -170,6 +172,18 @@ function encodeBody(body: unknown): string | undefined {
   return typeof body === 'string' ? body : JSON.stringify(body);
 }
 
+/**
+ * What an answer's body is: its bytes when the daemon sent a served file (`content-transfer-encoding: base64url`; a
+ * gzip answer lost that header when the session client decompressed it), else the JSON it parsed to, else the text.
+ * Bytes that are not valid unpadded base64url are a damaged answer and throw, never a fabricated body.
+ */
+export function answerBody(headers: Readonly<Record<string, string>>, text: string): unknown {
+  if (headers[TUNNEL_TRANSFER_ENCODING_HEADER]?.toLowerCase() !== TUNNEL_BASE64URL_TRANSFER) return decodeBody(text);
+  const bytes = fromBase64Url(text);
+  if (bytes === null) throw new Error('the daemon sent a file that is not valid base64url');
+  return bytes;
+}
+
 function decodeBody(text: string): unknown {
   if (text === '') return undefined;
   try {
@@ -199,7 +213,7 @@ function openSession(
   const socket = dial({
     onBinary: bytes => void session?.receiveBinary(bytes),
     onText: text => session?.receiveText(text),
-    onClose: (code, reason) => session?.carrierClosed(code, reason),
+    onClose: (code, reason, replaced, localFence) => session?.carrierClosed(code, reason, replaced, localFence),
     ...(mode.kind === 'stream' ? { stream: true } : {}),
   });
   session = new RelayClientSession({
@@ -486,7 +500,7 @@ export class SessionTransport implements DaemonTransport {
         throw again;
       }
     }
-    const result = { status: answer.status, headers: answer.headers, body: decodeBody(answer.body) };
+    const result = { status: answer.status, headers: answer.headers, body: answerBody(answer.headers, answer.body) };
     // Only an ANSWER settles the pending key. A request that died without one leaves it pending, which is the
     // recovery: the daemon may have swapped and the answer is what was lost (R252, {@link #openKeyed}).
     if (amended.rotated) await rotation?.settle(daemon.daemonId, result);
@@ -518,11 +532,15 @@ export class SessionTransport implements DaemonTransport {
     const url = new URL(path, 'http://session.invalid');
     const query = [...url.searchParams.entries()];
     let closed = false;
-    const end = (reason: string, code?: number): void => {
+    const end = (
+      reason: string,
+      code?: number,
+      refusal?: { readonly status: number; readonly body: unknown },
+    ): void => {
       if (closed) return;
       closed = true;
       this.#streams.delete(shutdown);
-      listeners.onClose(reason, code);
+      listeners.onClose(reason, code, refusal);
     };
     // The transport closing ends this stream too (R568), and says so: the page did not ask for it.
     const shutdown = (reason: string): void => {
@@ -557,6 +575,7 @@ export class SessionTransport implements DaemonTransport {
       end(
         error instanceof Error ? error.message : String(error),
         error instanceof RelaySessionError ? error.code : undefined,
+        error instanceof RelayStreamRefusedError ? { status: error.status, body: decodeBody(error.body) } : undefined,
       );
     const { rotation, daemonId } = this.#options;
     let session: RelayClientSession | undefined;

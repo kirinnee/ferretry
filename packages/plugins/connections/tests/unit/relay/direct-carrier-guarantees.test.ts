@@ -35,7 +35,8 @@ class Socket {
   readonly downstream: SocketDownstream = {
     send: bytes => {
       this.sent.push(bytes);
-      return 0;
+      // Bun answers the bytes written; 0 is a DROPPED message.
+      return typeof bytes === 'string' ? bytes.length : bytes.byteLength;
     },
     close: (code, reason) => {
       this.closed ??= { code, reason };

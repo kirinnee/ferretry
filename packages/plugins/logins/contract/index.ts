@@ -14,8 +14,12 @@ import {
   type Word,
 } from '@ferretry/kernel/contract';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
+import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { modelCatalogLoosens } from './model-loosening.ts';
+import type { ProviderPlan } from './provider-plan.ts';
+import type { ModelListView } from './model-list.ts';
 import {
   BUDGET_PERIODS,
   type EndpointFile,
@@ -27,6 +31,7 @@ import {
   type LoginFile,
   LoginFileSchema,
   LoginIdSchema,
+  LoginEndedReasonSchema,
   type LoginChange,
   type LoginRuntimePreview,
   type LoginChangeOutcome,
@@ -47,7 +52,13 @@ import {
   LOGIN_NAME,
 } from './wire.ts';
 
+export * from './quota-notes.ts';
 export * from './wire.ts';
+export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
+export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
+export * from './model-list.ts';
+export { modelCatalogLoosens } from './model-loosening.ts';
+export * from './notices-state.ts';
 export * from './slots.ts';
 export * from './env-import.ts';
 export { hasTokenShape, nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
@@ -74,6 +85,8 @@ export interface LoginsApi {
   /** Every login on this machine, with status, usage, budget and what signing out would do. */
   list(): Promise<LoginList>;
   get(id: z.output<typeof LoginIdSchema>): Promise<LoginView | undefined>;
+  /** Launch compatibility from parsed configuration ONLY, before any status, store or credential read. */
+  launchRefusal(id: string, harness: string): Promise<string | undefined>;
   /**
    * The variable TEMPLATES of every environment login, read live from each login's own file: plain values and
    * `${secret:NAME}` references as written, never a secret's value (the file schema refuses a raw one) and never the
@@ -89,6 +102,13 @@ export interface LoginsApi {
    * the kernel (`RootHandle.linkCredential`, single use); a runtime wrapper a person runs links the file itself.
    */
   launchStores(): Promise<readonly LoginLaunchStore[]>;
+  /**
+   * What the built-in agent (`ferretry-free` / `ferretry-strict`) is launched with for this login: the wire it speaks and the
+   * NAMES of the variables that hold the key and the base URL, read from the login's own file and preset halves. Never a value
+   * (the values reach the agent's process through the Vault's child environment). A login it cannot plan — a Claude Pro/Max or
+   * ChatGPT sign-in, a cloud credential, a login with no key variable, no such login — answers one sentence instead.
+   */
+  providerPlan(id: string): Promise<Result<ProviderPlan, string>>;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */
@@ -105,6 +125,11 @@ export interface LoginsApi {
    * server found: what Runtimes derives each runtime's models from. Public catalog data only; no login, key or value.
    */
   modelSources(): Promise<ModelCatalogSourcesView>;
+  /**
+   * The live model list each login last read from its provider, by login id (ids only; see `model-list.ts`). Held lists
+   * only: no network, no refresh. A login with none is absent.
+   */
+  modelLists(): Promise<Readonly<Record<string, ModelListView>>>;
   /**
    * Puts ONE login's own key on ONE request to a host it names, and returns only what came back (Usage's quota read).
    * The caller names the LOGIN and the variable that carries its key, never a secret: Logins resolves the secret from
@@ -174,6 +199,18 @@ export const LoginChangesPort = definePort<LoginChangesApi>('logins.changes');
 export interface LoginUsers {
   /** The runtimes that launch on this login, by name. Throws when the answer is not known. */
   of(loginId: string): Promise<readonly string[]> | readonly string[];
+  /**
+   * The runtimes to SHOW as using each of these logins, by login id: the same list `fy runtime ls` prints, so a runtime
+   * derived from a ready login counts too. It is handed the logins (a derived runtime is a function of them) so it never
+   * has to ask Logins for the list it is part of. Display only: a removal asks `of`, since a derived runtime goes away
+   * with its login and must not block its removal. Absent: `of`.
+   */
+  listed?(logins: readonly LoginView[]): Promise<Readonly<Record<string, readonly string[]>>>;
+  /**
+   * Which of these runtime names are derived (no runtime file holds the name: Runtimes made it from a ready login), so a
+   * surface can say "made automatically". The same rule `resolve` uses, read here so it has no second source. Absent: none.
+   */
+  derivedAmong?(names: readonly string[]): readonly string[];
   /**
    * The runtimes on the login as this change would leave them, each with whether it can launch then and why not. A
    * preview only: nothing is written. Absent, or throwing, the change's preview names the runtimes without a status.
@@ -301,6 +338,38 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   schema: PassiveAssignmentsStateSchema,
 });
 
+/**
+ * What the login health job last found for each login (`state/logins/health.json`): its sign-in COUNTER, whether it was last
+ * read alive, and the ended level while it holds. Ids, counters, words and instants only — no token, digest or path.
+ */
+export const LoginHealthStateSchema = z.strictObject({
+  format: z.literal(1),
+  logins: z.record(
+    z.string().min(1),
+    z.strictObject({
+      signIn: z.number().int().nonnegative(),
+      alive: z.boolean(),
+      ended: z
+        .strictObject({
+          signIn: z.number().int().nonnegative(),
+          reason: LoginEndedReasonSchema,
+          /** Epoch milliseconds the end was first seen. */
+          since: z.number().int().nonnegative(),
+        })
+        .optional(),
+    }),
+  ),
+});
+export type LoginHealthState = z.infer<typeof LoginHealthStateSchema>;
+
+export const LOGINS_HEALTH = defineState({
+  name: 'health',
+  path: 'health.json',
+  store: 'json',
+  format: 1,
+  schema: LoginHealthStateSchema,
+});
+
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
 const raised = (before: number, after: number, what: string): readonly string[] =>
@@ -313,12 +382,18 @@ const raised = (before: number, after: number, what: string): readonly string[] 
  */
 export function loginLoosening(
   id: string,
-  before: Pick<LoginFile, 'budget'> | undefined,
-  after: Pick<LoginFile, 'budget'> | undefined,
+  before: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
+  after: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
 ): readonly string[] {
-  if (before === undefined) return [];
+  // The mark "allowed for automatic moves" widens what the Warden does on its own: turning it on (absent or false → true)
+  // waits for the owner, a NEW file that carries it included. Turning it off, or deleting the file, only tightens.
+  const marked =
+    after?.allowAutoMove === true && before?.allowAutoMove !== true
+      ? [`login "${id}" is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
+      : [];
+  if (before === undefined) return marked;
   if (after === undefined) return before.budget === undefined ? [] : loginLoosening(id, before, {});
-  return BUDGET_PERIODS.flatMap(period =>
+  const budget = BUDGET_PERIODS.flatMap(period =>
     (['trigger', 'hard'] as const).flatMap(level => {
       const was = before.budget?.[period]?.[level];
       const now = after.budget?.[period]?.[level];
@@ -327,6 +402,7 @@ export function loginLoosening(
       return now === undefined ? [`${what} is removed (was ${String(was)})`] : raised(was, now, what);
     }),
   );
+  return [...marked, ...budget];
 }
 
 /** The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". */
@@ -356,14 +432,14 @@ export const ENDPOINTS_CONFIG = configDef(
   }),
 );
 
-/** `config/models/<name>.yaml`: model catalogs. A catalog says which model suits which work; it widens nothing. */
+/** `config/models/<name>.yaml`: model catalogs. A catalog says which model suits which work; it widens nothing, except an `ownContext` raised above the list (`modelCatalogLoosens`). */
 export const MODELS_CONFIG = configDef(
   defineConfig({
     collection: 'models',
     name: LOGIN_NAME,
     schema: ModelCatalogFileSchema,
     axis: 'configure',
-    loosens: neverLoosens,
+    loosens: modelCatalogLoosens,
   }),
 );
 
@@ -377,6 +453,9 @@ export const LOGINS_AUDIT = {
   loginTest: 'secrets.used:login-test',
   changeStage: 'fleet.configured:propose',
   changeApply: 'fleet.configured:apply',
+  tokenStart: 'fleet.configured:token-start',
+  tokenCode: 'fleet.configured:token-code',
 } as const;
 
 export type { EndpointFile, LocalModels, ModelCatalogFile, ModelCatalogRefreshResult };
+export * from './login-way.ts';

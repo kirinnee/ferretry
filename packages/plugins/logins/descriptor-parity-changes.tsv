@@ -1,0 +1,11 @@
+# Descriptor-parity changes for packages/plugins/logins. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	DELETE /v1/fleet/login/:flowId	moved	DELETE /v1/logins/sign-in/:flowId	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/credentials	moved	GET /v1/logins	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/login/:flowId	moved	GET /v1/logins/sign-in/:flowId	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/presets	moved	GET /v1/logins/presets	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/credentials/:credentialId/check	moved	POST /v1/logins/:loginId/check	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/credentials/:credentialId/test	moved	POST /v1/logins/:loginId/test	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/login	moved	POST /v1/logins/sign-in	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/login/:flowId	moved	POST /v1/logins/sign-in/:flowId	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged

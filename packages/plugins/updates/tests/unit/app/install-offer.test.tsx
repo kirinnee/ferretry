@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { InstallOutcome, InstallPrompt } from '@ferretry/app';
 import { deviceViewHarness, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { renderToStaticMarkup } from 'react-dom/server';
 import half from '../../../app/index.ts';
 import {
   InstallAppPanel,
@@ -48,6 +49,12 @@ const opened = async (view: Mounted): Promise<void> => {
 };
 
 describe('the toast line', () => {
+  it('mounts its live region empty, so the words are announced when they arrive', () => {
+    const first = renderToStaticMarkup(<InstallToastLine kind="prompt" onDismiss={() => {}} onInstall={() => {}} />);
+    expect(first).toContain('role="status"');
+    expect(first).not.toContain('Install Ferretry');
+  });
+
   it('offers the browser’s install with a button, and iOS the Share steps without one', async () => {
     const calls: string[] = [];
     mounted = await mount(
@@ -58,6 +65,8 @@ describe('the toast line', () => {
       />,
     );
     expect(toastOf(mounted)?.textContent).toContain('Install Ferretry as an app');
+    // Docked at the bottom, never a row at the page's top: the shell's `.fy-status-dock` places it last in the body (Q8c).
+    expect(toastOf(mounted)?.classList.contains('fy-status-dock')).toBe(true);
     await interact(() => button(mounted as Mounted, 'data-install-accept').click());
     await interact(() => button(mounted as Mounted, 'data-install-dismiss').click());
     expect(calls).toEqual(['install', 'dismiss']);
@@ -150,6 +159,38 @@ describe('the Install app row', () => {
     await interact(() => button(mounted as Mounted, 'data-install-accept').click());
     expect(prompt.calls.prompted).toBe(1);
     expect(mounted.container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('Install spins while the browser’s dialog is open, asks once, and is free again after (B5-24)', async () => {
+    let answer: (outcome: InstallOutcome) => void = () => undefined;
+    let asked = 0;
+    const prompt: InstallPrompt = {
+      platform: 'browser',
+      canPrompt: true,
+      prompt: () => {
+        asked += 1;
+        return new Promise<InstallOutcome>(resolve => {
+          answer = resolve;
+        });
+      },
+    };
+    mounted = await mount(<InstallAppRow prompt={prompt} />);
+    const install = button(mounted, 'data-install-accept');
+    await interact(() => {
+      install.click();
+      install.click();
+    });
+    expect(asked).toBe(1);
+    expect(install.getAttribute('aria-busy')).toBe('true');
+    expect(install.getAttribute('aria-disabled')).toBe('true');
+    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 250)));
+    expect(install.textContent).toBe('Installing…');
+    expect(install.querySelector('.kt-btn__lead')).not.toBeNull();
+    await interact(async () => answer('dismissed'));
+    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+    expect(install.getAttribute('aria-busy')).toBeNull();
+    expect(install.hasAttribute('disabled')).toBe(false);
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain('Not installed.');
   });
 
   it('says so when the reader declines the browser’s dialog, or the browser withdrew its offer', async () => {

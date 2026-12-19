@@ -5,7 +5,8 @@
       "docs": "https://platform.claude.com/docs/en/about-claude/models/overview",
       "verified": "2026-10-18",
       "unverified": [
-        "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted."
+        "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
+        "Fable 5.2 prices come from models.dev; it lists no 1-hour cache write, so that is 2x the input price, as for the other Claude models here."
       ],
       "customIds": false,
       "claude": {
@@ -33,6 +34,25 @@
               "cacheWrite1h": 8,
               "source": "https://platform.claude.com/docs/en/about-claude/pricing",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "claude-fable-5-2",
+            "label": "Fable 5.2",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 8,
+              "output": 40,
+              "cacheRead": 0.2,
+              "cacheWrite5m": 10,
+              "cacheWrite1h": 16,
+              "source": "https://models.dev/api.json",
+              "verified": "2026-12-12"
             }
           },
           {
@@ -107,13 +127,31 @@
             }
           },
           {
-            "id": "gpt-6.1-sol",
-            "label": "GPT-6.1 Sol",
+            "id": "gpt-6.2-sol",
+            "label": "GPT-6.2 Sol",
             "tier": "balanced",
-            "context": 1050000,
+            "context": 500000,
             "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
             "defaultEffort": "medium",
             "default": true,
+            "price": {
+              "provider": "openai",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.1,
+              "cacheWrite": 2.5,
+              "source": "https://models.dev/api.json",
+              "verified": "2026-12-12"
+            }
+          },
+          {
+            "id": "gpt-6.1-sol",
+            "label": "GPT-6.1 Sol",
+            "tier": "balanced",
+            "context": 500000,
+            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "defaultEffort": "medium",
+            "default": false,
             "price": {
               "provider": "openai",
               "input": 2,
@@ -462,17 +500,35 @@
       "docs": "https://docs.z.ai/devpack/tool/claude",
       "verified": "2026-10-18",
       "unverified": [
-        "Z.ai's Claude Code page shows two mappings; this one (GLM-5.3 for opus and sonnet, GLM-5.3-Flash for haiku) is its manual setup.",
+        "Z.ai's Claude Code page shows two mappings; this one (GLM-5.4 for opus and sonnet, GLM-5.3-Flash for haiku) is its manual setup.",
         "Z.ai lists no cache-write price (cached storage is free for now); a written token is charged as input."
       ],
       "customIds": false,
       "claude": {
         "tiers": {
-          "opus": "glm-5.3",
-          "sonnet": "glm-5.3",
+          "opus": "glm-5.4",
+          "sonnet": "glm-5.4",
           "haiku": "glm-5.3-flash"
         },
         "models": [
+          {
+            "id": "glm-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": ["low", "high", "max"],
+            "defaultEffort": "max",
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://docs.z.ai/guides/overview/pricing",
+              "verified": "2026-12-12"
+            }
+          },
           {
             "id": "glm-5.3",
             "label": "GLM-5.3",
@@ -480,7 +536,7 @@
             "context": 1000000,
             "efforts": ["low", "high", "max"],
             "defaultEffort": "max",
-            "default": true,
+            "default": false,
             "price": {
               "provider": "zai",
               "input": 1.4,
@@ -635,6 +691,23 @@
         },
         "models": [
           {
+            "id": "MiniMax-M4",
+            "label": "MiniMax M4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "minimax",
+              "input": 0.8,
+              "output": 3.1,
+              "cacheRead": 0.05,
+              "cacheWrite": 0.8,
+              "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
+              "verified": "2026-12-04"
+            }
+          },
+          {
             "id": "MiniMax-M3",
             "label": "MiniMax M3",
             "tier": "best",
@@ -699,6 +772,23 @@
               "cacheWrite": 0.15,
               "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "MiniMax-M4",
+            "label": "MiniMax M4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "minimax",
+              "input": 0.8,
+              "output": 3.1,
+              "cacheRead": 0.05,
+              "cacheWrite": 0.8,
+              "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
+              "verified": "2026-12-04"
             }
           },
           {
@@ -1264,6 +1354,393 @@
       },
       "id": "ollama",
       "origin": "built-in"
+    },
+    "mistral-codex": {
+      "label": "Mistral (Codex)",
+      "docs": "https://docs.mistral.ai/models",
+      "verified": "2026-11-27",
+      "unverified": [
+        "Mistral's Responses API is stateless, so Codex features that resume a response on the server do not work.",
+        "Mistral does not rank its models for coding, so the tiers follow size; a person's own file can re-rank them.",
+        "Mistral Medium 3.5 (`mistral-medium-latest`) is left out: its model page says it is deprecated since 2026-10-31 and retires 2027-04-30, and points to Mistral Large 4.",
+        "Ids, aliases and context sizes are the ones Mistral's model pages and its Responses API page show; no Codex run against Mistral was made."
+      ],
+      "customIds": true,
+      "codex": {
+        "models": [
+          {
+            "id": "mistral-large-4",
+            "label": "Mistral Large 4",
+            "tier": "best",
+            "context": 1048576,
+            "efforts": ["low", "medium", "high"],
+            "defaultEffort": "high",
+            "default": true
+          },
+          {
+            "id": "mistral-small-2603",
+            "label": "Mistral Small 4",
+            "tier": "fast",
+            "context": 262144,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
+      "id": "mistral-codex",
+      "origin": "built-in"
+    },
+    "google-gemini": {
+      "label": "Google Gemini (AI Studio)",
+      "docs": "https://ai.google.dev/gemini-api/docs/models",
+      "verified": "2026-11-23",
+      "unverified": [
+        "Google does not rank the Gemini 4 family, so each model's tier and the default follow its list price (https://ai.google.dev/gemini-api/docs/pricing); a person's own file can re-rank them.",
+        "No reasoning effort is listed: the API takes a thinking budget or level per model, which this catalog does not model yet.",
+        "Models are not priced here (the price maker list has no Google); Suggestions carry models.dev's list cost.",
+        "Ids were read on the Gemini API models page and cross-checked against models.dev (provider google), 2026-11-23."
+      ],
+      "customIds": true,
+      "gemini": {
+        "models": [
+          {
+            "id": "gemini-4-neon",
+            "label": "Gemini 4 Neon",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-4-carbon",
+            "label": "Gemini 4 Carbon",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true
+          },
+          {
+            "id": "gemini-4-argon",
+            "label": "Gemini 4 Argon",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-4-hydrogen",
+            "label": "Gemini 4 Hydrogen",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-3.8-flash",
+            "label": "Gemini 3.8 Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-3.5-flash-lite",
+            "label": "Gemini 3.5 Flash-Lite",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
+      "opencode": {
+        "models": [
+          {
+            "id": "gemini-4-neon",
+            "label": "Gemini 4 Neon",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-4-carbon",
+            "label": "Gemini 4 Carbon",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true
+          },
+          {
+            "id": "gemini-4-argon",
+            "label": "Gemini 4 Argon",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-4-hydrogen",
+            "label": "Gemini 4 Hydrogen",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-3.8-flash",
+            "label": "Gemini 3.8 Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-3.5-flash-lite",
+            "label": "Gemini 3.5 Flash-Lite",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
+      "id": "google-gemini",
+      "origin": "built-in"
+    },
+    "github-copilot": {
+      "label": "GitHub Copilot",
+      "docs": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
+      "verified": "2026-11-23",
+      "unverified": [
+        "Which of these a person can use depends on their Copilot plan and their organization's policy; Copilot's own list is the final word.",
+        "Each tier and the default follow list price; Copilot does not rank its models.",
+        "No reasoning effort is listed here (`copilot --effort` takes its own levels per model), and the models are not priced here (Copilot bills credits, not per-token list prices).",
+        "Ids were read from models.dev (provider github-copilot) and each name was found on GitHub's supported-models page, 2026-11-23; models that models.dev marks as going away are left out."
+      ],
+      "customIds": true,
+      "copilot": {
+        "models": [
+          {
+            "id": "claude-opus-5.5",
+            "label": "Claude Opus 5.5",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "claude-sonnet-5.5",
+            "label": "Claude Sonnet 5.5",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true
+          },
+          {
+            "id": "claude-haiku-5.5",
+            "label": "Claude Haiku 5.5",
+            "tier": "fast",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gpt-6.2-sol",
+            "label": "GPT-6.2 Sol",
+            "tier": "best",
+            "context": 1050000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gpt-6.1-terra",
+            "label": "GPT-6.1 Terra",
+            "tier": "balanced",
+            "context": 1050000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gpt-6-luna",
+            "label": "GPT-6 Luna",
+            "tier": "fast",
+            "context": 1050000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-4-neon",
+            "label": "Gemini 4 Neon",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "gemini-4-hydrogen",
+            "label": "Gemini 4 Hydrogen",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "grok-4.7",
+            "label": "Grok 4.7",
+            "tier": "balanced",
+            "context": 500000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
+      "id": "github-copilot",
+      "origin": "built-in"
+    },
+    "kiro": {
+      "label": "Kiro",
+      "docs": "https://kiro.dev/docs/cli/",
+      "verified": "2026-12-02",
+      "unverified": [
+        "Kiro's own list (`kiro-cli chat --list-models`) needs a sign-in, so this build lists only `auto`, Kiro's own default; no other id was confirmed.",
+        "A model Kiro names by another id can be typed as a custom id; which models a key can use depends on the Kiro plan."
+      ],
+      "customIds": true,
+      "kiro": {
+        "models": [
+          {
+            "id": "auto",
+            "label": "Auto",
+            "tier": "balanced",
+            "efforts": [],
+            "default": true
+          }
+        ]
+      },
+      "id": "kiro",
+      "origin": "built-in"
+    },
+    "xai": {
+      "label": "xAI",
+      "docs": "https://docs.x.ai/docs/models",
+      "verified": "2026-11-23",
+      "unverified": [
+        "xAI does not rank its models, so each tier and the default follow list price and release order; a person's own file can re-rank them.",
+        "No reasoning effort is listed: xAI's reasoning controls differ by model and are not modelled here yet.",
+        "Models are not priced here (the price maker list has no xAI); Suggestions carry models.dev's list cost.",
+        "Ids were read on xAI's models page and cross-checked against models.dev (provider xai), 2026-11-23."
+      ],
+      "customIds": true,
+      "opencode": {
+        "models": [
+          {
+            "id": "grok-4.7",
+            "label": "Grok 4.7",
+            "tier": "best",
+            "context": 500000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true
+          },
+          {
+            "id": "grok-4.6",
+            "label": "Grok 4.6",
+            "tier": "balanced",
+            "context": 500000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "grok-4.5",
+            "label": "Grok 4.5",
+            "tier": "balanced",
+            "context": 500000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "grok-4.3",
+            "label": "Grok 4.3",
+            "tier": "fast",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
+      "id": "xai",
+      "origin": "built-in"
+    },
+    "mistral": {
+      "label": "Mistral",
+      "docs": "https://docs.mistral.ai/getting-started/models/models_overview/",
+      "verified": "2026-11-23",
+      "unverified": [
+        "Mistral's models page names Mistral Large 4, Medium 3.5 and Small 4 but renders their API ids in the browser; the `-latest` aliases and context sizes come from models.dev (provider mistral), 2026-11-23.",
+        "mistral-large-latest is marked beta by models.dev.",
+        "Mistral does not rank its models for coding, so the tiers follow size; a person's own file can re-rank them.",
+        "No reasoning effort is listed, and the models are not priced here (the price maker list has no Mistral); Suggestions carry models.dev's list cost."
+      ],
+      "customIds": true,
+      "opencode": {
+        "models": [
+          {
+            "id": "mistral-large-latest",
+            "label": "Mistral Large (latest)",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "mistral-medium-latest",
+            "label": "Mistral Medium (latest)",
+            "tier": "balanced",
+            "context": 262144,
+            "reasoning": true,
+            "efforts": [],
+            "default": true
+          },
+          {
+            "id": "mistral-small-latest",
+            "label": "Mistral Small (latest)",
+            "tier": "fast",
+            "context": 262144,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
+      "id": "mistral",
+      "origin": "built-in"
     }
   },
   "presets": [
@@ -1301,7 +1778,7 @@
       "models": [],
       "test": {
         "kind": "request",
-        "url": "https://api.anthropic.com/v1/models",
+        "url": "https://api.anthropic.com/v1/models?limit=1000",
         "keyVariable": "ANTHROPIC_API_KEY",
         "header": "x-api-key",
         "scheme": "",
@@ -1851,7 +2328,7 @@
             "name": "Z.ai",
             "baseUrl": "https://api.z.ai/api/v1",
             "keyVariable": "ZAI_API_KEY",
-            "model": "glm-5.3"
+            "model": "glm-5.4"
           },
           "models": [],
           "unavailable": "Z.ai serves the Responses API, but Codex only runs GLM with a model catalogue file (model_catalog_json) and this preset has no verified Codex model list yet. Use this login with Claude Code instead."
@@ -2742,6 +3219,73 @@
       }
     },
     {
+      "id": "mistral",
+      "origin": "built-in",
+      "label": "Mistral",
+      "summary": "Codex on Mistral models with one Mistral API key, through Mistral's Responses API.",
+      "docs": "https://docs.mistral.ai/studio/conversations/responses",
+      "verified": "2026-11-27",
+      "unverified": [
+        "Mistral's Responses API is stateless, so Codex features that resume a response on the server do not work.",
+        "Mistral's docs show the Responses endpoint on https://api.mistral.ai/v1 and also describe an OpenAI-compatible route under /openai/v1; this preset uses the first, as the Responses reference does.",
+        "The default model is Mistral Large 4 (`mistral-large-4`, the id its Responses API page uses); no Codex run against Mistral was made when this preset was written."
+      ],
+      "halves": {
+        "codex": {
+          "env": {
+            "MISTRAL_API_KEY": {
+              "secretName": "MISTRAL_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "mistral",
+            "name": "Mistral",
+            "baseUrl": "https://api.mistral.ai/v1",
+            "keyVariable": "MISTRAL_API_KEY",
+            "model": "mistral-large-4"
+          },
+          "models": []
+        }
+      },
+      "harness": "codex",
+      "env": {
+        "MISTRAL_API_KEY": {
+          "secretName": "MISTRAL_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "mistral",
+        "name": "Mistral",
+        "baseUrl": "https://api.mistral.ai/v1",
+        "keyVariable": "MISTRAL_API_KEY",
+        "model": "mistral-large-4"
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.mistral.ai/v1/models",
+        "keyVariable": "MISTRAL_API_KEY",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Lists the models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Mistral reports no balance to an API key, so cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "mistral-codex",
+      "detect": {
+        "hosts": ["api.mistral.ai"],
+        "variables": ["MISTRAL_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
       "id": "ollama-codex",
       "origin": "built-in",
       "label": "Ollama (local)",
@@ -2782,6 +3326,111 @@
       "detect": {
         "hosts": [],
         "variables": ["OLLAMA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "github-copilot-api-key",
+      "origin": "built-in",
+      "label": "GitHub Copilot token",
+      "summary": "The GitHub Copilot CLI with a fine-grained GitHub token, on the Claude, GPT and Gemini models your Copilot plan includes.",
+      "group": "popular",
+      "docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli",
+      "verified": "2026-11-28",
+      "unverified": [
+        "A classic ghp_ token is refused by Copilot; use a fine-grained token with the Copilot Requests permission.",
+        "Which models the token can use depends on the Copilot plan and the organization policy."
+      ],
+      "halves": {
+        "codex": {
+          "env": {
+            "COPILOT_GITHUB_TOKEN": {
+              "secretName": "COPILOT_GITHUB_TOKEN",
+              "required": true,
+              "allowEmpty": false,
+              "description": "the fine-grained GitHub token, sent as a bearer token"
+            }
+          },
+          "models": []
+        }
+      },
+      "harness": "codex",
+      "env": {
+        "COPILOT_GITHUB_TOKEN": {
+          "secretName": "COPILOT_GITHUB_TOKEN",
+          "required": true,
+          "allowEmpty": false,
+          "description": "the fine-grained GitHub token, sent as a bearer token"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.github.com/user",
+        "keyVariable": "COPILOT_GITHUB_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Reads who the token belongs to. Spends nothing."
+      },
+      "quota": {
+        "source": "none",
+        "note": "Copilot bills AI credits against the plan; this build shows no remaining allowance."
+      },
+      "catalog": "github-copilot",
+      "detect": {
+        "hosts": ["api.github.com", "api.githubcopilot.com"],
+        "variables": ["COPILOT_GITHUB_TOKEN"],
+        "keyPrefixes": ["github_pat_"]
+      }
+    },
+    {
+      "id": "kiro-api-key",
+      "origin": "built-in",
+      "label": "Kiro API key",
+      "summary": "The Kiro CLI signed in with a Kiro API key, on the models your Kiro plan includes.",
+      "group": "popular",
+      "docs": "https://kiro.dev/docs/getting-started/authentication/",
+      "verified": "2026-12-02",
+      "unverified": [
+        "Which Kiro plans can create an API key, and which models a key can use, depends on the plan; Ferretry could not check a real key.",
+        "Kiro tries its own browser sign-in first and the key second; Ferretry never drives the browser sign-in."
+      ],
+      "halves": {
+        "codex": {
+          "env": {
+            "KIRO_API_KEY": {
+              "secretName": "KIRO_API_KEY",
+              "required": true,
+              "allowEmpty": false,
+              "description": "the Kiro API key, handed to the Kiro CLI as KIRO_API_KEY"
+            }
+          },
+          "models": []
+        }
+      },
+      "harness": "codex",
+      "env": {
+        "KIRO_API_KEY": {
+          "secretName": "KIRO_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "description": "the Kiro API key, handed to the Kiro CLI as KIRO_API_KEY"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "none",
+        "reason": "Kiro has no read-only call Ferretry can use to check a key without a sign-in, so the key is tried when a ferret starts."
+      },
+      "quota": {
+        "source": "none",
+        "note": "Kiro bills against your plan's credits; this build shows no remaining allowance."
+      },
+      "catalog": "kiro",
+      "detect": {
+        "hosts": [],
+        "variables": ["KIRO_API_KEY"],
         "keyPrefixes": []
       }
     }

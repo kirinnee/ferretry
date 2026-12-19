@@ -1,7 +1,7 @@
 import { AGENT_ORIGIN, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { entryId, FakeAsks, sourceKey } from '@ferretry/core-asks/contract/testing';
+import { askQuestion, wardenAsks } from '../support/asks.ts';
 import type {
   FerretId,
   FerretsApi,
@@ -59,9 +59,9 @@ class AdditiveFerrets extends FakeFerrets {
   };
 }
 
-function subject() {
+function subject(leadHeld = false) {
   const ferrets = new AdditiveFerrets();
-  const asks = new FakeAsks();
+  const { asks, store } = wardenAsks();
   const conversation = fakeConversation();
   const acted: string[] = [];
   const undelivered: string[] = [];
@@ -71,27 +71,15 @@ function subject() {
     conversation,
     acted: (ferret, action, outcome) => acted.push(`${ferret} ${action} ${outcome}`),
     noticeUndelivered: (ferret, reason) => undelivered.push(`${ferret}: ${reason}`),
+    leadHeld: () => leadHeld,
   });
-  return { ferrets, asks, acted, undelivered, conversation, ...made };
+  return { ferrets, asks, store, acted, undelivered, conversation, ...made };
 }
 
 /** Conversation as 5.0 has it: every send refuses until its terminal seam lands. */
 const refuseSends = (conversation: ConversationApi): void => {
   (conversation as { send: ConversationApi['send'] }).send = async () =>
     err({ code: 'unavailable', message: 'This needs the ferret’s terminal' } as never);
-};
-
-const askQuestion = async (asks: FakeAsks, ferret: string): Promise<void> => {
-  await asks.raise({
-    source: sourceKey('ferret'),
-    entry: entryId(`${ferret}-q`),
-    ref: {},
-    kind: 'yesno',
-    subject: 'Ship it?',
-    why: 'a decision',
-    raisedBy: { kind: 'ferret', ferret },
-    ferret,
-  });
 };
 
 describe('the Warden stops a ferret', () => {
@@ -105,6 +93,55 @@ describe('the Warden stops a ferret', () => {
 
     // Assert
     should(ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: 'it is burning time with no progress' }]);
+  });
+});
+
+describe('the Warden interrupts a ferret', () => {
+  it('should press the harness stop key through Conversation and say it was done', async () => {
+    // Arrange
+    const { remedies, conversation, acted } = subject();
+    const pressed: string[] = [];
+    const asked: unknown[] = [];
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async (ferret, request) => {
+      pressed.push(ferret);
+      asked.push(request);
+      return ok({ pressed: true });
+    };
+
+    // Act
+    const result = await remedies.interrupt('f1');
+
+    // Assert: confirmed pressed, and asked the unattended way (nothing is pressed at a prompt)
+    should(pressed).eql(['f1']);
+    should(asked).eql([{ refuseOverPrompt: true }]);
+    should(result).eql({ pressed: true });
+    should(acted).eql(['f1 interrupt done']);
+  });
+
+  it('should say the key was NOT pressed when Mailbox says ok and the harness withheld it', async () => {
+    // Arrange
+    const { remedies, conversation } = subject();
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () => ok({ pressed: false });
+
+    // Act
+    const result = await remedies.interrupt('f1');
+
+    // Assert
+    should(result).eql({ pressed: false });
+  });
+
+  it('should throw, and say it failed, when Mailbox refuses the interrupt', async () => {
+    // Arrange
+    const { remedies, conversation, acted } = subject();
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () =>
+      err({ code: 'unavailable', message: 'a question is open' } as never);
+
+    // Act
+    const refused = remedies.interrupt('f1');
+
+    // Assert
+    await should(refused).be.rejectedWith(/the interrupt was refused/u);
+    should(acted).eql(['f1 interrupt failed']);
   });
 });
 
@@ -158,9 +195,9 @@ describe('the Warden restarts a ferret (today’s authorizeResume under the auto
 
   it('should refuse a live ferret holding an unanswered question of its own, and stop nothing', async () => {
     // Arrange
-    const { ferrets, asks, remedies, acted } = subject();
+    const { ferrets, store, remedies, acted } = subject();
     ferrets.add({ id: ferretId('f1'), state: 'idle' });
-    await askQuestion(asks, 'f1');
+    await askQuestion(store, 'f1');
 
     // Act
     const refused = await remedies.restart('f1', undefined, AGENT_ORIGIN).catch((error: Error) => error);
@@ -223,9 +260,9 @@ describe('the auto-revive resume', () => {
 
   it('should resume a stopped ferret with its turn even when it has a question open (its pane is gone)', async () => {
     // Arrange
-    const { ferrets, asks, resume } = subject();
+    const { ferrets, store, resume } = subject();
     ferrets.add({ id: ferretId('f1'), state: 'stopped' });
-    await askQuestion(asks, 'f1');
+    await askQuestion(store, 'f1');
 
     // Act
     const revived = await resume('f1', 'carry on', AGENT_ORIGIN);
@@ -499,37 +536,6 @@ describe('the Warden’s resumes are automatic and its own (ResumeOptions.automa
   });
 });
 
-describe('the Warden moves a ferret to another login (a failover, through Ferrets’ move)', () => {
-  it('should move the same ferret onto the named runtime moved by the Warden (today’s movedBy only), and report it done', async () => {
-    // Arrange
-    const { ferrets, remedies, acted } = subject();
-    ferrets.add({ id: ferretId('f1'), state: 'working', runtime: 'claude-a' as never });
-
-    // Act
-    await remedies.failover('f1', 'claude-b');
-
-    // Assert
-    should(ferrets.moves).eql([
-      { ferret: 'f1', runtime: 'claude-b', options: { movedBy: 'warden', origin: AGENT_ORIGIN } },
-    ]);
-    should(acted).eql(['f1 failover done']);
-  });
-
-  it('should throw Ferrets’ own reason when the move is refused, and report it failed', async () => {
-    // Arrange
-    const { ferrets, remedies, acted } = subject();
-    ferrets.add({ id: ferretId('f1'), state: 'working' });
-    ferrets.refuseMove = { code: 'move_refused', reason: 'a tool is running' };
-
-    // Act
-    const refused = await remedies.failover('f1', 'claude-b').catch((error: Error) => error);
-
-    // Assert
-    should((refused as Error).message).equal('the move was refused: a tool is running');
-    should(acted).eql(['f1 failover failed']);
-  });
-});
-
 describe('D2 #19 every word the Warden types is Conversation’s warden caller, never the owner or a ferret', () => {
   const callers = (conversation: ConversationApi): { ferret: string; caller: unknown; label: unknown }[] => {
     const seen: { ferret: string; caller: unknown; label: unknown }[] = [];
@@ -540,12 +546,51 @@ describe('D2 #19 every word the Warden types is Conversation’s warden caller, 
     return seen;
   };
 
+  it('says what Mailbox did with a reflex nudge: delivered, queued with its send, or not at all', async () => {
+    const { ferrets, conversation, remedies, acted } = subject();
+    ferrets.add({ id: ferretId('f1'), state: 'working' });
+    const sends = [
+      { fate: 'delivered' as const, disposition: 'delivered' as const, sendId: 's1' },
+      { fate: 'queued' as const, disposition: 'queued' as const, sendId: 's2' },
+      { disposition: 'delivered' as const },
+      { disposition: 'queued' as const },
+    ];
+    const answers: unknown[] = [];
+    for (const send of sends) {
+      (conversation as { send: ConversationApi['send'] }).send = async ferret => ok({ ferret, ...send });
+      answers.push(await remedies.nudgeReceipt?.('f1', 'are you stuck?'));
+    }
+    (conversation as { send: ConversationApi['send'] }).send = async () =>
+      err({ code: 'unavailable', message: 'no' } as never);
+    const refused = remedies.nudgeReceipt?.('f1', 'are you stuck?');
+    should(answers).eql([
+      { delivered: true, sendId: 's1' },
+      { delivered: false, sendId: 's2' },
+      { delivered: true },
+      { delivered: false },
+    ]);
+    await should(refused).be.rejected();
+    should(acted.at(-1)).equal('f1 nudge failed');
+  });
+
   it('D2 #19 a nudge is sent as the warden caller', async () => {
     const { ferrets, conversation, remedies } = subject();
     const seen = callers(conversation);
     ferrets.add({ id: ferretId('f1'), state: 'working' });
     await remedies.nudge('f1', 'are you stuck?');
     should(seen).eql([{ ferret: 'f1', caller: { kind: 'warden' }, label: 'action' }]);
+  });
+
+  it('uses live-lead delivery for a courtesy and refuses an owner-held surface', async () => {
+    for (const held of [false, true]) {
+      const { conversation, remedies } = subject(held);
+      const seen = callers(conversation);
+      if (held) await should(remedies.nudge('f1', 'notice', 'live-lead')).be.rejected();
+      else await remedies.nudge('f1', 'notice', 'live-lead');
+      should(seen).eql(
+        held ? [] : [{ ferret: 'f1', caller: { kind: 'warden', delivery: 'live-lead' }, label: 'action' }],
+      );
+    }
   });
 
   it('D2 #19 the notice of a revive of a running ferret is sent as the warden caller', async () => {

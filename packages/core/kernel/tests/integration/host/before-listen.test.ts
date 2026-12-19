@@ -199,3 +199,52 @@ test('P106 a throwing or timed-out beforeListen is logged and boot continues', a
   await timed.stop();
   expect(clock.pending()).toBe(0);
 });
+
+test('CORE-70b beforeListen hooks overlap: a hook may wait for another hook to have started, and the listener comes after both', async () => {
+  const home = await mkdtemp(`${tmpdir()}/fy-before-listen-overlap-`);
+  const events: string[] = [];
+  const logs: string[] = [];
+  // Each hook says it has started and then waits for the other to have started, whichever order the host runs them in.
+  const started = new Map<string, () => void>();
+  const startedOf = new Map(
+    ['terminals', 'loops'].map(id => [id, new Promise<void>(resolve => started.set(id, resolve))] as const),
+  );
+  const hook = (id: string, waitsFor: string) =>
+    implementDaemon(definePlugin({ id, title: id, version: '5.0.0', api: 5, core: false, kinds: [] }), {
+      build: () => ({
+        beforeListen: async () => {
+          events.push(`${id}:start`);
+          started.get(id)?.();
+          await startedOf.get(waitsFor);
+          events.push(`${id}:end`);
+        },
+      }),
+    });
+  const boot = await bootHost({
+    home,
+    version: '5.0.0',
+    implementations: [hook('terminals', 'loops'), hook('loops', 'terminals')],
+    adapters: realAdapters(
+      home,
+      record => {
+        logs.push(record.message);
+      },
+      { binary: 'fy' },
+    ),
+    listen: async () => {
+      events.push('listen');
+      return { addresses: [], stop: async () => {} };
+    },
+  });
+  try {
+    expect(boot.kind).toBe('running');
+    expect(events.indexOf('loops:start')).toBeLessThan(events.indexOf('terminals:end'));
+    expect(events.indexOf('terminals:start')).toBeLessThan(events.indexOf('loops:end'));
+    // Not cut off by its 5 s bound: each was released by the other hook starting.
+    expect(logs.some(message => message.includes('timed out'))).toBe(false);
+    expect(events.at(-1)).toBe('listen');
+  } finally {
+    if (boot.kind === 'running') await boot.host.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+}, 30_000);

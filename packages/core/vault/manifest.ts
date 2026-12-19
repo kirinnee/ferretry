@@ -1,4 +1,4 @@
-import { AskSources, AsksChanged, AsksPort } from '@ferretry/core-asks/contract';
+import { AskAnsweredV2, AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { CAPABILITIES, GatePort } from '@ferretry/core-gate/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
@@ -7,8 +7,7 @@ import { definePlugin, renderer, route, settingsTab, tool, verb } from '@ferretr
 import {
   ChildEnvironmentPort,
   HoldsChanged,
-  HoldsFile,
-  InputAskRefSchema,
+  InputAnswersCursorFile,
   InputHoldsPort,
   InputPhoneApprovals,
   InputSavedLogins,
@@ -73,7 +72,7 @@ export default definePlugin({
    * admits it from a core piece alone: `effectivePermissions` drops it from any other manifest at run time.
    */
   permissions: { spawn: ['*'], network: ['*'] },
-  needs: { gate: GatePort, asks: AsksPort },
+  needs: { gate: GatePort, asks: AsksPortV2 },
   actions: {
     routes: [
       route('GET /v1/input-requests', { ...INPUT_PERSON, capability: INPUT_USE_TERMINAL, audit: INPUT_READ }),
@@ -87,22 +86,21 @@ export default definePlugin({
         capability: INPUT_USE_BROWSER,
         audit: INPUT_READ,
       }),
-      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
-        ...INPUT_PERSON,
-        capability: INPUT_USE_TERMINAL,
-        audit: INPUT_BY_SERVICE,
-      }),
-      route('GET /v1/ferrets/:ferretId/input-quarantines', {
+      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/observe', {
+        naturallyIdempotent: 'it looks at the target again and changes only the held facts; a repeat is the same look',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_READ,
       }),
-      route('POST /v1/ferrets/:ferretId/input-quarantines/:key/end', {
+      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
+        naturallyIdempotent:
+          "deliveries are keyed on the body's deliveryId: a repeat returns the first delivery and types nothing again",
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
       }),
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel', {
+        naturallyIdempotent: 'a request that is already final is refused and changes nothing',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
@@ -124,6 +122,7 @@ export default definePlugin({
         guard: { none: "a use child's own output, masked with the values that use opened; never pane or page text" },
       }),
       route('POST /v1/secrets', {
+        naturallyIdempotent: 'it sets the named secret to the value given; the same value again leaves the same secret',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),
@@ -132,6 +131,7 @@ export default definePlugin({
         guard: { none: 'answers a name and two instants; a value goes in and never comes back' },
       }),
       route('DELETE /v1/secrets/:name', {
+        naturallyIdempotent: 'deleting a secret that is already gone is refused (unknown_secret) and changes nothing',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),
@@ -144,10 +144,12 @@ export default definePlugin({
         caller: 'person',
         capability: cap('secrets', 'configure'),
         noStore: true,
-        audit: { skip: 'opening an import files nothing; the import it opens is recorded when it is completed' },
+        audit: audit('secrets.changed'),
         guard: { none: 'a signed offer of public keys, an id and an expiry' },
       }),
       route('POST /v1/secrets/imports/:importId', {
+        naturallyIdempotent:
+          'an import is spent by its first attempt; a repeat is refused (import_spent) and files nothing',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),
@@ -156,6 +158,8 @@ export default definePlugin({
         guard: { none: 'answers the names filed and kept, never a value' },
       }),
       route('POST /v1/secrets/exports/:importId', {
+        naturallyIdempotent:
+          'it seals a copy of the chosen secrets to the named import and changes nothing on this machine',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),
@@ -241,9 +245,9 @@ export default definePlugin({
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
     config: [VaultConfigFile as ConfigDef<any>],
-    state: [VaultFile, VaultKeyFile, MintsFile, HoldsFile, InputRequestFiles, ScriptRecordFile],
+    state: [VaultFile, VaultKeyFile, MintsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
     publishes: [SecretsChanged, HoldsChanged],
-    subscribes: [AsksChanged, FerretsChanged],
+    subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },
   hooks: {
     offers: [
@@ -254,6 +258,5 @@ export default definePlugin({
       { hook: RedactionSources },
       { hook: ProfileSecrets },
     ],
-    takes: [{ hook: AskSources, key: 'input', schema: InputAskRefSchema }],
   },
 });

@@ -10,6 +10,7 @@ import {
   type ManagedWorktreeIntent,
   type ManagedWorktreeRegistryState,
   parseManagedWorktreeRegistry,
+  withFolderMoved,
   withManagedWorktree,
   withManagedWorktreeIntent,
   withoutManagedWorktreeIntent,
@@ -266,5 +267,125 @@ describe('the two crash windows the registry has to survive', () => {
       ),
     ).be.false();
     should(isRemovalInterrupted(record())).be.false();
+  });
+});
+
+describe('removed-checkout tombstones are pruned by age', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const START = Date.parse('2026-11-01T00:00:00.000Z');
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it('should keep only the last 7 days of tombstones across 5k creations and removals', () => {
+    // Arrange + Act: 5k worktrees over 30 days, each created then removed 1 minute later
+    let current = emptyManagedWorktreeState();
+    for (let index = 0; index < 5000; index += 1) {
+      const created = START + Math.floor((index * 30 * DAY) / 5000);
+      const path = `/managed/repo/wt-${index}`;
+      current = withManagedWorktree(current, record({ path, createdAt: iso(created) }));
+      current = withRemovedManagedWorktree(current, path, iso(created + 60_000));
+    }
+
+    // Assert: about 5000 * 7 / 30 ≈ 1167 rows remain, none older than 7 days before the last removal
+    const last = START + 30 * DAY;
+    should(current.worktrees.length).be.below(1200);
+    should(current.worktrees.length).be.above(1100);
+    for (const row of current.worktrees) should(Date.parse(row.removedAt ?? '')).be.above(last - 7 * DAY - 2 * DAY);
+    should(Buffer.byteLength(JSON.stringify(managedWorktreeDocument(current)))).be.below(1200 * 1500);
+  });
+
+  it('should keep a live checkout and an interrupted removal however old', () => {
+    // Arrange
+    const live = record({ path: '/managed/repo/live', createdAt: iso(START) });
+    const interrupted = record({ path: '/managed/repo/half', createdAt: iso(START), removalStartedAt: iso(START) });
+    const old = record({ path: '/managed/repo/old', createdAt: iso(START) });
+    let current = state({ worktrees: [live, interrupted, old] });
+
+    // Act
+    current = withRemovedManagedWorktree(current, old.path, iso(START + 1000));
+    current = withManagedWorktree(current, record({ path: '/managed/repo/new', createdAt: iso(START + 30 * DAY) }));
+
+    // Assert
+    should(current.worktrees.map(row => row.path)).eql([
+      '/managed/repo/live',
+      '/managed/repo/half',
+      '/managed/repo/new',
+    ]);
+  });
+
+  it('should refuse a removal of a dropped tombstone like any unknown path', () => {
+    // Arrange
+    const gone = record({ path: '/managed/repo/gone', removedAt: iso(START) });
+    const current = withManagedWorktree(
+      state({ worktrees: [gone] }),
+      record({ path: '/managed/repo/x', createdAt: iso(START + 8 * DAY) }),
+    );
+
+    // Act + Assert: the registry no longer holds it, so a lookup finds nothing — nothing resolves a path it never made
+    should(findManagedWorktree(current.worktrees, gone.path)).be.undefined();
+  });
+});
+
+describe('a project folder that moved', () => {
+  const inside = record({
+    path: '/work/ferretry/.worktrees/feat-one',
+    gitDir: '/work/ferretry/.git/worktrees/feat-one',
+    pendingMove: {
+      destination: '/work/ferretry/.worktrees/moved',
+      identity: { checkout: '1:1', gitDirectory: '1:2', commonDirectory: '1:3' },
+    },
+  });
+  const outside = record({
+    path: '/managed/other/feat',
+    repositoryRoot: '/elsewhere/other',
+    commonDir: '/elsewhere/other/.git',
+    gitDir: '/elsewhere/other/.git/worktrees/feat',
+    sourceCwd: '/elsewhere/other',
+  });
+
+  it('should carry every folder under the old one to the same place under the new, and leave the rest alone', () => {
+    // Act
+    const moved = withFolderMoved(
+      state({ worktrees: [record(), inside, outside], intents: [intent()] }),
+      '/work/ferretry',
+      '/moved/ferretry',
+    );
+
+    // Assert
+    should(moved.worktrees[0]).match({
+      path: '/managed/repo/feat-one',
+      repositoryRoot: '/moved/ferretry',
+      commonDir: '/moved/ferretry/.git',
+      gitDir: '/moved/ferretry/.git/worktrees/feat-one',
+      sourceCwd: '/moved/ferretry/packages/cli',
+      ownershipToken: 'ownership-token-0001',
+    });
+    should(moved.worktrees[1]).match({
+      path: '/moved/ferretry/.worktrees/feat-one',
+      pendingMove: { destination: '/moved/ferretry/.worktrees/moved' },
+    });
+    should(moved.worktrees[2]).eql(outside);
+    should(moved.intents[0]).match({
+      repositoryRoot: '/moved/ferretry',
+      commonDir: '/moved/ferretry/.git',
+      sourceCwd: '/moved/ferretry',
+    });
+    should(moved.intents[0]?.gitDir).be.undefined();
+  });
+
+  it('should carry a started creation’s own Git directory and never match a sibling folder by prefix', () => {
+    // Arrange
+    const started = intent({ gitDir: '/work/ferretry/.git/worktrees/feat-two' });
+    const sibling = record({ repositoryRoot: '/work/ferretry-2', commonDir: '/work/ferretry-2/.git' });
+
+    // Act
+    const moved = withFolderMoved(
+      state({ worktrees: [sibling], intents: [started] }),
+      '/work/ferretry',
+      '/moved/ferretry',
+    );
+
+    // Assert
+    should(moved.intents[0]?.gitDir).equal('/moved/ferretry/.git/worktrees/feat-two');
+    should(moved.worktrees[0]?.commonDir).equal('/work/ferretry-2/.git');
   });
 });

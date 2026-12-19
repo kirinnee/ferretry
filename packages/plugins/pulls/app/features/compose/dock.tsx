@@ -1,9 +1,15 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import type { PosterAnswer } from '../../../contract/index.ts';
+import type { PendingComment, PosterAnswer } from '../../../contract/index.ts';
+import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
 import { type PostPayload, type PullAddress, type PullsClient, readPoster } from './api.ts';
 import { Composer } from './composer.tsx';
 import { ComposeFrame, type ComposeValue } from './context.tsx';
+import { FerretComposer } from './ferret-composer.tsx';
+import { ferretMessage } from './ferret-message.ts';
+import type { PendingEntry } from './pending.ts';
 import { type DiffRange, quoteOf, whereText, withQuote } from './quote.ts';
+import { ReviewSheet } from './review-sheet.tsx';
+import { mintRequestId } from './use-post.ts';
 
 type Draft =
   | { readonly kind: 'comment'; readonly text: string }
@@ -49,6 +55,8 @@ export function ComposeDock({
   address,
   pullUrl,
   headSha,
+  author = '',
+  enqueueSend,
   onChanged,
   children,
 }: {
@@ -56,6 +64,10 @@ export function ComposeDock({
   readonly address: PullAddress;
   readonly pullUrl: string;
   readonly headSha: string;
+  /** Who wrote the pull request: they cannot approve it. Empty when unknown. */
+  readonly author?: string | undefined;
+  /** The machine's door to a ferret's message box, when it has one; without it a quote cannot be sent to a ferret. */
+  readonly enqueueSend?: ConversationEnqueueSend['enqueueSend'] | undefined;
   readonly onChanged: () => void;
   readonly children: ReactNode;
 }) {
@@ -64,6 +76,47 @@ export function ComposeDock({
   const reloadThreads = useCallback(() => setThreadsReload(count => count + 1), []);
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [done, setDone] = useState<string | undefined>(undefined);
+  const [pending, setPending] = useState<readonly PendingEntry[]>([]);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [ferretDraft, setFerretDraft] = useState<
+    { readonly text: string; readonly kept: Range | undefined } | undefined
+  >(undefined);
+  const addPending = useCallback(
+    (comment: PendingComment) =>
+      setPending(current => [...current, { key: mintRequestId(), commitId: headSha, comment }]),
+    [headSha],
+  );
+  const removePending = useCallback(
+    (key: string) => setPending(current => current.filter(entry => entry.key !== key)),
+    [],
+  );
+  const openReview = useCallback(() => {
+    setDone(undefined);
+    setReviewOpen(true);
+  }, []);
+  const repoName = `${address.owner}/${address.name}`;
+  const sendToFerret = useMemo(
+    () =>
+      enqueueSend === undefined
+        ? undefined
+        : (selected: string, range?: DiffRange, kept?: Range) => {
+            const start = ferretMessage({
+              repo: repoName,
+              number: address.number,
+              pullUrl,
+              selected,
+              ...(range === undefined ? {} : { range }),
+            });
+            if (start === '') return;
+            setFerretDraft(current => ({
+              // A second selection joins the message already being written, under it.
+              text: current === undefined ? start : withQuote(current.text, quoteOf(selected, range)),
+              kept: kept ?? current?.kept,
+            }));
+          },
+    [enqueueSend, repoName, address.number, pullUrl],
+  );
 
   const quote = useCallback((selected: string, range?: DiffRange) => {
     const text = quoteOf(selected, range);
@@ -109,6 +162,13 @@ export function ComposeDock({
       quote,
       commentOnLines,
       openComment,
+      author,
+      pending,
+      addPending,
+      removePending,
+      openReview,
+      sendToFerret,
+      enqueueSend,
     }),
     [
       client,
@@ -123,6 +183,13 @@ export function ComposeDock({
       quote,
       commentOnLines,
       openComment,
+      author,
+      pending,
+      addPending,
+      removePending,
+      openReview,
+      sendToFerret,
+      enqueueSend,
     ],
   );
   const payload = useMemo<PostPayload | undefined>(
@@ -145,14 +212,53 @@ export function ComposeDock({
   return (
     <ComposeFrame value={value}>
       {children}
+      {done !== undefined && (
+        <p className="m-0 text-meta font-semibold text-ok" data-review-done="" role="status">
+          {done}
+        </p>
+      )}
       {notice !== undefined && (
         <p className="m-0 text-meta text-warn" data-compose-notice="" role="status">
           {notice}
         </p>
       )}
+      <ReviewSheet
+        headSha={headSha}
+        onClose={() => setReviewOpen(false)}
+        open={reviewOpen}
+        onSubmitted={() => {
+          setPending([]);
+          setReviewOpen(false);
+          setDone('Review sent.');
+        }}
+      />
+      {ferretDraft !== undefined && enqueueSend !== undefined && (
+        <div className="sticky bottom-0 z-10 bg-bg pt-xs" data-compose-dock="ferret">
+          <FerretComposer
+            kept={ferretDraft.kept}
+            onChange={text => setFerretDraft(current => (current === undefined ? current : { ...current, text }))}
+            onClose={() => setFerretDraft(undefined)}
+            value={ferretDraft.text}
+          />
+        </div>
+      )}
       {draft !== undefined && payload !== undefined && (
         <div className="sticky bottom-0 z-10 bg-bg pt-xs" data-compose-dock={draft.kind}>
           <Composer
+            onAddToReview={
+              draft.kind === 'line' && !stale
+                ? text => {
+                    addPending({
+                      body: text,
+                      path: draft.range.path,
+                      side: draft.range.side,
+                      line: draft.range.line,
+                      ...(draft.range.startLine < draft.range.line ? { startLine: draft.range.startLine } : {}),
+                    });
+                    setDraft(undefined);
+                  }
+                : undefined
+            }
             autoFocus
             blocked={stale ? STALE_LINES_SENTENCE : undefined}
             closeLabel={draft.text.trim() === '' ? 'Close' : 'Discard'}

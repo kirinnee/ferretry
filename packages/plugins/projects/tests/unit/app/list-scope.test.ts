@@ -226,4 +226,68 @@ describe('ferrets.list-scope, provided by Projects', () => {
     expect(scope.snapshot().groupOf('/work/app')).toBeNull();
     release();
   });
+
+  describe('a checkout Ferrets made for a ferret (a fork’s worktree)', () => {
+    const registered = (): ProjectInfo =>
+      ({ ...project('Alpha', '/work/alpha'), git: { commonDirectory: '/work/alpha/.git' } }) as ProjectInfo;
+    const fork = '/managed/alpha-1a2b/fork-glynda-6a3dc943-b8c40f7b-unowned-d36188';
+
+    const withCheckouts = (rows: () => Promise<readonly { path: string; commonDirectory: string }[]>) => {
+      const store = new ProjectsStore({ projects: async () => [registered()] });
+      const scope = createListScope({
+        daemonId: DAEMON,
+        store,
+        controls: fakeControls(),
+        routes,
+        navigation: fakeNavigation().navigation,
+        worktrees: rows,
+      });
+      return { scope, store };
+    };
+
+    test('files under the project its repository belongs to, not under the checkout folder', async () => {
+      const { scope, store } = withCheckouts(async () => [{ path: fork, commonDirectory: '/work/alpha/.git' }]);
+      await store.hydrate();
+      let told = 0;
+      scope.subscribe(() => (told += 1));
+      // First sight: nothing says whose it is yet, so the list falls back to the folder and the scope asks once.
+      expect(scope.snapshot().groupOf(fork)).toBeNull();
+      await settle();
+      await settle();
+      expect(told).toBeGreaterThan(0);
+      const { groupOf } = scope.snapshot();
+      expect(groupOf(fork)).toEqual({ key: '/work/alpha', name: 'Alpha' });
+      expect(groupOf(`${fork}/pkg`)).toEqual({ key: '/work/alpha', name: 'Alpha' });
+      expect(groupOf('/managed/other')).toBeNull();
+    });
+
+    test('asks once for a burst of unknown folders, and never again for one it has already asked about', async () => {
+      let asked = 0;
+      const { scope, store } = withCheckouts(async () => {
+        asked += 1;
+        return [];
+      });
+      await store.hydrate();
+      for (const folder of ['/a', '/b', '/c']) scope.snapshot().groupOf(folder);
+      await settle();
+      await settle();
+      expect(asked).toBe(1);
+      for (const folder of ['/a', '/b', '/c']) scope.snapshot().groupOf(folder);
+      await settle();
+      expect(asked).toBe(1);
+      scope.snapshot().groupOf('/d');
+      await settle();
+      await settle();
+      expect(asked).toBe(2);
+    });
+
+    test('keeps folder grouping when the list cannot be read', async () => {
+      const { scope, store } = withCheckouts(() => Promise.reject(new Error('offline')));
+      await store.hydrate();
+      expect(scope.snapshot().groupOf(fork)).toBeNull();
+      await settle();
+      await settle();
+      expect(scope.snapshot().groupOf(fork)).toBeNull();
+    });
+  });
 });

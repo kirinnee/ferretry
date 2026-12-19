@@ -1,35 +1,93 @@
 /**
- * A FERRET'S TWO NAMES, as every Agenda row draws them (copied from today's `shell/session-title.ts` and
- * `shell/sessions-bar-model.ts`): with a task, the task over the ferret's callsign; with none, the folder it works in
- * over the callsign, else the callsign alone. And the Interactive / Agents filter over them. Pure.
+ * THE FERRETS' NAMES, read after the first screen has painted (G1): an ask's row says only which ferret it is from (`from`,
+ * an id), and the screen says who that is. It is Ferrets' own list (`GET /v1/ferrets`, a held read), asked once, never before
+ * the first screen has drawn, and never needed for it: an id the list has not named yet shows as the callsign it spells.
  */
 
-import type { FerretView } from './ferret-view.ts';
-import { displayCallsign, parseTaskName } from '../shell.ts';
+import { type AgendaCall, agendaHeldRead } from './agenda-call.ts';
+import { displayCallsign } from '../shell.ts';
+import { FERRETS_LIST } from './agenda-wire.ts';
 
-type TitledConfig = Pick<FerretView['config'], 'name' | 'cwd' | 'teammate' | 'id'>;
+/** What the screens say of a ferret. */
+export interface FerretName {
+  /** The callsign, drawn as the app draws one (`ms-98` → `Ms-98`). */
+  readonly callsign: string;
+  /** The callsign as Ferrets spells it (what `:agent` is proved against), when it has one. */
+  readonly handle?: string;
+  /** What it works on, when it has said. */
+  readonly task?: string;
+  /** Ferrets' state (`working`, `idle`, `stopped`…), which says whether `:callsign` may link to it. */
+  readonly status?: string;
+  /** What it works in (its folder), for proving an `@file`. */
+  readonly cwd?: string;
+}
 
-/** The last segment of a folder path. */
-const baseName = (path: string): string => path.replace(/\/+$/u, '').split('/').pop() ?? '';
+const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
 
-/** THE TASK A FERRET WAS GIVEN, or `''` when it has none. */
-const sessionTask = (name?: string | null): string => parseTaskName(name).task;
-
-/** A ferret's two names: the task (else its folder, else its callsign) over the callsign. */
-const sessionTitles = (config: TitledConfig): { readonly title: string; readonly ferret: string | null } => {
-  const callsign = displayCallsign(config.teammate);
-  const task = sessionTask(config.name);
-  if (task !== '' && task !== callsign) return { title: task, ferret: callsign === '' ? null : callsign };
-  const folder = config.cwd ? baseName(config.cwd) : '';
-  if (folder !== '') return { title: folder, ferret: callsign === '' ? null : callsign };
-  return { title: callsign || config.id, ferret: null };
+/** Ferrets' list answer, row by row, read as loosely as the list is: a row with no id is dropped. */
+export const parseNames = (value: unknown): ReadonlyMap<string, FerretName> => {
+  const rows = Array.isArray(value)
+    ? value
+    : Array.isArray((value as { ferrets?: unknown } | null)?.ferrets)
+      ? (value as { ferrets: unknown[] }).ferrets
+      : [];
+  const names = new Map<string, FerretName>();
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue;
+    const fields = row as Record<string, unknown>;
+    const id = text(fields.id);
+    if (id === undefined) continue;
+    const task = text(fields.title);
+    const handle = text(fields.name);
+    const status = text(fields.state);
+    const cwd = text(fields.folder);
+    names.set(id, {
+      callsign: displayCallsign(handle ?? id),
+      ...(handle === undefined ? {} : { handle }),
+      ...(task === undefined ? {} : { task }),
+      ...(status === undefined ? {} : { status }),
+      ...(cwd === undefined ? {} : { cwd }),
+    });
+  }
+  return names;
 };
 
-/** A row's two names. */
-export const sessionsBarNames = (view: FerretView): { readonly title: string; readonly ferret: string | null } =>
-  sessionTitles(view.config);
+const NONE: ReadonlyMap<string, FerretName> = new Map();
 
-/** Which ferrets a list shows: all, the owner's interactive ones, or the agents. */
-export type ModeFilter = 'all' | 'interactive' | 'auto';
+export class FerretNames {
+  #names: ReadonlyMap<string, FerretName> = NONE;
+  #reading: Promise<void> | undefined;
+  #state: 'unread' | 'read' | 'failed' = 'unread';
+  readonly #listeners = new Set<() => void>();
 
-export const matchesMode = (view: FerretView, mode: ModeFilter): boolean => mode === 'all' || view.config.mode === mode;
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  getSnapshot = (): ReadonlyMap<string, FerretName> => this.#names;
+
+  /** Whether the list has been read: a deep link waits for a machine whose list is `unread`, and passes one whose read `failed`. */
+  state = (): 'unread' | 'read' | 'failed' => this.#state;
+
+  /** Reads the list once; a failed read leaves the names as they were and may be asked again. */
+  read(client: AgendaCall): Promise<void> {
+    this.#reading ??= agendaHeldRead(client, FERRETS_LIST).then(
+      answer => {
+        this.#names = parseNames(answer.body);
+        this.#state = 'read';
+        for (const listener of this.#listeners) listener();
+      },
+      () => {
+        this.#reading = undefined;
+        this.#state = 'failed';
+        for (const listener of this.#listeners) listener();
+      },
+    );
+    return this.#reading;
+  }
+}
+
+/** What a row says of its ferret: the name the list gave, else the id's own callsign. */
+export const ferretLabel = (names: ReadonlyMap<string, FerretName>, id: string | undefined): string | undefined =>
+  id === undefined ? undefined : (names.get(id)?.callsign ?? displayCallsign(id));

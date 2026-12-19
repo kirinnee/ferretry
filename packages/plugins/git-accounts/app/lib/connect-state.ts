@@ -6,11 +6,13 @@ import { GIT_ACCOUNT_CODES } from '../../contract/index.ts';
 
 const WORDS: Readonly<Record<string, string>> = {
   [GIT_ACCOUNT_CODES.clientIdUnset]:
-    'This machine has no GitHub app configured to ask. Set github.clientId in config/git-accounts.yaml.',
+    'This machine has no GitHub app configured to ask. Set providers.github.clientId in config/git-accounts.yaml.',
   [GIT_ACCOUNT_CODES.tooManyFlows]: 'Too many connections are waiting. Finish or let one expire, then try again.',
   [GIT_ACCOUNT_CODES.providerUnreachable]: 'This machine could not reach GitHub. Check its network and try again.',
   [GIT_ACCOUNT_CODES.providerRefused]: 'GitHub refused the request. Try again in a minute.',
   [GIT_ACCOUNT_CODES.unknownFlow]: 'That connection is no longer waiting. Start again.',
+  [GIT_ACCOUNT_CODES.keyCleanupManual]:
+    'Signing is stopped, but the upload outcome is unknown. Check the matching key at github.com/settings/keys and remove it there if appropriate, then retry here or disconnect the account.',
 };
 
 /** What a failed call says, in the page's words; an unknown failure keeps its own message. */
@@ -20,6 +22,11 @@ export function explainFailure(cause: unknown): string {
     if (known !== undefined) return known;
   }
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** What the card says when GitHub approved someone else than the step needs. Plain words, one fix. */
+export function wrongLoginWords(expectedLogin: string, signedInAs: string): string {
+  return `You signed in as ${signedInAs}; this step needs ${expectedLogin}. Sign out of GitHub in the browser, then try again.`;
 }
 
 /** Milliseconds left until `expiresAt` (never negative); an unreadable instant counts as no time left. */

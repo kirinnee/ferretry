@@ -1,15 +1,29 @@
-import { type BackgroundViewProps, type ConnectPorts, daemonOfClient, provideToShell } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  type ConnectPorts,
+  daemonOfClient,
+  pairAgainHref,
+  provideToShell,
+  useOptionalRouter,
+  usePairedDaemons,
+} from '@ferretry/app';
 import { implementApp, type AppContext } from '@ferretry/kernel/manifest';
-import { createElement, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import type { PublishedCarriers } from '../contract/index.ts';
+import { createElement, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
 import { CarrierRouter } from './carriers/router.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
 import { CarrierInUse } from './features/carrier/carrier-in-use.tsx';
+import { ConnectionStatsBlock } from './features/carrier/connection-stats-block.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
 import { CarrierDropLog, browserCarrierDropEnvironment } from './lib/carrier-drops.ts';
+import { ConnectionStatsLog } from './lib/connection-stats.ts';
+import { browserLinkModeStore } from './features/link-quality/browser-link-mode.ts';
+import { linkIndicatorView } from './features/link-quality/link-indicator.tsx';
+import { carrierEscapeView } from './features/carrier/carrier-escape.tsx';
+import { pairAgainView, relayOnly } from './features/carrier/pair-again-offer.tsx';
 import { relayFallbackView } from './features/carrier/relay-fallback-notice.tsx';
 import { CarrierPreferenceSelector, tunnelSwitchOffer } from './features/carrier/carrier-preference-selector.tsx';
 import { CarrierPreferenceStore, settingOf } from './lib/carrier-preference.ts';
@@ -29,6 +43,8 @@ import type { ConnectionChoice } from './lib/connection.ts';
 import { IntroducerRegistry } from './lib/introducers.ts';
 import { readTunnelService, type TunnelServiceState } from './lib/tunnel-service.ts';
 import { keptTunnel, type TunnelSwitchState, TunnelSwitchStore } from './lib/tunnel-switch.ts';
+import { relayLineSaid, relayOffReason, withoutRelayBlame } from './lib/relay-off-by-choice.ts';
+import { browserMachineRtt } from './lib/machine-rtt.ts';
 import { useCarrierRtt } from './lib/use-carrier-rtt.ts';
 import { browserWebRtcDialer, type WebRtcDialer } from './lib/webrtc-carrier.ts';
 import { pairingWalk } from './pairing/walk.ts';
@@ -57,16 +73,29 @@ const NO_TUNNEL_STATES: Readonly<Record<string, TunnelSwitchState>> = Object.fre
 
 /** The document's connect parts, built once per set of shell ports (`registeredConnect` runs once per document). */
 type Connect = ReturnType<typeof buildConnect>;
-const built = new WeakMap<ConnectPorts, Connect>();
+const built = new WeakMap<ConnectPorts, { readonly connect: Connect; readonly withdrawLinkMode: () => void }>();
 let connect: Connect | undefined;
 
-function connectFor(ports: ConnectPorts): Connect {
+/**
+ * The document's connect parts. Registering them is also what publishes the device's link mode for the other plugins
+ * to read (`contract/link-mode.ts`): `buildConnect` alone, which a test or a scratch build calls, never does.
+ */
+export function connectFor(ports: ConnectPorts): Connect {
   const known = built.get(ports);
-  if (known !== undefined) return known;
+  if (known !== undefined) return known.connect;
   const fresh = buildConnect(ports);
-  built.set(ports, fresh);
+  built.set(ports, { connect: fresh, withdrawLinkMode: publishLinkMode(fresh.linkMode) });
   connect = fresh;
   return fresh;
+}
+
+/** The document's connect parts are torn down: the link mode is withdrawn, and readers hear 'normal' again. */
+export function releaseConnect(ports: ConnectPorts): void {
+  const known = built.get(ports);
+  if (known === undefined) return;
+  built.delete(ports);
+  known.withdrawLinkMode();
+  if (connect === known.connect) connect = undefined;
 }
 
 /** Builds the document's router and pairing walk from the shell's ports (`registeredConnect`, once per document). */
@@ -116,12 +145,22 @@ export function buildConnect(
   );
   // Every held session this browser lost, kept across reloads: what the Connection panel's drops card lists.
   const drops = new CarrierDropLog(browserCarrierDropEnvironment(ports.now));
+  // The device's link mode: the round trip of every answered ping and the drops above, under the person's own switch.
+  const linkMode = browserLinkModeStore(ports.now, drops);
+  // The live figures the Connection card and the slow-connection panel read: only what the sessions already measure.
+  const stats = new ConnectionStatsLog({ now: ports.now, drops });
   const router = new CarrierRouter({
     health,
     drops,
+    rtt: linkMode.rtt,
+    stats,
+    // The last round trip to each machine: how long a direct leg is given, and what a new keepalive assumes.
+    machineRtt: browserMachineRtt(),
     openSocket: ports.openSocket,
     after: ports.after,
     now: ports.now,
+    // The heartbeat reads a clock that cannot be set back (the shell's `now` is the wall clock).
+    monotonic: () => performance.now(),
     preference: preferences.preference,
     chosen: preferences.chosen,
     hostedRelay: discovery.hostedRelay,
@@ -160,12 +199,15 @@ export function buildConnect(
     clearDaemon: daemonId => {
       router.clearDaemon(daemonId);
       health.clearDaemon(daemonId);
+      stats.clearDaemon(daemonId);
     },
   });
   const pairing = pairingWalk({ openSocket: ports.openSocket, after: ports.after, hostedRelay: discovery.hostedRelay });
   return {
     router,
     drops,
+    linkMode,
+    stats,
     preferences,
     discovery,
     pairing,
@@ -185,13 +227,21 @@ export function buildConnectionsApp(
   measurements: ConnectionMeasurements = connect?.router ?? unmeasured,
   preferences: CarrierPreferenceStore = connect?.preferences ?? new CarrierPreferenceStore(),
   /** The machine's tunnel switch and the WebRTC dialer: what the preference screen and the panel read (R635, R677). */
-  live: (Pick<Connect, 'tunnelSwitch' | 'webrtc'> & Partial<Pick<Connect, 'health' | 'now'>>) | undefined = connect,
+  live:
+    | (Pick<Connect, 'tunnelSwitch' | 'webrtc'> &
+        Partial<Pick<Connect, 'health' | 'now' | 'stats'>> & {
+          /** The stored pairings: whether a machine is paired over a relay alone decides if "Pair again" is ever offered. */
+          readonly daemons?: Pick<Connect['daemons'], 'get'>;
+        })
+    | undefined = connect,
 ) {
   const daemonId = daemonOfClient(ctx.client);
   const tunnelSwitch = live?.tunnelSwitch;
   const webrtc = live?.webrtc;
   const health = live?.health;
+  const stats = live?.stats;
   const clock = live?.now ?? Date.now;
+  const stored = live?.daemons;
   /**
    * The published set as the daemon last answered it, for the screens of this half. It watches the daemon only while a
    * screen is subscribed to it, and stops with the last one, so a half rebuilt on every reconnect leaves no listener
@@ -200,16 +250,21 @@ export function buildConnectionsApp(
    */
   const published = (() => {
     let latest: PublishedCarriers = [];
+    let heard = false;
     let stop: (() => void) | undefined;
     const listeners = new Set<() => void>();
     return {
       snapshot: (): PublishedCarriers => latest,
+      /** Whether the daemon has answered yet: before it has, an empty set is "not known", not "no tunnel". */
+      heard: (): boolean => heard,
       subscribe: (listener: () => void): (() => void) => {
         listeners.add(listener);
         stop ??= watchCarriers({
           client: ctx.client,
-          onAnswer: carriers => {
+          onAnswer: (carriers, relayLegs) => {
+            if (daemonId !== undefined) stats?.heardRelayLegs(daemonId, relayLegs);
             latest = carriers;
+            heard = true;
             for (const each of [...listeners]) each();
           },
         });
@@ -222,6 +277,8 @@ export function buildConnectionsApp(
       },
     };
   })();
+  // The WebRTC path's own loss counters for this machine: one reader, shared by the card and the settings tab.
+  const measureLoss = webrtc === undefined || daemonId === undefined ? undefined : () => webrtc.lossPercent(daemonId);
   function useCarriers(): PublishedCarriers {
     return useSyncExternalStore(published.subscribe, published.snapshot);
   }
@@ -241,9 +298,9 @@ export function buildConnectionsApp(
     useEffect(() => {
       if (daemonId !== undefined) void tunnelSwitch?.refresh({ daemonId });
     }, []);
-    // What is carrying the connection now, beside what was asked for: with "Relay (default)" ticked while the direct
+    // What is carrying the connection now, beside what was asked for: with "Default (tunnel, then relay)" ticked while the direct
     // address carries (the relay could not be reached), the two differ, and only the measurement is the answer.
-    const measured = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
+    const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),
     );
     const outage = useSyncExternalStore(
@@ -251,12 +308,25 @@ export function buildConnectionsApp(
         health === undefined || daemonId === undefined ? () => undefined : health.subscribe(daemonId, listener),
       () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
     );
+    const storedDaemons = usePairedDaemons();
+    // The current stored publication says why the relay is off: the owner's own switch hides the line, another reason names its cause.
+    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
     if (daemonId === undefined) return null;
-    const relayFallback = measurements.relayFallback?.(daemonId);
+    const relayFallback = relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     return createElement(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
       createElement(CarrierInUse, { choice: measured, health: outage, relayFallback }),
+      // The same live figures the machine's Connection card holds, reachable here whatever the machine's page shows
+      // (a machine still in setup draws only its setup rail on its home page, never its Connection card).
+      stats === undefined
+        ? null
+        : createElement(ConnectionStatsBlock, {
+            source: stats,
+            daemon: daemonId,
+            ...(measureLoss === undefined ? {} : { loss: measureLoss }),
+          }),
       createElement(CarrierPreferenceSelector, {
         legend: 'Connection preference',
         value: settingOf(snapshot[daemonId]),
@@ -266,26 +336,36 @@ export function buildConnectionsApp(
           // says so.
           webrtc: webrtc !== undefined,
           tunnelNote: carriers.some(c => c.kind === 'tunnel') ? undefined : 'This machine has no tunnel yet.',
+          tunnelPublished: published.heard() ? carriers.some(c => c.kind === 'tunnel') : undefined,
           tunnel:
             tunnelSwitch === undefined
               ? undefined
-              : tunnelSwitchOffer(switches[daemonId], () => tunnelSwitch.set({ daemonId }, true)),
+              : tunnelSwitchOffer(
+                  switches[daemonId],
+                  () => tunnelSwitch.set({ daemonId }, true),
+                  () => tunnelSwitch.refresh({ daemonId }),
+                ),
         },
       }),
     );
   }
   function Panel() {
     const carriers = useCarriers();
-    const measured = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
+    const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),
     );
+    const storedDaemons = usePairedDaemons();
+    // The current stored publication says why the relay is off: the owner's own switch hides the line, another reason names its cause.
+    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
     // The round trip is asked of the peer connection only while a WebRTC choice is on screen (R686).
     const measureRtt = useCallback(
       () => (daemonId === undefined || webrtc === undefined ? Promise.resolve(undefined) : webrtc.rttMs(daemonId)),
       [],
     );
     const choice = useCarrierRtt(measured, webrtc === undefined ? undefined : measureRtt);
-    const relayFallback = daemonId === undefined ? undefined : measurements.relayFallback?.(daemonId);
+    const relayFallback =
+      daemonId === undefined ? undefined : relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     // One machine's outage: its lost-for time, the automatic attempt count and the cause (S-0145).
     const outage = useSyncExternalStore(
       listener =>
@@ -293,6 +373,7 @@ export function buildConnectionsApp(
       () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
     );
     // "Lost 2 minutes ago" keeps counting while the outage is on screen, and the clock stops with it.
+    const router = useOptionalRouter();
     const down = outage.kind === 'reconnecting';
     const [now, setNow] = useState(clock);
     useEffect(() => {
@@ -307,7 +388,15 @@ export function buildConnectionsApp(
       now,
       // Retry THIS machine's loop at once (the same call a back-online signal makes).
       ...(health === undefined || daemonId === undefined ? {} : { onRetry: () => health.retryNow(daemonId) }),
+      // A relay-only pairing cannot tell a replaced machine from an asleep one, so after a long outage the person is
+      // offered pairing again and decides: nothing here changes or removes the stored pairing.
+      ...(router === null || daemonId === undefined || !relayOnly(stored?.get(daemonId))
+        ? {}
+        : { onPairAgain: () => router.navigate(pairAgainHref(daemonId, 'unreachable')) }),
       relayAdvertised: carriers.some(c => c.kind === 'relay'),
+      ...(stats === undefined
+        ? {}
+        : { stats: { source: stats, ...(measureLoss === undefined ? {} : { loss: measureLoss }) } }),
       ...(daemonId === undefined ? {} : { daemon: daemonId }),
       ...(relayFallback === undefined ? {} : { relayFallback }),
     });
@@ -328,7 +417,7 @@ export function buildConnectionsApp(
 export function carrierWriteBackView(
   writeBack: () => CarrierWriteBack | undefined,
   /** What this half asks the machine through: its clients, and the tunnel switch that tells "reconnecting" from "gone". */
-  asks: () => Pick<Connect, 'introducers' | 'tunnelSwitch'> | undefined = () => undefined,
+  asks: () => Pick<Connect, 'introducers' | 'tunnelSwitch' | 'stats'> | undefined = () => undefined,
 ): (props: BackgroundViewProps) => null {
   return function CarrierWriteBackWatcher({ daemon, client }) {
     useEffect(() => {
@@ -341,7 +430,8 @@ export function carrierWriteBackView(
         client,
         daemon,
         writeBack: writer,
-        onAnswer: carriers => {
+        onAnswer: (carriers, relayLegs) => {
+          held?.stats.heardRelayLegs(daemon, relayLegs);
           // A set that names no tunnel cannot tell "reconnecting" from "gone"; the machine's own word can (R635).
           if (writer?.holdsTunnel(daemon) === true && !carriers.some(carrier => carrier.kind === 'tunnel'))
             void held?.tunnelSwitch.refresh({ daemonId: daemon });
@@ -364,12 +454,32 @@ function DeviceConnection() {
         daemons: connect.daemons,
         preferences: connect.preferences,
         drops: connect.drops,
+        linkMode: connect.linkMode,
         webrtc: connect.webrtc !== undefined,
       });
 }
 
 export default provideToShell(implementApp(manifest, { build: ctx => buildConnectionsApp(ctx) }), {
   deviceSettings: { connection: DeviceConnection },
+  // The way out of a carrier this device cannot reach a machine over: it clears the choice, needing no machine.
+  device: {
+    'carrier-escape': carrierEscapeView(() =>
+      connect === undefined
+        ? undefined
+        : { preferences: connect.preferences, health: connect.health, daemons: connect.daemons },
+    ),
+    // A machine whose plugin list cannot be read gets one stop page and none of this plugin's panels, so the same
+    // "Pair again" offer for a long relay-only outage is also a device view (it stands down while the card is drawn).
+    'pair-again': pairAgainView(() =>
+      connect === undefined ? undefined : { health: connect.health, now: connect.now, daemons: connect.daemons },
+    ),
+  },
+  // A small icon in the top chrome while the link mode is on; a tap says why.
+  indicators: {
+    'slow-link': linkIndicatorView(() =>
+      connect === undefined ? undefined : { mode: connect.linkMode, stats: connect.stats },
+    ),
+  },
   background: {
     'relay-fallback': relayFallbackView(() => connect?.router),
     'carrier-set': carrierWriteBackView(

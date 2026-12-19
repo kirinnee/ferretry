@@ -2,6 +2,7 @@ import { fakeLoginChanges, fakeLogins, sampleLogin } from '@ferretry/plugin-logi
 import { parseAccountModel } from '../../daemon/lib/account/schema.ts';
 import { unavailableCatalogDeps } from '../../daemon/lib/service/assembly.ts';
 import { FleetCatalogService, type FleetCatalogServiceDeps } from '../../daemon/lib/service/catalog-service.ts';
+import { REAL_KITS } from './real-kits.ts';
 
 // The catalogue service over fakes of its ports, with a lattice of shared profile bases as its model: shared by the
 // diamond tests of the unit tier (a small lattice) and the perf tier (the 20-deep one).
@@ -29,8 +30,8 @@ export function latticeDocument(depth: number) {
     components: { mcp },
     profiles,
     runtimes: {
-      work: { credential: 'claude-you', profile: 'a0', agent: true },
-      second: { credential: 'claude-you', profile: 'b1', agent: true },
+      work: { credential: 'claude-you', profile: 'a0' },
+      second: { credential: 'claude-you', profile: 'b1' },
     },
   };
 }
@@ -43,7 +44,7 @@ const LAYOUT = {
   homesDirectory: '/fy/fleet/homes',
   assetsDirectory: '/fy/fleet/assets',
   manifestPath: '/fy/fleet/manifest.json',
-  defaultHomeDirectories: { claude: '/home/person/.claude', codex: '/home/person/.codex' },
+  defaultHomeDirectories: ['/home/person/.claude', '/home/person/.codex'],
 } as const;
 
 export function world(depth: number) {
@@ -71,6 +72,7 @@ export function world(depth: number) {
     layout: LAYOUT,
     claudeStatusline: () => "'fy' statusline",
     fyCommand: '/opt/ferretry/bin/fy',
+    kits: () => REAL_KITS,
     modelCatalogs: async () => ({ catalogs: {}, presets: [] }),
     provisioner: {
       preview: async plan => ({ ...plan, sharedHistory: [] }),

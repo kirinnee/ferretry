@@ -25,6 +25,7 @@ import {
 } from '../../../daemon/lib/catalog/schema.ts';
 import { builtInPresets } from '../../../daemon/lib/presets/catalog.ts';
 import { presetHarnesses } from '../../../daemon/lib/presets/schema.ts';
+import { variableSpender } from '../../../daemon/lib/shared/halves.ts';
 
 const CATALOGS = builtInModelCatalogs();
 const PRESETS = builtInPresets();
@@ -71,8 +72,12 @@ describe('the built-in model catalogs', () => {
 
       // Assert — a catalog, and a half of it for every CLI the preset drives
       should(catalog).not.be.undefined();
-      for (const harness of presetHarnesses(preset as NonNullable<typeof preset>)) {
-        const half = catalog?.[harness] as CatalogHalf;
+      // The Copilot token and Kiro key presets are stored under a harness word Logins already has, but each drives its own tool: its half is that tool's..
+      const spender = variableSpender(Object.keys(preset?.env ?? {}));
+      const halves: readonly string[] =
+        spender === undefined ? presetHarnesses(preset as NonNullable<typeof preset>) : [spender];
+      for (const harness of halves) {
+        const half = (catalog as unknown as Record<string, CatalogHalf | undefined>)[harness] as CatalogHalf;
         should(half).not.be.undefined();
         should(half.models.length).be.above(0);
         should(half.models.filter(entry => entry.default)).have.length(1);
@@ -84,7 +89,7 @@ describe('the built-in model catalogs', () => {
 
   it('should give both sign-in logins a catalog of their own', () => {
     should(Object.values(SIGN_IN_MODEL_CATALOGS).every(id => CATALOGS[id] !== undefined)).be.true();
-    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql(['best', 'balanced', 'fast']);
+    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql(['best', 'best', 'balanced', 'fast']);
   });
 
   it('should refuse to build when a shipped catalog is broken', () => {
@@ -96,7 +101,7 @@ describe('the built-in model catalogs', () => {
 
 describe('a catalog file', () => {
   it('should refuse a catalog with no half, no default, two defaults, or a model listed twice', () => {
-    should(problemOf({})).match(/claude:", "codex:" or both/);
+    should(problemOf({})).match(/at least one of "claude:", "codex:", "gemini:"/);
     should(problemOf({ claude: { models: [model('a')] } })).match(/exactly one model/);
     should(problemOf({ claude: { models: [model('a', { default: true }), model('b', { default: true })] } })).match(
       /a, b all say/,

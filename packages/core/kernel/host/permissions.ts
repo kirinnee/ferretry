@@ -6,10 +6,13 @@ import { WORKER_STATE_KEY } from '../worker.ts';
 import { embeddedWorkerFile, isCompiledModule } from './adapters/embedded-worker.ts';
 import { serveWorkerGrants, type WorkerGrantSources } from './worker-grants/serve.ts';
 import { WORKER_GRANTS_KEY } from './worker-grants/wire.ts';
-import type { ItemKind, PermissionEntry } from '../manifest/types.ts';
-import { hostAllowed, programAmong, programName, WILDCARD } from '../manifest/reach.ts';
+import type { ItemKind, Manifest, PermissionEntry } from '../manifest/types.ts';
+import { DAEMON_PROGRAM, hostAllowed, programAmong, programName, WILDCARD } from '../manifest/reach.ts';
+import { readOnlySpawnAllows, type ReadOnlySpawnEntry } from '../manifest/read-only-spawn.ts';
 import type { PinRegistry } from './pins.ts';
-import { type DetachedCall, detachedAsked, detachedNotOffered, detachedRefusal } from './detached.ts';
+import { type DetachedCall, detachedAsked, detachedNotOffered, detachedRefusal, plainEnvironment } from './detached.ts';
+import { PLUGIN_CHILD_FLAG } from './plugin-child.ts';
+import { gitCommandIndex, gitReadPathsAllow } from './git-read-paths.ts';
 
 export { hostAllowed, WILDCARD };
 
@@ -88,10 +91,173 @@ function resolverAnswers(declared: readonly PermissionEntry[], resolve: Resolver
 import { resolveEnv } from './adapters/process.ts';
 
 export class PermissionError extends Error {
-  constructor(sentence: string) {
+  constructor(
+    sentence: string,
+    readonly code?: 'pin_write_required',
+  ) {
     super(sentence);
     this.name = 'PermissionError';
   }
+}
+
+/** What a pinned spawn was judged to be, and the snapshot the child must receive. */
+interface PinnedSpawn<O> {
+  readonly options: O;
+  /** A Git child on a READ pin: it must pass {@link readGitArguments} first, and it may never be a long-lived `start`. */
+  readonly readGit: boolean;
+}
+
+/** Snapshot and authorize a pinned cwd before forwarding it; shared by the real and in-memory hosts. */
+export function pinnedSpawn<O extends SpawnOptions | undefined>(
+  plugin: string,
+  program: string,
+  args: readonly string[],
+  options: O,
+  pins?: Pick<PinRegistry, 'lookup'>,
+  readOnlySpawn?: readonly ReadOnlySpawnEntry[],
+): PinnedSpawn<O> {
+  const owned = options === undefined ? options : { ...options };
+  const cwd = owned?.cwd;
+  // Exact external Git metadata is a kernel-judged claim, never forwarded to the adapter.
+  const metadata = owned?.gitMetadata;
+  if (owned !== undefined && 'gitMetadata' in owned) delete (owned as { gitMetadata?: unknown }).gitMetadata;
+  if (cwd === undefined || typeof cwd === 'string') return { options: owned as O, readGit: false };
+  const minted = pins?.lookup(plugin, cwd);
+  if (minted === undefined)
+    throw new PermissionError(`${plugin} may start a child only in a folder one of its own roots holds open.`);
+  // The environment used for a conditional read-only declaration must be exactly what the child receives.
+  const env =
+    minted.authority === 'read' && plainEnvironment(owned?.env)
+      ? (Object.freeze({ ...owned?.env }) as Readonly<Record<string, string>>)
+      : undefined;
+  const forwarded = env === undefined ? owned : { ...owned, env };
+  const git = programName(program) === 'git';
+  const readOnly =
+    minted.authority === 'read' &&
+    readOnlySpawnAllows(readOnlySpawn, program, args, env) &&
+    (!git || gitReadPathsAllow(args, minted.alias ?? minted.hold.root.rootReal, plugin, pins, metadata));
+  if (minted.authority !== 'write' && !(minted.authority === 'read' && readOnly))
+    throw new PermissionError(
+      `${plugin} needs write authority on the pinned root to run ${programName(program)}.`,
+      'pin_write_required',
+    );
+  return {
+    options: (minted.alias === undefined ? forwarded : { ...forwarded, cwd: minted.alias as FencedPath }) as O,
+    readGit: git && minted.authority === 'read',
+  };
+}
+
+/** Snapshot and authorize a pinned cwd before forwarding it (the options alone; see {@link pinnedSpawn}). */
+export function pinnedSpawnOptions<O extends SpawnOptions | undefined>(
+  plugin: string,
+  program: string,
+  args: readonly string[],
+  options: O,
+  pins?: Pick<PinRegistry, 'lookup'>,
+  readOnlySpawn?: readonly ReadOnlySpawnEntry[],
+): O {
+  return pinnedSpawn(plugin, program, args, options, pins, readOnlySpawn).options;
+}
+
+const FILTER_PREFLIGHT_LIMIT = 1024 * 1024;
+/** The ONLY shape of a config key naming a content-filter driver the preflight can switch off by name. */
+const SAFE_FILTER_KEY = /^filter\.([A-Za-z0-9_.-]+)\.[A-Za-z0-9-]+$/u;
+/** A key that Git might treat as a filter key under any case or Unicode folding: it must be the safe shape or refuse. */
+const FILTER_PREFIX = /^filter\./iu;
+
+/** What one listed config key means for a read pin: a driver to switch off by name, nothing to do, or a refusal. */
+type KeyVerdict =
+  | { readonly kind: 'driver'; readonly name: string }
+  | { readonly kind: 'other' }
+  | { readonly kind: 'refused' };
+
+/**
+ * Judge ONE listed config key. Total: every string gets exactly one verdict, there is no skip. Any key that is, or
+ * could fold into, a `filter.` key and is not fully the safe shape refuses (an empty name, a line terminator, an
+ * `=`, a quote, a control byte, any non-ASCII); an empty key refuses (a valid listing never has one). Everything
+ * else names no filter driver.
+ */
+export function judgeConfigKey(key: string): KeyVerdict {
+  if (key === '') return { kind: 'refused' };
+  const safe = SAFE_FILTER_KEY.exec(key);
+  if (safe !== null) return { kind: 'driver', name: safe[1] as string };
+  const folded = key.normalize('NFKC');
+  return FILTER_PREFIX.test(key) || FILTER_PREFIX.test(folded) || key.toLowerCase().startsWith('filter.')
+    ? { kind: 'refused' }
+    : { kind: 'other' };
+}
+
+/**
+ * Judge a whole NUL-terminated `git config --list --name-only -z` listing. Total and fail-closed: the stream must
+ * be well-formed UTF-8 that ends in a NUL, and every key is judged by {@link judgeConfigKey}; one refusal refuses all.
+ */
+export function judgeConfigListing(listing: Uint8Array): readonly string[] | undefined {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(listing);
+  } catch {
+    return undefined;
+  }
+  if (text === '') return [];
+  if (!text.endsWith('\0')) return undefined;
+  const names = new Set<string>();
+  for (const key of text.slice(0, -1).split('\0')) {
+    const verdict = judgeConfigKey(key);
+    if (verdict.kind === 'refused') return undefined;
+    if (verdict.kind === 'driver') names.add(verdict.name);
+  }
+  return [...names];
+}
+
+/**
+ * A read pin may only ever READ. A repository's own config can name a clean/smudge/process driver, and Git runs it
+ * for a plain `status`: a program, started by a read-only capability, free to write anywhere the user can. So before
+ * a Git child starts on a read pin the kernel lists the repository's config keys (config reading runs nothing),
+ * switches every safely-named driver off on the command line, and refuses a bare repository found by search. The
+ * listing is NUL-separated and judged by one total function: a key it cannot prove safe, or a listing it cannot
+ * read in full, refuses the call, because an unlisted driver would run.
+ */
+export async function readGitArguments(
+  base: Pick<SpawnPort, 'runBytes'>,
+  program: string,
+  args: readonly string[],
+  options: SpawnOptions | undefined,
+): Promise<readonly string[]> {
+  const probe = [...args.slice(0, gitCommandIndex(args)), 'config', '--list', '--includes', '--name-only', '-z'];
+  const { stdin: _stdin, ...rest } = options ?? {};
+  let listed: Awaited<ReturnType<SpawnPort['runBytes']>>;
+  try {
+    listed = await base.runBytes(program, Object.freeze(['-c', 'safe.bareRepository=explicit', ...probe]), {
+      ...rest,
+      maxStdoutBytes: FILTER_PREFLIGHT_LIMIT,
+    });
+  } catch {
+    throw new PermissionError('Git could not be started safely on a read-only pinned root.');
+  }
+  if (listed.exitCode !== 0 || listed.timedOut === true || listed.stdoutTruncated)
+    throw new PermissionError(
+      'the repository configuration could not be listed, so Git was not started on a read-only pinned root.',
+    );
+  const names = judgeConfigListing(listed.stdout);
+  if (names === undefined)
+    throw new PermissionError(
+      'the repository names a content filter that cannot be switched off safely, so Git was not started on a read-only pinned root.',
+    );
+  return Object.freeze([
+    '-c',
+    'safe.bareRepository=explicit',
+    ...names.flatMap(name => [
+      '-c',
+      `filter.${name}.clean=`,
+      '-c',
+      `filter.${name}.smudge=`,
+      '-c',
+      `filter.${name}.process=`,
+      '-c',
+      `filter.${name}.required=false`,
+    ]),
+    ...args,
+  ]);
 }
 
 /**
@@ -99,15 +265,28 @@ export class PermissionError extends Error {
  * program passes, today's rule); an installed item that names an ABSOLUTE path allows exactly that path, never another
  * file of the same name. A `{ resolver }` entry's answers follow the same rule (an absolute answer allows only that
  * path, a bare name its basename), never a wildcard. Shared with the test host so both refuse alike.
+ *
+ * `$daemon` is the daemon's own executable, a program that can run anything its arguments say, so it is granted only as
+ * `<daemon> --plugin-child <program> …` (`plugin-child.ts` then runs only a declared worker program): given the `args`
+ * of a call, any other first argument is refused. A caller that names no arguments asks only whether the program is declared.
  */
 export function spawnPermitted(
   declared: readonly PermissionEntry[],
   items: ItemReachOf,
   program: string,
   resolve: ResolverOf = NO_RESOLVERS,
+  args?: readonly string[],
 ): boolean {
   const named = expand(declared, items, 'programs');
-  return programAmong(named, program) || programAmong(resolverAnswers(declared, resolve), program);
+  if (
+    programAmong(
+      named.filter(entry => entry !== DAEMON_PROGRAM),
+      program,
+    ) ||
+    programAmong(resolverAnswers(declared, resolve), program)
+  )
+    return true;
+  return programAmong(named, program) && (args === undefined || args[0] === PLUGIN_CHILD_FLAG);
 }
 
 /** Whether `hostname` is declared, directly or by an installed item of a declared `{ items }` kind. */
@@ -127,7 +306,31 @@ export function effectivePermissions(plugin: string, declared: readonly Permissi
   return (CORE_IDS as readonly string[]).includes(plugin) ? declared : declared.filter(entry => entry !== WILDCARD);
 }
 
-/** Only programs the manifest declared in `permissions.spawn` (§3.7); refused before anything starts. */
+/**
+ * The plugins that may declare `permissions.revealMinted` (the Vault's one getter, docs/secrets.md › The one exception):
+ * MCP, for a running ferret's renewed MCP token, and the ChatGPT sign-in, for a running ferret's renewed ChatGPT access
+ * token. Each reads back only a secret it minted itself. No other plugin may.
+ */
+export const REVEAL_MINTED_PLUGINS: readonly string[] = ['mcp', 'chatgpt-signin'];
+
+/**
+ * Refuses, at boot and before the plugin builds, a manifest that declares a permission only one plugin may hold: marks
+ * it failed with the reason and answers `true`. It reads the manifest alone, so it holds whether the plugin needs the
+ * Vault, only uses it, or names no Vault at all.
+ */
+export async function refusedPermission(
+  manifest: Pick<Manifest, 'id' | 'title' | 'permissions'>,
+  failed: (id: string, why: string) => Promise<void>,
+): Promise<boolean> {
+  if (manifest.permissions?.revealMinted !== true || REVEAL_MINTED_PLUGINS.includes(manifest.id)) return false;
+  await failed(
+    manifest.id,
+    `${manifest.title} declares permissions.revealMinted, which only ${REVEAL_MINTED_PLUGINS.join(' and ')} may hold.`,
+  );
+  return true;
+}
+
+/** Only declared programs (§3.7); authorization and forwarding use the same kernel-owned, frozen argv snapshot. */
 export function restrictSpawn(
   plugin: string,
   declared: readonly PermissionEntry[],
@@ -135,24 +338,46 @@ export function restrictSpawn(
   items: ItemReachOf = NO_ITEMS,
   pins?: Pick<PinRegistry, 'lookup'>,
   resolve: ResolverOf = NO_RESOLVERS,
+  readOnlySpawn?: readonly ReadOnlySpawnEntry[],
 ): SpawnPort {
   /** Refuses an undeclared program, and a pinned cwd this plugin's roots did not mint; a Linux pin's alias is used. */
-  const check = <O extends SpawnOptions | undefined>(program: string, options: O): O => {
+  const check = <O extends SpawnOptions | undefined>(
+    program: string,
+    args: readonly string[],
+    options: O,
+  ): PinnedSpawn<O> => {
     // A detached start is offered only by `allowDetachedSpawn` around this port; through this one it is refused.
     if (detachedAsked(options)) throw new PermissionError(detachedNotOffered(plugin, program));
-    if (!spawnPermitted(declared, items, program, resolve))
+    if (!spawnPermitted(declared, items, program, resolve, args))
       throw new PermissionError(`${plugin} may not run ${programName(program)}: its manifest does not declare it.`);
-    const cwd = options?.cwd;
-    if (cwd === undefined || typeof cwd === 'string') return options;
-    const minted = pins?.lookup(plugin, cwd);
-    if (minted === undefined)
-      throw new PermissionError(`${plugin} may start a child only in a folder one of its own roots holds open.`);
-    return (minted.alias === undefined ? options : { ...options, cwd: minted.alias as FencedPath }) as O;
+    return pinnedSpawn(plugin, program, args, options, pins, readOnlySpawn);
   };
   return {
-    run: async (program, args, options) => await base.run(program, args, check(program, options)),
-    runBytes: async (program, args, options) => await base.runBytes(program, args, check(program, options)),
-    start: (program, args, options) => base.start(program, args, check(program, options)),
+    run: async (program, args, options) => {
+      const argv = Object.freeze([...args]);
+      const { options: forwarded, readGit } = check(program, argv, options);
+      return await base.run(
+        program,
+        readGit ? await readGitArguments(base, program, argv, forwarded) : argv,
+        forwarded,
+      );
+    },
+    runBytes: async (program, args, options) => {
+      const argv = Object.freeze([...args]);
+      const { options: forwarded, readGit } = check(program, argv, options);
+      return await base.runBytes(
+        program,
+        readGit ? await readGitArguments(base, program, argv, forwarded) : argv,
+        forwarded,
+      );
+    },
+    start: (program, args, options) => {
+      const argv = Object.freeze([...args]);
+      const { options: forwarded, readGit } = check(program, argv, options);
+      // The driver preflight is asynchronous and a start cannot wait for it: a read pin starts no Git child this way.
+      if (readGit) throw new PermissionError(`${plugin} may not start a long-lived git on a read-only pinned root.`);
+      return base.start(program, argv, forwarded);
+    },
   };
 }
 
@@ -172,11 +397,11 @@ export function allowDetachedSpawn(
   started: (program: string, pid: number) => void = () => undefined,
   resolve: ResolverOf = NO_RESOLVERS,
 ): SpawnPort {
-  const judge = (call: DetachedCall, program: string, options: SpawnOptions): void => {
+  const judge = (call: DetachedCall, program: string, args: readonly string[], options: SpawnOptions): void => {
     const why = detachedRefusal(
       plugin,
       declared,
-      spawnPermitted(spawnDeclared, items, program, resolve),
+      spawnPermitted(spawnDeclared, items, program, resolve, args),
       call,
       program,
       options,
@@ -185,17 +410,18 @@ export function allowDetachedSpawn(
   };
   return {
     run: async (program, args, options) => {
-      if (detachedAsked(options)) judge('run', program, options);
+      if (detachedAsked(options)) judge('run', program, args, options);
       return await restricted.run(program, args, options);
     },
     runBytes: async (program, args, options) => {
-      if (detachedAsked(options)) judge('runBytes', program, options);
+      if (detachedAsked(options)) judge('runBytes', program, args, options);
       return await restricted.runBytes(program, args, options);
     },
     start: (program, args, options) => {
       if (!detachedAsked(options)) return restricted.start(program, args, options);
-      judge('start', program, options);
-      const handle = base.start(program, args, options);
+      const argv = Object.freeze([...args]);
+      judge('start', program, argv, options);
+      const handle = base.start(program, argv, options);
       started(programName(program), handle.pid);
       return handle;
     },
@@ -287,6 +513,9 @@ export function workersFor(
   const live = new Set<() => void>();
   let registered = false;
   return {
+    // A store's own report (`track`, `warn`) is the base port's, passed through as it is.
+    ...(base.track === undefined ? {} : { track: base.track }),
+    ...(base.warn === undefined ? {} : { warn: base.warn }),
     start: (given, options) => {
       // ONE reading of the URL, checked and started: the caller's own URL is mutable, and reading `options` below runs
       // the caller's getters, which could retarget it between the stem check and the start.

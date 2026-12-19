@@ -7,6 +7,7 @@ export default fragment({
   routes: [
     // R-0372
     route('POST /v1/ferrets/:ferretId/stop', {
+      naturallyIdempotent: 'stopping a ferret that is already stopped changes nothing',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_USE,
@@ -26,6 +27,7 @@ export default fragment({
     }),
     // R-0362
     route('POST /v1/ferrets/:ferretId/rename', {
+      naturallyIdempotent: 'a rename sets the same name again',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_USE,
@@ -35,6 +37,7 @@ export default fragment({
     }),
     // R-0364
     route('POST /v1/ferrets/:ferretId/revoke-credential', {
+      naturallyIdempotent: 'revoking a credential that is already revoked answers revoked: false and changes nothing',
       minimum: 'operator',
       caller: 'person',
       capability: FLEET_CONFIGURE,
@@ -44,10 +47,16 @@ export default fragment({
     }),
   ],
   cli: [
-    verb('stop', {
-      summary: 'stop ferrets in bulk, selected by lineage or pack',
-      args: [],
-      options: [{ flag: '-r, --reason <text>', help: 'reason recorded against every stopped session' }],
+    verb('stop [ferret]', {
+      summary: 'stop one ferret by id or callsign (it can resume), or ferrets in bulk with a sub-verb below',
+      args: [{ name: 'ferret', help: 'id or callsign of the one ferret to stop', optional: true }],
+      options: [
+        { flag: '-r, --reason <text>', help: 'reason recorded against every stopped session' },
+        // A bulk mode's switches, typed before the mode: they would swallow it, so a lone word beside one is a usage error.
+        { flag: '-n, --dry-run', help: 'a bulk mode’s switch: put it after the mode', hidden: true },
+        { flag: '-y, --yes', help: 'a bulk mode’s switch: put it after the mode', hidden: true },
+        { flag: '--include-caller', help: 'a bulk mode’s switch: put it after the mode', hidden: true },
+      ],
     }),
     verb('stop orphan <session>', {
       summary: 'stop one ferret and leave its helpers running',

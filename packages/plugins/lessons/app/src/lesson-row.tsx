@@ -16,7 +16,7 @@ import { Check, ChevronRight, FileText, Pencil, RotateCcw, X } from 'lucide-reac
 import { useEffect, useId, useRef, useState } from 'react';
 import { cn } from '@ferretry/app/ui';
 import { isApplyConflict, lessonsErrorMessage } from './api.ts';
-import { Badge, Button, Loading } from '@ferretry/app/ui';
+import { ActionButton, Badge, Button, Loading } from '@ferretry/app/ui';
 import { RouteLink } from '@ferretry/app/ui';
 import { ApplyDiff } from './apply-diff.tsx';
 import {
@@ -45,6 +45,8 @@ export interface LessonRowProps extends LessonActions {
   readonly open: boolean;
   readonly onToggle: () => void;
   readonly ferrets: ReadonlyMap<string, LessonsFerret>;
+  /** The machine the lesson is on: a ferret is linked only under it. */
+  readonly daemon?: string;
   readonly onNavigate?: (to: string) => void;
   /** The zone times are shown in; the reader's own when absent. */
   readonly timeZone?: string;
@@ -92,6 +94,7 @@ export function LessonRow({
   open,
   onToggle,
   ferrets,
+  daemon,
   onNavigate,
   timeZone,
   act,
@@ -241,16 +244,22 @@ export function LessonRow({
             <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
               {proposal.evidence.map(evidence => (
                 <li key={evidence.observationId}>
-                  <blockquote className="m-0 border-l-heavy border-accent-border pl-3">
+                  <blockquote className="m-0 rounded-control bg-surface-2 px-3 py-2">
                     <p className="m-0 break-words text-ui text-fg-soft">“{evidence.quote}”</p>
                     <footer className="flex flex-wrap items-center gap-x-1.5 text-meta text-faint">
-                      <RouteLink
-                        className="inline-flex min-h-[44px] items-center text-accent underline-offset-2 hover:underline sm:min-h-0"
-                        to={ferretPath(evidence.ferretId)}
-                        {...(onNavigate === undefined ? {} : { onNavigate })}
-                      >
-                        {sessionName(evidence.ferretId, ferrets, evidence.teammate)}
-                      </RouteLink>
+                      {daemon === undefined ? (
+                        <span className="inline-flex items-center text-fg-soft">
+                          {sessionName(evidence.ferretId, ferrets, evidence.teammate)}
+                        </span>
+                      ) : (
+                        <RouteLink
+                          className="inline-flex min-h-[44px] items-center text-accent underline-offset-2 hover:underline sm:min-h-0"
+                          to={ferretPath(daemon, evidence.ferretId)}
+                          {...(onNavigate === undefined ? {} : { onNavigate })}
+                        >
+                          {sessionName(evidence.ferretId, ferrets, evidence.teammate)}
+                        </RouteLink>
+                      )}
                       {evidence.turn === undefined ? null : <span>· turn {evidence.turn}</span>}
                       <span>· {lessonTime(evidence.at, timeZone)}</span>
                     </footer>
@@ -281,11 +290,12 @@ export function LessonRow({
                   size="sm"
                   variant="primary"
                   className="min-h-[44px] items-center gap-1.5"
-                  disabled={applyStep.step === 'writing'}
+                  busy={applyStep.step === 'writing'}
+                  busyLabel="Writing…"
+                  icon={<Check size={14} aria-hidden="true" />}
                   onClick={() => void confirmApply(shownPreview)}
                 >
-                  <Check size={14} aria-hidden="true" />
-                  {applyStep.step === 'writing' ? 'Writing…' : `Write to ${basename(shownPreview.path)}`}
+                  {`Write to ${basename(shownPreview.path)}`}
                 </Button>
                 <Button
                   size="sm"
@@ -301,20 +311,20 @@ export function LessonRow({
           {applyStep.step === 'conflict' && (
             <div
               role="alert"
-              className="flex flex-wrap items-center gap-2 rounded-control border border-warn-border bg-warn-bg px-3 py-2 text-meta text-warn"
+              className="flex flex-wrap items-center gap-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-meta text-warn"
             >
               <span className="min-w-0 flex-1">
                 {basename(applyStep.path)} changed since this preview, so nothing was written.
               </span>
-              <Button size="sm" className="min-h-[44px]" onClick={() => void startApply()}>
+              <ActionButton size="sm" className="min-h-[44px]" busyLabel="Reading…" onAction={startApply}>
                 Show the new diff
-              </Button>
+              </ActionButton>
             </div>
           )}
           {error !== null && (
             <p
               role="alert"
-              className="m-0 rounded-control border border-err-border bg-err-bg px-3 py-2 text-meta text-err"
+              className="m-0 rounded-panel border border-err-border bg-err-bg px-panel py-2 text-meta text-err"
             >
               {error}
             </p>

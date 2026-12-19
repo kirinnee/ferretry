@@ -1,0 +1,30 @@
+{
+  "clean": {
+    "reconnectSession": {
+      "kind": "ms",
+      "values": [3992.809943, 4174.438664999994, 3631.039399000001, 4659.765600999992, 2158.0536370000336],
+      "failures": []
+    },
+    "reconnectToLive": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "not live in 120 s (session opened; item not shown; page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "not live in 120 s (session opened; item not shown; page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "not live in 120 s (session opened; item not shown; page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "not live in 120 s (session opened; item not shown; page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "not live in 120 s (session opened; item not shown; page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")"
+      ]
+    },
+    "falseDrops4408": {
+      "kind": "count",
+      "values": [0],
+      "failures": []
+    },
+    "quietDrops": {
+      "kind": "text",
+      "values": ["no drops"],
+      "failures": []
+    }
+  }
+}

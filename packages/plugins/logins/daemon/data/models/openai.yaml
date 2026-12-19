@@ -21,6 +21,21 @@ codex:
       context: 1050000
       efforts: [low, medium, high, xhigh, max, ultra]
       defaultEffort: medium
+    - id: gpt-6.2-sol
+      price:
+        provider: openai
+        input: 2
+        output: 10
+        cacheRead: 0.1
+        cacheWrite: 2.5
+        source: https://models.dev/api.json
+        verified: '2026-12-12'
+      label: GPT-6.2 Sol
+      tier: balanced
+      context: 500000 # the full window; Codex lets a conversation use 95 % (475,000), the number it reports each turn
+      efforts: [low, medium, high, xhigh, max, ultra]
+      defaultEffort: medium
+      default: true
     - id: gpt-6.1-sol
       price:
         provider: openai
@@ -32,10 +47,9 @@ codex:
         verified: '2026-10-20'
       label: GPT-6.1 Sol
       tier: balanced
-      context: 1050000
+      context: 500000 # the full window; Codex reports 475,000 usable (95 %), so the list must not claim more
       efforts: [low, medium, high, xhigh, max, ultra]
       defaultEffort: medium
-      default: true
     - id: gpt-6-luna
       price:
         provider: openai

@@ -17,7 +17,9 @@ import type { RunnerDeliveryFailure } from '@ferretry/core-ferrets/contract';
 import {
   classifySubmit,
   composerHoldsOtherText,
+  devChannelsAction,
   composerInput,
+  composerLanding,
   countlessPasteOf,
   draftBlockingReadiness,
   frameCursor,
@@ -27,6 +29,7 @@ import {
   paneBlockingPermission,
   paneBlockingPrompt,
   paneResponded,
+  paneShowsQuestionForm,
   readComposer,
   retryDelays,
   startupSettleStep,
@@ -154,7 +157,8 @@ export function blockedByDialog(visible: string): boolean {
   return (
     paneBlockingPrompt(visible) !== undefined ||
     paneBlockingPermission(visible) !== undefined ||
-    paneBlockingDialog(visible) !== undefined
+    paneBlockingDialog(visible) !== undefined ||
+    paneShowsQuestionForm(visible) !== undefined
   );
 }
 
@@ -188,7 +192,10 @@ export class TmuxPaneDelivery {
     for (let attempt = 0; attempt < delays.length; ) {
       const frame = await captureFrame(this.tmux, session);
       blocked =
-        paneBlockingPrompt(frame.visible) ?? paneBlockingPermission(frame.visible) ?? paneBlockingDialog(frame.visible);
+        paneBlockingPrompt(frame.visible) ??
+        paneBlockingPermission(frame.visible) ??
+        paneBlockingDialog(frame.visible) ??
+        paneShowsQuestionForm(frame.visible);
       const step = nextReadinessStep(frame, attemptsByKind, options);
       if (step.kind === 'ready') return;
       if (step.kind === 'exited' || step.kind === 'stuck')
@@ -267,6 +274,30 @@ export class TmuxPaneDelivery {
     }
   }
 
+  /**
+   * Claude Code's development-channels confirm, and ONLY it, answered at launch (`Runner.answerDevChannels`): the same
+   * readiness backoff `waitReady` uses, pressing the one key `devChannelsAction` names when that exact dialog is on
+   * screen. Every other dialog or prompt ends the watch with nothing pressed, so this never answers a question for a
+   * person; a pane that dies first rejects.
+   */
+  // read-scoped: none — it reads the pane only to find that one dialog; no pane text leaves it or is kept
+  async answerDevChannels(session: string): Promise<'answered' | 'absent'> {
+    for (const delay of retryDelays(this.settings.readinessAttempts)) {
+      const frame = await captureFrame(this.tmux, session);
+      if (!frame.alive || frame.dead)
+        throw new PaneNotReadyError(`the ferret pane exited before its prompt; tmux session ${session}`, 'exited');
+      const action = devChannelsAction(frame.visible);
+      if (action !== undefined) {
+        for (const key of action.keys) await this.tmux.sendKey(session, key);
+        await this.sleep(this.settings.dialogSettleMs);
+        return 'answered';
+      }
+      if (frame.promptReady || blockedByDialog(frame.visible)) return 'absent';
+      await this.sleep(delay);
+    }
+    return 'absent';
+  }
+
   private async fill(session: string, text: string): Promise<ComposerLanding> {
     return await fillComposerLanding(this.tmux, this.sleep, this.settings, session, text);
   }
@@ -291,7 +322,12 @@ export class TmuxPaneDelivery {
       // &B153: a prompt, permission request or dialog that came up after the fill takes Enter as its answer — a
       // background agent's permission prompt was up beside marge's turn on 2026-11-06. Nothing is pressed; the send
       // is typed and unconfirmed, and the stranded-send repair presses only at an undialogued pane.
-      if (blockedByDialog(before.visible))
+      if (
+        paneShowsQuestionForm(before.visible) !== undefined ||
+        (before.screen === undefined
+          ? blockedByDialog(before.visible)
+          : !before.screen.atPrompt || composerLanding(before, text, evidence === 'placeholder') !== evidence)
+      )
         throw new ComposerUnconfirmedError(
           `the turn was typed into tmux session ${session}, and a prompt came up on screen before Enter; Enter was not pressed`,
           1,

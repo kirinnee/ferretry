@@ -26,7 +26,19 @@ const harness = (registry: unknown[] = []) => {
     client: {
       call: async (route: string, init?: unknown) => {
         calls.push({ route, init });
-        return route === 'GET /v1/projects' ? registry : PROJECT;
+        if (route === 'GET /v1/projects') return registry;
+        if (route === 'GET /v1/projects/:id/removal')
+          return {
+            project: { id: PROJECT.id, name: PROJECT.name },
+            folder: PROJECT.path,
+            worktrees: [],
+            unreadable: [],
+            truncated: false,
+          };
+        if (route === 'DELETE /v1/projects/:id') return { project: PROJECT, removed: [], left: [] };
+        if (route === 'POST /v1/projects/:id/move')
+          return { ...PROJECT, path: (init as { body: { folder: string } }).body.folder };
+        return PROJECT;
       },
       subscribe: () => () => {},
     },
@@ -75,8 +87,31 @@ describe('the project verbs', () => {
     const { calls, run, text } = harness([PROJECT]);
     const code = await run('project remove', ['ferretry']);
     should(code).equal(0);
-    should(calls.at(-1)).eql({ route: 'DELETE /v1/projects/:id', init: { params: { id: PROJECT.id } } });
+    should(calls.at(-1)).eql({
+      route: 'DELETE /v1/projects/:id',
+      init: { params: { id: PROJECT.id }, body: { worktrees: 'keep' } },
+    });
     should(text().out).startWith('removed: ferretry');
+  });
+
+  it('should move a project to the folder it is in now with `project move`, found by its name', async () => {
+    const { calls, run, text } = harness([PROJECT]);
+    const code = await run('project move', ['ferretry', '/work/moved'], { 'confirm-home': true });
+    should(code).equal(0);
+    should(calls.at(-1)).eql({
+      route: 'POST /v1/projects/:id/move',
+      init: { params: { id: PROJECT.id }, body: { folder: '/work/moved', confirmHome: true } },
+    });
+    should(text().out).startWith('moved: ferretry');
+  });
+
+  it('should send the person’s yes to a different repository with --confirm-different', async () => {
+    const { calls, run } = harness([PROJECT]);
+    should(await run('project move', ['ferretry', '/work/moved'], { 'confirm-different': true })).equal(0);
+    should(calls.at(-1)).eql({
+      route: 'POST /v1/projects/:id/move',
+      init: { params: { id: PROJECT.id }, body: { folder: '/work/moved', confirmDifferent: true } },
+    });
   });
 
   it('should exit 1 with the refusal on stderr for a blank folder or an unknown project', async () => {

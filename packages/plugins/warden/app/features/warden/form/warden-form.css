@@ -16,11 +16,20 @@
   flex-direction: column;
   gap: 12px;
 }
+/* A section heading is a group title like every other settings page's (`SettingGroup`): small, upper-case, muted, with a hairline
+   over the group so the long page reads as titled groups, not one wall. */
 .fy-wf-section > h3 {
   margin: 0;
-  font-size: var(--text-row, 15px);
+  font-size: var(--text-meta, 12px);
   font-weight: 600;
-  color: var(--fg);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fy-wf > .fy-wf-section + .fy-wf-section,
+.fy-wf fieldset > .fy-wf-section + .fy-wf-section {
+  padding-top: 24px;
+  border-top: var(--divider-width, 1px) solid var(--border);
 }
 .fy-wf-note {
   margin: 0;
@@ -180,8 +189,14 @@ label.fy-wf-seg__opt.fy-wf-seg__opt[data-selected='true'] {
 }
 .fy-wf-seg__opt input {
   position: absolute;
+  /* One pixel wide but as TALL as its label: the label paints the focus ring (outline 2px + offset 2px) around a radio that is itself
+     clipped away, and a native Tab scrolls the RADIO'S box into view. A 1px radio let the browser park the label's bottom edge flush
+     on the scroller, cutting the ring by 4px; the label's full height makes the scroller's scroll-padding keep the whole ring in. */
+  top: 0;
+  bottom: 0;
+  left: 0;
   width: 1px;
-  height: 1px;
+  height: auto;
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
@@ -309,4 +324,22 @@ label.fy-wf-slider.fy-wf-slider {
 .fy-wf-layer .kt-badge,
 .fy-wf-layer .kt-badge[data-tone] {
   border-color: transparent;
+}
+
+/* The on/off box that is saved with the form (`Switch` in fields.tsx): the same native, accent-coloured box as the other checks here,
+   with its words beside it; doubled so the page-wide label rule cannot make it a block. */
+.fy-wf-switch.fy-wf-switch {
+  margin-block: 0;
+}
+.fy-wf-switch input {
+  accent-color: var(--accent);
+}
+
+/* The login picker names a login in full: its closed value wraps and the box grows to hold it, instead of ending in an ellipsis
+   that hides the part (the account, the machine) that tells two logins apart. */
+.fy-wf-login .fy-sb__value {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
 }

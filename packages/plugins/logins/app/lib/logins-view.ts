@@ -5,24 +5,22 @@
  * out would do. This module owns only the prose around them, so every sentence a person reads is pinned by a test, and
  * two screens cannot word one login two ways.
  *
- * - **A login is named by its email and its label** ("you@example.com (work)"), never by an id or a folder.
+ * - **A login is named by who it is** ("you@example.com (studio laptop)"): its email, else its plan, else where its sign-in comes
+ *   from, in the words its runtime uses ("Claude · signed in on this machine", "Claude · Anthropic") — never by an id or a
+ *   folder. The id shows only on an "id" line.
  * - **Unknown is never zero.** A usage window nobody measured is "Not measured yet", not an empty bar.
  * - **Signing in says how many runtimes it changes.**
  */
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { harnessCommandWord, harnessName, harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
 import type { LoginList, LoginUsageWindow, LoginView } from '../../contract/index.ts';
 import { timeUntil } from './harness-login-model.ts';
 
 export type HarnessKind = HarnessKey;
 
-export const HARNESSES: readonly HarnessKind[] = ['claude-code', 'codex'];
-
-/** A harness's name as a person reads it. */
-export const HARNESS_NAMES: Readonly<Record<HarnessKind, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
-
-/** The command a person types in their own terminal. */
-const HARNESS_COMMANDS: Readonly<Record<HarnessKind, string>> = { 'claude-code': 'claude', codex: 'codex' };
+/** The harnesses Logins has behaviour for, Claude Code first. */
+export const HARNESSES: readonly HarnessKind[] = supportedHarnessKeys();
 
 /** Every CLI a login drives, Claude Code first: both for an environment login with a `claude-code:` and a `codex:` half. */
 export const loginHarnesses = (login: LoginView): readonly HarnessKind[] => login.harnesses;
@@ -31,37 +29,85 @@ export const loginHarnesses = (login: LoginView): readonly HarnessKind[] => logi
 export type LoginScope = HarnessKind | 'both';
 
 /** Which CLIs a list of harnesses covers, as one scope. An empty list cannot happen; it reads as Claude. */
-export const scopeOfHarnesses = (harnesses: readonly HarnessKind[]): LoginScope =>
-  harnesses.includes('claude-code') && harnesses.includes('codex') ? 'both' : (harnesses[0] ?? 'claude-code');
+export const scopeOfHarnesses = (harnesses: readonly HarnessKind[]): LoginScope => {
+  if (supportedHarnessKeys().every(key => harnesses.includes(key))) return 'both';
+  const [first] = supportedHarnessKeys();
+  return harnesses[0] ?? first ?? 'both';
+};
 
-/** The scope chip's words. */
-export const LOGIN_SCOPE_WORDS: Readonly<Record<LoginScope, string>> = {
-  'claude-code': 'Claude only',
-  codex: 'Codex only',
-  both: 'Claude + Codex',
+/** The scope chip's words: "Claude only", "Codex only", or every harness's short name joined for `both`. */
+export const loginScopeWords = (scope: LoginScope): string => {
+  if (scope === 'both')
+    return supportedHarnessKeys()
+      .map(key => harnessWords(key)?.short ?? key)
+      .join(' + ');
+  return `${harnessWords(scope)?.short ?? scope} only`;
 };
 
 /** "Claude Code", or "Claude Code + Codex" for a login that drives both. */
-const harnessesName = (harnesses: readonly HarnessKind[]): string =>
-  harnesses.map(harness => HARNESS_NAMES[harness]).join(' + ');
+const harnessesName = (harnesses: readonly HarnessKind[]): string => harnesses.map(harnessName).join(' + ');
 
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${String(count)} ${count === 1 ? one : many}`;
 
-/** "you@example.com", or "Claude Code login" when the harness has not told us the email yet. */
-export const loginEmail = (login: LoginView): string => login.email ?? `${harnessesName(loginHarnesses(login))} login`;
+/** "Claude", "Codex": the harness as a person says it. */
+const harnessWord = (harness: HarnessKind): string => harnessWords(harness)?.short ?? harness;
 
-/** "you@example.com (work)": how a login is named everywhere. */
-export const loginName = (login: LoginView): string =>
-  login.label === undefined ? loginEmail(login) : `${loginEmail(login)} (${login.label})`;
+/** Where a login's sign-in comes from, in the words its runtime uses (the same table as Runtimes' `runtimeDisplayName`). */
+const signInSource = (login: LoginView): string => {
+  switch (login.store) {
+    case 'host':
+      return 'signed in on this machine';
+    case 'ferretry':
+      return harnessWords(login.harness)?.signIn ?? 'sign-in';
+    case 'environment':
+      return login.environment?.preset?.label ?? 'API key';
+  }
+};
 
-/** "Used by 3 runtimes" or "Not used yet". */
-export const loginUse = (login: LoginView): string =>
-  login.usedBy.length === 0 ? 'Not used yet' : `Used by ${plural(login.usedBy.length, 'runtime')}`;
+/** "Claude · signed in on this machine", "Claude · Anthropic": what kind of login it is, with no id in it. */
+const loginKind = (login: LoginView): string => `${harnessWord(login.harness)} · ${signInSource(login)}`;
 
-/** "Shared with claude in your terminal" for a login kept in the person's own store. */
+/** "you@example.com (studio laptop)": how a login is named everywhere — its email, else its plan, else its kind; then the owner's label. */
+export const loginName = (login: LoginView): string => {
+  const plan = login.status.planType;
+  const who = login.email ?? (plan === undefined ? loginKind(login) : `${loginKind(login)} — ${plan}`);
+  return login.label === undefined ? who : `${who} (${login.label})`;
+};
+
+/** One runtime a login is used by; `note` is " (made automatically)" on a runtime Runtimes made from the login itself. */
+export interface UsedByName {
+  readonly name: string;
+  readonly note?: string;
+}
+
+/**
+ * The "Used by" line split so a surface can link each name: `lead` is "Used by 1 runtime (made automatically):" or
+ * "Used by 2 runtimes:". `names` is empty when no runtime was made automatically (the line is then only a count, its names
+ * one hover away), since a hand-made runtime is the person's own and needs no explaining.
+ */
+export const loginUsedBy = (login: LoginView): { readonly lead: string; readonly names: readonly UsedByName[] } => {
+  const count = plural(login.usedBy.length, 'runtime');
+  const auto = new Set(login.usedByDerived ?? []);
+  const made = login.usedBy.filter(name => auto.has(name));
+  if (made.length === 0) return { lead: `Used by ${count}`, names: [] };
+  const all = made.length === login.usedBy.length;
+  return {
+    lead: `Used by ${count}${all ? ' (made automatically):' : ':'}`,
+    names: login.usedBy.map(name => ({ name, ...(!all && auto.has(name) ? { note: ' (made automatically)' } : {}) })),
+  };
+};
+
+/** "Used by 3 runtimes", "Used by 1 runtime (made automatically): ds", or "Not used yet". */
+export const loginUse = (login: LoginView): string => {
+  if (login.usedBy.length === 0) return 'Not used yet';
+  const { lead, names } = loginUsedBy(login);
+  return names.length === 0 ? lead : `${lead} ${names.map(entry => `${entry.name}${entry.note ?? ''}`).join(', ')}`;
+};
+
+/** "Shared with the claude command" for a login kept in the person's own store. */
 export const terminalBadge = (login: LoginView): string | null =>
-  login.sharedWithTerminal ? `Shared with ${HARNESS_COMMANDS[login.harness]} in your terminal` : null;
+  login.sharedWithTerminal ? `Shared with the ${harnessCommandWord(login.harness)} command` : null;
 
 /** "Copied slot from studio-mac" for an empty slot a clone made. */
 export const slotBadge = (login: LoginView): string | null =>
@@ -130,10 +176,10 @@ export interface LoginGroup {
  * that drive both. An empty group is left out.
  */
 export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
-  (['claude-code', 'codex', 'both'] as const)
+  ([...HARNESSES, 'both'] as readonly LoginScope[])
     .map(scope => ({
       scope,
-      title: scope === 'both' ? harnessesName(HARNESSES) : HARNESS_NAMES[scope],
+      title: scope === 'both' ? harnessesName(HARNESSES) : harnessName(scope),
       logins: list.logins.filter(login => scopeOfHarnesses(loginHarnesses(login)) === scope),
     }))
     .filter(group => group.logins.length > 0);
@@ -177,12 +223,16 @@ const slug = (value: string): string =>
     .replace(/[^a-z0-9]+/gu, '-')
     .replace(/^-+|-+$/gu, '');
 
+/**
+ * The CLI a login is written under when it is made from a provider for `tool`: the tool itself when this page signs in to
+ * it, else the provider's own (the login file of a GitHub Copilot token is written under Codex's, and only Copilot spends it).
+ */
+export const loginKindOf = (tool: HarnessKind, preset: { readonly harness: HarnessKind }): HarnessKind =>
+  HARNESSES.includes(tool) ? tool : preset.harness;
+
 /** The id a new login gets: `<harness>-<label>`, or `<harness>-login`, with `-2`, `-3`… added until it is free. */
 export function suggestLoginId(harness: HarnessKind, label: string | undefined, taken: ReadonlySet<string>): string {
-  const base = `${harness === 'claude-code' ? 'claude' : 'codex'}-${slug(label ?? '') || 'login'}`.slice(
-    0,
-    LOGIN_ID_LIMIT - 3,
-  );
+  const base = `${harnessCommandWord(harness)}-${slug(label ?? '') || 'login'}`.slice(0, LOGIN_ID_LIMIT - 3);
   if (!taken.has(base)) return base;
   for (let n = 2; ; n += 1) {
     const candidate = `${base}-${String(n)}`;

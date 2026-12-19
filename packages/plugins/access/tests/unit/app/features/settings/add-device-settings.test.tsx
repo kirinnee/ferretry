@@ -9,6 +9,7 @@ import {
 } from '@ferretry/core-gate/contract';
 import type {
   DeviceGrantsPatch,
+  DeviceUnlockPatch,
   PairedDevice,
   PairedDevicesView,
   PairingCodeMintResponse,
@@ -117,6 +118,13 @@ const view = (overrides: Partial<PairedDevicesView> = {}): PairedDevicesView => 
 
 const text = (renderer: ReactTestRenderer): string => JSON.stringify(renderer.toJSON());
 
+/** The pairing address as a person reads and copies it: the pieces it is cut into (for a line break) joined back. */
+const pairUrlText = (renderer: ReactTestRenderer): string => {
+  const read = (node: ReactTestInstance | string): string =>
+    typeof node === 'string' ? node : node.children.map(read).join('');
+  return read(renderer.root.findByProps({ 'data-pair-url': '' }));
+};
+
 const marked = (renderer: ReactTestRenderer, attribute: string, value?: string) =>
   renderer.root.findAll(
     node =>
@@ -132,11 +140,14 @@ const card = (overrides: Partial<Parameters<typeof AddDeviceCard>[0]> = {}) =>
       view={view()}
       invite={null}
       nowMs={NOW}
+      form="laptop"
+      onChooseForm={() => {}}
       onMint={() => {}}
       onDiscardInvite={() => {}}
       onRevokeCode={() => {}}
       onRevokeDevice={() => {}}
       onChangeDeviceGrants={() => {}}
+      onChangeDeviceUnlock={() => {}}
       {...overrides}
     />,
   );
@@ -175,7 +186,7 @@ describe('AddDeviceCard', () => {
     should(marked(renderer, 'data-pair-code')).have.length(1);
     should(marked(renderer, 'data-pair-url')).have.length(1);
     expect(text(renderer)).toContain('7F3K-Q2ND');
-    expect(text(renderer)).toContain('ferretry.pages.dev/pair');
+    expect(pairUrlText(renderer)).toContain('ferretry.pages.dev/pair');
     // The QR is drawn in this tab: an SVG path, not a request to anybody.
     should(marked(renderer, 'data-qr-version')).have.length(1);
     // A phone IS the caller a QR is for, so both the heading and the disclosure may say so here.
@@ -255,7 +266,7 @@ describe('AddDeviceCard', () => {
     expect(text(renderer)).toContain('Show this to the device you are adding');
     // THE QR CARRIES THE ORDINARY LINK. The rendezvous is disclosed beside it and is not in the
     // fragment; the phone finds that address for itself.
-    expect(text(renderer)).toContain('ferretry.pages.dev/pair#v1;');
+    expect(pairUrlText(renderer)).toContain('ferretry.pages.dev/pair#v1;');
     expect(text(renderer)).not.toContain('#v2;');
     expect(text(renderer)).not.toContain(';relay=');
   });
@@ -428,14 +439,14 @@ describe('AddDeviceCard', () => {
     expect(text(renderer)).toContain(refusal);
   });
 
-  it('says nothing about a password or an unlock anywhere on the panel', () => {
+  it('says nothing about a password anywhere on the panel', () => {
     // Arrange, Act
     const idle = text(card());
     const showing = text(card({ invite: minted() }));
 
     // Assert
-    expect(idle).not.toMatch(/password|unlock/i);
-    expect(showing).not.toMatch(/password|unlock/i);
+    expect(idle).not.toMatch(/password/i);
+    expect(showing).not.toMatch(/password/i);
   });
 });
 
@@ -448,20 +459,20 @@ describe('AddDeviceCard capabilities', () => {
   const switchFor = (renderer: ReactTestRenderer, id: string, capability: string, axis: string) =>
     switchIn(marked(renderer, 'data-device-grant', `${id}:${capability}.${axis}`)[0]);
 
-  it('puts eight capabilities by two axes behind a disclosure on every device, closed by default', () => {
-    // Sixteen switches per device would bury the list at 390px, so the rows stay a summary line.
+  it('puts ten capabilities by two axes behind a disclosure on every device, closed by default', () => {
+    // Twenty switches per device would bury the list at 390px, so the rows stay a summary line.
     // Arrange, Act
     const renderer = card({ view: view({ devices: [device(), IPAD] }) });
 
     // Assert
     should(marked(renderer, 'data-device-capabilities')).have.length(2);
     should(marked(renderer, 'data-device-capabilities')[0]?.props.open).equal(false);
-    should(marked(renderer, 'data-device-capability')).have.length(16);
-    should(marked(renderer, 'data-device-grant')).have.length(32);
+    should(marked(renderer, 'data-device-capability')).have.length(20);
+    should(marked(renderer, 'data-device-grant')).have.length(40);
     for (const capability of CAPABILITY_NAMES)
       should(marked(renderer, 'data-device-capability', capability)).have.length(2);
     // The summary says how much this device holds without opening anything.
-    expect(text(renderer)).toContain('1 of 8');
+    expect(text(renderer)).toContain('1 of 10');
     expect(text(renderer)).toContain('Secrets');
   });
 
@@ -584,12 +595,139 @@ describe('AddDeviceCard capabilities', () => {
     expect(text(renderer)).toContain('can only be turned on at the machine');
   });
 
-  it('names no password or unlock anywhere in the capabilities', () => {
+  it('names no password anywhere in the capabilities', () => {
     // Arrange, Act
     const rendered = text(card({ capabilitiesOpenFor: DEVICE_ID }));
 
+    // Assert: the unlock is the row's own switch above the disclosure, never one of the capabilities.
+    expect(rendered).not.toMatch(/password/i);
+  });
+});
+
+/** The radio for one answer of "Phone or laptop?". */
+const formRadio = (renderer: ReactTestRenderer, form: string) =>
+  renderer.root.find(node => node.type === 'input' && node.props.type === 'radio' && node.props.value === form);
+
+describe('AddDeviceCard, phone or laptop', () => {
+  it('asks "Phone or laptop?" before a code is minted, with one plain sentence for the answer it holds', () => {
+    // Arrange, Act
+    const asPhone = card({ form: 'phone' });
+    const asLaptop = card({ form: 'laptop' });
+
     // Assert
-    expect(rendered).not.toMatch(/password|unlock/i);
+    should(marked(asPhone, 'data-pair-form', 'phone')).have.length(1);
+    expect(text(asPhone)).toContain('Phone or laptop?');
+    expect(text(asPhone)).toContain('A phone has no unlock screen: your phone’s own lock is the check.');
+    expect(text(asLaptop)).toContain('A laptop unlocks with a passkey first');
+    should(formRadio(asLaptop, 'laptop').props.checked).equal(true);
+    should(formRadio(asLaptop, 'phone').props.checked).equal(false);
+  });
+
+  it('reports the answer a press means, and does not ask again while a code is on screen', () => {
+    // Arrange
+    const asked: string[] = [];
+    const renderer = card({ onChooseForm: form => asked.push(form) });
+
+    // Act
+    run(() => formRadio(renderer, 'phone').props.onChange());
+
+    // Assert
+    should(asked).eql(['phone']);
+    should(marked(card({ invite: minted() }), 'data-pair-form')).be.empty();
+  });
+
+  it('says back which form the machine applied, reading a mint that names none as a laptop', () => {
+    // Arrange, Act
+    const phone = card({ invite: { ...minted(), form: 'phone' } });
+    const unnamed = card({ invite: minted() });
+
+    // Assert
+    should(marked(phone, 'data-invite-form')[0]?.props['data-invite-form']).equal('phone');
+    expect(text(phone)).toContain('A phone has no unlock screen');
+    should(marked(unnamed, 'data-invite-form')[0]?.props['data-invite-form']).equal('laptop');
+  });
+});
+
+describe('AddDeviceCard, the unlock switch on each device', () => {
+  const IPAD = device({ id: OTHER_DEVICE_ID, name: 'iPad' });
+  const unlockSwitch = (renderer: ReactTestRenderer, id: string) =>
+    switchIn(marked(renderer, 'data-device-unlock-switch', id)[0]);
+  const noteOf = (renderer: ReactTestRenderer, id: string): string =>
+    marked(renderer, 'data-device-unlock-note', id)[0]?.children.join('') ?? '';
+  const REMOTE = { hostLocal: false } as const;
+
+  it('shows every device its own switch, a record that says nothing reading as on', () => {
+    // Arrange, Act
+    const renderer = card({
+      view: view({ devices: [device({ unlock: false, form: 'phone' }), IPAD] }),
+    });
+
+    // Assert
+    should(unlockSwitch(renderer, DEVICE_ID)?.props['aria-checked']).equal(false);
+    should(unlockSwitch(renderer, OTHER_DEVICE_ID)?.props['aria-checked']).equal(true);
+    should(marked(renderer, 'data-paired-device-form', DEVICE_ID)[0]?.children.join('')).equal('Phone');
+    should(marked(renderer, 'data-paired-device-form', OTHER_DEVICE_ID)[0]?.children.join('')).equal('Laptop');
+    expect(noteOf(renderer, DEVICE_ID)).toContain('Off: its own screen lock is the check.');
+  });
+
+  it('says what a press means: turning it off is a patch, turning it on is a patch, and neither carries a credential', () => {
+    // Arrange
+    const asked: [string, DeviceUnlockPatch][] = [];
+    const renderer = card({
+      view: view({ devices: [device({ unlock: false }), IPAD] }),
+      onChangeDeviceUnlock: (id, patch) => asked.push([id, patch]),
+    });
+
+    // Act
+    run(() => unlockSwitch(renderer, DEVICE_ID)?.props.onClick());
+    run(() => unlockSwitch(renderer, OTHER_DEVICE_ID)?.props.onClick());
+
+    // Assert
+    should(asked).deepEqual([
+      [DEVICE_ID, { unlock: true }],
+      [OTHER_DEVICE_ID, { unlock: false }],
+    ]);
+  });
+
+  it('at the machine, turning any device off is offered with no sentence about it', () => {
+    // Arrange, Act
+    const renderer = card({ view: view({ devices: [device(), IPAD] }) });
+
+    // Assert
+    should(unlockSwitch(renderer, OTHER_DEVICE_ID)?.props.disabled).equal(false);
+    expect(noteOf(renderer, OTHER_DEVICE_ID)).not.toContain('passkey.');
+    expect(noteOf(renderer, OTHER_DEVICE_ID)).not.toContain('Turning this off');
+  });
+
+  it('remotely, only this device may turn its own off, and it says the passkey will be asked for', () => {
+    // Arrange, Act
+    const renderer = card({ view: view({ ...REMOTE, devices: [device(), IPAD] }) });
+
+    // Assert — a row that would be refused is dead, and says who can do it instead.
+    should(unlockSwitch(renderer, DEVICE_ID)?.props.disabled).equal(false);
+    expect(noteOf(renderer, DEVICE_ID)).toContain('Turning it off asks for your passkey.');
+    should(unlockSwitch(renderer, OTHER_DEVICE_ID)?.props.disabled).equal(true);
+    expect(noteOf(renderer, OTHER_DEVICE_ID)).toContain('done at the machine, or on that device with its own passkey');
+  });
+
+  it("remotely, turning another device's unlock ON stays live: a narrowing is free", () => {
+    // Arrange, Act
+    const renderer = card({ view: view({ ...REMOTE, devices: [device(), { ...IPAD, unlock: false }] }) });
+
+    // Assert
+    should(unlockSwitch(renderer, OTHER_DEVICE_ID)?.props.disabled).equal(false);
+  });
+
+  it('shows a refusal of the change on the device it was for', () => {
+    // Arrange, Act
+    const renderer = card({
+      view: view({ devices: [device(), IPAD] }),
+      grantFailure: { deviceId: OTHER_DEVICE_ID, failure: { message: 'needs your passkey', code: 'grant_forbidden' } },
+    });
+
+    // Assert
+    should(marked(renderer, 'data-device-grant-failure', OTHER_DEVICE_ID)).have.length(1);
+    should(marked(renderer, 'data-device-grant-failure', DEVICE_ID)).be.empty();
   });
 });
 
@@ -601,6 +739,8 @@ function fakeClient(world: {
   readonly revokeFailure?: unknown;
   readonly grantFailure?: unknown;
   readonly patches?: { readonly deviceId: string; readonly body: DeviceGrantsPatch }[];
+  readonly unlocks?: { readonly deviceId: string; readonly body: DeviceUnlockPatch }[];
+  readonly mintBodies?: string[];
   readonly calls?: string[];
   readonly rules?: unknown;
 }): PairingClientFactory {
@@ -637,7 +777,23 @@ function fakeClient(world: {
         };
         return schema.parse(current);
       }
+      if (path.endsWith('/unlock') && method === 'PATCH') {
+        const deviceId = decodeURIComponent(path.slice('/v1/pair/devices/'.length, -'/unlock'.length));
+        if (world.grantFailure !== undefined) throw world.grantFailure;
+        const body = JSON.parse(String(init?.body)) as DeviceUnlockPatch;
+        world.unlocks?.push({ deviceId, body });
+        current = {
+          ...current,
+          devices: current.devices.map(candidate =>
+            candidate.id === deviceId
+              ? { ...candidate, ...(body.unlock === undefined ? {} : { unlock: body.unlock }) }
+              : candidate,
+          ),
+        };
+        return schema.parse(current);
+      }
       if (path === '/v1/pair/code' && method === 'POST') {
+        world.mintBodies?.push(String(init?.body));
         if (world.mintFailure !== undefined) throw world.mintFailure;
         return schema.parse(minted());
       }
@@ -751,6 +907,78 @@ describe('AddDeviceSurface', () => {
     should(showed).equal(1);
     should(calls).deepEqual(['GET /v1/pair/devices', 'POST /v1/pair/code', `DELETE /v1/pair/code/${PAIRING_ID}`]);
     should(marked(surface, 'data-pair-code')).be.empty();
+  });
+
+  it('sends the form the person chose with the mint, starting from the prefill, never from the device itself', async () => {
+    // Arrange
+    const mintBodies: string[] = [];
+    let renderer: ReactTestRenderer | undefined;
+    await runAsync(async () => {
+      renderer = render(
+        <AddDeviceSurface
+          connection={connection()}
+          createClient={fakeClient({ mintBodies })}
+          now={() => NOW}
+          initialForm="phone"
+        />,
+      );
+    });
+    const surface = renderer as ReactTestRenderer;
+    should(formRadio(surface, 'phone').props.checked).equal(true);
+
+    // Act: mint on the prefill, then change the answer and mint again (after the first code is revoked).
+    await runAsync(async () => marked(surface, 'data-pair-mint')[0]?.props.onClick());
+    await runAsync(async () => marked(surface, 'data-pair-revoke-code')[0]?.props.onClick());
+    await runAsync(async () => marked(surface, 'data-pair-revoke-code-confirm')[0]?.props.onClick());
+    await runAsync(async () => formRadio(surface, 'laptop').props.onChange());
+    await runAsync(async () => marked(surface, 'data-pair-mint')[0]?.props.onClick());
+
+    // Assert
+    should(mintBodies).eql(['{"form":"phone"}', '{"form":"laptop"}']);
+  });
+
+  it('changes one device’s unlock against its own route and draws the list the daemon answered with', async () => {
+    // Arrange
+    const unlocks: { deviceId: string; body: DeviceUnlockPatch }[] = [];
+    let renderer: ReactTestRenderer | undefined;
+    await runAsync(async () => {
+      renderer = render(
+        <AddDeviceSurface connection={connection()} createClient={fakeClient({ unlocks })} now={() => NOW} />,
+      );
+    });
+    const surface = renderer as ReactTestRenderer;
+
+    // Act
+    await runAsync(async () => switchIn(marked(surface, 'data-device-unlock-switch', DEVICE_ID)[0])?.props.onClick());
+
+    // Assert
+    should(unlocks).eql([{ deviceId: DEVICE_ID, body: { unlock: false } }]);
+    should(switchIn(marked(surface, 'data-device-unlock-switch', DEVICE_ID)[0])?.props['aria-checked']).equal(false);
+  });
+
+  it('keeps the switch where it was and says why when the machine refused the change', async () => {
+    // Arrange
+    const refusal = Object.assign(new Error('turning off the unlock needs a passkey confirmation'), {
+      code: 'widen_step_up_required',
+    });
+    let renderer: ReactTestRenderer | undefined;
+    await runAsync(async () => {
+      renderer = render(
+        <AddDeviceSurface
+          connection={connection()}
+          createClient={fakeClient({ grantFailure: refusal })}
+          now={() => NOW}
+        />,
+      );
+    });
+    const surface = renderer as ReactTestRenderer;
+
+    // Act
+    await runAsync(async () => switchIn(marked(surface, 'data-device-unlock-switch', DEVICE_ID)[0])?.props.onClick());
+
+    // Assert
+    should(switchIn(marked(surface, 'data-device-unlock-switch', DEVICE_ID)[0])?.props['aria-checked']).equal(true);
+    should(marked(surface, 'data-device-grant-failure', DEVICE_ID)).have.length(1);
   });
 
   it('keeps a code on screen when the revoke failed, because it is still live on the machine', async () => {

@@ -18,16 +18,28 @@ describe('logins contract', () => {
     expect((await loginsConformance(() => fakeLogins([sampleLogin('work')]))).ok).toBe(true);
   });
 
-  test('the manifest declares fourteen routes (eleven reads and sign-ins, three reviewed change routes) under /v1/logins or /v1/models and the five login keys', () => {
-    expect(manifest.actions.routes).toHaveLength(14);
+  test('the manifest declares eighteen routes (thirteen reads and sign-ins, three reviewed change routes, the two token-login routes) under /v1/logins or /v1/models, the five login keys and the one machine.credentials key (antigravity)', () => {
+    expect(manifest.actions.routes).toHaveLength(18);
     expect(
       manifest.actions.routes.every(
         declared => declared.path.startsWith('/v1/logins') || declared.path.startsWith('/v1/models'),
       ),
     ).toBe(true);
-    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual(
-      LOGIN_KINDS.map(kind => `logins:${kind}`),
+    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : undefined}`)).toEqual(
+      // the five login keys, the doctor row for the login folders (`logins-store`), then the machine credential (Antigravity)
+      [...LOGIN_KINDS.map(kind => `logins:${kind}`), 'doctor.checks:undefined', 'machine.credentials:antigravity'],
     );
+  });
+
+  test('both token-login routes are person acts on fleet/configure, never stored, and audited', () => {
+    for (const key of ['POST /v1/logins/:loginId/token/start', 'POST /v1/logins/:loginId/token/code']) {
+      const declared = route(key);
+      expect(declared?.caller).toBe('person');
+      expect(String(declared?.capability?.capability)).toBe('fleet');
+      expect(declared?.capability?.axis).toBe('configure');
+      expect(declared?.noStore).toBe(true);
+      expect(declared?.audit).not.toHaveProperty('skip');
+    }
   });
 
   test('every sign-in route is a person act on fleet/configure, never stored', () => {
@@ -77,5 +89,23 @@ describe('logins contract', () => {
     expect(loginLoosening('a', budget(10), budget(5))).toEqual([]);
     expect(loginLoosening('a', {}, budget(5))).toEqual([]);
     expect(loginLoosening('a', undefined, budget(5))).toEqual([]);
+  });
+
+  test('the mark "allowed for automatic moves" loosens when turned on — a new file included — and never when turned off', () => {
+    const on = { allowAutoMove: true };
+    const off = { allowAutoMove: false };
+    expect(loginLoosening('a', {}, on)).toHaveLength(1);
+    expect(loginLoosening('a', off, on)).toHaveLength(1);
+    expect(loginLoosening('a', undefined, on)).toHaveLength(1);
+    expect(loginLoosening('a', {}, on)[0]).toContain('login "a" is allowed for automatic moves');
+    expect(loginLoosening('a', on, on)).toEqual([]);
+    expect(loginLoosening('a', on, off)).toEqual([]);
+    expect(loginLoosening('a', on, {})).toEqual([]);
+    expect(loginLoosening('a', on, undefined)).toEqual([]);
+    expect(loginLoosening('a', undefined, off)).toEqual([]);
+    // a mark and a raised budget are two sentences
+    expect(
+      loginLoosening('a', { budget: { daily: { hard: 5 } } }, { ...on, budget: { daily: { hard: 9 } } }),
+    ).toHaveLength(2);
   });
 });

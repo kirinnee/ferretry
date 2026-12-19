@@ -66,12 +66,22 @@ export const composeQuotedDraft = (draft: string, selection: string): string => 
   return `${draft.replace(/\s*$/u, '')}\n\n${block}`;
 };
 
+/** How a draft is delivered when it must not take the person's attention. */
+export interface ReplaceDraftOptions {
+  readonly focus?: boolean;
+  readonly note?: string;
+}
+
 /** A mounted composer, addressable by the daemon and ferret it belongs to. */
 export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
   readonly draft: () => string;
-  /** Replace the draft, then focus and put the caret at the end of it. */
-  readonly replaceDraft: (next: string) => void;
+  /**
+   * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
+   * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.
+   * `note` is a short line the box shows beside the draft until the person edits it (who put those words there).
+   */
+  readonly replaceDraft: (next: string, options?: ReplaceDraftOptions) => void;
 }
 
 const targets = new Map<string, ComposerQuoteTarget>();

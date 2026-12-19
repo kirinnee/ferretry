@@ -11,6 +11,16 @@ set -euo pipefail
 SNAPSHOT=0
 [ "${1:-}" = "--snapshot" ] && SNAPSHOT=1
 
+# A pre-release (tag vX.Y.Z-rc.N, cut from rebuild/5.0-after; cd.yaml's main-only job admits nothing else with a '-'):
+# its binaries carry the tag's own version, its notes are the one short hand-written page, and GoReleaser publishes it
+# as a GitHub pre-release (.goreleaser.yaml `prerelease: auto`) with no cask commit.
+PRERELEASE=0
+[ "${SNAPSHOT}" -eq 0 ] && [[ ${GITHUB_REF_NAME:-} == *-* ]] && PRERELEASE=1
+if [ "${PRERELEASE}" -eq 1 ]; then
+  # bump.sh restores packages/cli, packages/core/kernel and VERSION from HEAD first, then stamps the tag's version.
+  ./scripts/release/bump.sh "${GITHUB_REF_NAME}"
+fi
+
 # Prebuilt binaries go into prebuilt/ (survives GoReleaser's --clean, unlike dist/).
 echo "🔨 Compiling prebuilt Bun binaries into prebuilt/ ..."
 COMPILE_OUTDIR="prebuilt" ./scripts/release/compile.sh
@@ -33,7 +43,9 @@ fi
 
 # Release notes = this version's changelog section (diff of Changelog.md vs Changelog.old.md).
 echo "⚙️ Generating changelog diff ..."
-if [ ! -f Changelog.md ] || [ ! -f Changelog.old.md ]; then
+if [ "${PRERELEASE}" -eq 1 ]; then
+  cp docs/release-notes/prerelease.md IncrementalChangelog.md
+elif [ ! -f Changelog.md ] || [ ! -f Changelog.old.md ]; then
   touch IncrementalChangelog.md
 else
   set +e
@@ -44,6 +56,12 @@ else
 fi
 
 echo "📦 GoReleaser release (creates the GitHub release, commits the in-repo cask) ..."
-goreleaser release --clean --release-notes ./IncrementalChangelog.md
+if [ "${PRERELEASE}" -eq 1 ]; then
+  # bump.sh left three stamped files uncommitted, which GoReleaser's own validation would refuse. CI checked the tag
+  # out, so HEAD is the tag and nothing else in that validation can differ.
+  goreleaser release --clean --skip=validate --release-notes ./IncrementalChangelog.md
+else
+  goreleaser release --clean --release-notes ./IncrementalChangelog.md
+fi
 
 echo "✅ Release complete."

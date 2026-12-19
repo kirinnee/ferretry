@@ -19,6 +19,7 @@ nix/
 ├── packages.nix   # aggregate packages from registries
 ├── bun.nix        # pin Bun ahead of nixpkgs (the one owner of its version)
 ├── ferretry.nix   # build the shipped fy and fyd Bun executables
+├── bun-deps.hashes.d/ # the one owner of the Bun dependency hash (one file per digest, holding the hash)
 ├── env.nix        # group packages by purpose
 ├── shells.nix     # define dev environments
 ├── fmt.nix        # configure formatters (treefmt)
@@ -131,24 +132,41 @@ passed on every warm CI cache volume and failed only on a cold one: an intermitt
   prebuilds arrive as optional packages, so no lifecycle script runs. A test-only dependency
   therefore re-runs the install but leaves the hash alone.
 
-When the build reports a mismatch, take the `got:` hash into `outputHash`. Never rerun it away: the
-`got:` hash is the same on every builder, so a rerun that passes only found a stale cache.
+**One directory owns the hash, and it is looked up, not edited.** `nix/bun-deps.hashes.d/` holds one file per
+lockfile state: the file is named by the `installDigest` and contains just the `outputHash`. `nix/ferretry.nix` reads
+the file for the digest of the inputs as they are now. There is no `outputHash` literal and no second pin to keep in
+step ([Fact Ownership](../fact-ownership/index.md): one fact, one owner). A file for any other digest is never read, so
+stale and merged-in files are harmless, and a file that is not exactly an SRI hash reads as no entry. No file means
+`outputHash` is `lib.fakeHash`: the build fails with a mismatch whose `got:` hash is the one to record. Never rerun it
+away: the `got:` hash is the same on every builder, so a rerun that passes only found a stale cache.
 
-**A stale hash is caught in seconds, not in the build.** The digest in that name is also exposed as
-`ferretry-bun-deps`'s `installDigest`, and `nix/bun-deps.inputs` holds the digest `outputHash` was last
-taken at. `scripts/validate/bun-deps-hash.sh` (the `a-bun-deps-hash` hook, so pre-commit and the
-`gates` part of Quick Checks, which starts beside the Nix build and ends long before it) asks Nix for
-the digest of the inputs as they are now and fails when it differs from the pin. It never lists the
-inputs itself: it evaluates the one list in `nix/ferretry.nix`, so the check and the build cannot
-disagree about what counts. Change `bun.lock`, a manifest (other than `version`), a vendored file,
-the Bun version or the install command, and the hook fails with the steps to take:
+**Why one file per digest.** The merged result of two lockfile changes is a third state neither branch computed, so no
+merge rule can pick a correct single hash. A single edited line therefore conflicted on every pair of parallel lockfile
+PRs. An appended line under `merge=union` fixed that for `git merge` but not for GitHub, whose mergeability check
+ignores `.gitattributes` merge drivers: two PRs that each appended a line still showed `CONFLICTING` and needed a manual
+base merge. With a file per digest, two PRs with different lockfiles add different paths, which git (and GitHub)
+never see as a conflict, and no merge driver is needed.
 
-1. `nix build .#default --no-link`; it fails with `got: sha256-…`;
-2. put that hash in `outputHash` in `nix/ferretry.nix`;
-3. put the new digest (the hook prints it) in `nix/bun-deps.inputs`;
-4. build again, which must pass, and commit all of it together.
+**A missing file is caught in seconds, not in the build.** The digest in the dependency derivation's name is also its
+`installDigest`, and its `recordedHash` is the file's hash found for it (or `null`). `scripts/validate/bun-deps-hash.sh`
+(the `a-bun-deps-hash` hook, so pre-commit and the `gates` part of Quick Checks, which starts beside the Nix build
+and ends long before it) asks Nix for both and fails when there is none. It never lists the inputs itself: it evaluates
+the one list in `nix/ferretry.nix`, so the check and the build cannot disagree about what counts. Change `bun.lock`,
+a manifest (other than `version`), a vendored file, the Bun version or the install command and the hook fails naming
+the file to add and the one command that adds it:
 
-A change that leaves the hash alone (a test-only dependency) still needs step 3.
+```bash
+scripts/validate/bun-deps-hash.sh --refresh
+```
+
+It builds the dependencies (a missing file makes the build report the hash), takes the `got:` hash, writes
+`nix/bun-deps.hashes.d/<digest>` and stages it (a flake reads only what git knows), then deletes all but the newest 50
+files, by the commit that last touched each, so the directory stays bounded. It never commits or pushes: commit the
+file yourself. A change that leaves the hash alone (a test-only dependency) still gets its own file, with the same hash.
+
+**After a lockfile merge this failure is expected.** Two lockfile PRs merge without a conflict, but once one lands, the
+other's merged lockfile is a state nobody recorded, so its gate fails with exactly this message. Run the command above,
+commit the one file, and it is green. That replaces a conflict and a long re-queue with one command.
 
 ### nix/bun.nix — the pinned Bun
 
@@ -212,6 +230,12 @@ Nodes.
   outside `/nix/store`. `scripts/ci/test.sh` and `scripts/ci/build-pwa.sh` run it first, so every CI
   test lane and both PWA builds (`ci.yaml` `pwa-bundle`, `pwa-pages.yaml` `build`) refuse a drifted
   `PATH` before doing any work. The Pages release build must stay that script, not a bare `task`.
+- On Linux every shell also sets `FONTCONFIG_FILE` to a flake-built fonts configuration over DejaVu
+  (`nix/shells.nix`), so Chrome in the browser tiers has fonts on a host that has none; the same script
+  fails when it is missing. The file is **hermetic**: one `/nix/store` font root, no `<include>` of `/etc`,
+  no home, XDG or host font directory, so a font planted on the machine cannot change what the tests
+  measure. `scripts/validate/fonts-config.ts` (run by the guard) fails on any `<include>` or non-store
+  `<dir>`, and when `fc-list` resolves a font outside the store.
 - Do not add a tool to a workflow with `actions/setup-node` or rely on the image's Node. If a new
   script needs another runtime, add it to the flake and to the guard's list.
 

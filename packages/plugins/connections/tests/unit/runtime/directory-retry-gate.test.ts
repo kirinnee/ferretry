@@ -220,8 +220,11 @@ describe('every dial path asks the gate after its last await', () => {
 
 describe('a veto withdraws the discovered relay from everything the daemon promises', () => {
   /** Published carriers, the advertisement the pairing mint / doctor / `fyd --check` read, and the outbound permission. */
-  const promisesNothing = (half: ReturnType<typeof buildConnections>): void => {
-    expect(half.provides.connections.carriers()).toEqual([{ kind: 'direct', url: 'https://box.example' }]);
+  const promisesNothing = (half: ReturnType<typeof buildConnections>, relayOff = false): void => {
+    expect(half.provides.connections.carriers()).toEqual([
+      { kind: 'direct', url: 'https://box.example' },
+      ...(relayOff ? [{ kind: 'relay-off' as const }] : []),
+    ]);
     expect(half.provides.connections.advertisement().discoveredRelayUrl).toBeUndefined();
     expect(half.resolvers.relay()).toEqual([]);
   };
@@ -322,7 +325,7 @@ describe('a veto withdraws the discovered relay from everything the daemon promi
       await files.reload();
       await r.half().hooks['carriers:relay'].start(new FakeSessions(), new AbortController().signal);
       expect(r.sockets).toEqual([]);
-      promisesNothing(r.half());
+      promisesNothing(r.half(), true);
     } finally {
       await host.stop();
     }
@@ -363,7 +366,7 @@ describe('a configuration that cannot be read vetoes (the real config service)',
       await host.clock.advance(2_000);
       await flush();
       expect(r.sockets).toEqual([]);
-      expect(carrierKinds(r.half())).toEqual(['direct']);
+      expect(carrierKinds(r.half())).toEqual(['direct', 'relay-off']);
     } finally {
       await host.stop();
     }
@@ -400,7 +403,7 @@ describe('a configuration that cannot be read vetoes (the real config service)',
       await host.runJob('relay-discovery');
       await r.half().hooks['carriers:relay'].start(new FakeSessions(), new AbortController().signal);
       expect(r.sockets).toEqual([]);
-      expect(carrierKinds(r.half())).toEqual(['direct']);
+      expect(carrierKinds(r.half())).toEqual(['direct', 'relay-off']);
       expect(r.half().resolvers.relay()).toEqual([]);
     } finally {
       await host.stop();
@@ -410,42 +413,51 @@ describe('a configuration that cannot be read vetoes (the real config service)',
   const lastGood = 'relay:\n  - source: discovery\n';
   const broken = 'relay: [';
 
-  test('should dial the accepted last good discovery relay when the boot already starts with an invalid file', async () => {
+  test('should dial nothing, though a last good discovery list is in effect, when the boot already starts with an invalid file', async () => {
     const service = await realService(lastGood);
     service.fs.seed(`${home}/config/connections.yaml`, broken);
     await service.files.reload();
     expect(service.port.fileState(service.def)).toMatchObject({ state: 'invalid', inEffect: true });
-    const r = rig(async () => available, { port: service.port });
+    let reads = 0;
+    const r = rig(
+      async () => {
+        reads += 1;
+        return available;
+      },
+      { port: service.port },
+    );
     const host = await testHost({ plugins: [r.plugin] });
     try {
       await host.runJob('relay-discovery');
       await r.half().hooks['carriers:relay'].start(new FakeSessions(), new AbortController().signal);
-      expect(r.sockets).toHaveLength(1);
-      expect(r.sockets[0]).toContain('hosted.example');
+      expect(r.sockets).toEqual([]);
+      expect(reads).toBe(0);
+      expect(carrierKinds(r.half())).toEqual(['direct', 'relay-off']);
     } finally {
       await host.stop();
     }
   });
 
-  test('should recover and dial from the accepted last good list when the boot read was transient and the file is still the same broken one', async () => {
+  test('should never ask the directory, retries included, when the boot already starts with an invalid file', async () => {
     const service = await realService(lastGood);
     service.fs.seed(`${home}/config/connections.yaml`, broken);
     await service.files.reload();
     let reads = 0;
-    const r = rig(async () => (++reads === 1 ? transient : available), { port: service.port });
+    const r = rig(async () => (++reads, transient), { port: service.port });
     const host = await testHost({ plugins: [r.plugin] });
     try {
       await host.runJob('relay-discovery');
       await r.half().hooks['carriers:relay'].start(new FakeSessions(), new AbortController().signal);
-      await host.clock.advance(2_000);
+      await host.clock.advance(120_000);
       await flush();
-      expect(r.sockets).toHaveLength(1);
+      expect(r.sockets).toEqual([]);
+      expect(reads).toBe(0);
     } finally {
       await host.stop();
     }
   });
 
-  test('should dial nothing when the last good boot is followed by an explicit disable after boot', async () => {
+  test('should stay closed when a boot that started on an invalid file is followed by a valid edit', async () => {
     const service = await realService(lastGood);
     service.fs.seed(`${home}/config/connections.yaml`, broken);
     await service.files.reload();
@@ -461,7 +473,7 @@ describe('a configuration that cannot be read vetoes (the real config service)',
       await host.clock.advance(2_000);
       await flush();
       expect(r.sockets).toEqual([]);
-      expect(carrierKinds(r.half())).toEqual(['direct']);
+      expect(carrierKinds(r.half())).toEqual(['direct', 'relay-off']);
     } finally {
       await host.stop();
     }
@@ -481,7 +493,7 @@ describe('a configuration that cannot be read vetoes (the real config service)',
       expect(service.port.fileState(service.def)).toMatchObject({ state: 'invalid', inEffect: true });
       await r.half().hooks['carriers:relay'].start(new FakeSessions(), new AbortController().signal);
       expect(r.sockets).toEqual([]);
-      expect(carrierKinds(r.half())).toEqual(['direct']);
+      expect(carrierKinds(r.half())).toEqual(['direct', 'relay-off']);
       expect(r.half().resolvers.relay()).toEqual([]);
     } finally {
       await host.stop();

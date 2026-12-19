@@ -71,6 +71,12 @@ describe('InfoOverview', () => {
     expect(root.querySelector('[data-info-row="Pack"]')).toBeNull();
   });
 
+  it('shows no Label row for a ferret that carries an ownership label', async () => {
+    const root = await show({ ferret: ferretOf('f1', { title: 'Fix the login bug', label: 'warden' }) });
+    expect(row(root, 'Task')).toBe('Fix the login bug');
+    expect(root.querySelector('[data-info-row="Label"]')).toBeNull();
+  });
+
   it('says the worktree is unknown until read, and the main checkout once read with none matching', async () => {
     expect(row(await show(), 'Worktree')).toBe('Unknown');
     await mounted?.unmount();
@@ -168,7 +174,7 @@ describe('InfoOverview — About this ferret', () => {
     const button = must(root.querySelector<HTMLButtonElement>('[data-info-restart]'), 'restart');
     await interact(() => button.click());
     expect(button.textContent).toBe('Restarting…');
-    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
     await interact(() => finish());
     expect(button.textContent).toBe('Restart');
   });

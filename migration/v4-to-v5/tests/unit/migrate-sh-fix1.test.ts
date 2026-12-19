@@ -180,37 +180,39 @@ describe('P1-3: any config-check error other than the one credential diagnostic 
 });
 
 describe('P1-4: a manual-install rollback finishes after the owner restored v4', () => {
-  test('P1-4: refusal, owner restores the v4 programs, rerun: the second run completes and restarts v4', async () => {
-    const sb = await box({ casks: '' });
-    await sb.fake('brew', [{ match: 'list --cask', code: 1 }]);
-    await advance(sb, 'preflight');
-    await writeFile(sb.notes, (await sb.notesText()).replace('KIND=standalone', 'KIND=manual'));
-    for (const [phase, args] of [
-      ['baseline', ['--asks-open', '0']],
-      ['quiet', ['--owner-confirmed']],
-      ['backup', ['--owner-yes']],
-      ['convert', []],
-    ] as const) {
-      expect((await sb.run(phase, args)).code).toBe(0);
-    }
-    await sb.state('fy.version', '5.0.0\n');
-    await sb.state('fyd.version', '5.0.0\n');
-    expect((await sb.run('install')).code).toBe(0);
+  // 4.296.x is the v4 line the owner's machine runs (frozen until the cutover); 4.291.x stays accepted.
+  for (const restored of ['4.291.12', '4.296.0'])
+    test(`P1-4: refusal, owner restores the v4 programs (${restored}), rerun: the second run completes and restarts v4`, async () => {
+      const sb = await box({ casks: '' });
+      await sb.fake('brew', [{ match: 'list --cask', code: 1 }]);
+      await advance(sb, 'preflight');
+      await writeFile(sb.notes, (await sb.notesText()).replace('KIND=standalone', 'KIND=manual'));
+      for (const [phase, args] of [
+        ['baseline', ['--asks-open', '0']],
+        ['quiet', ['--owner-confirmed']],
+        ['backup', ['--owner-yes']],
+        ['convert', []],
+      ] as const) {
+        expect((await sb.run(phase, args)).code).toBe(0);
+      }
+      await sb.state('fy.version', '5.0.0\n');
+      await sb.state('fyd.version', '5.0.0\n');
+      expect((await sb.run('install')).code).toBe(0);
 
-    const first = await sb.run('rollback', ['--owner-yes']);
-    expect(first.code).toBe(1);
-    expect(first.err).toContain('by hand');
-    expect(await sb.notesText()).not.toContain('# rolled-back');
+      const first = await sb.run('rollback', ['--owner-yes']);
+      expect(first.code).toBe(1);
+      expect(first.err).toContain('by hand');
+      expect(await sb.notesText()).not.toContain('# rolled-back');
 
-    await sb.state('fy.version', '4.291.12\n'); // the owner restored the v4 programs, as told
-    await sb.state('fyd.version', '4.291.12\n');
-    const second = await sb.run('rollback', ['--owner-yes']);
-    expect(second.code).toBe(0);
-    expect(second.out).toContain('the v4 programs are back');
-    expect(await sb.notesText()).toContain('# rolled-back');
-    expect(await sb.calls()).toContain('fy daemon start');
-    expect(await readFile(join(sb.v4home, 'layout-version'), 'utf8')).toBe('2\n');
-  });
+      await sb.state('fy.version', `${restored}\n`); // the owner restored the v4 programs, as told
+      await sb.state('fyd.version', `${restored}\n`);
+      const second = await sb.run('rollback', ['--owner-yes']);
+      expect(second.code).toBe(0);
+      expect(second.out).toContain('the v4 programs are back');
+      expect(await sb.notesText()).toContain('# rolled-back');
+      expect(await sb.calls()).toContain('fy daemon start');
+      expect(await readFile(join(sb.v4home, 'layout-version'), 'utf8')).toBe('2\n');
+    });
 
   test('P1-4: a rerun while only fy (not fyd) is back is still refused', async () => {
     const sb = await box({ casks: '' });
@@ -424,6 +426,7 @@ describe('P1-8: a damaged or unreadable v5 secret store is a FAIL, even when the
       { match: 'board --project all --state open*', run: 'cat "$D/board-open.json"' },
       { match: 'board *', run: 'cat "$D/board-closed.json"' },
       { match: 'secret ls --json', out: '{"v":1,"health":"ready","secrets":[]}' },
+      { match: 'connector --json', run: 'cat "$D/connector.v5.json"' },
       { match: 'ask', out: 'no asks are waiting' },
       { match: 'doctor' },
     ]);
@@ -459,7 +462,7 @@ describe('P2: exact fyd tag, the ask parser, and no secret value ever on disk', 
       { match: 'doctor' },
     ]);
     const result = await sb.run('verify');
-    expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 1, the owner counted 0/);
+    expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 1 open/);
   });
 
   test('P2 transient secret: a baseline that dies right after the secret listing leaves no secret value on disk', async () => {

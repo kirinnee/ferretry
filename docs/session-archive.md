@@ -1,14 +1,62 @@
 # Session archive
 
-A daemon keeps every session it ever ran, and nearly all of them are finished. **Automatic archiving is off by
-default.** When enabled with a 24-hour age, finished autonomous sessions older than a day leave the live set: the
-session store's index and the live ferret list (`GET /v1/ferrets`). They are archived, not deleted, and
-`GET /v1/archived-sessions` lists them while the automatic pass is off too.
+A daemon keeps every session it ever ran, and nearly all of them are finished. **Automatic archiving is ON** (CORE-21):
+a finished autonomous ferret that ended more than **72 hours** ago leaves memory — its record leaves the ferret registry,
+the session store's index and the live ferret list (`GET /v1/ferrets`). It is archived, not deleted, and
+`GET /v1/archived-sessions` lists it. `config/retention.yaml` (`kinds.ferret.archiveAfter`) changes the age and `off` stops
+it; deleting an archived ferret is [docs/retention.md](retention.md) (`deleteAfter`, or `fy purge`).
 
-In 5.0 the saving is narrower than the name suggests: the ferret **registry** still holds every ferret's record, so
-whatever walks the registry (the ancestry snapshot, the restart drain, the sweeps, the roster other plugins read through
-Ferrets) still walks an archived ferret, as a stopped one. What the archive takes out is the session store's live index
-and the live list. See **Declared gaps**.
+**Boot reads only the live ferrets** (plus the lineage index, below): with 10,000 ended ferrets on disk the boot opens
+the records of the ones that are not archived and nothing else.
+
+## The lineage index
+
+An archived ferret's record leaves memory, but **who started whom does not**. A compact **lineage index** holds one small
+row for every ferret ever started — id, parent, mode, state, when it ended, archived — in `state/ferrets/lineage.sqlite`
+(a worker-db file with an append-only schema) and in a plain in-memory map (about 610 bytes a row in the JS heap, M: 6.1 MB
+at 10,000 ferrets; the file holds ~110 bytes of it). It is the **one authority for `mayTouch` and `isAncestorOf`**, so a
+live helper of an archived lead keeps exactly the reach and the grants it had. Every caller reaches it through the registry
+(`registry.mayTouch`) or through `FerretsApi.mayTouch` (Warden, Packs, Agenda routes, Usage, the conversation files menu,
+turns and compact-at, the Mailbox harness seam, forks, folder listing, restarts); Asks reads `leadOf` from it through
+`agenda.context`. **Fail closed:** an id the index does not know is touched by nobody, not even by itself.
+
+- **Boot** reads the index by keyset pages (it stops when a page does not advance), then the records of ferrets that are not
+  archived: both the index and the session store's archive record must say archived to skip one. With nothing archived (in the store AND in the database) the
+  index is not read, and a ferret a purge began on is never held, whatever the store says. Where they disagree the safe side wins: the index says archived but the store does not (a revive
+  that crashed) — the ferret is live; the store says archived but the index does not (an archive that crashed) — it is read
+  once and moved. **An index that cannot be read (CORE-79) never writes the database:**
+  every record on disk is read and held live this run (nothing can say which are archived), the log says so in one sentence,
+  and the durable mirror is **held, not attached**. While it is held, `flush` answers "not committed" (so no archive commit and
+  no purge tombstone is reported done), the archive and purge passes ask nothing (`due` and `dueDelete` answer a failure),
+  and an id the index does not know is touched by nobody. The index is read again **in the background** (1 s, doubling to a
+  60 s cap, forever; the daemon is up the whole time, and a read that fails part-way applies nothing). The first whole read
+  reconciles memory with the database **once**: a purge mark always wins (the row is kept; a record the daemon holds running is not evicted, and a `started` purge never removes
+  the files of a ferret the daemon holds: it answers `in_use` and leaves the tombstone for a later pass); an archived row wins over a ferret that is still
+  `stopped` in memory **and was not touched since the database archived it** (its record's `stateAt` is not after the row's
+  `archivedAtMs`; the record leaves memory, and the session store lets go of its index rows and each is announced as archived,
+  as the archive pass does); a stopped ferret whose record moved after that (a write started it and it ended again) is memory's,
+  written back like a revival; an archived row loses to a ferret that is running in memory (it was revived
+  meanwhile: the revival is written back and its `archive_info` cleared); a ferret started meanwhile is written back; a
+  database row whose ferret has no record is forgotten, a tombstone never. The declared residual: until that read, an archived
+  ferret whose files remain is held live in memory (and so is listed). A write that starts it revives it for real and wins the
+  reconcile; a write that moves no record (a pin, a mailbox note, a rename) leaves it `stopped` and untouched, so the reconcile
+  archives it again and the write is undone until the next one (no file is lost). The retry loop ends at once when the daemon stops.
+- **The pass** picks its ferrets from the index by end time — one indexed query, oldest end first, paged by a cursor kept
+  between passes, at most five pages a pass — so its cost is the due items, never the history. A kept ferret (pinned, on a
+  task, with an open agenda item) at the front never starves the ones behind it. The rule and the keep signals are
+  unchanged; a lead still leaves only after its helpers.
+- **Order (security):** the row that says archived is committed to the index's database before the record is evicted and
+  `FerretChanged` `archived` is announced. A crash in between leaves the ferret live. An index that cannot commit evicts
+  nothing. **The commit takes time, so every ferret is checked AGAIN right before it leaves:** one that a resume or prompt
+  put back running meanwhile (its row is reset to not archived), or that the session store no longer calls archived, is
+  un-marked, kept in memory and retained in the session store, and nothing is announced; the registry itself refuses to
+  evict a held record that is not `stopped`.
+- **Reads** of an archived ferret (`GET /v1/ferrets/:id`, a pin, the agenda context) are answered from its documents on
+  disk and bring nothing back. **A write brings it back:** a non-GET route naming it, a `FerretsApi` call that writes
+  (resume, attach, rename, the Mailbox harness seam, ...), or any write to its session files; the record is read by id,
+  once, however many writers race. The revival is announced once as `FerretChanged` `revived` (never `started`), after the
+  "no longer archived" row is committed to the lineage database (a commit that failed warns once and the announcement
+  follows the next commit); Board un-archives that ferret's open steps on it.
 
 ## What it does
 
@@ -17,15 +65,14 @@ and the live list. See **Declared gaps**.
      (`mode: interactive`) is never touched, whatever its age.
   2. It has **ended** (`completed`, `failed`, `stalled` or `stopped`) and records when (`finishedAt`). An ended
      session with no end time is kept: its age is not known.
-  3. It ended **at least 24 hours ago**.
+  3. It ended **at least 72 hours ago** (`archiveAfter`, from `retention.yaml`).
   4. Nothing outside it keeps it (below).
   5. Every session that names it as `parent` is itself archived or archivable in the same pass. A lead outlives its
      sub-ferrets in the live set.
 - **When unsure, it keeps the session.** A session whose documents cannot be read, and a keep signal that cannot be
   read, both keep it.
-- **Unknown is never "no parent".** A live session whose config cannot be read, or whose `parent` means nothing, has an
-  _unknown lineage_: whose child it is cannot be said, so any lead might be its lead. While one remains live,
-  the pass archives nothing, even if its state says it ended long ago. Recovering its lineage allows a later pass.
+- **Whose child a ferret is comes from the lineage index**, which has a row for every ferret: there is no "unknown lineage" to
+  guard against, and an id the index does not know is never offered to the rule.
 
 ## What keeps a session live
 
@@ -43,19 +90,23 @@ gaps**.)
 ## Where an archived session is
 
 **Nothing moves.** The session's directory stays under `state/sessions/<id>/` with its documents, journal, agenda,
-channel and media. The only new fact is one document, Ferrets' `archive.json` (`{ format: 1, sessions }`), written atomically: which ids
-have left, when, the agent name each answered to, and the index row each had. Archiving in place was chosen over moving directories because every
-subsystem that writes into a session directory (the agenda, the channel, the board's stamps) keeps working with no
-second path to teach it, a crash can never strand half a move, and losing the registry only makes every session live
-again at the next boot's reconcile — the safe direction.
+channel and media. **The lineage index is the only archive record** (CORE-20b; there is no `archive.json`): the ferret's
+lineage row carries the archived flag, and one small `archive_info` row beside it, in the same database and the same
+transaction, carries what an archived ferret keeps — when it left, the agent name it answered to, its configuration times
+(what the callsign hold is measured from) and the journal sequence it ended on. A revive or a purge deletes that row with
+the flag. Boot, the archive pass, a revive, the purge and every listing (`GET /v1/archived-sessions`, `fy send <name>`,
+the name hold) read the index in memory; none reads a document. Archiving in place was chosen over moving directories
+because every subsystem that writes into a session directory (the agenda, the channel, the board's stamps) keeps working
+with no second path to teach it, and a crash can never strand half a move. The "archived" row is committed to the database
+**before** the record leaves memory, and an index that cannot be read makes every session live again — the safe direction.
 
 An archived session is **out of**: the session store's index and the live ferret list, `GET /v1/ferrets` (a stopped ferret is in
 exactly one of `GET /v1/ferrets` and `GET /v1/archived-sessions`; one whose record says it is running is listed live even
 while the archive still names it, see **Coming back**). Nothing is deleted to do it: the list leaves out what the archive
 document names for a stopped ferret, so a revival puts it back with no other write.
 
-An archived session is **still in** the ferret registry (its record is untouched) and therefore in every walk of the
-registry — see **Declared gaps**.
+An archived session is **out of** the ferret registry's memory too (its record, details and wait are dropped; its lineage row
+stays) and so out of every walk of the registry. Its record on disk is untouched.
 
 An archived session **still answers**:
 
@@ -64,14 +115,14 @@ An archived session **still answers**:
 - Task links and the app's "open session": they name the id, and the id resolves.
 - `findSession`: an archived id is a session that exists, so references to it (a task's owner, an agenda owner) do not
   go stale.
-- A name: the registry keeps each session's agent name, so `fy history <name>` finds it and `fy send <name>` resumes it,
+- A name: the lineage index keeps each archived session's agent name, so `fy history <name>` finds it and `fy send <name>` resumes it,
   as they did when it was live, with no read of its documents.
 
 ## What the archive deliberately still honours
 
 Three facts were derived from the live list, and would have changed silently when a session left it:
 
-- **Callsigns.** A name is held for five days after its session ends. The registry keeps the configuration times that
+- **Callsigns.** A name is held for five days after its session ends. The lineage index keeps the configuration times that
   hold is measured from, so an archived session keeps its name for the same five days and `fy send <name>` never meets
   a second session of that name.
 - **Analytics.** Ingestion forgets a stored row whose session is not in its candidate list. Archived sessions are named to
@@ -88,9 +139,9 @@ updated. That covers resume, revive, send and any other path that writes the ses
 one of them: it writes only the ferret's registry record (`working`), and the session's documents follow the registry
 afterwards, on their own lane. `GET /v1/ferrets` therefore does not wait for that write: it leaves out an archived ferret
 only while its record says **stopped**, so a ferret that is starting, working or idle is always listed, whatever the
-archive says. The live index row is rebuilt first, then the registry entry is removed. If rebuilding any session or
-ancestor fails, archive membership stays available for retry. Retention also repairs a missing live row when the
-session has no registry entry, so a retry can recover an incomplete restoration.
+archive says. The live index row is rebuilt first, then the archived flag (and its `archive_info` row) is cleared in the lineage database. If
+rebuilding any session or ancestor fails, archive membership stays available for retry. Retention also repairs a missing live
+row when the session is no longer archived, so a retry can recover an incomplete restoration.
 
 **Pinning an archived ferret also restores live membership** (`POST /v1/ferrets/:id/pin`), including its ancestors,
 through the same idempotent storage revival path, after the pin is saved. The journal index is rebuilt, so the ferret
@@ -105,17 +156,15 @@ signals (below), not by the publisher.
 
 ## When it runs
 
-The following schedule runs only after explicitly enabling the automatic pass (see **Setting**). The owner plans to
-enable it on **2026-11-07**, after a clean day; that is a rollout plan, not a scheduled or automatic activation.
+The schedule runs unless `archiveAfter` is `off` (see **Setting**).
 
-- **One kernel job**, `ferrets.archive-pass`, ticks every 60 seconds and runs a pass only when one is **due**: at once the
-  first time, an hour after a pass that finished everything, and an hour after a pass that failed (every session it did not
-  finish stays live). There is no dynamic timer: a pass can never be overtaken by its own next tick, and a tick that is
-  not due reads nothing.
+- **The kernel's retention job** (docs/retention.md) ticks every 60 seconds, asks the ferret kind for what is **due** by the
+  cutoff `now - archiveAfter` (one indexed query of the lineage index, never a walk) and archives each, one by one, with
+  the checks below. Ferrets owns no timer, no pass and no setting: a ferret leaves the minute it is old enough and not kept.
 - **Bounded**: at most 200 sessions a pass. A pass that left qualifying sessions behind is followed one tick (a minute) later, not
   an hour later, so a first run over two thousand sessions finishes in a few passes without holding the event loop.
 - Documents are read paced (25 at a time, the loop handed back between batches) and through the storage's document
-  cache. The registry is normally written once per pass; a canceled commit or late revival writes its correction.
+  cache. The lineage database is normally written once per pass; a canceled commit or late revival writes its correction.
 - Archiving holds the lineage root gates and sessions' lanes and re-reads each one as it is **now** before it goes, so a session revived
   between the decision and the act stays live.
 - That check is of the **whole group**, not of each session alone. At the commit boundary the roster is rebuilt (the
@@ -136,12 +185,12 @@ enable it on **2026-11-07**, after a clean day; that is a rollout plan, not a sc
   the stale gate and queues again. Four unsuccessful acquisitions stop with an explicit retry error; a later archive
   pass can retry, so continual reparenting cannot trap a pass in a retry loop.
 - The keep signals are also checked after the commit, with no document lanes held, to reconcile a signal that landed
-  during registry IO. That re-check, a write and a pin are the only revivals in 5.0 (Board and Agenda publish none).
-- The registry is changed by a **read-modify-write inside its own queue**: the new map is derived from the registry as
-  it is when the change's turn comes, then written durably, then published. A revival and an archive pass on different
-  sessions therefore never overwrite one another's change.
+  during the commit. That re-check, a write and a pin are the only revivals in 5.0 (Board and Agenda publish none).
+- The archive record is changed **one turn at a time, in the store's own queue**: a change is applied to the lineage index as it
+  is when the turn comes, and the turn ends when the database has COMMITTED it (a commit that fails un-marks everything and
+  archives nothing). A revival and an archive pass on different sessions therefore never overwrite one another's change.
   Reconciliation and full index rebuilds use that same lane after taking their document barrier, so neither can
-  erase a live row between restoration and registry removal. Retention takes no document lanes and remains safe
+  erase a live row between restoration and the flag being cleared. Retention takes no document lanes and remains safe
   when a board publisher already holds them.
 - Archiving **closes the file watches** held on the session's marker, config and state documents and recounts the
   cache and watch bound for the smaller live set. A later read of an archived session may watch again, within the bound.
@@ -156,20 +205,24 @@ enable it on **2026-11-07**, after a clean day; that is a rollout plan, not a sc
 
 ## Setting
 
-One file, `config/archive.yaml` (the app and `fy config` edit it like any other config file):
+One file, `config/retention.yaml` (the app and `fy config` edit it like any other config file); the ferret kind's key is
+`kinds.ferret.archiveAfter`:
 
 ```yaml
-afterHours: 24
+format: 1
+kinds:
+  ferret: { archiveAfter: 24h }
 ```
 
-| Value           | Meaning                                                                                 |
-| --------------- | --------------------------------------------------------------------------------------- |
-| `afterHours: N` | Whole hours (1 or more) a finished autonomous ferret stays live; `24` is the daily age. |
-| absent, `off`   | **Default off**: no pass runs; existing archives remain readable and revivable.         |
+| Value               | Meaning                                                                                |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| `archiveAfter: 24h` | Whole hours or days a finished autonomous ferret stays live; `72h` is the default.     |
+| absent              | **72 hours** (on): a finished autonomous ferret leaves memory 72 hours after it ended. |
+| `off`               | Nothing more is archived; existing archives remain readable and revivable.             |
 
-It is read at every tick of the archive job, so an edit takes effect within a minute, and a bad value is refused by the
-config writer (the last good file stays in effect). No edit of it widens authority or spend, so none is held for the owner.
-It replaces the `FYD_SESSION_ARCHIVE_AFTER_HOURS` variable: no plugin reads the environment.
+It is read at every tick of the retention job, so an edit takes effect within a minute, and a bad value is refused by the
+config writer (the last good file stays in effect). `archiveAfter` never destroys anything, so no edit of it is held; only
+`deleteAfter` is. It replaces `archive.yaml` and the `FYD_SESSION_ARCHIVE_AFTER_HOURS` variable: no plugin reads the environment.
 
 **Board and Agenda must both have answered.** A pass runs only while Board (which ferrets own or hold a task still in
 flight) and Agenda (which ferrets have an open agenda item) have each contributed their half of the `session.archive-keeps`
@@ -207,9 +260,21 @@ leaves, so a standing Ferrets would refuse is a rejection there too (keep live).
   `GET /v1/ferrets` and `GET /v1/ferrets/:id` (`{ sections }`, kept 5 s, as today) compare the instruction entries a
   launch tells a ferret (the words, by fingerprint); a section a switch turns on (hypermedia, Pack, Agenda, Lessons) or an
   account's own variables are not. `GET /v1/restarts` asks afresh on every request, as today.
-- **The registry still holds an archived ferret.** Its record stays (that is what keeps it reversible), so the
-  registry-walking jobs (the ancestry snapshot, the restart drain, the sweeps) and the roster other plugins read through
-  Ferrets still see it as a stopped ferret. Only `GET /v1/ferrets` and the session store's index leave it out.
+- **Listing an archived ferret's work folder answers "unknown"**: the folder is in its record, which is not in memory.
+- **An archived ferret's index row is gone, only its few facts stay**: the name, the configuration times and the journal sequence
+  live in the lineage index (about 100 bytes per archived ferret, in memory); the ferret records themselves are gone. An
+  archived ferret's view reports that sequence and no journal fingerprint.
+- **A v4 `archived-sessions.json` becomes lineage rows**: the one-time v4 → v5 converter writes each archived ferret into
+  `state/ferrets/lineage.sqlite` (the archived flag and its `archive_info`, with the daemon's own statements), so it arrives
+  archived and nothing else is converted into an archive document.
+- **Restart by NAME or id of an archived ferret** brings it back first (after the lineage check, so only a caller that may
+  touch it does), then answers as for any stopped ferret ("not running"). **Signal by name** resolves the name but does not
+  revive it (it runs through the in-process resolver, not a route); `fy resume` / `fy send` do.
+- **Warden's auto-revive reads a lead missing from the fleet list as stopped.** The fleet list leaves out an archived lead,
+  so its dead helper is not auto-revived under it (an archived ferret is a stopped one). A lead gone for good reads the same.
+- **A damaged lineage row is dropped, never read as a lead:** a `parent` that is not a ferret id drops the whole row (the
+  ferret is then unknown to the index, touched by nobody, and its record is read at boot). An index that fails part-way
+  clears what it had read, so the boot reads every record and evicts nothing.
 - **Board and Agenda do not revive.** A task or an agenda item attached to an archived ferret does not bring it back
   (above); a write or a pin does. Today a task write (`fyd.ts:2087`) and an agenda ledger write (`fyd.ts:9746`) both
   revived the session and its leads; that is NOT carried, because it needs a retain or revive port in Ferrets' contract,
@@ -218,8 +283,8 @@ leaves, so a standing Ferrets would refuse is a rejection there too (keep live).
 - **A quarantined task keeps nobody.** A task Board cannot read is not in its snapshot, so it is not answered and keeps
   nobody, as today. Agenda's unparsed entries, by contrast, keep their ferret (above), so the two treat damaged data
   differently: Board's way keeps the archive working while any task is quarantined.
-- **A switched-off Board or Agenda stops the archive quietly.** `config/plugins.yaml` can turn either plugin off; no pass
-  then runs (fail safe), and only a debug log says so, so an owner who names `afterHours` sees nothing happen.
+- **A switched-off Board or Agenda stops the archive quietly.** Board and Agenda are off unless `config/plugins.yaml` says `work: on`, and it can turn either off on its own line; no pass
+  then runs (fail safe), and only a debug log says so, so an owner who sets `archiveAfter` sees nothing happen.
 - **Who answers is not checked.** The hook says which KIND of keep a contribution is, not which plugin sent it: the
   kernel names no contributor, so any plugin that contributes `kind: 'board'` counts as Board for "both have answered".
   It cannot remove the real Board's keeps (the answers are a union), but it can let passes run while the real Board is
@@ -239,22 +304,24 @@ leaves, so a standing Ferrets would refuse is a rejection there too (keep live).
   reclaim if disk matters.
 - **No reclaim of the session's own weight**: archiving takes a session out of the live set. It does not delete
   directories, transcripts, worktrees or panes.
-- **Memory**: the registry holds one small row per archived session in memory. It is a few hundred bytes each, against
-  the full index (event pointers included) that it replaces.
+- **Memory**: an archived ferret costs its lineage row (~610 B in the heap, M) and the session store's archive row, against the
+  full record, summary, details and index rows it had.
 
 ## Where it is in the code
 
-| Part                              | File                                                                                  |
-| --------------------------------- | ------------------------------------------------------------------------------------- |
-| The rule (pure)                   | `packages/core/ferrets/daemon/lib/session/archive/policy.ts`                          |
-| Keep signals                      | `.../archive/keeps.ts`, `.../archive/open-tasks.ts`                                   |
-| The pass                          | `.../archive/service.ts`                                                              |
-| The registry document             | `.../archive/registry.ts`                                                             |
-| Archive, revive, fallback reads   | `packages/core/ferrets/daemon/adapters/storage/session-storage.ts`                    |
-| The session ports and the factory | `packages/core/ferrets/daemon/adapters/session/archive/`                              |
-| `GET /v1/archived-sessions`       | `packages/core/ferrets/daemon/lib/runtime/mounts/session-archive.ts`                  |
-| The job, the answer parsing       | `packages/core/ferrets/daemon/modules/archive.ts`                                     |
-| The keep hook                     | `packages/core/ferrets/contract/hooks/session-archive-keeps.hook.ts` (`ArchiveKeeps`) |
-| The live list and the pin revival | `packages/core/ferrets/daemon/index.ts`                                               |
-| Board's half of the keep hook     | `packages/plugins/board/daemon/adapters/archive-keeps.ts`                             |
-| Agenda's half of the keep hook    | `packages/plugins/agenda/daemon/lib/archive-keeps.ts`                                 |
+| Part                              | File                                                                                                      |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| The rule (pure)                   | `packages/core/ferrets/daemon/lib/session/archive/policy.ts`                                              |
+| Keep signals                      | `.../archive/keeps.ts`, `.../archive/open-tasks.ts`                                                       |
+| The pass                          | `.../archive/service.ts`                                                                                  |
+| Who is archived (the one record)  | `.../lib/registry/archive-membership.ts` over the lineage index (`archive_info` table)                    |
+| The lineage index and its store   | `.../lib/registry/lineage-index.ts`, `lineage-store.ts`, `lineage-schema.ts`, `workers/lineage.worker.ts` |
+| Boot, revive, archived reads      | `.../lib/registry/roster-load.ts`, `ferret-disk.ts`, `archived-access.ts`                                 |
+| Archive, revive, fallback reads   | `packages/core/ferrets/daemon/adapters/storage/session-storage.ts`                                        |
+| The session ports and the factory | `packages/core/ferrets/daemon/adapters/session/archive/`                                                  |
+| `GET /v1/archived-sessions`       | `packages/core/ferrets/daemon/lib/runtime/mounts/session-archive.ts`                                      |
+| The job, the answer parsing       | `packages/core/ferrets/daemon/modules/archive.ts`                                                         |
+| The keep hook                     | `packages/core/ferrets/contract/hooks/session-archive-keeps.hook.ts` (`ArchiveKeeps`)                     |
+| The live list and the pin revival | `packages/core/ferrets/daemon/index.ts`                                                                   |
+| Board's half of the keep hook     | `packages/plugins/board/daemon/adapters/archive-keeps.ts`                                                 |
+| Agenda's half of the keep hook    | `packages/plugins/agenda/daemon/lib/archive-keeps.ts`                                                     |

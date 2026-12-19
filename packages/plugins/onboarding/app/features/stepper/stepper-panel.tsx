@@ -3,13 +3,23 @@
  * button goes to the place that already does that job (a Settings tab, the new-ferret page, the unlock); this panel
  * owns no form of its own.
  */
-import { daemonOfClient, daemonSettingsHref, useEveryDaemon, useOptionalRouter, useScreenHref } from '@ferretry/app';
+import {
+  daemonOfClient,
+  daemonSettingsHref,
+  useEveryDaemon,
+  useOptionalRouter,
+  useScreenHref,
+  useSetupHold,
+} from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useMemo } from 'react';
 import { stepsHref } from '../../views/steps-screen.tsx';
-import { addProjectHref, projectAction } from './project-action.ts';
+import { addProjectHref, continueConversationHref, projectAction } from './project-action.ts';
 import { StepperView, type StepperAction } from './stepper-view.tsx';
 import { useStepper } from './use-stepper.ts';
+
+/** This panel as the layout names it (`<plugin>.<panel>`), which is how the machine's page knows who holds it. */
+const STEPPER_PANEL = 'onboarding.first-run-stepper';
 
 export function createStepperPanel(client: PluginClient) {
   return function StepperPanel(): ReactNode {
@@ -17,7 +27,7 @@ export function createStepperPanel(client: PluginClient) {
     const row = useEveryDaemon().find(candidate => candidate.daemon === daemon);
     const router = useOptionalRouter();
     const screenHref = useScreenHref();
-    const reading = useStepper(client, daemon ?? '', row?.locked ?? false);
+    const reading = useStepper(client, daemon ?? '', row?.locked ?? false, undefined, row?.testInstance !== undefined);
     const current = reading.steps?.find(step => step.state === 'current');
     const action = useMemo((): StepperAction | undefined => {
       if (daemon === undefined || current === undefined) return undefined;
@@ -46,14 +56,16 @@ export function createStepperPanel(client: PluginClient) {
           const projects = screenHref(daemon, 'projects', 'projects');
           return projectAction(
             go(projects === undefined ? undefined : addProjectHref(projects)),
-            go(screenHref(daemon, 'conversation', 'links')),
+            go(continueConversationHref(screenHref, daemon)),
           );
         }
         default:
           return undefined;
       }
     }, [daemon, current, row, router, screenHref]);
+    // While setup is open this rail HOLDS the machine's page: it is all the page draws, and no banner shows (`@ferretry/app`).
+    useSetupHold(daemon, STEPPER_PANEL, reading.open);
     if (daemon === undefined || !reading.visible || reading.steps === undefined) return null;
-    return <StepperView action={action} onDismiss={reading.dismiss} steps={reading.steps} />;
+    return <StepperView action={action} onDismiss={reading.dismiss} onSkip={reading.skip} steps={reading.steps} />;
   };
 }

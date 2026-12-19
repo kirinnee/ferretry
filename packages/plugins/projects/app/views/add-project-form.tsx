@@ -29,11 +29,14 @@
  */
 
 import type { RegisterProjectRequest } from '../../contract/index.ts';
-import { FolderPlus, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { FolderPlus, TriangleAlert } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useRef } from 'react';
-import { cn } from '@ferretry/app/ui';
+import { cn, Spinner } from '@ferretry/app/ui';
+import { HomeFolderWarning } from './home-folder-warning.tsx';
 import {
+  BROAD_ROOT_WARNING,
   CLONE_PATIENCE,
+  isBroadRootSpelling,
   NEW_FOLDER_ONE_LEVEL,
   PROJECT_REGISTRATION_MODES,
   type ProjectRegistrationDraft,
@@ -95,6 +98,9 @@ export function AddProjectForm({ draft, onDraftChange, onSubmit, onCancel, statu
   const busy = status?.phase === 'submitting';
   const cloning = busy && status.request.kind === 'clone';
   const ready = verdict.request !== null && !busy;
+  // The folder the daemon refused as the home folder, to be sent again only if the person says so.
+  const refusedRequest = status?.phase === 'refused' && status.home === true ? status.request : null;
+  const refusedHome = refusedRequest?.kind === 'existing-folder' ? refusedRequest : null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -211,7 +217,27 @@ export function AddProjectForm({ draft, onDraftChange, onSubmit, onCancel, statu
 
       {draft.mode === 'clone' && <p className="m-0 text-meta leading-base text-warn">{CLONE_PATIENCE}</p>}
 
-      <Refusal status={status} />
+      {/* Registering the disk or a home is allowed; what it means is said BEFORE the button, not after. */}
+      {draft.mode === 'existing-folder' && isBroadRootSpelling(draft.path) && (
+        <p
+          className="m-0 flex items-start gap-xs text-meta leading-base text-warn"
+          role="status"
+          data-project-broad-warning=""
+        >
+          <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+          <span>{BROAD_ROOT_WARNING}</span>
+        </p>
+      )}
+
+      {refusedHome !== null ? (
+        <HomeFolderWarning
+          busy={busy}
+          onPickInside={() => pathField.current?.focus()}
+          onUseAnyway={() => onSubmit({ ...refusedHome, confirmHome: true })}
+        />
+      ) : (
+        <Refusal status={status} />
+      )}
 
       {verdict.problem !== null && (
         <p className="m-0 text-meta leading-base text-err" data-project-draft-problem="">
@@ -227,11 +253,7 @@ export function AddProjectForm({ draft, onDraftChange, onSubmit, onCancel, statu
 
       <div className="flex flex-wrap items-center gap-sm">
         <button type="submit" className="kt-btn min-h-control" data-variant="primary" disabled={!ready}>
-          {busy ? (
-            <LoaderCircle className="animate-spin motion-reduce:animate-none" size={14} aria-hidden="true" />
-          ) : (
-            <FolderPlus size={14} aria-hidden="true" />
-          )}
+          {busy ? <Spinner size={14} wait /> : <FolderPlus size={14} aria-hidden="true" />}
           {busy ? 'Registering…' : 'Register project'}
         </button>
         <button type="button" className="kt-btn min-h-control" onClick={onCancel} disabled={busy}>

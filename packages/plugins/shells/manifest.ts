@@ -167,9 +167,12 @@ export default definePlugin({
 
   // "Without nix on the machine, Shells says so in onboarding and ferrets use the machine's tools" (§4.9): one daemon
   // page that skips itself when nix is found.
-  onboarding: [{ id: 'nix', title: 'Shells', order: 80, side: 'daemon', group: 'Shells', stepHost: true }],
+  onboarding: [
+    { id: 'nix', title: 'Shells', order: 80, side: 'daemon', group: 'Shells', stepHost: true, asked: false },
+  ],
   doctor: ['shells-nix'],
 
   // nix fetches flake inputs itself, so no host is reachable through `kernel.fetch`; the build runs under `nix`.
-  permissions: { roots: [], network: [], spawn: ['nix'], secrets: [] },
+  // `which` and `printenv`: `nix` is looked for by absolute folder (`daemon/lib/nix-locations.ts`) and then run by that path.
+  permissions: { roots: [], network: [], spawn: ['nix', 'printenv'], secrets: [], which: true },
 });

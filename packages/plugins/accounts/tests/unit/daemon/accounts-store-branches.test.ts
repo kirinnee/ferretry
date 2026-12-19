@@ -312,6 +312,35 @@ describe('an account’s handle changing', () => {
     ]);
   });
 
+  it('should keep the committed change when the defaults file cannot follow it, and ask again on the next change', async () => {
+    const w = world();
+    const asked: (readonly AccountDefaultsRepoint[])[] = [];
+    let failing = true;
+    w.directory.followDefaultsWith(async changes => {
+      asked.push(changes);
+      if (failing) throw new Error('the defaults file could not be rewritten');
+    });
+    await w.directory.putAccount('GITHUB', { label: 'GitHub' });
+
+    // The follower failed on a committed create: the change is not thrown away and the failure does not escape.
+    should(asked.at(-1)).eql([{ kind: 'fresh', handle: 'GITHUB' }]);
+    should((await w.directory.list()).accounts.map(account => account.id)).eql(['GITHUB']);
+
+    const renamed = await w.directory.renameAccount('GITHUB', 'GH');
+
+    should(renamed).match({ id: 'GH', label: 'GitHub' });
+    should((await w.directory.list()).accounts.map(account => account.id)).eql(['GH']);
+    should(asked.at(-1)).eql([
+      { kind: 'fresh', handle: 'GH' },
+      { kind: 'rename', from: 'GITHUB', to: 'GH' },
+    ]);
+
+    // A failure leaves nothing stuck: once the file can be written the next change is followed normally.
+    failing = false;
+    await w.directory.putAccount('OTHER', { label: 'Other' });
+    should(asked.at(-1)).eql([{ kind: 'fresh', handle: 'OTHER' }]);
+  });
+
   it('should answer a rename to the same handle with the account as it is, and write nothing', async () => {
     const w = world();
     await w.directory.putAccount('GITHUB', { label: 'GitHub' });

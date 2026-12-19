@@ -14,13 +14,18 @@ import {
   type ReadPress,
   useContextRead,
 } from '@ferretry/app/ui';
+import { Plus } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { type McpClient, readMachineMcpServers } from '../lib/client.ts';
+import { useRuntimeNames } from '../lib/runtime-names.ts';
 import { useMcpSignIns } from '../lib/use-sign-ins.ts';
+import { AddMcpDialog } from './add-mcp-dialog.tsx';
+import { McpAppsSwitch } from './mcp-apps-switch.tsx';
 import { type McpChip, MCP_SEARCH_LABEL, mcpChips, sortedMcpServers, visibleMcpServers } from '../lib/mcp-model.ts';
 import './mcp.css';
 import { MACHINE_NAME } from './servers-panel.tsx';
 import { McpSignInSection } from './sign-in-section.tsx';
+import { McpTrustSection } from './trust-section.tsx';
 import { McpServerDetails } from './server-details.tsx';
 import { McpServerRow, useMcpServerActions } from './server-row.tsx';
 
@@ -36,6 +41,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
     [client],
   );
   const { load, reload, refresh } = useContextRead(loader, true);
+  const runtimeNames = useRuntimeNames(client);
   const actions = useMcpServerActions(
     { client, machineName: MACHINE_NAME, now, ...(origin === undefined ? {} : { origin }) },
     refresh,
@@ -45,6 +51,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
   const authority = useChangeAuthority(client);
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<McpChip>('all');
+  const [adding, setAdding] = useState(false);
 
   if (load.kind === 'failed')
     return (
@@ -56,8 +63,13 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
   const servers = sortedMcpServers(load.value.servers);
   const chips = mcpChips(servers, query, actions.checks, nowMs);
   const visible = visibleMcpServers(servers, query, chip, actions.checks, nowMs);
-  const total = visibleMcpServers(servers, '', chip, actions.checks, nowMs).length;
+  // Every server the machine has, whatever chip is on: a chip that shows none is not a machine that has none.
+  const total = servers.length;
   const chipLabel = chip === 'all' ? 'All' : 'Needs attention';
+  const emptyCopy =
+    total > 0 && chip === 'attention' && query.trim() === ''
+      ? 'No servers need attention.'
+      : contextEmptyCopy('No runtime on this machine sees an MCP server.', total, query, chipLabel);
 
   return (
     <section aria-label="MCP servers" className="flex min-w-0 flex-col gap-sm" data-settings="mcp">
@@ -65,6 +77,20 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
         An MCP server gives a ferret more tools. These are the servers any runtime on this machine sees; Check connects
         to one the way a ferret would and lists its tools.
       </p>
+      <McpAppsSwitch client={client} />
+      {authority?.kind === 'refused' ? null : (
+        <div>
+          <button
+            className="fy-mcp-link inline-flex items-center gap-1 text-meta"
+            data-mcp-add=""
+            onClick={() => setAdding(true)}
+            type="button"
+          >
+            <Plus aria-hidden="true" size={13} />
+            Add…
+          </button>
+        </div>
+      )}
       <div className="min-w-0 max-w-[28rem]">
         <ContextFilterBar
           searchLabel={MCP_SEARCH_LABEL}
@@ -81,9 +107,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
         </p>
       ))}
       {visible.length === 0 ? (
-        <ContextNote>
-          {contextEmptyCopy('No runtime on this machine sees an MCP server.', total, query, chipLabel)}
-        </ContextNote>
+        <ContextNote>{emptyCopy}</ContextNote>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0" data-context-list="mcp">
           {visible.map(server => {
@@ -92,7 +116,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
               <li key={server.id} className="border-b border-border-soft" data-context-mcp={server.name}>
                 {/* A server with its own sign-in section leaves Sign in to that section. */}
                 <McpServerRow server={server} actions={actions} nowMs={nowMs} offerSignIn={!section} />
-                <McpServerDetails server={server} />
+                <McpServerDetails server={server} names={runtimeNames} />
                 {section && server.signIn !== undefined ? (
                   <McpSignInSection
                     client={client}
@@ -111,6 +135,16 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
         </ul>
       )}
       {actions.sheet}
+      <McpTrustSection client={client} canChange={authority?.kind !== 'refused'} />
+      {adding ? (
+        <AddMcpDialog
+          client={client}
+          onClose={() => {
+            setAdding(false);
+            refresh();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

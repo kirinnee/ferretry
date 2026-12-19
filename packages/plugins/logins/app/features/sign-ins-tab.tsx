@@ -11,17 +11,16 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { LOGIN_METER_SLOT, type LoginView } from '../../contract/index.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { LoginScopeChip } from '../components/login-scope-chip.tsx';
+import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { OLLAMA_PRESET_ID } from '../lib/local-models.ts';
 import { checkLogin, readLogins } from '../lib/logins-api.ts';
 import {
   hasSharedEmails,
-  HARNESS_NAMES,
-  loginEmail,
   loginExplanation,
   loginGroups,
   loginHarnesses,
@@ -41,6 +40,7 @@ import { AddLoginPanel } from './add-login-panel.tsx';
 import {
   authorityRefusal,
   CardSwitch,
+  AutoMoveControl,
   DisableControl,
   LabelEditor,
   RemoveZone,
@@ -50,18 +50,26 @@ import { type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
 import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
 import { LoginSignIn } from './login-sign-in.tsx';
+import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
 
-/** An email that may wrap AFTER its "@" (and nowhere inside a word) when the card is narrow. */
+/** A name that may wrap AFTER an "@" or a "." (and nowhere inside a word) when the card is narrow. */
 function breakAtAt(email: string) {
-  const at = email.indexOf('@');
-  return at < 0 ? (
-    email
-  ) : (
+  // Each part is keyed by where it starts in the name, which is unique and does not depend on the array.
+  let start = 0;
+  const parts = email.split(/(?<=[@.])/u).map(part => {
+    const at = start;
+    start += part.length;
+    return { at, part };
+  });
+  return (
     <>
-      {email.slice(0, at + 1)}
-      <wbr />
-      {email.slice(at + 1)}
+      {parts.map(({ at, part }) => (
+        <Fragment key={at}>
+          {at === 0 ? null : <wbr />}
+          {part}
+        </Fragment>
+      ))}
     </>
   );
 }
@@ -160,13 +168,14 @@ function Quota({
 }
 
 /** The badges a login carries: its scope, an environment login's preset, its label, a copied slot, the terminal. */
-function LoginBadges({ login }: { readonly login: LoginView }) {
+/** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so those two chips are left out. */
+function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
   const terminal = terminalBadge(login);
   const slot = slotBadge(login);
   return (
     <span className="flex min-w-0 flex-wrap gap-1" data-login-badges="">
-      <LoginScopeChip harnesses={loginHarnesses(login)} />
-      {login.environment === undefined ? null : (
+      {card ? null : <LoginScopeChip harnesses={loginHarnesses(login)} />}
+      {login.environment === undefined || card ? null : (
         <Badge tone="accent" className="max-w-full !whitespace-normal" data-login-environment-chip="">
           {environmentChip(login.environment)}
         </Badge>
@@ -174,15 +183,6 @@ function LoginBadges({ login }: { readonly login: LoginView }) {
       {login.disabled === undefined ? null : (
         <Badge tone="warn" data-login-disabled-badge="">
           Disabled
-        </Badge>
-      )}
-      {login.label === undefined ? null : (
-        <Badge
-          tone="accent"
-          className="max-w-full !whitespace-normal [overflow-wrap:anywhere]"
-          data-login-label-badge=""
-        >
-          {login.label}
         </Badge>
       )}
       {slot === null ? null : <Badge className="max-w-full !whitespace-normal">{slot}</Badge>}
@@ -244,13 +244,10 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
           <ChevronLeft size={16} aria-hidden="true" />
           Logins
         </Button>
-        <h3 className="m-0 mt-2 font-display text-title font-semibold tracking-display text-fg">
-          {loginHarnesses(login)
-            .map(harness => HARNESS_NAMES[harness])
-            .join(' + ')}{' '}
-          login
-        </h3>
-        <p className="m-0 mt-1 break-all font-mono text-cell text-muted">{loginName(login)}</p>
+        <h3 className="m-0 mt-2 font-display text-title font-semibold tracking-display text-fg">{loginName(login)}</h3>
+        <p className="m-0 mt-1 break-all text-meta text-faint" data-login-id="">
+          id <span className="font-mono">{login.id}</span>
+        </p>
         <div className="mt-2">
           <LoginBadges login={login} />
         </div>
@@ -260,7 +257,7 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
         <AccountStatus word={word} showLabel className="text-row font-semibold text-fg" />
         <p className="m-0 text-cell leading-base text-muted">
           {checking ? (
-            <Loading kind="bar" label={`Checking with ${HARNESS_NAMES[login.harness]}…`} />
+            <Loading kind="bar" label={`Checking with ${harnessName(login.harness)}…`} />
           ) : (
             loginExplanation(login)
           )}
@@ -327,22 +324,28 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
       <div className="fy-lg-group">
         <LabelEditor login={login} machineName={machineName} changes={changes} reload={reload} />
         <DisableControl login={login} machineName={machineName} changes={changes} reload={reload} now={clock} />
+        <AutoMoveControl login={login} changes={changes} reload={reload} />
       </div>
 
       <div className="fy-lg-group">
         <h4 className="m-0 text-meta font-semibold uppercase text-muted">Used by</h4>
-        {login.usedBy.length === 0 ? (
-          <p className="mb-0 mt-1 text-cell text-muted">No runtime uses this login yet.</p>
-        ) : (
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {login.usedBy.map(name => (
-              <li key={name} className="flex items-center gap-2 text-cell" data-login-runtime={name}>
-                <AccountStatus word={login.status.word} />
-                <span className="font-mono text-fg">{name}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        {/* A count, not the runtimes' stored names: those mean nothing to a person. The names stay one hover away. */}
+        <p
+          className="mb-0 mt-1 text-cell text-muted"
+          data-login-used-by=""
+          {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
+        >
+          {login.usedBy.length === 0 ? 'No runtime uses this login yet.' : <UsedByLine login={login} daemon={daemon} />}
+        </p>
+        {login.usedBy.length === 0 && login.cliMissing === true ? (
+          <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">
+            Install{' '}
+            {loginHarnesses(login)
+              .map(harness => harnessName(harness))
+              .join(' or ')}{' '}
+            on {machineName} to use this login.
+          </p>
+        ) : null}
       </div>
 
       <div className="fy-lg-group">
@@ -411,10 +414,10 @@ function LoginRow({
         >
           <AccountStatus word={login.status.word} className="mt-1" />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="block min-h-9 break-words pr-24 font-mono text-row text-fg">
-              {login.store === 'environment' ? login.id : breakAtAt(loginEmail(login))}
+            <span className="block min-h-9 break-words pr-40 text-row text-fg" data-login-name="">
+              {breakAtAt(loginName(login))}
             </span>
-            <LoginBadges login={login} />
+            <LoginBadges login={login} card />
             <span className="text-cell text-muted">
               {login.status.label} · {loginUse(login)}
             </span>
@@ -434,7 +437,7 @@ function LoginRow({
           <button
             type="button"
             className="inline-flex min-h-[44px] min-w-[28px] shrink-0 items-center justify-center gap-1 border-0 bg-transparent p-0 text-meta text-muted"
-            aria-label={`Open ${login.id}`}
+            aria-label={`Open ${loginName(login)}`}
             onClick={onOpen}
           >
             Open
@@ -482,7 +485,7 @@ function LoginRow({
             size="sm"
             className="text-err"
             data-login-card-remove={login.id}
-            aria-label={`Remove ${login.id}`}
+            aria-label={`Remove ${loginName(login)}`}
             title={refusal ?? undefined}
             disabled={changes.busy || elsewhere || open === 'disable' || refusal !== null}
             onClick={() => {
@@ -598,7 +601,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
     <section className="fy-lg-groups min-w-0" data-logins-tab="">
       {detail === null ? null : (
         <p role="status" className="m-0 text-cell text-warn" data-login-missing="">
-          There is no login {detail} on {list.machine} any more.
+          That login is not on {list.machine} any more.
         </p>
       )}
       {list.logins.length === 0 ? (

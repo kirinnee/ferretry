@@ -31,6 +31,7 @@ import { openAnalyticsIndexStore } from './adapters/analytics/sqlite-analytics-s
 import { StatePricingConfiguration } from './adapters/pricing/pricing-state.ts';
 import { CachedUsageFeed } from './adapters/usage/cached-usage-feed.ts';
 import { StateCompactionHistory } from './adapters/usage/state-compaction-history.ts';
+import { StateReminderZone } from './adapters/usage/state-reminder-zone.ts';
 import { AnalyticsTranscriptSpend } from './adapters/usage/provider-quota/analytics-spend.ts';
 import { endedStatus, type WatchedOutcome } from './lib/analytics/ended-status.ts';
 import { JscStackSampler } from './adapters/performance/jsc-stack-sampler.ts';
@@ -49,7 +50,7 @@ import { budgetNoticeText } from './lib/budget/notice.ts';
 import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
 import { PerformanceProfiler } from './lib/performance/profiler.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
-import { feedLoopToProbe } from './lib/performance/loop-feed.ts';
+import { feedLoopToProbe, feedWorkToProbe } from './lib/performance/loop-feed.ts';
 import { IDLE_DAEMON_BUDGETS } from './lib/performance/budgets.ts';
 import {
   CredentialUsageSource,
@@ -61,6 +62,7 @@ import {
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
 import { performanceHandlers } from './routes/performance.ts';
+import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
 
@@ -72,9 +74,6 @@ const BUDGET_TICK = milliseconds(60_000);
 const INGEST_BACKSTOP = milliseconds(15 * 60_000);
 /** How long after a turn ended its ferret's last records are settled enough to read once. */
 const INGEST_SETTLE_MS = 30_000;
-
-/** How many ferrets' documents are read at once when the insights index lists its candidates. */
-const CANDIDATE_BATCH = 16;
 
 const hostTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -131,25 +130,10 @@ export default implementDaemon(manifest, {
     const opened = openAnalyticsIndexStore(kernel.state.sqlite(INSIGHTS_STATE));
     const outcomes = new Map<string, WatchedOutcome>();
     // The ferret's own documents say which model it was started on and how many turns it took, and a ferret converted
-    // from v4 has no transcript this daemon can fold, so they are the only source of either. A running ferret is gated
-    // out of the index whatever it says, so only a stopped one is asked. v4 passed both through (`config.model`,
-    // `state.turn`); the transcript's own figures still win where a fold reads them (`deriveAnalyticsSessionRecord`).
-    const candidateOf = async (ferret: FerretSummary): Promise<AnalyticsIngestCandidate> => {
-      const evidence =
-        ferret.state === 'stopped' ? await needs.ferrets.ingestEvidence?.(ferret.id).catch(() => undefined) : undefined;
-      return {
-        ...candidateFrom(ferret),
-        selectedModel: evidence?.selectedModel ?? ferret.model ?? null,
-        ...(evidence === undefined
-          ? {}
-          : {
-              turns: evidence.turns,
-              startedAt: evidence.startedAt,
-              contextWindow: evidence.contextWindow,
-              contextEndPercent: evidence.contextEndPercent,
-            }),
-      };
-    };
+    // from v4 has no transcript this daemon can fold, so they are the only source of either. They cost two disk reads
+    // a ferret, so the ingestion pass asks (`evidence`) only for the ferrets it is about to ingest, never for the fleet
+    // it lists. v4 passed both through (`config.model`, `state.turn`); the transcript's own figures still win where a
+    // fold reads them (`deriveAnalyticsSessionRecord`).
     const candidateFrom = (ferret: FerretSummary): AnalyticsIngestCandidate => ({
       id: ferret.id,
       agent: ferret.login ?? null,
@@ -158,6 +142,8 @@ export default implementDaemon(manifest, {
       label: ferret.name,
       cwd: ferret.folder,
       parent: ferret.parent ?? null,
+      purpose: ferret.purpose ?? null,
+      selectedModel: ferret.model ?? null,
       createdAt: ferret.createdAt,
       finishedAt: ferret.state === 'stopped' ? ferret.stateAt : null,
       status: ferret.state === 'stopped' ? endedStatus(ferret.cause, outcomes.get(ferret.id)) : 'running',
@@ -165,14 +151,8 @@ export default implementDaemon(manifest, {
     let ingestSoon: (() => void) | undefined;
     const ingestion = new AnalyticsIngestionService({
       candidates: {
-        listCandidates: async () => {
-          // In bounded batches: each read is small, but a fleet of hundreds should not hold every one open at once.
-          const ferrets = await needs.ferrets.list();
-          const candidates: AnalyticsIngestCandidate[] = [];
-          for (let at = 0; at < ferrets.length; at += CANDIDATE_BATCH)
-            candidates.push(...(await Promise.all(ferrets.slice(at, at + CANDIDATE_BATCH).map(candidateOf))));
-          return candidates;
-        },
+        listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
+        evidence: async ferret => await needs.ferrets.ingestEvidence?.(ferret as FerretId),
       },
       folds: {
         foldFor: async (ferret, aliasGroups) =>
@@ -195,6 +175,7 @@ export default implementDaemon(manifest, {
     const sessions = new FerretBudgetSessions(needs.ferrets);
     const compactionHistory = new StateCompactionHistory(kernel.state);
     const pauses = new PausesStore(kernel.state);
+    const reminderZone = new StateReminderZone(kernel.state, hostTimeZone);
     const told = new ToldStore(kernel.state);
     const meter = new SpendMeter({
       ferrets: async sinceMs => await sessions.metered(sinceMs),
@@ -271,7 +252,7 @@ export default implementDaemon(manifest, {
         send: async (loginId, variable, hosts, request, placement) =>
           await needs.logins.authorizeFetch(loginId as LoginId, variable, hosts, request, placement),
       },
-      spend: new AnalyticsTranscriptSpend(ingestion),
+      spend: new AnalyticsTranscriptSpend(ingestion, nowMs),
       clock: { nowMs },
     });
 
@@ -354,6 +335,8 @@ export default implementDaemon(manifest, {
     // The kernel's own quarter-second tick, heard for as long as the daemon runs: a window opened by a profile finds the lag
     // and stalls of exactly the seconds it spans, and with none open the observer returns at once.
     kernel.lifecycle.onStop(feedLoopToProbe(kernel.loop, recorder));
+    // The routes served, programs run and host file calls the kernel sees, by name and duration only.
+    kernel.lifecycle.onStop(feedWorkToProbe(kernel.loop, recorder));
     // "Hot functions": the runtime's own stack sampler, started by the first profile and drained for as long as the daemon runs.
     const stackSampling = new ProfileStackSampling({
       start: async () => await JscStackSampler.start(),
@@ -383,7 +366,7 @@ export default implementDaemon(manifest, {
             : { sessions: all.length, running: all.filter(ferret => ferret.state !== 'stopped').length };
         },
         limitations: () => [
-          'The kernel does not yet hand Usage the routes, child processes or file operations it sees, so this report holds the event-loop lag and stalls, the process counters and the sampled work only.',
+          'File operations are the host filesystem seam’s calls by method, with no path; calls made through a held directory, and the state and config stores (which use their own filesystem adapter), are not counted.',
           ...(platform() === 'linux'
             ? []
             : ['System-call counts and children’s CPU are read from /proc and exist on Linux only.']),
@@ -478,6 +461,7 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
+        'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
           publicFeed()
             ? jsonResponse(
@@ -521,9 +505,14 @@ export default implementDaemon(manifest, {
       },
       provides: {
         usage: {
+          reminderTimeZone: () => reminderZone.current(),
           headroomPercent: async login => headroomOf((await feedView(feed)).accounts.find(row => row.agent === login)),
           feed: async read => await feedView(read.watched ? feed : scraped),
           paneLimits,
+          sessionCostUsd: async session => {
+            const micros = ingestion.costUsdMicrosOf(session);
+            return micros === undefined ? undefined : micros / 1_000_000;
+          },
           pauses: () => Object.keys(budget.holds()).flatMap(login => pauseOf(login) ?? []),
           pauseOf: login => pauseOf(login),
           budgets: async () => budgetsView(),

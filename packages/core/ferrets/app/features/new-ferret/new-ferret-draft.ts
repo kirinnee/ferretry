@@ -9,7 +9,14 @@
  * runtime is the `runtime` field and the project folder the `folder` field of `POST /v1/ferrets`, which names both.
  */
 
-import { RuntimeNameSchema, StartOptionsSchema } from '@ferretry/core-ferrets/contract';
+import {
+  type HarnessKey,
+  type ConversationSource,
+  ConversationSourceSchema,
+  HarnessKeySchema,
+  RuntimeNameSchema,
+  StartOptionsSchema,
+} from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import type { FerretsClient } from '../../lib/client.ts';
 
@@ -17,14 +24,25 @@ export interface NewFerretDraft {
   /** The runtime's wrapper id: what a ferret is started with. */
   runtime: string;
   folder: string;
+  /**
+   * The folder a project pick or `?folder=` named, exactly as registered. While `folder` still equals it, it is sent
+   * verbatim (a registered path may end in a space, and a sibling without it is another folder); typed text is trimmed.
+   */
+  folderExact?: string;
   model: string;
   mode: 'auto' | 'interactive';
   /** Launch in the harness's fast mode. */
   fast: boolean;
   /** Start with the Claude Code Remote Control surface published. Off unless the owner opts in. */
   remoteControl: boolean;
-  label: string;
+  /** The task name the person typed; empty leaves it to be named from the first message. */
+  title: string;
   prompt: string;
+  /** A past conversation to resume (picked from the Continue list): the harness's own id, sent as `harnessConversation`. */
+  harnessConversation?: string;
+  conversationSource?: ConversationSource;
+  /** The harness that conversation belongs to, sent as `harness` so the daemon refuses a runtime of another harness. */
+  harness?: HarnessKey;
 }
 
 export const emptyNewFerretDraft: NewFerretDraft = {
@@ -34,7 +52,7 @@ export const emptyNewFerretDraft: NewFerretDraft = {
   mode: 'auto',
   fast: false,
   remoteControl: false,
-  label: '',
+  title: '',
   prompt: '',
 };
 
@@ -54,13 +72,17 @@ const StartBodySchema = z.strictObject({
   runtime: RuntimeNameSchema,
   folder: z.string().min(1).max(4_096),
   prompt: z.string().max(200_000).optional(),
+  harnessConversation: z.string().min(1).max(256).optional(),
+  conversationSource: ConversationSourceSchema.optional(),
+  harness: HarnessKeySchema.optional(),
 });
 export type StartBody = z.infer<typeof StartBodySchema>;
 
 export function buildStartBody(draft: NewFerretDraft): StartBody {
-  const folder = optionalText(draft.folder);
+  const exact = draft.folderExact !== undefined && draft.folderExact === draft.folder && draft.folder.trim() !== '';
+  const folder = exact ? draft.folder : optionalText(draft.folder);
   const model = optionalText(draft.model);
-  const label = optionalText(draft.label);
+  const title = optionalText(draft.title);
   const prompt = optionalText(draft.prompt);
   return StartBodySchema.parse({
     runtime: draft.runtime.trim(),
@@ -70,12 +92,26 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
     mode: draft.mode,
     ...(draft.fast ? { fast: true } : {}),
     ...(draft.remoteControl ? { remoteControl: true } : {}),
-    ...(label === undefined ? {} : { label }),
+    ...(title === undefined ? {} : { title }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(draft.harnessConversation === undefined ? {} : { harnessConversation: draft.harnessConversation }),
+    ...(draft.conversationSource === undefined ? {} : { conversationSource: draft.conversationSource }),
+    ...(draft.harness === undefined ? {} : { harness: draft.harness }),
   });
 }
 
-const StartedSchema = z.object({ id: z.string().min(1) });
+const StartedSchema = z.object({ id: z.string().min(1), notice: z.string().min(1).optional() });
+
+/** A started ferret: its id, and the daemon's one sentence when it went on without something the start asked for. */
+export interface StartedFerret {
+  readonly id: string;
+  readonly notice?: string;
+}
+
+const startedOf = (answer: unknown): StartedFerret => {
+  const { id, notice } = StartedSchema.parse(answer);
+  return notice === undefined ? { id } : { id, notice };
+};
 
 /**
  * ONE ATTEMPT AT A START: the request id and the exact body text it was sent with. A start is idempotent on its request id
@@ -111,7 +147,8 @@ const sha256Hex = async (text: string): Promise<string | undefined> => {
 };
 
 /**
- * Starts the ferret the draft describes and answers its id. A refusal throws with the daemon's sentence.
+ * Starts the ferret the draft describes and answers its id (and the daemon's notice, when it started without Fast).
+ * A refusal throws with the daemon's sentence.
  *
  * A start is idempotent on its request id (the daemon answers 400 `missing_request_id` to one with none), so the call carries
  * one: the attempt's, or a fresh one. If the answer was lost the start may well have succeeded, so the same POST is sent
@@ -122,20 +159,20 @@ export async function startFerret(
   client: FerretsClient,
   draft: NewFerretDraft,
   attempt: StartAttempt | string = crypto.randomUUID(),
-): Promise<string> {
+): Promise<StartedFerret> {
   const payload = typeof attempt === 'string' ? JSON.stringify(buildStartBody(draft)) : attempt.payload;
   const requestId = typeof attempt === 'string' ? attempt : attempt.requestId;
   // One body snapshot for both POSTs and the digest: the bytes the daemon hashes are the bytes sent.
   const init = { body: JSON.parse(payload) as unknown, headers: { 'x-fy-request-id': requestId } };
   let original: unknown;
   try {
-    return StartedSchema.parse(await client.call('POST /v1/ferrets', init)).id;
+    return startedOf(await client.call('POST /v1/ferrets', init));
   } catch (error) {
     if (!lostAnswer(error)) throw error;
     original = error;
   }
   try {
-    return StartedSchema.parse(await client.call('POST /v1/ferrets', init)).id;
+    return startedOf(await client.call('POST /v1/ferrets', init));
   } catch (error) {
     if (!lostAnswer(error)) throw error;
   }
@@ -145,7 +182,7 @@ export async function startFerret(
       ? undefined
       : await client
           .call('GET /v1/ferrets/by-request/:requestId', { params: { requestId }, query: { payload: digest } })
-          .then(answer => StartedSchema.parse(answer).id)
+          .then(startedOf)
           .catch(() => undefined);
   if (recovered === undefined) throw original;
   return recovered;

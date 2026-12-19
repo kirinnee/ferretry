@@ -1,11 +1,17 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
+import { WARDEN_CONFIG } from '../contract/state.ts';
+import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
+import { wardenSignalTrigger } from './lib/triggers.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
-import { createWardenSubsystem } from './subsystem.ts';
+import { kernelSecretSender } from './adapters/index.ts';
+import { CallBudget, WardenDecisions } from './lib/decisions.ts';
+import { maskedRedactor } from './lib/masked-redactor.ts';
+import { createWardenSubsystem, stopwatch } from './subsystem.ts';
 
 /**
  * Warden (§2.3): the sweep that watches ferrets, flags trouble and applies the remedies the owner allowed.
@@ -41,8 +47,8 @@ import { createWardenSubsystem } from './subsystem.ts';
  *   It is spent only once the owner wrote `jev.key: ${secret:JEV_API_KEY}` into warden.yaml (an agent's write that
  *   adds it is held) and the Vault holds the key; until then it answers `not_set` and no request leaves the machine.
  *   The layer switch, the caps, pacing and per-day rules still gate every call in the sweep.
- * - A nudge is typed through Conversation as its `warden` caller (never as the owner or a ferret); a standing notice cannot be refreshed in
- *   place (Asks has no update); unattended is the ferret's own start mode, as today.
+ * - A nudge is typed through Conversation as its `warden` caller (never as the owner or a ferret); a standing machine notice is re-worded in
+ *   place by a standing raise (a per-ferret notice is left as it is while open); unattended is the ferret's own start mode, as today.
  * - Board is an optional use: on, a card Board calls orphaned is flagged `orphaned_card` (read through Board's
  *   contract, every page of them, with each lane named from Board's lane sets); off, that flag does not run. A
  *   resumed auto ferret is told its focus card from Board's `focusOf` (`daemon/board.ts`).
@@ -87,6 +93,15 @@ export default implementDaemon(manifest, {
     return {
       routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
       provides: {
+        decisions: new WardenDecisions({
+          config: () => ((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile).decisionApi,
+          jevKeyNamed: () => wardenNamesJevKey((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile),
+          authorizer: kernelSecretSender(kernel.secrets),
+          stopwatch,
+          redactor: maskedRedactor(kernel.redaction),
+          budget: new CallBudget(() => kernel.clock.nowMs()),
+          warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
+        }),
         warden: {
           flags: async () => wardenFlags(await subsystem.status()).map(toWireFlag),
           config: async () => (await subsystem.config()).config,
@@ -110,6 +125,8 @@ export default implementDaemon(manifest, {
           // `stopped`): the quiet clock starts there.
           if (isLaunchChange(payload)) subsystem.launched(payload.ferret);
         },
+        // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
+        'ferret.signal': payload => subsystem.nudgeSweep(wardenSignalTrigger(payload.kind)),
         'turn.ended': () => subsystem.nudgeSweep('turnEnd'),
       },
     };

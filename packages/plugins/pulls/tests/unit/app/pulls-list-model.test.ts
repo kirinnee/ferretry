@@ -37,7 +37,7 @@ describe('the PRs screen model', () => {
         repos: [
           {
             repo: view().repos[0]!.repo,
-            account: 'gha_1',
+            account: 'github-1',
             login: 'me',
             checkedAt: '2026-02-03T11:59:00Z',
             pulls: [pull(7, { mine: true })],
@@ -78,7 +78,7 @@ describe('the PRs screen model', () => {
         repos: [
           {
             repo: view().repos[0]!.repo,
-            account: 'gha_1',
+            account: 'github-1',
             login: 'me',
             checkedAt: '2026-02-03T11:59:00Z',
             pulls: [pull(9)],

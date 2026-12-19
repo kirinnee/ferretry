@@ -9,7 +9,9 @@ import { defineSealedDocument } from '@ferretry/core-vault/contract';
 import { ITEM_NAME_PATTERN } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { McpCatalogStateFileSchema } from './catalog-state.ts';
 import { McpOAuthStateFileSchema } from './oauth-state.ts';
+import { type McpWrapperAddress, McpWrapperAddressSchema } from './wrapper.ts';
 import {
   type McpCheckResult,
   type McpInventory,
@@ -18,10 +20,17 @@ import {
   McpItemSchema,
 } from './wire.ts';
 
+export * from './catalog-state.ts';
+export * from './evening.ts';
 export * from './oauth-state.ts';
+export * from './repo-files.ts';
 export * from './rules.ts';
 export * from './slots.ts';
+export * from './token.ts';
+export * from './trust.ts';
+export * from './trust-wire.ts';
 export * from './wire.ts';
+export * from './wrapper.ts';
 
 export const MCP = 'mcp' as const;
 
@@ -54,7 +63,7 @@ export const McpSignInChanged = defineEvent(
 /** A server was added for a ferret (project file or login). The server's NAME only, never its command or environment (G179). */
 export const McpServerAdded = defineEvent(
   'mcp.server-added',
-  z.strictObject({ name: z.string().min(1), scope: z.enum(['project', 'login']) }),
+  z.strictObject({ name: z.string().min(1), scope: z.enum(['project', 'login', 'machine']) }),
 );
 
 // ─── state (§9.2) ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -74,6 +83,16 @@ export const MCP_OAUTH_STATE = defineState({
   store: 'json',
   format: 1,
   schema: McpOAuthStateFileSchema,
+});
+
+/** What a person decided about the merged catalog: which repository servers they approved, and every on/off switch. */
+export const MCP_CATALOG_STATE = defineState({
+  name: 'catalog',
+  path: 'catalog.json',
+  store: 'json',
+  format: 1,
+  maxBytes: 1024 * 1024,
+  schema: McpCatalogStateFileSchema,
 });
 
 /**
@@ -114,8 +133,39 @@ export const MCP_AUDIT = {
   signInFinish: 'fleet.configured:mcp-sign-in-finish',
   signInCancel: 'fleet.configured:mcp-sign-in-cancel',
   signOut: 'fleet.configured:mcp-sign-out',
+  /** "Refresh" on the Sign-ins list: a renewal now, no browser. The server's name only. */
+  refresh: 'fleet.configured:mcp-refresh',
   /** `scope: 'project'`: the repo's `.mcp.json`. The session and the server's NAME, never its command, address or environment (G179). */
   addProject: 'fleet.configured:mcp-add-project',
   /** `scope: 'login'`: a component appended to the runtime's profile. */
   addLogin: 'fleet.configured:mcp-add-login',
+  /** One repository server approved (its definition's digest kept in `state/mcp/catalog.json`): the server's name and the repository, never its command. */
+  approveProject: 'fleet.configured:mcp-approve-project',
+  /** A repository's harness files approved (hooks, env, status line, helpers, rules): the repository and the digest, never a command. */
+  approveRepoFiles: 'fleet.configured:mcp-approve-repo-files',
+  /** An approval narrowed to a smaller scope, or taken back: the approval's id and scope, never a command. */
+  trustChange: 'fleet.configured:mcp-trust-change',
+  /** `scope: 'machine'`: an item on for every ferret. The server's NAME only. */
+  addMachine: 'fleet.configured:mcp-add-machine',
+  /** A repository server's on/off switch for one ferret or one project: the row's name and which switch, never its command. */
+  switchServer: 'fleet.configured:mcp-switch',
 } as const;
+
+/** The hosts a wrapper binds that only this machine can reach. */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/**
+ * `config/mcp-wrappers.yaml`: where the per-server wrappers listen (`host`, `port`) and, when a ferret reaches them by
+ * another name, `advertise`. The default is loopback with a port the system picks. Listening beyond loopback lets
+ * another machine's ferret reach a wrapper, and a wrapper's only gate is the ferret's credential in the address, so
+ * choosing it is held for the owner like any other loosening.
+ */
+export const MCP_WRAPPER_CONFIG = defineConfig({
+  file: 'mcp-wrappers.yaml',
+  schema: McpWrapperAddressSchema,
+  axis: 'configure',
+  loosens: (before: McpWrapperAddress | undefined, after: McpWrapperAddress): readonly string[] =>
+    !LOOPBACK_HOSTS.has(after.host) && after.host !== (before?.host ?? '127.0.0.1')
+      ? ['MCP server wrappers can be reached from other machines.']
+      : [],
+});

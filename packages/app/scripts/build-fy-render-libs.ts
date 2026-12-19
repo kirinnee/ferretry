@@ -48,6 +48,8 @@ export interface FyRenderShellArtifacts {
   readonly lottie: string;
   /** The `html` shell: author code runs here, under its own policy. */
   readonly html: string;
+  /** The MCP Apps shell: third-party app code runs here, in the same frame kind as `html`. */
+  readonly mcpApp: string;
 }
 
 /**
@@ -64,6 +66,7 @@ export interface FyRenderShellArtifacts {
 export const fyRenderShellArtifactsIn = (directory: string): FyRenderShellArtifacts => ({
   html: resolve(directory, 'fy-render-html.html'),
   lottie: resolve(directory, 'fy-render-lottie.js'),
+  mcpApp: resolve(directory, 'mcp-app.html'),
   mermaid: resolve(directory, 'fy-render-mermaid.js'),
   shell: resolve(directory, 'fy-render-sandbox.html'),
 });
@@ -643,6 +646,42 @@ const htmlShellDocument = (bootstrap: string): string => `<!doctype html>
 </html>
 `;
 
+/**
+ * The MCP Apps shell. Its CONTENT policy is exactly the `html` shell's — the same frame kind, by decision — but it
+ * carries no theme kit: an app brings its own styles, and the host sends only a colour scheme, a size and a locale.
+ */
+const mcpAppShellDocument = (bootstrap: string): string => `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="${HTML_SHELL_POLICY}" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>MCP app</title>
+    <style>
+      html,
+      body {
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <script>${bootstrap}</script>
+  </body>
+</html>
+`;
+
+/** The same build-time stop the html shell has, minus the kit it does not carry. */
+const assertMcpAppShellContract = (shell: string): void => {
+  const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/u.exec(shell)?.[1];
+  if (policy !== HTML_SHELL_POLICY) throw new Error('❌ the mcp-app shell does not carry its exact policy');
+  for (const forbidden of ["'unsafe-eval'", "'self'", 'http:', 'https:', 'allow-same-origin'])
+    if (shell.includes(forbidden)) throw new Error(`❌ the mcp-app shell gained ${forbidden}`);
+  if (/<script[^>]+src=/iu.test(shell)) throw new Error('❌ the mcp-app shell carries an external script source');
+  if (/<link[^>]/iu.test(shell) || /\bhref=/iu.test(shell))
+    throw new Error('❌ the mcp-app shell carries a linked resource the frame would have to fetch');
+};
+
 /** The same build-time stop the library shell has, for the one that runs author code. */
 const assertHtmlShellContract = (shell: string): void => {
   const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/u.exec(shell)?.[1];
@@ -705,11 +744,17 @@ export const buildFyRenderShell = async (
   const htmlShell = htmlShellDocument(htmlBootstrap);
   assertHtmlShellContract(htmlShell);
 
+  const mcpAppBootstrap = escapeForInlineScript(await build('../mcp-app-shell/bootstrap.ts'));
+  assertInvariants('mcp-app-bootstrap', mcpAppBootstrap);
+  const mcpAppShell = mcpAppShellDocument(mcpAppBootstrap);
+  assertMcpAppShellContract(mcpAppShell);
+
   await mkdir(directory, { recursive: true });
   await writeFile(artifacts.mermaid, mermaid.text, 'utf8');
   await writeFile(artifacts.lottie, lottie.text, 'utf8');
   await writeFile(artifacts.shell, shell, 'utf8');
   await writeFile(artifacts.html, htmlShell, 'utf8');
+  await writeFile(artifacts.mcpApp, mcpAppShell, 'utf8');
 
   return { artifacts, bundles: [bootstrap, mermaid, lottie], shell };
 };

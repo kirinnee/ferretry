@@ -1,0 +1,176 @@
+/**
+ * `registerHealth`: the job and the first pass it adds, and what the service it builds reads and tells through the
+ * services it is handed (the catalog, the status read, Ferrets' roster and marks, the kernel's events), on fake ones.
+ */
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { LoginChanged } from '../../../contract/index.ts';
+import type { LoginHealthState } from '../../../contract/index.ts';
+import type { CredentialEntry } from '../../../daemon/lib/credentials/credentials-service.ts';
+import { CODEX_IDLE_REFRESH_AFTER_MS, HEALTH_INTERVAL_MS } from '../../../daemon/lib/health/health.ts';
+import { type HealthDeps, type LoginsDaemonContext, registerHealth } from '../../../daemon/lib/health/index.ts';
+
+interface Job {
+  readonly id: string;
+  readonly schedule: { readonly every?: number; readonly onceAfterStart?: boolean; readonly delay?: number };
+  readonly lane: string;
+  readonly run: (signal: AbortSignal) => Promise<void>;
+}
+
+const settle = () => new Promise<void>(resolve => setTimeout(resolve, 30));
+const entry = (id: string, harness: string, store: string, extra: Record<string, unknown> = {}): CredentialEntry =>
+  ({ id, resolution: { harness, store, ...extra } }) as unknown as CredentialEntry;
+
+function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins'] } = {}) {
+  const clock = fixedClock('2026-12-08T20:00:00.000Z');
+  const jobs: Job[] = [];
+  const published: unknown[] = [];
+  const marks: string[] = [];
+  const renewed: string[] = [];
+  let forgotten = 0;
+  const roster = options.ferrets === false ? undefined : { list: async () => [], rosterComplete: async () => true };
+  const context = {
+    kernel: {
+      clock,
+      events: { publish: (...args: unknown[]) => void published.push(args) },
+      jobs: { add: (job: Job) => void jobs.push(job) },
+      log: { warn: () => undefined },
+    },
+    uses: {
+      ferrets: {
+        current: () =>
+          roster === undefined
+            ? undefined
+            : {
+                ...roster,
+                markLoginEnded: async (id: string, signIn: number, reason: string) => {
+                  marks.push(`ended:${id}:${String(signIn)}:${reason}`);
+                },
+                markLoginRestored: async (id: string, signIn: number) => {
+                  marks.push(`restored:${id}:${String(signIn)}`);
+                },
+              },
+      },
+    },
+  } as unknown as LoginsDaemonContext;
+  const entries: CredentialEntry[] = [
+    entry('ended', 'claude', 'ferretry'),
+    entry('signedout', 'claude', 'ferretry'),
+    entry('unreadable', 'claude', 'ferretry'),
+    entry('codex', 'codex', 'ferretry'),
+    entry('gone', 'claude', 'ferretry'),
+    entry('boom', 'claude', 'ferretry'),
+    entry('host', 'claude', 'host'),
+    entry('broken', 'claude', 'ferretry', { unavailable: 'no store' }),
+  ];
+  const views = new Map<string, unknown>([
+    ['ended', { view: { status: { word: 'needs_sign_in', ended: 'time_limit' } } }],
+    ['signedout', { view: { status: { word: 'needs_sign_in' } } }],
+    ['unreadable', { view: { status: { word: 'unknown', reason: 'credential_unreadable' } } }],
+    [
+      'codex',
+      {
+        view: { status: { word: 'ok' } },
+        local: { codex: { state: 'tokens', lastRefreshAt: clock.nowMs() - CODEX_IDLE_REFRESH_AFTER_MS - 1_000 } },
+      },
+    ],
+  ]);
+  const deps: HealthDeps = {
+    catalog: {
+      entries: async () => ({ entries }),
+      entry: async (id: string) => {
+        if (id === 'boom') throw new Error('catalog');
+        return entries.find(candidate => candidate.id === id);
+      },
+    } as unknown as HealthDeps['catalog'],
+    status: {
+      healthRead: async (subject: { id: string }) => views.get(subject.id) ?? { view: { status: { word: 'ok' } } },
+    } as never,
+    renew: async id => {
+      renewed.push(id);
+    },
+    forgetLists: () => {
+      forgotten += 1;
+    },
+    store: {
+      load: async () => options.saved ?? {},
+      save: async () => undefined,
+    },
+  };
+  return { clock, jobs, published, marks, renewed, context, deps, forgotten: () => forgotten };
+}
+
+describe('registerHealth', () => {
+  it('adds the 15-minute job (plus its one-time jitter) and the first pass 20 s after start, both on the worker lane', () => {
+    const s = setup();
+    registerHealth(s.context, { ...s.deps, random: () => 0.5 });
+    should(s.jobs.map(job => job.id)).eql(['logins.health', 'logins.health-first']);
+    should(s.jobs[0]?.schedule).eql({ every: HEALTH_INTERVAL_MS + 30_000 });
+    should(s.jobs[1]?.schedule).eql({ onceAfterStart: true, delay: 20_000 });
+    should(s.jobs.every(job => job.lane === 'worker')).be.true();
+  });
+
+  it('uses a random jitter of its own when none is given', () => {
+    const s = setup();
+    registerHealth(s.context, s.deps);
+    const every = s.jobs[0]?.schedule.every ?? 0;
+    should(every).be.within(HEALTH_INTERVAL_MS, HEALTH_INTERVAL_MS + 60_000);
+  });
+
+  it('a pass reads only the owned stores, tells Ferrets of an ended one, renews an idle Codex and publishes the change', async () => {
+    const s = setup();
+    const { health } = registerHealth(s.context, s.deps);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(s.marks).containEql('ended:ended:0:time_limit');
+    should(s.renewed).eql(['codex']);
+    should(health.peek('ended')?.ended?.reason).equal('time_limit');
+    // a login nobody signed in, a file that could not be read, an entry the catalog lost or threw on judge nothing
+    for (const id of ['signedout', 'unreadable', 'gone', 'boom']) should(health.peek(id)?.ended).be.undefined();
+    should(health.peek('host')).be.undefined();
+    should(health.peek('broken')).be.undefined();
+    const changes = s.published.map(call => (call as [unknown, { loginId: string }])[1].loginId);
+    should(changes).containEql('ended');
+    should(s.published.every(call => (call as unknown[])[0] === LoginChanged)).be.true();
+    should(s.forgotten()).be.above(0);
+  });
+
+  it('the first pass is the same pass', async () => {
+    const s = setup();
+    registerHealth(s.context, s.deps);
+    await s.jobs[1]?.run(new AbortController().signal);
+    await settle();
+    should(s.marks).containEql('ended:ended:0:time_limit');
+  });
+
+  it('without Ferrets nothing is marked and nothing is renewed (the roster is unknown)', async () => {
+    const s = setup({ ferrets: false });
+    registerHealth(s.context, s.deps);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(s.marks).eql([]);
+    should(s.renewed).eql([]);
+  });
+
+  it('at start it tells Ferrets of every saved ended level before any read', async () => {
+    const s = setup({
+      saved: { ended: { signIn: 2, alive: false, ended: { signIn: 2, reason: 'time_limit', since: 1_000 } } },
+    });
+    registerHealth(s.context, s.deps);
+    await settle();
+    should(s.marks).eql(['ended:ended:2:time_limit']);
+  });
+
+  it('a login that comes back alive is restored with its new number', async () => {
+    const s = setup({
+      saved: { codex: { signIn: 0, alive: false, ended: { signIn: 0, reason: 'time_limit', since: 1_000 } } },
+    });
+    const { health } = registerHealth(s.context, s.deps);
+    await settle();
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(health.peek('codex')?.signInCounter).equal(1);
+    should(s.marks).containEql('restored:codex:1');
+  });
+});

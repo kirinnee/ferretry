@@ -124,7 +124,7 @@ describe('the latest release read, with a loopback server where GitHub would be'
   function github(answer: (request: Request) => Response | Promise<Response>) {
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: answer });
     servers.push(server);
-    return new GitHubLatestRelease('ferretry', toLoopback(server.port ?? 0), {
+    return new GitHubLatestRelease(toLoopback(server.port ?? 0), {
       userAgent: 'fyd/4.28.0',
       timeoutMs: 1_000,
     });
@@ -154,7 +154,6 @@ describe('the latest release read, with a loopback server where GitHub would be'
     const odd = github(() => new Response('<html>not json</html>'));
     const draft = github(() => Response.json({ tag_name: 'v9.9.9', html_url: 'https://x.test/', draft: true }));
     const unreachable = new GitHubLatestRelease(
-      'ferretry',
       { request: async () => await fetch('http://127.0.0.1:1/') },
       { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 },
     );
@@ -163,6 +162,43 @@ describe('the latest release read, with a loopback server where GitHub would be'
     should(await odd.latest()).deepEqual({ kind: 'failed', reason: 'GitHub did not name a published release' });
     should(await draft.latest()).deepEqual({ kind: 'failed', reason: 'GitHub did not name a published release' });
     should(await unreachable.latest()).deepEqual({ kind: 'failed', reason: 'could not reach GitHub' });
+  });
+
+  it('should refuse an answer larger than the cap, whether it declares its size or streams past it unannounced', async () => {
+    const declared = github(() => new Response('x'.repeat(70 * 1024)));
+    const streamed = github(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
+              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
+              controller.close();
+            },
+          }),
+        ),
+    );
+
+    should(await declared.latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
+    should(await streamed.latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
+  });
+
+  it('should say it could not read the answer when the connection breaks mid-body', async () => {
+    // A real socket that promises 500 bytes, sends 12 and hangs up: the headers arrive, the body never completes.
+    const socket = Bun.listen({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: {
+        data(connection) {
+          connection.write('HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n{"tag_name":');
+          connection.end();
+        },
+      },
+    });
+    servers.push({ stop: () => socket.stop(true) });
+    const broken = new GitHubLatestRelease(toLoopback(socket.port), { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 });
+
+    should(await broken.latest()).deepEqual({ kind: 'failed', reason: 'could not read the GitHub answer' });
   });
 });
 
@@ -198,6 +234,7 @@ describe('the install facts, from real links and real programs', () => {
       checks: true,
       executable: async () => facts,
       launchUpdate: async () => ({ kind: 'started' }),
+      launchRestart: async () => ({ kind: 'started' }),
     };
     return { port, product: 'ferretry', homeDirectory: options.home, which: options.which ?? (() => undefined) };
   }

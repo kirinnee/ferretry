@@ -138,7 +138,7 @@ pre-commit-lib.run {
       enable = true;
       name = "Test tiers";
       entry = validator "scripts/validate/test-tiers.sh";
-      files = "^(packages/(.*/)?tests/.*\\.(test\\.)?tsx?|config/test-groups\\.json|bunfig\\.[a-z]+\\.toml|nix/fmt\\.nix|scripts/(validate/test-tiers\\.sh|test/(ci-sets|proof-reuse)\\.ts|ci/((quick|quick-part|parallel|integration|full-status|proof-reuse|e2e-summary|pre-commit|gate-hook|full-gates)\\.sh|(unit-timings|gate-hooks)\\.ts))|\\.github/workflows/(ci|realworld)\\.yaml)$";
+      files = "^(packages/(.*/)?tests/.*\\.(test\\.)?tsx?|config/test-groups\\.json|bunfig\\.[a-z]+\\.toml|nix/fmt\\.nix|scripts/(validate/test-tiers\\.sh|test/(ci-sets|proof-reuse|int-after-reuse)\\.ts|ci/((quick|quick-part|parallel|integration|full-status|proof-reuse|int-after-reuse|e2e-summary|pre-commit|gate-hook|full-gates)\\.sh|(unit-timings|gate-hooks)\\.ts))|\\.github/workflows/(ci|realworld)\\.yaml)$";
       pass_filenames = false;
       language = "system";
     };
@@ -166,6 +166,17 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The try-build switch (one-hour pairing codes, a red banner) is set by the try build and by nothing
+    # else: no release, preview, nix or CI route may be able to set it.
+    a-try-instance = {
+      enable = true;
+      name = "Try-build switch";
+      entry = validator "scripts/validate/try-instance.sh";
+      files = "^(packages/.*|scripts/(ci/.*|release/.*|validate/try-instance)\\.(sh|ts)|nix/.*|migration/.*|\\.releaserc\\.ya?ml|\\.github/workflows/.*\\.ya?ml)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # Only main can tag, publish a release, touch Casks/ or run semantic-release; the 5.0 preview deploys from
     # rebuild/preview alone. A tag is not a branch, so every link of the release chain is held to the ref.
     a-release-guards = {
@@ -177,9 +188,9 @@ pre-commit-lib.run {
       language = "system";
     };
 
-    # A change to what `bun install` reads, committed without refreshing `outputHash`, otherwise fails
+    # A change to what `bun install` reads, committed without a recorded dependency hash, otherwise fails
     # only ten minutes into Quick Checks' Nix build. This asks Nix for nix/ferretry.nix's own
-    # `installDigest` and compares it with the pin in nix/bun-deps.inputs. It needs `nix` and `jq` from
+    # `installDigest` and looks it up in nix/bun-deps.hashes.d/. It needs `nix` and `jq` from
     # the devshell PATH (the same Nix that runs the build), which a bun-script entry keeps, and it runs
     # in seconds. The files regex is only a trigger, so it is deliberately broad: any manifest, the
     # lockfile, anything vendored, all of nix/.
@@ -260,7 +271,7 @@ pre-commit-lib.run {
     # is not inert, it is wrong: a diagram in a document is an ordinary fenced block in that
     # document's own format. Runs on EVERY file and scans the whole tree, for the same reason the
     # conflict-markers gate does — the opener reaches `main` through the file nobody was looking at.
-    # The two files that must SHOW the syntax to teach it are exempt by exact path; see
+    # The three files that must SHOW the syntax to teach it are exempt by exact path; see
     # scripts/validate/no-fy-render-in-docs.sh and docs/fy-render.md.
     # The one-time v4 -> v5 converter stays outside the product: no workspace glob or root tsconfig include reaches
     # `migration/`, no file outside it, docs and this wiring names it, and it is private with no bin. Runs on every
@@ -287,6 +298,87 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # Integration and SIT tests never name a fixed port: five parallel streams per CI job collided on 7489, and a literal
+    # 7431/7457/7458/7461/7616/7617 can name a real daemon on a dev box. They serve on port 0 and read the port back; see
+    # scripts/validate/integration-fixed-ports.sh and its allow list.
+    a-integration-fixed-ports = {
+      enable = true;
+      name = "No fixed ports in integration and SIT tests";
+      entry = validator "scripts/validate/integration-fixed-ports.sh";
+      files = "(^|/)tests/(integration|sit)/|^scripts/validate/integration-fixed-ports\\.(sh|allow)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # The browser's own `<select>` stays out of the app: every list choice is a SelectBox (drawn by the app, searchable, a
+    # centred dialog on a phone). Reports while the r11 S3a-S3f adoption PRs land, then fails; see
+    # scripts/validate/no-native-select.sh.
+    a-no-native-select = {
+      enable = true;
+      name = "No native select in product code";
+      entry = validator "scripts/validate/no-native-select.sh";
+      files = "^(packages/(app/src|core/[^/]+/app|plugins/[^/]+/app)/.*\\.tsx|scripts/validate/no-native-select\\.sh)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # A keyboard focus ring is drawn inside its control, never outside it (an outward outline-offset is cut by any overflow
+    # ancestor). Reports until r11-3's gate flips it; see scripts/validate/no-outset-focus.sh.
+    a-no-outset-focus = {
+      enable = true;
+      name = "No outward focus ring offset in CSS";
+      entry = validator "scripts/validate/no-outset-focus.sh";
+      files = "^(packages/.*\\.css|scripts/validate/no-outset-focus\\.sh)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # A selected or current item never carries an accent bar down its side (the owner: "VERY LLM"); it reads by fill and
+    # weight. Scans every stylesheet; the ledger lists the style files whose bar an open r11 unit still owns. See
+    # scripts/validate/no-accent-side-bar.sh.
+    a-no-accent-side-bar = {
+      enable = true;
+      name = "No accent side bar on a selected item";
+      entry = validator "scripts/validate/no-accent-side-bar.sh";
+      files = "(\\.css|scripts/validate/no-accent-side-bar[^/]*)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # A third harness must never quietly get Claude's paths, flags or parser: outside the two harness plugins no code names the
+    # shipped harnesses as a closed set (a union, an array, `KnownHarnessKey`, a harness-named `=== 'codex'`). A ledger holds what
+    # the runtimes plan U4b has not swept yet and only shrinks. See scripts/validate/no-closed-harness.sh.
+    a-no-closed-harness = {
+      enable = true;
+      name = "No closed harness set outside the harness plugins";
+      entry = validator "scripts/validate/no-closed-harness.sh";
+      files = "^(packages/.*\\.tsx?|scripts/validate/no-closed-harness[^/]*)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # What a harness does inside Runtimes is its plugin's kit, never a 'claude' or 'codex' string in Runtimes' daemon (E-276). A named,
+    # shrinking list holds what is not moved yet. See scripts/validate/no-harness-literal.sh.
+    a-no-harness-literal = {
+      enable = true;
+      name = "No harness literal in the Runtimes daemon";
+      entry = validator "scripts/validate/no-harness-literal.sh";
+      files = "^(packages/plugins/runtimes/daemon/.*\\.tsx?|scripts/validate/no-harness-literal[^/]*)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # A busy mark is the shared `Spinner`: themed per style and, for a wait, held back by the one 300 ms loader threshold.
+    # A lucide icon with `animate-spin` is neither. See scripts/validate/no-stray-spinner.sh.
+    a-no-stray-spinner = {
+      enable = true;
+      name = "No stray spinner";
+      entry = validator "scripts/validate/no-stray-spinner.sh";
+      files = "^(packages/(app/src|core/[^/]+/app|plugins/[^/]+/app)/.*\\.(tsx?|jsx?)|scripts/validate/no-stray-spinner\\.sh)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # Daemon code holds exactly the synchronous file calls its ledger declares. The daemon's main thread
     # answers every client, and on 2026-11-05 it stalled up to 61.9 s while swap saturated the disk; a sync
     # call holds every client for as long as the disk takes. See scripts/validate/no-sync-io.sh and
@@ -296,6 +388,19 @@ pre-commit-lib.run {
       name = "Daemon code declares every synchronous IO call";
       entry = validator "scripts/validate/no-sync-io.sh";
       files = "^(packages/(core/kernel/host|core/[^/]+/daemon|plugins/[^/]+/daemon)/.*\\.ts|scripts/validate/(no-sync-io\\.(sh|ts)|sync-io-allowlist\\.txt))$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # Daemon code holds exactly the reads that grow with history its ledger declares: a whole-store walk, a whole-file read,
+    # a json document with no `maxBytes` and a sqlite query with no LIMIT cost more every day, free on a test home and an
+    # outage at 10k ferrets / 8,400 tasks / 66k transcripts. See scripts/validate/no-unbounded.sh and
+    # each package's `unbounded-ledger.txt`; scripts/test/scale-home builds the home the scale acceptances run on.
+    a-no-unbounded = {
+      enable = true;
+      name = "Daemon code declares every unbounded read";
+      entry = validator "scripts/validate/no-unbounded.sh";
+      files = "^(packages/.*(\\.ts|/unbounded-ledger\\.txt)|scripts/validate/no-unbounded\\.(sh|ts))$";
       pass_filenames = false;
       language = "system";
     };
@@ -331,6 +436,18 @@ pre-commit-lib.run {
       enable = true;
       name = "No fy-render fences in durable files";
       entry = validator "scripts/validate/no-fy-render-in-docs.sh";
+      files = ".*";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # `docs/fy-render.md` and `docs/reference-standard.md` say where the code is; a path that was moved or deleted
+    # turns such a sentence into a trap. Every path they name must be a tracked path. Runs on EVERY file and reads the
+    # whole tree, because the file whose move breaks a document is never the document. See scripts/validate/doc-paths.sh.
+    a-doc-paths = {
+      enable = true;
+      name = "Contract documents name tracked paths";
+      entry = validator "scripts/validate/doc-paths.sh";
       files = ".*";
       pass_filenames = false;
       language = "system";
@@ -390,7 +507,10 @@ pre-commit-lib.run {
     a-shellcheck = {
       enable = true;
       name = "Shellcheck";
-      entry = "${packages.shellcheck}/bin/shellcheck";
+      # `-x -P .`: follow a `# shellcheck source=<repo path>` directive from the repository root. Without it a sourced file is
+      # only found when it lands in the SAME batch of files pre-commit hands shellcheck, so adding or removing any .sh file moved
+      # the batch boundary and turned scripts/validate/typecheck.sh red (SC1091) with no change to it.
+      entry = "${packages.shellcheck}/bin/shellcheck -x -P .";
       files = "(.*\\.sh|^scripts/host/ferretry-loopback-firewall)$";
       pass_filenames = true;
       language = "system";

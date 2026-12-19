@@ -101,7 +101,8 @@ describe('Ctrl+K at rest', () => {
     expect(places.map(entry => entry.label)).toEqual([
       'Ferrets',
       'Agenda',
-      'Conversations',
+      'Waiting on you',
+      'Queue',
       'Board',
       'Projects',
       'PRs & CI',
@@ -139,6 +140,24 @@ describe('Ctrl+K at rest', () => {
       '/d/dm1/sharing/catalogs',
       '/d/dm1/new',
     ]);
+  });
+
+  it('"This device’s settings" opens the This device section INSIDE the machine’s Settings, not the standalone page', () => {
+    const { sources } = sourcesOn();
+    went.length = 0;
+    commandBarResults(sources, '')
+      .results.find(entry => entry.label === 'This device’s settings')
+      ?.run();
+    expect(went).toEqual(['/d/dm1/settings/device']);
+  });
+
+  it('"What’s new" opens the same section, on the machine the reader is on', async () => {
+    const { sources } = sourcesOn();
+    went.length = 0;
+    commandBarResults(sources, 'changelog')
+      .results.find(entry => entry.label === 'What’s new')
+      ?.run();
+    expect(went).toEqual(['/d/dm1/settings/device']);
   });
 
   it('offers the ferrets as "where was I": live work first, newest first, then the stopped ones', async () => {
@@ -228,11 +247,12 @@ describe('Board for <ferret> (S-0449)', () => {
 });
 
 describe('the app nav', () => {
-  it('carries Projects between Board and Insights, as v4’s bar did', () => {
+  it('has no Conversations place (O8-12) and carries Projects between Board and Insights, as v4’s bar did', () => {
     const plan = planFrame(resolveLayout(DEFAULT_LAYOUT, 'wide'), views);
     expect(plan.nav.entries.map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item))).toEqual([
       'Ferrets',
       'Agenda',
+      'Waiting on you',
       'Board',
       'Projects',
       'Insights',

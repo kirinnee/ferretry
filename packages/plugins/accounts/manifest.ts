@@ -1,5 +1,5 @@
-import { AskSources, AsksPort, type SourceKey } from '@ferretry/core-asks/contract';
-import { GatePort } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
@@ -23,19 +23,24 @@ import {
   ACCOUNTS_WORDS,
   AccountsConfigSchema,
   ACCESS_DEVICE_NOTE_SLOT,
+  BROWSER_IDENTITY_ACCOUNTS_SLOT,
   AccountsPort,
   AUDIT,
   CONFIGURE,
   GUARD_NONE,
   NARROW,
   NARROW_CONFIGURE,
-  SignInApprovalRefSchema,
   SignInsChanged,
   SKIP_BY_SERVICE,
   SKIP_READ,
   SKIP_UNRECORDED,
   USE,
 } from './contract/index.ts';
+
+/** The repeat rules several Accounts routes share. */
+const GONE = 'deleting a named thing leaves it gone; a repeat finds it gone and changes nothing';
+const SET = 'sets the named parts to the given values; repeating leaves the same state';
+const SPENT = 'a stage is spent by its first commit; a repeat finds it gone and changes nothing';
 
 /** Every Accounts tool is a ferret's call, kept as one `agent.tool` entry; none answers a value. */
 const TOOL = { minimum: 'authenticated', caller: 'any', audit: { record: AUDIT.agentTool } } as const;
@@ -55,11 +60,12 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['command', 'view', 'item'],
   words: ACCOUNTS_WORDS,
 
   /** `sealed`: the passwords and 2FA seeds, in Accounts' own sealed document (`login-secrets.json`). */
-  needs: { vault: VaultPort, asks: AsksPort, sealed: SealedDocumentsPort, gate: GatePort },
+  needs: { vault: VaultPort, asks: AsksPortV2, sealed: SealedDocumentsPort, gate: GatePort },
   /** Optional: a revoked or expired device's standing sign-in rules are suspended (P124, S119). */
   /**
    * `browsers`: the address of a page a ferret names (`account_hint` by page). `ferrets`: where a ferret works, which
@@ -94,6 +100,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('PUT /v1/accounts/:id', {
         minimum: 'operator',
@@ -102,6 +109,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('POST /v1/accounts/:id/apart', {
         minimum: 'operator',
@@ -110,6 +118,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: 'records that two accounts are kept apart; recording it again changes nothing',
       }),
       route('POST /v1/accounts/:id/factors', {
         minimum: 'operator',
@@ -118,6 +127,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'a 2FA key label is unique per account; a repeat is refused as a duplicate label and adds nothing',
       }),
       route('DELETE /v1/accounts/:id/factors/:factor', {
         minimum: 'operator',
@@ -126,6 +137,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('PATCH /v1/accounts/:id/factors/:factor', {
         minimum: 'operator',
@@ -134,6 +146,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('POST /v1/accounts/:id/factors/seed', {
         minimum: 'operator',
@@ -150,6 +163,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('GET /v1/accounts/:id/factors/seed/:stage', {
         minimum: 'operator',
@@ -166,6 +180,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
       }),
       route('POST /v1/accounts/:id/factors/seed/:stage/confirm-in-app', {
         minimum: 'operator',
@@ -174,6 +189,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'a stage already on the agenda answers its same agenda item; a repeat raises no second one',
       }),
       route('POST /v1/accounts/:id/merge', {
         minimum: 'operator',
@@ -182,6 +199,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'the merged-away account is gone after the first call; a repeat finds it missing, is refused and changes nothing',
       }),
       route('POST /v1/accounts/:id/rename', {
         minimum: 'operator',
@@ -190,6 +209,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'renames to the given handle; a repeat finds the old handle gone, is refused and changes nothing',
       }),
       route('POST /v1/accounts/:id/sign-in-rules/revoke', {
         minimum: 'operator',
@@ -198,6 +219,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'revokes every rule of the account; a repeat finds none and changes nothing',
       }),
       route('POST /v1/accounts/:id/sign-ins', {
         minimum: 'operator',
@@ -206,6 +228,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an account signs in at a place once; a repeat is refused as already there and adds nothing',
       }),
       route('PUT /v1/accounts/defaults', {
         minimum: 'operator',
@@ -214,6 +238,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('GET /v1/accounts/hint', {
         minimum: 'operator',
@@ -222,6 +247,41 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/identity-links', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/sign-in-trees', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'forgets one link; forgetting it again changes nothing',
+      }),
+      route('POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'links a forgotten edge back; a repeat finds it no longer forgotten, is refused as stale and changes nothing',
       }),
       route('GET /v1/accounts/look-alike', {
         minimum: 'operator',
@@ -246,6 +306,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('PUT /v1/accounts/sign-ins/:signIn', {
         minimum: 'operator',
@@ -254,6 +315,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('POST /v1/accounts/sign-ins/:signIn/recipe/proposals/:proposalId', {
         minimum: 'operator',
@@ -262,6 +324,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: 'answers a proposal once; a repeat finds it answered, is refused and changes nothing',
       }),
       route('GET /v1/copy-plans', {
         minimum: 'operator',
@@ -286,6 +349,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'never makes a rule: every call is refused with the passkey-needed answer',
       }),
       route('DELETE /v1/copy-rules/:ruleId', {
         minimum: 'operator',
@@ -294,6 +358,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('GET /v1/copy-rules/settings', {
         minimum: 'operator',
@@ -310,6 +375,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('POST /v1/copy-rules/settings/stages', {
         minimum: 'operator',
@@ -326,6 +392,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
       }),
       route('GET /v1/copy-rules/stages', {
         minimum: 'operator',
@@ -350,6 +417,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('GET /v1/copy-rules/stages/:stage', {
         minimum: 'operator',
@@ -366,6 +434,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'binds the stage to this device; binding it again to the same device changes nothing',
       }),
       route('POST /v1/copy-rules/stages/:stage/commit', {
         minimum: 'operator',
@@ -374,6 +443,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
       }),
       route('GET /v1/phone-approvals', {
         minimum: 'operator',
@@ -398,6 +468,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'only a decline is answered, and it answers the plan once; a repeat finds it answered and changes nothing',
       }),
       route('GET /v1/ferrets/:ferretId/phone-approvals/:approvalId', {
         minimum: 'operator',
@@ -414,6 +486,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'a refused approval stays refused; a repeat answers the same final approval',
       }),
       route('GET /v1/ferrets/:ferretId/task-plans/:planId', {
         minimum: 'operator',
@@ -430,6 +503,8 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'one stage per plan: a new stage drops the old, so a repeat leaves one waiting stage of the same selection',
       }),
       route('DELETE /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage', {
         minimum: 'operator',
@@ -438,6 +513,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('GET /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage', {
         minimum: 'operator',
@@ -454,6 +530,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
       }),
       route('POST /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage/confirm-in-app', {
         minimum: 'operator',
@@ -462,6 +539,8 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'records this stage on the plan item; repeating records the same stage and only moves the asked-at time',
       }),
       route('POST /v1/ferrets/:ferretId/task-plans/:planId/revoke', {
         minimum: 'operator',
@@ -470,6 +549,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'ends the named lines; a repeat finds them ended, is refused and changes nothing',
       }),
       route('GET /v1/sign-in-rules', {
         minimum: 'operator',
@@ -486,6 +566,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('POST /v1/sign-in-rules/:id/narrow', {
         minimum: 'operator',
@@ -494,6 +575,8 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'refused unless strictly narrower; a repeat is no longer narrower, is refused and changes nothing',
       }),
       route('GET /v1/sign-in-rules/eligibility', {
         minimum: 'operator',
@@ -510,6 +593,8 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent:
+          'one stage per sign-in: a newer stage replaces the waiting one, so a repeat leaves one waiting stage of the same rule',
       }),
       route('DELETE /v1/sign-in-rules/stages/:stage', {
         minimum: 'operator',
@@ -518,6 +603,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
       }),
       route('GET /v1/sign-in-rules/stages/:stage', {
         minimum: 'operator',
@@ -534,6 +620,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'binds the stage to this device; a stage already bound to it answers itself again',
       }),
       route('POST /v1/sign-in-rules/stages/:stage/commit', {
         minimum: 'operator',
@@ -542,6 +629,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
       }),
       route('POST /v1/sign-in-rules/stages/:stage/confirm-in-app', {
         minimum: 'operator',
@@ -550,6 +638,7 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'puts the stage in the app once; a repeat keeps the first asked-at time',
       }),
       route('GET /v1/sign-in-rules/suggestions', {
         minimum: 'operator',
@@ -566,11 +655,12 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'dismisses a suggestion; a repeat finds it gone and changes nothing',
       }),
       route('GET /v1/accounts/plans', {
         minimum: 'operator',
         caller: 'person',
-        capability: USE.terminal,
+        capability: { ...USE.terminal, act: STEP_UP_ACTS.showSignInPlans },
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
@@ -1063,12 +1153,14 @@ export default definePlugin({
       panel(INPUT_SETTLED_SLOT, { id: 'always-use', order: 20 }),
       // "Set up automatic codes" under a card that asks for a code (`vault.input-card-codes`, its contract/input-card-slots.ts).
       panel(INPUT_CARD_CODES_SLOT, { id: 'input-codes', order: 10 }),
+      // "Signed-in accounts" under each browser identity in Settings › Browser (Browsers' contract/slots.ts): the graph's edges.
+      panel(BROWSER_IDENTITY_ACCOUNTS_SLOT, { id: 'identity-accounts', order: 10 }),
     ],
   },
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
   privacy: {
-    private: ['login-secrets.json', 'accounts.json'],
+    private: ['login-secrets.json', 'accounts.json', 'identity-links.json'],
   },
   data: {
     state: [
@@ -1076,6 +1168,8 @@ export default definePlugin({
       defineState({ name: 'accounts', path: 'accounts.json', store: 'json', format: 1, mode: 0o600 }),
       /** The values themselves, sealed by the Vault (`LOGIN_SECRETS`). */
       LOGIN_SECRETS.state,
+      /** The account → browser-identity graph (W-124): keys, ids and times, never a value. */
+      defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-plans', path: 'copy-plans/*.json', store: 'json', format: 1 }),
@@ -1085,7 +1179,8 @@ export default definePlugin({
         file: 'accounts.yaml',
         schema: AccountsConfigSchema,
         axis: 'configure',
-        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after),
+        // Only an ADDED or CHANGED line is a lasting choice made in the owner's name; removing one never is.
+        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
       }) as ConfigDef,
     ],
     readModels: ['sign-ins'],
@@ -1103,7 +1198,6 @@ export default definePlugin({
       { hook: InputSecureCopies, key: 'copy' },
       /** The Vault's input card offers saved logins, Save-as, the card order and sign-in facts from the account store. */
       { hook: InputSavedLogins, key: 'saved' },
-      { hook: AskSources, key: 'sign-in-approval' satisfies string as SourceKey, schema: SignInApprovalRefSchema },
       /** Access issues a passkey challenge for a staged act only through the plugin that staged it (G83): each act is Accounts'. */
       { hook: StepUpStages, key: 'add-2fa-key' },
       { hook: StepUpStages, key: 'approve-task-plan' },

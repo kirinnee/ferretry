@@ -22,6 +22,7 @@ import { configs, json, paneFor, runtimeIds, runtimeName, State, type V4Config }
 import type { Step, StepContext } from './index.ts';
 import { type DetailsSource, prepareDetails } from './ferret-details.ts';
 import { prepareLedgers } from './ferret-ledgers.ts';
+import { writeLineage } from './ferret-lineage.ts';
 
 /**
  * v5's `name` is what `:name` references: v4's callsign, `teammate`. v4's `name` is the free-form title (carried as
@@ -338,6 +339,7 @@ export const ferretsStep: Step = {
         );
       await ledgers.write();
       await documents.write();
+      await writeLineage(ctx, records, ledgers.archived);
       return {
         ...base,
         status: 'converted',

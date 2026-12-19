@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { clockOfInstant } from '@ferretry/app';
-import { render, run, runAsync } from '@ferretry/app/testing';
+import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
 import { QueuePageView, type QueueRowHandlers } from '../../../../app/queue/queue-page.tsx';
 import { outboxRowOf, type QueueGroup, queueRowOf } from '../../../../app/queue/queue-view.ts';
 import { QueueActionError } from '../../../../app/queue/send-queue.ts';
+
+// A message body is read by `HypermediaProse`, which reads the document's look when it mounts (r12 H7 fix).
+ensureDom();
 
 let mounted: ReactTestRenderer | undefined;
 afterEach(() => {
@@ -360,3 +363,151 @@ describe('older messages on the queue page', () => {
     expect(text(mounted.root.findByProps({ 'data-queue-older': '' }))).toBe('Show older messages');
   });
 });
+
+describe('QueuePageView search (G6 · W-05)', () => {
+  const box = () => mounted!.root.findByProps({ 'data-queue-search': '' });
+  const type = (value: string) => run(() => box().props.onChange({ target: { value } }));
+  const shown = () =>
+    mounted!.root.findAll(n => n.props['data-queue-row'] !== undefined).map(n => n.props['data-queue-row']);
+
+  test('a labelled search box sits above the messages, native so the keyboard reaches it', () => {
+    mounted = view();
+    expect(box().type).toBe('input');
+    expect(box().props.type).toBe('search');
+    expect(box().props['aria-label']).toBe('Search messages');
+    expect(shown()).toEqual(['o1', 'q1', 'q22', 'q333']);
+  });
+
+  test('filters the waiting rows and the finished ones by their words, case-insensitively', () => {
+    mounted = view();
+    type('THANK');
+    expect(shown()).toEqual(['o1']);
+    type('text q22');
+    expect(shown()).toEqual(['q22']);
+  });
+
+  test('also finds a message by who sent it', () => {
+    mounted = view();
+    type('mira');
+    expect(shown()).toEqual(['q333']);
+  });
+
+  test('the next-up mark and the waiting count do not move with the filter', () => {
+    mounted = view({ now: Date.parse('2026-10-30T10:15:00.000Z') });
+    const before = JSON.stringify(mounted.toJSON());
+    expect(before).toContain('3 messages are waiting');
+    type('text q1');
+    expect(shown()).toEqual(['q1']);
+    expect(JSON.stringify(mounted.toJSON())).toContain('3 messages are waiting');
+  });
+
+  test('says what matched nothing, and the Clear button brings every message back', () => {
+    mounted = view();
+    type('zebra');
+    expect(shown()).toEqual([]);
+    const empty = mounted.root.findByProps({ 'data-queue-no-match': '' });
+    expect(text(empty)).toContain('No message matched “zebra”');
+    run(() => buttons(empty, 'Clear search')[0]?.props.onClick());
+    expect(shown()).toEqual(['o1', 'q1', 'q22', 'q333']);
+    expect(box().props.value).toBe('');
+  });
+
+  test('Escape in the box clears it', () => {
+    mounted = view();
+    type('mira');
+    run(() => box().props.onKeyDown({ key: 'Escape', preventDefault: () => undefined }));
+    expect(box().props.value).toBe('');
+    expect(shown()).toHaveLength(4);
+  });
+
+  test('a ferret with no match loses its card while it filters, and the empty state is not "Nothing is waiting"', () => {
+    mounted = view({
+      groups: [
+        group([queued('a1', 'queued')]),
+        { ...group([queued('b1', 'queued')], 'd1/s2'), ferret: 'Mira', ferretId: 's2' },
+      ],
+    });
+    type('text b1');
+    expect(
+      mounted.root.findAll(n => n.props['data-queue-group'] !== undefined).map(n => n.props['data-queue-group']),
+    ).toEqual(['d1/s2']);
+    type('nope');
+    expect(JSON.stringify(mounted.toJSON())).not.toContain('Nothing is waiting');
+  });
+
+  test('no box while nothing is waiting or reading, and "Show older" stays reachable while filtering', () => {
+    mounted = view({ groups: [] });
+    expect(mounted.root.findAllByProps({ 'data-queue-search': '' })).toHaveLength(0);
+    mounted.unmount();
+    mounted = view({ olderKeys: new Set(['d1/s1']), onLoadOlder: () => undefined });
+    type('zebra');
+    expect(mounted.root.findAllByProps({ 'data-queue-older': '' }).length).toBeGreaterThan(0);
+    expect(text(mounted.root.findByProps({ 'data-queue-no-match': '' }))).toContain('older messages');
+  });
+});
+
+describe('QueuePageView search announcement (G6 · ARIA22)', () => {
+  const box = () => mounted!.root.findByProps({ 'data-queue-search': '' });
+  const type = (value: string) => run(() => box().props.onChange({ target: { value } }));
+  const region = () => mounted!.root.findAllByProps({ 'data-queue-search-status': '' });
+
+  test('the status region is mounted, and empty, before any search says anything', () => {
+    mounted = view();
+    expect(region()).toHaveLength(1);
+    expect(region()[0]?.props.role).toBe('status');
+    expect(text(region()[0]!)).toBe('');
+  });
+
+  test('a first search with no match fills the region that was already there', () => {
+    mounted = view();
+    const before = region()[0]!;
+    type('zebra');
+    expect(region()).toHaveLength(1);
+    expect(region()[0]).toBe(before);
+    expect(text(region()[0]!)).toContain('No message matched “zebra”');
+    type('');
+    expect(region()).toHaveLength(1);
+    expect(text(region()[0]!)).toBe('');
+  });
+
+  test('no region without a search box', () => {
+    mounted = view({ groups: [] });
+    expect(region()).toHaveLength(0);
+  });
+});
+
+for (const fail of [false, true]) {
+  test(`cancel shows a spinner, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    let calls = 0;
+    mounted = view({
+      handlers: {
+        edit: async () => {},
+        cancel: async () => {
+          calls += 1;
+          await new Promise<void>(resolve => {
+            release = resolve;
+          });
+          if (fail) throw new Error('Cancel refused');
+        },
+      },
+    });
+    const row = () => mounted!.root.findByProps({ 'data-queue-row': 'o1' });
+    const cancel = buttons(row(), 'Cancel message')[0]!;
+    await runAsync(async () => {
+      cancel.props.onClick();
+      cancel.props.onClick();
+    });
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 170));
+    });
+    expect(calls).toBe(1);
+    const busy = buttons(row(), 'Cancelling…')[0]!;
+    expect(busy.props.disabled).toBe(true);
+    expect(busy.findAllByProps({ 'data-spinner': '' })).toHaveLength(1);
+    await runAsync(async () => release());
+    expect(buttons(row(), 'Cancel message')[0]?.props.disabled).toBe(false);
+    expect(row().findAllByProps({ 'data-spinner': '' })).toHaveLength(0);
+    if (fail) expect(text(row())).toContain('Cancel refused');
+  });
+}

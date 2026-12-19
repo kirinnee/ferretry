@@ -82,13 +82,13 @@ describe('conversation provides the @ reference menu (reference.catalog)', () =>
   test('a name the browser lists but never serves is offered closed with its reason, and nothing else of it', async () => {
     const { menu } = menuOf(async () =>
       listing('', [
-        { name: '.env', type: 'file', denied: true },
+        { name: '.git', type: 'dir', denied: true },
         { name: 'dist', type: 'dir', ignored: true },
         { name: 'out', type: 'symlink', escapes: true },
       ]),
     );
     expect(await menu.entries(ask())).toEqual([
-      { token: '.env', label: '.env', detail: 'protected: never served', closed: true },
+      { token: '.git/', label: '.git', detail: 'protected: never served', closed: true },
       { token: 'dist/', label: 'dist', detail: 'gitignored: listed, not served', closed: true },
       { token: 'out', label: 'out', detail: 'a link out of this ferret: not served', closed: true },
     ]);

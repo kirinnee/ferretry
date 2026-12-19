@@ -274,5 +274,9 @@ export const lessonTime = (at: string, timeZone?: string): string => {
   return `${year}-${month}-${day} ${hour}:${minute}`;
 };
 
-/** Where a ferret is read in the app: the shell's ferret screen. */
-export const ferretPath = (ferretId: string): string => `/ferrets/${encodeURIComponent(ferretId)}`;
+/**
+ * Where a ferret is read in the app: its chat on that machine (`/d/<daemon>/ferrets/<id>/chat`). `/ferrets/<id>` alone
+ * is no route, so a link to it lands on "Nothing is here".
+ */
+export const ferretPath = (daemon: string, ferretId: string): string =>
+  `/d/${encodeURIComponent(daemon)}/ferrets/${encodeURIComponent(ferretId)}/chat`;

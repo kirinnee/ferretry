@@ -34,6 +34,8 @@ export {
   type PairingLeg,
   type PairDirectInput,
   type PairingKey,
+  type NavShortcut,
+  type NavShortcutsSource,
   provideToShell,
   registeredDaemonless,
   type ShellAppImplementation,
@@ -64,6 +66,7 @@ export {
 } from './session/session-client.ts';
 export {
   type AmendedRotation,
+  answerBody,
   type CarrierDial,
   type CarrierSocketEvents,
   type CarrierWalkSocket,
@@ -101,6 +104,16 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
+export {
+  type AskRef,
+  openRequest,
+  type RequestCard,
+  type RequestCardHooks,
+  type RequestKind,
+  requestOpens,
+  useRegisterRequestKind,
+  useRequestKinds,
+} from './shell/request-kinds.ts';
 
 // ─── the paired daemons ────────────────────────────────────────────────────────────────────────────────────────────
 export {
@@ -119,7 +132,13 @@ export {
 export { fillPath, HEALTH_ROUTE, INVENTORY_ROUTE, type ShellPluginClient } from './client/daemon-client.ts';
 export type { BlockReason, InventoryEntry, Standing } from './client/inventory.ts';
 export { UPDATE_DAEMON_COMMAND } from './client/sentences.ts';
-export { DaemonCallError, isCarrierOutage, type SocketListeners, type TransportSocket } from './client/transport.ts';
+export {
+  DAEMON_REPLACED_CLOSE_CODE,
+  DaemonCallError,
+  isCarrierOutage,
+  type SocketListeners,
+  type TransportSocket,
+} from './client/transport.ts';
 export type { View } from './surfaces/halves.ts';
 export type { GeneratedSurfaces, SurfaceEntry } from './surfaces/registry.ts';
 
@@ -140,7 +159,7 @@ export type { OwnerLayout } from './layout/daemon-layout.ts';
 export { LAYOUTS_PLUGIN } from './layout/daemon-layout.ts';
 export type { NavEntry, PanelRef, ScreenRef, SideHolds } from './layout/engine.ts';
 /** @public Layouts' Settings tab lists the fixed set of nav places (label, icon, order) to reorder and hide (§5.3: a layout names places, it never types them). */
-export { type NavCatalogItem, useNavCatalog } from './layout/nav-catalog.ts';
+export { type NavCatalogItem, useAbsentPanels, useNavCatalog } from './layout/nav-catalog.ts';
 /** @public §5.3: Layouts' navigation chips draw the icon of the place they stand for, at the shell's one size and weight. */
 export { Icon as NavIcon } from './shell/icons.tsx';
 export {
@@ -162,6 +181,11 @@ export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/u
 export { PanelReplace, PanelSlot, useSlotHasPanels, useSlotHasUsablePanels, useSlotPanels } from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
+export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
+export { requestSidePanel } from './shell/side-panel-request.ts';
+/** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
+export { SidePaneToggle } from './shell/side-pane-toggle.tsx';
+export type { AgentProcessFacts } from './shell/ferret-workspace-model.ts';
 /** @public A panel of a ferret's page asks its workspace to bring another panel of the same ferret on screen (a phone shows one at a time; §5.2). */
 export {
   type FerretWorkspaceActions,
@@ -170,6 +194,8 @@ export {
 } from './shell/ferret-workspace-actions.tsx';
 /** @public A panel acts on its host's one-shot request (`PanelIntent`), once per request id and only for the action it owns (§5.2). */
 export { usePanelIntent } from './shell/panel-intent.ts';
+/** @public A plugin's app-wide listener says a panel wants to be shown; the ferret's page shows it, or its row gets the dot (`panel-reveal.ts`, §5.2). */
+export { announcePanelReveal, usePanelRevealMark } from './shell/panel-reveal.ts';
 export { forSubject } from './shell/for-subject.ts';
 /** @public A plugin's command bar entries (its app half's `shell.commands`), built per daemon by the bar (§5.1). */
 export {
@@ -179,7 +205,14 @@ export {
   type PluginCommandSource,
 } from './shell/command-sources.ts';
 /** @public An app hook another half offers (`<offerer>.<name>`): the provider's `shell.hooks`, the offerer's `useAppHook` (§5.2). */
-export { type AppHookContext, type AppHookProvider, type AppHookProviders, useAppHook } from './shell/app-hooks.ts';
+export {
+  type AppHookContext,
+  type AppHookProvider,
+  type AppHookProviders,
+  useAppHook,
+  useCompiledPlugins,
+  usePluginOffered,
+} from './shell/app-hooks.ts';
 /** @public This device's theme, read on any screen, daemon-less ones included (§5.2: a device setting; shell contract S9). */
 export {
   type DevicePaired,
@@ -188,6 +221,9 @@ export {
   useDevicePaired,
   useDeviceTheme,
 } from './shell/device-context.tsx';
+/** @public §5.2: the app build this browser runs, and how it stands against the machine (the stop page's own compare), so Updates can say whether it matches. */
+export { useAppBuildStanding, useAppVersion } from './shell/context.tsx';
+export type { BuildStanding } from './shell/runtime.ts';
 /** @public Where a per-daemon view is drawn — its machine, feed and authority — and how a control shows for it (§5.2; shell contract S1). */
 export {
   type Authority,
@@ -219,11 +255,9 @@ export {
   swatchAttributes,
 } from './theme/catalog.ts';
 export { CODE_FACE_URLS } from './theme/fonts.ts';
+export * from './theme/render-contract.ts';
 export {
   DEFAULT_THEME_PREFERENCE,
-  THEME_FAMILIES,
-  type ThemeFamily,
-  type ThemeFamilyId,
   type ThemeMode,
   type ThemePreference,
   ThemePreferenceSchema,
@@ -260,7 +294,9 @@ export {
   DEVICE_SETTINGS_HREF,
   daemonHomeHref,
   daemonSettingsHref,
+  deviceSettingsHref,
   HOME_HREF,
+  pairAgainHref,
   type Route,
   type RouteTable,
   routeTable,
@@ -302,6 +338,8 @@ export {
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';
 export { FY_REQUEST_ID_HEADER } from './client/request-id.ts';
+// The device's link class (clean / A / B), read from Connections' port and held 30 s; Voice reads it to size its stream (V-2).
+export { currentLinkClass, type LinkClass as DeviceLinkClass } from './client/link-class.ts';
 export {
   type DeadlineSchedule,
   MACHINE_READ_DEADLINE_MS,
@@ -321,7 +359,6 @@ export {
 export {
   Markdown,
   type MarkdownAstFenceNode,
-  type MarkdownFences,
   type MarkdownProps,
   locationFenceBody,
   referenceHasTrustedOrigin,
@@ -337,10 +374,28 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
-export { ChatProse } from './prose/chat-prose.tsx';
-export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
-export { escapeHtml, fenceLanguage, highlightToHtml, isKnownLanguage, type Tokenizer } from './prose/highlight.ts';
+export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
 export {
+  browserHeightStorage,
+  deviceHeights,
+  type HeightStorage,
+  heightKey,
+  RENDERED_HEIGHT_KEY,
+  RenderedHeights,
+} from './prose/rendered-height.ts';
+export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
+export {
+  escapeHtml,
+  fenceLanguage,
+  highlightToHtml,
+  isKnownLanguage,
+  langFromPath,
+  type Tokenizer,
+} from './prose/highlight.ts';
+export {
+  type ReferenceFences,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   useReferenceSurface,
@@ -403,6 +458,16 @@ export { RendererView } from './shell/renderer-view.tsx';
 // The two pages onboarding's setup flow draws from the shell: name this machine, and this device's appearance.
 export { type NameDecision, NameThisMachine } from './shell/name-machine.tsx';
 export { DeviceAppearance } from './shell/device-appearance.tsx';
+// The one arbiter for banners (one at a time, most important first) and for setup holding a machine's page.
+export {
+  BANNER_ORDER,
+  type BannerId,
+  BannerQueue,
+  BannerQueueProvider,
+  DEVICE_BANNER_SCOPE,
+  useBanner,
+  useSetupHold,
+} from './shell/banner-queue.ts';
 export { ScreenHrefProvider, type ScreenHrefOf, screenHref, useScreenHref } from './router/screen-href.ts';
 
 // ─── the composer's shared kit: the editor, quoting, this device's controls and preferences ───────────────────────
@@ -416,9 +481,12 @@ export * from './compose/composer-keybinding.ts';
 export * from './compose/controls.ts';
 export * from './compose/device-controls.ts';
 export * from './compose/setting-row.tsx';
+export * from './compose/setting-form.tsx';
 export * from './compose/setting-preview.tsx';
 export * from './compose/choice-cards.tsx';
+export * from './compose/choice-list.tsx';
 export * from './compose/option-bars.tsx';
+export * from './compose/step-demo.tsx';
 export * from './compose/step-page-frame.tsx';
 export * from './compose/step-progress.tsx';
 export * from './compose/context-readout.ts';
@@ -426,6 +494,15 @@ export * from './compose/context-ring.tsx';
 export * from './compose/use-location-share.ts';
 export * from './compose/composer-draft.ts';
 export { type DevicePreference, devicePreference } from './storage/device-preference.ts';
+export {
+  browserStorageProbe,
+  keepStorage,
+  keepStorageAtStart,
+  type StorageNavigator,
+  type StorageProbe,
+  storageRefused,
+  storageWarningAfterPairing,
+} from './storage/keep-storage.ts';
 
 // ─── the chat's chrome: receipts, command rows, the live readout, quoting, the reading position (C3-1 … C3-6) ──────
 export { ReceiptMark, type SendReceiptKind } from './shared/receipt-mark.tsx';
@@ -485,3 +562,6 @@ export {
   memberWalk,
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
+
+// ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
+export { PluginsSettings } from './loading/plugins-settings.tsx';

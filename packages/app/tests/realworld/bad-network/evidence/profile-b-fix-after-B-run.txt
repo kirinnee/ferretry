@@ -1,0 +1,8 @@
+2026-12-05T19:41:15.637Z world up: 10 big board items; results go to /tmp/claude-1000/bnb-evidence/after-B
+2026-12-05T19:41:17.979Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 4.0)
+2026-12-05T19:46:08.067Z [B] openCurrent run 1: 269898 ms
+2026-12-05T19:54:03.455Z [B] openCurrent run 2: 455202 ms
+2026-12-05T19:58:31.212Z [B] openCurrent run 3: 247590 ms
+2026-12-05T19:58:31.213Z [B] openCurrent took 1033 s
+2026-12-05T19:58:31.266Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 6 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T19:58:31.269Z done

@@ -15,14 +15,15 @@
 import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChosenFerretAccount, ConversionPreview, FerretSummary } from '../../../contract/index.ts';
-import { Button, Loading } from '../../ui.ts';
+import { ActionButton, Button, Loading } from '../../ui.ts';
 import { AccountSlot, type RenderAccountSlot } from './account-slot.tsx';
 import { moveCallFailure } from './call-failure.ts';
 import {
   type ConversionFailure,
   conversionFailure,
   conversionSentences,
-  HARNESS_SHORT,
+  type ConvertibleSummary,
+  harnessShort,
   otherHarness,
   refusedCause,
 } from './conversion-model.ts';
@@ -31,7 +32,7 @@ type ReadConversionPreview = (agent: string) => Promise<ConversionPreview>;
 type MoveToOtherHarness = (agent: string, requestId: string, forceInflight: boolean) => Promise<FerretSummary>;
 
 export interface ConvertHarnessProps {
-  readonly summary: FerretSummary;
+  readonly summary: ConvertibleSummary;
   readonly slot: RenderAccountSlot;
   readonly readPreview: ReadConversionPreview;
   readonly move: MoveToOtherHarness;
@@ -56,8 +57,8 @@ export function ConvertHarness({ summary, slot, readPreview, move, onCancel, onM
   const fieldId = useId().replace(/:/gu, '');
   const source = summary.harness;
   const target = otherHarness(source);
-  const targetName = HARNESS_SHORT[target];
-  const sourceName = HARNESS_SHORT[source];
+  const targetName = harnessShort(target);
+  const sourceName = harnessShort(source);
   const [agent, setAgent] = useState('');
   const [chosen, setChosen] = useState<ChosenFerretAccount | null>(null);
   // Without a picker (no Runtimes on this daemon) the wrapper is typed, and read only when the reader asks.
@@ -217,7 +218,7 @@ export function ConvertHarness({ summary, slot, readPreview, move, onCancel, onM
         ) : preview.status === 'refused' ? (
           <section
             aria-labelledby={`${headingId}-refused`}
-            className="rounded-control border border-err bg-surface-2 p-4"
+            className="rounded-panel border border-err bg-surface-2 p-4"
             data-convert-refused=""
             role="alert"
           >
@@ -228,7 +229,7 @@ export function ConvertHarness({ summary, slot, readPreview, move, onCancel, onM
             <p className="mt-2 text-ui leading-base text-muted">Nothing was changed.</p>
           </section>
         ) : preview.status === 'failed' ? (
-          <section className="rounded-control border border-err bg-surface-2 p-4" data-convert-failed="" role="alert">
+          <section className="rounded-panel border border-err bg-surface-2 p-4" data-convert-failed="" role="alert">
             <p className="m-0 break-words text-ui leading-base text-err">{preview.message}</p>
             <Button className="mt-3 min-h-[44px]" onClick={() => setRetry(count => count + 1)} type="button">
               Try again
@@ -239,7 +240,7 @@ export function ConvertHarness({ summary, slot, readPreview, move, onCancel, onM
         )}
 
         {failure?.kind === 'message' ? (
-          <section className="rounded-control border border-err bg-surface-2 p-4" data-convert-failure="" role="alert">
+          <section className="rounded-panel border border-err bg-surface-2 p-4" data-convert-failure="" role="alert">
             <p className="m-0 break-words text-ui leading-base text-err">{failure.text}</p>
             <p className="mt-2 text-ui leading-base text-muted">Nothing was changed.</p>
           </section>
@@ -248,7 +249,7 @@ export function ConvertHarness({ summary, slot, readPreview, move, onCancel, onM
         {failure?.kind === 'inflight' ? (
           <section
             aria-label="Move paused"
-            className="rounded-control border border-warn-border bg-surface-2 p-4"
+            className="rounded-panel border border-warn-border bg-surface-2 p-4"
             data-convert-paused=""
             role="alert"
           >
@@ -281,25 +282,23 @@ export function ConvertHarness({ summary, slot, readPreview, move, onCancel, onM
             Cancel
           </Button>
           {phase === 'paused' ? (
-            <Button
+            <ActionButton
               className="min-h-[44px]"
               data-convert-anyway=""
-              onClick={() => void startMove(true)}
-              type="button"
+              onAction={() => startMove(true)}
               variant="danger"
             >
               Move anyway
-            </Button>
+            </ActionButton>
           ) : ready ? (
-            <Button
+            <ActionButton
               className="min-h-[44px]"
               data-convert-confirm=""
-              onClick={() => void startMove(false)}
-              type="button"
+              onAction={() => startMove(false)}
               variant="primary"
             >
               Move to {targetName}
-            </Button>
+            </ActionButton>
           ) : null}
         </div>
         <p className="sr-only">
@@ -326,7 +325,7 @@ function PreviewBody({ preview }: { readonly preview: Extract<ConversionPreview,
       {sentences.notCarried === null ? null : (
         <p className="m-0 text-ui leading-base text-muted">{sentences.notCarried}</p>
       )}
-      <p className="m-0 rounded-control border border-border-soft bg-surface-2 p-3 text-ui leading-base text-muted">
+      <p className="m-0 rounded-panel border border-border-soft bg-surface-2 p-panel text-ui leading-base text-muted">
         {sentences.note}
       </p>
       <p className="m-0 text-meta leading-base text-muted">{sentences.versions}</p>

@@ -128,6 +128,10 @@ describe('speakableSegments: links, references and ids', () => {
     ]);
   });
 
+  test('a loop reference is "loop" and its id', () => {
+    expect(said('Is ~L12 still running?')).toEqual(['Is loop L12 still running?']);
+  });
+
   test('a skill reference is "skill" and its name', () => {
     expect(said('Run $update-config first.')).toEqual(['Run skill update-config first.']);
   });

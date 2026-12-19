@@ -247,3 +247,31 @@ describe('mcp#0 Add MCP server — the project’s name in the words', () => {
     expect(projectFolderName('.mcp.json')).toBeNull();
   });
 });
+
+describe('Add MCP server — Every ferret (the default)', () => {
+  const url = (over: Partial<typeof EMPTY_MCP_DRAFT> = {}) => ({
+    ...EMPTY_MCP_DRAFT,
+    name: 'mobbin',
+    transport: 'url' as const,
+    url: 'https://mcp.example.test/mcp',
+    ...over,
+  });
+
+  it('starts on Every ferret', () => {
+    expect(EMPTY_MCP_DRAFT.scope).toBe('machine');
+  });
+
+  it('never asks the person whether it signs in: the daemon decides, so the request says false', () => {
+    expect(draftRequest(url({ oauth: true }))).toEqual({
+      kind: 'ready',
+      request: { name: 'mobbin', server: { transport: 'url', url: 'https://mcp.example.test/mcp', oauth: false } },
+    });
+  });
+
+  it('holds a command to the same secret rule as a login: a reference is fine, a raw key is refused', () => {
+    expect(draftRequest(command({ scope: 'machine', env: 'A=$' + '{secret:ACME}' })).kind).toBe('ready');
+    expect(
+      draftRequest(command({ scope: 'machine', env: 'SENTRY_TOKEN=sk-ant-abcdefghijklmnopqrstuvwxyz' })).kind,
+    ).toBe('incomplete');
+  });
+});

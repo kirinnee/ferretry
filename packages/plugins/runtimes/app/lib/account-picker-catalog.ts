@@ -2,7 +2,7 @@
  * The pickable runtime roster of ONE daemon, and each login's health beside it.
  *
  * THE ROSTER IS THE MACHINE'S RUNTIMES (docs/design/account-model.md §4.1, §7): `GET /v1/runtimes`, one row per
- * runtime with its stable `id`, the `wrapper` a ferret is started with, its harness, its agent flag, whether it can
+ * runtime with its stable `id`, the `wrapper` a ferret is started with, its harness, whether it can
  * launch now and the models its model set offers. Nothing here derives a row from a wrapper's spelling.
  *
  * HEALTH IS THE LOGIN'S STATUS WORD, read from `GET /v1/logins` — `ready`, `refresh_due`, `needs_sign_in`,
@@ -16,7 +16,16 @@
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { type LoginStatus, LoginListSchema, LoginViewSchema } from '@ferretry/plugin-logins/contract';
-import { type LocalModels, RuntimeCatalogSchema, type RuntimeView } from '../../contract/index.ts';
+import {
+  type CredentialStore,
+  type LocalModels,
+  RuntimeCatalogSchema,
+  type RuntimeAccounts,
+  type RuntimeView,
+  runtimeAccountsFrom,
+  runtimeDisplayName,
+} from '../../contract/index.ts';
+import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
 import type { RuntimesClient } from './client.ts';
 import type { PickerModel } from './picker-model.ts';
 
@@ -24,15 +33,19 @@ import type { PickerModel } from './picker-model.ts';
 export interface PickerAccount {
   /** The runtime's stable id. */
   readonly id: string;
+  /** The runtime's stored name (what `--agent` takes). Plumbing: a launch link matches it, a person never reads it. */
+  readonly name: string;
   /** The value a caller types as `agent` when starting or moving a ferret. */
   readonly wrapper: string;
   /** The runtime's name, as the Runtimes tab shows it. */
   readonly displayName: string;
   readonly kind: HarnessKey;
-  /** An agent runtime: the only kind the daemon starts a ferret on. */
-  readonly agent: boolean;
+  readonly harnessDisplayName?: string;
+  readonly requiresModel?: true;
   /** The login it uses, which is what its health is read from. */
   readonly credentialId: string;
+  /** Where the login's sign-in lives; a terminal (`host`) one Ferretry cannot see is never called "ready". */
+  readonly credentialStore?: CredentialStore;
   /** `null` = the harness's own default. */
   readonly defaultModel: string | null;
   readonly models: readonly PickerModel[];
@@ -41,6 +54,7 @@ export interface PickerAccount {
     readonly id: string;
     readonly label: string;
     readonly customIds: boolean;
+    readonly discovery?: true;
     /** Set when the catalog also reads the models a local server has installed (`ollama`). */
     readonly detect?: 'ollama';
     /** What the daemon last read from that server; absent until it has read once. */
@@ -70,47 +84,78 @@ const PICKER_LOGINS_ROUTE = 'GET /v1/logins' as const;
 const PICKER_CHECK_ROUTE = 'POST /v1/logins/:loginId/check' as const;
 
 /** One runtime as the picker reads it. A model set's models are offered; the harness default offers none. */
-export const pickerAccount = (runtime: RuntimeView): PickerAccount => ({
+export const pickerAccount = (
+  runtime: RuntimeView,
+  others: readonly RuntimeView[] = [],
+  accounts: RuntimeAccounts = new Map(),
+): PickerAccount => ({
   id: runtime.id,
+  name: runtime.name,
   wrapper: runtime.wrapper,
-  displayName: runtime.name,
+  displayName: runtimeDisplayName(runtime, others, accounts),
   kind: runtime.harness,
-  agent: runtime.agent,
+  ...(runtime.harnessDisplayName === undefined ? {} : { harnessDisplayName: runtime.harnessDisplayName }),
   credentialId: runtime.credential.id,
-  ...(runtime.models === undefined
+  credentialStore: runtime.credential.store,
+  ...(runtime.discovery !== undefined
     ? {
-        defaultModel: runtime.modelSet.source === 'model-set' ? (runtime.modelSet.default ?? null) : null,
-        models: runtime.modelSet.source === 'model-set' ? runtime.modelSet.models : [],
-      }
-    : {
-        defaultModel: runtime.models.default ?? null,
-        models: runtime.models.choices.map(choice => ({
-          id: choice.id,
-          available: choice.available,
-          label: choice.label,
-          ...(choice.tier === undefined ? {} : { tier: choice.tier }),
-          ...(choice.context === undefined ? {} : { context: choice.context }),
-          efforts: choice.efforts,
-          ...(choice.defaultEffort === undefined ? {} : { defaultEffort: choice.defaultEffort }),
-          ...(choice.fast === undefined ? {} : { fast: choice.fast }),
-          ...(choice.local === true ? { local: true as const } : {}),
+        defaultModel: runtime.discovery.default ?? null,
+        ...(runtime.discovery.default === undefined ? { requiresModel: true as const } : {}),
+        models: runtime.discovery.choices.map(({ local, ...choice }) => ({
+          ...choice,
+          ...(local === true ? { local: true as const } : {}),
+          fast: false,
         })),
         modelCatalog: {
-          id: runtime.models.catalog.id,
-          label: runtime.models.catalog.label,
-          customIds: runtime.models.catalog.customIds,
-          ...(runtime.models.catalog.detect === undefined ? {} : { detect: runtime.models.catalog.detect }),
-          ...(runtime.models.local === undefined ? {} : { local: runtime.models.local }),
+          id: runtime.harness,
+          label: `${runtime.harnessDisplayName ?? runtime.harness} models`,
+          customIds: false,
+          discovery: true as const,
         },
-      }),
-  available: runtime.launch.available,
-  unavailableReason: runtime.launch.available ? null : runtime.launch.reason,
+      }
+    : runtime.models === undefined
+      ? {
+          defaultModel: runtime.modelSet.source === 'model-set' ? (runtime.modelSet.default ?? null) : null,
+          models: runtime.modelSet.source === 'model-set' ? runtime.modelSet.models : [],
+        }
+      : {
+          defaultModel: runtime.models.default ?? null,
+          models: runtime.models.choices.map(choice => ({
+            id: choice.id,
+            available: choice.available,
+            label: choice.label,
+            ...(choice.tier === undefined ? {} : { tier: choice.tier }),
+            ...(choice.context === undefined ? {} : { context: choice.context }),
+            efforts: choice.efforts,
+            ...(choice.defaultEffort === undefined ? {} : { defaultEffort: choice.defaultEffort }),
+            ...(choice.fast === undefined ? {} : { fast: choice.fast }),
+            ...(choice.local === true ? { local: true as const } : {}),
+          })),
+          modelCatalog: {
+            id: runtime.models.catalog.id,
+            label: runtime.models.catalog.label,
+            customIds: runtime.models.catalog.customIds,
+            ...(runtime.models.catalog.detect === undefined ? {} : { detect: runtime.models.catalog.detect }),
+            ...(runtime.models.local === undefined ? {} : { local: runtime.models.local }),
+          },
+        }),
+  // A runtime on a harness Runtimes has no behaviour for is never offered to start on, whatever the daemon said.
+  available: runtime.launch.available && (runtime.discovery !== undefined || isSupportedHarnessKey(runtime.harness)),
+  unavailableReason:
+    runtime.discovery === undefined && !isSupportedHarnessKey(runtime.harness)
+      ? unsupportedHarnessSentence(runtime.harness)
+      : runtime.launch.available
+        ? null
+        : runtime.launch.reason,
 });
 
 /** Read this machine's runtimes through the client bound to it. */
-export const readAccountPickerCatalog = async (client: RuntimesClient): Promise<AccountPickerCatalog> => ({
-  accounts: RuntimeCatalogSchema.parse(await client.call('GET /v1/runtimes')).runtimes.map(pickerAccount),
-});
+export const readAccountPickerCatalog = async (client: RuntimesClient): Promise<AccountPickerCatalog> => {
+  const runtimes = RuntimeCatalogSchema.parse(await client.call('GET /v1/runtimes')).runtimes;
+  // Who each login is tells two runtimes of one kind apart; a read that fails only leaves them told apart by profile.
+  const accounts = runtimeAccountsFrom(await client.call(PICKER_LOGINS_ROUTE).catch(() => undefined));
+  return { accounts: runtimes.map(runtime => pickerAccount(runtime, runtimes, accounts)) };
+};
 
 const healthRow = (credentialId: string, status: LoginStatus): PickerAccountHealth => ({
   ...status,

@@ -88,6 +88,22 @@ describe('ChangeApplyPanel', () => {
     expect(sent).toBe(1);
     await view.unmount();
 
+    // The stand-in name starts a sentence with a capital; a real name is left as it is.
+    const unnamed = await mount(
+      <ChangeApplyPanel
+        machineName="this machine"
+        authority={{ kind: 'step-up' }}
+        busy={false}
+        refusal={null}
+        submitLabel="Save"
+        onSubmit={() => undefined}
+      />,
+    );
+    expect(unnamed.container.querySelector('[data-change-step-up]')?.textContent).toBe(
+      'This machine will ask you to confirm with your passkey when you save.',
+    );
+    await unnamed.unmount();
+
     const busy = await mount(
       <ChangeApplyPanel
         machineName="studio-mac"

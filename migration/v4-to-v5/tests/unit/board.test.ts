@@ -1,13 +1,10 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import {
-  BoardFileSchema,
-  CardSchema,
-  CountersFileSchema,
-  FocusFileSchema,
-  SweepFileSchema,
-} from '@ferretry/plugin-board/contract';
+import { BoardFileSchema, CardSchema, SweepFileSchema } from '@ferretry/plugin-board/contract';
+import { Database } from 'bun:sqlite';
 import { readdir, readFile, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { requireLicence } from '../../../../packages/plugins/board/daemon/lib/board/licence.ts';
+import { joinTask } from '../../../../packages/plugins/board/daemon/adapters/store/card-rows.ts';
 import { boardStep } from '../../src/steps/board.ts';
 import { STEPS } from '../../src/steps/index.ts';
 import { AT, fixture } from './ferret-fixture.ts';
@@ -76,7 +73,37 @@ const lanes = (project: string, extra: Record<string, unknown> = {}) => ({
 });
 
 const output = async (path: string) => JSON.parse(await readFile(join(f.to, path), 'utf8')) as unknown;
-const task = async (id: string) => CardSchema.parse(await output(`state/board/cards/${id}.json`));
+/** Board's own database, read the way Board reads it: `tasks.body` joined with its `card_events` through `joinTask`. */
+const withDb = <T>(read: (db: Database) => T): T => {
+  const db = new Database(join(f.to, 'state/board/board.sqlite'), { readonly: true });
+  try {
+    return read(db);
+  } finally {
+    db.close();
+  }
+};
+const task = async (id: string) =>
+  withDb(db => {
+    const row = db.query('SELECT body FROM tasks WHERE id = ?').get(id) as { body: string } | null;
+    if (row === null) throw new Error(`no task ${id}`);
+    const events = (
+      db.query('SELECT data FROM card_events WHERE card_id = ? ORDER BY seq').all(id) as { data: string }[]
+    ).map(event => event.data);
+    const links = db.query('SELECT kind, ref, state, state_at FROM card_links WHERE card_id = ?').all(id) as never[];
+    const joined = joinTask(id, row.body, events, links);
+    if (!joined.ok) throw new Error(joined.reason);
+    return CardSchema.parse(joined.task);
+  });
+const taskExists = async (id: string) =>
+  (await exists('state/board/board.sqlite')) &&
+  withDb(db => db.query('SELECT 1 FROM tasks WHERE id = ?').get(id) !== null);
+/** The v5 counters: the NEXT number per kind (a counter with no row is at 1, as in a fresh board). */
+const counters = async () =>
+  withDb(db => {
+    const rows = db.query('SELECT prefix, next FROM counters').all() as { prefix: string; next: number }[];
+    const next = (prefix: string) => rows.find(row => row.prefix === prefix)?.next ?? 1;
+    return { bug: next('B'), feature: next('F'), infra: next('I'), chore: next('C') };
+  });
 /** A parsed v5 value, compared as plain JSON (its instants and ids are branded types). */
 const plain = (value: unknown): unknown => value;
 const exists = async (path: string) => (await stat(join(f.to, path)).catch(() => undefined)) !== undefined;
@@ -154,11 +181,11 @@ test('keeps the card id, the ask with its source and every mapped field; renames
     { text: 'Fake more words', source: 'fake chat', at: AT, by: { kind: 'owner', via: 'admin-token' } },
   ]);
   expect(kept.terms).toEqual([{ term: 'Fake', meaning: 'a fake term' }]);
-  const raw = (await output('state/board/cards/F1792.json')) as Record<string, unknown>;
+  const raw = (await task('F1792')) as unknown as Record<string, unknown>;
   for (const v4Only of ['v', 'status', 'legacyRef', 'createdByVia']) expect(raw[v4Only]).toBeUndefined();
 });
 
-test('keeps parent, dependency and PR links, and the approval link to the ferret’s ask', async () => {
+test('keeps parent, dependency and PR links, and records the approval as a history note (no approval link)', async () => {
   const links = {
     prs: [
       {
@@ -203,8 +230,40 @@ test('keeps parent, dependency and PR links, and the approval link to the ferret
   ]);
   expect(plain(kept.links)).toEqual(links);
   expect(plain(kept.blocked)).toEqual({ on: 'external', reason: 'fake wait', since: AT });
-  expect(plain(kept.approval)).toEqual({ ferret: 'lead', id: 'A41' });
-  expect(report.kept).toContainEqual({ what: 'task approvals linked to their ferret’s ask', count: 1 });
+  // Asks are not carried and v5 numbers them from A1 again, so no approval link is written; the record is a note.
+  expect(kept.approval).toBeUndefined();
+  expect(plain(kept.history.at(-1))).toEqual({
+    seq: 2,
+    at: AT,
+    actor: { kind: 'daemon' },
+    type: 'note',
+    text: "approved on v4 by lead's ask A41 (asks not carried)",
+  });
+  expect(report.kept).toContainEqual({
+    what: 'v4 task approvals kept as history notes (the ask is not carried)',
+    count: 1,
+  });
+});
+
+test('a converted card does not use up the ferret’s ask id: a fresh v5 --approval A41 from that ferret is not refused', async () => {
+  await f.put('state/board/tasks/B3.json', v4Task('B3', { approval: { sessionId: 'lead', id: 'A41' } }));
+  await boardStep.run(f.ctx());
+  const converted = await task('B3');
+  const yes = {
+    raisedBy: 'ferret' as const,
+    raisedByFerret: 'lead',
+    subject: 'Track this on the board?',
+    options: ['Yes', 'No'],
+    answer: { by: 'owner' as const, choice: 'Yes' },
+  };
+  const optIn = { isOn: async () => false, nameOf: async () => 'Fake', answered: async () => yes };
+  await expect(
+    requireLicence(optIn, async () => false, { kind: 'ferret', ferret: 'lead' }, PROJECT, {
+      parent: undefined,
+      named: 'A41',
+      cards: async () => [converted],
+    }),
+  ).resolves.toEqual({ ferret: 'lead', id: 'A41' });
 });
 
 test('dropped cards and cards in a closed lane are kept', async () => {
@@ -227,16 +286,13 @@ test('counters continue after the highest id, whichever is higher', async () => 
   // v4 stores the LAST number handed out; F lags the files (a lost write), B is ahead of every file.
   await f.put('state/board/counters.json', { F: 1500, B: 40, C: 7 });
   expect((await boardStep.run(f.ctx())).status).toBe('converted');
-  expect(CountersFileSchema.parse(await output('state/board/counters.json'))).toEqual({
-    format: 1,
-    next: { feature: 1793, bug: 41, chore: 8, infra: 1 },
-  });
+  expect(await counters()).toEqual({ feature: 1793, bug: 41, chore: 8, infra: 1 });
 });
 
 test('with no counter file the highest card ids still set the next numbers', async () => {
   await f.put('state/board/tasks/B12.json', v4Task('B12'));
   expect((await boardStep.run(f.ctx())).status).toBe('converted');
-  expect(CountersFileSchema.parse(await output('state/board/counters.json')).next).toEqual({
+  expect(await counters()).toEqual({
     bug: 13,
     feature: 1,
     infra: 1,
@@ -351,7 +407,7 @@ test('a card that does not map fails the step, names the card, never its content
   expect(report.note).toContain('F2');
   expect(report.note).toContain('state/board/tasks/F2.json');
   expect(JSON.stringify(report)).not.toContain('FAKE-SECRET');
-  expect(await exists('state/board/cards/F1.json')).toBe(false);
+  expect(await taskExists('F1')).toBe(false);
 });
 
 test('a card filed under another id, or of the wrong kind letter, fails', async () => {
@@ -369,7 +425,7 @@ test('a top-level field v4 does not declare is named in notCarried, never valued
   expect(report.status).toBe('converted');
   expect(report.notCarried.map(item => item.what)).toContain('task fields v4.291.5 does not declare: retiredField');
   expect(JSON.stringify(report)).not.toContain('FAKE-SECRET');
-  expect(JSON.stringify(await output('state/board/cards/F1.json'))).not.toContain('FAKE-SECRET');
+  expect(JSON.stringify(await task('F1'))).not.toContain('FAKE-SECRET');
 });
 
 test('links in the board folders are refused, never followed', async () => {
@@ -380,10 +436,10 @@ test('links in the board folders are refused, never followed', async () => {
   expect(report.note).toBe('state/board/tasks contains a link');
 });
 
-test('an empty v4 home converts to counters only, and the step is registered (no longer pending)', async () => {
+test('an empty v4 home converts to an empty board database only, and the step is registered (no longer pending)', async () => {
   const report = await boardStep.run(f.ctx());
   expect(report.status).toBe('converted');
-  expect(await readdir(join(f.to, 'state/board'))).toEqual(['counters.json']);
+  expect(await readdir(join(f.to, 'state/board'))).toEqual(['board.sqlite']);
   expect(STEPS.find(step => step.id === 'board')).toBe(boardStep);
 });
 
@@ -423,7 +479,7 @@ test('a history event with an unreadable actor fails the step, naming the card o
   const report = await boardStep.run(f.ctx());
   expect(report.status).toBe('failed');
   expect(JSON.stringify(report)).not.toContain('SECRET-FAKE');
-  expect(await exists('state/board/cards/F1.json')).toBe(false);
+  expect(await taskExists('F1')).toBe(false);
 });
 
 test('a ferret actor is named by its v4 callsign, else a valid title, else its id', async () => {
@@ -520,7 +576,7 @@ test('a history event type v4 does not have fails the step, naming the card and 
   expect(report.status).toBe('failed');
   expect(report.note).toBe("task F1 has a history event of a type v4 does not have: 'teleported'");
   expect(JSON.stringify(report)).not.toContain('FAKE-SECRET');
-  expect(await exists('state/board/cards/F2.json')).toBe(false);
+  expect(await taskExists('F2')).toBe(false);
 });
 
 test('a history event or clarification field v4 does not declare is named in notCarried, never valued', async () => {
@@ -544,7 +600,7 @@ test('a history event or clarification field v4 does not declare is named in not
   expect(whats).toContain('history event fields v4.291.5 does not declare: retiredEventField');
   expect(whats).toContain('clarification fields v4.291.5 does not declare: byName');
   expect(JSON.stringify(report)).not.toContain('FAKE-SECRET');
-  expect(JSON.stringify(await output('state/board/cards/F1.json'))).not.toContain('FAKE-SECRET');
+  expect(JSON.stringify(await task('F1'))).not.toContain('FAKE-SECRET');
 });
 
 test('a gate that reopens with an agenda conversation reopens with an ask in v5', async () => {
@@ -578,18 +634,23 @@ test('a gate that reopens with an agenda conversation reopens with an ask in v5'
   });
 });
 
-test('each ferret’s focus, anchor and skip move from its session config to the board’s focus file', async () => {
+test('each ferret’s focus, anchor and skip move from its session config to the board’s focus rows', async () => {
   await f.session('lead', { focusTask: { id: 'F1' }, focusAnchor: { machineId: OTHER_MACHINE, id: 'F9' } });
   await f.session('helper', { boardSkip: { reason: 'fake chit-chat', at: AT } });
   await f.session('idle');
   const report = await boardStep.run(f.ctx());
   expect(report.status).toBe('converted');
-  expect(plain(FocusFileSchema.parse(await output('state/board/focus.json')))).toEqual({
-    format: 1,
-    ferrets: {
-      lead: { card: { id: 'F1' }, anchor: { machineId: OTHER_MACHINE, id: 'F9' }, skip: null },
-      helper: { card: null, anchor: null, skip: { reason: 'fake chit-chat', at: AT } },
+  expect(
+    withDb(db => db.query('SELECT ferret, task, anchor, skip_reason, skip_at FROM focus_rows ORDER BY ferret').all()),
+  ).toEqual([
+    { ferret: 'helper', task: null, anchor: null, skip_reason: 'fake chit-chat', skip_at: AT },
+    {
+      ferret: 'lead',
+      task: JSON.stringify({ id: 'F1' }),
+      anchor: JSON.stringify({ machineId: OTHER_MACHINE, id: 'F9' }),
+      skip_reason: null,
+      skip_at: null,
     },
-  });
+  ]);
   expect(report.kept).toContainEqual({ what: 'ferrets with a board focus, anchor or skip', count: 2 });
 });

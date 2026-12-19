@@ -147,10 +147,22 @@ worker.addEventListener('fetch', event => {
   // Every page load also re-checks the site (two small files; one check at a time). That is what
   // keeps a release a page put back from outliving one load after the worker starts: the check
   // re-confirms the newer release and raises the worker's floor above the restored one.
-  if (navigate) event.waitUntil(keeper.update().catch(() => undefined));
+  // The load is answered AFTER that check, for at most `RELEASE_CHECK_DEADLINE_MS`: a newer signed release the
+  // site published installs before the page is chosen, so ONE reload gets it. A site that is down or slow is waited
+  // for no longer than that, then the installed release answers (and the check finishes behind the load).
+  // The wait is paid only when no check was answered recently (`RELEASE_RECENT_CHECK_MS`), so a slow-but-connected
+  // phone pays it on the first open after a while, not on every open. `checkIsDue` is asked BEFORE this load's own
+  // check starts, because that check stamps the time when the site answers.
+  // A page on a slow link says so (`noWait`), and then no load waits at all; the check below still starts.
+  const due = navigate ? keeper.checkIsDue() : null;
+  const check = navigate ? keeper.update().catch(() => undefined) : null;
+  if (check !== null) event.waitUntil(check);
   event.respondWith(
-    keeper
-      .respond({ pathname: url.pathname, navigate })
+    (check === null || due === null
+      ? Promise.resolve()
+      : keeper.waitForCheck(due, check, milliseconds => new Promise(done => setTimeout(done, milliseconds)))
+    )
+      .then(() => keeper.respond({ pathname: url.pathname, navigate }))
       .catch(() => null)
       .then(answer =>
         answer === null

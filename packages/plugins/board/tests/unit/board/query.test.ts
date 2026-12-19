@@ -195,6 +195,21 @@ describe('the header counts', () => {
     should(counts).eql({ closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
   });
 
+  it('should never count a step (a private card), unless the query asks for the private ones', () => {
+    // Arrange
+    const withSteps = [
+      ...board,
+      ...Array.from({ length: 40 }, (_, at) =>
+        scoped(view({ activity: 'active' }, { id: `F${100 + at}`, visibility: 'private' }), 'active'),
+      ),
+    ];
+
+    // Assert
+    should(countsOf(query(), withSteps)).eql({ closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
+    // A private view is scoped to steps first (`inScope`), and then counts them.
+    should(countsOf(query({ visibility: 'private' }), withSteps.slice(board.length)).active).equal(40);
+  });
+
   it('should hide nothing on a board that shows the closed cards', () => {
     // Act
     const counts = countsOf(query({ state: 'all' }), board);

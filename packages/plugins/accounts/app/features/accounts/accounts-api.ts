@@ -18,6 +18,10 @@ import {
   AccountSummarySchema,
   type AddSignInRequest,
   AddSignInRequestSchema,
+  ForgottenIdentityLinkSchema,
+  type IdentityLinksView,
+  IdentityLinksViewSchema,
+  LinkedAgainIdentitySchema,
   type AddTwoFactorKeyRequest,
   type PhoneApproval,
   type PhoneApprovalList,
@@ -36,6 +40,8 @@ import {
   RemovedTwoFactorKeySchema,
   type SignInId,
   type SignInSummary,
+  type SignInTreesView,
+  SignInTreesViewSchema,
   SignInSummarySchema,
   type StageTwoFactorSeedRequest,
   StageTwoFactorSeedRequestSchema,
@@ -107,10 +113,12 @@ export async function decideProposal(
   id: SignInId,
   proposalId: string,
   decision: 'approve' | 'decline',
+  /** The pin of the proposal the owner was shown (an approval from its ask card): the daemon refuses another. */
+  pin?: string,
 ): Promise<SignInSummary> {
   return await ask(client, 'POST /v1/accounts/sign-ins/:signIn/recipe/proposals/:proposalId', SignInSummarySchema, {
     params: { signIn: id, proposalId },
-    body: { decision },
+    body: pin === undefined ? { decision } : { decision, pin },
   });
 }
 
@@ -136,6 +144,41 @@ export async function removeTwoFactorKey(client: AccountsClient, id: AccountId, 
 /** Handles only: which accounts the daemon thinks are one. A daemon without the route answers an error, never "none". */
 export async function readLookAlike(client: AccountsClient): Promise<AccountLookAlike> {
   return await ask(client, 'GET /v1/accounts/look-alike', AccountLookAlikeSchema);
+}
+
+/** Where each account lives (the browser identities its sign-ins are live in): keys, names and times, never a value. */
+export async function readIdentityLinks(client: AccountsClient, read: ReadMode = {}): Promise<IdentityLinksView> {
+  return await ask(client, 'GET /v1/accounts/identity-links', IdentityLinksViewSchema, quietInit(read));
+}
+
+/** The sign-in tree of each browser profile (W1-7): Google → GitHub → another site. Ids, names, places and times only. */
+export async function readSignInTrees(client: AccountsClient, read: ReadMode = {}): Promise<SignInTreesView> {
+  return await ask(client, 'GET /v1/accounts/sign-in-trees', SignInTreesViewSchema, quietInit(read));
+}
+
+/** "Forget this link": the graph's edge only. The account, its sign-in and the login in the browser all stay. */
+export async function forgetIdentityLink(client: AccountsClient, signIn: SignInId, identity: string): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', ForgottenIdentityLinkSchema, {
+    params: { signIn, identity },
+  });
+}
+
+/** The owner's deliberate relink, behind the same secrets configure gate as Forget. */
+export async function linkIdentityAgain(
+  client: AccountsClient,
+  signIn: SignInId,
+  identity: string,
+  forgottenAt: string,
+): Promise<void> {
+  await ask(
+    client,
+    'POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again',
+    LinkedAgainIdentitySchema,
+    {
+      params: { signIn, identity },
+      body: { forgottenAt },
+    },
+  );
 }
 
 const PairSchema = z.unknown();

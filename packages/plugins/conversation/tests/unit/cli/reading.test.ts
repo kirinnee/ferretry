@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { RENDER_GUIDE_TOPICS } from '../../../cli/reading/guide.ts';
 import { readingVerbs } from '../../../cli/reading/verbs.ts';
 
 const harness = (answers: Record<string, unknown> = {}, clock?: { nowMs(): number }) => {
@@ -65,6 +66,7 @@ describe('the reading verbs', () => {
           },
         ],
         total: 5,
+        truncated: true,
         indexed: { cards: 4, asks: 1 },
         olderHidden: 2,
       },
@@ -73,8 +75,97 @@ describe('the reading verbs', () => {
     const text = out.join('');
     expect(text).toContain('&F303  card  In progress  Search backend');
     expect(text).toContain('^A3    ask   open         Pick one — which backend');
-    expect(text).toContain('Showing 2 of 5');
+    expect(text).toContain(
+      'More matched than the search looked at (5 reachable); narrow it with --kind, --open, --topic or --project.',
+    );
+    expect(text).not.toContain('next page');
     expect(text).toContain('2 older closed items hidden');
+  });
+
+  const hit = (id: string) => ({
+    kind: 'card',
+    id,
+    project: 'p',
+    ferret: null,
+    standing: 'Todo',
+    title: `Task ${id}`,
+    match: { field: 'title', line: `Task ${id}` },
+  });
+
+  test('search sends the topic, the state, the offset and the cursor, and names the next page as the daemon gave it', async () => {
+    const { verbs, calls, out } = harness({
+      'GET /v1/search': {
+        hits: [hit('F1'), hit('F2')],
+        total: 9,
+        more: true,
+        next: '42.abc',
+        indexed: { cards: 2, asks: 0 },
+      },
+    });
+    expect(
+      await run(verbs.search, ['backend'], {
+        topic: 'lead/A12',
+        state: 'closed',
+        offset: '40',
+        limit: '2',
+        cursor: '40.abc',
+      }),
+    ).toBe(0);
+    expect(calls[0]?.init).toEqual({
+      query: { q: 'backend', v: '2', topic: 'lead/A12', state: 'closed', limit: '2', offset: '40', cursor: '40.abc' },
+    });
+    expect(out.join('')).toContain('Showing 41-42 of 9; the next page is --cursor 42.abc');
+  });
+
+  test('search says when a store ran out of time, and an empty answer then is "not found yet", never "nothing there"', async () => {
+    const some = harness({
+      'GET /v1/search': { hits: [hit('F1')], total: 1, more: true, partial: true, indexed: { cards: 1, asks: 0 } },
+    });
+    expect(await run(some.verbs.search, ['backend'])).toBe(0);
+    expect(some.out.join('')).toContain('The search ran out of time before every store answered');
+    const none = harness({
+      'GET /v1/search': { hits: [], total: 0, more: true, partial: true, indexed: { cards: 0, asks: 0 } },
+    });
+    expect(await run(none.verbs.search, ['backend'], { kind: 'agenda' })).toBe(0);
+    expect(none.out.join('')).toContain('No asks found for “backend” yet.');
+    expect(none.out.join('')).not.toContain('match');
+    const gone = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
+    expect(await run(gone.verbs.search, ['backend'])).toBe(0);
+    expect(gone.out.join('')).toContain('No tasks or asks match “backend”.');
+  });
+
+  test('search takes ask and its old name agenda, refuses a state that is not one, and an offset the API would refuse', async () => {
+    const { verbs, calls, err } = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
+    expect(await run(verbs.search, ['x'], { kind: 'agenda' })).toBe(0);
+    expect(await run(verbs.search, ['x'], { kind: 'ask', state: 'open' })).toBe(0);
+    expect(calls.map(call => (call.init as { query: Record<string, string> }).query.kind)).toEqual(['agenda', 'ask']);
+    expect(await run(verbs.search, ['x'], { state: 'half' })).toBe(2);
+    expect(await run(verbs.search, ['x'], { offset: '251' })).toBe(2);
+    expect(err.join('')).toContain('--offset is at most 250');
+    expect(await run(verbs.search, ['x'], { kind: 'topic' })).toBe(2);
+  });
+
+  test('search says the index is still being built, not that the search ran out of time', async () => {
+    const { verbs, out } = harness({
+      'GET /v1/search': {
+        hits: [],
+        total: 0,
+        partial: true,
+        building: true,
+        indexed: { cards: 0, asks: 0 },
+      },
+    });
+    expect(await run(verbs.search, ['backend'])).toBe(0);
+    expect(out.join('')).toContain('The index is still being built');
+    expect(out.join('')).not.toContain('ran out of time');
+  });
+
+  test('search says nothing of paging when everything is shown', async () => {
+    const { verbs, out } = harness({
+      'GET /v1/search': { hits: [hit('F1')], total: 1, indexed: { cards: 1, asks: 0 } },
+    });
+    expect(await run(verbs.search, ['backend'])).toBe(0);
+    expect(out.join('')).not.toContain('Showing');
   });
 
   test('search refuses an unknown kind and an empty query', async () => {
@@ -83,13 +174,53 @@ describe('the reading verbs', () => {
     expect(await run(verbs.search, [])).toBe(2);
   });
 
-  test('render guide prints the overview with one line per type, and refuses an unknown type', async () => {
+  test('render guide prints the overview with one line per topic, and refuses an unknown topic', async () => {
     const { verbs, out, err } = harness();
     expect(await run(verbs['render guide'], [])).toBe(0);
     expect(out.join('')).toContain('fy render guide mermaid');
+    expect(out.join('')).toContain('fy render guide terminal');
+    expect(out.join('')).toContain('fy render guide references');
     expect(await run(verbs['render guide'], ['hologram'])).toBe(2);
-    expect(err.join('')).toContain('no type hologram');
+    expect(err.join('')).toContain('no topic hologram');
     expect(await run(verbs.render, [])).toBe(0);
+  });
+
+  test('render guide answers every topic it lists, and `llm` answers with the human section', async () => {
+    const { verbs, out } = harness();
+    for (const topic of RENDER_GUIDE_TOPICS) {
+      out.length = 0;
+      expect(await run(verbs['render guide'], [topic])).toBe(0);
+      expect(out.join('').trim().length).toBeGreaterThan(40);
+    }
+    out.length = 0;
+    await run(verbs['render guide'], ['human']);
+    expect(out.join('')).toContain(':::human');
+    const human = out.join('');
+    out.length = 0;
+    expect(await run(verbs['render guide'], ['llm'])).toBe(0);
+    expect(out.join('')).toBe(human);
+  });
+
+  test('render guide teaches the parts the app draws, accordion answers with tabs, and no topic for a part held as code', async () => {
+    const { verbs, out, err } = harness();
+    expect(await run(verbs['render guide'], [])).toBe(0);
+    const overview = out.join('');
+    for (const part of ['filetree', 'editor', 'animation', 'tierlist', 'alignment', 'tabs', 'mermaid']) {
+      expect(RENDER_GUIDE_TOPICS as readonly string[]).toContain(part);
+      expect(overview).toContain(`fy render guide ${part}`);
+    }
+    out.length = 0;
+    await run(verbs['render guide'], ['tabs']);
+    const tabs = out.join('');
+    out.length = 0;
+    expect(await run(verbs['render guide'], ['accordion'])).toBe(0);
+    expect(out.join('')).toBe(tabs);
+    // Durian's chart fence and the code walk are drawn as code: no topic of their own ("chart" is the fy-render chart).
+    expect(await run(verbs['render guide'], ['codewalk'])).toBe(2);
+    expect(err.join('')).toContain('no topic codewalk');
+    out.length = 0;
+    await run(verbs['render guide'], ['chart']);
+    expect(out.join('')).toContain('fy-render');
   });
 
   test('render guide answers for the task type, and still for the card name an older agent types', async () => {

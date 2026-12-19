@@ -16,10 +16,11 @@ const daemon = () =>
     {
       'GET /v1/ferrets/:ferretId': call => ferretSummary(call.params['ferretId'] ?? ''),
       'GET /v1/ferrets/:ferretId/log-page': call => ({
-        v: 1,
+        v: 2,
         ferret: call.params['ferretId'],
         log: '',
         start: 0,
+        end: 0,
         file: 'f1',
       }),
       'GET /v1/ferrets/:ferretId/sends': () => ({ sends: [] }),

@@ -611,3 +611,14 @@ describe('classifySystemText — never demote a human message', () => {
     should(info).be.null();
   });
 });
+
+describe('Voice mode’s markers', () => {
+  test('a turn carrying the ON marker is the person’s own words, never a system row', () => {
+    should(classifySystemText('(voice mode on) (voice) check the logs')).be.null();
+  });
+
+  test('is not a system row when it is somebody’s own sentence', () => {
+    should(classifySystemText('(voice mail) call me')).be.null();
+    should(classifySystemText('(voice) check the logs')).be.null();
+  });
+});

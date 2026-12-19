@@ -1,3 +1,4 @@
+import type { TestInstanceKind } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import type { ScreenRef } from '../layout/engine.ts';
@@ -29,6 +30,7 @@ export function fakeReachRow(row: {
   readonly machine?: string;
   readonly online?: boolean;
   readonly locked?: boolean;
+  readonly testInstance?: TestInstanceKind;
   readonly hook?: (name: string) => unknown;
 }): DaemonReach {
   return Object.freeze({
@@ -36,6 +38,7 @@ export function fakeReachRow(row: {
     machine: row.machine ?? row.daemon,
     online: row.online ?? true,
     locked: row.locked ?? false,
+    ...(row.testInstance === undefined ? {} : { testInstance: row.testInstance }),
     authority: () => (row.locked === true ? LOCKED : OPEN),
     authorityOf: () => (row.locked === true ? LOCKED : OPEN),
     unlock: async () => false,
@@ -60,7 +63,12 @@ export interface DeviceViewHarness {
   /** The machines the view lists, live. */
   readonly setRows: (rows: readonly DaemonReach[]) => void;
   /** The machines this device is paired with, in this order (a machine may be paired and have no row yet), and the selected one. */
-  readonly setPaired: (daemons: readonly string[], selected?: string) => void;
+  readonly setPaired: (
+    daemons: readonly string[],
+    selected?: string,
+    /** `recent`: the machines were paired a moment ago (the document a pairing page handed over to), not long ago. */
+    options?: { readonly recent?: boolean },
+  ) => void;
   /**
    * Why the plugin has no row on a machine (`useNoReach`), by daemon id: a paired machine named here and with no row
    * is answered with this; every other machine answers `undefined`. Live: the views are told, as the shell tells them.
@@ -131,13 +139,15 @@ export function deviceViewHarness(options: {
     rows: () => rows,
     whyNone: (daemon: string) => noReach[daemon],
   };
+  // Machines are paired long ago unless a test says they were paired a moment ago (`setPaired`'s `recent`).
+  let clock = 1;
   const device = {
     theme: new ThemePreferenceStore(memoryStore()),
     systemDark: false,
     install: NO_INSTALL_PROMPT,
     address,
     handOffs,
-    daemons: new DaemonList({ storage: memoryStore(), now: () => 1 }),
+    daemons: new DaemonList({ storage: memoryStore(), now: () => clock }),
   };
   return {
     handOffs,
@@ -162,7 +172,8 @@ export function deviceViewHarness(options: {
       noReach = reasons;
       for (const listener of [...rowListeners]) listener();
     },
-    setPaired: (ids, selected) => {
+    setPaired: (ids, selected, options) => {
+      clock = options?.recent === true ? Date.now() : 1;
       for (const known of device.daemons.snapshot().daemons)
         if (!ids.includes(known.daemon)) device.daemons.remove(known.daemon);
       for (const id of [...ids].reverse())

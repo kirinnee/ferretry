@@ -17,6 +17,7 @@
  */
 import { z } from 'zod';
 import { InstantSchema, NonNegativeIntegerSchema } from './view/common.ts';
+import { WorktreeMoveOfferSchema } from './worktree-move.ts';
 
 const Text = z.string().min(1);
 
@@ -120,8 +121,36 @@ const BranchDeletionDecisionSchema = z.object({
 });
 export type BranchDeletionDecision = z.infer<typeof BranchDeletionDecisionSchema>;
 
+/** The exact registry row, attached ref, directory incarnation and commit a person reviewed. */
+export const ReviewedWorktreeIdentitySchema = z.strictObject({
+  recordId: Text,
+  branchRef: Text.refine(value => value.startsWith('refs/heads/')),
+  checkout: z.string().regex(/^\d+:\d+$/u),
+  head: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u),
+});
+export type ReviewedWorktreeIdentity = z.infer<typeof ReviewedWorktreeIdentitySchema>;
+
+export const GuardedWorktreeRemovalRequestSchema = z.strictObject({
+  path: Text,
+  expectedHead: ReviewedWorktreeIdentitySchema.shape.head,
+  expectedIdentity: ReviewedWorktreeIdentitySchema,
+  currentWorkingDirectory: Text.optional(),
+});
+export type GuardedWorktreeRemovalRequest = z.infer<typeof GuardedWorktreeRemovalRequestSchema>;
+
+/**
+ * A project's removal of one worktree (Projects, deleting a project): the same proof of what the person reviewed as Tidy's
+ * guarded removal, plus the losses the person ACCEPTED, one override per class and only for this checkout. The branch is
+ * never deleted with it: the commits stay in the repository the project's folder keeps.
+ */
+export const ProjectWorktreeRemovalRequestSchema = GuardedWorktreeRemovalRequestSchema.extend({
+  overrides: z.array(WorktreeRemovalOverrideSchema),
+});
+export type ProjectWorktreeRemovalRequest = z.infer<typeof ProjectWorktreeRemovalRequestSchema>;
+
 export const WorktreeRemovalDecisionSchema = z.object({
   removable: z.boolean(),
+  reviewedIdentity: ReviewedWorktreeIdentitySchema.optional(),
   path: Text,
   branch: Text,
   head: Text.optional(),
@@ -169,6 +198,7 @@ export type WorktreeLiveState = z.infer<typeof WorktreeLiveStateSchema>;
 
 /** One worktree the daemon created and still owns. */
 const ManagedWorktreeViewSchema = z.object({
+  origin: z.enum(['managed', 'adopted']).optional(),
   path: Text,
   branch: Text,
   repositoryRoot: Text,
@@ -232,6 +262,12 @@ export type RemovedWorktree = z.infer<typeof RemovedWorktreeSchema>;
 
 export const WorktreeRemovalRequestSchema = z.strictObject({
   path: Text,
+  expectedIdentity: ReviewedWorktreeIdentitySchema.optional(),
+  /** Refuse if the checkout moved since the caller proved this commit safe (Tidy's merged PR head). */
+  expectedHead: z
+    .string()
+    .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u)
+    .optional(),
   overrides: z.array(WorktreeRemovalOverrideSchema),
   deleteBranch: z.boolean(),
   confirmations: z.array(BranchDeletionConfirmationSchema),
@@ -279,6 +315,20 @@ const AbsoluteWorktreeSourcePath = Text.refine(isProtocolAbsolutePath, {
   message: 'a worktree source path must be absolute',
 });
 
+/** The longest group folder name a caller may ask for. */
+export const WORKTREE_GROUP_MAX_LENGTH = 64;
+
+/**
+ * Whether a caller-chosen group folder is one safe path segment under the managed root.
+ *
+ * THE ONE DECISION BOTH PROGRAMS MAKE: the request schema refuses it at the wire and the daemon refuses it again before
+ * it joins a path. A group is OPAQUE to Ferrets — a letter or digit first, then letters, digits, `.`, `_` or `-` —
+ * so `..`, a separator, an absolute path, an empty name, a control character and an overlong name all fail one rule.
+ */
+export function isPathSafeWorktreeGroup(value: string): boolean {
+  return value.length <= WORKTREE_GROUP_MAX_LENGTH && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value);
+}
+
 export const CreateWorktreeRequestSchema = z.strictObject({
   /** An absolute directory inside the Git checkout to fork from. Its relative depth is preserved. */
   sourcePath: AbsoluteWorktreeSourcePath,
@@ -286,6 +336,8 @@ export const CreateWorktreeRequestSchema = z.strictObject({
   base: WorktreeBaseSchema.default({ kind: 'auto' }),
   /** The session that will own it. Absent means the checkout is owned by nothing but the daemon. */
   sessionId: Text.optional(),
+  /** An opaque folder the caller files the checkout under: `<root>/<group>/<repo>-<hash>/<branch>-<hash>`. Absent: today's `<root>/<repo>-<hash>/…`. */
+  group: Text.refine(isPathSafeWorktreeGroup, { message: 'a worktree group must be one safe folder name' }).optional(),
 });
 export type CreateWorktreeRequest = z.infer<typeof CreateWorktreeRequestSchema>;
 
@@ -301,6 +353,9 @@ export const CreatedWorktreeSchema = z.object({
 });
 export type CreatedWorktree = z.infer<typeof CreatedWorktreeSchema>;
 
+export const AdoptWorktreeRequestSchema = z.strictObject({ path: Text });
+export type AdoptWorktreeRequest = z.infer<typeof AdoptWorktreeRequestSchema>;
+
 /**
  * Which blockers survive the consent a caller gave.
  *
@@ -315,3 +370,72 @@ export function unclearedRemovalBlockers(
   const consented = new Set(granted);
   return blockers.filter(blocker => blocker.override === undefined || !consented.has(blocker.override));
 }
+
+/** The most rows one repository listing carries; a repository with more says so with `truncated`. */
+export const REPO_WORKTREE_LIMIT = 500;
+
+/**
+ * Whether a caller-supplied repository common directory is worth asking Git about.
+ *
+ * THE FIRST HALF OF THE ONE DECISION BOTH PROGRAMS MAKE (the daemon's Git check is the second): an absolute path with no
+ * control character and a sane length. A relative name, an empty one or a path carrying a NUL never reaches a child process.
+ */
+export function isListableCommonDirectory(value: string): boolean {
+  return (
+    value.length <= 4096 &&
+    isProtocolAbsolutePath(value) &&
+    ![...value].some(character => {
+      const code = character.charCodeAt(0);
+      return code < 0x20 || code === 0x7f;
+    })
+  );
+}
+
+/**
+ * Whether Ferretry holds a worktree of a repository on record.
+ *
+ * `managed`: Ferretry made it. `adopted`: it was made by hand and Ferretry took it over in place (never moved).
+ * `none`: Git lists it and Ferretry has no record of it.
+ */
+const RepoWorktreeTrackedSchema = z.enum(['managed', 'adopted', 'none']);
+export type RepoWorktreeTracked = z.infer<typeof RepoWorktreeTrackedSchema>;
+
+/** What a ferret is doing right now, in `fy ps`'s words; `unknown` is not proven (a stopped or unreported ferret). */
+const RepoWorktreeActivitySchema = z.enum(['working', 'starting', 'idle', 'unknown']);
+export type RepoWorktreeActivity = z.infer<typeof RepoWorktreeActivitySchema>;
+
+/**
+ * A ferret standing in a worktree. `active` false is a finished one: it does not hold the checkout. `activity` is the
+ * ferret's real state: an active ferret is present, and only `working` is working.
+ */
+const RepoWorktreeFerretSchema = z.object({ id: Text, active: z.boolean(), activity: RepoWorktreeActivitySchema });
+
+/** One row of `git worktree list`, with what Git says about it right now and who stands in it. */
+const RepoWorktreeSchema = z.object({
+  move: WorktreeMoveOfferSchema.optional(),
+  path: Text,
+  /** The repository's main checkout (Git lists it first). It is never removable. */
+  main: z.boolean(),
+  /** A bare repository has no checkout to inspect: `live` says nothing about files. */
+  bare: z.boolean(),
+  tracked: RepoWorktreeTrackedSchema,
+  /**
+   * Live Git state, read for this listing. A row that could not be inspected still has one: Git's own facts for the row
+   * and `undetermined` saying why the rest is missing, never a guessed default.
+   */
+  live: WorktreeLiveStateSchema,
+  /** The ferrets standing in it. ABSENT MEANS UNDETERMINED (the fleet could not be read), not "nobody". */
+  ferrets: z.array(RepoWorktreeFerretSchema).optional(),
+});
+export type RepoWorktreeRow = z.infer<typeof RepoWorktreeSchema>;
+
+export const RepoWorktreeListResponseSchema = z.object({
+  /** The common directory asked about, as given. */
+  commonDirectory: Text,
+  worktrees: z.array(RepoWorktreeSchema),
+  /** How many worktrees Git lists, which can exceed `worktrees.length` by the limit. */
+  total: NonNegativeIntegerSchema,
+  /** `total` is above {@link REPO_WORKTREE_LIMIT}: the rows after it are not listed. */
+  truncated: z.boolean(),
+});
+export type RepoWorktreeListResponse = z.infer<typeof RepoWorktreeListResponseSchema>;

@@ -6,6 +6,12 @@
  * block of variables (Paste variables…) is recognised in this browser and fills a preset's plain values; a pasted
  * key is named only, and pasted into the secret store itself. A tile whose preset asks for nothing but a key opens
  * the key-only quick form first (`quick-key-form.tsx`); **More fields…** there opens the full form below.
+ *
+ * A page that is already ABOUT one tool (Codex's first-run "Sign in" page) mounts the registered panel with the subject
+ * `harness:codex` or `harness:claude` ({@link harnessOfSubject}): the panel is then locked to that tool — no "Tool"
+ * picker — and is that tool's own one-press sign-in (`HarnessSignInEmbed`: it makes the login and starts signing it in).
+ * The things the one press does not need are FOLDED, closed, not removed: **Name it (optional)** and **Other ways to
+ * sign in** (that tool's providers only, read when first opened), so a Codex page never offers Claude Code (r11 O6).
  */
 
 import { Loading } from '@ferretry/app/ui';
@@ -14,20 +20,66 @@ import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/i
 import { LoginScopeChip } from '../components/login-scope-chip.tsx';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
+import { lockedSummary } from '../lib/locked-summary.ts';
 import { readLogins, readPresets } from '../lib/logins-api.ts';
-import { HARNESS_NAMES, HARNESSES, type HarnessKind, suggestLoginId } from '../lib/logins-view.ts';
+import { presetsSpentBy, toolKeyOfWord } from '../lib/tool-keys.ts';
+import { harnessKeyOfCommand, harnessName, isSupportedHarnessKey } from '../../contract/harness-words.ts';
+import { HARNESSES, type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { type Prefill, withheldSentence } from '../lib/paste-model.ts';
 import { isSecretReference, nonReferenceSlots, SECRET_VALUE_SENTENCE } from '../lib/secret-slot.ts';
 import { Button, ChangeApplyPanel } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
+import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
+import type { ActSink } from './step-act.ts';
+import { MachineSignIns, OtherTools, providersOfTool } from './other-tools.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
 import { QuickKeyForm, quickKeyVariable } from './quick-key-form.tsx';
 
+/** The panel subjects that lock the panel to one tool: a page names the tool in the subject it mounts the panel with. */
+const HARNESS_SUBJECT_PREFIX = 'harness:';
+/** The subject that locks the panel to one tool's API keys alone (first-run "Sign in": the tool's own sign-in is a different press). */
+const KEYS_SUBJECT_PREFIX = 'keys:';
+
+/**
+ * The tool a `keys:<command>` subject names; `undefined` for any other subject. `claude` and `codex` are the two CLIs'
+ * command words; any other well-shaped word is a registered tool's own harness key (`keys:ferretry-free`), which the panel
+ * resolves against the daemon's list of tools when it reads the providers.
+ */
+export const keysOfSubject = (subject: string | undefined): HarnessKind | undefined => {
+  if (subject?.startsWith(KEYS_SUBJECT_PREFIX) !== true) return undefined;
+  const word = subject.slice(KEYS_SUBJECT_PREFIX.length);
+  return harnessKeyOfCommand(word) ?? toolKeyOfWord(word);
+};
+
+/** The tool a panel subject locks the panel to; `undefined` for any other subject (Settings has none: the full chooser). */
+export const harnessOfSubject = (subject: string | undefined): HarnessKind | undefined =>
+  subject?.startsWith(HARNESS_SUBJECT_PREFIX) === true
+    ? harnessKeyOfCommand(subject.slice(HARNESS_SUBJECT_PREFIX.length))
+    : undefined;
+
+/**
+ * A provider as ONE tool sees it: only that tool's half and only the variables that half reads, so a provider shared by
+ * both tools (OpenRouter) shows, and a login made from it carries, the locked half alone — never the other tool's.
+ */
+const lockedPreset = (preset: ProviderPresetView, lock: HarnessKind): ProviderPresetView => ({
+  ...preset,
+  harness: lock,
+  summary: lockedSummary(preset.summary, lock),
+  halves: preset.halves.filter(half => half.harness === lock),
+  variables: preset.variables.filter(variable => variable.harnesses.includes(lock)),
+});
+
 export interface AddLoginPanelProps {
   readonly client: LoginsClient;
-  /** Told the new login's id once it is added, so a screen can open it. */
+  /** Told the new login's id once it is added, so a screen can open it. Not used when the panel is locked to a `harness`. */
   readonly onAdded?: (id: string) => void;
+  /** Lock the panel to this one tool: its one-press sign-in, with no picker; other ways are folded (see above). */
+  readonly harness?: HarnessKind;
+  /** With `harness`: only that tool's other ways in (API keys and the providers it spends), with no sign-in press of its own. */
+  readonly keysOnly?: boolean;
+  /** With `harness`: a first-run page's footer takes the one press as its primary (`StepHost.act`). */
+  readonly onAct?: ActSink;
 }
 
 const secretReference = (variable: ProviderPresetView['variables'][number]): string =>
@@ -38,11 +90,17 @@ function PresetForm({
   client,
   preset,
   prefill,
+  lock,
+  spenderTool,
   onAdded,
   onCancel,
 }: {
   readonly client: LoginsClient;
   readonly preset: ProviderPresetView;
+  /** The tool the panel is locked to: the form is for that tool and never asks which. */
+  readonly lock?: HarnessKind;
+  /** Keys for a tool that spends the login by its provider variables (not one CLI's half): every half, and no "Listed under" picker. */
+  readonly spenderTool?: boolean;
   /** A paste's plain values, when the form was reached from Paste variables…. */
   readonly prefill?: Prefill;
   readonly onAdded: (id: string) => void;
@@ -50,7 +108,9 @@ function PresetForm({
 }) {
   const changes = useLoginChanges(client);
   const harnesses = usableHarnesses(preset);
-  const [harness, setHarness] = useState<HarnessKind>(harnesses[0] ?? preset.harness);
+  const [harness, setHarness] = useState<HarnessKind>(
+    lock !== undefined && harnesses.includes(lock) ? lock : (harnesses[0] ?? preset.harness),
+  );
   const [label, setLabel] = useState('');
   const [env, setEnv] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -85,7 +145,7 @@ function PresetForm({
       changes.refuse(refusalSentence(error));
       return;
     }
-    const id = suggestLoginId(harness, label.trim() === '' ? preset.id : label, taken);
+    const id = suggestLoginId(loginKindOf(harness, preset), label.trim() === '' ? preset.id : label, taken);
     // A variable the preset leaves empty on purpose is sent as its `''`; any other empty one is left out.
     const kept = new Set(preset.variables.filter(variable => variable.allowEmpty).map(variable => variable.name));
     const given = Object.fromEntries(
@@ -94,9 +154,11 @@ function PresetForm({
     const result = await changes.apply({
       kind: 'login.add',
       id,
-      harness,
+      harness: loginKindOf(harness, preset),
       store: 'environment',
       preset: preset.id,
+      // Locked to one tool: the login drives that tool's half alone (absent, the daemon enables every half it offers).
+      ...(lock === undefined || spenderTool === true ? {} : { halves: [harness] }),
       env: given,
       ...(label.trim() === '' ? {} : { label: label.trim() }),
       ...(cloud.trim() === '' ? {} : { cloudCredential: cloud.trim() }),
@@ -117,7 +179,7 @@ function PresetForm({
           {withheld}
         </p>
       )}
-      {harnesses.length > 1 ? (
+      {harnesses.length > 1 && lock === undefined && spenderTool !== true ? (
         <HarnessChoice label="Listed under" harnesses={harnesses} value={harness} onChange={setHarness} />
       ) : null}
       <div className="fy-lg-fields">
@@ -156,7 +218,7 @@ function PresetForm({
           </label>
         )}
         <label className="fy-lg-field text-cell text-fg">
-          <span>Label (optional)</span>
+          <span>Nickname (optional)</span>
           <input
             className="kt-input"
             autoComplete="off"
@@ -173,6 +235,7 @@ function PresetForm({
         refusal={changes.refusal}
         submitLabel={`Add ${preset.label}`}
         onSubmit={() => void add()}
+        answerRow
       >
         <Button type="button" onClick={onCancel}>
           Cancel
@@ -212,12 +275,12 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
       <HarnessChoice label="Tool" harnesses={HARNESSES} value={harness} onChange={setHarness} />
       <div className="fy-lg-fields">
         <label className="fy-lg-field text-cell text-fg">
-          <span>Label (optional)</span>
+          <span>Nickname (optional)</span>
           <input
             className="kt-input"
             autoComplete="off"
             value={label}
-            placeholder="e.g. personal or work"
+            placeholder="e.g. studio laptop"
             onChange={event => setLabel(event.target.value)}
           />
           <span className="fy-lg-field__hint text-meta leading-base text-muted">
@@ -231,28 +294,114 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
         busy={changes.busy}
         busyLabel="Adding…"
         refusal={changes.refusal}
-        submitLabel={`Add a ${HARNESS_NAMES[harness]} login`}
+        submitLabel={`Add a ${harnessName(harness)} login`}
         onSubmit={() => void add()}
+        answerRow
       />
     </div>
   );
 }
 
-export function AddLoginPanel({ client, onAdded }: AddLoginPanelProps) {
+export function AddLoginPanel({ client, onAdded, harness, keysOnly, onAct }: AddLoginPanelProps) {
+  if (harness !== undefined && keysOnly === true)
+    return <AddAnyLogin client={client} lock={harness} {...(onAdded === undefined ? {} : { onAdded })} />;
+  if (harness !== undefined)
+    return <LockedAddLogin client={client} harness={harness} {...(onAct === undefined ? {} : { onAct })} />;
+  return <AddAnyLogin client={client} {...(onAdded === undefined ? {} : { onAdded })} />;
+}
+
+/**
+ * One tool's own sign-in: the one press, with the optional name and the other providers folded away (closed). The name
+ * goes on the login the press makes; the other providers are read the first time that fold is opened.
+ */
+function LockedAddLogin({
+  client,
+  harness,
+  onAct,
+}: {
+  readonly client: LoginsClient;
+  readonly harness: HarnessKind;
+  readonly onAct?: ActSink;
+}) {
+  const [label, setLabel] = useState('');
+  const [opened, setOpened] = useState(false);
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-add-login-locked={harness}>
+      <HarnessSignInEmbed
+        client={client}
+        harness={harness}
+        {...(onAct === undefined ? {} : { onAct })}
+        {...(label.trim() === '' ? {} : { label: label.trim() })}
+        beforeMake={
+          <details className="min-w-0" data-add-login-name="">
+            <summary className="cursor-pointer text-cell font-semibold text-fg">Name it (optional)</summary>
+            <label className="fy-lg-field mt-2 text-cell text-fg">
+              <span className="sr-only">Name</span>
+              <input
+                className="kt-input"
+                autoComplete="off"
+                value={label}
+                placeholder="e.g. studio laptop"
+                onChange={event => setLabel(event.target.value)}
+              />
+            </label>
+          </details>
+        }
+      />
+      <details
+        className="min-w-0"
+        data-add-login-other-ways=""
+        onToggle={event => {
+          if (event.currentTarget.open) setOpened(true);
+        }}
+      >
+        <summary className="cursor-pointer text-cell font-semibold text-fg">Other ways to sign in</summary>
+        <div className="mt-3">{opened ? <AddAnyLogin client={client} lock={harness} /> : null}</div>
+      </details>
+    </div>
+  );
+}
+
+function AddAnyLogin({
+  client,
+  onAdded,
+  lock,
+}: Omit<AddLoginPanelProps, 'harness'> & {
+  /** Offer only this tool's providers, and make every login for it. */
+  readonly lock?: HarnessKind;
+}) {
+  // A lock that is not one of the two CLIs is a registered tool's key: its providers are the ones that tool says it spends.
+  const spenderTool = lock !== undefined && !isSupportedHarnessKey(lock);
   const [catalog, setCatalog] = useState<ProviderPresetCatalog | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<string | null>(null);
   // A paste is held for the preset it picked and for no other: another preset's form never reads it.
   const [held, setHeld] = useState<{ readonly presetId: string; readonly prefill: Prefill } | undefined>(undefined);
   const [added, setAdded] = useState<string | null>(null);
+  // The tool whose providers alone are listed (an Other tools tile with several).
+  const [only, setOnly] = useState<string | null>(null);
   // The provider whose full form was asked for from its quick form (More fields…).
   const [more, setMore] = useState<string | null>(null);
+  // The fold around the other tools and the provider list (full page only).
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
     readPresets(client).then(
       read => {
-        if (alive) setCatalog(read);
+        if (alive)
+          setCatalog(
+            lock === undefined
+              ? read
+              : spenderTool
+                ? { ...read, presets: presetsSpentBy(read, lock) }
+                : {
+                    ...read,
+                    presets: read.presets
+                      .filter(preset => usableHarnesses(preset).includes(lock))
+                      .map(preset => lockedPreset(preset, lock)),
+                  },
+          );
       },
       (error: unknown) => {
         if (alive) setFailure(refusalSentence(error));
@@ -261,7 +410,7 @@ export function AddLoginPanel({ client, onAdded }: AddLoginPanelProps) {
     return () => {
       alive = false;
     };
-  }, [client]);
+  }, [client, lock, spenderTool]);
 
   const done = (id: string): void => {
     setAdded(id);
@@ -317,12 +466,16 @@ export function AddLoginPanel({ client, onAdded }: AddLoginPanelProps) {
               onAdded={done}
               onCancel={close}
               onMore={() => setMore(picked.id)}
+              {...(lock === undefined ? {} : { lock })}
+              {...(spenderTool ? { spenderTool } : {})}
             />
           ) : (
             <PresetForm
               client={client}
               preset={picked}
               {...(held === undefined || held.presetId !== picked.id ? {} : { prefill: held.prefill })}
+              {...(lock === undefined ? {} : { lock })}
+              {...(spenderTool ? { spenderTool } : {})}
               onAdded={done}
               onCancel={close}
             />
@@ -332,6 +485,32 @@ export function AddLoginPanel({ client, onAdded }: AddLoginPanelProps) {
     );
   }
 
+  // The other tools (those that sign in with a login) and the provider list: shown straight away inside a tool's own panel, and behind one fold on the full page,
+  // so the two big buttons are not followed by a wall of 25 providers.
+  const providers = (
+    <>
+      {lock === undefined && catalog !== null && only === null ? (
+        <OtherTools
+          catalog={catalog}
+          onPick={key => {
+            const list = providersOfTool(catalog, key);
+            if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
+            else setOnly(key);
+          }}
+        />
+      ) : null}
+      {catalog === null ? (
+        failure === null && <Loading kind="bar" label="Reading the providers…" />
+      ) : (
+        <ProviderGrid
+          presets={only === null ? catalog.presets : providersOfTool(catalog, only)}
+          onPick={setChoosing}
+          onPaste={() => setChoosing('paste')}
+        />
+      )}
+    </>
+  );
+
   return (
     <section className="fy-lg-groups min-w-0" data-add-login="">
       {added === null ? null : (
@@ -339,16 +518,32 @@ export function AddLoginPanel({ client, onAdded }: AddLoginPanelProps) {
           Added {added}.
         </p>
       )}
-      <SignInForm client={client} onAdded={done} />
+      {lock === undefined ? (
+        <p className="m-0 text-cell leading-base text-muted" data-add-login-explainer="">
+          A login is how a tool proves who is paying: an account sign-in or an API key. A tool (Claude Code, Codex,
+          OpenCode…) is the program that uses it.
+        </p>
+      ) : null}
+      {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
+      {/* Google Antigravity is a first-class tool: its own Sign in with Google sits here with Claude Code and Codex, not behind the fold. */}
+      {lock === undefined && catalog !== null ? <MachineSignIns catalog={catalog} /> : null}
       {failure === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {failure}
         </p>
       )}
-      {catalog === null ? (
-        failure === null && <Loading kind="bar" label="Reading the providers…" />
+      {lock === undefined ? (
+        <details
+          className="min-w-0"
+          data-add-login-more=""
+          open={moreOpen || only !== null}
+          onToggle={event => setMoreOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer text-row font-semibold text-fg">Other tools and API keys</summary>
+          <div className="fy-lg-groups mt-3">{providers}</div>
+        </details>
       ) : (
-        <ProviderGrid presets={catalog.presets} onPick={setChoosing} onPaste={() => setChoosing('paste')} />
+        providers
       )}
     </section>
   );

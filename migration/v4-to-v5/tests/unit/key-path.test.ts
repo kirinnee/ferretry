@@ -94,69 +94,6 @@ test('M1 round 2: a base64 key that starts with a slash is still refused however
   expect(rawSecretPaths({ apiKey: '~/Zx9q/Lm2P/w8Rt/5Vb7/Nc4K/Qa3Z' })).toEqual(['apiKey']);
 });
 
-test('n3 the vendored agenda engine reaches the converter only through its reader, never its mutation path', async () => {
-  // `unreadableWrite` (state-machine.ts) prints zod text unrouted and is on the mutation path (`applyToLedger`). The
-  // file is vendored verbatim ("do not edit"), so it stays as it is; this proves nothing converts through it.
-  const { readdir, readFile } = await import('node:fs/promises');
-  const { join } = await import('node:path');
-  const root = join(import.meta.dir, '../..');
-  const imports: string[] = [];
-  for (const folder of ['src', 'preview'])
-    for (const entry of await readdir(join(root, folder), { recursive: true })) {
-      if (!entry.endsWith('.ts') || entry === 'v4/agenda/engine/state-machine.ts') continue;
-      const text = await readFile(join(root, folder, entry), 'utf8');
-      imports.push(...valueImportsOfStateMachine(text));
-    }
-  expect([...new Set(imports)]).toEqual(['parseAgendaLedger']);
-});
-
-/**
- * Every way a file can reach `state-machine.ts` as a VALUE: `import { a }`, `import * as X`, a default import, a side-effect
- * import, `export { a } from`, `export * from` and a dynamic `import()`. A type-only import or re-export reads nothing
- * at run time and is not one. A braced name is said as itself; every other form is said as its own text, so it cannot
- * equal `parseAgendaLedger`.
- */
-function valueImportsOfStateMachine(text: string): string[] {
-  const target = String.raw`['"][^'"]*state-machine\.ts['"]`;
-  const found: string[] = [];
-  for (const match of text.matchAll(
-    new RegExp(String.raw`\b(?:import|export)\s+(type\s+)?([^;'"]*?)\s*from\s*${target}`, 'gu'),
-  )) {
-    if (match[1] !== undefined) continue;
-    const clause = (match[2] as string).trim();
-    const braced = /^\{([^}]*)\}$/u.exec(clause);
-    if (braced === null) found.push(`unbraced: ${clause}`);
-    else
-      found.push(
-        ...(braced[1] as string)
-          .split(',')
-          .map(name => name.trim())
-          .filter(name => name !== '' && !name.startsWith('type ')),
-      );
-  }
-  for (const match of text.matchAll(new RegExp(String.raw`\bimport\s*\(\s*${target}`, 'gu')))
-    found.push(`dynamic: ${match[0]}`);
-  for (const match of text.matchAll(new RegExp(String.raw`^\s*import\s+${target}`, 'gmu')))
-    found.push(`side-effect: ${match[0].trim()}`);
-  return found;
-}
-
-test('n3 the state-machine import guard sees every form of reaching it, and passes only the reader', () => {
-  const from = (clause: string): string => `${clause} from './engine/state-machine.ts';`;
-  expect(valueImportsOfStateMachine(from('import { parseAgendaLedger }'))).toEqual(['parseAgendaLedger']);
-  expect(valueImportsOfStateMachine(from('import { type AgendaLedger, parseAgendaLedger }'))).toEqual([
-    'parseAgendaLedger',
-  ]);
-  expect(valueImportsOfStateMachine(from('import type { AgendaLedger }'))).toEqual([]);
-  expect(valueImportsOfStateMachine(from('export type { AgendaLedger }'))).toEqual([]);
-  expect(valueImportsOfStateMachine(from('import * as machine'))).toEqual(['unbraced: * as machine']);
-  expect(valueImportsOfStateMachine(from('import machine'))).toEqual(['unbraced: machine']);
-  expect(valueImportsOfStateMachine(from('export { applyToLedger }'))).toEqual(['applyToLedger']);
-  expect(valueImportsOfStateMachine(from('export *'))).toEqual(['unbraced: *']);
-  expect(valueImportsOfStateMachine(`const m = await import('./engine/state-machine.ts');`)).toHaveLength(1);
-  expect(valueImportsOfStateMachine(`import './engine/state-machine.ts';`)).toHaveLength(1);
-});
-
 test('n1a daemon.json: an unrecognized key written as a credential is named <key>, never printed', async () => {
   await f.put('config/daemon.json', { 'sk-FAKE0123456789abcdef': true, bogus: 1 });
   const report = await daemonSettingsStep.run(f.ctx());

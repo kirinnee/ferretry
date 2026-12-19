@@ -23,6 +23,7 @@ describe('storage parity', () => {
       ['jev-checks', 'jev-checks/*.json', 'json', 1],
       ['remembered', 'remembered.json', 'json', 1],
       ['dialog-frames', 'dialog-frames/*', 'opaque', 1],
+      ['episode-key', 'episode-key.json', 'json', 1],
     ]);
     expect([WARDEN_STATE.path, WARDEN_REPORTS.path, WARDEN_JEV_CHECKS.path]).toEqual([
       'state.json',
@@ -34,7 +35,10 @@ describe('storage parity', () => {
   test('F-0362 F-0413 the sweep memory is state.json, format 1 first, written by a sweep', async () => {
     const { host } = await wardenHost();
 
-    const response = await host.request('POST', '/v1/warden/run', { as: owner() });
+    const response = await host.request('POST', '/v1/warden/run', {
+      as: owner(),
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
 
     expect(response.status).toBe(200);
     const stored = JSON.parse(host.state('warden').raw(WARDEN_STATE) as string) as Record<string, unknown>;

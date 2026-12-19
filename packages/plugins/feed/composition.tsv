@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+composition	daemon/index.ts	-	-	the daemon assembles the read job, the verifier, the last-good document and the two routes

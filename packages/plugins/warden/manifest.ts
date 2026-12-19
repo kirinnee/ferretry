@@ -5,8 +5,8 @@ import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { AsksPort } from '@ferretry/core-asks/contract';
-import { ACTIONS_ROW_SLOT, FerretChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { ACTIONS_ROW_SLOT, FerretChanged, FerretSignal, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AccountsPort, LoginsPort, UsagePort } from './contract/others.ts';
 import {
@@ -19,8 +19,10 @@ import {
   WardenConfigChanged,
   WardenFlagged,
   WardenPort,
+  DecisionPort,
   WARDEN_CONFIG,
   WARDEN_DIALOG_FRAMES,
+  WARDEN_EPISODE_KEY,
   WARDEN_DIALOG_RULES,
   WardenDialogRulesClaude,
   WardenDialogRulesCodex,
@@ -59,7 +61,7 @@ export default definePlugin({
     { word: 'remedy', means: 'what the warden does about it', insteadOf: ['fix (for this)'] },
   ],
 
-  needs: { ferrets: FerretsPort, conversation: ConversationPort, asks: AsksPort },
+  needs: { ferrets: FerretsPort, conversation: ConversationPort, asks: AsksPortV2 },
   /**
    * Optional (D2 #19): Usage and Logins give the auto-move its quota facts (with Runtimes' catalog), and Accounts gives
    * its one owner-hold yes or no (off or silent: a ferret is never moved, because a hold that cannot be checked is a
@@ -82,7 +84,7 @@ export default definePlugin({
     voice: VoicePort,
     gate: GatePort,
   },
-  provides: { warden: WardenPort },
+  provides: { warden: WardenPort, decisions: DecisionPort },
 
   actions: {
     routes: [
@@ -125,6 +127,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_RAN_AUDIT },
         guard: secrets,
+        // A sweep is a real effect (`spawn: true` starts investigators): one per request id, then the first answer again (CORE-8b).
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/warden/status' },
       }),
       route('POST /v1/warden/investigate', {
         minimum: 'operator',
@@ -133,6 +137,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_INVESTIGATED_AUDIT },
         guard: { none: 'answers a queue position and a sentence' },
+        naturallyIdempotent:
+          'a ferret holds one queue place (a repeat replaces it) and a running investigation is answered, never restarted',
       }),
       route('POST /v1/warden/leave', {
         minimum: 'operator',
@@ -141,6 +147,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_LEFT_ALONE_AUDIT },
         guard: { none: 'answers a blessing and a sentence' },
+        naturallyIdempotent:
+          'sets the ferret’s one blessing: a repeat only moves its expiry later and queues nothing more',
       }),
       route('GET /v1/warden/dialog/rules', {
         minimum: 'operator',
@@ -157,6 +165,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_CONFIGURED_AUDIT },
         guard: 'secrets',
+        naturallyIdempotent:
+          'learn only proposes (it replaces the waiting proposal); confirm consumes it, so a repeat finds nothing more to save',
       }),
       route('GET /v1/warden/config', {
         minimum: 'operator',
@@ -173,6 +183,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_CONFIGURED_AUDIT },
         guard: { none: 'settings only' },
+        naturallyIdempotent: 'sets settings values: the same patch twice leaves the same settings',
       }),
       route('POST /v1/warden/jev-key', {
         minimum: 'operator',
@@ -181,6 +192,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_CONFIGURED_AUDIT },
         guard: { none: 'names a reference, never a value' },
+        naturallyIdempotent: 'names the one reference: naming it again changes nothing',
       }),
     ],
     // `fy warden dialog learn`: teach Ferretry the way out of a screen it does not know (docs/harness-dialogs.md).
@@ -226,19 +238,26 @@ export default definePlugin({
   },
 
   data: {
-    state: [WARDEN_STATE, WARDEN_REPORTS, WARDEN_JEV_CHECKS, WARDEN_REMEMBERED, WARDEN_DIALOG_FRAMES],
+    state: [
+      WARDEN_STATE,
+      WARDEN_REPORTS,
+      WARDEN_JEV_CHECKS,
+      WARDEN_REMEMBERED,
+      WARDEN_DIALOG_FRAMES,
+      WARDEN_EPISODE_KEY,
+    ],
     config: [WARDEN_CONFIG, WARDEN_DIALOG_RULES],
     readModels: ['flags', 'verdicts', 'agenda', 'config'],
     publishes: [WardenFlagged, WardenActed, WardenConfigChanged],
   },
 
   // A screen a person taught Ferretry is a screen of their work: its frame is owner-only and pinned by identity.
-  privacy: { private: ['dialog-frames'] },
+  privacy: { private: ['dialog-frames', 'episode-key.json'] },
 
   // The built-in dialog rules are the harness plugins' (`warden.dialog-rules.<harness>`): each takes its hook, this plugin
   // OFFERS them and reads what is provided (the Runtimes' component sources are the same shape).
   hooks: {
-    takes: [{ hook: FerretChanged }, { hook: TurnEnded }],
+    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: TurnEnded }],
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 
@@ -251,6 +270,7 @@ export default definePlugin({
       side: 'daemon',
       group: 'Warden',
       stepHost: true,
+      asked: false,
     },
   ],
   doctor: ['warden-sweep'],

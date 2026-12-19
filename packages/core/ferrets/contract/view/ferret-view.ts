@@ -5,7 +5,12 @@
  * daemon builds it, every surface reads it.
  */
 import { z } from 'zod';
-import { SessionProvenanceSchema, SessionTransferEdgeSchema, TranscriptProvenanceSchema } from '../records.ts';
+import {
+  OpenRecordedHarnessSchema,
+  SessionProvenanceSchema,
+  SessionTransferEdgeSchema,
+  TranscriptProvenanceSchema,
+} from '../records.ts';
 import { SessionAgendaSummarySchema } from './agenda.ts';
 import { BoardProjectIdSchema, BoardSkipSchema, TaskRefSchema } from './board-refs.ts';
 import { InstantSchema, NonNegativeFiniteSchema, NonNegativeIntegerSchema, PositiveIntegerSchema } from './common.ts';
@@ -16,7 +21,6 @@ import { HarnessDialogSchema } from './session-dialog.ts';
 import { PermissionRequestSchema } from './session-permission.ts';
 
 export const InteractionModeSchema = z.enum(['auto', 'interactive']);
-export type InteractionMode = z.infer<typeof InteractionModeSchema>;
 
 /**
  * WHOSE TURN IT IS in a live session — the one fact the spinner, the status dots and the
@@ -147,7 +151,7 @@ export const SessionConfigSchema = z.object({
    */
   provenance: SessionProvenanceSchema.optional(),
   agent: z.string().min(1),
-  harness: HarnessSchema,
+  harness: OpenRecordedHarnessSchema,
   modelHint: z.string(),
   model: z.string().optional(),
   /**
@@ -250,6 +254,7 @@ export const SessionHealthSchema = z.enum([
   'idle',
   'stalled',
   'rate_limited',
+  'login_ended',
   'crashed',
   'unknown',
 ]);
@@ -326,8 +331,12 @@ export const LaunchInstructionSectionIdSchema = z.enum([
   'hypermedia',
   'pack',
   'agenda',
+  'browser',
   'learning',
   'rm-targets',
+  'voice',
+  'worktrees',
+  'turn-file',
 ]);
 export type LaunchInstructionSectionId = z.infer<typeof LaunchInstructionSectionIdSchema>;
 

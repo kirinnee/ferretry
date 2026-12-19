@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '../../../contract/index.ts';
-import { discoveriesFrom } from '../../../app/lib/discoveries.ts';
 import { baseName, coveringProject, normalizeProjectPath, relativeTime } from '../../../app/lib/folders.ts';
 import { isProjectId, projectPath, projectsPath } from '../../../app/lib/paths.ts';
 
@@ -37,36 +36,6 @@ describe('folder identity', () => {
     expect(relativeTime('2026-08-10T07:00:00.000Z', now)).toBe('5h ago');
     expect(relativeTime('2026-08-07T12:00:00.000Z', now)).toBe('3d ago');
     expect(relativeTime(undefined, now)).toBe('—');
-  });
-});
-
-describe('discoveries', () => {
-  test('are null while the ferret list is unread, never an empty claim', () => {
-    expect(discoveriesFrom(null, [])).toBeNull();
-  });
-
-  test('list recent unregistered folders newest first, once each, folding away what a project covers', () => {
-    const found = discoveriesFrom(
-      [
-        { folder: '/work/a', stateAt: '2026-08-01T00:00:00.000Z' },
-        { folder: '/work/a/', stateAt: '2026-08-05T00:00:00.000Z' },
-        { folder: '/work/b', stateAt: '2026-08-03T00:00:00.000Z' },
-        { folder: '/work/registered/sub', stateAt: '2026-08-09T00:00:00.000Z' },
-        { folder: '   ', stateAt: '2026-08-09T00:00:00.000Z' },
-      ],
-      [project('/work/registered')],
-    );
-
-    expect(found?.map(option => [option.path, option.name, option.lastActivity])).toEqual([
-      ['/work/a', 'a', '2026-08-05T00:00:00.000Z'],
-      ['/work/b', 'b', '2026-08-03T00:00:00.000Z'],
-    ]);
-  });
-
-  test('an unread registry folds nothing away rather than guessing', () => {
-    const found = discoveriesFrom([{ folder: '/work/a', stateAt: '2026-08-01T00:00:00.000Z' }], null);
-
-    expect(found?.map(option => option.path)).toEqual(['/work/a']);
   });
 });
 

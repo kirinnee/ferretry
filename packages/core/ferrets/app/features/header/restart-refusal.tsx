@@ -82,7 +82,13 @@ function RestartRefusalPanel({
         <Button data-restart-refusal-cancel="" disabled={busy} onClick={onCancel} ref={cancel} type="button">
           Cancel
         </Button>
-        <Button data-restart-refusal-anyway="" disabled={busy} onClick={onRestartAnyway} type="button" variant="danger">
+        <Button
+          data-restart-refusal-anyway=""
+          disabled={busy}
+          onClick={onRestartAnyway}
+          type="button"
+          variant="destructive"
+        >
           {busy ? 'Restarting…' : 'Restart anyway'}
         </Button>
       </div>
@@ -118,7 +124,13 @@ function RestartDowngradePanel({
         <Button data-restart-refusal-cancel="" disabled={busy} onClick={onCancel} ref={cancel} type="button">
           Cancel
         </Button>
-        <Button data-restart-refusal-anyway="" disabled={busy} onClick={onRestartAnyway} type="button" variant="danger">
+        <Button
+          data-restart-refusal-anyway=""
+          disabled={busy}
+          onClick={onRestartAnyway}
+          type="button"
+          variant="destructive"
+        >
           {busy ? 'Restarting…' : 'Restart with the smaller window'}
         </Button>
       </div>
@@ -154,7 +166,13 @@ function RestartUnresumablePanel({
         <Button data-restart-refusal-cancel="" disabled={busy} onClick={onCancel} ref={cancel} type="button">
           Cancel
         </Button>
-        <Button data-restart-refusal-anyway="" disabled={busy} onClick={onRestartAnyway} type="button" variant="danger">
+        <Button
+          data-restart-refusal-anyway=""
+          disabled={busy}
+          onClick={onRestartAnyway}
+          type="button"
+          variant="destructive"
+        >
           {busy ? 'Restarting…' : 'Start fresh'}
         </Button>
       </div>

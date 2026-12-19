@@ -22,27 +22,42 @@ import {
   type LocalCredentialFacts,
 } from '../../lib/credentials/credential-status.ts';
 import { resolveCredentialStore, type StoredCredentialResolution } from '../../lib/credentials/credentials.ts';
+import {
+  CLAUDE_SIGN_IN_FOLDER,
+  ChildFolderGuard,
+  CREDENTIAL_FOLDER_COUNT_CAP,
+  CREDENTIAL_FOLDERS_MAX,
+  CREDENTIAL_SWEEP_MAX_MS,
+  CREDENTIAL_SWEEP_MAX_REMOVALS,
+  cacheNamesOf,
+  type CredentialFolderCount,
+} from '../../lib/credentials/credential-folder.ts';
+import { isHarness } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
 import { PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
+import { readClaudeAuthFacts } from '../../lib/credentials/credential-status.ts';
 import type { CredentialStoreCheck, CredentialStoreInspection } from '../../lib/shared/store-inspection.ts';
 import { activeUsageRead, factsOfMaterial, readStoreMaterial } from './material-read.ts';
 import type { AnthropicUsageProbe } from './anthropic-usage-probe.ts';
 import type { CodexUsageProbe } from './codex-usage-probe.ts';
 
-/** Said for a login kept in the person's own terminal sign-in folder (store: host): not in 5.0 yet. Their terminal's own sign-in is not touched and still works. */
-export const HOST_STORE_PENDING =
-  "using a login kept in your terminal's own sign-in folder (store: host) is not in 5.0 yet; the sign-in in your terminal itself still works";
-
-/** Said for a Claude login kept in the terminal's own folder: it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
-const HOST_CLAUDE_TERMINAL =
-  'this login uses the sign-in in your terminal (store: host); Ferretry does not read or change it, so sign in or out with claude in your terminal';
+/** Said for a login kept in the terminal's own folder (store: host): it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
+const hostTerminal = (harness: string): string =>
+  `this login uses the sign-in in your terminal (store: host); Ferretry does not read or change it, so sign in or out with ${harness} in your terminal`;
 
 /** The calls this store makes on the kernel's `credentials` root. No host-home or keychain authority exists here. */
 export type OwnedLoginRoot = Pick<
   RootHandle,
-  'resolve' | 'readText' | 'writeText' | 'stat' | 'lstat' | 'ensurePrivateDirectory'
+  'resolve' | 'readText' | 'writeText' | 'stat' | 'lstat' | 'ensurePrivateDirectory' | 'list' | 'entries' | 'remove'
 >;
+
+/**
+ * The most a sign-in file may be before this store refuses to read it (64 KiB). A real Claude or Codex credential file is
+ * a few KiB (READ: tokens + a small account block); a file past this is not one, and reading it whole on the daemon's
+ * thread is the unbounded read the never-block rule forbids. Checked from the root's own stat BEFORE any read.
+ */
+export const MAX_SIGN_IN_FILE_BYTES = 64 * 1024;
 
 const describe = (info: Pick<RootLstat, 'kind' | 'size' | 'modified' | 'mode' | 'links'>): string =>
   `${info.kind}:${info.size}:${String(info.modified)}:${info.mode}:${info.links}`;
@@ -81,6 +96,8 @@ export class OwnedLoginStore {
   readonly #emails = new Map<string, { readonly stamp: string; readonly email: string | undefined }>();
   /** The passive-reading write in flight for each login's file, so the next one waits for it. */
   readonly #passiveWrites = new Map<string, Promise<void>>();
+  /** Sweeps a login folder around every harness child Logins starts in it (never while one is still running there). */
+  readonly #children = new ChildFolderGuard(folder => this.#sweep(folder));
 
   /**
    * `root` is `kernel.roots.root('credentials')`, and nothing else: the kernel binds that name to Logins and its base to
@@ -109,7 +126,7 @@ export class OwnedLoginStore {
           return {
             harness: credential.harness,
             store: 'host',
-            unavailable: credential.harness === 'claude' ? HOST_CLAUDE_TERMINAL : HOST_STORE_PENDING,
+            unavailable: hostTerminal(credential.harness),
           };
         // A login is one directory, never a path supplied by a configuration name.
         if (id.length === 0 || id === '.' || id === '..' || /[/\\\0]/u.test(id))
@@ -122,7 +139,82 @@ export class OwnedLoginStore {
       },
       inspect: resolution => this.inspectStored(resolution),
       ensureDirectory: path => this.root.ensurePrivateDirectory(this.#path(path)),
+      aroundChild: (folder, run) => this.#children.around(folder, run),
     });
+  }
+
+  /**
+   * The harness caches in one login folder (and, for Claude, its `sign-in/` config folder) removed, by the explicit
+   * allow-list in `credential-folder.ts` and nothing else. Links, devices and anything not named stay; at most
+   * {@link CREDENTIAL_SWEEP_MAX_REMOVALS} removals and {@link CREDENTIAL_SWEEP_MAX_MS} milliseconds a pass. A folder that is
+   * not there is nothing to sweep.
+   */
+  async #sweep(folder: string): Promise<void> {
+    const started = this.now();
+    let removed = 0;
+    for (const within of ['', CLAUDE_SIGN_IN_FOLDER]) {
+      const at = within === '' ? folder : `${folder}/${within}`;
+      let found: Awaited<ReturnType<OwnedLoginRoot['entries']>>;
+      try {
+        found = await this.root.entries(this.#path(at));
+      } catch {
+        continue; // a folder that is not there has nothing to sweep
+      }
+      for (const entry of found) {
+        if (removed >= CREDENTIAL_SWEEP_MAX_REMOVALS || this.now() - started > CREDENTIAL_SWEEP_MAX_MS) return;
+        if (entry.kind !== 'file' && entry.kind !== 'directory') continue;
+        if (cacheNamesOf([entry.name], within !== '').length === 0) continue;
+        await this.root.remove(this.#path(`${at}/${entry.name}`));
+        removed += 1;
+      }
+    }
+  }
+
+  /**
+   * How many entries each login folder holds, for the doctor: a breadth-first count by `entries` (names and kinds, a link
+   * is counted and never entered), stopping at {@link CREDENTIAL_FOLDER_COUNT_CAP} entries per folder, at
+   * {@link CREDENTIAL_SWEEP_MAX_MS} milliseconds in all and at {@link CREDENTIAL_FOLDERS_MAX} folders. Off every request
+   * path: only the doctor asks.
+   */
+  async folderCounts(): Promise<readonly CredentialFolderCount[]> {
+    const started = this.now();
+    const counts: CredentialFolderCount[] = [];
+    const ids = (await this.root.list(this.#path(this.#base))).slice(0, CREDENTIAL_FOLDERS_MAX);
+    for (const id of ids) {
+      if (this.now() - started > CREDENTIAL_SWEEP_MAX_MS) break;
+      const folder = `${this.#base}/${id}`;
+      let top: Awaited<ReturnType<OwnedLoginRoot['entries']>>;
+      try {
+        top = await this.root.entries(this.#path(folder));
+      } catch {
+        continue; // a file, a link or a folder that cannot be listed is not a login folder
+      }
+      let entries = top.length;
+      // The folders still to open, as paths below the login folder.
+      const queue: string[] = top.filter(entry => entry.kind === 'directory').map(entry => entry.name);
+      for (let at = 0; at < queue.length && entries < CREDENTIAL_FOLDER_COUNT_CAP; at += 1) {
+        if (this.now() - started > CREDENTIAL_SWEEP_MAX_MS) break;
+        const below = queue[at] as string;
+        let found: Awaited<ReturnType<OwnedLoginRoot['entries']>>;
+        try {
+          found = await this.root.entries(this.#path(`${folder}/${below}`));
+        } catch {
+          continue;
+        }
+        entries += found.length;
+        for (const entry of found) if (entry.kind === 'directory') queue.push(`${below}/${entry.name}`);
+      }
+      counts.push({
+        id,
+        entries: Math.min(entries, CREDENTIAL_FOLDER_COUNT_CAP),
+        capped: entries >= CREDENTIAL_FOLDER_COUNT_CAP,
+        caches: cacheNamesOf(
+          top.map(entry => entry.name),
+          false,
+        ).toSorted(),
+      });
+    }
+    return counts;
   }
 
   #path(path: string): FencedPath {
@@ -138,7 +230,12 @@ export class OwnedLoginStore {
     if (resolution.store !== 'ferretry' || resolution.ownedDirectory === undefined)
       throw new Error('only an owned login store may be read');
     this.#path(resolution.ownedDirectory);
-    return this.#path(resolution.harness === 'claude' ? resolution.credentialFile : resolution.canonicalFile);
+    switch (resolution.harness) {
+      case 'claude':
+        return this.#path(resolution.credentialFile);
+      case 'codex':
+        return this.#path(resolution.canonicalFile);
+    }
   }
 
   // Today's readFileMaterial + readClaudeStoreFile + checkedFile, with every filesystem operation on the root.
@@ -150,7 +247,14 @@ export class OwnedLoginStore {
     const location = `the file ${path}`;
     let material: CredentialMaterial;
     try {
-      material = await readStoreMaterial(this.root, path, resolution.harness);
+      const size = (await this.root.stat(path))?.size;
+      material =
+        size !== undefined && size > MAX_SIGN_IN_FILE_BYTES
+          ? {
+              outcome: 'unreadable',
+              reason: `the sign-in file is larger than ${String(MAX_SIGN_IN_FILE_BYTES / 1024)} KiB, so it was not read`,
+            }
+          : await readStoreMaterial(this.root, path, resolution.harness);
     } catch (error) {
       checked.push({ location, found: 'unreadable', why: fileFailure(error) });
       throw error;
@@ -169,6 +273,13 @@ export class OwnedLoginStore {
     } catch (error) {
       material = { outcome: 'unreadable', reason: fileFailure(error) };
     }
+    // A Claude file that says its login ENDED is not a login a ferret can start or be revived on, whatever tokens it still
+    // holds: the sign-in check (start/revive) reads this, so it refuses (`signedIn: false`).
+    if (isHarness(resolution, 'claude') && readClaudeAuthFacts(material).state === 'ended')
+      return {
+        reading: { state: 'unreadable', reason: 'the login has ended (the provider ended it); sign in again' },
+        checked,
+      };
     return { reading: classifyCredential(resolution.harness, material, this.now()), checked };
   }
 
@@ -186,7 +297,7 @@ export class OwnedLoginStore {
 
   /** Today's CredentialEmailReader: Codex's claims, or Claude's account file, kept only while its stamp holds. */
   async email(source: CredentialEmailSource): Promise<string | undefined> {
-    if (source.harness === 'codex') {
+    if (isHarness(source, 'codex')) {
       const facts = await this.local(source.resolution).catch(() => undefined);
       return facts?.codex?.state === 'tokens' ? facts.codex.email : undefined;
     }
@@ -211,7 +322,7 @@ export class OwnedLoginStore {
    * Codex has none. Not kept: it is read once per publish.
    */
   async organizationType(source: CredentialEmailSource): Promise<string | undefined> {
-    if (source.harness === 'codex') return undefined;
+    if (isHarness(source, 'codex')) return undefined;
     try {
       const root = asRecord(JSON.parse(await this.root.readText(this.#path(source.accountFile))) as unknown);
       return nonEmpty(asRecord(root?.oauthAccount)?.organizationType);
@@ -290,7 +401,7 @@ export class OwnedLoginStore {
             return { outcome: 'unavailable', reason: 'the owned login directory could not be reached' };
           // The canonical file may itself be a link; apply the root's link/device check to it too.
           await this.root.stat(this.#path(`${target.home}/auth.json`));
-          return await options.refresh.refresh(target, settled);
+          return await this.#children.around(target.home, () => options.refresh.refresh(target, settled));
         },
       },
       heads: new InMemoryCredentialStatusStore(),

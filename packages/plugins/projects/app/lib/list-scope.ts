@@ -5,6 +5,11 @@
  * `groupOf` names a ferret's folder by the registered project that covers it, `enter` / `exit` move the focus (store
  * first, then one history entry), and `recover` drops a focus whose folder is gone.
  *
+ * A checkout Ferrets made for a ferret (a fork's worktree, say) stands outside every project folder, so no path covers it;
+ * what joins it to its project is the repository it was cut from (its git common directory, which Projects records). So
+ * a folder no project covers is looked up among the managed checkouts, and a folder not seen there yet asks once for the
+ * list again (the checkout was made after the last read).
+ *
  * Nothing runs until a list watches it: the first watch reads the registry and follows boot and popstate (the focus an
  * address or a Back press carries), and the last release stops both.
  */
@@ -33,6 +38,13 @@ export interface ListScopeDependencies {
   readonly controls: ListScopeControls;
   readonly routes: ScopeRoutes;
   readonly navigation: ScopeNavigation;
+  /** The checkouts Ferrets manages, as `path` and the common directory of the repository they were cut from. */
+  readonly worktrees?: () => Promise<readonly ManagedCheckout[]>;
+}
+
+interface ManagedCheckout {
+  readonly path: string;
+  readonly commonDirectory: string;
 }
 
 /**
@@ -53,12 +65,46 @@ export const createListScope = ({
   controls,
   routes,
   navigation,
+  worktrees,
 }: ListScopeDependencies): FerretsListScope => {
   const listeners = new Set<() => void>();
   let watching = 0;
   let stop: (() => void) | undefined;
   let held: FerretListScopeSnapshot | undefined;
   let heldProjects: ReturnType<ProjectsStore['projects']> | undefined;
+  let checkouts: readonly ManagedCheckout[] = [];
+  /** Folders no project and no known checkout covered: each one asks for the list once, never again. */
+  const missed = new Set<string>();
+  let reading = false;
+  let asking = false;
+
+  const learn = (): void => {
+    if (reading || worktrees === undefined) return;
+    reading = true;
+    void (async () => {
+      while (asking) {
+        asking = false;
+        try {
+          checkouts = await worktrees();
+        } catch {
+          // A list that cannot be read leaves the folders grouped as they were; the misses are not asked again.
+        }
+        held = undefined;
+        announce();
+      }
+      reading = false;
+    })();
+  };
+  const owner = (folder: string, projects: NonNullable<typeof heldProjects>) => {
+    const target = normalizeProjectPath(folder);
+    const checkout = checkouts.find(row => {
+      const path = normalizeProjectPath(row.path);
+      return target === path || target.startsWith(`${path}/`);
+    });
+    return checkout === undefined
+      ? undefined
+      : projects.find(project => project.git?.commonDirectory === checkout.commonDirectory);
+  };
 
   const read = (): FerretListScopeSnapshot => {
     const scope = controls.projectScope(daemonId);
@@ -70,7 +116,12 @@ export const createListScope = ({
       scope,
       known,
       groupOf: folder => {
-        const project = coveringProject(folder, projects);
+        const project = coveringProject(folder, projects) ?? owner(folder, projects);
+        if (project === undefined && worktrees !== undefined && !missed.has(folder)) {
+          missed.add(folder);
+          asking = true;
+          queueMicrotask(learn);
+        }
         return project === undefined ? null : { key: normalizeProjectPath(project.path), name: project.name };
       },
     };

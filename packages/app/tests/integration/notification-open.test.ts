@@ -64,15 +64,20 @@ const pause = (milliseconds: number) => new Promise(done => setTimeout(done, mil
 
 beforeAll(async () => {
   workDirectory = await mkdtemp(join(tmpdir(), 'ferretry-notification-open-'));
-  const scene = join(workDirectory, 'scene.js');
+  // The scene reaches the theme catalog, whose font files are bundled assets: `--outfile` cannot write more than one file,
+  // so it builds into a folder and the page takes only the script (the page never draws a font).
+  const built = join(workDirectory, 'built');
+  const scene = join(built, 'scene.js');
   run([
     'bun',
     'build',
     resolve(packageRoot, 'tests/integration/fixtures/notification-open-scene.ts'),
     '--target',
     'browser',
-    '--outfile',
-    scene,
+    '--outdir',
+    built,
+    '--entry-naming',
+    'scene.js',
   ]);
   site = await signedRelease({
     directory: workDirectory,
@@ -389,6 +394,26 @@ describe('a notification tap opens its page on the machine that sent it', () => 
         const landed = await settledOn(app, expected);
         expect(landed.route).toEqual({ path: expected, daemon: 'beta' });
       });
+  }, 180_000);
+
+  test('a Request’s tap lands on Beta’s home AT the ask, not its chat — with the app closed or open on another machine', async () => {
+    const REQUEST = { ...ASK, url: '/?ask=A3', tag: 'pa-pa_1' } as const;
+    const HOME_AT_ASK = '/d/beta?ask=A3';
+    await inProfile(async browserProfile => {
+      await push(browserProfile, 'beta', REQUEST);
+      await retire(browserProfile);
+      const { opened } = await (await tap(browserProfile, 'beta'))();
+      expect(opened).toEqual([`${origin()}${HOME_AT_ASK}`]);
+    });
+    await inProfile(async browserProfile => {
+      const app = await appAt(browserProfile, ALPHA_CHAT);
+      await retire(browserProfile);
+      await push(browserProfile, 'beta', REQUEST);
+      await tap(browserProfile, 'beta');
+      const landed = await settledOn(app, HOME_AT_ASK);
+      expect(landed.route).toEqual({ path: HOME_AT_ASK, daemon: 'beta' });
+      expect(landed.heard).toEqual([{ daemon: 'beta', url: HOME_AT_ASK, tag: REQUEST.tag }]);
+    });
   }, 180_000);
 
   test('a window still starting when the tap lands is routed once the app is up, without a second window', async () => {

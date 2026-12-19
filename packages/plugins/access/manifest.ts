@@ -1,11 +1,13 @@
 import { SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Credentials, GatePort, StepUp } from '@ferretry/core-gate/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import {
   ACCESS_WORDS,
   AccessPort,
   PairingWindowPort,
+  AskBuzzesFile,
   AUDIT,
   DevicesChanged,
   DevicesFile,
@@ -37,10 +39,12 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['session-mode', 'credential-provider', 'view', 'command'],
   words: ACCESS_WORDS,
 
-  needs: { gate: GatePort },
+  // Asks: the ask buzz (a card's ask, a buzzed notice) is Access's, so the owner's phone hears it with Agenda off.
+  needs: { gate: GatePort, asks: AsksPortV2 },
   uses: { connections: ConnectionsPort },
   provides: { access: AccessPort, pairingWindow: PairingWindowPort },
 
@@ -94,6 +98,18 @@ export default definePlugin({
         audit: { record: AUDIT.grantsChanged },
         guard: GUARD_NONE,
       }),
+      // One device's unlock and form (owner ruling 2026-12-17). A narrowing at the boundary: turning the unlock ON is free;
+      // turning it OFF is judged inside and wants a passkey proved for `widen-device`.
+      route('PATCH /v1/pair/devices/:deviceId/unlock', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW.pairing,
+        noStore: true,
+        naturallyIdempotent:
+          'sets the device’s unlock and form to the values asked for: a repeat writes the same values',
+        audit: { record: AUDIT.grantsChanged },
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/pair/identity', {
         minimum: 'operator',
         caller: 'person',
@@ -126,6 +142,14 @@ export default definePlugin({
         unlockExempt: true,
         noStore: true,
         audit: { record: AUDIT.passkeyRegistered },
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/passkeys/failure', {
+        minimum: 'operator',
+        caller: 'person',
+        unlockExempt: true,
+        noStore: true,
+        audit: { skip: 'a browser-reported failure, recorded in the grant journal without credential material' },
         guard: GUARD_NONE,
       }),
       route('POST /v1/passkeys/options', {
@@ -225,7 +249,7 @@ export default definePlugin({
           { name: 'device', help: 'a device id, or a device name when exactly one device has that name' },
           {
             name: 'capability',
-            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets or sharing',
+            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets, sharing, voice or device',
           },
         ],
         options: [
@@ -273,6 +297,8 @@ export default definePlugin({
       panel('device.settings', { id: 'notifications', order: 30 }),
       // The first-run step that offers this device a passkey (side client; skips when it holds one): `onboarding` below.
       panel('onboarding.step', { id: 'onboarding-passkey', order: 2 }),
+      // The picture on Onboarding's last page ("You're set up"): the cheering ferret, in the `onboarding.end` slot it offers.
+      panel('onboarding.end', { id: 'end-mascot', order: 1 }),
     ],
   },
 
@@ -291,9 +317,12 @@ export default definePlugin({
       /** Device-grant and security changes, one line per axis, attributed to the actor (G150). */
       GrantAuditFile,
       PairingRedirectsFile,
+      /** The asks whose buzz went out, one line each: what keeps an ask from buzzing the phone twice. */
+      AskBuzzesFile,
     ],
     readModels: ['devices'],
     publishes: [DevicesChanged],
+    subscribes: [AsksChangedV2],
   },
 
   hooks: {

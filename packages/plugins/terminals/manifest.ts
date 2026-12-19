@@ -1,7 +1,15 @@
 import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
 import { HoldsChanged, InputTargets, VaultPort } from '@ferretry/core-vault/contract';
-import { AgentControlPort, FerretsPort, JobKeeper, Runners } from '@ferretry/core-ferrets/contract';
+import {
+  AgentControlPort,
+  FerretsChanged,
+  FerretsPort,
+  JobKeeper,
+  Runners,
+  TerminalRoots,
+} from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import {
   AUDIT,
@@ -20,6 +28,7 @@ import {
   TerminalSendInputSchema,
   TerminalsConfigSchema,
   terminalsLoosens,
+  PlacementPort,
   TerminalsPort,
   TerminalsStateSchema,
   TerminalWaitInputSchema,
@@ -63,10 +72,12 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
+  simpleModeUi: 'hidden',
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
 
-  provides: { terminals: TerminalsPort },
+  provides: { terminals: TerminalsPort, placement: PlacementPort },
   /** Who holds terminals and where a ferret works (Ferrets); input cards a ferret raises (Vault). */
   needs: { ferrets: FerretsPort, vault: VaultPort },
   /**
@@ -201,7 +212,7 @@ export default definePlugin({
       route('GET /v1/terminals', {
         minimum: 'operator',
         caller: 'any',
-        capability: USE.terminal,
+        capability: { ...USE.terminal, act: STEP_UP_ACTS.showTerminals },
         noStore: true,
         audit: SKIP_READ,
         guard: 'secrets',
@@ -644,7 +655,7 @@ export default definePlugin({
     readModels: ['terminals', 'holders'],
     publishes: [TerminalChanged],
     /** A hold began or ended on a terminal: the viewer's frames built before it are not sent (§7.3). */
-    subscribes: [HoldsChanged],
+    subscribes: [HoldsChanged, FerretsChanged],
   },
 
   hooks: {
@@ -655,6 +666,8 @@ export default definePlugin({
       { hook: ReferenceCatalog, key: '%terminal' },
       /** The job keeper is this plugin's: the moves ask it which attachments a ferret holds and to detach them (docs/jobs.md). */
       { hook: JobKeeper },
+      /** The shells' start folders are this plugin's: worktree removal asks them so it never removes one from under a shell. */
+      { hook: TerminalRoots },
     ],
   },
 
@@ -665,21 +678,27 @@ export default definePlugin({
    */
   instructions: [{ id: 'jobs', text: 'instructions/jobs.md', when: { role: 'any' } }],
 
-  /** `tmux-release`: today's `tmux release` row, asked fresh per report (it never starts a tmux server). */
-  doctor: ['tmux', 'user-slice', 'tmux-release'],
+  /**
+   * `tmux-release`: today's `tmux release` row, asked fresh per report (it never starts a tmux server). `tmux-scope`: whether the
+   * terminal server is in a scope of its own, from the latest look the daemon took (a report starts no move); a warning says a
+   * daemon stop would stop every pane.
+   */
+  doctor: ['tmux', 'user-slice', 'tmux-release', 'tmux-scope'],
 
   /** `fyd --check` asks the installed tmux and this daemon's own socket for their releases; nothing runs it at boot. */
   selftest: ['tmux-release'],
 
   permissions: {
     /**
-     * tmux (the server and its control client); systemd-run, systemctl, ionice, taskpolicy, nice (ferret limits); ps (process trees and
+     * tmux (the server and its control client); systemd-run, systemctl, busctl, ionice, taskpolicy, nice (ferret limits; busctl moves the
+     * terminal server into its own scope so a daemon stop stops no pane); ps (process trees and
      * incarnations on macOS); stty (a terminal's echo and line mode, for an input card); getent (the login shell).
      */
     spawn: [
       'tmux',
       'systemd-run',
       'systemctl',
+      'busctl',
       'ionice',
       'taskpolicy',
       'nice',

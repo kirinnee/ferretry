@@ -30,9 +30,17 @@ export const RawReviewSchema = z.object({
 });
 export type RawReview = z.infer<typeof RawReviewSchema>;
 
-const Signal = z.object({ status: z.string().nullable().optional(), conclusion: z.string().nullable().optional() });
+const Signal = z.object({
+  id: z.number().optional(),
+  name: z.string().nullable().optional(),
+  status: z.string().nullable().optional(),
+  conclusion: z.string().nullable().optional(),
+});
 export const CheckRunsSchema = z.object({ check_runs: z.array(Signal) });
 export const WorkflowRunsSchema = z.object({ workflow_runs: z.array(Signal) });
+
+/** The repository's most recent workflow runs, any branch: all the watch reads to know CI is going where no PR is open. */
+export const RepoRunsSchema = z.object({ workflow_runs: z.array(Signal) });
 
 /** The items of a list that parse, in order. */
 export function parseEach<T>(items: readonly unknown[], schema: z.ZodType<T>): T[] {

@@ -12,6 +12,8 @@ import {
   type AgentControl,
   type CloneBundle,
   CloneBundleSchema,
+  AGENDA_FILE,
+  LIMITS_FILE,
   type MachineView,
   type SetupTool,
   type ToolInstallOutcome,
@@ -22,16 +24,16 @@ import { confirmStep, requireMayApply, runChange } from '../machine/change.ts';
 import { type CloneOptions, runClone } from '../machine/clone-command.ts';
 import {
   optionList,
-  parseHarness,
   readLocalFile,
   refuseLeftoverWords,
   refuseSwallowingSwitches,
+  resolveTools,
   WRITE_SWITCHES,
   writeFlags,
 } from '../machine/flags.ts';
 import { ClientMachineGateway } from '../machine/gateway.ts';
-import { type MachineDeps, MachineCommandError, type MachineHarness } from '../machine/ports.ts';
-import { HARNESS_LABEL, indent } from '../machine/render.ts';
+import { type MachineDeps, MachineCommandError } from '../machine/ports.ts';
+import { indent } from '../machine/render.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
 /** "What agents may control", by the word `machine set agent-control` takes, in the order it names them. */
@@ -51,18 +53,17 @@ const agentControlWords = (control: AgentControl): string =>
     .map(([word, field]) => `${word} ${control[field] ? 'on' : 'off'}`)
     .join(', ');
 
-/** The machine's facts: its tools, its Agent permissions, and whether it is set up yet. */
-export function renderMachine(machine: MachineView, binaryName: string): string {
+/** The machine's facts: its tools and whether it is set up yet. */
+export function renderMachine(machine: MachineView, binaryName: string, agendaMode: boolean | null): string {
   const format = machine.format === 'none' ? 'not set up yet' : 'the account model';
   return [
     machine.name,
     ...indent([
       `Setup: ${format}${machine.setUp ? `, ${String(machine.runtimeCount)} runtime(s)` : ''}`,
-      `Agent permissions: ${machine.agentPermissions === 'auto' ? 'auto (the tool decides what needs asking)' : 'skip (agents are never asked)'}`,
       `Default runtime for new agents: ${machine.defaultRuntime ?? 'none set, and no claude-default runtime exists yet'}`,
       `What agents may control: ${agentControlWords(machine.agentControl)}`,
       ...autoResumeLines(machine),
-      `Agenda mode for new ferrets: ${machine.agendaMode ? 'on' : 'off'}`,
+      `Agenda mode for new ferrets: ${agendaMode === null ? 'unreadable (agenda.yaml has a problem)' : agendaMode ? 'on' : 'off'}`,
       `Ferrets running: ${String(machine.runningSessions)}`,
       'Tools:',
       ...machine.tools.map(
@@ -88,46 +89,68 @@ function autoResumeLines(machine: MachineView): string[] {
   ];
 }
 
-/** How installing one tool ended, in words. */
-function renderInstallOutcome(outcome: ToolInstallOutcome): string {
-  const label = HARNESS_LABEL[outcome.harness];
+/** How installing one tool ended, in words, under the label the daemon's scan gave it (the harness id when it gave none). */
+function renderInstallOutcome(outcome: ToolInstallOutcome, tools: readonly SetupTool[]): string {
+  const label = tools.find(tool => tool.harness === outcome.harness)?.label ?? outcome.harness;
   if (outcome.outcome === 'already-installed') return `${label} was already installed.`;
   if (outcome.outcome === 'installed') return `${label} is installed.`;
   return `${label} was not installed: ${outcome.reason}\n  Run it yourself: ${outcome.manualCommand}`;
 }
 
 /**
- * Install harness tools: show the exact command first, ask, then run it through the daemon. Returns whether every
- * requested tool ended installed. A failure is a non-zero exit with the command to run by hand; nothing here runs `sudo`.
+ * Install harness tools, named by the words typed (read against the daemon's scan): show the exact command first, ask,
+ * then run it through the daemon, which refuses a command that changed since it was shown. Returns whether every
+ * requested tool ended installed or needed nothing. A tool the person NAMED that cannot be installed from here, and any
+ * install that fails, is a non-zero exit with the command to run by hand; a tool only `all` reached that has no install
+ * step is skipped with the daemon's reason and does not fail the command. Nothing here runs `sudo`.
  */
 export async function installTools(
   deps: MachineDeps,
-  harnesses: readonly MachineHarness[],
+  words: readonly string[],
   options: { yes?: boolean; dryRun?: boolean },
 ): Promise<boolean> {
   await requireMayApply(deps);
   const scan = await deps.gateway.scan();
-  const wanted = scan.tools.filter(tool => harnesses.includes(tool.harness));
-  const missing = wanted.filter((tool): tool is Extract<SetupTool, { installed: false }> => !tool.installed);
-  for (const tool of wanted) if (tool.installed) deps.out.report(`${tool.label} is already installed.`);
-  if (missing.length === 0) return true;
-  const runnable = missing.filter(tool => tool.install.kind === 'runnable');
-  for (const tool of missing) {
-    if (tool.install.kind === 'runnable')
-      deps.out.report(`${tool.label} will be installed with: ${tool.install.command}`);
-    else
-      deps.out.warn(
-        `${tool.label} cannot be installed from here: ${tool.install.reason}\n  Run it yourself: ${tool.install.manualCommand}`,
-      );
+  const picked = resolveTools(words, scan.tools, note => deps.out.warn(note));
+  const wanted = picked.map(pick => pick.tool);
+  const missing = picked.filter(
+    (pick): pick is { tool: Extract<SetupTool, { installed: false }>; named: boolean } => !pick.tool.installed,
+  );
+  for (const tool of wanted)
+    if (tool.installed)
+      deps.out.report(`${tool.label} is already installed.${tool.note === undefined ? '' : ` ${tool.note}`}`);
+  if (missing.length === 0) {
+    if (wanted.length === 0) deps.out.report('Everything that installs here is already installed.');
+    return true;
   }
-  if (runnable.length < missing.length) deps.out.setExitCode(1);
-  if (runnable.length === 0 || options.dryRun) return false;
+  const runnable = missing.flatMap(({ tool }) => (tool.install.kind === 'runnable' ? [tool] : []));
+  let refused = false;
+  for (const { tool, named } of missing) {
+    if (tool.install.kind === 'runnable') {
+      deps.out.report(`${tool.label} will be installed with: ${tool.install.command}`);
+      continue;
+    }
+    const remedy = tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`;
+    if (named) {
+      refused = true;
+      deps.out.warn(`${tool.label} cannot be installed from here: ${tool.install.reason}${remedy}`);
+    } else deps.out.warn(`${tool.label} was skipped, it has no install step here: ${tool.install.reason}${remedy}`);
+  }
+  if (refused) deps.out.setExitCode(1);
+  if (runnable.length === 0) return !refused;
+  if (options.dryRun) return false;
   if (!(await confirmStep(deps, 'Install now?', options.yes))) return false;
-  deps.out.report('Installing… this can take a few minutes.');
-  const result = await deps.gateway.installTools(runnable.map(tool => tool.harness));
-  let ok = runnable.length === missing.length;
+  deps.out.report('Installing… this can take several minutes (up to 30 for the slowest tool); keep this open.');
+  const shown = runnable.flatMap(tool =>
+    tool.install.kind === 'runnable' ? [{ harness: tool.harness, command: tool.install.command }] : [],
+  );
+  const result = await deps.gateway.installTools(
+    runnable.map(tool => tool.harness),
+    shown,
+  );
+  let ok = !refused;
   for (const outcome of result.outcomes) {
-    const text = renderInstallOutcome(outcome);
+    const text = renderInstallOutcome(outcome, scan.tools);
     if (outcome.outcome === 'failed') {
       ok = false;
       deps.out.error(text);
@@ -165,27 +188,16 @@ export function machineSettingsEdit(
 ): MachineSettings {
   const base: MachineSettings = {
     kind: 'machine.settings',
-    agentPermissions: current.agentPermissions,
     defaultRuntime: current.defaultRuntime,
-    agentControl: { ...current.agentControl },
-    browserMode: current.browserMode,
-    browserProxy: current.browserProxy,
     browserPorts: current.browserPorts,
     browserFirewallFailure: current.browserFirewallFailure,
     autoResume: current.autoResume,
-    agendaMode: current.agendaMode,
-    publicUsageFeed: current.publicUsageFeed,
   };
   const onOff = (): boolean => {
     const [state] = value;
     if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
     return state === 'on';
   };
-  if (setting === 'agent-permissions') {
-    const [next] = value;
-    if (next !== 'auto' && next !== 'skip') throw new MachineCommandError('Agent permissions are auto or skip.');
-    return { ...base, agentPermissions: next };
-  }
   if (setting === 'default-runtime') {
     const [next] = value;
     if (next === undefined || next === '') {
@@ -195,22 +207,28 @@ export function machineSettingsEdit(
     }
     return { ...base, defaultRuntime: next === 'automatic' ? null : next };
   }
-  if (setting === 'agent-control') {
-    const [kind, state] = value;
-    if (kind === undefined || !Object.hasOwn(AGENT_CONTROL_FIELDS, kind)) {
-      throw new MachineCommandError(
-        `"${kind}" is not one of ${Object.keys(AGENT_CONTROL_FIELDS).join(', ')}. Try: ${binaryName} machine set agent-control terminals on`,
-      );
-    }
-    if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
-    const field = AGENT_CONTROL_FIELDS[kind as AgentControlWord];
-    return { ...base, agentControl: { ...base.agentControl, [field]: state === 'on' } };
-  }
   if (setting === 'auto-resume') return { ...base, autoResume: onOff() };
-  if (setting === 'agenda-mode') return { ...base, agendaMode: onOff() };
   throw new MachineCommandError(
-    `"${setting}" is not a machine setting. Try: ${binaryName} machine set agent-permissions auto`,
+    `"${setting}" is not a machine setting. Try: ${binaryName} machine set default-runtime claude-default`,
   );
+}
+
+/**
+ * `machine set agent-control <kind> on|off`: the one switch it names. It is `agentControl` in `limits.yaml`, Ferrets' file,
+ * so it is not a `machine.settings` change (Runtimes holds no copy of it and refuses one that moves it).
+ */
+export function agentControlEdit(
+  value: readonly string[],
+  binaryName: string,
+): { readonly field: keyof AgentControl; readonly on: boolean } {
+  const [kind, state] = value;
+  if (kind === undefined || !Object.hasOwn(AGENT_CONTROL_FIELDS, kind)) {
+    throw new MachineCommandError(
+      `"${kind}" is not one of ${Object.keys(AGENT_CONTROL_FIELDS).join(', ')}. Try: ${binaryName} machine set agent-control terminals on`,
+    );
+  }
+  if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
+  return { field: AGENT_CONTROL_FIELDS[kind as AgentControlWord], on: state === 'on' };
 }
 
 /** The flags `machine clone` takes, as the shell parsed them. */
@@ -244,7 +262,7 @@ function withMachine(run: (deps: MachineDeps, ctx: ShellContext) => Promise<void
     const { io } = world;
     const prompt = world.prompt;
     const deps: MachineDeps = {
-      gateway: new ClientMachineGateway(ctx.client('runtimes')),
+      gateway: new ClientMachineGateway(ctx.client('runtimes'), ctx.client('kernel')),
       out: {
         success: message => io.out(`${message}\n`),
         report: message => io.out(`${message}\n`),
@@ -274,13 +292,48 @@ function withMachine(run: (deps: MachineDeps, ctx: ShellContext) => Promise<void
 export const machineShowVerb = withMachine(async (deps, ctx) => {
   const view = await deps.gateway.machine();
   deps.out.report(
-    optionOn(ctx.invocation, 'json') ? JSON.stringify(view, null, 2) : renderMachine(view, deps.binaryName),
+    optionOn(ctx.invocation, 'json')
+      ? JSON.stringify(view, null, 2)
+      : renderMachine(view, deps.binaryName, await deps.gateway.agendaMode()),
   );
 });
 
+/** `machine set agent-control <kind> on|off`: one switch, written where it lives (see {@link agentControlEdit}). */
+export async function setAgentControl(deps: MachineDeps, value: readonly string[], dryRun: boolean): Promise<void> {
+  const { field, on } = agentControlEdit(value, deps.binaryName);
+  const [kind] = value;
+  const state = on ? 'on' : 'off';
+  if (dryRun) {
+    deps.out.report(`Would turn ${kind} ${state} for agents (${LIMITS_FILE}). Nothing was changed.`);
+    return;
+  }
+  const result = await deps.gateway.setAgentControl(field, on);
+  if (result === 'held')
+    deps.out.warn(
+      `Saved ${kind} ${state}, but turning it on waits for the owner: run \`${deps.binaryName} config confirm ${LIMITS_FILE}\`.`,
+    );
+  else
+    deps.out.success(
+      `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
+    );
+}
+
+/** `machine set agenda-mode on|off`: `agendaMode` in `agenda.yaml`, the Agenda plugin's file (Runtimes holds no copy). */
+export async function setAgendaMode(deps: MachineDeps, value: readonly string[], dryRun: boolean): Promise<void> {
+  const [state] = value;
+  if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
+  if (dryRun) {
+    deps.out.report(`Would turn agenda mode for new ferrets ${state} (${AGENDA_FILE}). Nothing was changed.`);
+    return;
+  }
+  await deps.gateway.setAgendaMode(state === 'on');
+  deps.out.success(
+    `Agenda mode for new ferrets: ${state}. Applies to ferrets started after this; ferrets that already exist keep their own switch.`,
+  );
+}
+
 /** How many values each machine setting takes after its name. */
 const VALUES_TAKEN: Readonly<Record<string, number>> = {
-  'agent-permissions': 1,
   'default-runtime': 1,
   'agent-control': 2,
   'auto-resume': 1,
@@ -295,20 +348,24 @@ export const machineSetVerb = withMachine(async (deps, ctx) => {
   if (takes !== undefined) refuseLeftoverWords(ctx.invocation, 1 + takes, 'machine set', deps.binaryName);
   if (setting === undefined)
     throw new MachineCommandError(
-      `Name the setting: ${deps.binaryName} machine set <setting> <value...> (agent-permissions, default-runtime, agent-control, auto-resume, agenda-mode).`,
+      `Name the setting: ${deps.binaryName} machine set <setting> <value...> (default-runtime, agent-control, auto-resume, agenda-mode).`,
     );
+  if (setting === 'agent-control') return await setAgentControl(deps, value, optionOn(ctx.invocation, 'dry-run'));
+  if (setting === 'agenda-mode') return await setAgendaMode(deps, value, optionOn(ctx.invocation, 'dry-run'));
   const current = await deps.gateway.machine();
   const change = machineSettingsEdit(setting, value, current, deps.binaryName);
   await runChange(deps, { change, destructive: true, options: writeFlags(ctx.invocation) });
 });
 
-/** V-0315: install Claude Code or Codex. */
+/** V-0315: install the tools named, or `all`: any harness the daemon's scan lists. */
 export const machineInstallVerb = withMachine(async (deps, ctx) => {
   refuseSwallowingSwitches(ctx.invocation, WRITE_SWITCHES, deps.binaryName);
   const tools = ctx.invocation.args;
   if (tools.length === 0)
-    throw new MachineCommandError(`Name a tool: ${deps.binaryName} machine install claude, codex, or both.`);
-  await installTools(deps, [...new Set(tools.map(parseHarness))], writeFlags(ctx.invocation));
+    throw new MachineCommandError(
+      `Name a tool, or all: ${deps.binaryName} machine install <tool…>. ${deps.binaryName} machine lists the tools this machine knows.`,
+    );
+  await installTools(deps, tools, writeFlags(ctx.invocation));
 });
 
 /** V-0314: print this machine's setup for `machine clone` on another. */

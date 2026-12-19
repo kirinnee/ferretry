@@ -8,7 +8,7 @@
  *
  *  - NO SIDEWAYS SCROLL: the page's `scrollWidth` is no wider than its `clientWidth` (a clipped or overflowing control is how a
  *    phone page usually goes wrong);
- *  - THE BOTTOM BAR holds every place the wide bar has, in cells that each fit their label and are at least 44px tall;
+ *  - THE PHONE'S DRAWER holds every place at its foot (r11 S1; no bottom bar), in cells at least 44px tall;
  *  - THE COMPOSER'S STATUS LINE stays inside the screen however long the model's name is (the ring and the quota keep their size,
  *    the name is what is cut short);
  *  - A FERRET ROW's title ends before its pin and ⋯ buttons, never under them.
@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -32,7 +32,7 @@ let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn([process.execPath, sceneServer, '--entry', scene], { stderr: 'inherit', stdout: 'pipe' });
+  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
   // The server's one stdout line, once it listens.
   const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([
@@ -41,8 +41,18 @@ beforeAll(async () => {
   ]);
   origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
     .origin;
+  // The scene server is Vite's dev server: it transforms the app's module graph on the FIRST page load (~15 s idle, far more on a
+  // loaded runner, where a case's own 20 s goto timed out), so that cost is paid here, inside this hook's budget, not by the first case.
+  const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
+  try {
+    const page = await warm.newPage();
+    await page.goto(`${origin}/d/ws/projects?theme=studio-light`, { timeout: 180_000 });
+    await page.waitForSelector('.fy-main', { timeout: 180_000 });
+  } finally {
+    await warm.close();
+  }
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 120_000);
+}, 400_000);
 
 afterAll(() => {
   server?.kill();
@@ -57,7 +67,8 @@ const PAGES = [
   { name: 'projects', path: '/d/ws/projects', ready: '.fy-main' },
   { name: 'insights', path: '/d/ws/insights', ready: '.fy-main' },
   { name: 'settings', path: '/d/ws/settings', ready: '.fy-page' },
-  { name: 'this-device', path: '/settings', ready: '[data-palette-chips]' },
+  { name: 'look-and-feel', path: '/d/ws/settings/appearance', ready: '[data-palette-chips]' },
+  { name: 'this-device', path: '/d/ws/settings/device', ready: '[data-setting-row="Cached data"]' },
   { name: 'pair', path: '/pair', ready: '.fy-main' },
 ] as const;
 
@@ -115,39 +126,47 @@ describe('no page scrolls sideways at a phone width', () => {
           });
 });
 
-describe('the bottom bar', () => {
+describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
   for (const width of WIDTHS)
-    it(`at ${width}: six places, each label whole, each cell 44px tall, none over the next`, async () => {
-      const { tab, close } = await open(width, 'light', '/d/ws/ferrets', '[data-sbar-session]');
+    it(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {
+      const { tab, close } = await open(width, 'light', '/d/ws/agenda', '.fy-main');
       try {
-        const cells = await tab.evaluate(() =>
-          [...document.querySelectorAll('.fy-nav--bottom .fy-nav__item')].map(item => {
-            const box = item.getBoundingClientRect();
-            return {
-              text: (item.firstChild?.textContent ?? '').trim(),
-              left: box.left,
-              right: box.right,
-              height: box.height,
-              cut: item.scrollWidth > item.clientWidth,
-            };
-          }),
-        );
-        expect(cells.map(cell => cell.text)).toEqual([
+        expect(await tab.locator('.fy-nav--bottom, [data-slot="bottom"]').count(), 'no bottom bar').toBe(0);
+        await tab.click('button[aria-label="Menu"]');
+        await tab.waitForSelector('.fy-drawer--overlay');
+        const seen = await tab.evaluate(() => {
+          const drawer = document.querySelector('.fy-drawer')?.getBoundingClientRect();
+          return {
+            drawerRight: drawer?.right ?? 0,
+            drawerBottom: drawer?.bottom ?? 0,
+            cells: [...document.querySelectorAll('nav[data-nav="dock"] .fy-nav__item')].map(item => {
+              const box = item.getBoundingClientRect();
+              return {
+                text: (item.querySelector('.sr-only, .fy-nav__label')?.textContent ?? '').trim(),
+                left: box.left,
+                right: box.right,
+                bottom: box.bottom,
+                height: box.height,
+                width: box.width,
+              };
+            }),
+          };
+        });
+        expect(seen.cells.map(cell => cell.text)).toEqual([
           'Ferrets',
           'Agenda',
+          'Waiting on you',
           'Board',
           'Projects',
           'Insights',
           'Settings',
         ]);
-        for (const [index, cell] of cells.entries()) {
-          expect(cell.cut, `${cell.text} is not cut short`).toBe(false);
+        for (const cell of seen.cells) {
           expect(cell.height, `${cell.text} is a finger tall`).toBeGreaterThanOrEqual(44);
+          expect(cell.width, `${cell.text} is a finger wide`).toBeGreaterThanOrEqual(40);
           expect(cell.left).toBeGreaterThanOrEqual(0);
-          expect(cell.right).toBeLessThanOrEqual(width);
-          const next = cells[index + 1];
-          if (next !== undefined)
-            expect(cell.right, `${cell.text} ends before ${next.text}`).toBeLessThanOrEqual(next.left + 1);
+          expect(cell.right, `${cell.text} is inside the drawer`).toBeLessThanOrEqual(seen.drawerRight + 1);
+          expect(cell.bottom, `${cell.text} is inside the drawer foot`).toBeLessThanOrEqual(seen.drawerBottom + 1);
         }
       } finally {
         await close();
@@ -157,7 +176,7 @@ describe('the bottom bar', () => {
 
 describe('the composer on a phone', () => {
   for (const width of WIDTHS)
-    it(`at ${width}: the longest model readout is cut short, the ring and quota stay on screen`, async () => {
+    it(`at ${width}: the longest model readout is cut short, the thinking and speed readouts, the ring and quota stay on screen on one line`, async () => {
       const { tab, close } = await open(
         width,
         'light',
@@ -169,11 +188,16 @@ describe('the composer on a phone', () => {
         const line = await tab.evaluate(() => {
           const actions = document.querySelector('.fy-composer-actions')?.getBoundingClientRect();
           const quota = document.querySelector('.fy-composer-quota')?.getBoundingClientRect();
-          const chip = document.querySelector('[data-runtime-chip]')?.getBoundingClientRect();
-          return { actions, quota, chip, wide: document.documentElement.clientWidth };
+          const chip = [...document.querySelectorAll('[data-runtime-chip]')].at(-1)?.getBoundingClientRect();
+          const tops = [...document.querySelectorAll('[data-runtime-chip]')].map(node =>
+            Math.round(node.getBoundingClientRect().top),
+          );
+          return { actions, quota, chip, tops, wide: document.documentElement.clientWidth };
         });
         expect(line.quota?.right ?? Number.POSITIVE_INFINITY, 'the quota is on screen').toBeLessThanOrEqual(line.wide);
-        expect(line.chip?.right ?? 0, 'the model name ends before the quota').toBeLessThanOrEqual(
+        expect(line.tops, 'model, thinking and speed: three readouts').toHaveLength(3);
+        expect(new Set(line.tops).size, 'on one line').toBe(1);
+        expect(line.chip?.right ?? 0, 'the last readout ends before the quota').toBeLessThanOrEqual(
           (line.quota?.left ?? 0) + 1,
         );
         expect(line.actions?.height ?? 0, 'the status line is one line').toBeLessThan(40);
@@ -205,17 +229,33 @@ describe('a ferret row', () => {
 });
 
 describe('where you are', () => {
-  it("on a ferret's chat the bottom bar marks Ferrets as the current place", async () => {
-    const { tab, close } = await open(390, 'light', '/d/ws/ferrets/zoe/chat', '[data-composer-send]');
+  it('on a phone the dock in the drawer marks the page on screen as the current place', async () => {
+    const { tab, close } = await open(390, 'light', '/d/ws/agenda', '.fy-main');
     try {
+      await tab.click('button[aria-label="Menu"]');
+      await tab.waitForSelector('.fy-drawer--overlay');
       const current = await tab.evaluate(() =>
-        [...document.querySelectorAll('.fy-nav--bottom .fy-nav__item[aria-current="page"]')].map(item =>
-          (item.firstChild?.textContent ?? '').trim(),
+        [...document.querySelectorAll('nav[data-nav="dock"] .fy-nav__item[aria-current="page"]')].map(item =>
+          (item.querySelector('.sr-only, .fy-nav__label')?.textContent ?? '').trim(),
         ),
       );
-      expect(current).toEqual(['Ferrets']);
+      expect(current).toEqual(['Agenda']);
     } finally {
       await close();
     }
   });
+});
+
+describe('the phone title bar names the page (L275)', () => {
+  for (const theme of THEMES)
+    it(`at 390, ${theme}: the New ferret page is titled "New ferret", not the plugin's name "Ferrets"`, async () => {
+      const { tab, close } = await open(390, theme, '/d/ws/new', '[data-new-ferret-form]');
+      try {
+        await shot(tab, 390, theme, 'new-ferret-title');
+        const bar = await tab.locator('[data-slot="phone-title"] .fy-phone-title__text').innerText();
+        expect(bar.trim()).toBe('New ferret');
+      } finally {
+        await close();
+      }
+    });
 });

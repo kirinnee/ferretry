@@ -14,6 +14,8 @@ export const ALLOWED_PLUGIN_EDGES: ReadonlySet<string> = new Set([
   'access→connections',
   // Lead-approved optional use: Catalogs shares pairing's advertised address and directory facts (P80).
   'catalogs→connections',
+  'tidy→projects', // lead-approved G3 U6: project membership and id for worktree cleanup
+  'tidy→pulls', // lead-approved G3 U6: positive merged evidence through the optional Pulls port
   // Warden settings read the runtime list and whether the Jev key is set (britnee, optional uses).
   'warden→runtimes', // read-only fact for Warden settings (britnee, optional uses)
   'warden→voice', // read-only fact for Warden settings (britnee, optional uses)
@@ -21,6 +23,7 @@ export const ALLOWED_PLUGIN_EDGES: ReadonlySet<string> = new Set([
   'agenda→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
   'terminals→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
   'browsers→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
+  'loops→board', // W0a: a loop file names its board project and its card; the contract reads the board's own id and lane schemas
   'skills→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
 ]);
 

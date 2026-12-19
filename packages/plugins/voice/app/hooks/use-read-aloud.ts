@@ -10,6 +10,7 @@
 import { createContext, createElement, type ReactNode, useContext, useSyncExternalStore } from 'react';
 import { readOptionsOf } from '../lib/voice-chat/live-settings.ts';
 import { createReadAloud, IDLE, type ReadAloudController, type ReadAloudState } from '../lib/voice-chat/read-aloud.ts';
+import { readingMark } from '../lib/voice-chat/reading-mark.ts';
 import { browserSpeaker } from '../lib/voice-chat/speech-synthesis.ts';
 import { useDeviceVoiceSettingsStore } from './use-live-voice-settings.ts';
 
@@ -18,6 +19,7 @@ let shared: ReadAloudController | null = null;
 const browserReadAloud = (): ReadAloudController => {
   shared ??= createReadAloud({
     speaker: browserSpeaker(),
+    onMark: readingMark.set,
     language: () => (typeof navigator === 'undefined' ? 'en-US' : navigator.language || 'en-US'),
   });
   return shared;
@@ -68,6 +70,6 @@ export function useReadAloud(key: string): RowReadAloud {
         : controller.previewVoiceNote(settings === null ? undefined : settings.get().voiceId),
     // The voice, speed and length are read at the tap, so a change in Settings applies to the next reading.
     read: markdown => controller.read(key, markdown, settings === null ? {} : readOptionsOf(settings.get())),
-    stop: () => controller.stop(),
+    stop: () => controller.stop('person'),
   };
 }

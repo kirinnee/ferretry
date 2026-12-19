@@ -3,32 +3,33 @@
  * what each setting is called, what it covers, and the sentences around a save. Pure: no React, no client.
  */
 
-import type { AgentControl, MachineView } from '../../../../contract/index.ts';
+import type { AgentControl } from '../../../../contract/index.ts';
 
-export type AgentPermissions = MachineView['agentPermissions'];
+/** The two modes `permissionMode` takes in a harness file. */
+export type AgentPermissions = 'auto' | 'skip';
 export type AgentControlKind = keyof AgentControl;
 
-export const AGENT_PERMISSION_WORDS: Readonly<Record<AgentPermissions, string>> = {
-  auto: 'Auto mode',
-  skip: 'Skip all permission checks',
+const AGENT_PERMISSION_WORDS: Readonly<Record<AgentPermissions, string>> = {
+  auto: 'Ask before risky actions',
+  skip: 'Act without asking',
 };
 
 /** The words on each segment of the permissions pick; the full name is its tooltip. */
 export const AGENT_PERMISSION_SEGMENTS: Readonly<Record<AgentPermissions, string>> = {
-  auto: 'Auto mode',
-  skip: 'Skip all checks',
+  auto: 'Ask me before risky actions',
+  skip: 'Let ferrets act without asking',
 };
 
 /** One plain line under each card of the permissions pick, so a card says what it does before it is chosen. */
 export const AGENT_PERMISSION_LINES: Readonly<Record<AgentPermissions, string>> = {
-  auto: 'Asks before anything risky',
-  skip: 'Never asks; can change any file and run any command',
+  auto: 'Ferrets stop and ask first',
+  skip: 'No prompts; can change any file and run any command',
 };
 
 export const agentPermissionDetail = (draft: AgentPermissions, machineName: string): string =>
   draft === 'auto'
-    ? 'Agents work on their own and stop to ask before anything that looks risky.'
-    : `Agents never stop to ask. They can change any file and run any command on ${machineName}.`;
+    ? 'Ferrets work on their own and stop to ask before anything that looks risky.'
+    : `Ferrets never stop to ask. They can change any file and run any command on ${machineName}.`;
 
 const plural = (count: number, one: string): string => `${count} ${count === 1 ? one : `${one}s`}`;
 

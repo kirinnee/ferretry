@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { paneActivityDetail, parsePaneActivity } from '../../../../app/transcript/pane-activity.ts';
+import { parsePaneActivity } from '../../../../app/transcript/pane-activity.ts';
 
 const frame = (...lines: string[]): string => lines.join('\n');
 
@@ -16,7 +16,6 @@ describe('parsePaneActivity', () => {
       ),
     );
     expect(activity).toEqual({ harness: 'claude', verb: 'Pontificating…', elapsed: '42s', tokens: '↓ 3.1k tokens' });
-    expect(paneActivityDetail(activity as NonNullable<typeof activity>)).toBe('42s · ↓ 3.1k tokens');
   });
 
   test('keeps a multi-word verb and a minutes clock, and survives a clipped parenthetical', () => {
@@ -47,9 +46,5 @@ describe('parsePaneActivity', () => {
     const old = '✻ Old verb… (1s)';
     expect(parsePaneActivity(frame(old, ...Array.from({ length: 30 }, () => 'output')))).toBeNull();
     expect(parsePaneActivity(frame(old, '✳ New verb… (2s)\r'))).toMatchObject({ verb: 'New verb…' });
-  });
-
-  test('prints nothing extra when the harness printed no numbers', () => {
-    expect(paneActivityDetail({ harness: 'claude', verb: 'Thinking…' })).toBe('');
   });
 });

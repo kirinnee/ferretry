@@ -1,4 +1,5 @@
 import type { PageFacts } from '@ferretry/core-vault/contract';
+import type { CaptchaAnswer, CaptchaWidget } from '../../challenges/solver-page.ts';
 import type { ElementTarget } from './element.ts';
 import type { NavigationEvidence } from './navigation-evidence.ts';
 
@@ -44,10 +45,9 @@ export type BrowserInputFacts = PageFacts;
  * matches nothing): nothing is asked of the owner for a field that is not there.
  */
 export type BrowserInputObservation =
-  | { readonly ok: true; readonly facts: BrowserInputFacts }
-  | { readonly ok: false; readonly missing: string }
-  /** A re-find only: more than one field on the page could be this one, so none is chosen. */
-  | { readonly ok: false; readonly ambiguous: string };
+  /** `ambiguous` (a re-find only): more than one field on the page could be this one, so the facts are what the card SHOWS and are never written to. */
+  | { readonly ok: true; readonly facts: BrowserInputFacts; readonly ambiguous?: true }
+  | { readonly ok: false; readonly missing: string };
 
 /** One value for one field, by the card's field id. */
 export interface BrowserInputValue {
@@ -155,12 +155,19 @@ export interface BrowserInputFieldsPort {
    * points at. Absent: this browser cannot read one, and no card shows one.
    */
   pushNumberRead?(pageId: string): Promise<BrowserPushNumberRead>;
+  /**
+   * The solvable check the page shows (`probeCaptcha`): its kind, site key, action and the page's address. Never page
+   * content beyond the widget's own markers. `undefined` when there is none (D7).
+   */
+  captchaProbe?(pageId: string): Promise<(CaptchaWidget & { readonly pageUrl: string }) | undefined>;
+  /** Hands the solver's token to the page's widget (`injectCaptchaToken`): only whether the page took it comes back. */
+  captchaInject?(pageId: string, answer: CaptchaAnswer): Promise<boolean>;
   inputObserve(pageId: string, fields: readonly BrowserInputFieldPointer[]): Promise<BrowserInputObservation>;
   /**
    * The fields `expected` describes, found again in the page as it is now. Each field: the node the card showed, if
-   * it is still that field (same frame origin, tag and attributes, visible); else the agent's pointer when it names
-   * exactly one such element; else the one visible look-alike. None is `missing`; several, or a search the page
-   * disturbed, is `ambiguous`.
+   * it is still that field (same frame origin, tag and attributes, visible); else the page's one visible look-alike.
+   * None is `missing`; several, or a search the page disturbed, is `ambiguous`: the facts then name one candidate to SHOW
+   * (the agent's pointer only chooses which) and the Vault never writes to it.
    */
   inputRefind(
     pageId: string,
@@ -212,4 +219,6 @@ export const BROWSER_INPUT_WORKER_METHODS = {
   arm: 'inputArm',
   clear: 'inputClear',
   pushNumber: 'pushNumberRead',
+  captchaProbe: 'captchaProbe',
+  captchaInject: 'captchaInject',
 } as const;

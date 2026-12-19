@@ -13,6 +13,8 @@ export interface GateTasksPass {
   readonly views: readonly TaskView[];
   /** The one snapshot of the stored tasks and their lane sets. */
   readonly cards: readonly Task[];
+  /** The tasks to build a gate task for (default: every one in `cards`); `cards` still feeds the index. */
+  readonly only?: readonly Task[];
   readonly laneSets: LaneSets;
   readonly machineId: string;
   /** A project's name, asked once per project. */
@@ -34,7 +36,7 @@ export async function gateTasksOf(pass: GateTasksPass): Promise<GateTask[]> {
     return asked;
   };
   const out: GateTask[] = [];
-  for (const stored of pass.cards) {
+  for (const stored of pass.only ?? pass.cards) {
     const name = await nameOf(stored.projectId);
     const view = byId.get(stored.id);
     out.push({

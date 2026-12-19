@@ -31,11 +31,35 @@ export function useNavForm(): NavForm {
   return useContext(NavFormContext);
 }
 
-/** The panels the layout places in a device-level slot, in the layout's order, each in its own box. */
-export function DevicePanels({ slot, form = 'column' }: { readonly slot: DevicePanelSlot; readonly form?: NavForm }) {
+/**
+ * The `device.settings` panels that are about how things are DRAWN, so they sit on the Appearance page and not under
+ * "This device" (`<plugin>.<panel>`). One list, so the two pages can never both draw, or both skip, a panel.
+ */
+export const APPEARANCE_PANELS: ReadonlySet<string> = new Set([
+  'conversation.chat-width',
+  'conversation.message-marks',
+]);
+
+/**
+ * The panels the layout places in a device-level slot, in the layout's order, each in its own box. `only` / `except` keep
+ * (or leave out) the named `<plugin>.<panel>` ones: how a slot is shared between two Settings pages.
+ */
+export function DevicePanels({
+  slot,
+  form = 'column',
+  only,
+  except,
+}: {
+  readonly slot: DevicePanelSlot;
+  readonly form?: NavForm;
+  readonly only?: ReadonlySet<string>;
+  readonly except?: ReadonlySet<string>;
+}) {
   const { runtime, plan } = useShell();
   useRuntimeVersion(runtime);
   const drawn = plan.panels(slot).flatMap(panel => {
+    const name = `${panel.plugin}.${panel.id}`;
+    if ((only !== undefined && !only.has(name)) || except?.has(name) === true) return [];
     const entry = runtime.devicePanel(slot, panel.plugin, panel.id);
     return entry === undefined ? [] : [entry];
   });
@@ -84,6 +108,15 @@ const countOf = (badge: NavBadge): number => {
   }
 };
 
+/** Whether a machine's share is only a floor; a provider that throws or says nothing is exact. */
+const partialOf = (badge: NavBadge): boolean => {
+  try {
+    return badge.partial?.() === true;
+  } catch {
+    return false;
+  }
+};
+
 const subscribeTo = (badge: NavBadge, changed: () => void): (() => void) => {
   try {
     return badge.subscribe(changed);
@@ -119,16 +152,21 @@ export function NavCount({
     [runtime, plugin, screen, version],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` re-reads the providers when a machine comes or goes.
-  const read = useCallback(
-    () => runtime.navBadges(plugin, screen).reduce((sum, badge) => sum + countOf(badge), 0),
-    [runtime, plugin, screen, version],
-  );
-  const total = useSyncExternalStore(subscribe, read, read);
+  const read = useCallback(() => {
+    const badges = runtime.navBadges(plugin, screen);
+    const sum = badges.reduce((n, badge) => n + countOf(badge), 0);
+    // A floor from any machine makes the sum a floor too: 5+ is never drawn as a wrong exact 5. One primitive, so a change in
+    // either re-draws.
+    return badges.some(badge => partialOf(badge)) ? `${sum}+` : `${sum}`;
+  }, [runtime, plugin, screen, version]);
+  const reading = useSyncExternalStore(subscribe, read, read);
+  const floor = reading.endsWith('+');
+  const total = Number.parseInt(reading, 10);
   if (total === 0) return null;
   return (
     <span className="fy-nav__badge" data-count={total}>
-      <span aria-hidden="true">{total > BADGE_CAP ? `${BADGE_CAP}+` : total}</span>
-      <span className="sr-only">{`${total} open ${label} ${total === 1 ? 'item' : 'items'}`}</span>
+      <span aria-hidden="true">{total > BADGE_CAP ? `${BADGE_CAP}+` : floor ? `${total}+` : total}</span>
+      <span className="sr-only">{`${total}${floor ? ' or more' : ''} open ${label} ${total === 1 && !floor ? 'item' : 'items'}`}</span>
     </span>
   );
 }

@@ -17,6 +17,7 @@
  */
 
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
+import { harnessWords } from '../../contract/harness-words.ts';
 import type { PickerAccount, PickerAccountHealth } from './account-picker-catalog.ts';
 
 export interface AccountPickerOption {
@@ -25,13 +26,16 @@ export interface AccountPickerOption {
   /** The value a caller types as `agent` when starting or migrating a session. */
   readonly value: string;
   readonly id: string;
+  /** The stored runtime name: plumbing a launch link may match, never words for a person. */
+  readonly name: string;
   readonly wrapper: string;
   readonly displayName: string;
   readonly kind: PickerAccount['kind'];
-  /** An agent runtime: the only kind the daemon starts a session on. */
-  readonly agent: boolean;
+  readonly harnessDisplayName?: string;
+  readonly requiresModel?: true;
   /** The login it uses; its health is that login's status. */
   readonly credentialId: string;
+  readonly credentialStore?: PickerAccount['credentialStore'];
   readonly defaultModel: string | null;
   readonly models: PickerAccount['models'];
   /** The login's model catalog, when it reads one (docs/model-catalog.md). */
@@ -103,11 +107,14 @@ const accountPickerOption = (
   key: account.id,
   value: account.wrapper,
   id: account.id,
+  name: account.name,
   wrapper: account.wrapper,
   displayName: account.displayName,
   kind: account.kind,
-  agent: account.agent,
+  ...(account.harnessDisplayName === undefined ? {} : { harnessDisplayName: account.harnessDisplayName }),
+  ...(account.requiresModel === true ? { requiresModel: true as const } : {}),
   credentialId: account.credentialId,
+  ...(account.credentialStore === undefined ? {} : { credentialStore: account.credentialStore }),
   defaultModel: account.defaultModel,
   models: account.models,
   ...(account.modelCatalog === undefined ? {} : { modelCatalog: account.modelCatalog }),
@@ -145,15 +152,6 @@ export const sameHarnessAccountOptions = (
   options === null ? null : options.filter(option => option.kind === harness);
 
 /**
- * Narrow to the runtimes the daemon can run a session on: its AGENT runtimes. A runtime without the
- * agent flag is the person's own CLI, and offering it only sets up a refusal. Read from the runtime's
- * own `agent` flag — never from the wrapper's spelling. An unreadable roster stays unreadable.
- */
-export const sessionCapableAccountOptions = (
-  options: readonly AccountPickerOption[] | null,
-): readonly AccountPickerOption[] | null => (options === null ? null : options.filter(option => option.agent));
-
-/**
  * The account a new-session form fills in before anybody chooses: the first one
  * offered that the machine says can launch, in the daemon's own order. `null`
  * when nothing offered is usable — the form then leaves the box empty rather than
@@ -163,7 +161,8 @@ export const firstUsableAccountOption = (options: readonly AccountPickerOption[]
   options?.find(option => option.available) ?? null;
 
 /**
- * The runtime a launch hint names (`?agent=<name>`), by wrapper or by runtime name, honoured only
+ * The runtime a launch hint names (`?agent=<name>`), by wrapper or by stored runtime name and never by the words a
+ * person reads (a label edit or a new twin must not break a link), honoured only
  * when it is offered AND can launch — a hint never pre-fills a row the daemon would refuse.
  */
 export const hintedAccountOption = (
@@ -172,11 +171,10 @@ export const hintedAccountOption = (
 ): AccountPickerOption | null =>
   hint === undefined
     ? null
-    : (options?.find(option => option.available && (option.wrapper === hint || option.displayName === hint)) ?? null);
+    : (options?.find(option => option.available && (option.wrapper === hint || option.name === hint)) ?? null);
 
 /** How a harness reads on screen. */
-export const fleetHarnessLabel = (harness: PickerAccount['kind']): 'Claude' | 'Codex' =>
-  harness === 'claude-code' ? 'Claude' : 'Codex';
+export const fleetHarnessLabel = (harness: PickerAccount['kind']): string => harnessWords(harness)?.short ?? harness;
 
 /** The option for a chosen wrapper, or `null` when it is absent or the roster is unread. */
 export const findAccountOption = (

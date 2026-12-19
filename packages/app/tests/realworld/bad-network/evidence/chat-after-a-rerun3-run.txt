@@ -1,0 +1,15 @@
+2026-12-05T10:41:48.604Z world up: 10 big board items; results go to /tmp/claude-1000/is-rig-after-a3
+2026-12-05T10:41:51.126Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 7.0)
+2026-12-05T10:43:08.037Z [A] chat send run 1: shown 23 ms, gone 0 ms, ledger 23 ms, box 23 ms, labels 23 ms Sending | 59316 ms Sent | 61803 ms Delivered
+2026-12-05T10:44:00.090Z [A] chat send run 2: shown 18 ms, gone 0 ms, ledger 18 ms, box 18 ms, labels 18 ms Sending | 27701 ms Sent | 27771 ms Delivered
+2026-12-05T10:44:55.766Z [A] chat send run 3: shown 26 ms, gone 0 ms, ledger 26 ms, box 26 ms, labels 26 ms Sending | 29177 ms Sent | 33362 ms Read
+2026-12-05T10:46:11.292Z [A] chat send run 4: shown 20 ms, gone 0 ms, ledger 20 ms, box 20 ms, labels 20 ms Sending | 56794 ms Sent | 58743 ms Delivered
+2026-12-05T10:47:28.782Z [A] chat send run 5: shown 19 ms, gone 0 ms, ledger 19 ms, box 19 ms, labels 19 ms Sending | 61119 ms Sent | 62054 ms Read
+2026-12-05T10:48:32.205Z [A] chat blackout run 1: shown 24 ms, labels 24 ms Sending | 6616 ms waiting for connection · Queued on this phone | 6919 ms Sending | 10660 ms waiting for connection · Queued on this phone | 11986 ms Sending | 15530 ms waiting for connection · Queued on this phone | 15862 ms Sending | 19901 ms waiting for connection · Queued on this phone | 25118 ms Sending | 29010 ms waiting for connection · Queued on this phone | 42902 ms Sending | 47881 ms Sent | 48053 ms Delivered, restore → ledger -29739 ms, daemon held 1×
+2026-12-05T10:50:02.467Z [A] chat blackout run 2: shown 22 ms, labels 22 ms Sending | 19680 ms waiting for connection · Queued on this phone | 19873 ms Sending | 34742 ms waiting for connection · Queued on this phone | 36176 ms Sending | 47279 ms Delivered, restore → ledger -29734 ms, daemon held 1×
+2026-12-05T10:51:34.860Z [A] chat blackout run 3: shown 23 ms, labels 23 ms Sending | 8373 ms waiting for connection · Queued on this phone | 9248 ms Sending | 12413 ms waiting for connection · Queued on this phone | 13323 ms Sending | 16789 ms waiting for connection · Queued on this phone | 19017 ms Sending | 21677 ms waiting for connection · Queued on this phone | 29552 ms Sending | 29794 ms waiting for connection · Queued on this phone | 40003 ms Sending | 73549 ms Sent | 73773 ms Delivered, restore → ledger -29725 ms, daemon held 1×
+2026-12-05T10:54:41.488Z [A] chat blackout run 4: failed the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)
+2026-12-05T10:57:44.992Z [A] chat blackout run 5: failed the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)
+2026-12-05T10:57:45.019Z [A] chatSend took 954 s
+2026-12-05T10:57:45.070Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 2 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T10:57:45.075Z done

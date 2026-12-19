@@ -6,7 +6,7 @@
  * whole-config replacement can differ from what was previewed in ways nobody reads, while "add this
  * runtime" has one meaning and one derivation.
  */
-import { type BrowserMode, type BrowserPortsSetting, type LoweredHarness, lowerHarness } from './foreign.ts';
+import { type BrowserPortsSetting, type LoweredHarness, lowerHarness } from './foreign.ts';
 import {
   type AccountModel,
   AccountModelSchema,
@@ -19,7 +19,7 @@ import { looksSecret } from '@ferretry/std/credential-words';
 import { credentialHarnesses } from '../account/halves.ts';
 import {
   describeScopeConflict,
-  HARNESS_SCOPE_WORDS,
+  scopeWord,
   newlyMisfitRuntimes,
   newlyMixedProfiles,
   type ProfileScope,
@@ -27,15 +27,22 @@ import {
   runtimeHarness,
   scopeFits,
 } from '../account/scope.ts';
-import { HARNESS_DISPLAY_NAMES, resolveProfile } from '../account/layering.ts';
+import { resolveProfile } from '../account/layering.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { parseSettings, type SettingsFormat, type SettingsObject, serializeSettings } from '../settings.ts';
+import { displayNameOf, isSupportedKind, unsupportedHarnessSentence } from '../harness-kind.ts';
+import {
+  parseSettings,
+  type SettingsFormat,
+  settingsFormatOf,
+  type SettingsKits,
+  type SettingsObject,
+  serializeSettings,
+} from '../settings.ts';
 import { refusedIndexes, type ShownWord, shownWords, shownWordsEtag } from './command-line.ts';
 import { slugName } from '../account/document.ts';
 import { holdsControlCharacter, INSTRUCTIONS_TEXT_LIMIT } from '../../../contract/index.ts';
 import type {
   AccountChange as WireAccountChange,
-  AgentControl,
   ComponentInput as WireComponentInput,
   EnvInput,
   KeptWord,
@@ -144,15 +151,18 @@ export interface AccountChangeFacts {
   readonly runningOn?: readonly RunningSession[];
   /** The same, by runtime, for a change that touches several (removing a login that runtimes use). */
   readonly runningByRuntime?: Readonly<Record<string, readonly RunningSession[]>>;
+  /** What each harness's plugin gives Runtimes (its settings format); a settings component for a harness without one is refused. */
+  readonly kits?: SettingsKits;
 }
 
-/** The document format each harness's settings file is in. */
-const SETTINGS_FORMAT: Readonly<Record<HarnessKind, SettingsFormat>> = { claude: 'json', codex: 'toml' };
+/** The document format a harness's settings file is written in (its plugin's `kit.settingsFile`); a harness whose plugin gives none is refused by name. */
+const settingsFormatFor = (harness: string, facts: AccountChangeFacts): SettingsFormat =>
+  settingsFormatOf(facts.kits, harness) ?? refuse(unsupportedHarnessSentence(harness));
 
 /** The extension each kind's file is written with. */
-const componentExtension = (input: ComponentInput): string | undefined => {
+const componentExtension = (input: ComponentInput, facts: AccountChangeFacts): string | undefined => {
   if (input.kind === 'instructions') return 'md';
-  if (input.kind === 'settings') return SETTINGS_FORMAT[input.harness];
+  if (input.kind === 'settings') return settingsFormatFor(input.harness, facts);
   if (input.kind === 'hooks') return 'json';
   return undefined;
 };
@@ -339,8 +349,9 @@ function componentOf(
   given: string | undefined,
   existing: Record<string, unknown> | undefined,
   existingSettings: SettingsObject | undefined,
+  facts: AccountChangeFacts,
 ): { readonly component: Record<string, unknown>; readonly file?: AccountComponentFile } {
-  const built = componentBody(name, input, given, existing, existingSettings);
+  const built = componentBody(name, input, given, existing, existingSettings, facts);
   return { ...built, component: { ...built.component, ...cloneLinkOf(existing) } };
 }
 
@@ -350,13 +361,14 @@ function componentBody(
   given: string | undefined,
   existing: Record<string, unknown> | undefined,
   existingSettings: SettingsObject | undefined,
+  facts: AccountChangeFacts,
 ): { readonly component: Record<string, unknown>; readonly file?: AccountComponentFile } {
   const owner = `${KIND_WORDS[input.kind]} ${name}`;
   const content =
     input.kind === 'settings' && input.entries !== undefined
-      ? settingsFromEntries(input.entries, existingSettings, owner, SETTINGS_FORMAT[input.harness])
+      ? settingsFromEntries(input.entries, existingSettings, owner, settingsFormatFor(input.harness, facts))
       : given;
-  const extension = componentExtension(input);
+  const extension = componentExtension(input, facts);
   const ownFile = extension === undefined ? undefined : componentFilePath(input.kind, name, extension);
   const written = content === undefined || ownFile === undefined ? undefined : { file: ownFile, content };
   const keptFile = typeof existing?.file === 'string' ? existing.file : undefined;
@@ -403,7 +415,7 @@ function componentBody(
     case 'skills':
       return { component: { items: [...input.items], ...harness } };
     case 'settings': {
-      if (content !== undefined) assertDocument(content, SETTINGS_FORMAT[input.harness], owner);
+      if (content !== undefined) assertDocument(content, settingsFormatFor(input.harness, facts), owner);
       const env = resolvedEnv(input.env, existingEnv, owner);
       const flags = resolvedWords(
         input.flags,
@@ -459,7 +471,7 @@ export function deriveAccountChange(
   const draft = structuredClone(model) as unknown as Draft;
   const files: AccountComponentFile[] = [];
   const consequences: string[] = [];
-  const summary = applyAccountChange(model, draft, lowerHarness(change), facts, files, consequences);
+  const summary = applyAccountChange(model, draft, lowerHarness(change, refuse), facts, files, consequences);
   const parsed = AccountModelSchema.safeParse(draft);
   if (!parsed.success) {
     refuse(`this change would leave the setup invalid: ${parsed.error.issues.map(issue => issue.message).join('; ')}`);
@@ -472,7 +484,7 @@ export function deriveAccountChange(
   const misfit = newlyMisfitRuntimes(model, next)[0];
   if (misfit !== undefined) {
     refuse(
-      `Runtime ${misfit.runtime} uses a ${HARNESS_DISPLAY_NAMES[misfit.harness]} login, and this change would make its profile ${misfit.profile} ${HARNESS_SCOPE_WORDS[misfit.scope]}. Move it to another profile first.`,
+      `Runtime ${misfit.runtime} uses a ${displayNameOf(misfit.harness)} login, and this change would make its profile ${misfit.profile} ${scopeWord(misfit.scope)}. Move it to another profile first.`,
     );
   }
   return { model: next, files, summary, consequences };
@@ -528,10 +540,19 @@ function applyAccountChange(
       }
       return `Enable runtime ${change.name}`;
     }
+    case 'runtime.channel': {
+      if (model.runtimes[change.name] === undefined) return refuse(`no runtime ${change.name} exists on this machine`);
+      const target = draft.runtimes[change.name] as Record<string, unknown>;
+      // `default` is the key left out, so a later change of what `default` means still reaches this runtime.
+      if (change.channel === 'default') delete target.channel;
+      else target.channel = change.channel;
+      consequences.push('Ferrets already running keep their way of talking until they restart; new ones follow this.');
+      return `Set how runtime ${change.name} replies`;
+    }
     case 'credential.remove':
       return removeCredential(model, draft, change, facts, consequences);
     default:
-      return putMachineSettings(model, draft, change, facts, consequences);
+      return putMachineSettings(model, draft, change, consequences);
   }
 }
 
@@ -570,7 +591,7 @@ function removeCredential(
     if (runtime === undefined || harness === undefined) return refuse(`no runtime ${name} exists on this machine`);
     if (runtimeHarness(model, { ...runtime, credential: to }) !== harness) {
       refuse(
-        `${name} runs ${HARNESS_DISPLAY_NAMES[harness]}, and login ${to} does not drive it. Pick a ${HARNESS_DISPLAY_NAMES[harness]} login.`,
+        `${name} runs ${displayNameOf(harness)}, and login ${to} does not drive it. Pick a ${displayNameOf(harness)} login.`,
       );
     }
     (draft.runtimes[name] as Record<string, unknown>).credential = to;
@@ -627,19 +648,10 @@ function removeCredential(
   return parts.length === 0 ? `Remove login ${change.id}` : `Remove login ${change.id}, ${listed(parts)}`;
 }
 
-/** The five things "What agents may control" names, in the order a summary lists them. */
-const AGENT_CONTROL_KINDS: readonly (keyof AgentControl)[] = [
-  'terminals',
-  'browsers',
-  'files',
-  'ferretrySettings',
-  'pageScripts',
-];
-
 /**
  * `machine.settings` (T): a caller always sends all three machine settings together, so this writes
  * only the ones that actually moved and says exactly those in the summary and consequences — a save
- * that touched nothing reads as "nothing changed" rather than repeating agent permissions unasked.
+ * that touched nothing reads as "nothing changed" rather than repeating a setting unasked.
  *
  * `defaultRuntime` needs no cross-reference check of its own: the draft goes through the same
  * {@link AccountModelSchema} parse every other change does ({@link deriveAccountChange}), which
@@ -649,22 +661,9 @@ function putMachineSettings(
   model: AccountModel,
   draft: Draft,
   change: Extract<PlanChange, { kind: 'machine.settings' }>,
-  facts: AccountChangeFacts,
   consequences: string[],
 ): string {
   const parts: string[] = [];
-
-  if (change.agentPermissions !== model.machine.agentPermissions) {
-    draft.machine.agentPermissions = change.agentPermissions;
-    parts.push(`agent permissions to ${AGENT_PERMISSION_WORDS[change.agentPermissions]}`);
-    // E32: the setting is read at launch, so a running session keeps the mode it started with.
-    const running = facts.runningSessions;
-    consequences.push(
-      running === 0
-        ? 'Applies to new sessions.'
-        : `Applies to new sessions. ${counted(running, 'running session')} ${running === 1 ? 'keeps' : 'keep'} the old mode (${AGENT_PERMISSION_WORDS[model.machine.agentPermissions]}) until restarted.`,
-    );
-  }
 
   const previousDefault = model.machine.defaultRuntime ?? null;
   if (change.defaultRuntime !== previousDefault) {
@@ -675,47 +674,6 @@ function putMachineSettings(
         ? 'the default runtime for new agents back to automatic'
         : `the default runtime for new agents to ${change.defaultRuntime}`,
     );
-  }
-
-  // A client that predates Ferretry settings or Page scripts leaves them out, and leaves them as they are.
-  const agentControl: AgentControl = {
-    ...change.agentControl,
-    ferretrySettings: change.agentControl.ferretrySettings ?? model.machine.agentControl.ferretrySettings,
-    pageScripts: change.agentControl.pageScripts ?? model.machine.agentControl.pageScripts,
-  };
-  const movedControls = AGENT_CONTROL_KINDS.filter(kind => agentControl[kind] !== model.machine.agentControl[kind]);
-  if (movedControls.length > 0) {
-    draft.machine.agentControl = agentControl;
-    parts.push(
-      `what agents may control (${movedControls.map(kind => `${kind} ${agentControl[kind] ? 'on' : 'off'}`).join(', ')})`,
-    );
-    consequences.push('Applies to an agent’s next action; nothing already running is interrupted.');
-  }
-
-  // A client that predates Browser mode leaves it out, and leaves it as it is.
-  const browserMode = change.browserMode ?? model.machine.browserMode;
-  if (browserMode !== model.machine.browserMode) {
-    draft.machine.browserMode = browserMode;
-    parts.push(`the browser mode to ${BROWSER_MODE_WORDS[browserMode]}`);
-    // Read when the browser starts: closing a running one here would close every agent's pages.
-    consequences.push(
-      'Applies the next time the browser starts; a browser already running keeps its mode until it stops.',
-    );
-  }
-
-  // A client that predates Browser proxy leaves it out, and leaves it as it is; `null` turns the proxy off.
-  if (change.browserProxy !== undefined) {
-    const previous = model.machine.browserProxy ?? null;
-    if (JSON.stringify(change.browserProxy) !== JSON.stringify(previous)) {
-      if (change.browserProxy === null) delete draft.machine.browserProxy;
-      else draft.machine.browserProxy = change.browserProxy;
-      parts.push(
-        change.browserProxy === null ? 'the browser proxy off' : `the browser proxy to ${change.browserProxy.url}`,
-      );
-      consequences.push(
-        'Applies the next time the browser starts; a browser already running keeps its network route until it stops.',
-      );
-    }
   }
 
   // A client that predates Browser ports leaves it out, and leaves it as it is.
@@ -748,42 +706,9 @@ function putMachineSettings(
     consequences.push('Applies the next time the daemon starts.');
   }
 
-  // A client that predates Agenda mode leaves it out, and leaves it as it is.
-  const agendaMode = change.agendaMode ?? model.machine.agendaMode;
-  if (agendaMode !== model.machine.agendaMode) {
-    draft.machine.agendaMode = agendaMode;
-    parts.push(`agenda mode for new ferrets ${agendaMode ? 'on' : 'off'}`);
-    // Recorded on each ferret as it starts: a ferret that exists keeps the switch it has.
-    consequences.push('Applies to ferrets started after this; ferrets that already exist keep their own switch.');
-  }
-
-  // A client that predates the public usage feed leaves it out, and leaves it as it is.
-  const publicUsageFeed = change.publicUsageFeed ?? model.machine.publicUsageFeed;
-  if (publicUsageFeed !== model.machine.publicUsageFeed) {
-    draft.machine.publicUsageFeed = publicUsageFeed;
-    parts.push(`the public usage feed ${publicUsageFeed ? 'on' : 'off'}`);
-    consequences.push(
-      publicUsageFeed
-        ? 'Applies at once: any process on this host, and anything that reaches the daemon, can read quota percentages and account labels at /usage and /metrics without a credential.'
-        : 'Applies at once: /usage and /metrics answer as paths the daemon does not have.',
-    );
-  }
-
   if (parts.length === 0) return 'Keep machine settings the same';
   return `Set ${parts.join('; ')}`;
 }
-
-/** The product's words for each Browser mode (docs/browser-mode.md). */
-const BROWSER_MODE_WORDS: Readonly<Record<BrowserMode, string>> = {
-  headless: 'Headless',
-  window: 'Real window',
-};
-
-/** The product's words for each Agent permissions choice (F4). */
-const AGENT_PERMISSION_WORDS: Readonly<Record<'auto' | 'skip', string>> = {
-  auto: 'Auto mode',
-  skip: 'Skip all permission checks',
-};
 
 /** What removing a runtime does to the sessions on it, as exactly as this daemon knows them. */
 function removalConsequence(running: readonly RunningSession[] | undefined): string {
@@ -823,7 +748,8 @@ function renameRuntime(
     facts.machineName,
   );
   delete draft.runtimes[name];
-  draft.runtimes[to] = runtime;
+  // A new name is one the owner typed: it is shown as typed, never as the words a generated name gets.
+  draft.runtimes[to] = { ...runtime, namedByOwner: true };
   if (model.machine.defaultRuntime === name) {
     draft.machine.defaultRuntime = to;
     consequences.push(`${to} stays this machine's default runtime for new agents.`);
@@ -867,12 +793,18 @@ function putRuntime(
     return refuse(`no profile ${change.profile} exists on this machine`);
   // A login that drives both CLIs runs the one asked for, else the one the profile is scoped to.
   const served = credentialHarnesses(credential);
-  if (change.harness !== undefined && !served.includes(change.harness)) {
+  // `change.harness` is a stored word here: `lowerHarness` refused any wire key Runtimes has no behaviour for before this ran.
+  if (change.harness !== undefined && isSupportedKind(change.harness) && !served.includes(change.harness)) {
     refuse(
-      `${change.credential} does not drive ${HARNESS_DISPLAY_NAMES[change.harness]}: it is a ${HARNESS_DISPLAY_NAMES[credential.harness]} login.`,
+      `${change.credential} does not drive ${displayNameOf(change.harness)}: it is a ${displayNameOf(credential.harness)} login.`,
     );
   }
-  const harness = runtimeHarness(model, change) as HarnessKind;
+  const pinned = change.harness !== undefined && isSupportedKind(change.harness) ? change.harness : undefined;
+  const harness = runtimeHarness(model, {
+    credential: change.credential,
+    profile: change.profile,
+    ...(pinned === undefined ? {} : { harness: pinned }),
+  }) as HarnessKind;
   // P7: a Claude-only profile never runs on a Codex login, nor the other way round. A profile mixed
   // before P7 existed is refused only when a runtime is moved ONTO it. A login that drives both fits
   // either, unless the runtime was pinned to the other CLI.
@@ -881,17 +813,15 @@ function putRuntime(
   if (scope.kind === 'scoped' && !scopeFits(scope.scope, harness)) {
     refuse(
       served.length > 1
-        ? `Profile ${change.profile} is ${HARNESS_SCOPE_WORDS[scope.scope]} and this runtime runs ${HARNESS_DISPLAY_NAMES[harness]} on ${change.credential}. Run it on the other CLI, or pick a Generic or ${HARNESS_SCOPE_WORDS[harness]} profile.`
-        : `Profile ${change.profile} is ${HARNESS_SCOPE_WORDS[scope.scope]} and ${change.credential} is a ${HARNESS_DISPLAY_NAMES[harness]} login. Pick a Generic or ${HARNESS_SCOPE_WORDS[harness]} profile.`,
+        ? `Profile ${change.profile} is ${scopeWord(scope.scope)} and this runtime runs ${displayNameOf(harness)} on ${change.credential}. Run it on the other CLI, or pick a Generic or ${scopeWord(harness)} profile.`
+        : `Profile ${change.profile} is ${scopeWord(scope.scope)} and ${change.credential} is a ${displayNameOf(harness)} login. Pick a Generic or ${scopeWord(harness)} profile.`,
     );
   }
   if (scope.kind === 'mixed' && moving) refuse(describeScopeConflict(scope, change.profile));
   // P5, E14: a profile with nothing for this login's harness launches nothing of the person's setup.
   const resolved = resolveProfile({ model, profile: change.profile, harness });
   if (resolved.ok && !resolved.resolved.availability.available) {
-    refuse(
-      `Nothing in profile ${change.profile} applies on ${HARNESS_DISPLAY_NAMES[harness]}. Pick a different profile.`,
-    );
+    refuse(`Nothing in profile ${change.profile} applies on ${displayNameOf(harness)}. Pick a different profile.`);
   }
   // R4, E15: allowed, but only once the person has seen that it duplicates one.
   const twins = Object.entries(model.runtimes)
@@ -911,16 +841,19 @@ function putRuntime(
   draft.runtimes[change.name] = {
     credential: change.credential,
     profile: change.profile,
-    agent: change.agent,
     ...(change.harness === undefined ? {} : { harness: change.harness }),
     ...(model.runtimes[change.name]?.disabled === undefined ? {} : { disabled: model.runtimes[change.name]?.disabled }),
     ...(model.runtimes[change.name]?.compactAt === undefined
       ? {}
       : { compactAt: model.runtimes[change.name]?.compactAt }),
+    ...(model.runtimes[change.name]?.channel === undefined ? {} : { channel: model.runtimes[change.name]?.channel }),
+    ...((exists ? model.runtimes[change.name]?.namedByOwner : change.namedByOwner) === undefined
+      ? {}
+      : { namedByOwner: true }),
     ...cloneLinkOf(model.runtimes[change.name]),
   };
-  // The first agent runtime on a machine becomes its default for new agents (and the Warden's login).
-  if (change.create && change.agent && resolveDefaultRuntime(model) === undefined) {
+  // The first runtime on a machine becomes its default for new agents (and the Warden's login).
+  if (change.create && resolveDefaultRuntime(model) === undefined) {
     draft.machine.defaultRuntime = change.name;
     consequences.push(`${change.name} is now this machine's default runtime for new agents.`);
   }
@@ -1024,7 +957,7 @@ function putComponent(
     );
   }
   if (!change.create && existing === undefined) refuse(`no ${word} ${change.name} exists on this machine`);
-  if (change.content !== undefined && componentExtension(change.component) === undefined) {
+  if (change.content !== undefined && componentExtension(change.component, facts) === undefined) {
     refuse(`a ${word} has no text to save; send its fields instead`);
   }
   if (change.component.kind === 'settings' && change.component.entries !== undefined && change.content !== undefined) {
@@ -1036,6 +969,7 @@ function putComponent(
     change.content,
     existing,
     facts.settingsBodies?.[change.name],
+    facts,
   );
   draft.components[kind][change.name] = built.component;
   if (built.file !== undefined) files.push(built.file);

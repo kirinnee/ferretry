@@ -51,11 +51,15 @@
 .fy-sbar__seg:hover {
   color: var(--fg);
 }
+/* ONE cue, the shared neutral fill (as `.kt-tab`): no accent edge, ink swap or heavier weight on top of it. The ring is the
+   keyboard's alone, drawn from the shell's focus tokens (the segment resets its own outline). */
 .fy-sbar__seg[aria-pressed='true'] {
-  border-color: var(--nav-sel-edge, var(--accent-border));
-  background: var(--nav-sel-bg, var(--accent-soft));
-  color: var(--nav-sel-fg, var(--accent));
-  font-weight: var(--weight-strong);
+  background: var(--select-fill);
+  color: var(--fg);
+}
+.fy-sbar__seg:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: calc(-1 * var(--focus-width));
 }
 .fy-sbar__count {
   color: inherit;
@@ -79,11 +83,14 @@
 .fy-sbar__footer {
   display: flex;
   flex-shrink: 0;
+  justify-content: center;
   padding: var(--gap-sm);
   border-top: var(--stroke-control) solid var(--border);
 }
+/* The door fills the footer, at a finger's height: the list is a narrow column, and a small button floating in the middle of it
+   reads as unfinished (owner, 10 Dec 2026: "shouldn't buttons be balanced when it's small, full width"). */
 .fy-sbar__footer .kt-btn {
-  flex: 1;
+  flex: 1 1 auto;
   justify-content: center;
   min-height: 44px;
 }
@@ -116,7 +123,8 @@
   grid-template-columns: 12px minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
-  padding: 6px 8px;
+  /* Two lines tall, so the corner is a real curve: the inline padding grows with the radius (ROUND-SAFE GEOMETRY, tokens/base-style.css). */
+  padding: 6px max(8px, calc(var(--radius-control-max) * 0.5));
   border: var(--stroke-control) solid transparent;
   border-radius: var(--radius-control);
   color: var(--fg-soft);
@@ -138,48 +146,22 @@
   align-items: center;
   gap: 6px;
 }
+/* A list row's name is small and plain, like any list row (owner, 10 Dec 2026: "the name is too big"). The open row and a ferret that
+   waits on you stand out by their fill and their count, not by a bigger or bolder name. */
 .fy-sbar__name {
   min-width: 0;
   overflow: hidden;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .fy-sbar__session[aria-current='page'] .fy-sbar__name {
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
 }
-/* The ferret on a row: a small initial disc and its name, the second line under the task. */
+/* The detail lines under the task: the ask it waits on, then the directory. No callsign line. */
 .fy-sbar__detail {
   display: contents;
-}
-.fy-sbar__ferret {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.fy-sbar__initial {
-  display: inline-grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-strong);
-  line-height: 1;
-}
-.fy-sbar__session[aria-current='page'] .fy-sbar__initial {
-  background: var(--surface);
-  color: inherit;
-}
-.fy-sbar__ferret-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .fy-sbar__sub {
   grid-column: 2;
@@ -211,6 +193,12 @@
 }
 .fy-sbar__marks:empty,
 .fy-sbar__marks:has(.fy-slot:empty) {
+  display: none;
+}
+/* A plugin whose mark has nothing to say for this ferret (Relocate's "Moved to", Browsers' page dot) leaves an EMPTY panel box
+   in the slot, and the slot's flex gap (8px) is paid once per box: two of them put 16px of air between the directory and the
+   quota line. An empty panel takes no place, so the line sits one line-gap under the directory. */
+.fy-sbar__marks .fy-panel:empty {
   display: none;
 }
 /* Folder mode: the focused folder's bar, and the group name that focuses a folder. */
@@ -245,7 +233,7 @@
   color: var(--accent);
 }
 .fy-sbar__session[data-sbar-needs-you] .fy-sbar__name {
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
 }
 .fy-sbar__unread {
   display: inline-flex;

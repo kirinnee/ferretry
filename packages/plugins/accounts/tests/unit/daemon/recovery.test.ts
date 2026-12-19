@@ -1,0 +1,276 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { BrowserLoginFacts } from '@ferretry/plugin-browsers/contract';
+import { type AccountList, AccountListSchema, type IdentityLink, type Place } from '../../../contract/routes/index.ts';
+import { IdentityRecovery } from '../../../daemon/lib/recovery.ts';
+
+/**
+ * LOGGED OUT → BACK IN (W-124 U7), on the decisions only: which identity a site is opened in, and the one next step of a
+ * login page. The accounts and sites are synthetic (`*.example`); the pages are the facts Browsers would hand over.
+ */
+
+const AT = '2026-11-27T09:00:00.000Z';
+const SI = (n: number): string => `si_${n.toString(16).padStart(16, '0')}`;
+const site = (...domains: string[]): Place => ({ kind: 'site', domains, match: domains });
+const account = (id: string, signIns: string[], username?: string) => ({
+  id,
+  label: id,
+  ...(username === undefined ? {} : { username }),
+  fields: { password: true },
+  factors: [],
+  signIns,
+  createdAt: AT,
+  updatedAt: AT,
+});
+const signIn = (n: number, accountId: string, place: Place, via?: string) => ({
+  id: SI(n),
+  account: accountId,
+  place,
+  method: via === undefined ? { kind: 'password' } : { kind: 'google', via },
+  ...(via === undefined ? {} : { via: { account: { id: via, label: via }, signIn: SI(1) } }),
+  createdAt: AT,
+  updatedAt: AT,
+});
+
+/** "Code Host" signs in with the IdP's account G (`idp.example`); `Plain` has a password of its own. */
+const WORLD: AccountList = AccountListSchema.parse({
+  v: 1,
+  health: 'ready',
+  accounts: [account('IDP_G', [SI(1)], 'gee'), account('CODEHOST', [SI(2)]), account('PLAIN', [SI(3)])],
+  signIns: [
+    signIn(1, 'IDP_G', site('idp.example')),
+    signIn(2, 'CODEHOST', site('code.example'), 'IDP_G'),
+    signIn(3, 'PLAIN', site('plain.example')),
+  ],
+});
+const edge = (n: number, identity: string): IdentityLink => ({ signIn: SI(n), identity, seenAt: AT, how: 'filled' });
+
+const page = (host: string, over: Partial<BrowserLoginFacts> = {}): BrowserLoginFacts => ({
+  host,
+  url: `https://${host}/home`,
+  login: false,
+  chooser: false,
+  passwordForm: false,
+  fields: [],
+  buttons: [],
+  verify: false,
+  ...over,
+});
+const providerButton = {
+  selector: 'a:nth-of-type(1)',
+  label: 'Sign in with IdP',
+  host: 'idp.example',
+  url: 'https://idp.example/authorize',
+  signIn: true,
+  auth: true,
+};
+
+function recovery(links: readonly IdentityLink[], over: { audit?: () => Promise<void> } = {}) {
+  const presses: unknown[] = [];
+  const guide = new IdentityRecovery({
+    links: { links: async () => links },
+    accounts: { list: async () => WORLD },
+    audit: over.audit ?? (async press => void presses.push(press)),
+    providerHosts: { google: ['idp.example'] },
+  });
+  return { guide, presses };
+}
+const ask = (identity: string, from: string, facts: BrowserLoginFacts) => ({ ferret: 'f1', identity, from, facts });
+
+describe('which identity a site is opened in', () => {
+  it('should name the identity its provider account is live in', async () => {
+    should(await recovery([edge(1, 'work')]).guide.identityFor('code.example')).eql({ identity: 'work' });
+  });
+
+  it('should name every identity that holds it, never a silent pick, and none when nothing does', async () => {
+    should(await recovery([edge(1, 'work'), edge(1, 'home')]).guide.identityFor('code.example')).eql({
+      ambiguous: ['home', 'work'],
+    });
+    should(await recovery([]).guide.identityFor('code.example')).eql({ none: true });
+  });
+});
+
+describe('the next step of a login page', () => {
+  it('should press the provider button on the site, and log that press before answering', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+
+    const act = await guide.next(
+      ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+    );
+
+    should(act).eql({ do: 'click', selector: 'a:nth-of-type(1)', origins: ['https://idp.example'], provider: true });
+    should(presses).eql([
+      { ferret: 'f1', identity: 'work', host: 'code.example', step: 'provider-button', signIn: SI(2) },
+    ]);
+  });
+
+  it('should press nothing when the log cannot be written', async () => {
+    const { guide } = recovery([edge(1, 'work')], {
+      audit: async () => {
+        throw new Error('the log is full');
+      },
+    });
+
+    const act = guide.next(
+      ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+    );
+
+    await should(act).be.rejectedWith('the log is full');
+  });
+
+  it('should press only a button that leads to the provider’s own host', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const other = { selector: 'a:nth-of-type(2)', label: 'Sign in with Elsewhere', host: 'elsewhere.example' };
+
+    should(await guide.next(ask('work', 'code.example', page('code.example', { buttons: [other] })))).eql({
+      do: 'none',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should press alice’s own entry on the chooser, found by the page’s word that a button names her', async () => {
+    const { guide } = recovery([edge(1, 'work')]);
+    const entry = {
+      selector: 'button:nth-of-type(1)',
+      label: 'Continue as [redacted]',
+      mentions: [0],
+      url: 'https://idp.example/choose',
+      auth: true,
+    };
+    const other = { selector: 'button:nth-of-type(2)', label: 'Continue as someone else', mentions: [] };
+
+    should(await guide.names({ identity: 'work', from: 'code.example' })).eql(['gee']);
+    should(
+      await guide.next(ask('work', 'code.example', page('idp.example', { chooser: true, buttons: [other, entry] }))),
+    ).eql({
+      do: 'click',
+      selector: 'button:nth-of-type(1)',
+      origins: ['https://idp.example'],
+      provider: false,
+    });
+  });
+
+  it('should ask the Vault to fill the provider’s own login form, never type a value itself', async () => {
+    const { guide } = recovery([edge(1, 'work')]);
+    const form = page('idp.example', {
+      passwordForm: true,
+      fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }],
+    });
+
+    should(await guide.next(ask('work', 'code.example', form))).eql({ do: 'raise', signIn: SI(1) });
+  });
+
+  it('should hand a passkey or “verify it’s you” page to the owner and press nothing', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+
+    const act = await guide.next(
+      ask('work', 'code.example', page('idp.example', { verify: true, buttons: [providerButton] })),
+    );
+
+    should(act).eql({ do: 'hand-over' });
+    should(presses).eql([]);
+  });
+
+  it('should do nothing for an identity or a host the graph has not proved', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const facts = page('code.example', { login: true, buttons: [providerButton] });
+
+    should(await guide.next(ask('home', 'code.example', facts))).eql({ do: 'none' });
+    should(await guide.next(ask('work', 'plain.example', page('plain.example', { passwordForm: true })))).eql({
+      do: 'none',
+    });
+    should(
+      await guide.next(ask('work', 'code.example', page('evil.example', { login: true, buttons: [providerButton] }))),
+    ).eql({
+      do: 'none',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should fill a password sign-in the site holds itself, only where the site shows its form', async () => {
+    const { guide } = recovery([edge(3, 'work')]);
+    const form = page('plain.example', {
+      passwordForm: true,
+      fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }],
+    });
+
+    should(await guide.next(ask('work', 'plain.example', form))).eql({ do: 'raise', signIn: SI(3) });
+    should(await guide.next(ask('work', 'plain.example', page('plain.example')))).eql({ do: 'none' });
+  });
+
+  it('should leave a signed-in site’s unrelated provider link alone', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const link = { ...providerButton, label: 'Star us on GitHub' };
+    should(await guide.next(ask('work', 'code.example', page('code.example', { buttons: [link] })))).eql({
+      do: 'none',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should leave username-named links outside a provider chooser alone', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const link = { selector: 'a', label: 'gee/x', mentions: [0], host: 'idp.example' };
+    should(await guide.next(ask('work', 'code.example', page('idp.example', { buttons: [link] })))).eql({ do: 'none' });
+    should(presses).eql([]);
+  });
+
+  it('should hand over a direct sign-in’s verification page even without a password form', async () => {
+    const { guide, presses } = recovery([edge(3, 'work')]);
+    should(await guide.next(ask('work', 'plain.example', page('plain.example', { login: true, verify: true })))).eql({
+      do: 'hand-over',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should ignore passkey mentions on a signed-in proven site but hand over actual login and provider challenges', async () => {
+    const { guide, presses } = recovery([edge(1, 'work'), edge(3, 'work')]);
+    for (const from of ['code.example', 'plain.example']) {
+      should(await guide.next(ask('work', from, page(from, { verify: true })))).eql({ do: 'none' });
+      should(await guide.next(ask('work', from, page(from, { login: true, verify: true })))).eql({ do: 'hand-over' });
+    }
+    should(await guide.next(ask('work', 'code.example', page('idp.example', { verify: true })))).eql({
+      do: 'hand-over',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should refuse logout destinations and ambiguous or foreign chooser entries', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const logout = { ...providerButton, url: 'https://idp.example/Logout', auth: false };
+    should(await guide.next(ask('work', 'code.example', page('code.example', { login: true, buttons: [logout] })))).eql(
+      { do: 'none' },
+    );
+    const entry = {
+      selector: 'button',
+      label: '[redacted]',
+      url: 'https://idp.example/choose',
+      auth: true,
+      mentions: [0],
+    };
+    for (const buttons of [
+      [entry, { ...entry, selector: 'button:nth-of-type(2)' }],
+      [{ ...entry, url: 'https://evil.example/choose' }],
+    ])
+      should(await guide.next(ask('work', 'code.example', page('idp.example', { chooser: true, buttons })))).eql({
+        do: 'none',
+      });
+    should(presses).eql([]);
+  });
+
+  it('should reject malformed, credential-bearing and non-web destinations even when their declared host looks valid', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    for (const url of ['not a URL', 'https://someone@idp.example/authorize', 'https://foreign.example/authorize']) {
+      const button = { ...providerButton, url };
+      should(
+        await guide.next(ask('work', 'code.example', page('code.example', { login: true, buttons: [button] }))),
+      ).eql({ do: 'none' });
+    }
+    for (const url of [undefined, 'javascript:void(0)']) {
+      const entry = { selector: 'button', label: '[redacted]', url, auth: true, mentions: [0] };
+      should(
+        await guide.next(ask('work', 'code.example', page('idp.example', { chooser: true, buttons: [entry] }))),
+      ).eql({ do: 'none' });
+    }
+    should(presses).eql([]);
+  });
+});

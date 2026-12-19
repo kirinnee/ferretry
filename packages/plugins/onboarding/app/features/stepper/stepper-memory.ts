@@ -19,6 +19,11 @@ export interface StepperRemembered {
   readonly dismissed: boolean;
   /** The stepper was ever open on this device for this machine: only then is "This machine is set up" worth saying. */
   readonly seenOpen: boolean;
+  /**
+   * The person chose "Skip for now": the rail is put away (and with it the hold on the machine's page) and stays away,
+   * even while a step is open. Settings › Setup is the way back. Absent means not skipped.
+   */
+  readonly skipped?: boolean;
 }
 
 const FORMAT = 3; // 3: the steps are Passkey, Name, Setup and Project (2 had Claude Code and Codex as two steps of their own)
@@ -52,6 +57,7 @@ export const readStepperMemory = (
       facts?: Record<string, unknown>;
       dismissed?: unknown;
       seenOpen?: unknown;
+      skipped?: unknown;
     };
     if (parsed.format !== FORMAT || typeof parsed.facts !== 'object' || parsed.facts === null) return undefined;
     const facts = { ...UNKNOWN_FACTS } as { -readonly [K in keyof StepperFacts]: boolean | undefined };
@@ -60,7 +66,12 @@ export const readStepperMemory = (
       if (!isFact(value)) return undefined;
       facts[key] = value;
     }
-    return { facts, dismissed: parsed.dismissed === true, seenOpen: parsed.seenOpen === true };
+    return {
+      facts,
+      dismissed: parsed.dismissed === true,
+      seenOpen: parsed.seenOpen === true,
+      ...(parsed.skipped === true ? { skipped: true } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -83,6 +94,7 @@ export const writeStepperMemory = (
         ),
         dismissed: remembered.dismissed,
         seenOpen: remembered.seenOpen,
+        ...(remembered.skipped === true ? { skipped: true } : {}),
       }),
     );
   } catch {

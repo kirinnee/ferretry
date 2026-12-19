@@ -316,6 +316,20 @@ describe('Board’s messages through Conversation', () => {
     expect(await throwing.tail('f1', 5)).toEqual({ kind: 'unreadable' });
   });
 
+  test('the transcript stamp is read from Conversation, and absent when Conversation is off, the id is no ferret, or the read fails', async () => {
+    const stamping = (transcriptStamp: unknown) => over({ transcriptStamp } as unknown as ConversationApi).messages;
+
+    expect(await stamping(async () => 'stamp-7').stamp('f1')).toBe('stamp-7');
+    expect(await stamping(async () => 'stamp-7').stamp('not a ferret id!')).toBeUndefined();
+    expect(
+      await stamping(async () => {
+        throw new Error('io');
+      }).stamp('f1'),
+    ).toBeUndefined();
+    expect(await over({} as unknown as ConversationApi).messages.stamp('f1')).toBeUndefined();
+    expect(await over(undefined).messages.stamp('f1')).toBeUndefined();
+  });
+
   test('a key Conversation takes as an id is the send id, any other key is named by its digest', () => {
     expect(sendIdOf('board-reopen-F1-4')).toBe('board-reopen-F1-4');
     expect(sendIdOf('has space')).toMatch(/^board-[0-9a-f]{48}$/u);

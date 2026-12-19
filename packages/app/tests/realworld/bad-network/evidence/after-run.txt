@@ -1,0 +1,115 @@
+2026-12-04T14:08:12.619Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/13b6e3ef-efe2-46e6-b663-d2b604eef27e/scratchpad/full
+2026-12-04T14:08:15.323Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 5.3)
+2026-12-04T14:08:36.518Z [clean] openCurrent run 1: 954 ms
+2026-12-04T14:08:57.628Z [clean] openCurrent run 2: 936 ms
+2026-12-04T14:09:18.784Z [clean] openCurrent run 3: 975 ms
+2026-12-04T14:09:39.908Z [clean] openCurrent run 4: 951 ms
+2026-12-04T14:10:01.025Z [clean] openCurrent run 5: 942 ms
+2026-12-04T14:10:02.221Z [clean] openDue run 1: 998 ms
+2026-12-04T14:10:03.332Z [clean] openDue run 2: 935 ms
+2026-12-04T14:10:04.493Z [clean] openDue run 3: 971 ms
+2026-12-04T14:10:05.623Z [clean] openDue run 4: 944 ms
+2026-12-04T14:10:06.769Z [clean] openDue run 5: 964 ms
+2026-12-04T14:10:06.769Z [clean] open took 111 s
+2026-12-04T14:10:09.528Z [clean] offline run 1: shell true, readable true
+2026-12-04T14:10:12.255Z [clean] offline run 2: shell true, readable true
+2026-12-04T14:10:15.006Z [clean] offline run 3: shell true, readable true
+2026-12-04T14:10:17.755Z [clean] offline run 4: shell true, readable true
+2026-12-04T14:10:20.497Z [clean] offline run 5: shell true, readable true
+2026-12-04T14:10:20.504Z [clean] offline took 14 s
+2026-12-04T14:10:56.812Z [clean] answerBefore run 1: applied 1, settled 3040 ms
+2026-12-04T14:11:30.585Z [clean] answerBefore run 2: applied 1, settled 514 ms
+2026-12-04T14:12:06.865Z [clean] answerBefore run 3: applied 1, settled 3027 ms
+2026-12-04T14:12:42.649Z [clean] answerBefore run 4: applied 1, settled 2532 ms
+2026-12-04T14:13:18.374Z [clean] answerBefore run 5: applied 1, settled 2523 ms
+2026-12-04T14:13:18.433Z [clean] answerBefore took 178 s
+2026-12-04T14:14:25.288Z [clean] answerAfter run 1: applied 1, settled never
+2026-12-04T14:15:32.177Z [clean] answerAfter run 2: applied 1, settled never
+2026-12-04T14:16:39.095Z [clean] answerAfter run 3: applied 1, settled never
+2026-12-04T14:17:46.017Z [clean] answerAfter run 4: applied 1, settled never
+2026-12-04T14:18:52.992Z [clean] answerAfter run 5: applied 1, settled never
+2026-12-04T14:18:53.060Z [clean] answerAfter took 335 s
+2026-12-04T14:19:26.602Z [clean] reconnect run 1: session 2059 ms, item 2355 ms; drop log [[1006,22244],[1006,22171]]
+2026-12-04T14:19:59.484Z [clean] reconnect run 2: session 1330 ms, item 1609 ms; drop log [[1006,21539],[1006,21441]]
+2026-12-04T14:20:33.107Z [clean] reconnect run 3: session 2151 ms, item 2361 ms; drop log [[1006,22349],[1006,22269]]
+2026-12-04T14:21:06.250Z [clean] reconnect run 4: session 1612 ms, item 1859 ms; drop log [[1006,21820],[1006,21739]]
+2026-12-04T14:21:40.120Z [clean] reconnect run 5: session 2433 ms, item 2609 ms; drop log [[1006,22632],[1006,22548]]
+2026-12-04T14:26:41.148Z [clean] quiet 300 s (live session seen first): 0 drops
+2026-12-04T14:26:41.154Z [clean] reconnect took 468 s
+2026-12-04T14:27:01.234Z [clean] voice took 20 s
+2026-12-04T14:27:01.341Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 14 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T14:27:01.343Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 4.9)
+2026-12-04T14:28:04.707Z [A] openCurrent run 1: 43197 ms
+2026-12-04T14:29:06.029Z [A] openCurrent run 2: 41129 ms
+2026-12-04T14:31:33.230Z [A] openCurrent run 3: 127029 ms
+2026-12-04T14:32:34.395Z [A] openCurrent run 4: 40990 ms
+2026-12-04T14:33:29.168Z [A] openCurrent run 5: 34596 ms
+2026-12-04T14:34:03.928Z [A] openDue run 1: 34576 ms
+2026-12-04T14:35:17.001Z [A] openDue run 2: 72903 ms
+2026-12-04T14:35:57.124Z [A] openDue run 3: 39939 ms
+2026-12-04T14:36:31.774Z [A] openDue run 4: 34479 ms
+2026-12-04T14:37:08.112Z [A] openDue run 5: 36177 ms
+2026-12-04T14:37:08.112Z [A] open took 607 s
+2026-12-04T14:37:10.802Z [A] offline run 1: shell true, readable true
+2026-12-04T14:37:14.619Z [A] offline run 2: shell true, readable true
+2026-12-04T14:37:18.427Z [A] offline run 3: shell true, readable true
+2026-12-04T14:37:22.218Z [A] offline run 4: shell true, readable true
+2026-12-04T14:37:25.991Z [A] offline run 5: shell true, readable true
+2026-12-04T14:37:25.997Z [A] offline took 18 s
+2026-12-04T14:38:44.719Z [A] answerBefore run 1: applied 1, settled 15111 ms
+2026-12-04T14:40:38.058Z [A] answerBefore run 2: applied 1, settled 44819 ms
+2026-12-04T14:42:39.355Z [A] answerBefore run 3: applied 1, settled 4539 ms
+2026-12-04T14:44:03.969Z [A] answerBefore run 4: applied 1, settled 16119 ms
+2026-12-04T14:45:25.814Z [A] answerBefore run 5: applied 1, settled 10097 ms
+2026-12-04T14:45:25.898Z [A] answerBefore took 480 s
+2026-12-04T14:48:10.289Z [A] answerAfter run 1: failed run stopped: the answer never reached the daemon in 120 s
+2026-12-04T14:50:43.233Z [A] answerAfter run 2: failed run stopped: the answer never reached the daemon in 120 s
+2026-12-04T14:53:21.771Z [A] answerAfter run 3: failed run stopped: the answer never reached the daemon in 120 s
+2026-12-04T14:56:00.302Z [A] answerAfter run 4: failed run stopped: the answer never reached the daemon in 120 s
+2026-12-04T14:58:32.348Z [A] answerAfter run 5: failed run stopped: the answer never reached the daemon in 120 s
+2026-12-04T14:58:32.423Z [A] answerAfter took 787 s
+2026-12-04T15:00:36.203Z [A] reconnect run 1: session 1641 ms, item 58883 ms; drop log [[1006,25360],[1006,10619]]
+2026-12-04T15:03:01.327Z [A] reconnect run 2: session 6733 ms, item 68924 ms; drop log [[1006,33450],[1006,31698],[1006,3278]]
+2026-12-04T15:05:09.890Z [A] reconnect run 3: session 1641 ms, item 40462 ms; drop log [[1006,28442],[1006,27617],[1006,11855]]
+2026-12-04T15:06:55.743Z [A] reconnect run 4: session 8441 ms, item 44017 ms; drop log [[1006,34060],[1006,32413]]
+2026-12-04T15:08:45.156Z [A] reconnect run 5: session 1641 ms, item 35921 ms; drop log [[1006,25791],[1006,10117]]
+2026-12-04T15:14:56.425Z [A] quiet 300 s (live session seen first): 1 drops
+2026-12-04T15:14:56.431Z [A] reconnect took 984 s
+2026-12-04T15:15:16.511Z [A] voice took 20 s
+2026-12-04T15:15:16.618Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 13 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T15:15:16.619Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 5.6)
+2026-12-04T15:27:06.079Z [B] openCurrent run 1: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T15:38:55.549Z [B] openCurrent run 2: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T15:50:45.014Z [B] openCurrent run 3: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T16:02:34.507Z [B] openCurrent run 4: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T16:14:23.978Z [B] openCurrent run 5: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T16:26:13.447Z [B] openDue run 1: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T16:38:02.934Z [B] openDue run 2: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T16:49:52.415Z [B] openDue run 3: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T17:01:41.885Z [B] openDue run 4: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T17:13:31.367Z [B] openDue run 5: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T17:13:31.367Z [B] open took 7095 s
+2026-12-04T17:13:47.115Z [B] offline run 1: shell true, readable false
+2026-12-04T17:14:05.837Z [B] offline run 2: shell true, readable false
+2026-12-04T17:14:24.598Z [B] offline run 3: shell true, readable false
+2026-12-04T17:14:43.306Z [B] offline run 4: shell true, readable false
+2026-12-04T17:15:02.013Z [B] offline run 5: shell true, readable false
+2026-12-04T17:15:02.018Z [B] offline took 91 s
+2026-12-04T17:26:51.465Z [B] answerBefore run 1: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T17:38:40.998Z [B] answerBefore run 2: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T17:50:30.507Z [B] answerBefore run 3: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T18:02:20.042Z [B] answerBefore run 4: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T18:14:09.553Z [B] answerBefore run 5: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T18:14:09.634Z [B] answerBefore took 3548 s
+2026-12-04T18:25:59.070Z [B] answerAfter run 1: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T18:37:48.577Z [B] answerAfter run 2: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T18:49:38.130Z [B] answerAfter run 3: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T19:01:27.653Z [B] answerAfter run 4: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T19:13:17.258Z [B] answerAfter run 5: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T19:13:17.345Z [B] answerAfter took 3548 s
+2026-12-04T20:08:12.667Z [B] reconnect stopped: Error: newPage: Target page, context or browser has been closed
+2026-12-04T20:08:12.667Z [B] reconnect took 3295 s
+2026-12-04T20:08:12.667Z [B] voice stopped: Error: newPage: Target page, context or browser has been closed
+2026-12-04T20:08:12.667Z [B] voice took 0 s
+2026-12-04T20:08:12.764Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 0 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T20:08:12.765Z done

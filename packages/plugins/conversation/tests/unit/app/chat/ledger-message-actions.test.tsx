@@ -408,7 +408,9 @@ describe('Send again on a message that is still open', () => {
     await runAsync(async () => {
       buttonLabelled(row, 'Send again anyway').props.onClick();
     });
-    expect(buttonLabelled(row, 'sending…').props.disabled).toBe(true);
+    expect(buttonLabelled(row, 'Sending…').props.disabled).toBe(true);
+    expect(buttonLabelled(row, 'Sending…').props['aria-busy']).toBe(true);
+    expect(buttonLabelled(row, 'Sending…').findAllByProps({ 'data-spinner': '' })).toHaveLength(1);
     expect(actionsButton(row).props['aria-busy']).toBe(true);
     await runAsync(async () => {
       release(true);

@@ -5,12 +5,12 @@
  */
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { useCallback, useEffect, useState } from 'react';
-import { readMemory, rememberInAddress } from './wizard-memory.ts';
+import { type PerHarness, readMemory, rememberInAddress, setOf } from './wizard-memory.ts';
 import { type ImportItemId, ToolInstallResultSchema, type ToolInstallOutcome } from '../../../contract/index.ts';
 import type { RuntimesClient } from '../../lib/client.ts';
 import { changeRefusalSentence } from '../fleet/shell/apply-change.ts';
 import { HARNESSES, importChange, nameProblem, stepsSettledBy } from '../import-kit/model.ts';
-import { useApplyImport } from '../import-kit/use-apply-import.ts';
+import { type ApplyImportOptions, useApplyImport } from '../import-kit/use-apply-import.ts';
 import { useScan } from '../import-kit/use-harness-scan.ts';
 
 const INSTALL_ROUTE = 'POST /v1/runtimes/machine/tools/install' as const;
@@ -22,25 +22,25 @@ export type ToolEnd =
   | { readonly kind: 'skipped' };
 
 /** What the install answered: one sentence, then the manager's last lines (the daemon scrubbed them). */
-const installSentence = (outcome: ToolInstallOutcome): string => {
+export const installSentence = (outcome: ToolInstallOutcome): string => {
   if (outcome.outcome === 'already-installed') return 'It is already installed.';
   const lines = outcome.output.length === 0 ? '' : `\n${outcome.output.join('\n')}`;
   if (outcome.outcome === 'installed') return `Installed with: ${outcome.command}${lines}`;
   return `${outcome.reason} To do it yourself, run: ${outcome.manualCommand}${lines}`;
 };
 
-export function useImportWizard(client: RuntimesClient) {
+export function useImportWizard(client: RuntimesClient, applyOptions?: ApplyImportOptions) {
   // The scan is the kit's: read once per client and shared, read again here on opening (the machine as it is now).
   const { read, models, look, rescan } = useScan(client, { run: 'settings-import', refresh: true });
   // What a reload keeps (the address): the open tool, the names, what was left out, the ticked tokens.
   const [remembered] = useState(() => readMemory(globalThis.location?.search ?? ''));
   const [tool, setTool] = useState(remembered.tool);
-  const [left, setLeft] = useState<Readonly<Record<HarnessKey, ReadonlySet<ImportItemId>>>>(remembered.left);
-  const [tickedEnv, setTickedEnv] = useState<Readonly<Record<HarnessKey, ReadonlySet<string>>>>(remembered.ticked);
-  const [declined, setDeclined] = useState<Readonly<Record<HarnessKey, ReadonlySet<string>>>>(remembered.declined);
-  const [names, setNames] = useState<Partial<Record<HarnessKey, string>>>(remembered.names);
+  const [left, setLeft] = useState<PerHarness<ImportItemId>>(remembered.left);
+  const [tickedEnv, setTickedEnv] = useState<PerHarness<string>>(remembered.ticked);
+  const [declined, setDeclined] = useState<PerHarness<string>>(remembered.declined);
+  const [names, setNames] = useState<Readonly<Record<string, string>>>(remembered.names);
   // A tool that ended before the reload is shown as ended; the daemon's own sentences are not kept in the address.
-  const [ends, setEnds] = useState<Partial<Record<HarnessKey, ToolEnd>>>(() =>
+  const [ends, setEnds] = useState<Readonly<Record<string, ToolEnd>>>(() =>
     Object.fromEntries(
       Object.entries(remembered.ends).map(([harness, how]) => [
         harness,
@@ -50,8 +50,8 @@ export function useImportWizard(client: RuntimesClient) {
   );
   const [finished, setFinished] = useState(remembered.finished);
   const [installing, setInstalling] = useState<HarnessKey | null>(null);
-  const [installNote, setInstallNote] = useState<Partial<Record<HarnessKey, string>>>({});
-  const { changes, apply } = useApplyImport(client);
+  const [installNote, setInstallNote] = useState<Readonly<Record<string, string>>>({});
+  const { changes, apply, partial } = useApplyImport(client, applyOptions);
 
   useEffect(() => {
     rememberInAddress({
@@ -67,7 +67,7 @@ export function useImportWizard(client: RuntimesClient) {
 
   const toggle = useCallback((harness: HarnessKey, id: ImportItemId, on: boolean): void => {
     setLeft(current => {
-      const next = new Set(current[harness]);
+      const next = new Set(setOf(current, harness));
       if (on) next.delete(id);
       else next.add(id);
       return { ...current, [harness]: next };
@@ -76,7 +76,7 @@ export function useImportWizard(client: RuntimesClient) {
 
   const takeUpdate = useCallback((harness: HarnessKey, reference: string, on: boolean): void => {
     setDeclined(current => {
-      const next = new Set(current[harness]);
+      const next = new Set(setOf(current, harness));
       if (on) next.delete(reference);
       else next.add(reference);
       return { ...current, [harness]: next };
@@ -85,7 +85,7 @@ export function useImportWizard(client: RuntimesClient) {
 
   const tickEnv = useCallback((harness: HarnessKey, name: string, on: boolean): void => {
     setTickedEnv(current => {
-      const next = new Set(current[harness]);
+      const next = new Set(setOf(current, harness));
       if (on) next.add(name);
       else next.delete(name);
       return { ...current, [harness]: next };
@@ -93,7 +93,7 @@ export function useImportWizard(client: RuntimesClient) {
   }, []);
 
   const nameOf = useCallback(
-    (harness: HarnessKey): string => names[harness] ?? models?.[harness].suggestedName ?? `${harness}-default`,
+    (harness: HarnessKey): string => names[harness] ?? models?.[harness]?.suggestedName ?? `${harness}-default`,
     [names, models],
   );
 
@@ -143,10 +143,11 @@ export function useImportWizard(client: RuntimesClient) {
     async (harness: HarnessKey): Promise<void> => {
       if (models === null) return;
       const model = models[harness];
+      if (model === undefined) return;
       // A retry on the same import has its runtime already: the name is not asked for again.
       if (model.duplicateOf === null && nameProblem(nameOf(harness)) !== null) return;
       const applied = await apply(
-        importChange(model, left[harness], nameOf(harness), tickedEnv[harness], declined[harness]),
+        importChange(model, setOf(left, harness), nameOf(harness), setOf(tickedEnv, harness), setOf(declined, harness)),
         model.label,
       );
       if (applied === null) return;
@@ -157,11 +158,12 @@ export function useImportWizard(client: RuntimesClient) {
       // What happened to each changed source, in words: the daemon names an accepted one; an unticked one is said here.
       const updated = model.updates
         .filter(
-          update => !declined[harness].has(update.reference) && !told.some(line => line.includes(update.reference)),
+          update =>
+            !setOf(declined, harness).has(update.reference) && !told.some(line => line.includes(update.reference)),
         )
         .map(update => `Updated ${update.reference} from its changed source.`);
       const kept = model.updates
-        .filter(update => declined[harness].has(update.reference))
+        .filter(update => setOf(declined, harness).has(update.reference))
         .map(update => `${update.reference} kept as it was.`);
       setEnds(current => ({
         ...current,
@@ -214,6 +216,8 @@ export function useImportWizard(client: RuntimesClient) {
     /** The person's own press: may ask for the passkey. */
     look,
     changes,
+    /** What the last import left on the machine when it stopped part-way (landed and not landed), else `null`. */
+    partial,
   };
 }
 

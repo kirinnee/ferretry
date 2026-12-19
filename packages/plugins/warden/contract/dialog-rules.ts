@@ -1,3 +1,4 @@
+import { RecordedHarnessSchema } from '@ferretry/core-ferrets/contract';
 import { defineConfig, defineHook, defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
@@ -16,8 +17,8 @@ import { z } from 'zod';
  * (it presses keys on a ferret), so an edit by anyone but the owner is held for the owner (docs/config-files.md).
  */
 
-/** The harnesses a rule is for, spelled as Ferrets records a ferret's dialog (`claude`, never `claude-code`). */
-export const DIALOG_RULE_HARNESSES = ['claude', 'codex'] as const;
+/** The harnesses a rule is for: Ferrets' family table, spelled as Ferrets records a ferret's dialog (`claude`, never `claude-code`). */
+export const DIALOG_RULE_HARNESSES = RecordedHarnessSchema.options;
 export type DialogRuleHarness = (typeof DIALOG_RULE_HARNESSES)[number];
 
 /**
@@ -108,6 +109,8 @@ export const DialogRuleSchema = z
     body: Pattern.optional(),
     /** A pattern over one printed line of the live frame, checked fresh before any key (a fixed harness phrase). */
     text: Pattern.optional(),
+    /** `none`: the rule fits only a screen recorded with NO rows to choose (a notice), never a list that shares its title. */
+    rows: z.literal('none').optional(),
     action: DialogActionSchema,
   })
   .refine(rule => rule.title !== undefined || rule.text !== undefined, {

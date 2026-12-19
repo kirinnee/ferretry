@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { identityOf } from '../../../../daemon/lib/inputs/login-observer.ts';
 import { MachineScripts } from '../../../../daemon/lib/inputs/machine-scripts.ts';
-import { account, NOW, page, ruleGrant, SESSION, site } from './grant-fixtures.ts';
+import { account, NOW, page, pageField, ruleGrant, SESSION, site } from './grant-fixtures.ts';
 import { PAGE_LOGIN, PASSWORD, planLine, USERNAME, world } from './world.ts';
 
 /**
@@ -14,6 +14,20 @@ import { PAGE_LOGIN, PASSWORD, planLine, USERNAME, world } from './world.ts';
 const github = () => ({ accounts: [account()], signIns: [site()] });
 
 describe('a task-plan line fills a sign-in at the raise', () => {
+  it('should never type a login password into a secret the page says is a card number', async () => {
+    const facts = page({}, [
+      pageField('user'),
+      pageField('pass', {}, { type: 'text', name: 'cardnumber', autocomplete: 'cc-number', inputmode: 'numeric' }),
+    ]);
+    const w = world({ facts, grants: [planLine()], accounts: github() });
+
+    const view = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(view.state).equal('pending');
+    should(w.writes).eql([]);
+    should(w.fills).eql([]);
+  });
+
   it('I213 should type the username and password under the line, close the card, and spend one use', async () => {
     const w = world({ facts: page(), grants: [planLine()], accounts: github() });
 
@@ -59,6 +73,118 @@ describe('a task-plan line fills a sign-in at the raise', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
 
     should(w.grantLog.stopped.map(each => each.because)).eql(['did-not-move-on']);
+  });
+});
+
+/**
+ * No lock after an answer: the ferret reads the surface at once. The deadline of the field's own cleanup (and of the
+ * grant's did-not-move-on check) is a separate fact: a submitted 5 s browser window, run 2 s early,
+ * whatever the ferret reads or does after the fill. There is no terminal quarantine.
+ */
+const proven = () => ({
+  accounts: [account()],
+  signIns: [
+    site({
+      observed: [
+        {
+          at: 'github.com',
+          surface: 'page' as const,
+          identity: identityOf(page(), 'github.com') as string,
+          since: '2026-10-31T09:00:00.000Z',
+          masked: { value: true, observedAt: '2026-10-31T09:00:00.000Z', count: 2 },
+          noEchoAfterSubmit: { value: true, observedAt: '2026-10-31T09:00:00.000Z', count: 2 },
+          navigatedAway: { value: true, observedAt: '2026-10-31T09:00:00.000Z', count: 2 },
+        },
+      ],
+    }),
+  ],
+});
+
+describe('the cleanup deadline of a grant fill is independent of what the ferret reads', () => {
+  for (const submit of ['agent', 'offer-owner'] as const)
+    it(`G27 keeps the ${submit} cleanup deadline when the write outcome is uncertain`, async () => {
+      const w = world({ facts: page(), grants: [planLine()], accounts: github() });
+      w.state.typed = 'uncertain';
+      await w.service.raise(SESSION, { ...PAGE_LOGIN, submit });
+      should(w.timers.map(timer => timer.ms)).eql([submit === 'agent' ? 118_000 : 3_000]);
+    });
+  it('G27 keeps 120 seconds for an unsubmitted fill so the agent can click Sign in', async () => {
+    const w = world({ facts: page(), grants: [planLine()], accounts: github() });
+    await w.service.raise(SESSION, { ...PAGE_LOGIN, submit: 'agent' });
+    should(w.writes[0]?.submit).equal(false);
+    should(w.timers.map(timer => timer.ms)).eql([118_000]);
+  });
+  it("G27 should empty a proven form's field 3 s after the write, and stop the line at that deadline", async () => {
+    const w = world({ facts: page(), grants: [planLine()], accounts: proven() });
+    w.state.clearOutcome = 'cleared';
+
+    await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(w.timers.map(timer => timer.ms)).eql([3_000]);
+    should(w.cleared).have.length(0);
+    for (const timer of w.timers) timer.fire();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.cleared).have.length(1);
+    should(w.grantLog.stopped.map(each => each.because)).eql(['did-not-move-on']);
+  });
+
+  it('G27 should clear an unproven browser form after 3 s', async () => {
+    const w = world({ facts: page(), grants: [planLine()], accounts: github() });
+
+    await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(w.timers.map(timer => timer.ms)).eql([3_000]);
+  });
+
+  it('G27 should clear a page whose saved facts say it showed the value after 3 s', async () => {
+    const contrary = proven();
+    const [first] = contrary.signIns;
+    const bad = {
+      ...first,
+      observed: [
+        {
+          ...(first?.observed?.[0] as object),
+          masked: { value: false, observedAt: '2026-10-31T09:00:00.000Z', count: 2 },
+        },
+      ],
+    };
+    const w = world({
+      facts: page(),
+      grants: [planLine()],
+      accounts: { accounts: [account()], signIns: [bad as never] },
+    });
+
+    await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(w.timers.map(timer => timer.ms)).eql([3_000]);
+  });
+
+  it('G27 should clear the browser after 3 s even when saved facts cannot be read', async () => {
+    let filled = false;
+    const port = {
+      listing: async () => {
+        if (filled) throw new Error('the store could not be read');
+        return proven();
+      },
+      fill: async (_entry: string, role: string) => {
+        filled = true;
+        return role === 'username' ? USERNAME : PASSWORD;
+      },
+      save: async () => undefined,
+    };
+    const w = world({ facts: page(), grants: [planLine()], accounts: proven(), loginPort: port as never });
+
+    await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(w.timers.map(timer => timer.ms)).eql([3_000]);
+  });
+
+  it('should hold nothing from a read of the page while the deadline runs', async () => {
+    const w = world({ facts: page(), grants: [planLine()], accounts: proven() });
+
+    const view = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(await w.service.agentView(SESSION, view.id, 0)).not.have.property('lockSeconds');
   });
 });
 

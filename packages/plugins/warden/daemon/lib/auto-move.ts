@@ -16,11 +16,22 @@
  *   login 99% used is ready by `fy recommend`'s reading, and still not a place to send a ferret that just ran dry.
  * - Never onto the login that ran out — a second runtime on the same login shares its quota and its budget.
  * - Never to another provider unless the owner named that login: "any ready login" stays within the provider
- *   ({@link providerOf}).
+ *   ({@link providerOf}, which reads the login's DECLARED provider first).
+ * - A move to a DIFFERENT login is made by the Warden alone ONLY when the owner marked BOTH logins "allowed for automatic
+ *   moves" (`auto-move-allowed.ts`); any other pair is PROPOSED to the owner as an approval (`auto-move-service.ts`), and
+ *   made only once they approve.
+ * - `login_ended` ferrets are SPREAD over the logins that can take them ({@link pickSpread}), never onto a login that has
+ *   ended itself or is about to ({@link LOGIN_END_SKIP_MS}).
  * - At most `maxMovesPerHour` moves of one ferret an hour ({@link movesInLastHour}).
  *
  * A verdict the LLM Warden wrote that NAMES a login is held to the same rules ({@link chooseFailoverTarget}): a named
- * login that is refused falls back to the best candidate, or is refused with the reason.
+ * login that is refused falls back to the best candidate, or is refused with the reason. A named login with no fresh usage
+ * reading gives way to a measured one with room, and is taken only when no measured login can take the ferret.
+ *
+ * A login with no FRESH usage reading (older than `staleAfterMs`, or never read) is UNKNOWN, and unknown is never guessed:
+ * it is not "100% left" and not "0%". It ranks below every login with a measured reading ({@link headroomOrder},
+ * {@link pickSpread}), and is moved onto only when no measured login can take the ferret, with the reason
+ * ({@link noFreshReading}) said alongside.
  *
  * When no login qualifies, every one that was tried is named with its reason, in one line ({@link triedLine}),
  * so the owner can see at a glance what to fix.
@@ -38,7 +49,8 @@ import { z } from 'zod';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
 import { instantMs, resetInstantMs } from './time.ts';
-import { WARDEN_LABEL, type WardenSessionView } from './types.ts';
+import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
+import type { FleetCredentialView } from './foreign-pack.ts';
 
 type HarnessKind = FleetRuntimeView['harness'];
 
@@ -60,6 +72,9 @@ export interface AutoMoveSubject {
   readonly trigger: WardenAutoMoveTrigger;
   /** When the limit it sits on resets (epoch ms), as the ferret's state records it. Absent: no reset time was shown. */
   readonly resetAt?: number;
+  /** `login_ended` only: the login that ended, and the sign-in counter it ended at (the key of every effect). */
+  readonly loginId?: string;
+  readonly signIn?: number;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
@@ -95,6 +110,31 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
   };
 }
 
+/**
+ * The ferrets sitting on a login that has ENDED, when `login_ended` is a trigger. Dead is a LEVEL, not an edge: every
+ * sweep re-reads the logins' `ended` fact, so a lost event is repaired on the next pass and nothing depends on replay. A
+ * ferret that is stopped, finished, a Warden, or on a login the machine does not know is not a subject.
+ */
+export function loginEndedSubjects(
+  fleet: readonly WardenSessionView[],
+  config: WardenConfig,
+  facts: PackFleetFacts,
+): readonly AutoMoveSubject[] {
+  if (!moveTriggers(config).has('login_ended')) return [];
+  return fleet.flatMap(view => {
+    if (isTerminalStatus(view.state.status) || isWardenWork(view)) return [];
+    const subject = subjectOf(view, 'login_ended');
+    if (subject === undefined) return [];
+    const own = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
+    const ended = own === undefined ? undefined : credentialOf(own, facts)?.ended;
+    if (own === undefined || ended === undefined) return [];
+    return [{ ...subject, loginId: own.credential.id, signIn: ended.signIn }];
+  });
+}
+
+/** The key every effect of one ferret's login ending is remembered under: ferret, login, sign-in counter. */
+export const endKey = (ferret: string, login: string, signIn: number): string => `${ferret}|${login}|${String(signIn)}`;
+
 // ── Where to ─────────────────────────────────────────────────────────────────────────────────────
 
 /** The provider a harness's own login talks to: the catalog id the same provider reads as when catalogued. */
@@ -105,7 +145,11 @@ const NATIVE_PROVIDER: Readonly<Record<HarnessKind, string>> = { claude: 'anthro
  * harness's own (signed in on the machine or in Ferretry) is the harness's provider; an environment login made
  * by hand is a provider of its own, which no other login shares — the safe reading of "we cannot tell".
  */
-export function providerOf(runtime: FleetRuntimeView): string {
+export function providerOf(runtime: FleetRuntimeView, facts?: PackFleetFacts): string {
+  // A login that DECLARES its provider is that provider, whatever store it sits in: a Claude 1-year token (`store:
+  // environment`) is Anthropic's, so it is an ordinary target for a Claude ferret.
+  const declared = facts === undefined ? undefined : credentialOf(runtime, facts)?.provider;
+  if (declared !== undefined) return declared;
   if (runtime.models !== undefined) return runtime.models.catalog.id;
   if (runtime.credential.store !== 'environment') return NATIVE_PROVIDER[runtime.harness];
   return `login:${runtime.credential.id}`;
@@ -118,7 +162,13 @@ export interface MoveTargetTried {
 }
 
 export type MoveTargetChoice =
-  | { readonly kind: 'chosen'; readonly runtime: FleetRuntimeView; readonly tried: readonly MoveTargetTried[] }
+  | {
+      readonly kind: 'chosen';
+      readonly runtime: FleetRuntimeView;
+      readonly tried: readonly MoveTargetTried[];
+      /** Set when the login chosen has no fresh usage reading ({@link noFreshReading}): the reason it was chosen anyway. */
+      readonly reading?: string;
+    }
   | { readonly kind: 'none'; readonly tried: readonly MoveTargetTried[] };
 
 export interface MoveTargetInput {
@@ -128,6 +178,8 @@ export interface MoveTargetInput {
   readonly targets: readonly string[];
   /** The least share of its tightest window a target must have left, in percent. 0: no floor. */
   readonly minHeadroomPercent: number;
+  /** What moves it. Absent (a verdict, a candidate list): the rules every trigger shares. */
+  readonly trigger?: WardenAutoMoveTrigger;
 }
 
 /** The logins a ferret may move to, most headroom first, and every one turned down with its reason. */
@@ -136,7 +188,8 @@ export interface MoveTargets {
   readonly tried: readonly MoveTargetTried[];
 }
 
-const named = (runtime: FleetRuntimeView, name: string): boolean => runtime.name === name || runtime.wrapper === name;
+export const runtimeNamed = (runtime: FleetRuntimeView, name: string): boolean =>
+  runtime.name === name || runtime.wrapper === name;
 
 /**
  * The login a ferret moves to, or none and why. An owner's list is tried in its order; "any login" takes the
@@ -148,13 +201,15 @@ const named = (runtime: FleetRuntimeView, name: string): boolean => runtime.name
 export function chooseMoveTarget(input: MoveTargetInput): MoveTargetChoice {
   const { ready, tried } = rankMoveTargets(input);
   const chosen = ready[0];
-  return chosen === undefined ? { kind: 'none', tried } : { kind: 'chosen', runtime: chosen, tried };
+  if (chosen === undefined) return { kind: 'none', tried };
+  const reading = noFreshReading(chosen, input.facts);
+  return { kind: 'chosen', runtime: chosen, tried, ...(reading === undefined ? {} : { reading }) };
 }
 
 /** Every login the ferret may move to, in the order {@link chooseMoveTarget} takes them. */
 export function rankMoveTargets(input: MoveTargetInput): MoveTargets {
   const { source, facts, targets, minHeadroomPercent } = input;
-  const own = facts.runtimes.find(runtime => named(runtime, source.agent));
+  const own = facts.runtimes.find(runtime => runtimeNamed(runtime, source.agent));
   const explicit = targets.length > 0;
   // Not a runtime here: neither its provider nor its login can be told, so not even a named target is safe — it
   // might share the very login that ran out.
@@ -168,18 +223,27 @@ export function rankMoveTargets(input: MoveTargetInput): MoveTargets {
   const tried: MoveTargetTried[] = [];
   const ready: FleetRuntimeView[] = [];
   const candidates: readonly (FleetRuntimeView | string)[] = explicit
-    ? targets.map(name => facts.runtimes.find(runtime => named(runtime, name)) ?? name)
-    : facts.runtimes.filter(runtime => runtime !== own && runtime.agent && runtime.harness === source.harness);
+    ? targets.map(name => facts.runtimes.find(runtime => runtimeNamed(runtime, name)) ?? name)
+    : facts.runtimes.filter(runtime => runtime !== own && runtime.harness === source.harness);
   for (const candidate of candidates) {
     if (typeof candidate === 'string') {
       tried.push({ runtime: candidate, why: 'there is no runtime by that name on this machine' });
       continue;
     }
-    const why = moveRefusal(candidate, { own, harness: source.harness, explicit, facts, minHeadroomPercent });
+    const why = moveRefusal(candidate, {
+      own,
+      harness: source.harness,
+      explicit,
+      facts,
+      minHeadroomPercent,
+      ...(input.trigger === undefined ? {} : { trigger: input.trigger }),
+    });
     if (why === undefined) ready.push(candidate);
     else tried.push({ runtime: candidate.name, why });
   }
-  return { ready: explicit ? ready : ready.toSorted((left, right) => headroomOrder(left, right, facts)), tried };
+  // An owner's list keeps its order among the logins with a fresh reading and among those without, but a login with no
+  // fresh reading never goes ahead of one that has.
+  return { ready: ready.toSorted((left, right) => headroomOrder(left, right, facts, explicit)), tried };
 }
 
 /** A failover's choice: what {@link chooseMoveTarget} gives, and the login the verdict named when it was turned down. */
@@ -196,10 +260,10 @@ export type FailoverChoice =
 export function chooseFailoverTarget(input: MoveTargetInput & { readonly named: string }): FailoverChoice {
   const { named: name, ...rest } = input;
   const fallback = chooseMoveTarget(rest);
-  const own = rest.facts.runtimes.find(runtime => named(runtime, rest.source.agent));
+  const own = rest.facts.runtimes.find(runtime => runtimeNamed(runtime, rest.source.agent));
   if (own === undefined) return fallback;
-  const runtime = rest.facts.runtimes.find(candidate => named(candidate, name));
-  const listed = runtime !== undefined && rest.targets.some(target => named(runtime, target));
+  const runtime = rest.facts.runtimes.find(candidate => runtimeNamed(candidate, name));
+  const listed = runtime !== undefined && rest.targets.some(target => runtimeNamed(runtime, target));
   const why =
     runtime === undefined
       ? 'there is no runtime by that name on this machine'
@@ -212,11 +276,38 @@ export function chooseFailoverTarget(input: MoveTargetInput & { readonly named: 
             facts: rest.facts,
             minHeadroomPercent: rest.minHeadroomPercent,
           });
-  if (why === undefined) return { kind: 'chosen', runtime: runtime as FleetRuntimeView, tried: fallback.tried };
+  if (why === undefined) {
+    const reading = noFreshReading(runtime as FleetRuntimeView, rest.facts);
+    // A login with no fresh reading is not known to have room, so a measured one with room goes ahead of it — as it does
+    // for every other move ({@link headroomOrder}). The named one is taken only when nothing measured can take the ferret.
+    if (reading !== undefined && fallback.kind === 'chosen' && fallback.reading === undefined) {
+      const turnedDown = {
+        runtime: (runtime as FleetRuntimeView).name,
+        why: `${reading}, and a measured login with room was preferred`,
+      };
+      return {
+        ...fallback,
+        tried: [turnedDown, ...fallback.tried.filter(entry => entry.runtime !== turnedDown.runtime)],
+        refusedNamed: turnedDown,
+      };
+    }
+    return {
+      kind: 'chosen',
+      runtime: runtime as FleetRuntimeView,
+      tried: fallback.tried,
+      ...(reading === undefined ? {} : { reading }),
+    };
+  }
   const refused = { runtime: runtime?.name ?? name, why };
   const tried = [refused, ...fallback.tried.filter(entry => entry.runtime !== refused.runtime)];
   return fallback.kind === 'chosen'
-    ? { kind: 'chosen', runtime: fallback.runtime, tried, refusedNamed: refused }
+    ? {
+        kind: 'chosen',
+        runtime: fallback.runtime,
+        tried,
+        refusedNamed: refused,
+        ...(fallback.reading === undefined ? {} : { reading: fallback.reading }),
+      }
     : { kind: 'none', tried };
 }
 
@@ -228,30 +319,83 @@ function moveRefusal(
     readonly explicit: boolean;
     readonly facts: PackFleetFacts;
     readonly minHeadroomPercent: number;
+    readonly trigger?: WardenAutoMoveTrigger;
   },
 ): string | undefined {
-  const { own, harness, explicit, facts, minHeadroomPercent } = context;
+  const { own, harness, explicit, facts, minHeadroomPercent, trigger } = context;
   if (runtime === own) return 'it is the login the ferret is on';
   if (runtime.harness !== harness) return `it runs ${runtime.harness}, not ${harness}`;
   if (runtime.credential.id === own.credential.id)
     return `it shares the login ${own.credential.id}, the one that ran out`;
-  if (!explicit && providerOf(runtime) !== providerOf(own))
-    return `another provider (${providerOf(runtime)}), which only a named target may reach`;
+  if (!explicit && providerOf(runtime, facts) !== providerOf(own, facts))
+    return `another provider (${providerOf(runtime, facts)}), which only a named target may reach`;
+  if (trigger === 'login_ended') {
+    const soon = nearEndRefusal(runtime, facts);
+    if (soon !== undefined) return soon;
+  }
   return runtimeRefusal(runtime, undefined, facts)?.message ?? headroomRefusal(runtime, facts, minHeadroomPercent);
+}
+
+/** The login row a runtime runs on, when Logins listed it. */
+const credentialOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): FleetCredentialView | undefined =>
+  facts.credentials.find(credential => credential.id === runtime.credential.id);
+
+/** A target whose sign-in ends this soon is skipped when ferrets are spread (3 days). */
+const LOGIN_END_SKIP_MS = 3 * 24 * HOUR_MS;
+
+function nearEndRefusal(runtime: FleetRuntimeView, facts: PackFleetFacts): string | undefined {
+  const end = instantMs(credentialOf(runtime, facts)?.expectedEndAt);
+  const now = instantMs(facts.now);
+  if (end === undefined || now === undefined || end - now >= LOGIN_END_SKIP_MS) return undefined;
+  return `its sign-in is expected to end within 3 days (${new Date(end).toISOString()})`;
+}
+
+/**
+ * Spread ferrets over the logins that may take them: weighted round-robin by headroom (the highest-averages rule — the
+ * next ferret goes where `(placed + 1) / weight` is smallest), so equal logins share evenly and a roomier one takes more.
+ * A login with no fresh reading (a token login with no usage read, or a reading older than `staleAfterMs`) is UNKNOWN and is
+ * not guessed at: it takes a ferret only when no ready login has a measured reading, and then they share evenly.
+ * `placed` counts what this wave already sent where.
+ */
+export function pickSpread(
+  ready: readonly FleetRuntimeView[],
+  facts: PackFleetFacts,
+  placed: ReadonlyMap<string, number>,
+): FleetRuntimeView | undefined {
+  const measuredLeft = ready.map(runtime => quotaOfRuntime(runtime, facts).leftPercent);
+  const anyMeasured = measuredLeft.some(left => left !== undefined);
+  const rows = ready.flatMap((runtime, index) => {
+    const left = measuredLeft[index];
+    if (anyMeasured && left === undefined) return [];
+    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.wrapper) ?? 0 }];
+  });
+  return rows.toSorted(
+    (a, b) =>
+      (a.count + 1) * b.weight - (b.count + 1) * a.weight ||
+      b.weight - a.weight ||
+      a.runtime.name.localeCompare(b.runtime.name),
+  )[0]?.runtime;
 }
 
 /**
  * Why a ready login is still not a place to move to: less than `minHeadroomPercent` of its tightest window left.
- * A login whose usage was never measured has no share to be short of, as `fy recommend` reads it.
+ * A login with no fresh reading is not guessed to have room: it passes here and ranks below every measured login
+ * ({@link noFreshReading}) — unless its old reading already proves it has too little (a ceiling, `atMostLeftPercent`),
+ * which refuses it however old the reading is.
  */
 export function headroomRefusal(
   runtime: FleetRuntimeView,
   facts: PackFleetFacts,
   minPercent: number,
 ): string | undefined {
-  const { leftPercent, summary } = quotaOfRuntime(runtime, facts);
-  if (minPercent <= 0 || leftPercent === undefined || leftPercent >= minPercent) return undefined;
-  return `only ${leftPercent}% is left (${summary}), under the ${minPercent}% the Warden settings require (autoMove.minHeadroomPercent)`;
+  const { leftPercent, atMostLeftPercent, summary } = quotaOfRuntime(runtime, facts);
+  const required = `under the ${minPercent}% the Warden settings require (autoMove.minHeadroomPercent)`;
+  if (minPercent <= 0) return undefined;
+  if (leftPercent !== undefined)
+    return leftPercent >= minPercent ? undefined : `only ${leftPercent}% is left (${summary}), ${required}`;
+  // An old reading is a ceiling: it cannot prove room, but it can prove there is too little.
+  if (atMostLeftPercent === undefined || atMostLeftPercent >= minPercent) return undefined;
+  return `at most ${atMostLeftPercent}% can be left (${summary}), ${required}`;
 }
 
 const quotaOfRuntime = (runtime: FleetRuntimeView, facts: PackFleetFacts) =>
@@ -259,13 +403,32 @@ const quotaOfRuntime = (runtime: FleetRuntimeView, facts: PackFleetFacts) =>
     facts.credentials.find(credential => credential.id === runtime.credential.id),
     facts.now,
     facts.paneLimits?.get(runtime.credential.id),
+    facts.staleAfterMs,
   );
 
-/** Most headroom first: the band, then the share left; unmeasured counts as all of it, as `fy recommend` reads it. */
-function headroomOrder(left: FleetRuntimeView, right: FleetRuntimeView, facts: PackFleetFacts): number {
+/**
+ * Why a login's usage is not a number right now ("no fresh reading: unknown (last read 4 min ago)"), or `undefined` when it
+ * is one. This is what a move onto such a login records: it was chosen because nothing measured could take the ferret.
+ */
+export function noFreshReading(runtime: FleetRuntimeView, facts: PackFleetFacts): string | undefined {
+  const quota = quotaOfRuntime(runtime, facts);
+  return quota.state === 'unknown' ? `no fresh reading: ${quota.summary}` : undefined;
+}
+
+/**
+ * Most headroom first: the band, then the share left. A login with no fresh reading is unknown and goes after every
+ * measured one; two unknown ones tie. An owner's list ({`keepOrder`}) is otherwise left in the owner's order.
+ */
+function headroomOrder(
+  left: FleetRuntimeView,
+  right: FleetRuntimeView,
+  facts: PackFleetFacts,
+  keepOrder: boolean,
+): number {
   const a = quotaOfRuntime(left, facts);
   const b = quotaOfRuntime(right, facts);
-  return QUOTA_RANK[a.state] - QUOTA_RANK[b.state] || (b.leftPercent ?? 100) - (a.leftPercent ?? 100);
+  if (keepOrder) return Number(a.state === 'unknown') - Number(b.state === 'unknown');
+  return QUOTA_RANK[a.state] - QUOTA_RANK[b.state] || (b.leftPercent ?? 0) - (a.leftPercent ?? 0);
 }
 
 /** Every login tried and why, in one line: what the owner is told when there was nowhere to go. */
@@ -286,8 +449,31 @@ export interface AutoMoveSessionMemory {
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
   };
+  /** The current live-confirmed stay; an approval must belong to it before it can authorize a move. */
+  readonly stay?: { readonly from: string; readonly since: string };
+  /** The limit episode whose permanent No was last explained in Activity. */
+  readonly vetoTold?: string;
   /** The last reason it was held for the owner ({@link autoMoveHoldKey}): a standing reason is told once. */
   readonly held?: string;
+  /**
+   * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
+   * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
+   */
+  readonly proposed?: {
+    readonly at: string;
+    /** The exact durable Asks row, and its original raise time (at), recovered after a lost ledger write. */
+    readonly askId?: string;
+    /** The exact idempotent raise, persisted before Asks is called. */
+    readonly raiseKey?: string;
+    readonly because?: string;
+    readonly reading?: string;
+    readonly rejectedAt?: string;
+    /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
+    readonly trigger: WardenAutoMoveTrigger | 'verdict';
+    readonly from: string;
+    /** An owner Reject or Clear, read from Asks with its actor. */
+    readonly rejected?: true;
+  };
   /** The limit reset (an ISO instant) this ferret was already resumed at: one automatic resume per reset. */
   readonly resumed?: string;
   /**
@@ -297,9 +483,39 @@ export interface AutoMoveSessionMemory {
   readonly waiting?: string;
 }
 
+/**
+ * One ferret's login ending, keyed `ferret|login|signIn` ({@link endKey}). TWO-PHASE: `intent` is written BEFORE the move
+ * and `done` after it, so a daemon that dies between the two is found out on the next sweep (a ferret still on the dead
+ * login is moved again, to the recorded target; one that already left is closed). `parked` is a ferret left where it is
+ * (no login to take it, or the owner has not approved the move yet): it resumes on its own login once that is signed in again.
+ */
+export interface LoginEndRecord {
+  readonly ferret: string;
+  readonly login: string;
+  readonly signIn: number;
+  /** The login the ferret was on, as its session records it (the runtime's wrapper). */
+  readonly agent: string;
+  readonly phase: 'intent' | 'done' | 'parked';
+  /** `intent` and `done`: the wrapper it was (to be) moved to. */
+  readonly to?: string;
+  readonly at: string;
+}
+
 export interface AutoMoveMemory {
   readonly sessions: Readonly<Record<string, AutoMoveSessionMemory>>;
+  /** Login-ended episodes by {@link endKey}. Absent: none. */
+  readonly ends?: Readonly<Record<string, LoginEndRecord>>;
 }
+
+export const withEnd = (memory: AutoMoveMemory, key: string, record: LoginEndRecord): AutoMoveMemory => ({
+  ...memory,
+  ends: { ...memory.ends, [key]: record },
+});
+
+export const withoutEnd = (memory: AutoMoveMemory, key: string): AutoMoveMemory => {
+  const { [key]: _gone, ...rest } = memory.ends ?? {};
+  return { ...memory, ends: rest };
+};
 
 export const EMPTY_AUTO_MOVE_MEMORY: AutoMoveMemory = { sessions: {} };
 
@@ -311,7 +527,7 @@ export function withSession(
   sessionId: string,
   change: (session: AutoMoveSessionMemory) => AutoMoveSessionMemory,
 ): AutoMoveMemory {
-  return { sessions: { ...memory.sessions, [sessionId]: change(memoryOf(memory, sessionId)) } };
+  return { ...memory, sessions: { ...memory.sessions, [sessionId]: change(memoryOf(memory, sessionId)) } };
 }
 
 export function sessionMemory(memory: AutoMoveMemory, sessionId: string): AutoMoveSessionMemory {
@@ -345,15 +561,23 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
     const moves = recent(session.moves, nowMs);
     if (
       moves.length === 0 &&
+      session.stay === undefined &&
       session.asked === undefined &&
       session.held === undefined &&
+      session.proposed === undefined &&
       session.resumed === undefined &&
       session.waiting === undefined
     )
       continue;
     sessions[id] = { ...session, moves };
   }
-  return { sessions };
+  // A finished episode is remembered a day (a replay of the same key must find it); every other one while its ferret lives.
+  const ends = Object.fromEntries(
+    Object.entries(memory.ends ?? {}).filter(
+      ([, end]) => live.has(end.ferret) && (end.phase !== 'done' || nowMs - (instantMs(end.at) ?? 0) < 24 * HOUR_MS),
+    ),
+  );
+  return { sessions, ...(Object.keys(ends).length === 0 ? {} : { ends }) };
 }
 
 /** Why a ferret was held, as a key: the same trigger, login and reason is one episode, told once. */
@@ -361,24 +585,41 @@ export function autoMoveHoldKey(subject: Pick<AutoMoveSubject, 'trigger' | 'agen
   return `${subject.trigger}|${subject.agent}|${reason}`;
 }
 
-/** Whether the ferret's ask to stop its jobs has had its time. */
-export function askExpired(
-  asked: NonNullable<AutoMoveSessionMemory['asked']>,
-  waitMinutes: number,
-  nowMs: number,
-): boolean {
-  return nowMs - (instantMs(asked.at) ?? 0) >= waitMinutes * 60_000;
-}
-
 const Instant = z.string().min(1);
 
+const LoginEndRecordSchema = z.object({
+  ferret: z.string().min(1),
+  login: z.string().min(1),
+  signIn: z.number().int().nonnegative(),
+  agent: z.string().min(1),
+  phase: z.enum(['intent', 'done', 'parked']),
+  to: z.string().min(1).optional(),
+  at: Instant,
+});
+
 const AutoMoveMemorySchema = z.object({
+  ends: z.record(z.string(), LoginEndRecordSchema).optional(),
   sessions: z.record(
     z.string(),
     z.object({
       moves: z.array(Instant).default([]),
+      stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
+      vetoTold: z.string().min(1).optional(),
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
       held: z.string().min(1).optional(),
+      proposed: z
+        .object({
+          at: Instant,
+          trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
+          from: z.string().min(1),
+          rejected: z.literal(true).optional(),
+          askId: z.string().min(1).optional(),
+          raiseKey: z.string().min(1).optional(),
+          because: z.string().min(1).optional(),
+          reading: z.string().min(1).optional(),
+          rejectedAt: Instant.optional(),
+        })
+        .optional(),
       resumed: z.string().min(1).optional(),
       waiting: z.string().min(1).optional(),
     }),

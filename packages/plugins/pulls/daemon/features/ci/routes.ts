@@ -9,7 +9,7 @@ import { resolveTarget, type TargetFailure } from './target.ts';
 export interface CiRouteDeps {
   readonly reader: CiReader;
   readonly projects: Pick<ProjectsApi, 'find'>;
-  readonly accounts: Pick<GitAccountsApi, 'list'>;
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog'>;
 }
 
 /** GitHub's own bounds on a branch name and a run's attempts. */
@@ -21,7 +21,7 @@ const refuse = (failure: TargetFailure): never => {
 };
 
 /** A read that did not answer, as the daemon's own words. A pause says until when, so every screen can say it once. */
-function failWith(failure: ReadFailure): never {
+export function failWith(failure: ReadFailure): never {
   switch (failure.code) {
     case PULLS_CODES.paused:
       throw new ApiError(
@@ -44,7 +44,7 @@ function failWith(failure: ReadFailure): never {
   }
 }
 
-const positiveInt = (raw: string, what: string, max = Number.MAX_SAFE_INTEGER): number => {
+export const positiveInt = (raw: string, what: string, max = Number.MAX_SAFE_INTEGER): number => {
   const value = /^[0-9]{1,15}$/u.test(raw) ? Number(raw) : Number.NaN;
   if (!Number.isSafeInteger(value) || value < 1 || value > max)
     throw new ApiError(400, `${what} is a positive whole number`, 'invalid_request');
@@ -52,7 +52,7 @@ const positiveInt = (raw: string, what: string, max = Number.MAX_SAFE_INTEGER): 
 };
 
 /** The repository, its account (which must still exist) and the cache it is kept in. Refuses with our words. */
-async function scopeOf(deps: CiRouteDeps, params: { get(name: string): string | undefined }): Promise<CiScope> {
+export async function scopeOf(deps: CiRouteDeps, params: { get(name: string): string | undefined }): Promise<CiScope> {
   const id = ProjectIdSchema.safeParse(decodeParameter(params.get('project') ?? ''));
   if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_request');
   const found = resolveTarget(await deps.projects.find(id.data), decodeParameter(params.get('repo') ?? '') ?? '');
@@ -64,7 +64,7 @@ async function scopeOf(deps: CiRouteDeps, params: { get(name: string): string | 
 }
 
 /** Only the named parameters, each at most once: the shared query helper reads the first of a repeated key, so a second would be ignored without a word. */
-const onlyParameters = (
+export const onlyParameters = (
   request: { query: ReadonlyMap<string, readonly unknown[]> },
   allowed: readonly string[],
 ): void => {

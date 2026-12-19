@@ -47,6 +47,8 @@ const FERRETS = [
   ferret('kai', 'Release train for the 5.0 preview', 'idle', 25, '/work/release'),
   ferret('hadi', 'Docs sweep: rewrite the pairing guide', 'idle', 190, '/work/docs'),
   ferret('piper', 'Ledger rewrite', 'stopped', 1_900, '/work/ledger', { mode: 'auto' }),
+  // A stopped ferret with a long task title: its header's name must give way to Resume, not the other way round.
+  ferret('quill', 'Ferretry session turn-001: rebuild the ledger export', 'stopped', 2_000, '/work/ledger'),
 ];
 const summaryOf = (id: string) => ({
   ...(FERRETS.find(entry => entry.id === id) ?? FERRETS[0]),
@@ -553,6 +555,29 @@ const boardAnswer = (request: TransportRequest): unknown => {
   return { projectId: PROJECT, laneSet, cards, counts: BOARD_COUNTS, nextCursor: null, quarantined: [] };
 };
 
+/** One page of one lane of the board (`GET /v1/board/find`), or what changed (`since`: nothing, the fixture never moves). */
+const boardFind = (request: TransportRequest): unknown => {
+  const query = request.query ?? {};
+  if (query.since !== undefined) return { v: 1, tasks: [], gone: [], reset: false, version: 1 };
+  const project = query.project;
+  const inProject = project === undefined || project === PROJECT;
+  const tasks = CARDS.filter(entry =>
+    query.lane !== undefined
+      ? inProject && entry.laneId === query.lane
+      : query.parent !== undefined
+        ? (entry.parent as { id?: string } | null)?.id === query.parent
+        : (query.ferrets ?? '').split(',').includes(entry.owner),
+  );
+  return {
+    v: 1,
+    tasks,
+    next: null,
+    version: 1,
+    category: null,
+    laneSet: project === 'unfiled' ? UNFILED_LANE_SET : laneSet,
+  };
+};
+
 // ─── insights: the sessions the usage pages read, as raw rows ───────────────────────────────────────────────────
 // The overview asks for one raw page per calendar month its 14-day window touches (`{day="YYYY-MM-*"}`), so the
 // rows are generated against the REAL clock — a fixed date would slide out of the window and the page would go
@@ -574,6 +599,13 @@ const FOLDERS: Readonly<Record<string, string>> = {
   kai: '/work/release',
   hadi: '/work/docs',
   piper: '/work/ledger',
+};
+/** What each fixture ferret was started for (`fy new --purpose`); a row may override it with null (no purpose named). */
+const PURPOSES: Readonly<Record<string, string>> = {
+  zoe: 'implementation',
+  kai: 'review',
+  hadi: 'comms',
+  piper: 'planning',
 };
 const session = (
   daysAgo: number,
@@ -600,6 +632,7 @@ const session = (
     cwd: FOLDERS[agent] ?? '/work/fixture',
     parent: null,
     tree: null,
+    purpose: PURPOSES[agent] ?? null,
     day,
     week: isoWeek(day),
     createdAt: new Date(REAL_NOW - daysAgo * 86_400_000 - hoursAgo * 3_600_000).toISOString(),
@@ -670,11 +703,17 @@ const INSIGHT_ROWS = [
     contextEndPercent: 88,
   }),
   session(7, 6, 'hadi', 'Docs sweep: rewrite the pairing guide', 12_000, 9_400, 4, 8, { model: 'claude-haiku-5-5' }),
-  session(8, 8, 'zoe', 'Draft the carrier choice question', null, 76_000, 8, 35, { costGap: 'unknown_pricing_model' }),
+  session(8, 8, 'zoe', 'Draft the carrier choice question', null, 76_000, 8, 35, {
+    costGap: 'unknown_pricing_model',
+    purpose: null,
+  }),
   session(8, 5, 'kai', 'Tag the 4.2.1 patch release', 189_000, 102_000, 10, 47),
   session(9, 7, 'hadi', 'Pairing guide: add the relay section', 51_000, 29_000, 11, 21, { model: 'claude-haiku-5-5' }),
   session(9, 4, 'zoe', 'Fix the login redirect loop', 298_000, 165_000, 15, 74),
-  session(10, 6, 'kai', 'Tidy the changelog drawer', 8_500, 6_900, 3, 6, { model: 'claude-haiku-5-5' }),
+  session(10, 6, 'kai', 'Tidy the changelog drawer', 8_500, 6_900, 3, 6, {
+    model: 'claude-haiku-5-5',
+    purpose: 'other',
+  }),
   session(11, 9, 'piper', 'Ledger rewrite', 1_270_000, 560_000, 29, 240, {
     model: 'claude-opus-5-5',
     mode: 'auto',
@@ -1026,7 +1065,6 @@ const RUNTIMES = {
       harness: 'claude-code',
       credential: { id: 'personal', store: 'host' },
       profile: 'Agent work',
-      agent: true,
       stack: stackFor('claude-code', ['instructions/Working agreements', 'modelSets/Claude models']),
       modelSet: { source: 'harness-default' },
       launch: { available: true },
@@ -1039,7 +1077,6 @@ const RUNTIMES = {
       harness: 'claude-code',
       credential: { id: 'personal', store: 'host' },
       profile: 'Default',
-      agent: false,
       stack: stackFor('claude-code', ['instructions/Working agreements', 'mcp/github', 'settings/Claude settings']),
       modelSet: { source: 'harness-default' },
       launch: { available: true },
@@ -1052,7 +1089,6 @@ const RUNTIMES = {
       harness: 'codex',
       credential: { id: 'codex-work', store: 'host' },
       profile: 'Default',
-      agent: false,
       stack: stackFor('codex', ['instructions/Working agreements', 'mcp/github']),
       modelSet: { source: 'harness-default' },
       launch: { available: true },
@@ -1065,7 +1101,6 @@ const RUNTIMES = {
       harness: 'claude-code',
       credential: { id: 'staging-env', store: 'environment' },
       profile: 'Default',
-      agent: false,
       stack: stackFor('claude-code', ['instructions/Working agreements']),
       modelSet: { source: 'harness-default' },
       launch: { available: false, reason: 'Sign in to launch' },
@@ -1077,16 +1112,11 @@ const MACHINE_VIEW = {
   name: 'workshop-host',
   format: 'present',
   setUp: true,
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-personal',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
   lastAutoResume: {
     at: agoReal(600),
     resumed: 3,
@@ -1104,10 +1134,9 @@ const MACHINE_VIEW = {
 // ─── devices (Settings › Devices: the paired-device list; `Liftoff Browser` is the one this phone is) ───────────
 const capabilityGrants = (narrow: (capability: string) => { use: boolean; configure: boolean }) =>
   Object.fromEntries(
-    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing'].map(capability => [
-      capability,
-      narrow(capability),
-    ]),
+    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice', 'device'].map(
+      capability => [capability, narrow(capability)],
+    ),
   );
 const FULL_DEVICE_GRANTS = capabilityGrants(() => ({ use: true, configure: true }));
 const LIMITED_DEVICE_GRANTS = capabilityGrants(capability => ({ use: capability === 'fleet', configure: false }));
@@ -1497,6 +1526,7 @@ const MCP_VIEW = {
         signedInAt: agoReal(12 * 24 * 60),
         expiresAt: agoReal(-18 * 24 * 60),
         renewable: true,
+        origin: { kind: 'global' },
         secrets: ['GITHUB_MCP_TOKEN'],
       },
     },
@@ -1540,9 +1570,10 @@ const MCP_AUTH_VIEW = {
       signedInAt: agoReal(12 * 24 * 60),
       expiresAt: agoReal(-18 * 24 * 60),
       renewable: true,
+      origin: { kind: 'global' },
       secrets: ['GITHUB_MCP_TOKEN'],
     },
-    { component: 'linear', state: 'needs-sign-in', renewable: false, secrets: [] },
+    { component: 'linear', state: 'needs-sign-in', renewable: false, origin: { kind: 'global' }, secrets: [] },
   ],
 };
 
@@ -1659,7 +1690,15 @@ const WARDEN_CONFIG = {
   layers: { jev: false, llm: true },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },
   caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 },
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: false,
+    closeLeftovers: true,
+    kill: true,
+  },
   jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 },
   events: { turnEnd: true, question: true, paneDied: true },
   investigation: { effort: 'low' },
@@ -1674,6 +1713,7 @@ const WARDEN_CONFIG = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: 30_000,
 };
 const WARDEN_CONFIG_VIEW = {
   config: WARDEN_CONFIG,
@@ -1876,6 +1916,8 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/lessons/directory': () => LESSONS_DIRECTORY_VIEW,
   'GET /v1/daemon/update': () => UPDATES_VIEW,
   'GET /v1/board': boardAnswer,
+  'GET /v1/board/find': boardFind,
+  'GET /v1/board/counts': () => ({ counts: BOARD_COUNTS, lanes: {}, version: 1, quarantined: [] }),
   'GET /v1/board/ids': () => ({ ids: CARDS.map(entry => entry.id) }),
   'GET /v1/board/projects': () => ({
     projects: [
@@ -1902,8 +1944,16 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
   if (match !== null && request.method === 'GET') {
     const [, id = 'zoe', rest = ''] = match;
     if (rest === '') return json(summaryOf(id));
-    if (rest === '/log-page')
-      return json({ v: 1, ferret: id, log: `${LOG}\n`, start: 0, file: 'transcript.jsonl', offsets: [] });
+    if (rest === '/log-page') {
+      // A forward read (`from`, no `before`) of this fixed transcript finds nothing appended after its end.
+      const from = request.query?.from;
+      if (from !== undefined && request.query?.before === undefined) {
+        const at = Number(from);
+        return json({ v: 2, ferret: id, log: '', start: at, end: at, file: 'transcript.jsonl', offsets: [] });
+      }
+      const end = `${LOG}\n`.length;
+      return json({ v: 2, ferret: id, log: `${LOG}\n`, start: 0, end, file: 'transcript.jsonl', offsets: [] });
+    }
     if (rest === '/prompt') return json({ turnState: 'your-turn', turnStateAt: ago(2) });
     if (rest === '/sends') return json([]);
     if (rest === '/queue') return json({ items: [] });

@@ -1,6 +1,8 @@
 import type { Duration } from '@ferretry/std';
 import { milliseconds } from '@ferretry/std';
+import type { Pacer } from '../contract/pacer.ts';
 import type { Cancel, Clock, JobSchedule, JobSpec, JobsPort, Log } from '../contract/ports.ts';
+import type { SliceLog } from './pacer.ts';
 
 /** What `fy doctor` hears about a job. */
 export interface JobReport {
@@ -62,6 +64,14 @@ export interface JobRunnerOptions {
   readonly backgroundDelayMs?: number;
   /** Hands the event loop back between lane jobs, so whatever waits on it runs first. Default: one `setImmediate`. */
   readonly yieldToLoop?: () => Promise<void>;
+  /** Background (`worker` lane) jobs ask it before each run, so together they hold its share of the main thread. Default: no pacing. */
+  readonly pacer?: Pacer;
+  /** Times each job run's synchronous part, so a slice over 100 ms is logged with the job that held the loop. Default: untimed. */
+  readonly slices?: SliceLog;
+  /** A monotonic clock (the Pacer's own), so a wall-clock jump is never charged as work. Default: the clock's `nowMs`. */
+  readonly monoMs?: () => number;
+  /** Total ms the main thread has been unable to run (the loop meter's). A lane job is charged the part of its run it was blocked for. Default: the run's whole time. */
+  readonly busyMs?: () => number;
 }
 
 /**
@@ -211,10 +221,15 @@ export class JobRunner {
     if (!this.laneOpen || this.draining) return;
     this.draining = true;
     try {
-      for (let job = this.waiting.shift(); job !== undefined; job = this.waiting.shift()) {
+      for (let job = this.waiting[0]; job !== undefined; job = this.waiting[0]) {
         if (this.controller.signal.aborted) break;
-        // A job paused (its owner damaged) or stopped while it waited is dropped, never run.
-        if (!this.available(job)) continue;
+        // A job paused (its owner damaged) or stopped while it waited is dropped, never run. It stays queued while
+        // the Pacer holds it back, so a fire in that time finds it waiting and queues no second copy.
+        const ready =
+          this.options.pacer === undefined ? this.available(job) : await this.granted(job, this.options.pacer);
+        const at = this.waiting.indexOf(job);
+        if (at >= 0) this.waiting.splice(at, 1);
+        if (!ready || at < 0) continue;
         this.run(job);
         await job.running?.catch(() => undefined);
         await this.yieldToLoop();
@@ -224,14 +239,30 @@ export class JobRunner {
     }
   }
 
+  /** Asks the Pacer until it says run. False when the job went away (paused, stopped) while it waited. */
+  private async granted(job: Job, pacer: Pacer): Promise<boolean> {
+    for (;;) {
+      if (this.controller.signal.aborted || !this.available(job)) return false;
+      const grant = pacer.ask({ job: job.key });
+      if (grant.run) return true;
+      // Cancelled by stop: a stopped runner keeps no timer, however long the wait was.
+      await this.clock.sleep(grant.wait, this.controller.signal).catch(() => undefined);
+    }
+  }
+
   private run(job: Job): void {
     // A run supersedes the retry waiting for it: a job is retried by ONE timer, so a fire that arrives while a retry is
     // pending (a kick, a second schedule) cancels that timer before the new attempt can store another over it.
     job.retry?.();
     job.retry = undefined;
+    const mono = this.options.monoMs ?? (() => this.clock.nowMs());
+    const startedMs = mono();
+    const busyStartMs = this.options.busyMs?.();
     job.running = (async () => {
       try {
-        await job.spec.run(job.controller.signal);
+        const { signal } = job.controller;
+        const slices = this.options.slices;
+        await (slices === undefined ? job.spec.run(signal) : slices.job(job.key, () => job.spec.run(signal)));
         job.runs += 1;
         job.consecutive = 0;
       } catch (error) {
@@ -244,6 +275,15 @@ export class JobRunner {
         const delay = BACKOFF_MS[Math.min(job.consecutive - 1, BACKOFF_MS.length - 1)] as number;
         if (this.available(job)) job.retry = this.clock.after(milliseconds(delay), () => this.fire(job));
       } finally {
+        // A lane job is charged the main-thread time it cost: the least of its run's time and the time the loop was
+        // blocked meanwhile, so a job that mostly waits on a network or a child buys no silence. Without a loop meter
+        // it is charged the whole run, the safe side.
+        if (job.spec.lane === 'worker') {
+          const wall = Math.max(0, mono() - startedMs);
+          const busy =
+            this.options.busyMs === undefined ? wall : Math.max(0, this.options.busyMs() - (busyStartMs ?? 0));
+          this.options.pacer?.done({ job: job.key, took: milliseconds(Math.min(wall, busy)), attribution: 'job' });
+        }
         job.markFirst();
         job.running = undefined;
         if (job.again) {

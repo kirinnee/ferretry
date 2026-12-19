@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { type ChildEnvironment, defineHook, type HandleCommandLookup } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon, type Needer, type Permissions } from '@ferretry/kernel/manifest';
@@ -145,7 +145,7 @@ async function world() {
       tenant('runner', seen, { takes: true, permissions: which }),
       tenant('stranger', seen, { permissions: which }),
     ],
-    fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     executables: ['/handle/bin/claude', '/daemon/bin/claude'],
     searchPath: '/daemon/bin',
   });

@@ -86,6 +86,26 @@ describe('the input card host', () => {
     expect(isAskRequest(request, { ref: { kind: 'input' } })).toBe(false);
   });
 
+  it("names a request by the card's own id when the ask carries no request, and by nothing else", () => {
+    const request = terminalRequest({ agendaItemId: 'A8' });
+    expect(isAskRequest(request, { ref: { kind: 'input' }, ask: 'A8' })).toBe(true);
+    expect(isAskRequest(request, { ref: { kind: 'input' }, ask: 'A9' })).toBe(false);
+    // A request named outright wins: the card id never overrides a different request id.
+    expect(isAskRequest(request, { ref: { kind: 'input', request: 'e'.repeat(32) }, ask: 'A8' })).toBe(false);
+  });
+
+  it('binds the request of the card it is the ask of when the list names no request id', async () => {
+    const first = terminalRequest({ id: 'c'.repeat(32), agendaItemId: 'A8' });
+    const second = terminalRequest({ id: 'd'.repeat(32), agendaItemId: 'A9' });
+    const { mounted } = await host([first, second], { ...ask({ kind: 'input' }), ask: 'A9' });
+    try {
+      expect(mounted.container.querySelector(`[data-input-request="${second.id}"]`)).not.toBeNull();
+      expect(mounted.container.querySelector(`[data-input-request="${first.id}"]`)).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('binds the request whose id it was given when two open requests share one prompt', async () => {
     const first = terminalRequest({ id: 'c'.repeat(32), agendaItemId: 'A8' });
     const second = terminalRequest({ id: 'd'.repeat(32), agendaItemId: 'A9' });

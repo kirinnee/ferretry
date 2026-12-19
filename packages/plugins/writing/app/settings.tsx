@@ -1,0 +1,174 @@
+/**
+ * SETTINGS › WRITING: the one prompt every ferret follows for titles, tasks, agendas and topic pages, shown whole and
+ * editable. The file `writing.yaml` is the source of truth; a save names the etag the owner read, so it never lands over
+ * a change they have not seen. A save that is REFUSED (the file moved, or the words were not accepted) never costs the
+ * owner their draft: it stays in the editor, the text stored now is shown beside it, and they retry or take it. A save
+ * that is HELD says the old prompt is still in effect. Running ferrets are told a saved prompt; new ones read it at launch.
+ */
+import { SettingGroup } from '@ferretry/app';
+import { Button, Textarea } from '@ferretry/app/ui';
+import { RotateCcw, Save } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import type { WritingDocument } from '../contract/index.ts';
+import { fetchWriting, putWriting, type WritingConnection, writingErrorMessage } from './api.ts';
+
+/** What waits, as one sentence: the daemon's fragments joined, with a full stop unless one is already there. */
+const sentenceOf = (parts: readonly string[]): string => {
+  const joined = parts.join('; ');
+  return /[.!?]$/u.test(joined) ? joined : `${joined}.`;
+};
+
+export function WritingSettings({ connection }: { readonly connection: WritingConnection }) {
+  const [document, setDocument] = useState<WritingDocument | null>(null);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  /** The text stored now, shown beside the draft after a refused save (the owner's draft is never replaced by it). */
+  const [stored, setStored] = useState<string | null>(null);
+  /** A save that went in as a HELD edit: the old prompt is still the one in effect. */
+  const [held, setHeld] = useState(false);
+
+  const show = useCallback((next: WritingDocument) => {
+    setDocument(next);
+    setDraft(next.text);
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    fetchWriting(connection).then(
+      next => {
+        if (current) show(next);
+      },
+      (reason: unknown) => {
+        if (current) setError(writingErrorMessage(reason));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [connection, show]);
+
+  const save = async (text: string) => {
+    if (document === null) return;
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    setHeld(false);
+    setStored(null);
+    try {
+      const next = await putWriting(connection, text, document.etag);
+      const tookEffect = next.inEffect;
+      show(next);
+      // A held save keeps what the owner wrote in the editor: it is on disk, waiting for them.
+      if (!tookEffect) setDraft(text);
+      setHeld(!tookEffect);
+      setSaved(tookEffect);
+    } catch (reason) {
+      setError(writingErrorMessage(reason));
+      // The file moved, or the save was refused: keep the owner's draft and take the new etag so a retry is a choice they
+      // make. Show what is stored now beside it only when the file MOVED; a refusal that left it as it was (the passkey
+      // sheet closed, a raw secret) has nothing new to show, and the editor's own words were the stored ones.
+      await fetchWriting(connection).then(
+        next => {
+          const moved = next.etag !== document.etag;
+          setDocument(next);
+          if (moved) setStored(next.text);
+        },
+        () => undefined,
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="min-w-0" data-writing-prompt="">
+      <SettingGroup label="Writing prompt">
+        <li className="flex min-w-0 flex-col gap-2 py-3 pl-panel pr-1">
+          <p className="m-0 text-meta leading-base text-muted">
+            Every ferret follows this when it writes a task title or spec, an agenda ask, a topic page or any title. It
+            is Durian Markdown.{' '}
+            {document?.isDefault === true ? 'This is the built-in prompt.' : 'This is your own prompt.'}
+          </p>
+          <Textarea
+            aria-label="Writing prompt"
+            rows={16}
+            // `!` because `.kt-input` sets its own min-height. The size is the shared input size: never under 16px on a phone.
+            className="!min-h-[280px]"
+            disabled={document === null || saving}
+            value={draft}
+            onChange={event => {
+              setDraft(event.target.value);
+              setSaved(false);
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              busy={saving}
+              busyLabel="Saving…"
+              icon={<Save size={16} aria-hidden="true" />}
+              disabled={document === null || draft === document.text}
+              onClick={() => void save(draft)}
+            >
+              Save
+            </Button>
+            <Button
+              type="button"
+              icon={<RotateCcw size={16} aria-hidden="true" />}
+              disabled={document === null || saving || document.isDefault}
+              onClick={() => void save('')}
+            >
+              Use the built-in prompt
+            </Button>
+            {saved && (
+              <span role="status" className="text-meta text-muted">
+                Saved. Running ferrets were told; new ferrets follow it.
+              </span>
+            )}
+          </div>
+          {error !== null && (
+            <p role="alert" className="m-0 text-meta text-err">
+              {error}
+            </p>
+          )}
+          {document !== null && document.held.length > 0 && (
+            <p role="status" className="m-0 text-meta text-warn">
+              An edit of writing.yaml is held until you confirm it in the Files panel: {sentenceOf(document.held)}
+              {held ? ' Your save is that edit, so the old prompt is still in effect.' : ''}
+            </p>
+          )}
+          {stored !== null && (
+            <div className="flex min-w-0 flex-col gap-2" data-writing-stored="">
+              <p className="m-0 text-meta text-muted">Stored now (your draft above is kept):</p>
+              <pre className="m-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-control border border-border bg-surface-2 p-2 font-mono text-meta">
+                {stored}
+              </pre>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setDraft(stored);
+                    setStored(null);
+                    setError(null);
+                  }}
+                >
+                  Use the stored text
+                </Button>
+                <Button type="button" disabled={saving} onClick={() => void save(draft)}>
+                  Save my draft over it
+                </Button>
+              </div>
+            </div>
+          )}
+          {document !== null && document.problems.length > 0 && (
+            <p role="alert" className="m-0 text-meta text-err">
+              writing.yaml has a problem, so the last good version is in use: {sentenceOf(document.problems)}
+            </p>
+          )}
+        </li>
+      </SettingGroup>
+    </div>
+  );
+}

@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 import { LONG_NAME_PROJECT_ID } from './fixtures/mobile-fake-daemon.ts';
 
 setDefaultTimeout(90_000);
@@ -26,7 +26,7 @@ let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn([process.execPath, sceneServer, '--entry', scene], { stderr: 'inherit', stdout: 'pipe' });
+  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
   const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([
     reader.read(),
@@ -34,8 +34,18 @@ beforeAll(async () => {
   ]);
   origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
     .origin;
+  // The scene server is Vite's dev server: it transforms the app's module graph on the FIRST page load (~15 s idle, far more on a
+  // loaded runner, where a case's own 20 s goto timed out), so that cost is paid here, inside this hook's budget, not by the first case.
+  const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
+  try {
+    const page = await warm.newPage();
+    await page.goto(`${origin}/d/ws/projects?theme=studio-light`, { timeout: 180_000 });
+    await page.waitForSelector('.fy-main', { timeout: 180_000 });
+  } finally {
+    await warm.close();
+  }
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 120_000);
+}, 400_000);
 
 afterAll(() => {
   server?.kill();

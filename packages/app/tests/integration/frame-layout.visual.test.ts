@@ -161,6 +161,209 @@ describe('the agenda page with a status line drawn in flow', () => {
   });
 });
 
+/** What the app's height and the page's room are, measured: the document, the frame, the main column and the nav. */
+const heights = async (tab: Page) =>
+  await tab.evaluate(() => {
+    const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
+    return {
+      documentHeight: document.documentElement.scrollHeight,
+      overflowY: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      frame: box('.fy-frame')?.height ?? -1,
+      main: box('.fy-main')?.height ?? -1,
+      mainTop: box('.fy-main')?.top ?? -1,
+      mainBottom: box('.fy-main')?.bottom ?? -1,
+      navTop: box('.fy-nav--bottom')?.top ?? -1,
+    };
+  });
+
+describe('the install-as-app banner never changes the app’s height (O9-3, Q8c)', () => {
+  const BANNER_VIEWPORTS = [
+    { name: '390', width: 390, height: 844, phone: true },
+    { name: '1440', width: 1_440, height: 900, phone: false },
+  ] as const;
+  for (const viewport of BANNER_VIEWPORTS)
+    for (const mode of ['light', 'dark'] as const)
+      it(`at ${viewport.name} in ${mode}: the document and the frame keep their height with the banner shown, and the page makes room for it`, async () => {
+        const theme = `studio-${mode}`;
+        const hidden = await open(viewport, '/d/ws/agenda', '.fy-main', '&relay=0', theme);
+        const before = await heights(hidden.tab);
+        await hidden.close();
+        const shown = await open(viewport, '/d/ws/agenda', '[data-install-toast]', '&relay=0&install=1', theme);
+        try {
+          const after = await heights(shown.tab);
+          await shotOf(shown.tab, `${viewport.name}-install-banner-${mode}`);
+          expect(after.documentHeight, 'the document is as tall as without the banner').toBe(before.documentHeight);
+          expect(after.overflowY, 'the page does not scroll vertically').toBeLessThanOrEqual(0);
+          expect(after.overflowX, 'the page does not scroll sideways').toBeLessThanOrEqual(0);
+          expect(after.frame, 'the app is as tall as without the banner').toBe(before.frame);
+          expect(after.mainTop, 'the page does not move down').toBe(before.mainTop);
+          expect(after.navTop, 'the bottom bar stays where it was').toBe(before.navTop);
+          // It is docked at the bottom, above the bottom bar: the page above it is exactly that much shorter, so the dock
+          // sits on no pixel of the page, and the page's top (counter, title, back link, headings) is as it was.
+          const banner = await shown.tab.evaluate(() => {
+            const box = document.querySelector('[data-install-toast]')?.getBoundingClientRect();
+            return { top: box?.top ?? -1, bottom: box?.bottom ?? -1, left: box?.left ?? -1, right: box?.right ?? -1 };
+          });
+          expect(banner.left).toBeGreaterThanOrEqual(0);
+          expect(banner.right).toBeLessThanOrEqual(viewport.width);
+          expect(banner.top, 'the dock starts below the page').toBeGreaterThanOrEqual(after.mainBottom);
+          expect(after.main, 'the page is shorter by the dock, no more').toBeLessThanOrEqual(before.main);
+          expect(before.main - after.main, 'only the dock’s own room (row plus margins)').toBeLessThanOrEqual(
+            banner.bottom - banner.top + 8,
+          );
+          if (after.navTop > 0)
+            expect(banner.bottom, 'the dock is above the bottom bar').toBeLessThanOrEqual(after.navTop);
+          expect(banner.bottom, 'the dock is inside the window').toBeLessThanOrEqual(viewport.height);
+          // Install and dismiss are still real, named buttons a press reaches (not covered by anything).
+          for (const selector of ['[data-install-accept]', '[data-install-dismiss]'])
+            expect((await hitsItself(shown.tab, selector)).hit, `${selector} is reachable`).toBe(true);
+          expect(await shown.tab.locator('[data-install-dismiss]').getAttribute('aria-label')).toContain('Dismiss');
+        } finally {
+          await shown.close();
+        }
+      });
+});
+
+/** Every interactive element and heading on the page, with its box, for "is anything under the banner". */
+const reachables = async (
+  tab: Page,
+): Promise<
+  readonly {
+    readonly what: string;
+    readonly top: number;
+    readonly bottom: number;
+    readonly left: number;
+    readonly right: number;
+  }[]
+> =>
+  await tab.evaluate(() => {
+    const dock = document.querySelector('[data-install-toast]')?.getBoundingClientRect();
+    if (dock === undefined) throw new Error('no banner');
+    const query =
+      'a[href], button, input, select, textarea, summary, [role=button], [role=tab], [role=link], [tabindex]:not([tabindex="-1"]), h1, h2, h3, h4, h5, h6, [data-page-counter], [data-step-counter]';
+    return [...document.querySelectorAll<HTMLElement>(query)]
+      .filter(element => !element.closest('[data-install-toast]'))
+      .map(element => ({ element, box: element.getBoundingClientRect() }))
+      .filter(
+        ({ element, box }) => box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden',
+      )
+      .filter(
+        ({ box }) => box.left < dock.right && box.right > dock.left && box.top < dock.bottom && box.bottom > dock.top,
+      )
+      .map(({ element, box }) => ({
+        what: `${element.tagName.toLowerCase()} "${(element.textContent ?? '').trim().slice(0, 30)}"`,
+        top: box.top,
+        bottom: box.bottom,
+        left: box.left,
+        right: box.right,
+      }));
+  });
+
+describe('the install-as-app banner covers nothing at 390 (Q8c)', () => {
+  const PAGES = ['/d/ws/agenda', '/d/ws/ferrets', '/d/ws/ferrets/zoe'] as const;
+  // With and without the phone's bottom bar: the dock sits above it, never under it.
+  for (const bar of ['', '&phonenav=bottom'] as const)
+    for (const mode of ['light', 'dark'] as const)
+      for (const path of PAGES)
+        it(`at 390 in ${mode} on ${path}${bar === '' ? '' : ' with the bottom bar'}: no button, link, field or heading is under the banner's box`, async () => {
+          const { tab, close } = await open(
+            VIEWPORTS[1],
+            path,
+            '[data-install-toast]',
+            `&relay=0&install=1${bar}`,
+            `studio-${mode}`,
+          );
+          try {
+            await shotOf(
+              tab,
+              `390-install-banner-covers-nothing${bar === '' ? '' : '-navbottom'}${path.replaceAll('/', '_')}-${mode}`,
+            );
+            expect(await reachables(tab), 'what is under the banner').toEqual([]);
+            if (bar !== '') {
+              const rows = await heights(tab);
+              const dock = await tab.evaluate(
+                () => document.querySelector('[data-install-toast]')?.getBoundingClientRect().bottom ?? -1,
+              );
+              expect(rows.navTop, 'the bottom bar is drawn').toBeGreaterThan(0);
+              expect(dock, 'the banner is above the bottom bar').toBeLessThanOrEqual(rows.navTop);
+            }
+          } finally {
+            await close();
+          }
+        });
+});
+
+describe('the install-as-app banner on a ferret’s chat covers none of its chrome (O9-3)', () => {
+  const CHAT_VIEWPORTS = [
+    { name: '390', width: 390, height: 844, phone: true },
+    { name: '1440', width: 1_440, height: 900, phone: false },
+  ] as const;
+  for (const viewport of CHAT_VIEWPORTS)
+    for (const mode of ['light', 'dark'] as const)
+      it(`at ${viewport.name} in ${mode}: the header, Menu, Modes, composer and nav still take the press`, async () => {
+        const { tab, close } = await open(
+          viewport,
+          '/d/ws/ferrets/zoe',
+          '[data-install-toast]',
+          '&relay=0&header=modes&install=1',
+          `studio-${mode}`,
+        );
+        try {
+          await tab.waitForSelector('[data-ferret-header] [data-modes-trigger]');
+          await shotOf(tab, `${viewport.name}-install-banner-chat-${mode}`);
+          const controls = ['[data-modes-trigger]', '[data-composer]'];
+          // The page's own controls under the header: the phone's tab chips, the wide page's side-panel toggle.
+          controls.push(viewport.phone ? '[data-phone-tab-row] [role=tab]' : '[data-side-toggle]');
+          if (viewport.phone) controls.push('[data-chat-menu]');
+          // The phone's bottom bar, where the scene draws one, is below the banner as well.
+          if ((await tab.locator('.fy-nav--bottom a').count()) > 0) controls.push('.fy-nav--bottom a');
+          for (const selector of controls)
+            expect((await hitsItself(tab, selector)).hit, `${selector} is not covered by the banner`).toBe(true);
+          // Nothing of the header row is under the banner at all: it hangs below the row.
+          const rows = await tab.evaluate(() => {
+            const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
+            return {
+              header: box('[data-ferret-header]')?.bottom ?? -1,
+              banner: box('[data-install-toast]')?.top ?? -1,
+            };
+          });
+          expect(rows.banner, 'the banner starts below the header row').toBeGreaterThanOrEqual(rows.header);
+          for (const selector of ['[data-install-accept]', '[data-install-dismiss]'])
+            expect((await hitsItself(tab, selector)).hit, `${selector} is reachable`).toBe(true);
+        } finally {
+          await close();
+        }
+      });
+});
+
+describe('the test-instance banner covers nothing in the phone drawer (B5-2)', () => {
+  // 344 is the Galaxy Fold's folded cover screen, where the owner saw the banner over the drawer's search bar.
+  for (const viewport of [
+    { name: '344', width: 344, height: 760, phone: true },
+    { name: '390', width: 390, height: 844, phone: true },
+  ] as const)
+    it(`at ${viewport.name}: the drawer's search starts below the red strip`, async () => {
+      const { tab, close } = await open(viewport, '/d/ws/agenda', '.fy-try-banner', '&relay=0&try=1');
+      try {
+        await tab.click('button[aria-label="Menu"]');
+        await tab.waitForSelector('.fy-drawer--overlay .fy-search');
+        await shotOf(tab, `${viewport.name}-try-banner-drawer`);
+        const boxes = await tab.evaluate(() => {
+          const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
+          return {
+            banner: box('.fy-try-banner')?.bottom ?? -1,
+            search: box('.fy-drawer--overlay .fy-search')?.top ?? -1,
+          };
+        });
+        expect(boxes.banner, 'the banner is drawn').toBeGreaterThan(0);
+        expect(boxes.search, 'the search bar is not under the banner').toBeGreaterThanOrEqual(boxes.banner);
+      } finally {
+        await close();
+      }
+    });
+});
+
 describe('the ferrets page (the screen the side column holds)', () => {
   for (const viewport of VIEWPORTS)
     for (const mode of ['light', 'dark'] as const)
@@ -172,6 +375,11 @@ describe('the ferrets page (the screen the side column holds)', () => {
             await tab.locator('[data-ferret-list]').count(),
             'the list is drawn once, not in the page and the column',
           ).toBe(1);
+          // The nav is docked in the drawer (r11 S1): a phone's drawer is shut behind its menu button.
+          if (viewport.phone) {
+            await tab.click('button[aria-label="Menu"]');
+            await tab.waitForSelector('.fy-drawer--overlay');
+          }
           const board = tab.locator('.fy-nav__item', { hasText: 'Board' });
           expect(await board.evaluate(node => node.tagName)).toBe('A');
           expect(await board.getAttribute('href')).toBe('/d/ws/board');
@@ -191,10 +399,12 @@ describe('the ferret page', () => {
       const toggle = tab.locator('[data-side-toggle]');
       expect(await toggle.getAttribute('aria-expanded')).toBe('false');
       expect((await hitsItself(tab, '[data-side-toggle]')).hit, 'the toggle takes a press').toBe(true);
-      const rail = await width(tab, '[data-side-rail]');
-      expect(rail, 'a closed column costs a slim rail, not a column').toBeLessThanOrEqual(40);
+      expect(await tab.locator('[data-side-rail]').count(), 'a closed column draws no rail: it costs nothing').toBe(0);
+      expect(await tab.locator('[data-ferret-header] [data-side-toggle]').count(), 'the toggle is in the top bar').toBe(
+        1,
+      );
       await toggle.click();
-      await tab.waitForSelector('[data-slot="ferret.side"] [data-side-panel]');
+      await tab.waitForSelector('[data-ferret-side] [data-side-panel]', { state: 'attached' });
       expect(await toggle.getAttribute('aria-expanded')).toBe('true');
       await toggle.click();
       expect(await tab.locator('[data-side-panel]:visible').count(), 'pressed again, it closes').toBe(0);
@@ -203,41 +413,48 @@ describe('the ferret page', () => {
     }
   });
 
-  it('at 1280 gives the side pane its own scrolling column and keeps the chat most of the row', async () => {
+  it('at 1280 gives the open side column a row of tabs over ONE panel and keeps the chat most of the row', async () => {
     const { tab, close } = await open(VIEWPORTS[0], '/d/ws/ferrets/zoe', '[data-chat]');
     try {
       await tab.click('[data-side-toggle]');
-      await tab.waitForSelector('[data-slot="ferret.side"] [data-side-panel]');
-      const panels = await tab.locator('[data-slot="ferret.side"] [data-side-panel]').count();
-      expect(panels, 'every panel the default layout lists is drawn').toBe(15);
-      const slot = await tab.evaluate(() => {
-        const element = document.querySelector('[data-slot="ferret.side"]') as HTMLElement;
+      await tab.waitForSelector('[data-ferret-side] [data-side-panel]', { state: 'attached' });
+      const groups = await tab.locator('[data-ferret-side] [data-tab-groups] [data-tab-group]').count();
+      expect(groups, 'the kind/group row is removed').toBe(0);
+      expect(
+        await tab.locator('[data-ferret-side] [role="tab"]').count(),
+        'only opened instances are tabs',
+      ).toBeLessThan(15);
+      expect(await tab.locator('[data-ferret-side] [data-phone-more]').count(), 'no More menu').toBe(0);
+      expect(await tab.locator('[data-side-panel]:visible').count(), 'one panel on screen at a time').toBe(1);
+      const column = await tab.evaluate(() => {
+        const element = document.querySelector('[data-ferret-side]') as HTMLElement;
         const box = element.getBoundingClientRect();
-        return {
-          width: box.width,
-          height: box.height,
-          scrolls: getComputedStyle(element).overflowY === 'auto' || getComputedStyle(element).overflowY === 'scroll',
-        };
+        return { width: box.width, height: box.height };
       });
-      expect(slot.width, 'the pane is a column, not the chat’s width').toBeLessThanOrEqual(420);
-      expect(slot.scrolls, 'the pane scrolls on its own').toBe(true);
-      expect(slot.height, 'the pane is never taller than the window').toBeLessThanOrEqual(VIEWPORTS[0].height);
+      expect(column.width, 'the column is a column, not the chat’s width').toBeLessThanOrEqual(420);
+      expect(column.height, 'the column is never taller than the window').toBeLessThanOrEqual(VIEWPORTS[0].height);
       expect(await width(tab, '[data-chat]'), 'the chat keeps the row').toBeGreaterThanOrEqual(400);
       if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '1280-ferret-side-panels.png') });
-      // The last panel is reachable: scrolled into its column it is on screen.
-      await tab.locator('[data-side-panel="insights"]').scrollIntoViewIfNeeded();
-      const insights = await hitsItself(tab, '[data-side-panel="insights"]');
-      expect(insights.hit, 'the last panel can be reached').toBe(true);
-      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '1280-ferret-side-panels-scrolled.png') });
+      // The last panel is reachable: its group is opened, its tab pressed, and the panel is on screen.
+      await tab.click('[data-phone-new-tab]');
+      await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
+      await tab.getByRole('menuitem', { name: 'Insights', exact: true }).click();
+      expect((await hitsItself(tab, '[data-side-panel="insights"]')).hit, 'the last panel can be reached').toBe(true);
+      expect(await tab.locator('[data-side-panel]:visible').count(), 'still one panel').toBe(1);
+      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '1280-ferret-side-panels-last.png') });
     } finally {
       await close();
     }
   });
 
-  it('at 1280 there is no chip row: the panels are beside the chat', async () => {
+  it('at 1280 the page has no phone chip row: the tabs live inside the side column, and only while it is open', async () => {
     const { tab, close } = await open(VIEWPORTS[0], '/d/ws/ferrets/zoe', '[data-chat]');
     try {
-      expect(await tab.locator('[data-phone-tab-row]').count()).toBe(0);
+      expect(await tab.locator('[data-phone-tab-row]').count(), 'closed: no tab row at all').toBe(0);
+      await tab.click('[data-side-toggle]');
+      await tab.waitForSelector('[data-ferret-side] [data-phone-tab-row]');
+      expect(await tab.locator('[data-phone-tab-row]').count()).toBe(1);
+      expect(await tab.locator('[data-phone-chip="chat"]').count(), 'Chat is consistent across layouts').toBe(1);
     } finally {
       await close();
     }
@@ -326,7 +543,7 @@ const scrolledToEnd = async (tab: Page) => {
   await tab.evaluate(() => {
     window.scrollTo(0, document.documentElement.scrollHeight);
     for (const element of document.querySelectorAll<HTMLElement>(
-      'body, #root, .fy-frame, .fy-body, .fy-columns, .fy-main, [data-chat]',
+      'body, #root, .fy-frame, .fy-body, .fy-columns, .fy-main, [data-chat], [data-transcript]',
     ))
       element.scrollTop = element.scrollHeight;
   });
@@ -371,9 +588,12 @@ describe('the drawer and the body stay put while a tall page scrolls', () => {
           } else {
             expect(seen.top.top, 'the body is still at the top of the window').toBeGreaterThanOrEqual(0);
             expect(seen.top.bottom, 'the body is still on screen').toBeLessThanOrEqual(seen.window.height);
-            expect(seen.nav.top, 'the nav starts inside the window').toBeGreaterThanOrEqual(0);
-            expect(seen.nav.bottom, 'the nav is still inside the window').toBeLessThanOrEqual(seen.window.height);
-            expect(seen.nav.right, 'the nav is still in view sideways').toBeGreaterThan(0);
+            // The places are docked in the drawer (r11 S1): on a phone the drawer is shut, so there is no nav on the page at all.
+            if (!Number.isNaN(seen.nav.top)) {
+              expect(seen.nav.top, 'the nav starts inside the window').toBeGreaterThanOrEqual(0);
+              expect(seen.nav.bottom, 'the nav is still inside the window').toBeLessThanOrEqual(seen.window.height);
+              expect(seen.nav.right, 'the nav is still in view sideways').toBeGreaterThan(0);
+            }
           }
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${name}-page-scrolled.png`) });
@@ -383,112 +603,124 @@ describe('the drawer and the body stay put while a tall page scrolls', () => {
       });
 });
 
-/** THE PHONE'S FERRET PAGE (v4's PhoneWorkspace): every `ferret.side` panel is one tap away, full width, one at a time. */
+/** The phone keeps Chat, then only opened instances; providers remain reachable through +. */
 describe('the ferret page on a phone (390)', () => {
   const PHONE = VIEWPORTS[1];
   const READY = '[data-phone-tab-row] [data-phone-chip]';
+  const pick = async (tab: Page, key: string): Promise<void> => {
+    const chip = tab.locator(`[data-phone-tab-row] [data-phone-chip="${key}"]`);
+    if ((await chip.count()) > 0) {
+      await chip.click();
+      return;
+    }
+    const id = (key.split(':', 1)[0] ?? key).split('.')[1] ?? key;
+    const names: Readonly<Record<string, string>> = {
+      terminals: 'Terminal',
+      browser: 'Browser',
+      files: 'Files',
+      console: 'Console',
+      processes: 'Processes',
+      insights: 'Insights',
+      instructions: 'Instructions',
+    };
+    await tab.click('[data-phone-new-tab]');
+    if (!['terminals', 'browser', 'files'].includes(id))
+      await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
+    await tab.getByRole('menuitem', { name: names[id] ?? id, exact: true }).click();
+  };
   const CHIPS = [
-    ['Chat', 'chat'],
     ['Console', 'stubs.console'],
     ['Processes', 'stubs.processes'],
-    ['Terminals', 'stubs.terminals'],
-    ['Browser', 'stubs.browser'],
-    ['Files', 'stubs.files'],
+    ['Terminal 1', 'stubs.terminals:one'],
+    ['Browser 1', 'stubs.browser:one'],
+    ['Browse files', 'stubs.files'],
   ] as const;
 
-  it('offers v4’s chips in v4’s order: Chat, Console, Processes, Terminals, Browser, Files', async () => {
+  it('starts with only Chat and offers the six surface choices through +', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
-      const labels = await tab.locator('[data-phone-tab-row] [role="tab"]').allInnerTexts();
-      expect(labels.slice(0, 6)).toEqual(CHIPS.map(([label]) => label));
-      expect(labels.length, 'one chip per panel the default layout places, and Chat').toBe(16);
+      expect(await tab.locator('[data-phone-tab-row] [role="tab"]').allInnerTexts()).toEqual(['Chat']);
+      await tab.click('[data-phone-new-tab]');
+      expect((await tab.getByRole('menuitem').allInnerTexts()).map(text => text.trim())).toEqual([
+        'Terminal',
+        'Browser',
+        'Files',
+        'Queue',
+        'Warden',
+        'MCP',
+        'More panels…',
+      ]);
+      await tab.keyboard.press('Escape');
       await shotOf(tab, '390-ferret-chip-chat');
     } finally {
       await close();
     }
   });
 
-  it('reaches terminals, browser and files (and the rest): each chip shows its panel full width, alone', async () => {
+  it('reaches terminals, browser and files: each instance shows its panel full width, alone', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
-      for (const [label, key] of CHIPS.slice(1)) {
-        await tab.click(`[data-phone-chip="${key}"]`);
-        expect(await tab.getAttribute(`[data-phone-chip="${key}"]`, 'aria-selected'), `${label} is selected`).toBe(
-          'true',
-        );
-        const id = key.split('.')[1] as string;
-        const own = await hitsItself(tab, `[data-side-panel="${id}"]`);
-        expect(own.hit, `${label}: its panel is on screen and takes a tap`).toBe(true);
-        expect(await width(tab, `[data-panel="${key}"]`), `${label}: full width`).toBeGreaterThanOrEqual(340);
-        const shown = await tab.locator('[data-side-panel]:visible').count();
-        expect(shown, `${label}: one panel at a time`).toBe(1);
-        expect(await tab.locator('[data-chat]:visible').count(), `${label}: the chat is behind it`).toBe(0);
-        await shotOf(tab, `390-ferret-chip-${label.toLowerCase()}`);
+      for (const [label, key] of CHIPS) {
+        await pick(tab, key);
+        expect(await tab.getAttribute(`[data-phone-chip="${key}"]`, 'aria-selected'), label).toBe('true');
+        const panel = key.split(':', 1)[0] ?? key;
+        const id = panel.split('.')[1] as string;
+        expect((await hitsItself(tab, `[data-side-panel="${id}"]`)).hit, label).toBe(true);
+        expect(await width(tab, `[data-panel="${panel}"]`)).toBeGreaterThanOrEqual(340);
+        expect(await tab.locator('[data-side-panel]:visible').count()).toBe(1);
+        expect(await tab.locator('[data-chat]:visible').count()).toBe(0);
+        await shotOf(tab, `390-ferret-chip-${id}`);
       }
       await tab.click('[data-phone-chip="chat"]');
-      expect(await tab.locator('[data-chat]:visible').count(), 'back on the chat').toBe(1);
-      expect(await tab.locator('[data-side-panel]:visible').count(), 'no panel beside the chat').toBe(0);
+      expect(await tab.locator('[data-chat]:visible').count()).toBe(1);
+      expect(await tab.locator('[data-side-panel]:visible').count()).toBe(0);
     } finally {
       await close();
     }
   });
 
-  it('every other panel the layout places is reachable too (the whole row scrolls)', async () => {
+  it('keeps other providers reachable from + then More panels', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
-      await tab.locator('[data-phone-chip="stubs.insights"]').scrollIntoViewIfNeeded();
-      await tab.click('[data-phone-chip="stubs.insights"]');
+      await pick(tab, 'stubs.insights');
       expect((await hitsItself(tab, '[data-side-panel="insights"]')).hit).toBe(true);
     } finally {
       await close();
     }
   });
 
-  it('S-0075 a press in the Instructions list brings Files on screen: the workspace moves the chip, alone and full width', async () => {
+  it('S-0075 Instructions brings Files on screen, alone and full width', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
-      await tab.locator('[data-phone-chip="stubs.instructions"]').scrollIntoViewIfNeeded();
-      await tab.click('[data-phone-chip="stubs.instructions"]');
+      await pick(tab, 'stubs.instructions');
       expect(await tab.getAttribute('[data-phone-chip="stubs.instructions"]', 'aria-selected')).toBe('true');
-      expect(await tab.locator('[data-side-panel="files"]:visible').count(), 'Files is behind Instructions').toBe(0);
+      expect(await tab.locator('[data-side-panel="files"]:visible').count()).toBe(0);
       await tab.click('[data-open-in-files]');
-      expect(
-        await tab.getAttribute('[data-phone-chip="stubs.files"]', 'aria-selected'),
-        'Files is the chip on show',
-      ).toBe('true');
-      expect(await tab.getAttribute('[data-phone-chip="stubs.instructions"]', 'aria-selected')).toBe('false');
-      expect((await hitsItself(tab, '[data-side-panel="files"]')).hit, 'Files is on screen and takes a tap').toBe(true);
-      expect(await tab.locator('[data-side-panel]:visible').count(), 'one panel at a time').toBe(1);
+      expect(await tab.getAttribute('[data-phone-chip="stubs.files"]', 'aria-selected')).toBe('true');
+      expect(await tab.locator('[data-phone-chip="stubs.instructions"][aria-selected="true"]').count()).toBe(0);
+      expect((await hitsItself(tab, '[data-side-panel="files"]')).hit).toBe(true);
+      expect(await tab.locator('[data-side-panel]:visible').count()).toBe(1);
     } finally {
       await close();
     }
   });
 
-  it('the + menu lists New terminal, New browser, Open file; each takes you to the panel that owns it', async () => {
+  it('+ routes each creation action once to the provider that owns it', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
       await tab.click('[data-phone-new-tab]');
-      await tab.waitForSelector('[role="menu"] [role="menuitem"]');
-      const items = await tab.locator('[role="menu"] [role="menuitem"]').allInnerTexts();
-      expect(items.map(text => text.trim())).toEqual(['New terminal', 'New browser', 'Open file']);
       for (const key of ['new-terminal', 'new-browser', 'open-file'])
-        expect((await hitsItself(tab, `[data-menu-key="${key}"]`)).hit, `${key} takes a tap`).toBe(true);
+        expect((await hitsItself(tab, `[data-menu-key="${key}"]`)).hit).toBe(true);
       await shotOf(tab, '390-ferret-plus-menu');
-
-      await tab.click('[role="menuitem"]:has-text("New terminal")');
-      expect(await tab.getAttribute('[data-phone-chip="stubs.terminals"]', 'aria-selected')).toBe('true');
-      expect(
-        await tab.getAttribute('[data-side-panel="terminals"]', 'data-intent'),
-        'the terminals panel was asked',
-      ).toBe('new-terminal#1');
-
+      await tab.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
+      expect(await tab.getAttribute('[data-phone-chip="stubs.terminals:one"]', 'aria-selected')).toBe('true');
+      expect(await tab.getAttribute('[data-side-panel="terminals"]', 'data-intent')).toBe('new-terminal#1');
       await tab.click('[data-phone-new-tab]');
-      await tab.click('[role="menuitem"]:has-text("New browser")');
-      expect(await tab.getAttribute('[data-phone-chip="stubs.browser"]', 'aria-selected')).toBe('true');
+      await tab.getByRole('menuitem', { name: 'Browser', exact: true }).click();
+      expect(await tab.getAttribute('[data-phone-chip="stubs.browser:one"]', 'aria-selected')).toBe('true');
       expect(await tab.getAttribute('[data-side-panel="browser"]', 'data-intent')).toBe('new-page#2');
-
       await tab.click('[data-phone-new-tab]');
-      await tab.click('[role="menuitem"]:has-text("Open file")');
+      await tab.getByRole('menuitem', { name: 'Files', exact: true }).click();
       expect(await tab.getAttribute('[data-phone-chip="stubs.files"]', 'aria-selected')).toBe('true');
       expect((await hitsItself(tab, '[data-side-panel="files"]')).hit).toBe(true);
     } finally {
@@ -496,9 +728,11 @@ describe('the ferret page on a phone (390)', () => {
     }
   });
 
-  it('is a keyboard tablist: arrows move focus and selection', async () => {
+  it('is a keyboard tablist: arrows move focus and selection between open instances', async () => {
     const { tab, close } = await open(PHONE, '/d/ws/ferrets/zoe', READY);
     try {
+      await pick(tab, 'stubs.console');
+      await pick(tab, 'stubs.insights');
       await tab.focus('[data-phone-chip="chat"]');
       await tab.keyboard.press('ArrowRight');
       expect(await tab.getAttribute('[data-phone-chip="stubs.console"]', 'aria-selected')).toBe('true');
@@ -527,7 +761,7 @@ describe('the default shell is v4’s: ferret list on the left, a left drawer', 
   for (const viewport of SHELL_VIEWPORTS)
     for (const mode of ['light', 'dark'] as const)
       for (const page of PAGES)
-        it(`${viewport.name}, ${mode}, ${page.name}: ${viewport.phone ? 'bottom bar, no side column' : 'list in the drawer left of the page, no top row'}, nothing overflows`, async () => {
+        it(`${viewport.name}, ${mode}, ${page.name}: ${viewport.phone ? 'no bottom bar (the nav is in the shut drawer), no side column' : 'list in the drawer left of the page with the nav docked under it, no top row'}, nothing overflows`, async () => {
           const { tab, close } = await open(viewport, page.path, page.ready, '&relay=0', `studio-${mode}`);
           try {
             await shotOf(tab, `v5-${viewport.name}-${mode}-${page.name}`);
@@ -540,7 +774,7 @@ describe('the default shell is v4’s: ferret list on the left, a left drawer', 
                 topRow: document.querySelector('.fy-top, .fy-nav--top') !== null,
                 drawerFill: drawer === null ? -1 : drawer.getBoundingClientRect().height,
                 windowHeight: window.innerHeight,
-                navOverflows: nav === null ? true : nav.scrollWidth > nav.clientWidth + 1,
+                navOverflows: nav === null ? false : nav.scrollWidth > nav.clientWidth + 1,
                 side: box('.fy-drawer__list'),
                 main: box('.fy-main'),
                 navPanels: document.querySelectorAll('[data-device-slot="nav"]').length,
@@ -551,10 +785,10 @@ describe('the default shell is v4’s: ferret list on the left, a left drawer', 
             expect(geometry.navOverflows, 'the nav does not overflow').toBe(false);
             expect(geometry.pageOverflows, 'the page does not scroll sideways').toBe(false);
             if (viewport.phone) {
-              expect(geometry.navClass).toContain('fy-nav--bottom');
+              expect(geometry.navClass, 'no bottom bar on a phone (owner, C2): the nav is in the drawer').toBe('');
               expect(geometry.side, 'a phone draws no side column').toBeUndefined();
             } else {
-              expect(geometry.navClass).toContain('fy-nav--drawer');
+              expect(geometry.navClass).toContain('fy-nav--dock');
               expect(geometry.topRow, 'no row of places across the top').toBe(false);
               expect(geometry.drawerFill, 'the drawer runs the full height').toBeGreaterThanOrEqual(
                 geometry.windowHeight - 1,
@@ -622,4 +856,231 @@ describe('the left drawer collapses to a rail and opens over a phone', () => {
         await close();
       }
     });
+});
+
+describe('a slow daemon: ONE centred loader, never drawn over what is already drawn (o9-11, /new)', () => {
+  const SLOW_MS = 1_500;
+  for (const viewport of [
+    { name: '1440', width: 1_440, height: 900, phone: false },
+    { name: '390', width: 390, height: 844, phone: true },
+  ] as const)
+    for (const mode of ['light', 'dark'] as const)
+      it(`${viewport.name} ${mode}: one loader while it waits, the form with nothing over it once it has drawn`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          colorScheme: mode,
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/d/ws/new?theme=studio-${mode}&relay=0&slow=${SLOW_MS}`);
+          // In the page, in the body of the window: counted by what a person sees, not by which component drew it.
+          await tab.waitForSelector('[data-loading="page"]', { timeout: 5_000 });
+          await tab.waitForTimeout(650); // past the 300 ms threshold and the fade
+          const waiting = await tab.evaluate(() => {
+            const visible = (element: Element): boolean => {
+              for (let node: Element | null = element; node !== null; node = node.parentElement)
+                if (Number(getComputedStyle(node).opacity) <= 0.01) return false;
+              return element.getBoundingClientRect().width > 0;
+            };
+            // EVERY visible indicator counts: a page loader and the top bar alike (two at once is two loading states).
+            const indicators = [...document.querySelectorAll('[data-loading="page"], [data-loading="bar"]')].filter(
+              visible,
+            );
+            const loaders = indicators.filter(element => element.getAttribute('data-loading') === 'page');
+            const main = document.querySelector('.fy-main')?.getBoundingClientRect();
+            const box = loaders[0]?.getBoundingClientRect();
+            return {
+              count: indicators.length,
+              inMain:
+                box !== undefined && main !== undefined && box.left >= main.left - 1 && box.right <= main.right + 1,
+              form: document.querySelectorAll('[data-new-ferret]').length,
+              // The loader fills the area, it must not make the page scroll.
+              scrolls:
+                (document.querySelector('.fy-main')?.scrollHeight ?? 0) >
+                (document.querySelector('.fy-main')?.clientHeight ?? 0) + 1,
+              // How far the mark sits from the vertical middle of the page area (under the top bar), as a share of that area.
+              offCentre:
+                box !== undefined && main !== undefined
+                  ? Math.abs((box.top + box.bottom) / 2 - (main.top + main.bottom) / 2) / main.height
+                  : 1,
+            };
+          });
+          await shotOf(tab, `o9-11-${viewport.name}-${mode}-1-waiting`);
+          expect(waiting.count, 'one loading indicator on screen: the page loader, not the bar as well').toBe(1);
+          expect(waiting.inMain, 'centred in the page, not in the side column').toBe(true);
+          expect(waiting.offCentre, 'centred vertically in the page area, not top-heavy').toBeLessThan(0.06);
+          expect(waiting.scrolls, 'the loader does not make the page scroll').toBe(false);
+          expect(waiting.form, 'nothing drawn yet').toBe(0);
+          // Watch every 25 ms from the answer on: a loader (or a leftover copy of one) must never share the screen with the form.
+          await tab.waitForSelector('[data-new-ferret]', { timeout: 6_000 });
+          await shotOf(tab, `o9-11-${viewport.name}-${mode}-2-just-drawn`);
+          const seen = await tab.evaluate(async () => {
+            const overlaps: string[] = [];
+            for (let at = 0; at < 1_500; at += 25) {
+              const loader = document.querySelectorAll(
+                '[data-loading], [data-loading-ghost], .fy-loading-ghost',
+              ).length;
+              const form = document.querySelectorAll('[data-new-ferret]').length;
+              if (loader > 0 && form > 0) overlaps.push(`${at} ms: ${loader} loader(s) over the form`);
+              await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            return overlaps;
+          });
+          await shotOf(tab, `o9-11-${viewport.name}-${mode}-3-settled`);
+          expect(seen).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      }, 40_000);
+
+  // Item 15 (no jumps): the loader fills the area it loads but adds no height of its own, so a slow read on a real page
+  // (the Board) never makes the page scroll while it waits.
+  for (const viewport of [
+    { name: '1440', width: 1_440, height: 900, phone: false },
+    { name: '390', width: 390, height: 844, phone: true },
+  ] as const)
+    for (const mode of ['light', 'dark'] as const)
+      it(`${viewport.name} ${mode}: a slow Board read draws one loader and adds no vertical overflow`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          colorScheme: mode,
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/d/ws/board?theme=studio-${mode}&relay=0&boardSlow=${SLOW_MS}`);
+          // The shell is ready at once; it is the Board's OWN read that is slow, so its own loader is the one drawn.
+          await tab.waitForSelector('[data-board-stand] [data-loading="page"]', { timeout: 5_000 });
+          await tab.waitForTimeout(650);
+          const state = await tab.evaluate(() => {
+            const visible = (element: Element): boolean => {
+              for (let node: Element | null = element; node !== null; node = node.parentElement)
+                if (Number(getComputedStyle(node).opacity) <= 0.01) return false;
+              return element.getBoundingClientRect().width > 0;
+            };
+            const scroller = (selector: string): number => {
+              const node = document.querySelector(selector);
+              return node === null ? 0 : node.scrollHeight - node.clientHeight;
+            };
+            return {
+              count: [...document.querySelectorAll('[data-loading="page"], [data-loading="bar"]')].filter(visible)
+                .length,
+              mainOverflow: scroller('.fy-main'),
+              boardOverflow: scroller('[data-board-stand]'),
+              pageOverflow: scroller('html'),
+            };
+          });
+          await shotOf(tab, `o9-11-board-${viewport.name}-${mode}-waiting`);
+          expect(state.count, 'one loading indicator').toBe(1);
+          expect(state.boardOverflow, 'the Board does not scroll itself while its read loads').toBeLessThanOrEqual(1);
+          expect(state.mainOverflow, 'the page area does not scroll while it loads').toBeLessThanOrEqual(1);
+          expect(state.pageOverflow, 'the window does not scroll while it loads').toBeLessThanOrEqual(1);
+        } finally {
+          await context.close();
+        }
+      }, 40_000);
+});
+
+describe('what a screen reader hears while a page or its panels wait (L248)', () => {
+  it('is plain words, never a slot id such as "Loading ferret.toolbar…"', async () => {
+    const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+    const origin = server?.url.origin ?? '';
+    await context.route('**/*', async route =>
+      new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+    );
+    const tab = await context.newPage();
+    try {
+      // Every loading line the page ever puts in the document, read as it is added (a screen reader reads each one).
+      await tab.addInitScript(() => {
+        const heard = new Set<string>();
+        (window as unknown as { __heard: Set<string> }).__heard = heard;
+        const read = (): void => {
+          for (const node of document.querySelectorAll('[data-loading]')) heard.add((node.textContent ?? '').trim());
+        };
+        new MutationObserver(read).observe(document, { childList: true, subtree: true, characterData: true });
+      });
+      await tab.goto(`${origin}/d/ws/ferrets/zoe?theme=studio-light&relay=0&late=900`);
+      await tab.waitForSelector('[data-chat]', { timeout: 8_000 });
+      const heard = await tab.evaluate(() =>
+        [...(window as unknown as { __heard: Set<string> }).__heard].filter(line => line !== ''),
+      );
+      expect(heard, 'a slot waiting is the plain generic words').toContain('Loading…');
+      for (const line of heard)
+        expect(line, 'a reader-facing label, no internal slot id').not.toMatch(
+          /\w\.\w|Loading (main|side|bottom|settings)/,
+        );
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+describe('Home after a daemon was reset (E214a)', () => {
+  for (const viewport of VIEWPORTS)
+    for (const mode of ['light', 'dark'] as const)
+      it(`at ${viewport.name} in ${mode}: four pairings of one machine read four different ways`, async () => {
+        const { tab, close } = await open(
+          viewport,
+          '/d/ws/ferrets',
+          '[data-ferret-list]',
+          '&twins=3',
+          `studio-${mode}`,
+        );
+        try {
+          if (viewport.phone) {
+            await tab.click('button[aria-label="Menu"]');
+            await tab.waitForSelector('.fy-drawer--overlay');
+          }
+          await tab.click('[data-daemon-picker]');
+          await tab.click('[role="menuitem"]:has-text("All daemons")');
+          await tab.waitForSelector('.fy-machine li');
+          const names = await tab.locator('.fy-machine li > a:first-child').allTextContents();
+          expect(names.length).toBe(4);
+          expect(new Set(names).size, `every pairing reads differently: ${names.join(' | ')}`).toBe(4);
+          await shotOf(tab, `${viewport.name}-home-twins-${mode}`);
+        } finally {
+          await close();
+        }
+      });
+});
+
+describe('the device recovery page with same-name machines (E142b)', () => {
+  for (const viewport of VIEWPORTS)
+    for (const mode of ['light', 'dark'] as const)
+      it(`at ${viewport.name} in ${mode}: each "Settings for" link names one machine and goes to its own settings`, async () => {
+        const { tab, close } = await open(
+          viewport,
+          '/settings',
+          'a:has-text("Connection settings")',
+          '&twins=3&blocked=1',
+          `studio-${mode}`,
+        );
+        try {
+          // The machine's own pages are blocked, so this link is the way to the device's recovery page.
+          await tab.click('a:has-text("Connection settings")');
+          await tab.waitForSelector('.fy-settings-daemons');
+          const links = tab.locator('.fy-settings-daemons a');
+          const names = await links.allTextContents();
+          const targets = await links.evaluateAll(nodes => nodes.map(node => node.getAttribute('href')));
+          expect(names.length).toBe(4);
+          expect(new Set(names).size, `every link reads differently: ${names.join(' | ')}`).toBe(4);
+          expect(new Set(targets).size, 'every link goes somewhere else').toBe(4);
+          await shotOf(tab, `${viewport.name}-recovery-twins-${mode}`);
+        } finally {
+          await close();
+        }
+      });
 });

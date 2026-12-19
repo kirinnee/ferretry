@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { PasskeyNeed } from '../passkey/passkey.ts';
 import { useOptionalRouter } from '../router/router.tsx';
+import { useBanner } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { routeDaemon } from './nav-targets.ts';
 
@@ -38,7 +39,11 @@ export function PasskeyBar() {
   const busy = useRef(false);
   const daemon = route === undefined ? undefined : routeDaemon(route);
   const need = daemon === undefined ? undefined : runtime.unaskedNeed(daemon);
-  if (daemon === undefined || need === undefined) return null;
+  // The banner queue's first place: a machine that wants its unlock outranks every other banner (`banner-queue.ts`). Only
+  // the unlock is that banner: a machine that asks THIS device for no unlock (a phone) never claims it, and a part of a
+  // page that wants one confirmation takes the quieter `confirm` place beside it.
+  const { turn } = useBanner(daemon, need?.kind === 'unlock' ? 'unlock' : 'confirm', need !== undefined);
+  if (daemon === undefined || need === undefined || !turn) return null;
   const words = WORDS[need.kind];
   // Never disabled: the prompt hands focus back to this button when it closes. A second press while one is open is a no-op.
   const press = (): void => {

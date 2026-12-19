@@ -1,0 +1,570 @@
+import { join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import type { FileIdentity, HostFs, OpenedFile } from './adapters/node-fs.ts';
+import type { IndexedPlace } from './fence-index.ts';
+
+const WITNESS_LIMIT = 256;
+const ROW_BYTES = 16 * 1024;
+const SHARD_ROWS = 64n;
+const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
+const DEPARTED_FAILURE =
+  'Cannot verify or preserve state/kernel/fence-departed.json; all fenced file reads, including public work/project files and private openings, are refused. For EACCES, check ownership and permissions of state/kernel and its ledger files first. Stop the daemon, restore this checkpoint from a trusted backup with its shards, then restart; see docs/grants.md.';
+const DIRTY_FAILURE =
+  'Unfinished save at state/kernel/fence-departed.dirty; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon and quarantine all old served trees (including external work/project roots), then establish a clean state home. There is no automatic identity-recovery tool. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
+const SAVE_FAILURE =
+  'Cannot finish saving state/kernel/fence-departed.json; the dirty marker is set and all fenced file reads are refused. Restore storage before restarting so this process can save its retained observations. For EACCES, check ownership and permissions first. If already restarted, follow the dirty-start quarantine steps in docs/grants.md.';
+const MARKER_FAILURE =
+  'Cannot flush state/kernel/fence-departed.dirty; unsaved sightings are retained only in memory and fenced reads are refused. A total write fault followed by restart can lose them; restore storage before restarting. For EACCES, check ownership and permissions first. See docs/grants.md.';
+
+/** Fixed diagnostics only: never forward filesystem error text, private paths or history bytes. */
+export function departedFailureSentence(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'FENCE_DIRTY') return DIRTY_FAILURE;
+  if (code === 'FENCE_MARKER') return MARKER_FAILURE;
+  if (code === 'FENCE_UNSAVED') return SAVE_FAILURE;
+  return code === 'FENCE_DEPARTED' ? DEPARTED_FAILURE : undefined;
+}
+const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
+  for (const file of held.values()) void file.close().catch(() => undefined);
+});
+
+/** Exact identity history: unlink proofs compact churn; moves persist, without a device-wide overflow refusal. */
+export function departedStore(fs: HostFs, home: string) {
+  const folderPath = join(home, 'state/kernel');
+  const path = join(folderPath, 'fence-departed.json');
+  const shards = join(folderPath, 'fence-departed');
+  const dirtyPath = join(folderPath, 'fence-departed.dirty');
+  // The old bounded file remains an immutable base. Each changed identity overrides it in one bounded shard.
+  const checkpointLimit = 262_144;
+  const maxBytes = 64 * 1024 * 1024;
+  let known: Map<string, IndexedPlace> | undefined;
+  const checkpointKeys = new Set<string>();
+  const pages = new Map<string, Map<string, IndexedPlace | undefined>>();
+  const corrupt = new Set<string>();
+  const closed = new Set<bigint>();
+  const pending = new Map<string, IndexedPlace | undefined>();
+  const sideRows = new Map<string, Map<string, IndexedPlace>>();
+  const sideSaved = new Map<string, string>();
+  const epoch = crypto.randomUUID().replaceAll('-', '');
+  let started = false;
+  let dirtyStart = false;
+  let marked = false;
+  let newSightings = false;
+  const witnesses = new Map<string, OpenedFile>();
+  let witnessCeiling = 8;
+  let witnessSized = false;
+  let tail: Promise<unknown> = Promise.resolve();
+  const keyOf = (id: { device: bigint; inode: bigint }): string => `${id.device}:${id.inode}`;
+  const sameBirth = (a: IndexedPlace, b: { birthNs?: bigint }): boolean =>
+    !a.birthNs || !b.birthNs || a.birthNs === b.birthNs;
+  const shardName = (key: string): string => {
+    const [device, inode] = key.split(':');
+    return `${device}-${BigInt(inode as string) / SHARD_ROWS}.json`;
+  };
+  const rowOf = (place: IndexedPlace): readonly string[] => {
+    const row = [String(place.device), String(place.inode), String(place.birthNs ?? 0n), relative(home, place.path)];
+    if (Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES) throw new Error();
+    return row;
+  };
+  const checksum = (places: unknown, closed: unknown): string =>
+    createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex');
+  const shardChecksum = (places: unknown, removed: unknown): string =>
+    createHash('sha256').update(JSON.stringify({ places, removed })).digest('hex');
+  const shardText = (page: ReadonlyMap<string, IndexedPlace | undefined>): string => {
+    const places = [...page.values()].filter((p): p is IndexedPlace => p !== undefined).map(rowOf);
+    const removed = [...page].filter(([, p]) => p === undefined).map(([key]) => key.split(':')[1]);
+    const text = JSON.stringify({ places, removed, checksum: shardChecksum(places, removed) });
+    if (page.size > Number(SHARD_ROWS) || Buffer.byteLength(text) > SHARD_BYTES) throw new Error();
+    return text;
+  };
+  const checkpoint = (places: readonly IndexedPlace[]): string => {
+    const rows = places.map(rowOf),
+      closed: string[] = [];
+    return JSON.stringify({ format: 1, places: rows, closed, checksum: checksum(rows, closed) });
+  };
+  const placeOf = (row: unknown): IndexedPlace => {
+    if (
+      !Array.isArray(row) ||
+      row.length !== 4 ||
+      row.some(value => typeof value !== 'string') ||
+      !/^\d+$/u.test(row[0]) ||
+      !/^\d+$/u.test(row[1]) ||
+      !/^\d+$/u.test(row[2]) ||
+      row[3].startsWith('/') ||
+      row[3].split('/').some((part: string) => part === '..' || part === '.' || part === '') ||
+      row[3].includes('\0') ||
+      Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES
+    )
+      throw new Error();
+    const device = BigInt(row[0]),
+      inode = BigInt(row[1]),
+      birthNs = BigInt(row[2]);
+    return { key: keyOf({ device, inode }), device, inode, birthNs, path: join(home, row[3]) };
+  };
+  const read = async (name: string, limit: number): Promise<unknown> => {
+    const file = await fs.openRead(name);
+    try {
+      if (file.identity.kind !== 'file' || file.identity.links !== 1 || file.identity.size > limit) throw new Error();
+      const bytes = await file.read(limit + 1);
+      if (bytes.length > limit) throw new Error();
+      return JSON.parse(new TextDecoder().decode(bytes));
+    } finally {
+      await file.close();
+    }
+  };
+  const load = async (): Promise<void> => {
+    if (!started) {
+      // An unreadable marker may already cover lost observations. Never erase that uncertainty in this epoch.
+      dirtyStart = await fs.identity(dirtyPath).then(
+        id => id !== undefined,
+        () => true,
+      );
+      started = true;
+    }
+    if (dirtyStart) throw Object.assign(new Error(DIRTY_FAILURE), { code: 'FENCE_DIRTY' });
+    if (known !== undefined) return;
+    const loaded = new Map<string, IndexedPlace>();
+    const sides = new Map<string, string[]>();
+    const sideKeys = new Map<string, Set<string>>();
+    checkpointKeys.clear();
+    pages.clear();
+    corrupt.clear();
+    closed.clear();
+    const saved = (await read(path, maxBytes).catch((error: unknown) => {
+      if ((error as { code?: string }).code === 'ENOENT') return undefined;
+      throw error;
+    })) as { format?: unknown; places?: unknown; closed?: unknown; checksum?: unknown } | undefined;
+    if (saved !== undefined) {
+      if (
+        saved === null ||
+        saved.format !== 1 ||
+        !Array.isArray(saved.places) ||
+        saved.places.length > checkpointLimit ||
+        !Array.isArray(saved.closed) ||
+        saved.closed.length > checkpointLimit ||
+        saved.checksum !== checksum(saved.places, saved.closed)
+      )
+        throw new Error();
+      // Preserve old stronger refusals: keys already discarded by an earlier version cannot be reconstructed.
+      for (const value of saved.closed) {
+        if (typeof value !== 'string' || !/^\d+$/u.test(value)) throw new Error();
+        closed.add(BigInt(value));
+      }
+      for (const row of saved.places) {
+        const place = placeOf(row);
+        if (loaded.has(place.key)) throw new Error();
+        loaded.set(place.key, place);
+        checkpointKeys.add(place.key);
+      }
+    }
+    for (const name of [...(await fs.list(shards))].sort()) {
+      const match = /^(0|[1-9]\d*)-(0|[1-9]\d*)(\.seen-[a-f0-9]{32})?\.json$/u.exec(name);
+      // Stray files, noncanonical names, directories with unrelated names and interrupted writes are not history.
+      if (match === null) continue;
+      const bucket = `${match[1]}-${match[2]}.json`;
+      try {
+        const identity = await fs.identity(join(shards, name));
+        if (identity === undefined) continue; // A vanished listed name is not corrupt history.
+        if (identity.kind !== 'file') throw new Error();
+        const page = (await read(join(shards, name), SHARD_BYTES)) as {
+          places?: unknown;
+          removed?: unknown;
+          checksum?: unknown;
+        };
+        if (
+          page === null ||
+          !Array.isArray(page.places) ||
+          !Array.isArray(page.removed) ||
+          page.places.length + page.removed.length > Number(SHARD_ROWS) ||
+          page.checksum !== shardChecksum(page.places, page.removed) ||
+          (match[3] !== undefined && page.removed.length !== 0)
+        )
+          throw new Error();
+        const entries = new Map<string, IndexedPlace | undefined>();
+        for (const row of page.places) {
+          const place = placeOf(row);
+          if (shardName(place.key) !== bucket || entries.has(place.key)) throw new Error();
+          entries.set(place.key, place);
+        }
+        for (const inode of page.removed) {
+          if (typeof inode !== 'string' || !/^\d+$/u.test(inode)) throw new Error();
+          const key = `${match[1]}:${inode}`;
+          if (shardName(key) !== bucket || entries.has(key)) throw new Error();
+          entries.set(key, undefined);
+        }
+        if (match[3] === undefined) pages.set(bucket, entries);
+        else {
+          const names = sides.get(bucket) ?? [];
+          names.push(name);
+          sides.set(bucket, names);
+          const keys = sideKeys.get(bucket) ?? new Set<string>();
+          for (const key of entries.keys()) keys.add(key);
+          sideKeys.set(bucket, keys);
+        }
+        for (const [key, place] of entries) {
+          if (place === undefined) loaded.delete(key);
+          else {
+            const before = loaded.get(key);
+            // Fault-time observations are immutable additions, never deletion or inode-reuse proofs.
+            loaded.set(
+              key,
+              match[3] !== undefined && before !== undefined
+                ? { ...before, birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n }
+                : place,
+            );
+          }
+        }
+      } catch (error) {
+        // I/O failure says nothing about the bytes. Refuse this look and retry the complete load next time.
+        if (typeof (error as { code?: unknown }).code === 'string') throw error;
+        // The filename bounds every identity the unreadable page could contain. Keep other buckets available.
+        corrupt.add(bucket);
+      }
+    }
+    // Fold additions only after the complete load succeeded. Flush the union BEFORE deleting any side file.
+    if ([...sides.keys()].some(bucket => !corrupt.has(bucket))) {
+      const folder = await fs.openDirectory(shards);
+      try {
+        for (const [bucket, names] of sides) {
+          if (corrupt.has(bucket)) continue;
+          const page = pages.get(bucket) ?? new Map<string, IndexedPlace | undefined>();
+          for (const key of sideKeys.get(bucket) ?? []) page.set(key, loaded.get(key));
+          await fs.writeAtomic(join(shards, bucket), shardText(page), 0o600);
+          await folder.sync();
+          for (const name of names) await fs.unlink(join(shards, name));
+          await folder.sync();
+          pages.set(bucket, page);
+          sideRows.delete(bucket);
+          sideSaved.delete(bucket);
+        }
+      } finally {
+        await folder.close();
+      }
+    }
+    known = loaded;
+  };
+  const save = async (
+    changes: ReadonlyMap<string, IndexedPlace | undefined>,
+    observationsOnly = false,
+  ): Promise<void> => {
+    if (changes.size === 0 && !marked) return;
+    if (
+      observationsOnly &&
+      (!marked || dirtyStart) &&
+      [...changes].every(([key, place]) => {
+        const name = shardName(key),
+          page = sideRows.get(name),
+          before = page?.get(key);
+        return (
+          place === undefined ||
+          (page !== undefined &&
+            before !== undefined &&
+            (!before.birthNs || before.birthNs === place.birthNs) &&
+            sideSaved.get(name) === shardText(page))
+        );
+      })
+    ) {
+      newSightings = false; // Every sighting in this refused look is already durable in its side shard.
+      return;
+    }
+    await fs.mkdirp(shards, 0o700);
+    const parent = await fs.openDirectory(folderPath);
+    try {
+      await parent.chmod(0o700);
+      let synced = false;
+      const mark = async (): Promise<void> => {
+        if (synced || (!newSightings && !marked)) return;
+        try {
+          if (!marked) {
+            if (dirtyStart) {
+              // Exclusive creation preserves an existing epoch even when its startup lookup failed.
+              await fs.writeNew(dirtyPath, '{"format":1}', 0o600).catch((error: unknown) => {
+                if ((error as { code?: string }).code !== 'EEXIST') throw error;
+              });
+            } else await fs.writeAtomic(dirtyPath, '{"format":1}', 0o600);
+          }
+          marked = true;
+          await parent.sync();
+          synced = true;
+        } catch {
+          throw Object.assign(new Error(MARKER_FAILURE), { code: 'FENCE_MARKER' });
+        }
+      };
+      const write = async (name: string, text: string): Promise<void> => {
+        await mark();
+        await fs.writeAtomic(name, text, 0o600);
+      };
+      const clean = async (): Promise<void> => {
+        if (!marked || dirtyStart) return;
+        await fs.unlink(dirtyPath).catch((error: unknown) => {
+          if ((error as { code?: string }).code !== 'ENOENT') throw error;
+        });
+        // The name is already gone even if its directory flush fails: the next save must create it again.
+        marked = false;
+        await parent.sync();
+      };
+      await mark();
+      const folder = await fs.openDirectory(shards);
+      try {
+        await folder.chmod(0o700);
+        if (!observationsOnly && (await fs.identity(path)) === undefined) {
+          // Bootstrap once in one bounded checkpoint; subsequent observations write only changed shards.
+          const first = [...(known?.values() ?? [])];
+          const text = first.length <= checkpointLimit ? checkpoint(first) : '';
+          if (corrupt.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
+            await write(path, text);
+            for (const place of first) checkpointKeys.add(place.key);
+            await parent.sync();
+            await clean();
+            newSightings = false;
+            return;
+          }
+          await write(path, checkpoint([]));
+        }
+        const dirty = new Set<string>();
+        const observations = new Map<string, Map<string, IndexedPlace>>();
+        for (const [key, place] of changes) {
+          const name = shardName(key);
+          if (observationsOnly || corrupt.has(name)) {
+            // Preserve new sightings beside unknown history, including across a later trusted shard repair.
+            if (place !== undefined) {
+              let page = sideRows.get(name);
+              if (page === undefined) {
+                page = new Map();
+                sideRows.set(name, page);
+              }
+              const before = page.get(key);
+              page.set(
+                key,
+                before === undefined
+                  ? place
+                  : {
+                      ...before,
+                      birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n,
+                    },
+              );
+              observations.set(name, page);
+            }
+            continue;
+          }
+          let page = pages.get(name);
+          if (page === undefined) {
+            page = new Map();
+            pages.set(name, page);
+          }
+          if (place === undefined && !checkpointKeys.has(key)) page.delete(key);
+          else page.set(key, place);
+          dirty.add(name);
+        }
+        for (const name of dirty) {
+          const page = pages.get(name);
+          if (page === undefined) throw new Error();
+          if (page.size === 0) {
+            await mark();
+            await fs.unlink(join(shards, name)).catch((error: unknown) => {
+              if ((error as { code?: string }).code !== 'ENOENT') throw error;
+            });
+            pages.delete(name);
+          } else {
+            await write(join(shards, name), shardText(page));
+          }
+        }
+        for (const [name, page] of observations) {
+          const text = shardText(page);
+          if (sideSaved.get(name) === text) continue;
+          const side = `${name.slice(0, -5)}.seen-${epoch}.json`;
+          await write(join(shards, side), text);
+        }
+        await folder.sync();
+        await parent.sync();
+        await clean();
+        newSightings = false;
+        for (const [name, page] of observations) sideSaved.set(name, shardText(page));
+      } finally {
+        await folder.close();
+      }
+    } finally {
+      await parent.close();
+    }
+  };
+  const release = async (key: string): Promise<void> => {
+    const file = witnesses.get(key);
+    witnesses.delete(key);
+    await file?.close();
+  };
+  const witness = async (place: IndexedPlace): Promise<void> => {
+    if (witnessCeiling === 0) return;
+    const held = witnesses.get(place.key);
+    if (held !== undefined && sameBirth(place, held.identity)) return;
+    if (held !== undefined) await release(place.key);
+    if (witnesses.size >= witnessCeiling) {
+      const oldest = witnesses.keys().next().value;
+      if (oldest !== undefined) await release(oldest);
+    }
+    // The descriptor is an unlink witness only; no private file bytes are read. Failure gives no deletion proof.
+    const file = await fs.openRead(place.path).catch(async (error: unknown) => {
+      const code = (error as { code?: string }).code;
+      if (code === 'EMFILE' || code === 'ENFILE') {
+        // A small host limit must not leave the witness pool starving the daemon's normal opens.
+        witnessCeiling = Math.floor(witnesses.size / 2);
+        while (witnesses.size > witnessCeiling) {
+          const oldest = witnesses.keys().next().value;
+          if (oldest !== undefined) await release(oldest);
+        }
+      }
+      return undefined;
+    });
+    if (file === undefined) return;
+    if (keyOf(file.identity) !== place.key || !sameBirth(place, file.identity)) {
+      await file.close();
+      return;
+    }
+    witnesses.set(place.key, file);
+  };
+  const failure = (error: unknown): Error =>
+    error instanceof Error &&
+    ['FENCE_DIRTY', 'FENCE_MARKER', 'FENCE_UNSAVED'].includes((error as { code?: string }).code ?? '')
+      ? error
+      : Object.assign(new Error(newSightings ? (marked ? SAVE_FAILURE : MARKER_FAILURE) : DEPARTED_FAILURE), {
+          code: newSightings ? (marked ? 'FENCE_UNSAVED' : 'FENCE_MARKER') : 'FENCE_DEPARTED',
+        });
+  const store = {
+    /** Shutdown waits for queued saves; a failed save retains its marker and its original refusal. */
+    async settle(): Promise<void> {
+      await tail;
+    },
+    /** Only after a kernel deletion of this exact, last-linked object; an absent old path is never proof. */
+    forget(identity: FileIdentity): Promise<void> {
+      const run = tail.then(async () => {
+        const key = keyOf(identity),
+          before = known?.get(key);
+        if (
+          before === undefined ||
+          (identity.kind !== 'directory' && identity.links > 1) ||
+          !sameBirth(before, identity)
+        )
+          return;
+        try {
+          known?.delete(key);
+          pending.set(key, undefined);
+          await save(pending);
+          pending.clear();
+          await release(key);
+        } catch (error) {
+          throw failure(error);
+        }
+      });
+      tail = run.catch(() => undefined);
+      return run;
+    },
+    hold(
+      places: readonly IndexedPlace[],
+      declarations: readonly string[],
+    ): Promise<{
+      readonly departed: ReadonlyMap<string, IndexedPlace>;
+      readonly closed: ReadonlySet<bigint>;
+    }> {
+      const run = tail.then(async () => {
+        try {
+          if (!witnessSized) {
+            const soft = await fs.descriptorLimit?.().catch(() => undefined);
+            witnessCeiling =
+              soft !== undefined && Number.isFinite(soft) && soft >= 0
+                ? Math.min(WITNESS_LIMIT, Math.floor(soft / 8))
+                : 8;
+            witnessSized = true;
+          }
+          try {
+            await load();
+          } catch (error) {
+            // A failed look still saw these private objects: persist them before returning the refusal.
+            for (const place of places) {
+              newSightings = true;
+              const before = pending.get(place.key);
+              pending.set(
+                place.key,
+                before === undefined
+                  ? place
+                  : {
+                      ...before,
+                      birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n,
+                    },
+              );
+            }
+            await save(pending, true);
+            pending.clear();
+            throw error;
+          }
+          if (known === undefined) throw new Error();
+          const changes = pending;
+          for (const [key, place] of changes) {
+            if (place === undefined) known.delete(key);
+            else known.set(key, place);
+          }
+          const live = new Map(places.map(place => [place.key, place]));
+          for (const [key, file] of witnesses) {
+            const before = known.get(key),
+              now = live.get(key);
+            if (before === undefined || (now !== undefined && sameBirth(before, now))) continue;
+            // nlink=0 on the retained descriptor proves NO name anywhere still reaches this exact object.
+            const id = await file.stat().catch(() => undefined);
+            if (id?.links === 0 && keyOf(id) === key && sameBirth(before, id)) {
+              known.delete(key);
+              changes.set(key, undefined);
+              await release(key);
+            }
+          }
+          const matches = (pattern: string, path: string): boolean => {
+            const wanted = pattern.split('/'),
+              actual = relative(home, path).split('/');
+            return wanted.slice(0, actual.length).every((part, at) => part === '*' || part === actual[at]);
+          };
+          const sameCollection = (before: string, now: string): boolean =>
+            before === now || declarations.some(pattern => matches(pattern, before) && matches(pattern, now));
+          let witnessBudget = WITNESS_LIMIT;
+          for (const place of places) {
+            const previous = known.get(place.key);
+            if (previous !== undefined && sameBirth(previous, place)) {
+              if (!witnesses.has(place.key) && witnesses.size < witnessCeiling && witnessBudget-- > 0)
+                await witness(place);
+              if (previous.path !== place.path && sameCollection(previous.path, place.path)) {
+                const moved = { ...previous, path: place.path };
+                known.set(place.key, moved);
+                changes.set(place.key, moved);
+              }
+              continue;
+            }
+            known.set(place.key, place);
+            changes.set(place.key, place);
+            newSightings = true;
+            if (witnessBudget-- > 0) await witness(place);
+          }
+          await save(changes);
+          pending.clear();
+          const departed = new Map(
+            [...known].filter(([key, before]) => {
+              const now = live.get(key);
+              return now === undefined || !sameCollection(before.path, now.path);
+            }),
+          );
+          for (const name of corrupt) {
+            const [device, bucket] = name.slice(0, -5).split('-').map(BigInt);
+            for (let offset = 0n; offset < SHARD_ROWS; offset += 1n) {
+              const inode = bucket! * SHARD_ROWS + offset,
+                key = keyOf({ device: device!, inode });
+              // Unknown birth time refuses this bucket even after inode reuse; no device-wide closure.
+              departed.set(key, { key, device: device!, inode, birthNs: 0n, path: join(shards, name) });
+            }
+          }
+          return { departed, closed: new Set(closed) };
+        } catch (error) {
+          throw failure(error);
+        }
+      });
+      tail = run.catch(() => undefined);
+      return run;
+    },
+  };
+  RELEASE.register(store, witnesses);
+  return store;
+}

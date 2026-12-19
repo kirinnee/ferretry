@@ -5,6 +5,9 @@ import { ferretId } from '../../../../../contract/testing/index.ts';
 import type { FerretId } from '../../../../../contract/index.ts';
 import { KeyedSerialExecutor } from '../../../../../daemon/adapters/storage/keyed-serial-executor.ts';
 import { StorageResumeRepository } from '../../../../../daemon/adapters/session/resume/storage-resume-repository.ts';
+import { unsettledSessions } from '../../../../../daemon/lib/ferrets/session-document.ts';
+import { moveIntentOf } from '../../../../../daemon/lib/session/resume/unrevived-relaunch.ts';
+import { buildInterruptedMoves } from '../../../../../daemon/modules/interrupted-moves.ts';
 import { buildInterruptedLaunches } from '../../../../../daemon/modules/interrupted-launches.ts';
 import { INTERRUPTED_LAUNCH_REASON } from '../../../../../daemon/lib/session/resume/index.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
@@ -19,7 +22,13 @@ const sid = (n: number): string => `mw7bp88g-${n.toString(16).padStart(8, '0')}`
 /** A world with one document per `[id, status, stateAt]`, every pane gone unless `alive` names it. */
 async function world(
   sessions: readonly (readonly [string, string, string])[],
-  options: { alive?: readonly string[]; gone?: boolean | 'unavailable'; cap?: number } = {},
+  options: {
+    alive?: readonly string[];
+    gone?: boolean | 'unavailable';
+    cap?: number;
+    /** The ids the registry says are not stopped (default: all of them). */
+    live?: readonly string[];
+  } = {},
 ) {
   const opened = await memoryStorage();
   for (const [id, status] of sessions) {
@@ -30,8 +39,14 @@ async function world(
   const history: { ferret: string; type: string; data: Readonly<Record<string, unknown>> }[] = [];
   const log = new RecordingLog();
   const launching = new Set<string>();
+  const reads: string[] = [];
+  const repository = new StorageResumeRepository(opened.storage);
   const pass = buildInterruptedLaunches({
-    repository: new StorageResumeRepository(opened.storage),
+    repository: {
+      read: async id => (reads.push(id), await repository.read(id)),
+      transition: async (id, change) => await repository.transition(id, change),
+    },
+    live: () => (options.live ?? sessions.map(([id]) => id)).map(parseSessionId),
     serial: new KeyedSerialExecutor(),
     gate: { launching: id => launching.has(id) },
     record: ferret => records.get(ferret),
@@ -47,7 +62,7 @@ async function world(
   });
   const statusOf = async (id: string): Promise<unknown> =>
     ((await opened.storage.readState(parseSessionId(id))) as { status?: unknown } | undefined)?.status;
-  return { pass, statusOf, history, log, launching, opened };
+  return { pass, statusOf, history, log, launching, opened, reads };
 }
 
 describe('the interrupted-launch pass after a restart', () => {
@@ -129,6 +144,25 @@ describe('the interrupted-launch pass after a restart', () => {
     should([await w.statusOf(a), await w.statusOf(b)]).deepEqual(['running', 'stopped']);
   });
 
+  it('should read only the sessions the registry says are not stopped, and still settle every launch among them', async () => {
+    // Arrange: 200 ended ferrets and two live ones, one of them left `starting` by the restart.
+    const ended = Array.from({ length: 200 }, (_, n) => [sid(1000 + n), 'stopped', BEFORE_BOOT] as const);
+    const cut = sid(2000);
+    const fine = sid(2001);
+    const w = await world([...ended, [cut, 'starting', BEFORE_BOOT], [fine, 'running', BEFORE_BOOT]], {
+      live: [cut, fine],
+    });
+
+    // Act
+    const outcome = await w.pass.run();
+
+    // Assert: the interrupted launch is found and failed; the 200 ended sessions' documents were never read
+    should(outcome.failed).deepEqual([cut]);
+    should(await w.statusOf(cut)).equal('failed');
+    should(w.reads.filter(id => id !== cut && id !== fine)).deepEqual([]);
+    should(w.reads.length).be.belowOrEqual(4);
+  });
+
   it('should settle at most one pass cap of launches and name how many it left for the next boot', async () => {
     // Arrange
     const ids = Array.from({ length: 5 }, (_, n) => sid(10 + n));
@@ -146,5 +180,68 @@ describe('the interrupted-launch pass after a restart', () => {
     should((await Promise.all(ids.map(w.statusOf))).filter(status => status === 'starting')).have.length(2);
     should(w.history).have.length(3);
     should(JSON.stringify(w.log.lines)).containEql('"left":2');
+  });
+});
+
+describe('the interrupted-move pass after a restart', () => {
+  it('should still put back a config a crash left naming the target beside a STOPPED record (the pass reads every config)', async () => {
+    // Arrange: the registry says the ferret is stopped on runtime "source", its config.json names "target" and carries the intent.
+    const id = sid(3000);
+    const opened = await memoryStorage();
+    await opened.storage.writeConfig(parseSessionId(id), {
+      ...sessionConfig(id, { name: id, cwd: '/work', mode: 'auto', agent: 'target' }),
+      pendingMove: moveIntentOf(sessionConfig(id, { agent: 'source' }), {
+        from: 'source',
+        to: 'target',
+        at: BEFORE_BOOT,
+      }),
+    });
+    await opened.storage.writeState(parseSessionId(id), sessionState(id, { status: 'stopped', turn: 1 }));
+    const pass = buildInterruptedMoves({
+      storage: opened.storage,
+      serial: new KeyedSerialExecutor(),
+      record: () => ({ runtime: 'source' }),
+      bootedAtMs: BOOT,
+      history: async () => undefined,
+      log: new RecordingLog(),
+    });
+
+    // Act
+    const outcome = await pass.run();
+
+    // Assert
+    should(outcome.rolledBack).deepEqual([id]);
+    should(((await opened.storage.readConfig(parseSessionId(id))) as { agent?: unknown }).agent).equal('source');
+  });
+});
+
+describe('which sessions a boot pass reads', () => {
+  it('should skip a session ended in both the registry and the index, and keep one either of them says is unsettled', () => {
+    // Arrange: the registry holds a, b, c, d; the index holds a, b, c, e (e has no registry record)
+    const registry = new Map<string, 'stopped' | 'working'>([
+      [sid(1), 'stopped'], // ended in both: skipped
+      [sid(2), 'stopped'], // crash between the registry's stopped and the document's: the index still says starting
+      [sid(3), 'working'], // live in the registry
+      [sid(4), 'working'], // live, not indexed yet
+    ]);
+    const indexed = [
+      { id: parseSessionId(sid(1)), status: 'stopped' },
+      { id: parseSessionId(sid(2)), status: 'starting' },
+      { id: parseSessionId(sid(3)), status: 'failed' },
+      { id: parseSessionId(sid(5)), status: 'created' }, // an orphan document: no registry record
+      { id: parseSessionId(sid(6)), status: 'completed' }, // an orphan, ended
+    ];
+
+    // Act
+    const found = unsettledSessions(
+      {
+        list: () => [...registry].map(([id, state]) => ({ id: ferretId(id), state })),
+        get: id => (registry.has(id) ? { state: registry.get(id)! } : undefined),
+      },
+      indexed,
+    );
+
+    // Assert
+    should([...found].sort()).deepEqual([sid(2), sid(3), sid(4), sid(5)]);
   });
 });

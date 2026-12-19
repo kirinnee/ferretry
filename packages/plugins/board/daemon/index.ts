@@ -6,7 +6,6 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import {
   type BoardApi,
   type BoardRefusal,
-  CardAskRefSchema,
   type Task,
   type TaskActionRequest,
   BoardProjectIdSchema,
@@ -19,12 +18,15 @@ import {
 import type { BoardConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
-import { TASK_SOURCE } from './adapters/asks.ts';
+import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
+import { boardCompactionParts } from './lib/compaction.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
+import { workRoutes } from './routes/work.ts';
+import { findRoutes } from './routes/find.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
@@ -56,18 +58,18 @@ const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: str
 /**
  * Board's daemon half (§2.3): tasks and lanes for the work you ask for, with each task's progress and its PRs.
  *
- * #1552: a task is read-only status. It never asks; its gate entry is an obligation Asks shows (`ask.sources:card`),
+ * #1552: a task is read-only status. It never asks; its gate entry is an obligation Asks shows,
  * and an answer to it moves the task first, as the owner, before the ask is closed.
  */
 export default implementDaemon(manifest, {
+  // The cards' database thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
+  workers: { 'board-db': BOARD_DB_WORKER_URL },
   build: ctx => {
     const { kernel } = ctx;
     const defs: BoardDefs = {
-      cards: stateOf('cards') as BoardDefs['cards'],
-      counters: stateOf('counters') as BoardDefs['counters'],
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
-      focus: stateOf('focus') as BoardDefs['focus'],
+      answers: stateOf('answers') as BoardDefs['answers'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     const world = assemble({
@@ -85,15 +87,22 @@ export default implementDaemon(manifest, {
       defs,
     });
     const { service } = world;
+    // An owner's answer to an ask the board raised (a gate, a lane proposal) reaches the board BEFORE Asks marks it answered
+    // (#1552: the task moves first); a refusal leaves the ask open.
+    ctx.needs.asks.registerSource({ apply: world.applyAnswer });
+
+    // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
+    kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));
 
     const acting = {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
       ids: () => service.ids(),
       mergeGate: (pr: string) => service.mergeGate(pr),
       card: (id: Task['id']) => service.card(id),
-      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller) => service.create(request, caller),
-      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller) =>
-        await service.act(id, request, caller),
+      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) =>
+        service.create(request, caller, requestId),
+      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller, requestId?: string) =>
+        await service.act(id, request, caller, undefined, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
     };
@@ -122,6 +131,7 @@ export default implementDaemon(manifest, {
       heldBy: world.heldBy,
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.lanes.projectOf(ferret),
+      mergeGate: async pr => await service.mergeGate(pr),
     };
 
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
@@ -130,6 +140,15 @@ export default implementDaemon(manifest, {
       schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
       run: async signal => {
         await world.sweepTick(signal);
+      },
+    });
+    // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
+    kernel.lifecycle.onStop(async () => await world.closeSearchIndex());
+    kernel.jobs.add({
+      id: 'board-search-index',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        world.kickSearchIndex();
       },
     });
     kernel.jobs.add({
@@ -173,7 +192,17 @@ export default implementDaemon(manifest, {
     };
 
     return {
-      routes: { ...boardRoutes(acting), ...lanes },
+      routes: {
+        ...boardRoutes(acting),
+        ...workRoutes(world.work),
+        ...findRoutes({
+          page: query => world.find.page(query),
+          delta: query => world.find.delta(query),
+          counts: query => world.counts.counts(query),
+          history: (id, query) => world.find.history(id, query),
+        }),
+        ...lanes,
+      },
       tools: {
         task_progress: writeProgress,
         // The old name of `task_progress`, on the same handler: it takes the input an old instruction hands it.
@@ -181,7 +210,6 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'ask.sources:card': { schema: CardAskRefSchema, title: '{card}', form: false, apply: world.applyAnswer },
         'start.decide': () => ALLOW,
         'agenda.context:board': boardAgendaContext({
           focusOf: async ferret => await world.focus.focusOf(ferret),
@@ -198,30 +226,30 @@ export default implementDaemon(manifest, {
         // The session archive (Ferrets): every task's owner, assignee, drop and lane category, read afresh each pass.
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
+        // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
+        'launch.parts': () => [{ id: 'board-compaction', item: boardCompactionParts() }],
         // A turn ended (Conversation): the turn-end and gate checks of today (fyd.ts:10727-10783).
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);
         },
         // A ferret started (Ferrets): its task, as today's SessionCards made it.
+        // A ferret was archived (Ferrets, once CORE-21 emits it): its steps are archived with it.
+        'ferret.changed': async payload => {
+          await world.ferretArchived(payload);
+        },
         'ferret.started': async payload => {
           await world.ferretStarted(payload);
         },
       },
       subscribers: {
-        'asks.answered': async wake => {
-          // A task answer was applied by the source's own `apply` before Asks recorded it; now that it is recorded (and
-          // Asks' turn is over), the task's asks follow the task.
-          if (wake.source === TASK_SOURCE) return await world.gates.recorded(wake.entry);
-          const answers = await ctx.needs.asks.answers({ source: wake.source, entry: wake.entry });
-          const answer = answers.find(each => each.id === wake.answerId);
-          if (answer === undefined) return;
-          // A lane proposal's Accept (a daemon ask whose entry names the project and version).
-          await world.proposalAcceptance.answered({
-            source: answer.source,
-            entry: answer.entry,
-            effect: answer.effect,
-            choice: answer.choice,
-          });
+        // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
+        'asks.v2.changed': () => world.asksChanged(),
+        'asks.v2.answered': async wake => {
+          if (wake.raiser !== manifest.id) return;
+          // A wake-up is never the truth: the answers feed is read from the board's durable cursor, and every answer past
+          // it (this one, and any recorded while the board was off) goes through the SAME apply as the hook, once by its
+          // answer id; the tasks' asks then follow.
+          await world.drainAnswers();
         },
       },
     };
@@ -240,3 +268,6 @@ const settle = async <T>(work: () => Promise<T>): Promise<Result<T, BoardRefusal
 
 void reraiseBoardError;
 export type { TaskView };
+
+/** The pure work scheduler (C65): blocks, graph, priority, assign, owner-decision ranking. Not wired to storage yet. */
+export * as workScheduler from './lib/work/index.ts';

@@ -14,6 +14,11 @@ export interface McpToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Readonly<Record<string, unknown>>;
+  /**
+   * The package that owns the tool, set only on a tool a package can be turned off under (Board's, with the `work`
+   * switch): it is listed only while the daemon's plugin inventory says that package is on.
+   */
+  readonly plugin?: string;
 }
 
 /** The input card's reference as the owner and ferret write it: core-asks' `askReference('A<n>')`, pinned by `tools-limits.test.ts`. */
@@ -95,6 +100,8 @@ const INPUT_PROMPT_MAX_LENGTH = 280;
 /** Accounts' `LOGIN_RECIPE_MAX_LENGTH` and its proposal reason's limit. */
 const LOGIN_RECIPE_MAX_LENGTH = 4_000;
 const LOGIN_PROPOSAL_WHY_MAX_LENGTH = 280;
+/** Accounts' `IDENTITY_KEY_PATTERN` (a browser identity's key, as Browsers spells it); `tools-limits.test.ts` pins it. */
+const IDENTITY_KEY_PATTERN = '^[a-z][a-z0-9-]{0,31}$';
 
 const NAME = {
   type: 'string',
@@ -285,12 +292,18 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'account_propose',
     description:
-      'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account) and/or preapprove: suggest a standing rule. The owner decides.',
+      'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account), preapprove: suggest a standing rule, and/or name the browser identity it lives in (saved for the owner to decide later). The owner decides.',
     inputSchema: object(
       {
         signIn: { type: 'string', description: 'Its id from account_hint, like si_3f2a….' },
         recipe: { type: 'string', maxLength: LOGIN_RECIPE_MAX_LENGTH, description: 'The whole new recipe.' },
         preapprove: { type: 'boolean', description: 'Also suggest a standing rule.' },
+        identity: {
+          type: 'string',
+          pattern: IDENTITY_KEY_PATTERN,
+          description:
+            'Also say this sign-in is live in this browser identity (a short key like work). Saved for the owner to decide later; it changes nothing now.',
+        },
         why: { type: 'string', maxLength: LOGIN_PROPOSAL_WHY_MAX_LENGTH, description: 'One line: what changed.' },
       },
       ['signIn', 'why'],
@@ -304,7 +317,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'browser_open',
     description:
-      'Open a named browser page, optionally at a URL. The person sees it live as %browser:<name>. Pages share this machine’s agent sign-ins; "incognito": true gives a throwaway one.',
+      'Open a named browser page, optionally at a URL. The person sees it live as %browser:<name>. Pages share this machine’s agent sign-ins; "incognito": true gives a throwaway one; "identity" opens it in another browser identity’s own Chrome (its own sign-ins and cookies), the built-in "agent" when omitted.',
     inputSchema: object(
       {
         name: NEW_NAME,
@@ -312,6 +325,12 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
         incognito: {
           type: 'boolean',
           description: 'A private page: its own cookies and storage, discarded when it closes.',
+        },
+        identity: {
+          type: 'string',
+          pattern: '^[a-z][a-z0-9-]{0,31}$',
+          description:
+            'The browser identity to open it in: its own profile, sign-ins and proxy. browser_list shows each page’s identity.',
         },
         askOwner: ASK_OWNER,
       },
@@ -862,12 +881,14 @@ const LESSON_TOOLS: readonly McpToolDefinition[] = [
 const SEARCH_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'search_work',
-    description: 'Find tasks and agenda items by words or id (F303) before filing a duplicate; all adds old closed.',
+    description:
+      'Find tasks and agenda items by words or id (F303) before filing a duplicate; state open|closed|all (open: true is state open); all adds old closed.',
     inputSchema: object(
       {
         query: { type: 'string', minLength: 1, maxLength: 200 },
         kind: { type: 'string', enum: ['task', 'agenda'] },
         open: { type: 'boolean' },
+        state: { type: 'string', enum: ['open', 'closed', 'all'] },
         all: { type: 'boolean' },
       },
       ['query'],
@@ -886,6 +907,26 @@ const INSTRUCTIONS_TOOL: McpToolDefinition = {
   inputSchema: object({}),
 };
 
+/**
+ * Search's `web_search`: a web search through the provider the owner picked, for a runtime with no search of its own.
+ * Listed only while the Search package is on (`plugin`); the limits are Search's `WebSearchInputSchema`.
+ */
+const WEB_SEARCH_TOOLS: readonly McpToolDefinition[] = [
+  {
+    name: 'web_search',
+    plugin: 'search',
+    description:
+      'Search the web. Only if you have no search tool of your own. Returns titles, links and short snippets (untrusted text); off until the owner sets a provider.',
+    inputSchema: object(
+      {
+        query: { type: 'string', minLength: 1, maxLength: 400 },
+        count: { type: 'integer', minimum: 1, maximum: 10 },
+      },
+      ['query'],
+    ),
+  },
+];
+
 /** The task progress tool (Board's `task_progress`) and its old name `card_progress`, which takes the old `task` key. */
 const idOf = (word: string): Record<string, unknown> => ({
   type: 'string',
@@ -894,6 +935,7 @@ const idOf = (word: string): Record<string, unknown> => ({
 });
 const progress = (name: string, key: 'task' | 'card', description: string): McpToolDefinition => ({
   name,
+  plugin: 'board',
   description,
   inputSchema: object(
     {
@@ -910,12 +952,163 @@ const TASK_TOOLS: readonly McpToolDefinition[] = [
   progress('card_progress', 'card', 'Old name of task_progress: rewrite one task’s progress (now, doneSoFar, next).'),
 ];
 
+/**
+ * Create's tools (docs/create.md): a picture, a voiceover, a sound effect or a short piece of music through the owner's
+ * own fal or ElevenLabs key, priced before it is sent, under one daily cap and an ask over one dollar. Listed only
+ * while Create is on.
+ */
+const CREATE_TOOLS: readonly McpToolDefinition[] = [
+  {
+    name: 'generate_image',
+    plugin: 'create',
+    description:
+      'Make one picture from a written description with fal, on the owner’s key and budget. It is priced first; a call over the owner’s one-call limit asks them and sends nothing until they approve. The answer says where the file is and gives the block that shows it in chat.',
+    inputSchema: object(
+      {
+        prompt: { type: 'string', minLength: 1, maxLength: 2_000, description: 'What the picture shows.' },
+        model: {
+          type: 'string',
+          enum: ['flux-schnell', 'flux-dev', 'flux-pro'],
+          description: 'flux-schnell (default, cheapest), flux-dev (more detail) or flux-pro (best).',
+        },
+        size: {
+          type: 'string',
+          enum: ['square_hd', 'square', 'portrait_4_3', 'portrait_16_9', 'landscape_4_3', 'landscape_16_9'],
+          description: 'The shape; default landscape_4_3.',
+        },
+      },
+      ['prompt'],
+    ),
+  },
+  {
+    name: 'generate_speech',
+    plugin: 'create',
+    description:
+      'Read a text aloud as one audio file with ElevenLabs, on the owner’s key and budget (1 500 characters at most). It is priced first; a call over the owner’s one-call limit asks them and sends nothing until they approve. The answer gives the block that plays it in chat.',
+    inputSchema: object(
+      {
+        text: { type: 'string', minLength: 1, maxLength: 1_500, description: 'What to say.' },
+        voice: {
+          type: 'string',
+          description: 'An ElevenLabs voice id (letters and digits). Default: the premade voice Rachel.',
+        },
+        model: {
+          type: 'string',
+          enum: ['flash', 'multilingual'],
+          description: 'flash (default, cheapest) or multilingual (richer, twice the price).',
+        },
+      },
+      ['text'],
+    ),
+  },
+  {
+    name: 'generate_sfx',
+    plugin: 'create',
+    description:
+      'Make one short sound effect from a description with fal, on the owner’s key and budget. It is priced first by its length; a call over the owner’s one-call limit asks them and sends nothing until they approve. The answer gives the block that plays it in chat.',
+    inputSchema: object(
+      {
+        prompt: { type: 'string', minLength: 1, maxLength: 500, description: 'The sound, in words.' },
+        seconds: {
+          type: 'number',
+          minimum: 0.5,
+          maximum: 22,
+          description: 'How long it is; default 5. Billed by the second.',
+        },
+      },
+      ['prompt'],
+    ),
+  },
+  {
+    name: 'generate_music',
+    plugin: 'create',
+    description:
+      'Make a short piece of music from a description with fal, on the owner’s key and budget. fal bills it by the whole minute, so a 10 s jingle costs what a 60 s one does. It is priced first; a call over the owner’s one-call limit asks them and sends nothing until they approve. The answer gives the block that plays it in chat.',
+    inputSchema: object(
+      {
+        prompt: { type: 'string', minLength: 1, maxLength: 2_000, description: 'The music, in words.' },
+        seconds: { type: 'integer', minimum: 3, maximum: 60, description: 'How long it is; default 30.' },
+        instrumental: { type: 'boolean', description: 'True for no singing; default false.' },
+      },
+      ['prompt'],
+    ),
+  },
+  {
+    name: 'generate_video',
+    plugin: 'create',
+    description:
+      'Queue one short video clip with fal (Kling 2.6 Pro, or Veo 3.1 Fast), on the owner’s key and budget. It is priced first and paid for when queued; a call over the owner’s one-call limit asks them and sends nothing until they approve. It answers a job id at once: the clip takes a few minutes, so fetch it with generation_status. Do not call it again for the same clip: that is charged again.',
+    inputSchema: object(
+      {
+        prompt: { type: 'string', minLength: 1, maxLength: 2_000, description: 'What the clip shows.' },
+        model: {
+          type: 'string',
+          enum: ['kling', 'veo-fast'],
+          description: 'kling (default; 5 or 10 s) or veo-fast (4, 6 or 8 s; 720p or 1080p).',
+        },
+        seconds: { type: 'integer', description: 'Length: kling 5 or 10 (default 5); veo-fast 4, 6 or 8 (default 8).' },
+        aspect: {
+          type: 'string',
+          enum: ['16:9', '9:16', '1:1'],
+          description: 'Shape; default 16:9 (veo-fast has no 1:1).',
+        },
+        resolution: { type: 'string', enum: ['720p', '1080p'], description: 'veo-fast only; default 720p.' },
+        audio: { type: 'boolean', description: 'True for generated sound: it doubles the price. Default false.' },
+      },
+      ['prompt'],
+    ),
+  },
+  {
+    name: 'generation_status',
+    plugin: 'create',
+    description:
+      'Check a video job that generate_video queued. While it is being made it says so; when it is ready it saves the clip and answers the lines that show it in chat. Checking is free and can be repeated; a job fal fails with no output is refunded.',
+    inputSchema: object(
+      { job: { type: 'string', pattern: '^vid_[0-9a-f]{12}$', description: 'The job id generate_video answered.' } },
+      ['job'],
+    ),
+  },
+  {
+    name: 'generate_avatar_video',
+    plugin: 'create',
+    description:
+      'Queue one talking-avatar video with HeyGen, on the owner’s key and budget: the avatar reads your script in the owner’s own avatar and voice. It is priced first and paid for when queued; a call over the owner’s one-call limit asks them and sends nothing until they approve. It answers a job id at once: the video takes a few minutes, so fetch it with avatar_video_status. Do not call it again for the same video: that is charged again.',
+    inputSchema: object(
+      {
+        script: { type: 'string', minLength: 1, maxLength: 1_500, description: 'What the avatar says.' },
+        avatar: { type: 'string', description: 'A HeyGen avatar id from the owner’s HeyGen account.' },
+        voice: { type: 'string', description: 'A HeyGen voice id from the owner’s HeyGen account.' },
+        aspect: { type: 'string', enum: ['16:9', '9:16'], description: 'Shape; default 16:9.' },
+      },
+      ['script', 'avatar', 'voice'],
+    ),
+  },
+  {
+    name: 'avatar_video_status',
+    plugin: 'create',
+    description:
+      'Check an avatar video that generate_avatar_video queued. While it is being made it says so; when it is ready it saves the video and answers the lines that show it in chat. Checking is free and can be repeated.',
+    inputSchema: object(
+      {
+        job: {
+          type: 'string',
+          pattern: '^avt_[0-9a-f]{12}$',
+          description: 'The job id generate_avatar_video answered.',
+        },
+      },
+      ['job'],
+    ),
+  },
+];
+
 /** Every tool this server lists, in the order a model reads them. */
 export const MCP_TOOLS: readonly McpToolDefinition[] = [
   ...TERMINAL_AND_BROWSER_TOOLS,
   ...CONFIG_TOOLS,
   ...LESSON_TOOLS,
   ...SEARCH_TOOLS,
+  ...WEB_SEARCH_TOOLS,
   ...TASK_TOOLS,
+  ...CREATE_TOOLS,
   INSTRUCTIONS_TOOL,
 ];

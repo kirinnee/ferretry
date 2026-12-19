@@ -1,0 +1,677 @@
+import { createHash } from 'node:crypto';
+import { type ApiActor, ferretOf, isHumanAdminActor, parseActor } from '@ferretry/core-gate/contract';
+import {
+  answerWhenChanged,
+  type ApiResponse,
+  type CallContext,
+  decodeParameter,
+  jsonResponse,
+  NoEffectError,
+  queryValue,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
+import { InstantSchema } from '@ferretry/std';
+import { z, ZodError } from 'zod';
+import {
+  type AgendaActionRequest,
+  AgendaActionRequestSchema,
+  AgendaIdSchema,
+  type AgendaItem,
+  type AgendaResponse,
+  type AgendaSnapshot,
+  isMachineAgendaId,
+  readsAgendaHeaders,
+  type ResolvedAgendaItem,
+} from '../../../contract/index.ts';
+import { agendaListSnapshot, listedBoard } from '../../../contract/snapshot/agenda-list.ts';
+import {
+  AgendaConversationPageSchema,
+  AgendaConversationQuerySchema,
+  type AgendaVersionList,
+} from '../../../contract/snapshot/agenda-versions.ts';
+import {
+  AskConflictError,
+  AskForbiddenError,
+  encodeOffset,
+  AskNotFoundError,
+  AskQueryError,
+  AskRefusedError,
+  NOTICE_BUZZ_URGENCY,
+  WARDEN_RAISER,
+  AskDocumentSchema,
+  type AnswerInput,
+  type AskKind,
+  type RaiseInput,
+} from '../../../contract/v2/index.ts';
+import { lintAgendaWriting } from '../agenda/writing-lint.ts';
+import type { AsksService } from '../service.ts';
+import { AskUnavailableError } from '../store/ports.ts';
+import type { AskDb } from '../store/rows.ts';
+import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import { parseBody } from './body.ts';
+import { GONE_ACTIONS, gone } from './gone.ts';
+import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
+import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
+
+/** What the routes read of the daemon beyond the store: who exists, who leads whom, the focus task. */
+export interface AskRouteContext {
+  readonly sessions: { has(ferret: string): Promise<boolean> };
+  readonly subFerrets: SubFerretDirectory;
+  readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
+  readonly reach: FerretReach;
+}
+
+/** How many closed asks a board read carries (v4's `MAX_AGENDA_RESOLUTIONS`). */
+const CLOSED_LIMIT = 100;
+/** One wire fragment of a conversation entry (UTF-16 units). */
+
+type Call = CallContext;
+
+/** The most child pages a conversation's message count walks (of up to 100 messages each): the count is bounded, never a drain. */
+const COUNT_PAGES = 5;
+
+/** How many messages a thread holds, counted over at most {@link COUNT_PAGES} child pages; `truncated` when the thread goes on past them (the count is then a floor). */
+async function countMessages(
+  asks: ReturnType<AsksService['view']>,
+  id: string,
+): Promise<{ total: number; truncated: boolean }> {
+  let total = 0;
+  let cursor: string | undefined;
+  for (let pages = 0; pages < COUNT_PAGES; pages += 1) {
+    const page = await asks.child(id as never, 'messages', { limit: 100, ...(cursor === undefined ? {} : { cursor }) });
+    total += page.rows.length;
+    if (page.next === null) return { total, truncated: false };
+    cursor = page.next;
+  }
+  return { total, truncated: true };
+}
+
+/** The same body for an ask that is not there and one the caller may not know of: no existence oracle. */
+const notThere = (): never => {
+  throw new NoEffectError(404, 'agenda item not found', 'not-found');
+};
+
+/** The path's ferret id, decoded; the machine agenda is not a ferret. */
+function pathFerret(call: Call): string {
+  const decoded = decodeParameter(call.params.get('ferretId') ?? '');
+  if (decoded === undefined)
+    throw new NoEffectError(400, 'the ferret id in the path is not usable', 'invalid_session_id');
+  if (isMachineAgendaId(decoded))
+    throw new NoEffectError(404, 'the machine agenda is available only at /v1/machine/agenda', 'not-found');
+  return decoded;
+}
+
+function pathAsk(call: Call): string {
+  const parsed = AgendaIdSchema.safeParse(decodeParameter(call.params.get('id') ?? ''));
+  if (!parsed.success) throw new NoEffectError(400, 'the item id in the path is not an agenda id', 'invalid');
+  return parsed.data;
+}
+
+/**
+ * Who is acting, as the store names them: a ferret by its id, the host's admin token as `host`, a paired device as
+ * `device:<holder>`. Anything else is refused: unrecognised provenance never inherits the owner's authority.
+ */
+export function actorId(call: Call): string {
+  const ferret = ferretOf(call);
+  if (ferret !== undefined) return ferret;
+  const actor = call.actor as ApiActor | undefined;
+  const { kind, id } = parseActor(actor ?? '');
+  if (kind === 'device' && id !== undefined && id.trim() !== '')
+    return `device:${call.credential?.tokenClass === 'device' ? String(call.credential.principal.holder) : id}`;
+  if (isHumanAdminActor(actor)) return 'host';
+  throw new NoEffectError(403, 'agenda mutations require established human or session provenance', 'forbidden');
+}
+
+/**
+ * The id the kernel keeps a request once by; a client always sends one, so a missing one is a fresh one. One that is present but
+ * unusable is refused: a silent fresh id would turn the client's retry into a second ask.
+ */
+const requestIdOf = (call: Call): string => {
+  const header = call.request.headers.get('x-fy-request-id');
+  if (header == null) return crypto.randomUUID();
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/u.test(header))
+    throw new NoEffectError(400, 'x-fy-request-id must be 1 to 128 letters, digits or _ . : -', 'invalid_request_id');
+  return header;
+};
+
+const STATUS: Readonly<Record<string, number>> = {
+  ask_changed: 409,
+  stale: 409,
+  closed: 409,
+  full: 409,
+  busy: 409,
+  source_refused: 409,
+  source_busy: 409,
+  source_timeout: 503,
+  invalid: 400,
+};
+
+/** A store or domain refusal as its HTTP answer. */
+function refusal(error: unknown): never {
+  if (error instanceof NoEffectError) throw error;
+  if (error instanceof AskNotFoundError) return notThere();
+  if (error instanceof AskForbiddenError) throw new NoEffectError(403, error.message, 'forbidden');
+  if (error instanceof AskConflictError) throw new NoEffectError(409, error.message, error.code);
+  if (error instanceof AskQueryError) throw new NoEffectError(400, error.message, 'invalid');
+  if (error instanceof AskRefusedError) throw new NoEffectError(STATUS[error.code] ?? 409, error.message, error.code);
+  if (error instanceof AskUnavailableError) throw new NoEffectError(503, error.message, 'unavailable');
+  if (error instanceof ZodError)
+    throw new NoEffectError(400, `the request is invalid — ${error.issues.map(i => i.message).join('; ')}`, 'invalid');
+  throw error;
+}
+
+/**
+ * Whether the caller may read `board` at all: the owner and a device read every board; a ferret reads its own and its sub-ferrets'
+ * (self or a lead chain). A reach that cannot answer counts as no: a lineage that cannot be read is no lineage.
+ */
+async function mayRead(ctx: AskRouteContext, call: Call, board: string): Promise<boolean> {
+  const caller = ferretOf(call);
+  return caller === undefined || (await ctx.reach.mayTouch(caller, board).catch(() => false));
+}
+
+/**
+ * What a ferret caller reads of an item, resolved once per row. An `archived` row (closed and old) is served to a READ
+ * (`reading`: show, versions, conversation) and is "not there" to an act, which closed asks refuse anyway.
+ */
+async function readable(
+  ctx: AskRouteContext,
+  call: Call,
+  board: string,
+  row: AskDb | undefined,
+  reading = false,
+): Promise<{ readonly row: AskDb; readonly cover: Cover } | undefined> {
+  // A board the caller may not read answers like an absent id (no existence oracle), before the row is even looked at.
+  if (!(await mayRead(ctx, call, board))) return undefined;
+  if (row === undefined || (row.state === 'archived' && !reading) || !onBoard(row, board)) return undefined;
+  const cover = await coverOf(ctx.reach, ferretOf(call), board, row);
+  return cover === 'omit' ? undefined : { row, cover };
+}
+
+const shown = (found: { row: AskDb; cover: Cover }): AskDb =>
+  found.cover === 'project' ? projectedRow(found.row) : found.row;
+
+const itemOfRow = (
+  row: AskDb,
+  now: string,
+  dismissers?: Dismissers,
+  notes?: Dismissers,
+): AgendaItem | ResolvedAgendaItem => (row.state === 'open' ? itemOf(row, now) : resolvedOf(row, dismissers, notes));
+
+/** A board as the CALLER reads it: every ask through the one visibility rule, so no route has a copy of it. */
+async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, ferret: string, now: string) {
+  // A ferret that may not read this board reads exactly what a board with no asks reads like.
+  const { open, closed } = (await mayRead(ctx, call, ferret))
+    ? await service.board(ferret, CLOSED_LIMIT)
+    : { open: [], closed: [] };
+  const rows = [...open, ...closed];
+  const covers = await Promise.all(rows.map(async row => await coverOf(ctx.reach, ferretOf(call), ferret, row)));
+  const keep = (row: AskDb): AskDb | undefined => {
+    const cover = covers[rows.indexOf(row)];
+    return cover === 'omit' ? undefined : cover === 'project' ? projectedRow(row) : row;
+  };
+  // An input card's words about its target stay on the one-item read: a board never carries the secret's name.
+  const bare = (row: AskDb): AskDb => (row.kind === 'input' ? { ...row, context: null } : row);
+  const visible = (list: readonly AskDb[]): AskDb[] => list.flatMap(row => keep(row) ?? []).map(bare);
+  const seen = [...visible(open), ...visible(closed)];
+  const updatedAt =
+    seen.reduce(
+      (newest, row) =>
+        row.raised_at > newest
+          ? row.raised_at
+          : (row.closed_at ?? row.raised_at) > newest
+            ? (row.closed_at ?? row.raised_at)
+            : newest,
+      '',
+    ) || now;
+  const shownClosed = visible(closed);
+  const dismissers = await service.dismissers(shownClosed.filter(row => row.state === 'dismissed').map(row => row.id));
+  const notes = await service.closeNotes(
+    shownClosed.filter(row => row.close_reason !== null && row.raiser !== WARDEN_RAISER).map(row => row.id),
+  );
+  return snapshotOf(ferret, visible(open), shownClosed, now, updatedAt, dismissers, notes);
+}
+
+const servedList = (call: Call, snapshot: AgendaSnapshot) =>
+  readsAgendaHeaders(call.request.headers) ? agendaListSnapshot(snapshot) : snapshot;
+
+/** The answer a request's words carry, as the store's answer for that kind of ask. */
+function answerOf(
+  response: AgendaResponse | undefined,
+  note: string | undefined,
+  askVersion: number | undefined,
+): AnswerInput {
+  const version = askVersion === undefined ? {} : { version: askVersion };
+  const words = note === undefined || note.trim() === '' ? {} : { text: note.trim() };
+  if (response === undefined) return { effect: 'done', ...words, ...version };
+  switch (response.kind) {
+    case 'permission':
+      return { effect: response.decision, ...words, ...version };
+    case 'multiple-choice':
+      return { effect: 'choose', choice: response.choice, ...words, ...version };
+    case 'answer-review':
+      return response.verdict === 'good'
+        ? { effect: 'good', ...words, ...version }
+        : { effect: 'clarify', text: response.clarification, ...version };
+    case 'form':
+      return {
+        effect: 'done',
+        values: Object.fromEntries(
+          response.answers.map(entry => [
+            entry.id,
+            Array.isArray(entry.picked) ? entry.picked.join(', ') : entry.picked,
+          ]),
+        ),
+        ...words,
+        ...version,
+      };
+    default:
+      return { effect: 'clarify', text: response.answer, ...version };
+  }
+}
+
+/** The v2 kind a request asks for: the `kind` it names, else the one its ask implies. */
+function kindOf(request: Extract<AgendaActionRequest, { action: 'add' }>): AskKind {
+  if (request.notice === true) return 'notice';
+  const named = request.kind;
+  if (named !== undefined) return named === 'info' ? 'notice' : (named as AskKind);
+  switch (request.ask?.kind) {
+    case 'permission':
+      return 'permission';
+    case 'multiple-choice': {
+      const labels = request.ask.options.map(option => option.label.trim().toLowerCase());
+      return labels.length === 2 && labels.includes('yes') && labels.includes('no') ? 'yesno' : 'choice';
+    }
+    case 'answer-review':
+      return 'review';
+    case 'task':
+      return 'task';
+    default:
+      return request.fields === undefined ? 'reply' : 'form';
+  }
+}
+
+/** The situation, the facts around it and what was decided or is still open, as the one context a v2 ask carries. */
+function contextOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { context?: string } {
+  const parts = [
+    request.premise,
+    request.context === null ? undefined : request.context,
+    request.decided === undefined ? undefined : `Decided: ${request.decided}`,
+    request.stillOpen === undefined ? undefined : `Still open: ${request.stillOpen}`,
+  ].filter((part): part is string => part !== undefined && part.trim() !== '');
+  return parts.length === 0 ? {} : { context: parts.join('\n\n') };
+}
+
+/** The ferret's own tabs, with the main tab and the full picture written as the first two. */
+function tabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { tabs?: { name: string; body: string }[] } {
+  const tabs = [
+    ...(request.whereWeAre === undefined ? [] : [{ name: 'Where we are', body: request.whereWeAre }]),
+    ...(request.body === undefined ? [] : [{ name: 'Full picture', body: request.body }]),
+    ...(request.tabs ?? []).map(tab => ({ name: tab.name, body: tab.body })),
+  ];
+  return tabs.length === 0 ? {} : { tabs };
+}
+
+/**
+ * The per-ferret agenda routes, answered from `asks.sqlite` (A1b-1): `/v1/ferrets/:ferretId/agenda…`. They are the projection of
+ * the machine's one agenda onto the v4 snapshot the app and `fy agenda` still read (until G1). Every call that names an ask
+ * checks it is on THIS ferret's board first, and answers a stranger exactly as it answers an id that was never raised.
+ *
+ * `service` acts as the `asks` transport: `by` is the actor the route resolved, believed by the store for every verb Asks'
+ * own routes carry (`TRANSPORT_VERBS.asks`). The store's own rules (owner or lead answers, the raiser's close, a ferret raises
+ * only as itself) are the last word; the route adds board membership, visibility and sub-ferret limits in front of them.
+ */
+export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { now(): string }) {
+  const asks = service.view('asks');
+  const guarded =
+    (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
+    async call => {
+      pathFerret(call);
+      try {
+        return await handle(call);
+      } catch (error) {
+        return refusal(error);
+      }
+    };
+
+  const snapshotFor = async (call: Call, ferret: string) => await boardOf(ctx, service, call, ferret, clock.now());
+
+  /** A write by a ferret is to its own board only; the owner and a device write any board. */
+  const requireOwnBoard = (call: Call, ferret: string): void => {
+    const caller = ferretOf(call);
+    if (caller !== undefined && caller !== ferret)
+      throw new NoEffectError(403, 'a ferret writes only its own agenda', 'forbidden');
+  };
+
+  const list: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const build = async (): Promise<ApiResponse> =>
+      jsonResponse(servedList(call, listedBoard(await snapshotFor(call, ferret))));
+    // A ferret reads a board cut by whose asks it may see (lineage), which no store version names: only the owner's and a
+    // device's read is conditional (the app's poll).
+    if (ferretOf(call) !== undefined) return await build();
+    const version = (await asks.find({ in: `ferret:${ferret}`, limit: 1 })).version;
+    const tag = `"${createHash('sha256')
+      .update(JSON.stringify([ferret, version, readsAgendaHeaders(call.request.headers)]))
+      .digest('base64url')}"`;
+    return await answerWhenChanged(call.request, tag, build);
+  });
+
+  const item: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const found = await readable(ctx, call, ferret, await service.row(pathAsk(call)), true);
+    if (found === undefined) return notThere();
+    const notes = found.row.raiser === WARDEN_RAISER ? undefined : await service.closeNotes([found.row.id]);
+    return jsonResponse(itemOfRow(shown(found), clock.now(), await service.dismissers([found.row.id]), notes));
+  });
+
+  const conversation: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const query = AgendaConversationQuerySchema.safeParse({
+      index: queryValue(call.request, 'index'),
+      offset: queryValue(call.request, 'offset'),
+      version: queryValue(call.request, 'version'),
+    });
+    if (!query.success)
+      throw new NoEffectError(
+        400,
+        'conversation cursor must use nonnegative integers and a positive version',
+        'invalid',
+      );
+    const id = pathAsk(call);
+    const found = await readable(ctx, call, ferret, await service.row(id), true);
+    if (found === undefined) return notThere();
+    // A Warden ask's conversation is not a ferret's to read; the page of an empty thread is what it gets.
+    const { index, offset } = query.data;
+    const warden = found.cover === 'project';
+    const { total, truncated } = warden ? { total: 0, truncated: false } : await countMessages(asks, id);
+    // The entry is ONE child page of one row, read by its key: a message's `seq` is its index plus one (messages are never
+    // deleted), so the cursor after `index` names the message at `index`, whatever a child page holds. No thread is drained.
+    const read = warden
+      ? undefined
+      : await asks.child(id as never, 'messages', { limit: 1, cursor: encodeOffset(index) });
+    const entry = read?.rows[0];
+    // With no message at `index` the page is the end of the thread, which only a count that was not cut short can vouch for.
+    const outside = entry === undefined ? truncated || index !== total || offset !== 0 : offset > entry.text.length;
+    if (outside) throw new NoEffectError(400, 'conversation cursor is outside the thread', 'invalid');
+    // A cut-short count is a floor (`truncated`): the page still says it, and the message is served.
+    const counted = { total: Math.max(total, index + 1), ...(truncated ? { truncated: true as const } : {}) };
+    if (entry === undefined) return jsonResponse(AgendaConversationPageSchema.parse({ total, index, offset }));
+    // A message is at most 2 KiB (the store's cap), so it is always one page: the cursor only walks from message to message.
+    const text = entry.text.slice(offset);
+    const by =
+      entry.who === 'host' || entry.who.startsWith('device:')
+        ? 'owner'
+        : entry.who === found.row.from_ferret
+          ? 'ferret'
+          : 'daemon';
+    const next = read?.next === null ? undefined : { index: index + 1, offset: 0 };
+    return jsonResponse(
+      AgendaConversationPageSchema.parse({
+        ...counted,
+        index,
+        offset,
+        entry: { at: entry.at, by, text: text === '' ? ' ' : text, via: 'answer' },
+        ...(next === undefined ? {} : { next }),
+      }),
+    );
+  });
+
+  const versionBy = (row: AskDb): 'owner' | 'ferret' | 'daemon' =>
+    row.raised_by === 'agent' ? 'ferret' : row.raised_by === 'human' ? 'owner' : 'daemon';
+
+  const versions: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const id = pathAsk(call);
+    const found = await readable(ctx, call, ferret, await service.row(id), true);
+    if (found === undefined) return notThere();
+    const kept = found.cover === 'project' ? [] : (await asks.child(id as never, 'versions', { limit: 200 })).rows;
+    const latest = kept.at(-1)?.v ?? 0;
+    const closed = found.row.state !== 'open';
+    const body: AgendaVersionList = {
+      sessionId: ferret,
+      id,
+      latest,
+      versions: kept.map(each => ({
+        version: each.v,
+        at: each.at,
+        by: versionBy(found.row),
+        change: each.v === 1 ? 'created' : 'edited',
+        lifecycle: closed && each.v === latest ? 'addressed' : 'active',
+      })),
+    };
+    return jsonResponse(body);
+  });
+
+  const version: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const id = pathAsk(call);
+    const number = Number(decodeParameter(call.params.get('version') ?? ''));
+    if (!Number.isSafeInteger(number) || number < 1)
+      throw new NoEffectError(400, 'the version in the path is not a version number', 'invalid');
+    const found = await readable(ctx, call, ferret, await service.row(id), true);
+    if (found === undefined) return notThere();
+    const kept = (await service.versionContent(id, number)) as
+      | { at: string; content: Record<string, unknown> }
+      | undefined;
+    if (kept === undefined) return notThere();
+    // A Warden ask a ferret may read is the same fixed sentences in every version: what the investigator wrote is never kept in view.
+    if (found.cover === 'project') kept.content = {};
+    const c = kept.content as {
+      title?: string;
+      why?: string;
+      recommendation?: string;
+      howToResolve?: string;
+      context?: string;
+      options?: unknown;
+    };
+    const row = shown(found);
+    const then: AskDb = {
+      ...row,
+      title: c.title ?? row.title,
+      why: c.why ?? row.why,
+      recommendation: c.recommendation ?? row.recommendation,
+      how_to_resolve: c.howToResolve ?? row.how_to_resolve,
+      context: c.context ?? row.context,
+      options_json: c.options === undefined ? row.options_json : JSON.stringify(c.options),
+    };
+    const latest = (await asks.child(id as never, 'versions', { limit: 200 })).rows.at(-1)?.v ?? number;
+    const closed = found.row.state !== 'open' && number === latest;
+    return jsonResponse({
+      version: number,
+      at: kept.at,
+      by: versionBy(found.row),
+      change: number === 1 ? 'created' : 'edited',
+      lifecycle: closed ? 'addressed' : 'active',
+      item: closed
+        ? resolvedOf(then, await service.dismissers([found.row.id]))
+        : itemOf({ ...then, state: 'open', closed_at: null }, clock.now()),
+    });
+  });
+
+  const seen: RouteHandler = guarded(async call => {
+    pathFerret(call);
+    pathAsk(call);
+    // Seen marks are not kept in 5.0 (the store has no place for a device's last-seen version): the app tolerates it.
+    return { status: 204, headers: new Map(), body: '' };
+  });
+
+  const replies: RouteHandler = guarded(async () => gone('held replies'));
+
+  const apply: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const raw = await parseBody(
+      call.request,
+      z.looseObject({ action: z.string().optional(), confirms: z.unknown().optional() }),
+    );
+    const by = actorId(call);
+    requireOwnBoard(call, ferret);
+    const meta = { requestId: requestIdOf(call), by };
+    // The ferret's own words to the owner (`fy agenda answer`): the one thing an `edit` may still carry.
+    if (raw.action === 'edit') {
+      const words = Object.keys(raw).filter(key => key !== 'action' && key !== 'id');
+      const said = raw as { id?: unknown; questionAnswer?: unknown };
+      if (
+        words.length === 1 &&
+        words[0] === 'questionAnswer' &&
+        typeof said.id === 'string' &&
+        typeof said.questionAnswer === 'string'
+      )
+        return await say(call, ferret, said.id, said.questionAnswer, meta);
+    }
+    // A removed verb is 410 whatever its body says: an old client's fields must not turn "gone" into "invalid".
+    if (raw.action !== undefined && (GONE_ACTIONS as readonly string[]).includes(raw.action))
+      return gone(`"${raw.action}"`);
+    if (raw.confirms !== undefined) return gone('"--confirms"');
+    const parsed = AgendaActionRequestSchema.safeParse(raw);
+    if (!parsed.success)
+      throw new NoEffectError(
+        400,
+        `the request body is invalid — ${parsed.error.issues.map(i => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ')}`,
+        'invalid_request',
+      );
+    const request = parsed.data;
+    if (request.action === 'add') return await add(call, ferret, request, meta);
+    const row = await service.row(request.id);
+    // Visibility FIRST: a stranger's ask answers like an absent one, whatever the verb.
+    const found = await readable(ctx, call, ferret, row);
+    if (found === undefined) return notThere();
+    const target = found.row;
+    const ref = request.id as never;
+    const own = ferretOf(call) !== undefined && target.from_ferret === by;
+    if (request.action === 'resolve') {
+      if (target.kind === 'input')
+        throw new NoEffectError(
+          400,
+          'an input is answered in its own form: open it and type the value there',
+          'use_input_form',
+        );
+      if (own)
+        await asks.close(
+          ref,
+          { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
+          meta,
+        );
+      else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
+    } else if (request.action === 'dismiss') {
+      await asks.close(
+        ref,
+        { reason: own ? 'withdrawn' : 'dismissed', ...(request.note === undefined ? {} : { note: request.note }) },
+        meta,
+      );
+    } else if (request.action === 'snooze') {
+      await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
+    } else {
+      await asks.snooze(ref, { until: null }, meta);
+    }
+    return jsonResponse(await snapshotFor(call, ferret));
+  });
+
+  /** The ferret's own words on the ask it raised: a message the owner reads above the ask; nothing else changes. */
+  async function say(
+    call: Call,
+    ferret: string,
+    id: string,
+    words: string,
+    meta: { requestId: string; by: string },
+  ): Promise<ApiResponse> {
+    const found = await readable(ctx, call, ferret, await service.row(id));
+    if (found === undefined) return notThere();
+    const text = words.trim();
+    if (text === '') throw new NoEffectError(400, 'say the answer: a few words, not nothing', 'invalid');
+    await service.say(id as never, text, meta);
+    return jsonResponse(await snapshotFor(call, ferret));
+  }
+
+  async function add(
+    call: Call,
+    ferret: string,
+    request: Extract<AgendaActionRequest, { action: 'add' }>,
+    meta: { requestId: string; by: string },
+  ): Promise<ApiResponse> {
+    const caller = ferretOf(call);
+    if (!(await ctx.sessions.has(ferret).catch(() => false)))
+      throw new NoEffectError(404, 'no such ferret', 'not-found');
+    if (caller !== undefined) {
+      const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
+      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+    }
+    const kind = kindOf(request);
+    const focused = caller === undefined ? null : await ctx.focus.focusOf(ferret).catch(() => null);
+    const task = request.task?.id ?? focused?.id;
+    const input: RaiseInput = {
+      kind,
+      title: request.subject,
+      why: request.why,
+      howToResolve: request.howToResolve,
+      ...contextOf(request),
+      ...(request.recommendation === undefined
+        ? {}
+        : {
+            recommendation: [request.recommendation.decision, request.recommendation.why]
+              .filter(part => part !== undefined)
+              .join(' — ')
+              .slice(0, 2_048),
+          }),
+      ...tabsOf(request),
+      // `fy notify --buzz` is a notice that asks for the phone: its urgency is the line Access buzzes from.
+      ...(kind === 'notice' && request.ping === true ? { urgency: NOTICE_BUZZ_URGENCY } : {}),
+      ...(kind === 'choice' && request.ask?.kind === 'multiple-choice'
+        ? {
+            options: request.ask.options.map(option => ({
+              label: option.label,
+              ...(option.description === undefined ? {} : { description: option.description }),
+            })),
+          }
+        : {}),
+      ...(kind === 'form' && request.fields !== undefined ? { fields: request.fields } : {}),
+      about:
+        task === undefined ? { kind: 'ferret', ref: ferret } : ({ kind: 'task', ref: task } as RaiseInput['about']),
+      ...(caller === undefined ? { raisedBy: 'human' } : { raisedBy: 'agent', from: caller }),
+    } as RaiseInput;
+    const ref = await asks.raise(input, meta);
+    const snapshot = await snapshotFor(call, ferret);
+    const created = snapshot.items.find(each => each.id === ref);
+    const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);
+    return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
+  }
+
+  /** The item as the one document its raiser or the owner edits: `fy agenda show --yaml`. */
+  const documentRead: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const by = actorId(call);
+    const id = pathAsk(call);
+    if ((await readable(ctx, call, ferret, await service.row(id))) === undefined) return notThere();
+    const read = await service.document(by, id as never);
+    return read === undefined ? notThere() : jsonResponse(read);
+  });
+
+  /** Replaces the open item with the document (`fy agenda patch --file`): read-before-write by its etag, once per request id. */
+  const documentWrite: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const document = await parseBody(call.request, AskDocumentSchema);
+    const by = actorId(call);
+    requireOwnBoard(call, ferret);
+    const id = pathAsk(call);
+    if ((await readable(ctx, call, ferret, await service.row(id))) === undefined) return notThere();
+    const { etag, changed } = await service.patch('asks', id as never, document, { requestId: requestIdOf(call), by });
+    const after = await service.row(id);
+    const warnings =
+      after === undefined || ferretOf(call) === undefined || after.state !== 'open'
+        ? []
+        : lintAgendaWriting(itemOf(after, clock.now()));
+    return jsonResponse({ etag, changed, ...(warnings.length === 0 ? {} : { warnings }) });
+  });
+
+  return {
+    'GET /v1/ferrets/:ferretId/agenda/:id': item,
+    'GET /v1/ferrets/:ferretId/agenda': list,
+    'POST /v1/ferrets/:ferretId/agenda': apply,
+    'GET /v1/ferrets/:ferretId/agenda/:id/document': documentRead,
+    'PUT /v1/ferrets/:ferretId/agenda/:id': documentWrite,
+    'GET /v1/ferrets/:ferretId/agenda/:id/conversation': conversation,
+    'GET /v1/ferrets/:ferretId/agenda/:id/versions': versions,
+    'GET /v1/ferrets/:ferretId/agenda/:id/versions/:version': version,
+    'PUT /v1/ferrets/:ferretId/agenda/:id/seen': seen,
+    'POST /v1/ferrets/:ferretId/agenda/replies': replies,
+  } as const;
+}

@@ -32,7 +32,7 @@ type Seal = { readonly present: false } | { readonly present: true; readonly fin
 
 /** How many entries a tree seal describes before it refuses to claim knowledge. A bound on work, not on memory. */
 const MAX_SEAL_ENTRIES = 200_000;
-/** How large a file may be before its seal rests on size and time rather than content. */
+/** Larger files have no seal: size and time alone cannot prove their bytes are ours. */
 const MAX_DIGEST_BYTES = 4 * 1024 * 1024;
 const PERMISSION_BITS = 0o7777;
 
@@ -42,6 +42,8 @@ interface JournalEntryBase {
   folder?: string;
   /** Set once the operation that claimed this path has finished writing it. */
   seal?: Seal;
+  /** Private replacement evidence; promoted to `seal` only after the operation successfully publishes it. */
+  copySeal?: Seal;
 }
 
 type JournalEntry = JournalEntryBase &
@@ -136,8 +138,15 @@ export class FileMutationJournal implements MutationJournal {
         continue;
       }
       await this.#sameFolder(entry);
-      entry.seal = await this.#identify(entry.path);
+      entry.seal = entry.copySeal ?? (await this.#identify(entry.path));
     }
+  }
+
+  async sealCopy(target: string, staged: string): Promise<void> {
+    const entry = this.#entries.findLast(candidate => candidate.path === target);
+    if (entry === undefined) throw new Error(`no capture for ${target}`);
+    await this.#sameFolder(entry);
+    entry.copySeal = await this.#identify(staged);
   }
 
   /** What `target` holds. A tree is summarised by everything beneath it; a file by its bytes too. */
@@ -145,10 +154,9 @@ export class FileMutationJournal implements MutationJournal {
     const found = await this.disk.lstat(target);
     if (found === undefined) return { present: false };
     if (found.kind === 'file') {
-      const digest =
-        found.size > MAX_DIGEST_BYTES
-          ? `unhashed:${found.size}`
-          : new Bun.CryptoHasher('sha256').update(await this.disk.readBytes(target, MAX_DIGEST_BYTES)).digest('hex');
+      const bytes = await this.disk.readBytes(target, MAX_DIGEST_BYTES + 1);
+      if (bytes.length > MAX_DIGEST_BYTES) return { present: true, fingerprint: undefined };
+      const digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
       return { present: true, fingerprint: `${fingerprintOf('', found)}:${digest}` };
     }
     if (found.kind !== 'directory') return { present: true, fingerprint: fingerprintOf('', found) };
@@ -172,6 +180,11 @@ export class FileMutationJournal implements MutationJournal {
       walk.visited += 1;
       const relative = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
       hasher.update(`${fingerprintOf(relative, entry)}\n`);
+      if (entry.kind === 'file') {
+        const bytes = await this.disk.readBytes(`${directory}/${entry.name}`, MAX_DIGEST_BYTES + 1);
+        if (bytes.length > MAX_DIGEST_BYTES) return true;
+        hasher.update(new Bun.CryptoHasher('sha256').update(bytes).digest('hex'));
+      }
       if (entry.kind === 'directory' && (await this.#summarise(`${directory}/${entry.name}`, relative, hasher, walk)))
         return true;
     }
@@ -208,6 +221,24 @@ export class FileMutationJournal implements MutationJournal {
     const backup = `${dirname(target)}/${BACKUP_PREFIX}${randomUUID()}`;
     await this.disk.rename(target, backup);
     return record({ kind: 'restore', path: target, backup, ...base });
+  }
+
+  /**
+   * Undo ONE capture: the entry moved aside goes back under its name, and the journal forgets it. The name must still be
+   * free (nothing arrives at a captured name but this batch); a name that is taken fails the apply and its rollback
+   * decides, as every other surprise does.
+   */
+  async keep(target: string): Promise<void> {
+    const index = this.#entries.findLastIndex(candidate => candidate.path === target);
+    const entry = this.#entries[index];
+    if (entry?.kind !== 'restore') return;
+    await this.#sameFolder(entry);
+    if ((await this.disk.lstat(entry.path)) !== undefined) {
+      throw new Error(`refusing to put back ${entry.path}: something arrived at the name after it was captured`);
+    }
+    await this.disk.rename(entry.backup, entry.path);
+    this.#entries.splice(index, 1);
+    this.#captured.delete(target);
   }
 
   /**
@@ -383,17 +414,18 @@ export class FileMutationJournal implements MutationJournal {
     if (found.kind !== 'directory') {
       throw new Error(`refusing to remove ${target}: this apply created a directory and it is no longer one`);
     }
-    // Taken out of the live tree first, then judged empty: the root removes a tree whole, so the emptiness is decided
-    // on a folder nobody can reach by its old name, and a folder with anything in it goes back where it was.
-    const aside = `${dirname(target)}/${DISPLACED_PREFIX}${randomUUID()}`;
-    await this.disk.rename(target, aside);
-    if ((await this.disk.entries(aside)).length === 0) {
-      await this.disk.remove(aside);
-      return;
+    // One `rmdir`: the root checks emptiness and removes in the same call, so nothing is ever moved aside, there is
+    // no window between a look and the removal, and a folder holding anything (a place the kernel pins by identity, such
+    // as `fleet/homes`, included) is refused `not_empty` and left exactly where it was.
+    try {
+      await this.disk.remove(target, { onlyIfEmpty: true });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'root refused: not_empty') {
+        throw new Error(`refusing to remove ${target}: this apply created it but it is no longer empty`, {
+          cause: error,
+        });
+      }
+      throw error;
     }
-    await this.disk.rename(aside, target).catch(() => {
-      this.#displaced.push({ path: target, movedTo: aside });
-    });
-    throw new Error(`refusing to remove ${target}: this apply created it but it is no longer empty`);
   }
 }

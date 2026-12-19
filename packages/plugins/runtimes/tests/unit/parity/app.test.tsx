@@ -12,6 +12,7 @@
  * list, so the model set screens stand in for today's component screens here. The tabs' own behaviour is in the suites
  * under `tests/unit/app/features/fleet/`.
  */
+import { chooseStarting as choose, closeBox, labelOf, openBox, optionsOpen, shownBy } from '../support/select-box.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
@@ -47,17 +48,15 @@ import {
   text,
 } from '../app/features/fleet/components/view-support.tsx';
 
-/** Agent runtimes (the default's candidates), one plain runtime, on a machine whose default is `claude-default`. */
+/** Four runtimes, on a machine whose default is `claude-default`. */
 const LISTED: readonly RuntimeView[] = [
-  runtime({ name: 'claude-default', agent: true }),
+  runtime({ name: 'claude-default' }),
   runtime({
     name: 'claude-work',
-    agent: true,
     credential: { id: 'claude-work', store: 'ferretry', label: 'work', status: 'ready' },
   }),
   runtime({
     name: 'codex-kirin',
-    agent: true,
     harness: 'codex',
     credential: { id: 'codex', store: 'host', status: 'ready' },
   }),
@@ -158,23 +157,29 @@ describe('the Runtimes Settings tab the half builds', () => {
       'codex-kirin',
       'claude-plain',
     ]);
-    expect(text(root, '[data-add-runtime]')).toBe('Add runtime');
+    expect(text(root, '[data-add-runtime]')).toBe('Advanced');
     expect(text(root, '[data-runtime-card="claude-default"] [data-runtime-default-badge]')).toBe('Default');
     const control = must(root.querySelector('[data-default-runtime]'), 'the default runtime control');
     expect(control.textContent).toContain('Default for new agents');
     expect(text(control, '[data-default-runtime-hint]')).toBe('Used when a start names no runtime.');
-    const select = must(control.querySelector<HTMLSelectElement>('[data-default-runtime-select]'), 'the select');
-    expect([...select.options].map(option => option.value)).toEqual(['claude-default', 'claude-work', 'codex-kirin']);
-    expect(select.value).toBe('claude-default');
+    const select = must(control.querySelector('[data-default-runtime-select]'), 'the select');
+    await openBox(select);
+    expect(optionsOpen().map(labelOf)).toEqual([
+      'Claude · signed in on this machine (personal) — claude-default',
+      'Claude · Claude.ai sign-in (work)',
+      'Codex · signed in on this machine',
+      'Claude · signed in on this machine (personal) — claude-plain',
+    ]);
+    await closeBox(select);
+    expect(shownBy(select)).toBe('Claude · signed in on this machine (personal) — claude-default');
     expect(control.querySelector('[data-change-submit]')).toBeNull();
     // Picking another one shows the apply panel, never a save by itself.
-    await interact(() => {
-      select.value = 'claude-work';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await choose(select, 'Claude · Claude.ai sign-in (work)');
     await settle();
     expect(text(control, '[data-change-submit]')).toBe('Save default runtime');
-    expect(text(control, '[data-default-runtime-undo]')).toBe('Keep claude-default');
+    expect(text(control, '[data-default-runtime-undo]')).toBe(
+      'Keep Claude · signed in on this machine (personal) — claude-default',
+    );
 
     // S-0206: the ⋯ menu on a row offers Make default, Rename and a destructive Remove.
     const trigger = must(
@@ -215,7 +220,7 @@ describe('the Runtimes Settings tab the half builds', () => {
     const dialog = must(document.querySelector('[data-runtime-dialog="rename"]'), 'the rename dialog');
     expect(dialog.getAttribute('role')).toBe('dialog');
     expect(dialog.getAttribute('aria-modal')).toBe('true');
-    expect(text(dialog, 'h2')).toBe('Rename codex-kirin');
+    expect(text(dialog, 'h2')).toBe('Rename Codex · signed in on this machine');
     expect(must(document.querySelector('[data-runtime-dialog-scrim]'), 'the scrim').getAttribute('aria-label')).toBe(
       'Close without renaming',
     );
@@ -237,19 +242,22 @@ describe('the Runtimes Settings tab the half builds', () => {
       interact,
     );
     const removal = must(document.querySelector('[data-runtime-dialog="remove"]'), 'the remove dialog');
-    expect(text(removal, 'h2')).toBe('Remove codex-kirin?');
+    expect(text(removal, 'h2')).toBe('Remove Codex · signed in on this machine?');
     expect(text(removal, '[data-runtime-remove-impact]')).toContain('2 ferrets are running on it.');
     expect([...removal.querySelectorAll('[data-runtime-running] li')].map(row => row.textContent)).toEqual([
       'Fisher' + 'Claude Code',
       'Otter' + 'Claude Code',
     ]);
-    const target = must(removal.querySelector<HTMLSelectElement>('[data-runtime-move-target]'), 'the move target');
-    expect([...target.options].map(option => option.value)).toEqual([
-      '',
-      'claude-default',
-      'claude-work',
-      'claude-plain',
+    const target = must(removal.querySelector('[data-runtime-move-target]'), 'the move target');
+    await openBox(target);
+    // Targets read in the words a person uses (the same words the list shows), never by stored name.
+    expect(optionsOpen().map(labelOf)).toEqual([
+      'Leave them running here',
+      'Claude · signed in on this machine (personal) — claude-default',
+      'Claude · Claude.ai sign-in (work)',
+      'Claude · signed in on this machine (personal) — claude-plain',
     ]);
+    await closeBox(target);
     expect(text(removal, '[data-runtime-dialog-cancel]')).toBe('Cancel');
     expect(must(removal.querySelector('[data-change-submit]'), 'the Remove button').textContent).toContain('Remove');
   });
@@ -265,9 +273,8 @@ describe('a runtime page on the Runtimes tab', () => {
 
     // S-0209: the page itself, its name, back link, actions and Launch.
     const page = must(root.querySelector('[data-runtime-page="claude-agent"]'), 'the runtime page');
-    expect(text(page, 'h3')).toBe('claude-agent');
+    expect(text(page, 'h3')).toBe('Claude · signed in on this machine (personal) — Agent work profile');
     expect(text(page, '[data-page-back]')).toBe('Runtimes');
-    expect(page.textContent).toContain('Agent runtime');
     expect(page.querySelector('[data-runtime-rename="claude-agent"]')).not.toBeNull();
     expect(page.querySelector('[data-runtime-remove="claude-agent"]')).not.toBeNull();
     expect(page.querySelector('[data-runtimes-tab]')).toBeNull();
@@ -290,7 +297,7 @@ describe('the runtime picker above the composer', () => {
   it('S-0207 the runtime-picker panel draws the model choices as a menu with the current one checked, focused first, and moved by the arrow keys, Home, End and Enter', async () => {
     expect(manifest.ui?.panels?.find(entry => entry.id === 'runtime-picker')?.slot).toBe('composer.tools');
     const catalog = {
-      harness: 'claude-code',
+      harness: 'claude',
       source: 'wrapper-inventory',
       choices: [
         { value: 'claude-opus-5', label: 'Opus 5', description: 'The big one', isDefault: true, reasoningEfforts: [] },
@@ -642,37 +649,23 @@ describe('the Model sets tab', () => {
 });
 
 describe('the machine-setup views the half builds (the first run’s steps and Export settings)', () => {
-  it('S-0024 the Start page draws two cards (never full width), only for its own step; the old steps are gone', async () => {
+  it('S-0024 the first run has ONE page, "Bring your setup over?", and it draws only for its own step', async () => {
     await at('/d/d1/onboarding/steps');
     const half = app.build?.({ manifest, client: daemon(LISTED) });
-    // r10 O8: "Bring your setup", "Name your runtimes" and "Agent controls" are no longer first-run steps.
-    expect(Object.keys(half?.panels ?? {}).filter(id => id.startsWith('onboarding-'))).toEqual(['onboarding-start']);
-    expect((manifest.onboarding ?? []).map(step => step.id)).toEqual(['start']);
-    const root = await draw<PanelProps>(
-      half?.panels['onboarding-start'],
-      { subject: 'runtimes.start' } as PanelProps,
-      r => r.querySelector('[data-choice]') !== null,
-      'the Start step drew its two cards',
-    );
-    const cards = [...root.querySelectorAll('[data-choice]')];
-    expect(cards.map(card => card.getAttribute('data-choice'))).toEqual(['fresh', 'clone']);
-    expect(cards.map(card => card.getAttribute('data-selected'))).toEqual(['true', 'false']);
-    // Nothing animates for the card chosen by default; only a card the person chooses plays it.
-    expect(root.querySelector('[data-pulse="true"]')).toBeNull();
-    await click(must(root.querySelector('[data-choice="clone"] input'), 'the copy card'));
-    expect(root.querySelector('[data-choice="clone"]')?.getAttribute('data-selected')).toBe('true');
-    expect(root.querySelector('[data-choice="fresh"]')?.getAttribute('data-selected')).toBe('false');
-    expect(root.querySelector('[data-pulse="true"]')?.getAttribute('data-choice')).toBe('clone');
+    // The start, import-choice, checklist, conversations, import-run and ready pages are one page now.
+    expect(Object.keys(half?.panels ?? {}).filter(id => id.startsWith('onboarding-'))).toEqual([
+      'onboarding-your-setup',
+    ]);
+    expect((manifest.onboarding ?? []).map(step => step.id)).toEqual(['your-setup']);
+    expect(manifest.ui?.panels?.find(panel => panel.id === 'onboarding-your-setup')?.slot).toBe('onboarding.step');
     // The step draws only for its own subject.
-    await view?.unmount();
-    view = null;
     const other = await draw<PanelProps>(
-      half?.panels['onboarding-start'],
+      half?.panels['onboarding-your-setup'],
       { subject: 'runtimes.import' } as PanelProps,
       () => true,
       'a step that is not its own draws nothing',
     );
-    expect(other.querySelector('[data-onboarding-step-body]')).toBeNull();
+    expect(other.querySelector('[data-your-setup]')).toBeNull();
   });
 
   it('S-0101 Export settings reads the files one by one, carries the valid ones and names the one it left out', async () => {
@@ -683,6 +676,10 @@ describe('the machine-setup views the half builds (the first run’s steps and E
       return 'blob:setup-export';
     };
     URL.revokeObjectURL = () => undefined;
+    // The download clicks a real <a href="blob:…">: happy-dom would navigate to about:blank and every later file in the
+    // process would read an address with no /d/<daemon> in it. The click is the browser's; this test only counts the save.
+    const realClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = () => undefined;
     try {
       await at('/d/d1/settings/runtimes/transfer');
       const half = app.build?.({
@@ -721,10 +718,15 @@ describe('the machine-setup views the half builds (the first run’s steps and E
       expect(listing).toContain('secrets: none');
       expect(listing).not.toContain('logins/work.yaml');
       expect(text(root, '[data-setup-note="export-left-out"]')).toContain('logins/work.yaml');
+      // E7b: the command that fixes a skipped file is drawn as code, not left in the warning's running text.
+      expect(
+        must(root.querySelector('[data-setup-note="export-left-out"] code'), 'the command as code').textContent,
+      ).toBe('fy config check');
       expect(saved.length).toBe(1);
     } finally {
       URL.createObjectURL = real.create;
       URL.revokeObjectURL = real.revoke;
+      HTMLAnchorElement.prototype.click = realClick;
     }
   });
 

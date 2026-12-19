@@ -22,7 +22,7 @@ const wrong = (): ReadFailure => ({ code: PULLS_CODES.github, message: 'GitHub a
 
 /**
  * CI data from GitHub's Actions and checks endpoints, through the one `GithubClient` (ETag reads, one rate budget), folded
- * into `CiRun`s by `lib/ci-timing.ts`. Logs are never read (the app links to them on GitHub).
+ * into `CiRun`s by `lib/ci-timing.ts`. A job's log is read by `log-route.ts`, through the account seam, never here.
  */
 export class CiReader {
   constructor(
@@ -88,6 +88,15 @@ export class CiReader {
     const jobs = await this.#jobs(scope, jobsPath);
     if (!jobs.ok) return jobs;
     return ok(buildRun(run, jobs.value, this.nowMs()));
+  }
+
+  /** One job with its steps (names, conclusions and times), for the log screen. */
+  async job(scope: CiScope, jobId: number): Promise<Result<ActionsJobInput, ReadFailure>> {
+    const path = `/repos/${scope.repo.owner}/${scope.repo.name}/actions/jobs/${jobId}`;
+    const read = await this.github.get({ project: scope.project, account: scope.account, path });
+    if (!read.ok) return read;
+    const job = readJob(read.value.body);
+    return job === undefined ? err(wrong()) : ok(job);
   }
 
   /** A run's jobs, following `Link` for at most three pages (the contract keeps 256 jobs). */

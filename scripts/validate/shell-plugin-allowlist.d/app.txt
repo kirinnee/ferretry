@@ -1,0 +1,20 @@
+# The app shell's couplings to a plugin that exist today (scripts/validate/shell-plugin-ratchet.ts). It only SHRINKS:
+# a new coupling is refused, and a removed one must delete its line here. One line per coupling: <kind> <file> <detail>.
+# Cuts that empty it: docs/standards/three-layer-architecture/index.md#shells-reach-plugins-only-through-generated-registries
+
+dep packages/app/package.json @ferretry/plugin-connections
+dep packages/app/package.json @ferretry/plugin-conversation
+dep packages/app/package.json @ferretry/plugin-layouts
+dep packages/app/package.json @ferretry/plugin-logins
+import packages/app/src/client/link-class.ts @ferretry/plugin-connections/contract
+import packages/app/src/fy-render/bounds.ts @ferretry/plugin-conversation/contract
+import packages/app/src/layout/daemon-layout.ts @ferretry/plugin-layouts/contract
+import packages/app/src/layout/layout.ts @ferretry/plugin-layouts/contract
+import packages/app/src/release/no-wait-sync.ts @ferretry/plugin-connections/contract
+import packages/app/src/theme/preferences.ts @ferretry/plugin-layouts/contract
+import packages/app/src/theme/tokens.ts @ferretry/plugin-layouts/contract
+import packages/app/src/theme/tokens.ts @ferretry/plugin-layouts/contract
+import packages/app/vite.config.ts ../plugins/connections/contract/hosted-directory.ts
+import packages/app/vite.config.ts ../plugins/conversation/app/vite-durian.ts
+import packages/app/vite.config.ts ../plugins/voice/app/vite-voice.ts
+script packages/app/package.json build

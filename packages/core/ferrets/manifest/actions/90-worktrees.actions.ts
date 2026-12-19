@@ -5,7 +5,34 @@ import { fragment } from '../kit.ts';
 
 export default fragment({
   routes: [
+    route('POST /v1/worktrees/move', {
+      minimum: 'operator',
+      caller: 'any',
+      capability: { capability: CAPABILITIES.filesystem, axis: 'configure' },
+      noStore: true,
+      audit: { skip: 'moving a checkout preserves its files and branch; the registry retains its ownership' },
+      guard: { none: 'answers the old and new checkout paths, no file contents' },
+    }),
+    route('POST /v1/worktrees/adopt', {
+      naturallyIdempotent: 'an already-adopted checkout is answered as it stands',
+      minimum: 'operator',
+      caller: 'any',
+      capability: { capability: CAPABILITIES.filesystem, axis: 'configure' },
+      noStore: true,
+      audit: { skip: 'adopting files ownership in the worktree registry, as creating a checkout does' },
+      guard: { none: 'answers the adopted checkout and its removal verdict, no file contents' },
+    }),
     // Managed worktrees (today's `mounts/worktrees.ts`); the removal check is a deeper literal than the collection.
+    // A paired device's use projection contains reachable checkouts under registered projects inside the owner's home.
+    // Full output, move offers and recovery require configure in the handler (`mounts/repo-list-gate.ts`).
+    route('GET /v1/worktrees/repo', {
+      minimum: 'operator',
+      caller: 'any',
+      capability: { capability: CAPABILITIES.filesystem, axis: 'use' },
+      noStore: true,
+      audit: { skip: 'the use projection is read-only; configure-authorized recovery retains its durable move intent' },
+      guard: { none: 'worktree paths, branches, heads and ferret ids of one repository, no file contents' },
+    }),
     // R-0211
     route('GET /v1/worktrees/removal', {
       minimum: 'operator',
@@ -17,6 +44,7 @@ export default fragment({
     }),
     // R-0411
     route('POST /v1/worktrees/remove', {
+      naturallyIdempotent: 'a checkout that is already removed is refused and nothing changes',
       minimum: 'operator',
       caller: 'any',
       capability: { capability: CAPABILITIES.filesystem, axis: 'configure' },
@@ -44,6 +72,11 @@ export default fragment({
     }),
   ],
   cli: [
+    verb('worktree adopt <path>', {
+      summary: 'track an existing linked checkout in place so it can be safely removed later',
+      args: [{ name: 'path', help: 'the existing linked worktree root' }],
+      options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
+    }),
     verb('worktree', {
       summary: 'inspect and remove the checkouts the daemon created for ferrets',
       args: [],
@@ -104,6 +137,7 @@ export default fragment({
         { flag: '--from-head', help: "start a new branch at the source checkout's current commit" },
         { flag: '--from <path>', help: 'the checkout to fork from; the current directory otherwise' },
         { flag: '--session <id>', help: 'the session that will own the new checkout' },
+        { flag: '--project <name>', help: "file the checkout in this registered project's folder of worktrees" },
         { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
       ],
     }),
@@ -116,6 +150,7 @@ export default fragment({
         { flag: '--from-head', help: "start a new branch at the source checkout's current commit" },
         { flag: '--from <path>', help: 'the checkout to fork from; the current directory otherwise' },
         { flag: '--session <id>', help: 'the session that will own the new checkout' },
+        { flag: '--project <name>', help: "file the checkout in this registered project's folder of worktrees" },
         { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
       ],
     }),

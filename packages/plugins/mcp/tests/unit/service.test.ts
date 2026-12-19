@@ -1,7 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { McpItem, SessionMcpServer } from '../../contract/index.ts';
+import { MCP_UNREACHABLE_NOTE, type McpItem, type SessionMcpServer } from '../../contract/index.ts';
 import type { McpFerretView } from '../../daemon/lib/inventory/service.ts';
+import type { McpChallengeProbe } from '../../daemon/lib/probe-challenge.ts';
 import { McpProjectFileError } from '../../daemon/lib/session/project-file.ts';
 import {
   type McpLoginProfile,
@@ -107,6 +108,7 @@ function service(
     folders?: { root: string; name?: string }[];
     files?: McpProjectFiles;
     login?: McpLoginTarget;
+    probe?: McpChallengeProbe;
   } = {},
 ): SessionMcpService {
   const views = options.views ?? [ferret('s1')];
@@ -118,6 +120,7 @@ function service(
     projectFolders: async () => options.folders ?? (options.roots ?? ['/work', '/work/repo/']).map(root => ({ root })),
     files: options.files ?? new FakeFiles(),
     login: options.login ?? login().login,
+    probe: options.probe ?? { challenge: async () => 'open' },
   });
 }
 
@@ -432,5 +435,111 @@ describe('adding to the login', () => {
       'orphan launches with the profile gone, which this machine does not have.',
     ]);
     should([raw.status, raw.code]).deepEqual([400, 'mcp_server_refused']);
+  });
+});
+
+describe('adding for every ferret (machine)', () => {
+  const asked = (answer: 'oauth' | 'open' | 'unreachable'): { probe: McpChallengeProbe; urls: string[] } => {
+    const urls: string[] = [];
+    return {
+      urls,
+      probe: {
+        challenge: async url => {
+          urls.push(url);
+          return answer;
+        },
+      },
+    };
+  };
+  const OPEN_URL: SessionMcpServer = { transport: 'url', url: 'https://mcp.example.com', oauth: false };
+
+  it('should write ONE item marked everywhere and touch no profile and no project file', async () => {
+    const target = login();
+    const files = new FakeFiles();
+    const added = await service({ login: target.login, files, probe: asked('open').probe }).addMachine({
+      name: 'docs',
+      server: OPEN_URL,
+    });
+
+    should(added).deepEqual({ scope: 'machine', name: 'docs', oauth: false });
+    should(target.calls.puts).deepEqual([
+      { name: 'docs', item: { url: 'https://mcp.example.com', everywhere: true }, create: true },
+    ]);
+    should(target.calls.layered).deepEqual([]);
+    should(files.writes).deepEqual([]);
+  });
+
+  it('should record auth: oauth when the address answers 401, whatever the person ticked', async () => {
+    const target = login();
+    const seen = asked('oauth');
+    const added = await service({ login: target.login, probe: seen.probe }).addMachine({
+      name: 'mobbin',
+      server: OPEN_URL,
+    });
+
+    should(added).deepEqual({ scope: 'machine', name: 'mobbin', oauth: true });
+    should(target.calls.puts[0]?.item).deepEqual({ url: 'https://mcp.example.com', auth: 'oauth', everywhere: true });
+    should(seen.urls).deepEqual(['https://mcp.example.com']);
+  });
+
+  it('should add an address it could not reach as typed, and SAY so in the preview and the add', async () => {
+    const target = login();
+    const seen = asked('unreachable');
+    const sut = service({ login: target.login, probe: seen.probe });
+    const preview = await sut.previewMachine({ name: 'docs', server: OPEN_URL });
+    const added = await sut.addMachine({ name: 'docs', server: OPEN_URL });
+
+    should(preview.note).equal(MCP_UNREACHABLE_NOTE);
+    should(added.note).equal(MCP_UNREACHABLE_NOTE);
+    should(preview.oauth).be.false();
+    should(target.calls.puts[0]?.item).deepEqual({ url: 'https://mcp.example.com', everywhere: true });
+  });
+
+  it('should not probe a command server, and keep its env, args and everywhere', async () => {
+    const target = login();
+    const seen = asked('oauth');
+    await service({ login: target.login, probe: seen.probe }).addMachine({
+      name: 'acme',
+      server: { ...COMMAND, env: { TOKEN: secretRef('ACME') } },
+    });
+
+    should(seen.urls).deepEqual([]);
+    should(target.calls.puts[0]?.item).deepEqual({
+      command: 'npx',
+      args: ['acme'],
+      env: { TOKEN: secretRef('ACME') },
+      everywhere: true,
+    });
+  });
+
+  it('should preview a replacement, every ferret the daemon knows (no runtime needed) and a sign-in', async () => {
+    const preview = await service({
+      views: [ferret('s1'), ferret('s2', { runtime: 'other' }), ferret('s3', { runtime: undefined })],
+      login: login({ items: ['mobbin'] }).login,
+      probe: asked('oauth').probe,
+    }).previewMachine({ name: 'mobbin', server: OPEN_URL });
+
+    should(preview).deepEqual({ scope: 'machine', replaces: true, ferrets: 3, oauth: true });
+  });
+
+  it('should refuse a raw secret before any probe or write, as every scope does', async () => {
+    const target = login();
+    const seen = asked('open');
+    const refused = await refusal(
+      service({ login: target.login, probe: seen.probe }).addMachine({
+        name: 'acme',
+        server: { ...COMMAND, env: { KEY: 'sk-live-1' } },
+      }),
+    );
+
+    should([refused.status, refused.code]).deepEqual([400, 'mcp_server_refused']);
+    should(target.calls.puts).deepEqual([]);
+    should(seen.urls).deepEqual([]);
+  });
+
+  it('should replace an item that exists, not create it', async () => {
+    const target = login({ items: ['docs'] });
+    await service({ login: target.login, probe: asked('open').probe }).addMachine({ name: 'docs', server: OPEN_URL });
+    should(target.calls.puts[0]?.create).be.false();
   });
 });

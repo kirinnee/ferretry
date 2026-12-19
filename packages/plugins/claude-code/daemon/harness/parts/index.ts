@@ -6,11 +6,14 @@
  */
 export * as deliver from './deliver.ts';
 export * as dialogs from './dialogs.ts';
+export * as draft from './draft.ts';
+export * as fork from './fork.ts';
 export * as history from './history.ts';
 export * as home from './home.ts';
 export * as identity from './identity.ts';
 export * as launchSettings from './launch-settings.ts';
 export * as lifecycle from './lifecycle.ts';
+export * as relocation from './relocation.ts';
 export * as runtimeSwitch from './runtime-switch.ts';
 export * as transcript from './transcript.ts';
 export * as usage from './usage.ts';

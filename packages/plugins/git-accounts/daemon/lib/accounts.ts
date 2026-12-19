@@ -1,7 +1,7 @@
 /**
  * The account book: who is connected (in the clear, `accounts.json`) and each account's token (sealed, `tokens.json`).
- * `token()` is the one place a token is read; it is handed to nothing but `GithubAccounts.api` and the device flow's
- * first look at `/user`, which put it on a request to `api.github.com` and let it go.
+ * `token()` is the one place a token is read; it is handed to nothing but `GitAccountsService.api` and the device flow's
+ * first look at "who am I", which put it on a request to the provider's API and let it go.
  */
 import type { StatePort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
@@ -12,15 +12,22 @@ import {
   type GitAccount,
   type GitAccountId,
   type GitAccountKeys,
+  type GitConnectedBy,
+  type GitProvider,
 } from '../../contract/index.ts';
+import { AccountLocks } from './account-locks.ts';
 
 export interface AccountFacts {
   readonly id: GitAccountId;
-  readonly githubId: number;
+  readonly provider: GitProvider;
+  readonly host: string;
+  readonly hostUserId: string;
   readonly login: string;
   readonly name?: string;
   readonly avatarUrl?: string;
   readonly scopes: readonly string[];
+  /** How it was connected; recorded so the screen can say how. */
+  readonly connectedBy?: GitConnectedBy;
 }
 
 export class AccountBook {
@@ -28,6 +35,7 @@ export class AccountBook {
     private readonly state: StatePort,
     private readonly tokens: SealedDocumentHandle,
     private readonly now: () => string,
+    private readonly locks = new AccountLocks(),
   ) {}
 
   async list(): Promise<readonly GitAccount[]> {
@@ -41,7 +49,28 @@ export class AccountBook {
   }
 
   /** Adds an account, or, for one already connected, replaces its token and facts and keeps its keys and date. */
-  async upsert(facts: AccountFacts, token: string): Promise<GitAccount> {
+  /**
+   * `keepExisting`: an account already filed is refused (409 `already_connected`), decided INSIDE the lock so two connects
+   * of one user cannot both pass the check.
+   */
+  upsert(facts: AccountFacts, token: string, options: { readonly keepExisting?: boolean } = {}): Promise<GitAccount> {
+    return this.locks.run(facts.id, () => this.#upsertLocked(facts, token, options.keepExisting === true));
+  }
+
+  async #upsertLocked(facts: AccountFacts, token: string, keepExisting: boolean): Promise<GitAccount> {
+    const account = await this.find(facts.id);
+    if (keepExisting && account !== undefined)
+      throw new ApiError(
+        409,
+        `@${account.login} is already connected${account.connectedBy === 'token' ? ' with a token' : ' by sign-in'}. Replace it to use this token instead.`,
+        GIT_ACCOUNT_CODES.alreadyConnected,
+      );
+    if (account?.keys.signing?.format === 'gpg' && !facts.scopes.includes('admin:gpg_key'))
+      throw new ApiError(
+        409,
+        'this account has a GPG key; reconnect with GPG consent or remove its signing key first',
+        GIT_ACCOUNT_CODES.keyRefused,
+      );
     const name = facts.id as SealedName;
     const before = await this.tokens.get(name);
     await this.tokens.put(name, token);
@@ -62,12 +91,14 @@ export class AccountBook {
       const before = accounts.find(account => account.id === facts.id);
       stored = {
         id: facts.id,
-        provider: 'github',
-        githubId: facts.githubId,
+        provider: facts.provider,
+        host: facts.host,
+        hostUserId: facts.hostUserId,
         login: facts.login,
         ...(facts.name === undefined ? {} : { name: facts.name }),
         ...(facts.avatarUrl === undefined ? {} : { avatarUrl: facts.avatarUrl }),
         scopes: [...facts.scopes],
+        ...(facts.connectedBy === undefined ? {} : { connectedBy: facts.connectedBy }),
         keys: before?.keys ?? {},
         createdAt: before?.createdAt ?? this.now(),
       };
@@ -93,7 +124,7 @@ export class AccountBook {
     if (!found) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
   }
 
-  /** The token, for the one caller that puts it on an `api.github.com` request. Never returned from a route. */
+  /** The token, for the one caller that puts it on a request to the provider's API. Never returned from a route. */
   async token(id: GitAccountId): Promise<string | undefined> {
     return await this.tokens.get(id as SealedName);
   }

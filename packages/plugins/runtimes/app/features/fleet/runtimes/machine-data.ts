@@ -136,3 +136,13 @@ export function useMachineDetail(
   );
   return [detail, open];
 }
+
+/**
+ * The page that is the add-runtime form for one tool (`#machines/<machine>/runtimes/add:<tool>`): another tab or plugin
+ * links to it to open the form with that tool picked. A runtime's own name never holds a colon, so it cannot be one.
+ */
+const ADD_RUNTIME_PREFIX = 'add:';
+
+/** The tool a page item asks the add-runtime form for, or `undefined` when it is a runtime's name (or none). */
+export const addRuntimeOf = (detail: string | null): string | undefined =>
+  detail?.startsWith(ADD_RUNTIME_PREFIX) === true ? detail.slice(ADD_RUNTIME_PREFIX.length) : undefined;

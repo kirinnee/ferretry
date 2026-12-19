@@ -2,10 +2,11 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { parseSessionId } from '../../../contract/index.ts';
 import type { ObservedHumanInput } from '../../../contract/index.ts';
-import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   EntriesRetractionProof,
   harnessEntries,
+  InterruptCauseLog,
   judgeWatchedSends,
   replyProofInEntries,
   replyProofInTail,
@@ -236,5 +237,83 @@ describe('a re-opened retraction settles only on the user record its new Enter w
       5_000,
     ).get('turn-007');
     should(verdict?.delivered?.key).equal(ANSWERED);
+  });
+});
+
+describe('review of PR 3357: the second repair binds to its own new record, never the original', () => {
+  const WORDS = "(voice) Let's just have a normal conversation. I'm at on three D now.";
+  const ORIGINAL = '2ad41ff5-0000-4000-8000-000000000001';
+  const SECOND = '2ad41ff5-0000-4000-8000-000000000002';
+  const THIRD = '2ad41ff5-0000-4000-8000-000000000003';
+  const input = (key: string, observedAt: string): ObservedHumanInput => ({
+    harness: 'claude',
+    text: WORDS,
+    proof: 'normal-user-record',
+    observedAt: at(observedAt),
+    proofKey: key,
+    shapeVersion: 1,
+  });
+  // The reviewer's repro: re-opened by its second repair, its evidence the SECOND record (the only key the ledger keeps).
+  const reopened = (floor: string | undefined): SendRecord => ({
+    sendId: '16ad75f1f93f:5',
+    acceptedAt: at('2026-12-13T05:56:50.396Z'),
+    acceptedTurn: 11,
+    path: 'direct',
+    message: WORDS,
+    matchText: WORDS,
+    fate: 'accepted',
+    attempt: 1,
+    attemptAt: at('2026-12-13T05:57:20.000Z'),
+    ...(floor === undefined ? {} : { evidenceNotBefore: at(floor) }),
+    retractionRepairs: 2,
+    evidence: {
+      key: SECOND,
+      harness: 'claude',
+      kind: 'chat.user',
+      proof: 'normal-user-record',
+      observedAt: at('2026-12-13T05:57:05.000Z'),
+      shapeVersion: 1,
+      matchedTurn: 12,
+      tier: 'turn-instruction',
+    },
+  });
+  const inputs = [
+    input(ORIGINAL, '2026-12-13T05:56:51.145Z'),
+    input(SECOND, '2026-12-13T05:57:05.000Z'),
+    input(THIRD, '2026-12-13T05:57:20.300Z'),
+  ];
+
+  it('took the unclaimed ORIGINAL record without a floor (the defect), and takes the THIRD with the repair’s floor', () => {
+    const claimed = new Set([SECOND]);
+    should(
+      judgeWatchedSends([reopened(undefined)], claimed, inputs, 5_000).get('16ad75f1f93f:5')?.delivered?.key,
+    ).equal(ORIGINAL);
+    const floored = reopened('2026-12-13T05:57:20.000Z');
+    should(judgeWatchedSends([floored], claimed, inputs, 5_000).get('16ad75f1f93f:5')?.delivered?.key).equal(THIRD);
+    should(
+      judgeWatchedSends([floored], claimed, inputs.slice(0, 2), 5_000).get('16ad75f1f93f:5')?.delivered,
+    ).be.undefined();
+  });
+});
+
+describe('InterruptCauseLog: who stopped the turn since a send was typed', () => {
+  it('answers the newest stop at or after the instant, a person’s for every stop that named no cause', () => {
+    const log = new InterruptCauseLog();
+    should(log.stoppedSince(ID, 0)).be.undefined();
+    log.stopped(ID, 1_000, 'speech-wins');
+    should(log.stoppedSince(ID, 1_000)).equal('speech-wins');
+    should(log.stoppedSince(ID, 1_001)).be.undefined();
+    log.stopped(ID, 2_000, undefined);
+    should(log.stoppedSince(ID, 500)).equal('person');
+  });
+
+  it('puts the earlier stop back when a stop was refused, so a refused one never stands in for the one that rewound', () => {
+    const log = new InterruptCauseLog();
+    log.stopped(ID, 1_000, 'speech-wins');
+    const before = log.stopped(ID, 2_000, undefined);
+    log.restore(ID, before);
+    should(log.stoppedSince(ID, 0)).equal('speech-wins');
+    log.restore(ID, undefined);
+    should(log.stoppedSince(ID, 0)).be.undefined();
   });
 });

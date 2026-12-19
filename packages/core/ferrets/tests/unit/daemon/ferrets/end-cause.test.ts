@@ -119,6 +119,7 @@ const END_CAUSE_SAMPLES = {
   stopped: { kind: 'stopped' },
   completed: { kind: 'completed' },
   clean_exit: { kind: 'clean_exit' },
+  login_ended: { kind: 'login_ended' },
 } as const satisfies Record<FerretEndCause['kind'], FerretEndCause>;
 const FAILED_KINDS: readonly FerretEndCause['kind'][] = [
   'tmux_crashed',
@@ -126,9 +127,11 @@ const FAILED_KINDS: readonly FerretEndCause['kind'][] = [
   'signal',
   'agent_crashed',
   'start_failed',
+  // Not a death owed a revive (the Warden reads it as its own status), but a stop of such a ferret is the caller's decision.
+  'login_ended',
 ];
 
-test('BG-043 every end cause is classified, and the failed five are the ones a later stop is written over', async () => {
+test('BG-043 every end cause is classified, and the failed five plus login_ended are the ones a later stop is written over', async () => {
   expect(Object.keys(END_CAUSE_SAMPLES).toSorted()).toEqual(
     FerretEndCauseSchema.options.map(o => o.shape.kind.value).toSorted(),
   );

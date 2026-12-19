@@ -3,6 +3,7 @@
  * into a home) and the runtimes whose profile stack carries each MCP item. Read live, per call; Runtimes off answers
  * nothing (no accounts, no component carried by any runtime).
  */
+import { isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import type { RuntimeHome, RuntimesApi, RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import type { McpItem } from '../../../contract/index.ts';
 import type { McpInventoryAccount, McpInventoryComponent } from './service.ts';
@@ -10,17 +11,19 @@ import type { McpInventoryAccount, McpInventoryComponent } from './service.ts';
 /** The slice of Runtimes this wiring reads. */
 export type RuntimesView = Pick<RuntimesApi, 'homes' | 'list' | 'layers'>;
 
-/** One account per runtime name a published home lists, in manifest order. */
+/** One account per runtime name a published home lists, in manifest order. A home of a harness MCP has no layout for (a key the family table has no row for, or the family word `claude`) lists none. */
 export function accountsOf(homes: readonly RuntimeHome[]): readonly McpInventoryAccount[] {
-  return homes.flatMap(home =>
-    home.runtimes.map(runtime => ({
+  return homes.flatMap(home => {
+    const harness = home.harness;
+    if (!isRecordedHarnessKey(harness)) return [];
+    return home.runtimes.map(runtime => ({
       runtime,
-      harness: home.harness,
+      harness,
       home: home.home,
       wrapper: home.wrapper,
       ...(home.secretEnv === undefined ? {} : { secretEnv: home.secretEnv }),
-    })),
-  );
+    }));
+  });
 }
 
 /**
@@ -49,7 +52,8 @@ export async function componentsOf(
   const carried = await Promise.all(names.map(async name => [name, await layeredMcp(runtimes, name)] as const));
   return [...items].map(([name, item]) => ({
     name,
-    runtimes: carried.filter(([, set]) => set.has(name)).map(([runtime]) => runtime),
+    runtimes: carried.filter(([, set]) => item.everywhere === true || set.has(name)).map(([runtime]) => runtime),
     ...(item.auth === undefined ? {} : { auth: item.auth }),
+    ...(item.everywhere === true ? { everywhere: true as const } : {}),
   }));
 }

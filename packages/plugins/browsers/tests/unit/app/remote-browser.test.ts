@@ -19,11 +19,13 @@ import {
   remotePointerButton,
   remoteViewportForContainer,
   runRemoteBrowserAction,
+  streamWantsConfirmation,
 } from '../../../app/lib/remote-browser.ts';
 import type { BrowserStatus } from '../../../contract/wire/browser.ts';
 import { encodeBrowserStreamChunks } from '../../../contract/wire/stream.ts';
 import { browserDaemon, daemonConnection, recordingClient, refusal, socketClient } from '../../support/app/client.ts';
 import { daemonSessionScope } from '../../support/app/scope.ts';
+import { browserViewerSlot } from '../../../app/lib/scope.ts';
 
 const status = {
   sessionId: 'same/session',
@@ -102,6 +104,61 @@ describe('remote browser transport', () => {
     await expect(runRemoteBrowserAction(daemon, scope, { action: 'start' })).rejects.toThrow(
       'daemon returned another session',
     );
+  });
+
+  it('B1 names its screen on its calls only while the daemon has told its stream who it is, and never makes an id up', async () => {
+    // Arrange — one screen: its scope and the slot its stream's id is kept in.
+    const { client, calls } = scripted();
+    const sockets = socketClient();
+    const daemon = browserDaemon(client);
+    const slot = browserViewerSlot();
+    const screen = daemonSessionScope(daemon, 'same/session', slot);
+
+    // Act — a call before any stream; the stream opens and is told its id; two calls; the stream ends; a call.
+    await fetchRemoteBrowserStatus(daemon, screen);
+    const socket = remoteBrowserSocketFactory(browserDaemon(sockets.client), screen);
+    recordEvents(socket);
+    sockets.daemon.open();
+    sockets.daemon.frame(JSON.stringify({ viewer: 'minted-by-the-daemon' }));
+    await fetchRemoteBrowserStatus(daemon, screen);
+    await runRemoteBrowserAction(daemon, screen, { action: 'activate-page', pageId: 'p2' });
+    sockets.daemon.close('gone', 1006);
+    await fetchRemoteBrowserStatus(daemon, screen);
+
+    // Assert — the stream asked for no id, the calls carried the daemon's while it lived, and none before or after.
+    expect(sockets.opened).toEqual([{ key: STREAM, params: { ferretId: 'same/session' } }]);
+    expect(calls[0]?.init).not.toHaveProperty('query');
+    expect(calls[1]?.init?.query).toEqual({ viewer: 'minted-by-the-daemon' });
+    expect(calls[2]?.init?.query).toEqual({ viewer: 'minted-by-the-daemon' });
+    expect(calls[3]?.init).not.toHaveProperty('query');
+    expect(slot.current()).toBeUndefined();
+  });
+
+  it('B1 ignores a hello that is not the daemon’s shape, and an ended stream never clears a newer stream’s id', () => {
+    // Arrange
+    const sockets = socketClient();
+    const daemon = browserDaemon(sockets.client);
+    const slot = browserViewerSlot();
+    const scope = daemonSessionScope(daemon, 'same/session', slot);
+    const first = remoteBrowserSocketFactory(daemon, scope);
+    recordEvents(first);
+
+    // Act
+    sockets.daemon.frame('not json');
+    sockets.daemon.frame(JSON.stringify({ viewer: 'a/../b' }));
+    sockets.daemon.frame(JSON.stringify({ viewer: 'first', extra: true }));
+    const unheard = slot.current();
+    sockets.daemon.frame(JSON.stringify({ viewer: 'first' }));
+    const second = remoteBrowserSocketFactory(daemon, scope);
+    recordEvents(second);
+    sockets.daemon.frame(JSON.stringify({ viewer: 'second' }));
+    first.close();
+
+    // Assert — only a well-formed hello is believed; the first stream ending leaves the second's id in place.
+    expect(unheard).toBeUndefined();
+    expect(slot.current()).toBe('second');
+    second.close();
+    expect(slot.current()).toBeUndefined();
   });
 
   it('R548 opens the display on the guarded socket and rebuilds whole frames from contiguous chunks', () => {
@@ -285,6 +342,46 @@ const daemonFrameEnvelope = (pageId: string, jpeg: readonly number[]): ArrayBuff
   bytes.set(jpeg, 7 + id.length);
   return bytes.buffer;
 };
+
+describe('D-87 which stream refusals a passkey can answer', () => {
+  it('preserves typed passkey refusals through the browser adapter and keeps hard denials generic', () => {
+    for (const body of [
+      { code: 'grant_step_up_required' },
+      { code: 'unlock_required' },
+      { code: 'http_403' },
+      null,
+      'forbidden',
+    ]) {
+      const sockets = socketClient();
+      const reason = 'the daemon refused this stream: 403';
+      const daemon = browserDaemon({
+        ...sockets.client,
+        socket: (key, params, given) => {
+          const handle = sockets.client.socket(key, params, given);
+          given.onClose(reason, undefined, { status: 403, body });
+          return handle;
+        },
+      });
+      const socket = remoteBrowserSocketFactory(daemon, daemonSessionScope(daemon, 'same/session'));
+      const events = recordEvents(socket);
+      const confirmable = body !== null && typeof body === 'object' && body.code !== 'http_403';
+      expect(events.closes).toEqual([{ code: 1008, reason: confirmable ? body.code : reason }]);
+      expect(streamWantsConfirmation(events.closes[0]?.reason ?? '')).toBe(confirmable);
+    }
+  });
+
+  it('takes typed passkey refusals and sealed admission loss, never a generic HTTP denial', () => {
+    expect(streamWantsConfirmation('grant_step_up_required')).toBe(true);
+    expect(streamWantsConfirmation('unlock_required')).toBe(true);
+    expect(streamWantsConfirmation('this stream is no longer allowed')).toBe(true);
+    expect(streamWantsConfirmation('the daemon refused this stream: 403')).toBe(false);
+    expect(streamWantsConfirmation('the daemon refused this stream: 401')).toBe(false);
+    expect(streamWantsConfirmation('the daemon refused this stream: 404')).toBe(false);
+    expect(streamWantsConfirmation('the daemon refused this stream: 4030')).toBe(false);
+    expect(streamWantsConfirmation('browser use is not granted')).toBe(false);
+    expect(streamWantsConfirmation('')).toBe(false);
+  });
+});
 
 describe('remote browser frame and geometry helpers', () => {
   it('decodes a frame in the daemon wire shape, keeping only the JPEG payload', () => {

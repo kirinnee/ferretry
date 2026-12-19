@@ -1,0 +1,625 @@
+/**
+ * THE DAEMON'S END OF THE VOICE HOST, over REAL child processes: a fake host (`fake-speech-host.ts`, the same frames on stdin and
+ * fd 3 as the real one, with the faults a native library can have) behind the real client, pipe reader and diagnostics, and the
+ * real `voice-host.ts` where only the real one can answer. What is proved: a fault in the host ends the host and nothing else,
+ * the call that waited fails with a plain sentence, a host that does not answer is ended at its deadline, three misses in a row
+ * restart it, an idle host ends, a host that printed never has its words logged, and no host outlives its daemon.
+ */
+import { afterAll, describe, expect, test } from 'bun:test';
+import { fileURLToPath } from 'node:url';
+import { fixedClock } from '@ferretry/kernel/testing';
+import type { ChildHandle } from '@ferretry/kernel/contract';
+import type { DiagnosticLog } from '../../../daemon/adapters/host-diagnostics.ts';
+import {
+  MAX_REAL_TIME_MISSES,
+  VoiceHost,
+  type VoiceHostParts,
+  voiceHostCommand,
+} from '../../../daemon/adapters/voice-host-client.ts';
+import { MAX_FRAME_BYTES } from '../../../daemon/lib/native/frames.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { processSpawn } from '../../support/daemon/process-spawn.ts';
+
+const FAKE_HOST = fileURLToPath(new URL('../../support/daemon/fake-speech-host.ts', import.meta.url));
+const spawns = processSpawn();
+const fake = { program: process.execPath, args: [FAKE_HOST] };
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const gone = async (pid: number): Promise<boolean> => {
+  for (let tries = 0; tries < 100; tries += 1) {
+    if (!alive(pid)) return true;
+    await Bun.sleep(20);
+  }
+  return false;
+};
+afterAll(() => {
+  for (const pid of spawns.pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
+});
+
+interface Reply {
+  readonly ok: true;
+  readonly pid: number;
+  readonly samples: Float32Array;
+}
+type Call = { readonly kind: string; readonly text?: string; readonly speaker?: number };
+const speak = (text: string): Call => ({ kind: 'speak', text, speaker: 0 });
+
+const hostOf = (parts: Partial<VoiceHostParts> = {}) =>
+  new VoiceHost({ spawn: spawns, clock: fixedClock(), command: fake, ...parts });
+const open = (host: VoiceHost, program: 'reply' | 'speech' = 'reply') =>
+  host.channel<Call, Reply>(program, program === 'reply' ? 'reply voice' : 'speech engine');
+/** One channel in a host of its own; `end` ends the channel and then the host, so a test can watch the process go. */
+function thread(parts: Partial<VoiceHostParts> = {}) {
+  const host = hostOf(parts);
+  const channel = open(host);
+  return {
+    host,
+    call: channel.call,
+    onEnd: channel.onEnd,
+    end: async () => {
+      await channel.terminate();
+      await host.terminate();
+    },
+  };
+}
+const failureOf = async (pending: Promise<unknown>): Promise<Error> =>
+  (await pending.then(
+    () => undefined,
+    e => e,
+  )) as Error;
+
+describe('a host answering and being ended', () => {
+  test('answers a call with its frames, audio included, and ends the host when asked', async () => {
+    const t = thread();
+    const reply = await t.call(speak('hello'));
+    expect(reply.samples).toBeInstanceOf(Float32Array);
+    expect(reply.samples.length).toBe(160);
+    expect(reply.samples[0]).toBe(0.25);
+    await t.end();
+    expect(await gone(reply.pid)).toBe(true);
+  });
+
+  test('ending a host twice, or one never started, is harmless', async () => {
+    const never = hostOf();
+    await never.terminate();
+    const t = thread();
+    const reply = await t.call(speak('once'));
+    await t.end();
+    await t.host.terminate();
+    expect(await gone(reply.pid)).toBe(true);
+  });
+
+  test('ending a channel twice is harmless, and a call after it fails at once', async () => {
+    const host = hostOf();
+    const channel = open(host);
+    const reply = await channel.call(speak('hi'));
+    await channel.terminate();
+    await channel.terminate();
+    await expect(channel.call(speak('again'))).rejects.toBeInstanceOf(ChildStopped);
+    await host.terminate();
+    expect(await gone(reply.pid)).toBe(true);
+  });
+
+  test('a call made and then a channel ended before the host had opened it fails with a plain sentence', async () => {
+    const host = hostOf();
+    const channel = open(host);
+    const pending = failureOf(channel.call(speak('too late')));
+    const ending = channel.terminate();
+    expect((await pending).message).toBe('The reply voice was stopped.');
+    await ending;
+    await host.terminate();
+  });
+
+  test('a host that never answers the close still lets its channel end: the close is given up on at its deadline', async () => {
+    const clock = fixedClock();
+    const host = hostOf({ clock });
+    const channel = open(host);
+    const warm = await channel.call(speak('HANGCLOSE'));
+    const ending = channel.terminate();
+    await Bun.sleep(50);
+    await clock.advance(16_000);
+    await ending;
+    await expect(channel.call(speak('after'))).rejects.toBeInstanceOf(ChildStopped);
+    expect(alive(warm.pid)).toBe(true);
+    await host.terminate();
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('releasing reaches the engine', async () => {
+    const t = thread();
+    expect(await t.call({ kind: 'release' })).toMatchObject({ ok: true, kind: 'release' });
+    await t.end();
+  });
+
+  test('one host serves every channel: they share a process, and ending one leaves the others answering', async () => {
+    const host = hostOf();
+    const a = open(host, 'reply');
+    const b = open(host, 'speech');
+    const first = await a.call(speak('one'));
+    const second = await b.call(speak('two'));
+    expect(second.pid).toBe(first.pid);
+    expect(spawns.pids.filter(pid => pid === first.pid)).toHaveLength(1);
+    await a.terminate();
+    expect(alive(first.pid)).toBe(true);
+    expect((await b.call(speak('still'))).pid).toBe(first.pid);
+    await expect(a.call(speak('gone'))).rejects.toBeInstanceOf(ChildStopped);
+    await host.terminate();
+    expect(await gone(first.pid)).toBe(true);
+  });
+
+  test('a request over the frame bound is refused before it is sent, and the host is not hurt', async () => {
+    const t = thread();
+    const huge = new Float32Array(MAX_FRAME_BYTES / 4 + 1);
+    await expect(t.call({ kind: 'transcribe', samples: huge } as Call)).rejects.toThrow(/more than one message/u);
+    const ok = await t.call(speak('still here'));
+    expect(alive(ok.pid)).toBe(true);
+    await t.end();
+  });
+
+  test('a request that cannot be encoded as a frame at all fails with its own sentence', async () => {
+    const t = thread();
+    const circular: Record<string, unknown> = { kind: 'transcribe' };
+    circular.self = circular;
+    expect((await failureOf(t.call(circular as Call))).message).toBeTruthy();
+    await t.end();
+  });
+});
+
+describe('a host that fails', () => {
+  test('a SEGV in the middle of a call fails that call with a plain sentence, and this process lives', async () => {
+    const t = thread();
+    const stops: (string | undefined)[] = [];
+    t.onEnd(stopped => void stops.push(stopped));
+    const first = await t.call(speak('fine'));
+    const failure = await failureOf(t.call(speak('SEGV now')));
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toBe('The reply voice stopped: it crashed (SIGSEGV).');
+    expect(stops).toEqual(['it crashed (SIGSEGV)']);
+    expect(await gone(first.pid)).toBe(true);
+    await expect(t.call(speak('again'))).rejects.toBeInstanceOf(ChildStopped);
+  });
+
+  test('an abort, a plain exit and a system kill are told apart in words', async () => {
+    for (const [text, words] of [
+      ['ABORT', 'it crashed (SIGABRT)'],
+      ['EXIT', 'it exited (code 3)'],
+      ['OOMKILL', 'it was ended by the system, probably for lack of memory'],
+    ] as const) {
+      const t = thread();
+      expect((await failureOf(t.call(speak(text)))).message).toBe(`The reply voice stopped: ${words}.`);
+    }
+  });
+
+  test('a host that dies ends every channel at once, each in its own words; the next use starts a new one', async () => {
+    const host = hostOf();
+    const a = open(host, 'reply');
+    const b = open(host, 'speech');
+    const stops: string[] = [];
+    a.onEnd(stopped => void stops.push(`a: ${stopped}`));
+    b.onEnd(stopped => void stops.push(`b: ${stopped}`));
+    const first = await b.call(speak('warm'));
+    const failure = await failureOf(a.call(speak('OOMKILL')));
+    expect(failure.message).toBe('The reply voice stopped: it was ended by the system, probably for lack of memory.');
+    expect(stops.sort()).toEqual([
+      'a: it was ended by the system, probably for lack of memory',
+      'b: it was ended by the system, probably for lack of memory',
+    ]);
+    expect(await gone(first.pid)).toBe(true);
+    const c = open(host, 'speech');
+    expect((await c.call(speak('new'))).pid).not.toBe(first.pid);
+    await host.terminate();
+  });
+
+  test('a host that exits before it answered the open fails the call that waited, with the reason', async () => {
+    const host = hostOf({ command: { program: 'sh', args: ['-c', 'exit 3'] } });
+    const channel = open(host);
+    const failure = await failureOf(channel.call(speak('hello')));
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toMatch(/^The reply voice stopped/u);
+    await host.terminate();
+  });
+
+  test('a program the real host does not have is refused in its own words, and the host goes on', async () => {
+    const host = new VoiceHost({ spawn: spawns, clock: fixedClock(), command: voiceHostCommand() });
+    const channel = host.channel<Call, Reply>('no-such-program' as never, 'imaginary engine');
+    const failure = await failureOf(channel.call(speak('hello')));
+    expect(failure.message).toBe('The voice host was asked for a program it does not have.');
+    const other = host.channel<Call, Reply>('reply', 'reply voice');
+    expect(await failureOf(other.call({ kind: 'no-such-call' }))).toBeInstanceOf(Error);
+    await host.terminate();
+  });
+
+  test('a failed answer with no sentence is still a failure with words', async () => {
+    const t = thread();
+    expect((await failureOf(t.call(speak('REFUSE')))).message).toBe('The voice host failed.');
+    expect((await failureOf(t.call({ kind: 'unheard-of' }))).message).toBe('The fake host does not know that.');
+    await t.end();
+  });
+
+  test('an answer nobody asked for, and a message that is no answer, are ignored', async () => {
+    const t = thread();
+    const reply = await t.call(speak('STRAY'));
+    expect(reply.samples.length).toBe(160);
+    await t.end();
+  });
+
+  test('a worker that ended on its own ends its channel, in its own words, and the host lives on', async () => {
+    const host = hostOf();
+    const a = open(host, 'reply');
+    const b = open(host, 'speech');
+    const stops: (string | undefined)[] = [];
+    a.onEnd(stopped => void stops.push(stopped));
+    const first = await b.call(speak('warm'));
+    const failure = await failureOf(a.call(speak('ENDCHANNEL')));
+    expect(failure.message).toBe('The reply voice stopped: its worker stopped (fake).');
+    expect(stops).toEqual(['its worker stopped (fake)']);
+    expect(alive(first.pid)).toBe(true);
+    const c = open(host, 'reply');
+    const again = await failureOf(c.call(speak('ENDCHANNELNOWORDS')));
+    expect(again.message).toBe('The reply voice stopped: its worker stopped.');
+    await host.terminate();
+  });
+
+  test('a host that cannot be written to is ended, and what waited is told why', async () => {
+    const broken: typeof spawns = {
+      ...spawns,
+      start: (program, args, options) => {
+        const child = spawns.start(program, args, options);
+        return new Proxy(child, {
+          get: (target, key) => {
+            if (key === 'write')
+              return () => {
+                throw new Error('EPIPE');
+              };
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+          },
+        }) as ChildHandle;
+      },
+    };
+    const host = hostOf({ spawn: broken });
+    const failure = await failureOf(open(host).call(speak('hello')));
+    expect(failure.message).toBe('The voice host stopped: it could not be written to.');
+    await host.terminate();
+  });
+
+  test('a host that writes whole answers and exits at once still delivers every one of them', async () => {
+    const t = thread();
+    const later = Array.from({ length: 7 }, (_, index) => t.call(speak(`LATER ${index}`)));
+    const last = t.call(speak('FLUSHEND'));
+    const replies = await Promise.all([...later, last]);
+    expect(replies).toHaveLength(8);
+    for (const reply of replies) expect(reply.samples.length).toBe(160);
+    await expect(t.call(speak('again'))).rejects.toBeInstanceOf(ChildStopped);
+  });
+
+  test('an answer cut short by a closed frame pipe fails the call at once, not at its deadline', async () => {
+    const t = thread();
+    const warm = await t.call({ kind: 'load' });
+    const failure = await failureOf(t.call(speak('TRUNCATE')));
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toBe('The reply voice stopped: it sent an answer that was cut short.');
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('a frame pipe closed between answers fails what waits at once, and the host is ended', async () => {
+    const t = thread();
+    const warm = await t.call({ kind: 'load' });
+    const failure = await failureOf(t.call(speak('CLOSEPIPE')));
+    expect(failure.message).toBe('The reply voice stopped: it closed the pipe its answers go on.');
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('bytes that are not a frame on the frame descriptor end the host', async () => {
+    const t = thread();
+    const warm = await t.call({ kind: 'load' });
+    expect((await failureOf(t.call(speak('BADFRAME')))).message).toMatch(/could not be read/u);
+    expect(await gone(warm.pid)).toBe(true);
+  });
+});
+
+describe('deadlines', () => {
+  test('a call that does not answer in time fails that call and ends its channel; the host lives on', async () => {
+    const clock = fixedClock();
+    const t = thread({ clock });
+    const warm = await t.call({ kind: 'load' });
+    const stops: (string | undefined)[] = [];
+    t.onEnd(stopped => void stops.push(stopped));
+    const waiting = failureOf(t.call(speak('HANG')));
+    await Bun.sleep(100);
+    await clock.advance(61_000);
+    const failure = await waiting;
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toMatch(/did not answer in 60 seconds/u);
+    expect(stops).toEqual(['it did not answer in 60 seconds']);
+    expect(alive(warm.pid)).toBe(true);
+    await expect(t.call(speak('again'))).rejects.toBeInstanceOf(ChildStopped);
+    await t.end();
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('a call answered in time never misses its deadline afterwards', async () => {
+    const clock = fixedClock();
+    const t = thread({ clock });
+    const reply = await t.call(speak('quick'));
+    await clock.advance(61_000);
+    expect(alive(reply.pid)).toBe(true);
+    expect((await t.call(speak('quick again'))).pid).toBe(reply.pid);
+    await t.end();
+  });
+
+  test('three misses in a row restart the whole host; an answered call in between starts the count again', async () => {
+    const clock = fixedClock();
+    const host = hostOf({ clock });
+    const survivor = open(host);
+    const warm = await survivor.call({ kind: 'load' });
+    const miss = async (): Promise<void> => {
+      const waiting = failureOf(open(host).call(speak('HANG')));
+      await Bun.sleep(50);
+      await clock.advance(61_000);
+      await waiting;
+    };
+    await miss();
+    await miss();
+    await survivor.call(speak('fine'));
+    await miss();
+    await miss();
+    expect(alive(warm.pid)).toBe(true);
+    const stops: (string | undefined)[] = [];
+    survivor.onEnd(stopped => void stops.push(stopped));
+    await miss();
+    expect(MAX_REAL_TIME_MISSES).toBe(3);
+    expect(stops).toEqual(['it did not answer in 60 seconds, three times in a row']);
+    expect(await gone(warm.pid)).toBe(true);
+    expect((await open(host).call(speak('new host'))).pid).not.toBe(warm.pid);
+    await host.terminate();
+  });
+
+  test('a stuck bulk call ends only that call: the host and its engines are not counted as missing', async () => {
+    const clock = fixedClock();
+    const host = hostOf({ clock });
+    const channel = open(host);
+    const warm = await channel.call({ kind: 'load' });
+    // The fake host has no bulk lane, so a bulk call never answers.
+    const hashing = failureOf(host.bulk.hash({ dir: '/nowhere', name: 'x', bytes: 1, sha256: 'a'.repeat(64) }));
+    await Bun.sleep(50);
+    await clock.advance(901_000);
+    expect((await hashing).message).toMatch(/did not answer in 900 seconds/u);
+    expect(alive(warm.pid)).toBe(true);
+    expect((await channel.call(speak('still'))).pid).toBe(warm.pid);
+    await host.terminate();
+  });
+
+  test('an idle host ends by itself after its idle time, and a new use starts another', async () => {
+    const clock = fixedClock();
+    const host = hostOf({ clock, idleMs: 5_000 });
+    const channel = open(host);
+    const first = await channel.call(speak('hi'));
+    await channel.terminate();
+    await clock.advance(4_000);
+    expect(alive(first.pid)).toBe(true);
+    await clock.advance(1_500);
+    expect(await gone(first.pid)).toBe(true);
+    expect((await open(host).call(speak('again'))).pid).not.toBe(first.pid);
+    await host.terminate();
+  });
+
+  test('a use inside the idle time keeps the host, and the timer starts again when it is over', async () => {
+    const clock = fixedClock();
+    const host = hostOf({ clock, idleMs: 5_000 });
+    const first = open(host);
+    const warm = await first.call(speak('hi'));
+    await first.terminate();
+    await clock.advance(3_000);
+    const second = open(host);
+    expect((await second.call(speak('busy'))).pid).toBe(warm.pid);
+    await clock.advance(10_000);
+    expect(alive(warm.pid)).toBe(true);
+    await second.terminate();
+    await clock.advance(5_500);
+    expect(await gone(warm.pid)).toBe(true);
+    await host.terminate();
+  });
+
+  test('a host slow to stop (its SIGTERM held) takes no new call from the moment it is asked to end', async () => {
+    const signals: string[] = [];
+    const writes: number[] = [];
+    let held: (() => void) | undefined;
+    const slow: typeof spawns = {
+      ...spawns,
+      start: (program, args, options) => {
+        const child = spawns.start(program, args, options);
+        return new Proxy(child, {
+          get: (target, key) => {
+            if (key === 'kill')
+              return (signal?: string) => {
+                signals.push(signal ?? 'SIGTERM');
+                if (signal === 'SIGTERM') held = () => target.kill(signal);
+                else target.kill(signal);
+              };
+            if (key === 'write')
+              return (chunk: string | Uint8Array) => {
+                writes.push(typeof chunk === 'string' ? chunk.length : chunk.byteLength);
+                target.write(chunk);
+              };
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+          },
+        }) as ChildHandle;
+      },
+    };
+    const t = thread({ spawn: slow });
+    const warm = await t.call({ kind: 'load' });
+    const sent = writes.length;
+    const ending = t.host.terminate();
+    await Bun.sleep(20);
+    expect(signals).toEqual(['SIGTERM']);
+    await expect(t.call(speak('late'))).rejects.toBeInstanceOf(ChildStopped);
+    expect(writes.length).toBe(sent);
+    held?.();
+    await ending;
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('a host that ignores its SIGTERM is killed when its grace is over', async () => {
+    const clock = fixedClock();
+    const signals: string[] = [];
+    const stubborn: typeof spawns = {
+      ...spawns,
+      start: (program, args, options) => {
+        const child = spawns.start(program, args, options);
+        return new Proxy(child, {
+          get: (target, key) => {
+            if (key === 'kill')
+              return (signal?: string) => {
+                signals.push(signal ?? 'SIGTERM');
+                if (signal !== 'SIGTERM') target.kill(signal);
+              };
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+          },
+        }) as ChildHandle;
+      },
+    };
+    const t = thread({ spawn: stubborn, clock });
+    const warm = await t.call({ kind: 'load' });
+    const ending = t.host.terminate();
+    await Bun.sleep(20);
+    await clock.advance(2_500);
+    await ending;
+    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(await gone(warm.pid)).toBe(true);
+  });
+});
+
+describe('what a host prints', () => {
+  const logged = () => {
+    const lines: { message: string; fields: Record<string, unknown> | undefined }[] = [];
+    const log: DiagnosticLog = {
+      info: (message, fields) => void lines.push({ message, fields: fields as Record<string, unknown> | undefined }),
+    };
+    return { lines, log };
+  };
+
+  test('a library printing partial lines, binary junk and floods does not hurt it: every frame arrives intact, and the log is told how much, never what', async () => {
+    const { lines, log } = logged();
+    const t = thread({ log });
+    const warm = await t.call({ kind: 'load' });
+    for (let round = 0; round < 3; round += 1) {
+      const reply = await t.call(speak('NOISE'));
+      expect(reply.pid).toBe(warm.pid);
+      expect(reply.samples.every(sample => sample === 0.25)).toBe(true);
+    }
+    await t.end();
+    const printed = lines.filter(line => line.message.startsWith('voice host printed'));
+    expect(printed.map(line => line.fields?.stream).sort()).toEqual(['stderr', 'stdout']);
+    for (const line of printed) {
+      expect(Object.keys(line.fields ?? {}).sort()).toEqual(['bytes', 'lines', 'pid', 'stream']);
+      expect(Number(line.fields?.bytes)).toBeGreaterThan(0);
+    }
+    expect(JSON.stringify(lines)).not.toMatch(/graph was optimised|libmediapipe|noise line/u);
+  });
+
+  test('a private sentence a host prints on stderr leaves no trace in the log', async () => {
+    const { lines, log } = logged();
+    const t = thread({ log });
+    const sentence = 'the quiet river remembers my bank password';
+    await t.call(speak(`PRIVATE ${sentence}`));
+    await t.end();
+    await Bun.sleep(100);
+    expect(JSON.stringify(lines)).not.toMatch(/quiet river|password/u);
+    expect(lines.some(line => line.fields?.stream === 'stderr' && Number(line.fields.bytes) > sentence.length)).toBe(
+      true,
+    );
+  });
+
+  test('a host that printed nothing logs nothing, and without a log what it printed is read and dropped', async () => {
+    const quiet = logged();
+    const a = thread({ log: quiet.log });
+    await a.call(speak('quiet'));
+    await a.end();
+    const noLog = thread();
+    await noLog.call(speak('NOISE'));
+    await noLog.end();
+    expect(quiet.lines).toEqual([]);
+  });
+});
+
+describe('the real voice host', () => {
+  test('answers an open and a call for an engine in its own words, and prints nothing on stdout', async () => {
+    const host = new VoiceHost({ spawn: spawns, clock: fixedClock(), command: voiceHostCommand() });
+    const channel = host.channel<Call, Reply>('speech', 'speech engine');
+    const failure = await failureOf(channel.call({ kind: 'probe', addon: '/nowhere/sherpa.node' } as Call));
+    expect(failure.message).toBeTruthy();
+    await channel.terminate();
+    await host.terminate();
+  });
+
+  test('run from source the daemon’s own runtime runs the module; compiled, its --plugin-child mode runs the embedded program', () => {
+    expect(voiceHostCommand()).toEqual({
+      program: process.execPath,
+      args: [fileURLToPath(new URL('../../../daemon/worker/voice-host.ts', import.meta.url))],
+    });
+    expect(voiceHostCommand('file:///$bunfs/root/fyd.js')).toEqual({
+      program: process.execPath,
+      args: ['--plugin-child', 'voice-host'],
+    });
+  });
+});
+
+describe('a host whose own handles misbehave', () => {
+  const wrapped = (replace: Record<string, unknown>): typeof spawns => ({
+    ...spawns,
+    start: (program, args, options) => {
+      const child = spawns.start(program, args, options);
+      return new Proxy(child, {
+        get: (target, key) => {
+          if (typeof key === 'string' && key in replace) return replace[key];
+          const value = Reflect.get(target, key) as unknown;
+          return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+        },
+      }) as ChildHandle;
+    },
+  });
+
+  test('a stdout that cannot be read is only a diagnostic lost: the host still answers', async () => {
+    const broken = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(new Error('stream destroyed')),
+      }),
+    };
+    const t = thread({ spawn: wrapped({ stdout: broken }) });
+    expect((await t.call(speak('hello'))).samples.length).toBe(160);
+    await t.end();
+  });
+
+  test('an exit that cannot be learned still ends the calls that wait, with a plain sentence', async () => {
+    const spawnedPids: number[] = [];
+    const t = thread({
+      spawn: {
+        start: (program, args, options) => {
+          const child = spawns.start(program, args, options);
+          spawnedPids.push(child.pid);
+          return new Proxy(child, {
+            get: (target, key) => {
+              if (key === 'exited') return Promise.reject(new Error('wait failed'));
+              const value = Reflect.get(target, key) as unknown;
+              return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+            },
+          }) as ChildHandle;
+        },
+      },
+    });
+    await t.call(speak('warm'));
+    const failure = await failureOf(t.call(speak('SEGV')));
+    expect(failure.message).toBe('The reply voice stopped: it stopped unexpectedly.');
+    for (const pid of spawnedPids) expect(await gone(pid)).toBe(true);
+  });
+});

@@ -24,9 +24,17 @@ export const HolderKindSchema = z.enum(['device', 'member']);
 export type HolderKind = z.infer<typeof HolderKindSchema>;
 
 /** A device as its provider answers for it right now. */
+/** The two things a paired holder can be (`DevicePlatformSchema` in Access is the same list, spelled where it is stored). */
+export type HolderPlatform = 'browser' | 'worker';
+
 export interface DeviceHolderStanding {
   readonly kind: 'device';
   readonly holder: HolderId;
+  /**
+   * What the record says this holder is: a person's `browser`, or a `worker` machine. Required, so a provider cannot leave
+   * a worker looking like a browser by omission; Gate admits a worker ONLY on a `principal: 'worker'` route.
+   */
+  readonly platform: HolderPlatform;
   /** The device half of the grants; the effective grant is daemon-wide ∧ this (G139). */
   readonly grants: CapabilityGrants;
   /** Absent = locked. */
@@ -106,8 +114,18 @@ export interface ClaimFreshWitness {
    * request or in work the call spawns, so it does not take a proof the owner gives afterwards. The instants are wall-clock
    * milliseconds: a proof made in the same millisecond as the admission, or after the clock stepped back, is not told
    * apart from an earlier one.
+   *
+   * `spentAtAdmission` is said by a standing whose own admission spent the step-up it was admitted on (a step-up window
+   * of `0`: one step-up, one act): the proof that existed then is still its to take, though no window is held now. It
+   * never reaches a proof proved after the admission, and a proof is taken once whoever asks.
    */
-  (subject: StepUpSubject, act?: MachineSkippableStepUpAct, bound?: undefined, notAfterMs?: number): boolean;
+  (
+    subject: StepUpSubject,
+    act?: MachineSkippableStepUpAct,
+    bound?: string,
+    notAfterMs?: number,
+    spentAtAdmission?: boolean,
+  ): boolean;
   (subject: StepUpSubject, act: Exclude<EveryCallerStepUpAct, StoredProofStepUpAct>, bound: string): boolean;
 }
 
@@ -125,7 +143,11 @@ export interface StepUpWitness {
   held(subject: StepUpSubject): boolean;
   /** Whether it proved a passkey for the act at hand and has not spent it. */
   freshlyHeld(subject: StepUpSubject): boolean;
-  /** Whether this device must confirm a person is present before it is served at all (`unlockOnOpen`, G74). */
+  /**
+   * Whether this device must confirm a person is present before it is served at all (G74). PER DEVICE (owner ruling
+   * 2026-12-17): Access answers it from the device's own setting (off for a phone, on for a laptop; a record without
+   * one asks) beneath the machine-wide `unlockOnOpen` master switch. Gate reads neither setting itself.
+   */
   unlockRequired(subject: StepUpSubject): boolean;
   /**
    * Takes that proof atomically: of concurrent acts on one proof, exactly one is answered `true`. An act every caller
@@ -172,7 +194,17 @@ export type BearerDigest = string & { readonly __bearerDigest: true };
  * returns a digest or a token.
  */
 export interface FerretBearerDirectory {
+  /** Ferrets' durable moved-away fence; names and one refusal sentence only, never a credential. */
+  mutationRefusal?(reference: string): string | undefined;
+  /** Fence loading/corruption blocks writes with a retryable refusal; reads and bearer lookup remain available. */
+  mutationReady?(): boolean;
   ferretFor(digest: BearerDigest): FerretId | undefined;
+  /**
+   * Whether a digest this directory names nothing for is really unknown. `false` while the tokens are still being read:
+   * a ferret bearer then cannot be judged yet, and Gate answers it a retryable 503 instead of the 401 that tells a
+   * polling pane its credential is dead. Absent means the directory is always ready.
+   */
+  judgeable?(): boolean;
   /** Bumps on every issue, rotation and revoke; Gate re-admits open ferret streams. */
   generation(): number;
 }

@@ -10,9 +10,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { bunSpawn } from '@ferretry/kernel/host';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   factsSource,
+  autoPermissionModeRefusal,
   hostFacts,
   locationSource,
   npmLatest,
@@ -87,6 +89,20 @@ describe('hostFacts', () => {
     expect((await readFile(calls, 'utf8')).trim().split('\n')).toHaveLength(2);
   });
 
+  it('does not keep a failed platform read: the next ask runs uname again and keeps the answer (security review 3, LOW 1)', async () => {
+    const calls = join(folder, 'uname-calls.txt');
+    const flag = join(folder, 'uname-ok');
+    await standIn('uname', 'echo x >> "$CALLS"; [ -e "$FLAG" ] || exit 1; echo Linux');
+    const host = hostFacts(spawnWith({ CALLS: calls, FLAG: flag }));
+
+    expect(await host.platform()).toBe('');
+    await writeFile(flag, '');
+    expect(await host.platform()).toBe('linux');
+    expect(await host.platform()).toBe('linux');
+
+    expect((await readFile(calls, 'utf8')).trim().split('\n')).toHaveLength(2);
+  });
+
   it('knows neither when the programs are missing or fail', async () => {
     const empty = join(folder, 'empty');
     await mkdir(empty);
@@ -101,7 +117,11 @@ describe('locationSource', () => {
   const homeFacts = (home: string): ReturnType<typeof hostFacts> => ({
     home: async () => home,
     platform: async () => 'linux',
+    stateHome: async () => '',
   });
+  /** What a search that found nothing lists after PATH: the built-in install folders, for this home on linux. */
+  const afterPath = (home: string): string[] =>
+    harnessFallbackDirectories({ home, platform: 'linux' }).map(directory => `${directory}/claude`);
 
   it('finds the exact file the config names when it starts', async () => {
     const claude = await standIn('claude', 'echo "2.1.220 (Claude Code)"');
@@ -215,13 +235,68 @@ describe('locationSource', () => {
     });
   });
 
+  describe('the pinned copy Ferretry installed', () => {
+    /** The pinned source: `pinnedClaude().located` has already checked the copy prints the pinned version (pinned-install.test.ts). */
+    const pinnedAt = async (): Promise<{ path: () => Promise<string | undefined> }> => {
+      const path = await standIn('pinned-claude', 'echo "2.1.337 (Claude Code)"');
+      return { path: async () => path };
+    };
+
+    it('is found after the search directories and BEFORE PATH, and names its own rule', async () => {
+      await standIn('which', 'echo /placeholder/bin/claude');
+      const pinned = await pinnedAt();
+
+      const found = await locationSource(spawnWith(), () => undefined, homeFacts('/x'), pinned).locate();
+
+      expect(found).toEqual({
+        outcome: 'located',
+        path: join(folder, 'pinned-claude'),
+        rule: 'pinned copy',
+        declaredBy: 'Ferretry install',
+      });
+    });
+
+    it('loses to a search directory the config names, and to an explicit binary', async () => {
+      const good = join(folder, 'good');
+      await mkdir(good);
+      await standIn('claude', 'exit 0', good);
+      const pinned = await pinnedAt();
+
+      const viaDirectory = await locationSource(
+        spawnWith(),
+        () => config({ searchPaths: [good] }),
+        homeFacts('/x'),
+        pinned,
+      ).locate();
+      const viaBinary = await locationSource(
+        spawnWith(),
+        () => config({ binary: `${good}/claude` }),
+        homeFacts('/x'),
+        pinned,
+      ).locate();
+
+      expect(viaDirectory).toMatchObject({ rule: 'search directory' });
+      expect(viaBinary).toMatchObject({ rule: 'explicit path' });
+    });
+
+    it('is not asked about when nothing was installed', async () => {
+      await standIn('which', 'exit 1');
+
+      const found = await locationSource(spawnWith(), () => undefined, homeFacts('/x'), {
+        path: async () => undefined,
+      }).locate();
+
+      expect(found).toMatchObject({ outcome: 'absent' });
+    });
+  });
+
   it('lists every place it looked when nothing is found, ending with PATH', async () => {
     await standIn('which', 'exit 1');
     const nowhere = join(folder, 'nowhere');
 
     const found = await locationSource(spawnWith(), () => config({ searchPaths: [nowhere] }), homeFacts('/x')).locate();
 
-    expect(found).toEqual({ outcome: 'absent', searched: [`${nowhere}/claude`, 'PATH'] });
+    expect(found).toEqual({ outcome: 'absent', searched: [`${nowhere}/claude`, 'PATH', ...afterPath('/x')] });
   });
 
   it('is absent when which prints nothing', async () => {
@@ -229,8 +304,44 @@ describe('locationSource', () => {
 
     expect(await locationSource(spawnWith(), () => undefined, homeFacts('/x')).locate()).toEqual({
       outcome: 'absent',
-      searched: ['PATH'],
+      searched: ['PATH', ...afterPath('/x')],
     });
+  });
+
+  it('finds a claude installed into a folder the daemon PATH never listed, only after PATH found nothing', async () => {
+    await standIn('which', 'exit 1');
+    const home = join(folder, 'home');
+    const installed = await mkdir(join(home, '.local', 'bin'), { recursive: true }).then(() =>
+      standIn('claude', 'echo "2.1.220 (Claude Code)"', join(home, '.local', 'bin')),
+    );
+
+    const found = await locationSource(spawnWith(), () => undefined, homeFacts(home)).locate();
+
+    expect(found).toMatchObject({ outcome: 'located', path: installed, rule: 'search directory' });
+  });
+
+  it('keeps the PATH answer over the install folders', async () => {
+    await standIn('which', 'echo /placeholder/bin/claude');
+    const home = join(folder, 'home');
+    await mkdir(join(home, '.local', 'bin'), { recursive: true });
+    await standIn('claude', 'exit 0', join(home, '.local', 'bin'));
+
+    const found = await locationSource(spawnWith(), () => undefined, homeFacts(home)).locate();
+
+    expect(found).toMatchObject({ outcome: 'located', path: '/placeholder/bin/claude', rule: 'inherited environment' });
+  });
+
+  it('stops finding it when it is removed, with PATH held fixed', async () => {
+    await standIn('which', 'exit 1');
+    const home = join(folder, 'home');
+    await mkdir(join(home, '.local', 'bin'), { recursive: true });
+    const installed = await standIn('claude', 'exit 0', join(home, '.local', 'bin'));
+    const source = locationSource(spawnWith(), () => undefined, homeFacts(home));
+    expect((await source.locate()).outcome).toBe('located');
+
+    await rm(installed);
+
+    expect((await source.locate()).outcome).toBe('absent');
   });
 });
 
@@ -247,6 +358,7 @@ describe('factsSource', () => {
   const host = (home = '/placeholder/home/me', platform = 'linux'): ReturnType<typeof hostFacts> => ({
     home: async () => home,
     platform: async () => platform,
+    stateHome: async () => '',
   });
 
   it('reads a plain file as itself: no link, no nix, nothing to ask the profile', async () => {
@@ -439,5 +551,47 @@ describe('npmLatest', () => {
     };
 
     expect(await npmLatest(closed, 'ua').latest()).toEqual({ kind: 'failed', reason: 'could not reach npm' });
+  });
+});
+
+describe('autoPermissionModeRefusal', () => {
+  const AUTO_HELP = [
+    '  --permission-mode <mode>   Permission mode',
+    '    (choices: "default", "auto", "bypassPermissions")',
+    '  --other                    something else',
+  ].join('\n');
+
+  it('accepts a binary whose --help lists Auto, reading it in the probe environment', async () => {
+    const seen = join(folder, 'seen.txt');
+    const claude = await standIn('claude', `echo "$1|$HOME" > "$SEEN"\ncat <<'HELP'\n${AUTO_HELP}\nHELP`);
+
+    const refusal = await autoPermissionModeRefusal(bunSpawn({ SEEN: seen }), claude);
+
+    expect(refusal).toBeUndefined();
+    expect((await readFile(seen, 'utf8')).trim()).toBe('--help|/nonexistent/fy-harness-probe');
+  });
+
+  it('refuses, with the remedy, a binary whose permission modes leave Auto out', async () => {
+    const claude = await standIn(
+      'claude',
+      `cat <<'HELP'\n  --permission-mode <mode>\n    (choices: "default", "auto-edits")\nHELP`,
+    );
+
+    const refusal = await autoPermissionModeRefusal(bunSpawn({}), claude);
+
+    expect(refusal).toContain('does not accept Auto mode (--permission-mode auto)');
+    expect(refusal).toContain('Skip all permission checks');
+  });
+
+  it('cannot say when --help fails or does not report its permission modes', async () => {
+    const broken = await standIn('broken', 'echo boom >&2; exit 3');
+    const silent = await standIn('silent', 'echo "Usage: claude [options]"');
+
+    await expect(autoPermissionModeRefusal(bunSpawn({}), broken)).rejects.toThrow(
+      'Claude Code Auto mode support could not be checked',
+    );
+    await expect(autoPermissionModeRefusal(bunSpawn({}), silent)).rejects.toThrow(
+      'Claude Code did not report its permission modes',
+    );
   });
 });

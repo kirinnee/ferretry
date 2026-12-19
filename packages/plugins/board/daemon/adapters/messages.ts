@@ -124,6 +124,14 @@ export class ConversationMessages implements FerretMessenger {
     }
   }
 
+  async stamp(ferret: string): Promise<string | undefined> {
+    const id = FerretIdSchema.safeParse(ferret);
+    if (!id.success) return undefined;
+    return await this.conversation()
+      ?.transcriptStamp?.(id.data)
+      .catch(() => undefined);
+  }
+
   private held(ferret: string, message: string): ReopenDelivery {
     this.diagnostics.warn(
       `a board message for ${ferret} was held: Conversation is off on this daemon, so it was not typed: ${message}`,

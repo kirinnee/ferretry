@@ -4,6 +4,7 @@
   "version": "5.0.0",
   "description": "Bun workspaces monorepo — this name field is the product name; the CLI package's bin key is the binary name",
   "type": "module",
+  "repository": "github:kirinnee/ferretry",
   "workspaces": [
     "packages/*",
     "packages/core/*",
@@ -25,11 +26,12 @@
     "oxc-parser": "0.140.0",
     "semantic-release": "^25.0.8",
     "should": "^13.2.3",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "zod": "4.4.3"
   },
   "overrides": {
-    "onnxruntime-web": "1.24.1",
-    "onnxruntime-node": "file:./packages/plugins/voice/vendor/onnxruntime-node",
-    "sharp": "file:./packages/plugins/voice/vendor/sharp"
-  }
+    "chart.js": "4.6.1",
+    "onnxruntime-web": "1.24.1"
+  },
+  "license": "AGPL-3.0-only"
 }

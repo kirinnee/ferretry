@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { EMPTY_RUNTIME_IDS } from '../../../daemon/lib/account/ids.ts';
 import { type MaterialiseInput, materialiseFleet } from '../../../daemon/lib/account/materialise.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { FleetLayout, FleetModelApplyPlan } from '../../../daemon/lib/provisioning.ts';
 
@@ -18,7 +19,7 @@ const LAYOUT: FleetLayout = {
   homesDirectory: '/fy/fleet/homes',
   assetsDirectory: '/fy/fleet/assets',
   manifestPath: '/fy/fleet/manifest.json',
-  defaultHomeDirectories: { claude: '/home/person/.claude', codex: '/home/person/.codex' },
+  defaultHomeDirectories: ['/home/person/.claude', '/home/person/.codex'],
 };
 
 const ID_A = '00000000-0000-4000-8000-00000000000a';
@@ -61,6 +62,7 @@ const plan = (overrides: Partial<MaterialiseInput> = {}): FleetModelApplyPlan =>
     fyCommand: '/opt/ferretry/bin/fy',
     hostCodexHome: '/home/person/.codex',
     acceptsAutoPermissionMode: true,
+    kits: REAL_KITS,
     ...overrides,
   });
 };

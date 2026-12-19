@@ -23,59 +23,16 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import { owner, RouteTable, testArrival } from '@ferretry/kernel/testing';
-import {
-  type AgendaLedger,
-  type AgendaLedgerRepository,
-  type AgendaMutation,
-  type AgendaRepliesSubsystem,
-  AgendaService,
-} from '../../../../daemon/lib/agenda/index.ts';
 import manifest from '../../../../manifest.ts';
-
-const AT = '2024-05-01T10:00:00.000Z';
-export const FERRET_SESSION = 'ferret-own';
 
 /** The human's CLI: the admin token at the machine. */
 export const human: CallStanding = ownerStanding('cli');
 /** A ferret, on its own token. */
 export const agentIn = (sessionId: string): CallStanding => ferretStanding(sessionId as FerretId);
-/** The ferret whose own credential a case presents. */
-export const ferretOwn: CallStanding = ferretStanding(FERRET_SESSION as FerretId);
 /** A paired device. */
 export const device = (id = 'phone'): CallStanding => deviceStanding(id);
 /** The warden token. */
 export const warden: CallStanding = wardenStanding('w1' as FerretId);
-
-/** A ledger under the test's control: the domain rules are real, the storage is not. */
-export class FakeLedgerRepository implements AgendaLedgerRepository {
-  constructor(private ledger: AgendaLedger | null = null) {}
-
-  async read(): Promise<AgendaLedger | null> {
-    return this.ledger;
-  }
-
-  async transact(_sessionId: string, apply: (current: AgendaLedger | null) => AgendaMutation): Promise<AgendaMutation> {
-    const mutation = apply(this.ledger);
-    if (mutation.ok) this.ledger = mutation.ledger;
-    return mutation;
-  }
-}
-
-/** An agenda service over an in-memory ledger, with a fixed instant. */
-export function agendaService(repository: AgendaLedgerRepository = new FakeLedgerRepository()): AgendaService {
-  return new AgendaService(
-    repository,
-    { now: () => AT },
-    { has: async sessionId => sessionId === 's1' || sessionId === FERRET_SESSION },
-    { raised: async () => undefined },
-  );
-}
-
-export const NO_HELD_REPLIES: AgendaRepliesSubsystem = {
-  pending: async () => undefined,
-  delivery: async () => undefined,
-  sendNow: async () => undefined,
-};
 
 export interface RequestOverrides {
   readonly method?: string;
@@ -86,6 +43,8 @@ export interface RequestOverrides {
   /** The daemon build the dispatcher would stamp on the request. */
   readonly build?: string;
   readonly query?: readonly (readonly [string, string])[];
+  /** Send no `x-fy-request-id`. A client always sends one (a fresh one per call), so the harness does unless this says not. */
+  readonly withoutRequestId?: true;
 }
 
 const STANDING_KEYS = new Set([
@@ -121,6 +80,8 @@ export function routeDispatcher(handlers: Readonly<Record<string, RouteHandler>>
   const table = new RouteTable(declared);
   return async (overrides: RequestOverrides = {}): Promise<ApiResponse> => {
     const { standing, headers } = callerOf(overrides.headers);
+    if (overrides.withoutRequestId !== true && !headers.has('x-fy-request-id'))
+      headers.set('x-fy-request-id', crypto.randomUUID());
     const query = new Map<string, string[]>();
     for (const [key, value] of overrides.query ?? []) query.set(key, [...(query.get(key) ?? []), value]);
     const request: ApiRequest = {

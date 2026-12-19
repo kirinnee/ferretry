@@ -5,6 +5,7 @@
  * `agent-tools.ts`) are copied by the port with the code that answers them. Page text never appears here: it
  * leaves only through an act (`kernel.act`) under `Redaction.read` and the final check (§7.3).
  */
+import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
@@ -42,7 +43,7 @@ export const BROWSER_MAX_PAGE_ID_LENGTH = 128;
 export const BrowserLifecycleSchema = z.enum(['stopped', 'starting', 'running', 'stopping', 'error']);
 export type BrowserLifecycle = z.infer<typeof BrowserLifecycleSchema>;
 export const BrowserActorKindSchema = z.enum(['agent', 'human']);
-export const BrowserProfileKindSchema = z.enum(['shared', 'session']);
+export const BrowserProfileKindSchema = z.enum(['shared']);
 export const BrowserPageStateSchema = z.enum(['loading', 'ready', 'error']);
 export const BrowserModeSchema = z.enum(['headless', 'window']);
 export type BrowserMode = z.infer<typeof BrowserModeSchema>;
@@ -223,12 +224,170 @@ export type BrowserLoginAction = z.infer<typeof BrowserLoginActionSchema>;
 
 // ─── config/browsers.yaml ─────────────────────────────────────────────────────────────────────────────────────────
 
+// ─── stealth (docs/browser-mode.md, "Stealth") ──────────────────────────────────────────────────────────────────
+
+export const StealthSwitchSchema = z.enum(['off', 'on']);
+export type StealthSwitch = z.infer<typeof StealthSwitchSchema>;
+
+/** The key a per-identity entry is written under: a short name, never an email address. */
+export const BROWSER_IDENTITY_KEY_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u;
+/** An identity key as the folder name it becomes: no `/`, no `..`, no capitals, so a key can never leave `data/`. */
+export const BrowserIdentityKeySchema = z.string().regex(BROWSER_IDENTITY_KEY_PATTERN);
+export type BrowserIdentityKey = z.infer<typeof BrowserIdentityKeySchema>;
+/** The built-in identity. Its profile folder is the one the machine's single agent browser has always used. */
+export const DEFAULT_BROWSER_IDENTITY: BrowserIdentityKey = 'agent';
+
+/** Which browser engine runs an identity. `chromium` is the only one; the field exists so a second is an addition, not a rewrite. */
+export const BrowserEngineSchema = z.literal('chromium');
+export type BrowserEngine = z.infer<typeof BrowserEngineSchema>;
+export const DEFAULT_BROWSER_ENGINE: BrowserEngine = 'chromium';
+/** Most identities whose Chrome may run at the same time, unless `maxRunning` says otherwise: a headful Chrome is heavy. */
+export const DEFAULT_MAX_RUNNING_IDENTITIES = 4;
+export const MAX_RUNNING_IDENTITIES_CEILING = 16;
+
+export const BROWSER_PROXY_MODES = ['sticky', 'rotate'] as const;
+export const BrowserProxyModeSchema = z.enum(BROWSER_PROXY_MODES);
+export type BrowserProxyMode = z.infer<typeof BrowserProxyModeSchema>;
+/** A name in Proxies' pool (the `PROXY_NAME` rule of `@ferretry/plugin-proxies`, spelled here so this contract half imports no other plugin). */
+export const BrowserPoolNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/u);
+
+/**
+ * An identity's own entry. `stealth: false` is the opt-out: turning stealth ON is the one machine-wide switch, so no
+ * identity can opt itself in on its own. `proxy` is the identity's own egress (the machine's proxy when absent), and
+ * `engine` its browser.
+ */
+export const BrowserIdentitySettingSchema = z
+  .strictObject({
+    stealth: z.literal(false).optional(),
+    engine: BrowserEngineSchema.optional(),
+    proxy: BrowserProxySettingSchema.optional(),
+    /**
+     * Turns the proxy pool ON for this identity (docs/proxies.md): `sticky` keeps one proxy, `rotate` takes the next one
+     * each session. Absent (with no `pool`): the pool is not used and the identity goes as it did before the pool.
+     */
+    proxyMode: BrowserProxyModeSchema.optional(),
+    /** The pool entry a sticky identity keeps (naming one turns the pool on, sticky). Absent: the one it used last. */
+    pool: BrowserPoolNameSchema.optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.proxy !== undefined && (value.proxyMode !== undefined || value.pool !== undefined))
+      context.addIssue({
+        code: 'custom',
+        message: 'an identity names its own proxy, or uses the pool, not both',
+        path: [value.proxyMode === undefined ? 'pool' : 'proxyMode'],
+      });
+    if (value.pool !== undefined && value.proxyMode === 'rotate')
+      context.addIssue({
+        code: 'custom',
+        message: 'a rotating identity takes the whole pool in turn: name a pool entry only for sticky',
+        path: ['pool'],
+      });
+  });
+
+export type BrowserIdentitySetting = z.infer<typeof BrowserIdentitySettingSchema>;
+
+/** Whether stealth is in effect for one identity (`undefined`: the machine-wide answer, with no identity named). */
+export function stealthOn(config: Pick<BrowsersConfig, 'stealth' | 'identities'>, identity?: string): boolean {
+  return config.stealth === 'on' && (identity === undefined || config.identities?.[identity]?.stealth !== false);
+}
+
+/** The one secret the captcha solver's key is kept under: the manifest declares it, `browsers.yaml` names it, the Vault holds it. */
+export const CAPTCHA_SECRET_NAME = 'CAPSOLVER_API_KEY';
+/**
+ * The two secrets a browser proxy's sign-in is read from: the names Settings › Browser stores what is typed under, and the
+ * only ones the manifest declares, because `kernel.secrets` serves a plugin only names its manifest lists exactly.
+ */
+export const PROXY_SECRET_NAMES = ['PROXY_USER', 'PROXY_PASSWORD'] as const;
+/** The most the solver may spend in one calendar month, in millionths of a dollar (owner decision D-3: $5). */
+export const CAPTCHA_MONTHLY_CAP_MICROS = 5_000_000;
+
+/** The solver the owner switched on: its key is only ever the `${secret:CAPSOLVER_API_KEY}` reference, never a value. */
+export const BrowserCaptchaSettingSchema = z.strictObject({
+  apiKey: z.literal(`\${secret:${CAPTCHA_SECRET_NAME}}`),
+});
+export type BrowserCaptchaSetting = z.infer<typeof BrowserCaptchaSettingSchema>;
+
+const SpendMonthSchema = z.string().regex(/^\d{4}-\d{2}$/u);
+/** What the solver has spent this month (`captcha-spend.json`): a calendar month (`2026-11`, UTC) and millionths of a dollar. */
+export const CaptchaSpendSchema = z.strictObject({
+  month: SpendMonthSchema,
+  micros: NonNegativeIntegerSchema,
+  /** The months before `month` that still hold spend, so a clock that moves back does not erase one. */
+  earlier: z.record(SpendMonthSchema, NonNegativeIntegerSchema).optional(),
+});
+export type CaptchaSpend = z.infer<typeof CaptchaSpendSchema>;
+/** The state file that keeps it (declared in the manifest; the solver reads and writes it through `kernel.state`). */
+export const CAPTCHA_SPEND_FILE = defineState({
+  name: 'captcha-spend',
+  path: 'captcha-spend.json',
+  store: 'json',
+  format: 1,
+  schema: CaptchaSpendSchema,
+});
+
+/** The pool entry each identity's last launch used (`proxy-last.json`): what a sticky identity with no named entry keeps to. */
+export const PROXY_LAST_FILE = defineState({
+  name: 'proxy-last',
+  path: 'proxy-last.json',
+  maxBytes: 64 * 1024,
+  store: 'json',
+  format: 1,
+  schema: z.record(BrowserIdentityKeySchema, BrowserPoolNameSchema),
+});
+
 /** How the agent browser runs and where it egresses. Credentials only as `${secret:NAME}`; no edit widens authority. */
 export const BrowsersConfigSchema = z.strictObject({
   mode: BrowserModeSchema.default('headless'),
   proxy: BrowserProxySettingSchema.optional(),
+  /** The engine every identity runs unless its own entry says otherwise (`chromium` when absent). */
+  engine: BrowserEngineSchema.optional(),
+  /** How many identities may have a Chrome running at once (4 when absent); one more is refused with a sentence naming the running ones. */
+  maxRunning: z.number().int().min(1).max(MAX_RUNNING_IDENTITIES_CEILING).optional(),
+  /** The captcha solver, used only where stealth is in effect. Naming its key is held for the owner (it spends money). */
+  captcha: BrowserCaptchaSettingSchema.optional(),
+  /** The ONE stealth switch: `on` opts in every identity on this machine (except one that opted out). Off → on is held for the owner. */
+  stealth: StealthSwitchSchema.default('off'),
+  identities: z.record(BrowserIdentityKeySchema, BrowserIdentitySettingSchema).optional(),
 });
 export type BrowsersConfig = z.infer<typeof BrowsersConfigSchema>;
+
+// ─── what stealth records in the audit log: metadata only, never a secret ───────────────────────────────────────────
+
+/** An identity in an audit record: its short key, or `id-` and sixteen hex of a hash, never an email address. */
+export const AuditIdentitySchema = z.string().regex(/^(?:[a-z][a-z0-9-]{0,31}|id-[0-9a-f]{16})$/u);
+const AuditHostSchema = z.string().regex(/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/u);
+const AuditHashSchema = z.string().regex(/^[0-9a-f]{16}$/u);
+const AuditNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u);
+
+/**
+ * The `detail` of each stealth audit record (`policy.ts` names the kinds). Each is a strict object of closed words,
+ * numbers, flags, hashes and bare hosts: a token, a site key, a page address (a path, a query), a cookie or a
+ * `${secret:NAME}` reference has no field and no value that fits one.
+ */
+export const StealthAuditDetailSchemas = {
+  switched: z.strictObject({ from: StealthSwitchSchema, to: StealthSwitchSchema }),
+  session: z.strictObject({
+    identity: AuditIdentitySchema,
+    engine: AuditNameSchema,
+    fingerprint: AuditHashSchema,
+    proxyHost: AuditHostSchema.optional(),
+    proxyCountry: z
+      .string()
+      .regex(/^[A-Z]{2}$/u)
+      .optional(),
+    phase: z.enum(['started', 'stopped']),
+  }),
+  captchaSolve: z.strictObject({
+    identity: AuditIdentitySchema,
+    siteHost: AuditHostSchema,
+    kind: z.enum(['turnstile', 'recaptcha-v2', 'recaptcha-v3', 'hcaptcha']),
+    vendor: AuditNameSchema,
+    outcome: z.enum(['solved', 'refused', 'failed']),
+    ms: NonNegativeIntegerSchema,
+    estimatedCostMicros: NonNegativeIntegerSchema,
+  }),
+  captchaCapReached: z.strictObject({ vendor: AuditNameSchema, capMicros: NonNegativeIntegerSchema }),
+} as const;
 
 // ─── handing a link to this computer's own browser (today's `protocol/src/lib/open-url.ts`) ─────────────────────────
 

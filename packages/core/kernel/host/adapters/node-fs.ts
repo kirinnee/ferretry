@@ -1,3 +1,4 @@
+import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { type BigIntStats, constants, fchmod, fsync } from 'node:fs';
 import {
   access,
@@ -14,11 +15,13 @@ import {
   rename,
   rm,
   rmdir,
+  statfs,
   symlink,
   unlink,
 } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname } from 'node:path';
+import { LIBC } from './pinned/directory-syscalls.ts';
 import { type DescriptorBracket, loadProcessBracket } from './pinned/descriptor-bracket.ts';
 import {
   type DescriptorCalls,
@@ -120,7 +123,7 @@ export interface OpenedDirectory {
    * Moves `leaf` of THIS folder to `toLeaf` of `into` (another folder this host opened) with
    * `renameat2(RENAME_NOREPLACE)` on the two held descriptors, after proving both are still the folders they were
    * opened on: a taken `toLeaf` throws `EEXIST` and nothing moves, in the kernel, atomically. Neither leaf is followed.
-   * `undefined` where this host has no no-replace move (macOS; a Linux whose `renameat2` did not load or failed its
+   * `undefined` where this host has no no-replace move (the native primitive did not load or failed its
    * self-test): the caller refuses, never falls back to a plain rename. A filesystem without the flag throws `EINVAL`.
    * Additive.
    */
@@ -139,6 +142,8 @@ export interface OpenedDirectory {
 
 /** The kernel's filesystem seam: the only place `node:fs` is used by the host (§7.7 `banned-globals`). */
 export interface HostFs {
+  /** This process's current soft RLIMIT_NOFILE; undefined where the host has none to read, a rejection where libc cannot be loaded (callers treat both as unknown). */
+  descriptorLimit?(): Promise<number | undefined>;
   realpath(path: string): Promise<string>;
   lstat(path: string): Promise<
     | {
@@ -197,6 +202,12 @@ export interface HostFs {
    * `bracket` (the working-directory bracket a listing and a remove go through, loaded). Only the real disk answers.
    */
   descriptorReach?(): Promise<{ readonly path: boolean; readonly calls: boolean; readonly bracket: boolean }>;
+  /**
+   * The filesystem type NUMBER of the disk `path` is on (`statfs` `f_type`; `0x794c7630` is overlayfs), or a rejection
+   * where it cannot be read. Read only. Absent on a disk that has no such number (a fake): callers treat that as "not an
+   * overlay". The overlay fence rule (`fence-overlay.ts`) is the one caller.
+   */
+  filesystemType?(path: string): Promise<bigint>;
 }
 
 const codeOf = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -213,6 +224,24 @@ const NEW_FILE =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const READ_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const READ_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * POSIX getrlimit(int, struct rlimit*): both supported 64-bit platforms use two unsigned 64-bit fields. A libc that cannot be
+ * loaded REJECTS (the one caller, the departed-folder fence, treats a rejection as an unknown limit), so there is no second,
+ * silent "unknown" path here that no host can reach.
+ */
+async function descriptorLimit(): Promise<number | undefined> {
+  if (process.platform !== 'linux' && process.platform !== 'darwin') return undefined;
+  const library = dlopen(LIBC, { getrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
+  try {
+    const limits = new BigUint64Array(2);
+    // RLIMIT_NOFILE is 7 on Linux and 8 on Darwin; only the soft limit (rlim_cur) budgets witnesses.
+    if (library.symbols.getrlimit(process.platform === 'darwin' ? 8 : 7, ptr(limits)) !== 0) return undefined;
+    return Number(limits[0]);
+  } finally {
+    library.close();
+  }
+}
 
 /** The identity of an entry the runtime described (`lstat`/`fstat`, bigint). */
 function fileIdentityOf(entry: BigIntStats): FileIdentity {
@@ -303,7 +332,7 @@ async function listedGroups(database: string, user: string): Promise<readonly nu
   });
 }
 
-/** The default no-replace move on Linux: `renameat2` from the C library, trusted only once it has passed its self-test here. */
+/** The platform's no-replace move, trusted only once it has passed its self-test here. */
 const provenNoReplaceRename = async (): Promise<NoReplaceRename> => {
   const loaded = loadNoReplaceRename();
   await selfTestNoReplaceRename(loaded);
@@ -333,9 +362,9 @@ export function nodeFs(
      */
     readonly bracket?: () => DescriptorBracket;
     /**
-     * Where a host WITH `descriptorFolder` gets `renameat2(RENAME_NOREPLACE)` (`OpenedDirectory.renameNoReplace`): asked
+     * Where a host gets its exclusive descriptor-relative rename (`OpenedDirectory.renameNoReplace`): asked
      * once, on the first folder opened, then self-tested in a scratch folder (asynchronously); a throw or rejection from
-     * either means none. Default: loaded from the C library on Linux, none elsewhere.
+     * either means none. Default: loaded from the C library on Linux and macOS, none elsewhere.
      */
     readonly noReplaceRename?: () => NoReplaceRename | Promise<NoReplaceRename>;
   } = {},
@@ -369,7 +398,9 @@ export function nodeFs(
     }
     return bracket;
   };
-  const loadNoReplace = options.noReplaceRename ?? (process.platform === 'linux' ? provenNoReplaceRename : undefined);
+  const loadNoReplace =
+    options.noReplaceRename ??
+    (process.platform === 'linux' || process.platform === 'darwin' ? provenNoReplaceRename : undefined);
   // Asked once, without blocking: every folder opened after the first waits on the same answer.
   let noReplace: Promise<NoReplaceRename | undefined> | undefined;
   const noReplaceOrNone = (): Promise<NoReplaceRename | undefined> =>
@@ -460,7 +491,7 @@ export function nodeFs(
     const [handle, identity] = await opened(path, READ_DIRECTORY);
     const descriptorCalls = reached ? undefined : callsOrNone();
     const workingDirectory = descriptorCalls === undefined ? undefined : bracketOrNone();
-    const noReplaceCall = reached ? await noReplaceOrNone() : undefined;
+    const noReplaceCall = await noReplaceOrNone();
     const at =
       descriptorCalls === undefined
         ? undefined
@@ -545,6 +576,8 @@ export function nodeFs(
   };
   return {
     realpath: path => realpath(path),
+    descriptorLimit,
+    filesystemType: async path => (await statfs(path, { bigint: true })).type,
     lstat: async path => {
       try {
         const info = await lstat(path);
@@ -606,16 +639,24 @@ export function nodeFs(
     writeAtomic: async (path, data, mode = 0o600) => {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const temp = `${path}.${randomSuffix()}.tmp`;
+      // The exclusive create is what made this temp name ours: a create that LOST (EEXIST) is outside the try and
+      // removes nothing. Any failure after it (a full disk, a write error, a rename that cannot land) removes the
+      // temp, so a failed write leaves no partial file, and the real name is never touched.
       const handle = await open(temp, 'wx', mode);
       try {
-        // exactly the asked bits: the mode `open` was given is filtered by the umask
-        await handle.chmod(mode);
-        await handle.writeFile(data);
-        await handle.sync();
-      } finally {
-        await handle.close();
+        try {
+          // exactly the asked bits: the mode `open` was given is filtered by the umask
+          await handle.chmod(mode);
+          await handle.writeFile(data);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        await rename(temp, path);
+      } catch (error) {
+        await unlink(temp).catch(() => undefined);
+        throw error;
       }
-      await rename(temp, path);
     },
     symlink: async (target, path) => {
       await symlink(target, path);

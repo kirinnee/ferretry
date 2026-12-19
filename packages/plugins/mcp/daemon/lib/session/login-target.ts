@@ -38,6 +38,8 @@ const NO_RUNTIMES = 'No runtime can be asked about on this machine yet, so there
 function patchOf(item: McpItem): Readonly<Record<string, unknown>> {
   const patch: Record<string, unknown> = {};
   for (const key of DEFINITION_KEYS) patch[key] = item[key];
+  // Where the server is carried, not what it is: only a machine add sets it, and a login add that replaces the item keeps it.
+  if (item.everywhere !== undefined) patch.everywhere = item.everywhere;
   return patch;
 }
 

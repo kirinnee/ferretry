@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { expect, test } from 'bun:test';
 import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
@@ -12,14 +13,20 @@ test('G177 the daemon refuses project preview and add when Projects answers no r
   let opened = 0;
   const half = daemon.build?.({
     manifest,
-    needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     uses: {
+      usage: { current: () => undefined },
       claudeCode: { current: () => undefined },
+      conversation: { current: () => undefined },
+      logins: { current: () => undefined },
       projects: { current: () => undefined },
       runtimes: { current: () => undefined },
     },
     hooks: {} as never,
     kernel: {
+      jobs: { add: () => undefined },
+      identity: { binaries: { client: 'fy' } },
+      lifecycle: { onStop: () => undefined },
       config: { collection: () => new Map() },
       roots: {
         root: () => {

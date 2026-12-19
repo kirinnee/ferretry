@@ -38,3 +38,9 @@ export async function markSeen(store: SeenStore, ferret: string, ask: string, at
     seen: { ...current.seen, [ferret]: { ...(current.seen[ferret] ?? {}), [ask]: at } },
   }));
 }
+
+/** Records that the owner saw one ask, unless it is already recorded: an answer's wake-up delivered twice writes once. */
+export async function markSeenOnce(store: SeenStore, ferret: string, ask: string, at: Instant): Promise<void> {
+  if ((await store.read()).seen[ferret]?.[ask] !== undefined) return;
+  await markSeen(store, ferret, ask, at);
+}

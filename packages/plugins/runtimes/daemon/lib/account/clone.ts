@@ -62,8 +62,8 @@ import {
   movedUnderFolder,
   referencedFiles,
 } from './clone-parts.ts';
+import { displayNameOf } from '../harness-kind.ts';
 import { freeName } from './import.ts';
-import { HARNESS_DISPLAY_NAMES } from './layering.ts';
 import {
   type AccountModel,
   COMPONENT_KINDS,
@@ -554,14 +554,14 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
     runtimes[free] = {
       credential,
       profile: profileNames.get(runtime.profile) as string,
-      agent: runtime.agent,
       ...(runtime.harness === undefined ? {} : { harness: runtime.harness }),
       ...(runtime.compactAt === undefined ? {} : { compactAt: runtime.compactAt }),
+      ...(runtime.namedByOwner === undefined ? {} : { namedByOwner: true }),
       ...keyed(`runtime/${name}`),
     };
     loginRuntimes.set(runtime.credential, [...(loginRuntimes.get(runtime.credential) ?? []), free]);
     const harness = runtimeHarness(source, runtime) as HarnessKind;
-    if (runtime.agent) copiedAgents.push({ name, harness });
+    copiedAgents.push({ name, harness });
     if (!options.installed.includes(harness)) missingHarnesses.add(harness);
   }
 
@@ -714,7 +714,7 @@ function defaultAfterCopy(input: {
   }
   const current = base.machine.defaultRuntime;
   if (current === undefined) return { machine: without, defaultRuntime: { kind: 'none' } };
-  if (runtimes[current]?.agent === true)
+  if (runtimes[current] !== undefined)
     return { machine: base.machine, defaultRuntime: { kind: 'kept', runtime: current } };
   const droppedHarness =
     base.runtimes[current] === undefined ? undefined : runtimeHarness(base, base.runtimes[current]);
@@ -808,9 +808,7 @@ export function describeClone(
   if (chosen !== undefined) lines.push(chosen);
   for (const check of plan.checkPaths) lines.push(`Check after copying: ${check.reference} names ${check.path}.`);
   for (const harness of plan.missingHarnesses) {
-    lines.push(
-      `${HARNESS_DISPLAY_NAMES[harness]} isn't installed on ${machine}: its runtimes are copied and wait for it.`,
-    );
+    lines.push(`${displayNameOf(harness)} isn't installed on ${machine}: its runtimes are copied and wait for it.`);
   }
   if (plan.missingSecrets.length > 0) {
     lines.push(

@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { ReferenceCatalogEntrySchema, type ReferenceCatalogProvider } from '@ferretry/plugin-conversation/contract';
 import { BoardPort } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
+import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /** Board's half over the test host, built the way the daemon builds it; `uses` is what is on besides Board. */
 const boot = async (uses: Record<string, unknown> = {}) => {
@@ -17,6 +18,7 @@ const boot = async (uses: Record<string, unknown> = {}) => {
       const kernel = {
         ...(ctx as { kernel: object }).kernel,
         identity: { daemonId: 'fy_daemon_test0000000000000000000000000000000000000', daemonName: 'test-host' },
+        workers: boardTestDb().workers,
       };
       const half = (daemon.build as (ctx: never) => { hooks: Record<string, unknown> })({
         ...(ctx as object),
@@ -26,7 +28,11 @@ const boot = async (uses: Record<string, unknown> = {}) => {
       return half;
     },
   } as typeof daemon;
-  const host = await testHost({ plugins: [capturing], fakes: { asks: new FakeAsks(), ferrets }, uses });
+  const host = await testHost({
+    plugins: [capturing],
+    fakes: { asks: new StubAsksV2Store().view('board'), ferrets },
+    uses,
+  });
   return { host, taken };
 };
 

@@ -7,8 +7,15 @@
  */
 import { ConfirmToSee, ExternalLink, isStepUpRefusal, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
-import { GITHUB_REVOKE_URL, type GitAccount, type GitAccountRemoved } from '../../../contract/index.ts';
-import { listAccounts, removeAccount } from '../../lib/accounts-api.ts';
+import {
+  GITHUB_REVOKE_URL,
+  GITHUB_TOKENS_URL,
+  TOKEN_DISCONNECT_WORDS,
+  type GitAccount,
+  type GitAccountRemoved,
+  type GitProjectKeysAnswer,
+} from '../../../contract/index.ts';
+import { listAccounts, listProjectKeys, removeAccount } from '../../lib/accounts-api.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 import { ConnectPanel } from '../connect/connect-panel.tsx';
@@ -19,6 +26,8 @@ export interface AccountsSurfaceProps {
   readonly pollDelay?: (seconds: number) => number;
   readonly now?: () => number;
 }
+
+const NO_PROJECT_KEYS: GitProjectKeysAnswer = { keys: [], pending: [], problems: [] };
 
 interface Removal {
   readonly login: string;
@@ -33,11 +42,17 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
   const [busy, setBusy] = useState(false);
   const [removeFailure, setRemoveFailure] = useState<string | null>(null);
   const [removed, setRemoved] = useState<Removal | null>(null);
+  // What the host holds for each project: a read that fails is an empty list here, never a reason to hide the accounts.
+  const [projectKeys, setProjectKeys] = useState<GitProjectKeysAnswer>(NO_PROJECT_KEYS);
 
   useEffect(() => {
     let current = true;
     setLoadFailure(null);
     setStepUp(false);
+    void listProjectKeys(client).then(
+      next => current && setProjectKeys(next),
+      () => undefined,
+    );
     void listAccounts(client, reads > 0).then(
       next => {
         if (current) setAccounts(next);
@@ -55,6 +70,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
 
   /** Re-reads after a change, so what is on screen is what the daemon holds. */
   const reload = useCallback(() => {
+    void listProjectKeys(client).then(setProjectKeys, () => undefined);
     void listAccounts(client).then(setAccounts, cause => setLoadFailure(explainFailure(cause)));
   }, [client]);
 
@@ -67,6 +83,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
         const result = await removeAccount(client, account.id);
         setRemoved({ login: account.login, result });
         setAccounts(await listAccounts(client));
+        setProjectKeys(await listProjectKeys(client).catch(() => NO_PROJECT_KEYS));
       } catch (cause) {
         setRemoveFailure(explainFailure(cause));
       } finally {
@@ -114,7 +131,15 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
           aria-label="Connected GitHub accounts"
         >
           {accounts.map(account => (
-            <AccountRow key={account.id} account={account} busy={busy} onRemove={account => void remove(account)} />
+            <AccountRow
+              key={account.id}
+              account={account}
+              busy={busy}
+              client={client}
+              onChanged={reload}
+              projectKeys={projectKeys}
+              onRemove={account => void remove(account)}
+            />
           ))}
         </ul>
       )}
@@ -128,17 +153,34 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
           <p className="m-0 text-ui text-fg">Removed @{removed.login}.</p>
           {removed.result.keysLeftOnProvider.length === 0 ? null : (
             <p className="m-0 text-warn">
-              These keys could not be taken off GitHub; delete them there:{' '}
+              These keys or webhooks could not be taken off GitHub; delete them there:{' '}
               {removed.result.keysLeftOnProvider.join(', ')}.
             </p>
           )}
-          <p className="m-0">
-            To fully revoke Ferretry, open{' '}
-            <ExternalLink href={GITHUB_REVOKE_URL} className="text-accent underline">
-              github.com/settings/applications
-            </ExternalLink>
-            .
-          </p>
+          {removed.result.gpgUploadsToCheck.length === 0 ? null : (
+            <p className="m-0 break-words text-warn">
+              These GPG uploads have unknown outcomes. Compare these public fingerprints at github.com/settings/keys and
+              confirm who registered each key before taking any action:{' '}
+              <span className="mono break-all">{removed.result.gpgUploadsToCheck.join(', ')}</span>.
+            </p>
+          )}
+          {removed.result.connectedBy === 'token' ? (
+            <p className="m-0" data-testid="git-removed-token">
+              {TOKEN_DISCONNECT_WORDS}{' '}
+              <ExternalLink href={GITHUB_TOKENS_URL} className="text-accent underline">
+                github.com/settings/tokens
+              </ExternalLink>
+              .
+            </p>
+          ) : (
+            <p className="m-0">
+              To fully revoke Ferretry, open{' '}
+              <ExternalLink href={GITHUB_REVOKE_URL} className="text-accent underline">
+                github.com/settings/applications
+              </ExternalLink>
+              .
+            </p>
+          )}
         </div>
       )}
       {removeFailure === null ? null : (

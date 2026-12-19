@@ -64,6 +64,27 @@ describe('wardenClientOf', () => {
     expect(view.warnings).toEqual(['held']);
   });
 
+  it('should send a run its own request id, a new one for each sweep (the route is exactly-once per id)', async () => {
+    const sent: { route: string; init: unknown }[] = [];
+    const client = wardenClientOf({
+      call: async (route: string, init?: unknown) => {
+        sent.push({ route, init });
+        return { sweptAt: '2026-12-09T12:00:00.000Z', flags: [] };
+      },
+      subscribe: () => () => {},
+    } as never);
+
+    await client.run();
+    await client.run(true);
+
+    const ids = sent.map(call => (call.init as { headers: Record<string, string> }).headers['x-fy-request-id']);
+    expect(sent.map(call => call.route)).toEqual(['POST /v1/warden/run', 'POST /v1/warden/run']);
+    expect(sent.map(call => (call.init as { body: unknown }).body)).toEqual([{ spawn: false }, { spawn: true }]);
+    expect(ids[0]).toBeString();
+    expect(ids[1]).toBeString();
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
   it('should read the screens Ferretry clears, and answer a teach request with the proposal the daemon made', async () => {
     const calls: string[] = [];
     const client = wardenClientOf({

@@ -3,6 +3,7 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
 import { browserTerminalDeckHost } from './components/session-terminal-deck.tsx';
+import { AgentProcessCard, agentProcessOf } from './features/workspace/agent-process-card.tsx';
 import { ConsolePanel, ProcessesPanel, TerminalsPanel } from './features/workspace/terminal-panels.tsx';
 import { limitsCommands } from './features/settings/limits-command.ts';
 import { LimitsSurface } from './features/settings/limits-settings.tsx';
@@ -41,8 +42,14 @@ export default provideToShell(
                   dependencies,
                   ...(intent === undefined ? {} : { intent }),
                 }),
-          console: ({ subject }) =>
-            subject === undefined ? null : createElement(ConsolePanel, { connection: THIS_DAEMON, subject, client }),
+          // A ferret with no pane (dsh, on the ACP runner) is handed `agentProcess` by the chat: the card stands where the Console would.
+          console: props => {
+            if (props.subject === undefined) return null;
+            const facts = agentProcessOf(props);
+            return facts === undefined
+              ? createElement(ConsolePanel, { connection: THIS_DAEMON, subject: props.subject, client })
+              : createElement(AgentProcessCard, { facts });
+          },
           processes: ({ subject }) =>
             subject === undefined ? null : createElement(ProcessesPanel, { connection: THIS_DAEMON, subject, client }),
         },

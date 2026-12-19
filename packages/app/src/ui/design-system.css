@@ -15,29 +15,9 @@
 
 @import './spinner.css';
 @import './loading.css';
-
-/* ---- thin, unobtrusive scrollbars in scroll regions ---------------------- */
-.scroll-thin {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
-}
-.scroll-thin::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-.scroll-thin::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted) 32%, transparent);
-  /* theme-literal-ok: a transparent inset that insets the thumb inside the track; not a drawn stroke */
-  border: 3px solid transparent;
-  background-clip: padding-box;
-  border-radius: var(--radius-dot);
-}
-.scroll-thin::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--muted) 52%, transparent);
-  background-clip: padding-box;
-  /* theme-literal-ok: a transparent inset that insets the thumb inside the track; not a drawn stroke */
-  border: 3px solid transparent;
-}
+@import './dialog.css';
+@import './select-box.css';
+@import './action-row.css';
 
 /* ---- scroll-fade: soft top/bottom edge fades on the transcript ----------- */
 .scroll-fade-y {
@@ -329,10 +309,18 @@
   letter-spacing: var(--tracking-display);
 }
 .md h1 {
-  font-size: 1.34em;
+  font-size: var(--md-h1-size);
+  font-weight: var(--md-h1-weight);
+  text-transform: var(--md-h1-case);
+  border-bottom: var(--md-h1-rule);
+  padding-bottom: var(--md-h1-rule-pad);
 }
 .md h2 {
-  font-size: 1.19em;
+  font-size: var(--md-h2-size);
+  font-weight: var(--md-h2-weight);
+  text-transform: var(--md-h2-case);
+  border-bottom: var(--md-h2-rule);
+  padding-bottom: var(--md-h2-rule-pad);
 }
 .md h3 {
   font-size: 1.06em;
@@ -347,16 +335,16 @@
   padding-left: 1.4em;
 }
 .md ul {
-  list-style: disc;
+  list-style: var(--md-ul-marker);
 }
 .md ol {
-  list-style: decimal;
+  list-style: var(--md-ol-marker);
 }
 .md li {
   margin: var(--flow-list) 0;
 }
 .md li::marker {
-  color: var(--faint);
+  color: var(--md-list-marker-color);
 }
 .md li > ul,
 .md li > ol {
@@ -365,7 +353,11 @@
 .md a {
   color: var(--accent);
   overflow-wrap: anywhere;
-  text-decoration: underline;
+  text-decoration: var(--md-link-decoration);
+  font-weight: var(--md-link-weight);
+  background: var(--md-link-bg);
+  padding: var(--md-link-pad);
+  border-radius: var(--md-link-radius);
   text-underline-offset: 2px;
   text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
@@ -398,8 +390,11 @@
 }
 .md blockquote {
   margin: 0.7em 0;
-  padding: 0.1em 0 0.1em 0.95em;
-  border-left: var(--stroke-heavy) solid var(--border);
+  padding: 0.1em 0 0.1em var(--md-quote-pad);
+  border-left: var(--md-quote-bar);
+  border-radius: var(--md-quote-radius);
+  background: var(--md-quote-bg);
+  font-style: var(--md-quote-font-style);
   color: var(--fg-soft);
 }
 /* inline code */
@@ -424,9 +419,11 @@
   max-width: 100%;
   margin: 0.7em 0;
   padding: 0.8em 0.95em;
-  border-radius: var(--radius-md);
+  border-radius: var(--md-code-radius);
   background: var(--code-bg);
-  border: var(--border-width) solid var(--code-border);
+  border: var(--md-code-border);
+  border-left: var(--md-code-bar);
+  box-shadow: var(--md-code-shadow);
   overflow: auto;
   overscroll-behavior-inline: contain;
   font-size: var(--code-font-size);
@@ -477,7 +474,9 @@
 }
 .md th,
 .md td {
-  border: var(--border-width) solid var(--border);
+  border: var(--md-cell-border-y);
+  border-left: var(--md-cell-border-x);
+  border-right: var(--md-cell-border-x);
   padding: 0.42em 0.7em;
   text-align: left;
   /* Wrap aggressively: break inside a long unbroken token rather than widen the
@@ -489,11 +488,12 @@
   hyphens: auto;
 }
 .md th {
-  background: var(--surface-2);
-  font-weight: 600;
+  background: var(--md-th-bg);
+  font-weight: var(--md-th-weight);
+  text-transform: var(--md-th-case);
 }
 .md tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  background: var(--md-zebra);
 }
 
 /* THE PHONE'S TWO WAYS TO READ A TABLE (markdown-table.tsx). Below the phone breakpoint a table is
@@ -565,8 +565,8 @@
     width: 100%;
   }
   [data-md-table-view='cards'] table {
-    border: var(--stroke) solid var(--border);
-    border-radius: var(--radius-sm);
+    border: var(--md-stack-frame);
+    border-radius: var(--md-stack-radius);
     overflow: hidden;
   }
   [data-md-table-view='cards'] thead {
@@ -583,7 +583,7 @@
   }
   [data-md-table-view='cards'] tr {
     padding: var(--flow-1, 4px) 0;
-    border-top: var(--divider-width) solid var(--divider-color);
+    border-top: var(--md-stack-row-rule);
   }
   [data-md-table-view='cards'] tr:first-child {
     border-top: 0;
@@ -602,7 +602,7 @@
     width: 38%;
     padding-right: 0.7em;
     box-sizing: border-box;
-    font-weight: 600;
+    font-weight: var(--md-stack-label-weight);
     color: var(--fg-soft);
     overflow-wrap: anywhere;
     word-break: break-word;
@@ -615,9 +615,11 @@
   [data-md-table-view='cards'] td:not([data-label])::before {
     content: none;
   }
-  /* Zebra is noise once rows are separated records. */
+  /* Zebra is noise once rows are separated records: a stacked row is filled by `--md-stack-row-fill` (clear by default),
+     never by the grid's stripe. */
+  [data-md-table-view='cards'] td,
   [data-md-table-view='cards'] tr:nth-child(even) td {
-    background: transparent;
+    background: var(--md-stack-row-fill);
   }
 
   /* TABLE: the real table, in its own horizontal scroller — the page never scrolls sideways. Columns
@@ -770,6 +772,8 @@
 :root {
   --inset-top: env(safe-area-inset-top, 0px);
   --inset-bottom: env(safe-area-inset-bottom, 0px);
+  --inset-left: env(safe-area-inset-left, 0px);
+  --inset-right: env(safe-area-inset-right, 0px);
   /* What the bottom of the screen owes the home indicator: all of it, or nothing while a keyboard is
      up (it hides the indicator, and iOS standalone keeps reporting the inset under it). */
   --safe-bottom: var(--inset-bottom);
@@ -808,10 +812,10 @@ html[data-keyboard='open'] {
      to know about them and desktop (`env()` = 0) is untouched.
      The release notice is pinned above the shell, so its measured height
      (`--release-notice-h`, App.tsx) is room the page starts below, not under. */
-  padding-top: calc(var(--inset-top) + var(--release-notice-h, 0px));
+  padding-top: calc(var(--inset-top) + var(--release-notice-h, 0px) + var(--try-banner-h, 0px));
   padding-bottom: var(--safe-bottom);
-  padding-left: env(safe-area-inset-left, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: var(--inset-left);
+  padding-right: var(--inset-right);
 }
 
 /* THE BOTTOM INSET HAS EXACTLY ONE OWNER PER SCREEN.
@@ -835,28 +839,54 @@ html[data-keyboard='open'] {
   [data-safe-bottom] {
     padding-bottom: max(var(--own-pad-bottom, 0px), var(--safe-bottom));
   }
-  .kt-shell:has([data-safe-bottom]:not([hidden] *)) {
+  .kt-shell:has([data-safe-bottom]:not([hidden] *)),
+  .fy-frame:has([data-safe-bottom]:not([hidden] *)) {
     padding-bottom: 0;
+  }
+  /* With the phone's Bottom bar setting the bar under the screen owns the inset (shell.css), so the bar above it pays only its own padding. */
+  .fy-frame--nav-bottom [data-safe-bottom] {
+    padding-bottom: var(--own-pad-bottom, 0px);
   }
 }
 
 /* WIDE LAYOUTS (iPad, desktop): the columns meet the bottom edge side by side, and each one owns its own
    surface. The shell paying the inset around them left the page ground showing as an empty band under the
    sidebar's surface, on the very strip the home indicator sits in. So the shell pays nothing and every
-   column pads its CONTENT by the inset, once, while its surface runs on to the edge. */
+   column pads its CONTENT by the inset, once (`max(own padding, inset)`), while its surface runs on to the edge.
+   The page and side columns pay it unless the Bottom bar setting puts a bar under them (it pays its own). */
 @media (min-width: 768px) {
-  .kt-shell:has(> [data-sessions-bar]) {
+  .fy-frame {
     padding-bottom: 0;
   }
-  .fy-sbar--column,
-  .fy-sbar--rail {
+  .fy-drawer:not(.fy-drawer--overlay) {
+    padding-bottom: max(8px, var(--safe-bottom));
+  }
+  .fy-frame:not(.fy-frame--nav-bottom) .fy-main,
+  .fy-frame:not(.fy-frame--nav-bottom) .fy-side {
+    padding-bottom: max(16px, var(--safe-bottom));
+  }
+  /* A chrome-less screen runs to the window's edges: its own padding is 0 (shell.css), so it pays the inset itself. */
+  .fy-frame:not(.fy-frame--nav-bottom)[data-chrome='none'] .fy-main {
     padding-bottom: var(--safe-bottom);
   }
-  .fy-sbar--rail {
-    padding-bottom: calc(var(--gap-sm) + var(--safe-bottom));
+  /* The chat page holds its own columns (the chat, and beside it the open side pane — in a narrow row, under it), so the page
+     column pays nothing and each pays for itself: the composer is the bar the chat ends in, and the pane pays its own foot. In the
+     narrow row the pane is the last row and the composer above it keeps only its own padding. */
+  .fy-frame:not(.fy-frame--nav-bottom)[data-chat-chrome] .fy-main {
+    padding-bottom: 0;
   }
-  [data-shell-main] {
+  .fy-frame:not(.fy-frame--nav-bottom)[data-chat-chrome] [data-safe-bottom] {
+    padding-bottom: max(var(--own-pad-bottom, 0px), var(--safe-bottom));
+  }
+  .fy-frame:not(.fy-frame--nav-bottom)[data-chat-chrome] .fy-ferret-side {
     padding-bottom: var(--safe-bottom);
+  }
+  @container ferret-row (max-width: 719.98px) {
+    .fy-frame:not(.fy-frame--nav-bottom)[data-chat-chrome]
+      .fy-ferret-row:has(> .fy-ferret-side:not([style*='display']))
+      [data-safe-bottom] {
+      padding-bottom: var(--own-pad-bottom, 0px);
+    }
   }
 }
 
@@ -876,7 +906,8 @@ body {
    drawer opened with the keyboard up runs on behind it. */
 .kt-overlay {
   top: var(--app-top, 0px);
-  height: 100dvh;
+  /* One declaration: the fallback is already in var(). Bun's CSS bundler can move a separate
+     100dvh declaration after this one, overriding the keyboard's visible height in browser scenes. */
   height: var(--app-h, 100dvh);
   padding-bottom: var(--safe-bottom);
 }
@@ -954,6 +985,16 @@ body {
   :root textarea,
   :root select {
     font-size: var(--text-input);
+  }
+}
+
+/* A RETRY IS A 44px TARGET ON A PHONE-WIDE WINDOW (end B5). Every "Try again" the app draws sits in a failure region
+   (`role="alert"`: the shared `ContextFailure`, a catalog failure, the board and lane read failures), and the small button
+   it draws was 23-30px tall at 390 wherever the pointer is not reported coarse (a narrow desktop window, a gate run), which
+   is where the coarse-pointer floor below does not reach. One rule here, not one per plugin. */
+@media (max-width: 640px) {
+  [role='alert'] :is(button, .kt-btn) {
+    min-height: 44px;
   }
 }
 
@@ -1240,7 +1281,7 @@ body {
   clip-path: var(--clip-control);
   background: var(--surface);
   box-shadow: var(--shadow-control);
-  color: var(--fg-soft);
+  color: var(--fg);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
@@ -1259,6 +1300,16 @@ body {
   padding-inline: calc(var(--pad-control-x) * 0.8);
   font-size: var(--text-xs);
 }
+/* LG (Onboarding §3.2): the onboarding action and every phone action row. 48px, 15px / 600, never narrower than 120px. Width is
+   otherwise auto: the label sets it, there is no fixed rem. Doubled class: the coarse-pointer target floor below is `:root button`
+   (0,1,1) and would otherwise set this `min-width` back to 44px on a phone. */
+.kt-btn.kt-btn--lg {
+  height: max(48px, var(--target-floor));
+  min-width: 120px;
+  padding-inline: calc(var(--pad-control-x) * 1.4);
+  font-size: 15px;
+  font-weight: 600;
+}
 .kt-btn:hover {
   border-color: var(--accent);
   color: var(--accent);
@@ -1269,12 +1320,20 @@ body {
    each theme and its dark twin keep the ≥3:1 ring they already declare; only a keyboard focus draws it. */
 .kt-btn:focus-visible {
   outline: var(--focus-width) solid var(--focus-color);
-  outline-offset: var(--focus-offset);
+  outline-offset: calc(-1 * var(--focus-width));
 }
-.kt-btn:active:not(:disabled) {
+/* A FILLED control (the primary button) draws its ring inside the border box, so the ring would sit on the accent fill it is
+   often the same colour as. A 1px `--surface` band inside the ring separates them: the ring reads against the band and
+   against the page, at >= 3:1 (r11 S13). The band replaces the button's own shadow while the keyboard is on it. */
+.kt-btn:is([data-variant='primary'], [data-variant='destructive']):focus-visible:not(:disabled) {
+  box-shadow: inset 0 0 0 calc(var(--focus-width) + 1px) var(--surface);
+}
+.kt-btn:active:not(:disabled, [aria-busy='true']) {
   translate: var(--press-translate) var(--press-translate);
   box-shadow: var(--shadow-active);
 }
+/* THE VARIANTS (Onboarding §3.1). `secondary` is the bare `.kt-btn` above. The old names `ghost` / `danger` are listed beside the
+   new ones ONLY until the O9 sweep has moved every call site (decision 9): ghost = quiet, danger keeps its OLD look (an --err outline, below), outline = the bare `.kt-btn`. The last O9 PR deletes them. */
 .kt-btn[data-variant='primary'] {
   border-color: var(--accent);
   background: var(--accent);
@@ -1285,17 +1344,32 @@ body {
   border-color: var(--accent-strong);
   color: var(--accent-fg);
 }
-/* A disabled FILLED button is the one place the global 55% fade fails: the accent fill at 55% under white label
-   measured 2.4:1 in the light default theme (under the 3:1 a control's label needs). It is flat instead, in the
-   surface's own ink, so it reads as unavailable by shape and by the not-allowed cursor, never by being faint. */
-.kt-btn[data-variant='primary']:disabled,
-.kt-btn[data-variant='primary']:disabled:hover {
-  opacity: 1;
-  border-color: var(--border-strong);
-  background: var(--surface-2);
-  box-shadow: none;
-  color: var(--fg-soft);
+/* DESTRUCTIVE: the confirm button INSIDE a confirm dialog, the one filled --err. The label is the surface colour, the ink the
+   focus band already uses on a filled control. */
+.kt-btn[data-variant='destructive'] {
+  border-color: var(--err);
+  background: var(--err);
+  color: var(--surface);
 }
+.kt-btn[data-variant='destructive']:hover {
+  background: color-mix(in srgb, var(--err) 88%, var(--fg));
+  border-color: color-mix(in srgb, var(--err) 88%, var(--fg));
+  color: var(--surface);
+}
+/* DESTRUCTIVE QUIET: the button that STARTS a destructive act (it opens the confirm): --err text, no fill, no edge. */
+.kt-btn[data-variant='destructive-quiet'] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--err);
+}
+.kt-btn[data-variant='destructive-quiet']:hover {
+  background: var(--err-bg);
+  border-color: transparent;
+  color: var(--err);
+}
+/* DANGER (old name, until O9): drawn EXACTLY as before O2 — the bare `.kt-btn` with an --err outline and --err ink — so the app
+   looks the same until O9 moves every call site to `destructive` / `destructive-quiet` and deletes this. */
 .kt-btn[data-variant='danger'] {
   border-color: var(--err);
   color: var(--err);
@@ -1305,18 +1379,53 @@ body {
   border-color: var(--err);
   color: var(--err);
 }
-/* Ghost keeps NO resting border or shadow — but High Contrast overrides that
-   below, because an invisible control is exactly what that family exists to
-   prevent. */
-.kt-btn[data-variant='ghost'] {
+/* QUIET keeps NO resting border or shadow — but High Contrast overrides that below, because an invisible control is
+   exactly what that family exists to prevent. */
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost']) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
+  color: var(--fg-soft);
 }
-.kt-btn[data-variant='ghost']:hover {
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost']):hover {
   background: var(--surface-2);
   border-color: transparent;
   color: var(--fg);
+}
+/* DISABLED (rule 2) is a flat --surface-3 fill with --muted text, never `opacity`: a faded filled button read 2.4:1 under its
+   label. A quiet one stays unfilled. It says WHY in the `reason` line (`.kt-btn-reason`), and a BUSY button is not disabled
+   in look (below). */
+.kt-btn:disabled:not([aria-busy='true']),
+.kt-btn:disabled:not([aria-busy='true']):hover {
+  border-color: transparent;
+  background: var(--surface-3);
+  box-shadow: none;
+  color: var(--muted);
+}
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
+  [aria-busy='true']
+),
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
+  [aria-busy='true']
+):hover {
+  background: transparent;
+}
+/* BUSY (rule 3): the colour is kept, softened to 85% — busy means "working", not "unavailable". The Button disables it so it
+   cannot be pressed twice; this only keeps the look of the variant it already was. */
+.kt-btn[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.85;
+}
+/* On a FILLED button the busy mark is the label's own ink (it would otherwise be an accent arc on an accent or error fill). */
+.kt-btn:is([data-variant='primary'], [data-variant='destructive']) .fy-spinner {
+  --spinner-arc: currentColor;
+  --spinner-track: color-mix(in srgb, currentColor 30%, transparent);
+  --spinner-glow: none;
+}
+/* The reason a button is disabled, drawn in --warn where the caller put it (the status slot). */
+.kt-btn-reason {
+  color: var(--warn);
+  font-size: var(--text-sm);
 }
 
 /* A ghost "‹ Back" that STARTS A ROW: its glyph sits on the content edge, as the approved prototype draws
@@ -1328,9 +1437,6 @@ body {
 }
 .kt-btn--sm.kt-btn--flush-start {
   margin-inline-start: calc(-1 * (var(--pad-control-x) * 0.8 + var(--stroke-control)));
-}
-:root[data-style='contrast'] .kt-btn--flush-start[data-variant='ghost'] {
-  margin-inline-start: 0;
 }
 
 /* ---- badge --------------------------------------------------------------- */
@@ -1428,7 +1534,12 @@ body {
    `.kt-chrome:focus-within` above. */
 .kt-tab:has(> input:focus-visible) {
   outline: var(--focus-width) solid var(--focus-color);
-  outline-offset: var(--focus-offset);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+/* A selected tab is a filled pill: the same 1px `--surface` band inside the ring (r11 S13). */
+:is(.kt-tab[aria-selected='true'], .kt-tab[aria-pressed='true']):focus-visible,
+.kt-tab:has(> input:checked:focus-visible) {
+  box-shadow: inset 0 0 0 calc(var(--focus-width) + 1px) var(--surface);
 }
 
 /* ---- details-sheet tab strip --------------------------------------------
@@ -1640,10 +1751,9 @@ body {
 }
 .kt-groupcard {
   overflow: hidden;
-  border: var(--stroke-panel) solid var(--border-strong);
+  border: var(--stroke-panel) var(--panel-edge-line) var(--border-strong);
   border-radius: var(--radius-panel);
   background: var(--surface);
-  box-shadow: var(--nav-sel-shadow, none);
 }
 .kt-grouprow {
   position: relative;
@@ -1671,20 +1781,49 @@ body {
   overflow: visible;
 }
 /* A setting row lays out by the width of the PANEL it sits in, not the window's: a 768px window with the drawer and the Settings list
-   open leaves a panel of 212px, where a wide control (a segmented one, 288px) and the (i) beside the name cannot share a line. Below
-   520px a wide control takes its own line; below 360px every control and the (i) keep their own size and wrap rather than shrink to 0. */
+   open leaves a panel of 212px, where a wide control (a segmented one, 288px) and the (i) beside the name cannot share a line, and a
+   resized drawer leaves a 1440px window with a cramped panel. The row is the container; its parts follow its width in three steps:
+   600px and over the name column is 40% (never under 220px) and a preview sits beside the control; under 600px the name takes what is
+   left and a preview takes its own line; under 520px a wide control takes its own line too and every other control keeps its size;
+   under 360px the (i) drops under a wide control instead of squeezing it. */
 .fy-setting-row {
   container-type: inline-size;
 }
+.fy-setting-row [data-setting-label] {
+  min-width: 0;
+  flex: 1 1 10rem;
+}
+.fy-setting-row [data-setting-preview-slot] {
+  flex-basis: 100%;
+}
+@container (min-width: 600px) {
+  .fy-setting-row [data-setting-label] {
+    min-width: min(220px, 100%);
+    flex: 0 0 40%;
+  }
+  .fy-setting-row [data-setting-preview-slot] {
+    flex-basis: auto;
+    margin-inline-start: 0.5rem;
+  }
+  .fy-setting-row [data-setting-controls][data-has-preview] {
+    flex: none;
+  }
+}
 @container (max-width: 519.98px) {
+  .fy-setting-row [data-setting-label][data-wide] {
+    flex-basis: 100%;
+  }
   .fy-setting-row [data-setting-controls][data-wide] {
     flex-basis: 100%;
   }
-}
-@container (max-width: 359.98px) {
   .fy-setting-row [data-setting-controls]:not([data-wide]) {
     flex: none;
   }
+  .fy-setting-row [data-setting-controls][data-wide] [data-setting-spacer] {
+    display: none;
+  }
+}
+@container (max-width: 359.98px) {
   /* The (i) drops under a wide control instead of squeezing it (a segmented control's labels never shrink). */
   .fy-setting-row [data-setting-controls][data-wide] {
     flex-wrap: wrap;
@@ -2011,17 +2150,33 @@ body {
 .kt-input::placeholder {
   color: var(--muted);
 }
+/* A disabled field LOOKS disabled (r11 T13, end-list): faded like a disabled button, not-allowed, and no keyboard-focus tint. */
+.kt-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 /* ONE ring. The field is a border colour change plus the shell's thin keyboard outline (index.css); the composer is
    the focus context for the text field inside it, so it takes the border colour alone and that field draws nothing. */
 .kt-input:focus-visible,
 .kt-composer:focus-within {
   border-color: var(--focus-color);
 }
-/* The field's keyboard ring is the shell's own (width, colour, offset 0 so it hugs the edge), written here because
+/* The field's keyboard ring is the shell's own (width, colour, inside its edge so nothing clips it), written here because
    `.kt-input` resets `outline` to `--outline-always` and must not leave the border colour as the only mark. */
 .kt-input:focus-visible {
   outline: var(--focus-width) solid var(--focus-color);
-  outline-offset: 0;
+  outline-offset: calc(-1 * var(--focus-width));
+}
+/* EVERY STYLE keeps a field's ring inside the field (r11 S13, review of the Insights > Query "Metric" select). Twelve styles
+   (neo, glass, neumorphism, retro, lucid, hud, raw, pixel, antiposh, briefing, genz, exaggerated) re-declare the field's
+   keyboard ring in their own file with an offset of 0..5px, so it was drawn OUTSIDE the field (up to 8px in Gen Z) and the
+   page's scroll container cut it. One rule here, one notch more specific than any `:root[data-style] .kt-input:focus-visible`,
+   moves only the geometry (width and offset): each style keeps its own line style, colour and shadow. The select box's trigger
+   (`.fy-sb__trigger`, a button since S3f replaced the native select) is covered by the same three rules. The style units
+   (T5-T12) may drop their own offset lines; this rule makes that optional, not required. */
+:root[data-style] :is(select, input, textarea, .fy-sb__trigger).kt-input:focus-visible {
+  outline-width: var(--focus-width);
+  outline-offset: calc(-1 * var(--focus-width));
 }
 .kt-composer :is(input, textarea):focus,
 .kt-composer :is(input, textarea):focus-visible {
@@ -2062,7 +2217,7 @@ body {
    itself allowed to be a gradient + colour (Mission). Order matters: texture
    first so it sits above the wash. */
 .kt-panel {
-  border: var(--stroke-panel) solid var(--border);
+  border: var(--stroke-panel) var(--panel-edge-line) var(--border);
   border-radius: var(--radius-panel);
   background-color: var(--surface);
   background-image: var(--panel-texture);
@@ -2358,10 +2513,47 @@ body {
   border-bottom: 0;
 }
 
-/* ---- bottom sheet (SessionDetails) ---- */
+/* ---- bottom sheet (SessionDetails) ----------------------------------------
+   A sheet shows a scroll bar ONLY when its content needs one, and never a sideways one.
+   - The panel is the ONE scroller of last resort: `overflow-y: auto` (never `scroll`), so a sheet whose content
+     has no scroller of its own (a chooser, a notice) still reaches its end instead of being cut off at the cap.
+   - A caller that gives its body `min-h-0 flex-1 overflow-y-auto` keeps scrolling THERE: that body shrinks to fit
+     the panel, so the panel itself has nothing to scroll and exactly one bar shows.
+   - The drag handle's row (`.kt-sheet__grip`) stays put (sticky) while the panel scrolls.
+   - `overflow-x: hidden` on the panel and on every direct child / body scroller: an `overflow-y: auto` box whose
+     x is `visible` computes x to `auto`, and that is where the stray horizontal bar came from. Content must wrap
+     (`min-width: 0`); what cannot is clipped, not scrolled. */
 .kt-sheet {
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   border-bottom: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* The grip row is the sheet's top spacing, so the panel takes no top padding of its own: a sticky row pins below a
+   scroller's top padding, which would leave a strip above the handle where scrolled content shows. */
+.kt-sheet.kt-sheet {
+  padding-block-start: 0;
+}
+.kt-sheet__grip {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  /* A full-width row, so scrolled content never shows beside the handle. */
+  background: inherit;
+}
+/* A direct child that scrolls sideways ON PURPOSE (`overflow-auto` / `overflow-x-auto`, e.g. the Markdown table's full-screen
+   pan box) keeps its own scroller: clipping it would leave its rightmost columns unreachable. */
+.kt-sheet > :where(:not(.kt-sheet__grip, .overflow-auto, .overflow-x-auto, .overflow-x-scroll, .overflow-scroll)) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+.kt-sheet :where(.overflow-y-auto) {
+  overflow-x: hidden;
 }
 
 /* ---- status dot + meter ------------------------------------------------- */
@@ -2470,64 +2662,6 @@ body {
   border: var(--stroke) solid var(--task-tone-border);
   border-radius: var(--radius-control);
   background: var(--task-tone-bg);
-}
-
-/* ============================================================================
-   THEME-SCOPED DECORATION — the ONLY theme selectors in the codebase.
-
-   This is mechanism "TS" from the contract: a family adds decoration that no
-   other family has, and it cannot be expressed as a scalar token. Components
-   stay identical; the CSS knows. Nothing here is required for the UI to
-   function, so a family that drops out costs one deletion.
-   ============================================================================ */
-
-/* ---- Mission Control: HUD corner brackets ------------------------------
-   Opt-in via `data-hud` on a panel. Drawn as an inset pseudo-element rather
-   than as a border so it never affects layout, and deliberately NOT clip-path,
-   so a bracketed panel can still host a popover. */
-:root[data-style='mission'] .kt-panel[data-hud]::before,
-:root[data-style='mission'] .kt-panel[data-hud]::after {
-  content: '';
-  position: absolute;
-  width: var(--bracket-size);
-  height: var(--bracket-size);
-  pointer-events: none;
-}
-:root[data-style='mission'] .kt-panel[data-hud] {
-  position: relative;
-}
-:root[data-style='mission'] .kt-panel[data-hud]::before {
-  top: -1px;
-  left: -1px;
-  border-top: var(--stroke-heavy) solid var(--accent);
-  border-left: var(--stroke-heavy) solid var(--accent);
-}
-:root[data-style='mission'] .kt-panel[data-hud]::after {
-  right: -1px;
-  bottom: -1px;
-  border-right: var(--stroke-heavy) solid var(--accent);
-  border-bottom: var(--stroke-heavy) solid var(--accent);
-}
-
-/* ---- High Contrast: nothing may be invisible --------------------------
-   A ghost button with no resting border is a legibility failure in the family
-   whose entire purpose is redundant explicit affordance, so the ghost variant
-   gets its edge back. Links are underlined at rest, not on hover. */
-:root[data-style='contrast'] .kt-btn[data-variant='ghost'] {
-  border-color: var(--border-strong);
-}
-:root[data-style='contrast'] a,
-:root[data-style='contrast'] .md a {
-  text-decoration-line: var(--underline-links);
-}
-
-/* ---- Minimal Swiss: one crisp ring on every field -----------------------
-   A field's only keyboard mark elsewhere is a 1px border-colour change (the shared rule above). Swiss draws the same
-   2px line the buttons get, floated off the edge, so the ring is identical on every control. Pointer focus draws nothing. */
-:root[data-style='swiss'] .kt-input:focus-visible,
-:root[data-style='swiss'] .kt-composer:focus-within {
-  outline: var(--focus-width) solid var(--focus-color);
-  outline-offset: var(--focus-offset);
 }
 
 /* Portrait gate — shown only when the platform reports a phone-sized screen turned

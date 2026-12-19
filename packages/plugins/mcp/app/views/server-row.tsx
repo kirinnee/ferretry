@@ -9,17 +9,29 @@
  * owns the provider page, the callback hand-over and the paste way.
  */
 import { Button, cn, type PlainFailure, plainFailure } from '@ferretry/app/ui';
-import { type ReactNode, useCallback, useState } from 'react';
-import type { McpInventoryServer, McpOAuthFlow } from '../../contract/index.ts';
-import { checkMcpServer, type McpClient, startMcpSignIn } from '../lib/client.ts';
+import { harnessWord } from '@ferretry/plugin-runtimes/contract';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
+import type { McpApprovePreview, McpInventoryServer, McpOAuthFlow } from '../../contract/index.ts';
+import { type TrustPick, trustPickFor } from '../lib/trust-model.ts';
+import { TrustChoice } from './trust-choice.tsx';
+import {
+  approveMcpServer,
+  checkMcpServer,
+  type McpClient,
+  previewMcpApproval,
+  startMcpSignIn,
+  switchMcpServer,
+} from '../lib/client.ts';
 import {
   checkedTools,
   MCP_SCOPE_LABEL,
   MCP_SCOPE_TITLE,
   MCP_TRANSPORT_LABEL,
   type McpCheckState,
-  type McpTone,
+  mcpOriginLabel,
   mcpRowStatus,
+  mcpSwitchState,
+  type McpTone,
 } from '../lib/mcp-model.ts';
 import { changeRefusalSentence, refusalCode } from '../lib/refusal.ts';
 import { mcpRedirectUri } from '../lib/sign-in-model.ts';
@@ -39,7 +51,31 @@ export interface McpActionsHost {
   readonly now?: () => number;
 }
 
+/**
+ * Where one server's Approve stands: looking at what it runs, the person's confirm, the write — and, when the approval was
+ * for an organization the owner still has to confirm, the note that nothing runs on it yet.
+ */
+export type McpApproveState =
+  | { readonly kind: 'looking' }
+  | { readonly kind: 'confirm'; readonly preview: McpApprovePreview }
+  | { readonly kind: 'writing'; readonly preview: McpApprovePreview }
+  | { readonly kind: 'org-held'; readonly org: string };
+
 export interface McpServerActions {
+  /** Whether a row may offer Approve: only where a ferret is known (the project folder is derived from it). */
+  readonly canApprove: boolean;
+  readonly approvals: ReadonlyMap<string, McpApproveState>;
+  /** Look at what the server runs, before anything is approved. */
+  readonly askApprove: (server: McpInventoryServer) => Promise<void>;
+  /** Approve exactly what the preview showed, as far as the person chose to trust the repository. */
+  readonly approve: (server: McpInventoryServer, pick: TrustPick | undefined) => Promise<void>;
+  readonly cancelApprove: (server: McpInventoryServer) => void;
+  /** Whether a row may offer its on/off switches: only where a ferret is known (the switches are per ferret and per project). */
+  readonly canSwitch: boolean;
+  /** Turns one row on or off for this ferret or for its whole project; the list is read again after. */
+  readonly switchRow: (server: McpInventoryServer, scope: 'ferret' | 'project', on: boolean) => Promise<void>;
+  /** The row switch being turned (`<server id>:<scope>`), while it is. */
+  readonly switching?: string | null;
   readonly checks: ReadonlyMap<string, McpCheckState>;
   readonly check: (server: McpInventoryServer) => Promise<void>;
   readonly signIn: (server: McpInventoryServer) => Promise<void>;
@@ -63,9 +99,14 @@ const rawReason = (error: unknown): string =>
  * nothing and no row offers them.
  */
 export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn: () => void): McpServerActions {
+  const checkingHeld = useRef(new Set<string>());
+  const approvalHeld = useRef(new Set<string>());
+  const signInHeld = useRef(false);
   const [checks, setChecks] = useState<ReadonlyMap<string, McpCheckState>>(new Map());
   const [refusals, setRefusals] = useState<ReadonlyMap<string, PlainFailure>>(new Map());
   const [starting, setStarting] = useState<string | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<ReadonlyMap<string, McpApproveState>>(new Map());
   const [flow, setFlow] = useState<McpOAuthFlow | null>(null);
   const client = host?.client;
   const machineName = host?.machineName ?? '';
@@ -74,7 +115,8 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
 
   const check = useCallback(
     async (server: McpInventoryServer): Promise<void> => {
-      if (client === undefined) return;
+      if (client === undefined || checkingHeld.current.has(server.id)) return;
+      checkingHeld.current.add(server.id);
       setChecks(previous => new Map(previous).set(server.id, { kind: 'checking' }));
       let next: McpCheckState;
       try {
@@ -83,13 +125,103 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
         next = { kind: 'failed', failure: plainFailure(rawReason(error), machineName, `check ${server.name}`) };
       }
       setChecks(previous => new Map(previous).set(server.id, next));
+      checkingHeld.current.delete(server.id);
     },
     [client, machineName, ferretId],
   );
 
+  const settle = useCallback((id: string, next?: McpApproveState) => {
+    setApprovals(previous => {
+      const map = new Map(previous);
+      if (next === undefined) map.delete(id);
+      else map.set(id, next);
+      return map;
+    });
+  }, []);
+  const fail = useCallback(
+    (server: McpInventoryServer, error: unknown, what: string) => {
+      settle(server.id);
+      setRefusals(previous =>
+        new Map(previous).set(server.id, plainFailure(rawReason(error), machineName, `${what} ${server.name}`)),
+      );
+    },
+    [machineName, settle],
+  );
+  const askApprove = useCallback(
+    async (server: McpInventoryServer): Promise<void> => {
+      if (client === undefined || ferretId === undefined || approvalHeld.current.has(server.id)) return;
+      approvalHeld.current.add(server.id);
+      settle(server.id, { kind: 'looking' });
+      setRefusals(previous => {
+        const next = new Map(previous);
+        next.delete(server.id);
+        return next;
+      });
+      try {
+        settle(server.id, { kind: 'confirm', preview: await previewMcpApproval(client, ferretId, server.id) });
+      } catch (error) {
+        fail(server, error, 'look at');
+      } finally {
+        approvalHeld.current.delete(server.id);
+      }
+    },
+    [client, ferretId, settle, fail],
+  );
+  const approve = useCallback(
+    async (server: McpInventoryServer, pick: TrustPick | undefined): Promise<void> => {
+      const held = approvals.get(server.id);
+      if (
+        client === undefined ||
+        ferretId === undefined ||
+        held?.kind !== 'confirm' ||
+        approvalHeld.current.has(server.id)
+      )
+        return;
+      approvalHeld.current.add(server.id);
+      settle(server.id, { kind: 'writing', preview: held.preview });
+      try {
+        const done = await approveMcpServer(
+          client,
+          ferretId,
+          server.id,
+          held.preview.digest,
+          // Covered by a repository or branch trust: no choice was shown, so none is sent and the server joins it. An
+          // organization's cover is the one a person may narrow to this repository, so the choice is sent.
+          held.preview.trust.covered === undefined || held.preview.trust.covered === 'org' ? pick : undefined,
+        );
+        settle(server.id, done.orgHeld === true ? { kind: 'org-held', org: held.preview.trust.org ?? '' } : undefined);
+        // The row re-checks: it shows where the server stands now, never a guess made here.
+        setChecks(new Map());
+        onSignedIn();
+      } catch (error) {
+        fail(server, error, 'approve');
+      } finally {
+        approvalHeld.current.delete(server.id);
+      }
+    },
+    [client, ferretId, approvals, settle, fail, onSignedIn],
+  );
+  const cancelApprove = useCallback((server: McpInventoryServer) => settle(server.id), [settle]);
+  const switchRow = useCallback(
+    async (server: McpInventoryServer, scope: 'ferret' | 'project', on: boolean): Promise<void> => {
+      if (client === undefined || ferretId === undefined) return;
+      setSwitching(`${server.id}:${scope}`);
+      try {
+        await switchMcpServer(client, ferretId, server.id, scope, on);
+        onSignedIn();
+      } catch (error) {
+        fail(server, error, 'switch');
+      } finally {
+        setSwitching(null);
+      }
+    },
+    [client, ferretId, fail, onSignedIn],
+  );
+
   const signIn = useCallback(
     async (server: McpInventoryServer): Promise<void> => {
-      if (server.signIn === undefined || client === undefined) return;
+      if (server.signIn === undefined || client === undefined || signInHeld.current) return;
+      signInHeld.current = true;
       setStarting(server.id);
       setRefusals(previous => {
         const next = new Map(previous);
@@ -107,6 +239,7 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
         );
         setRefusals(previous => new Map(previous).set(server.id, failure));
       } finally {
+        signInHeld.current = false;
         setStarting(null);
       }
     },
@@ -132,7 +265,22 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
       />
     );
 
-  return { checks, check, signIn, starting, refusals, sheet };
+  return {
+    checks,
+    check,
+    signIn,
+    starting,
+    refusals,
+    sheet,
+    canApprove: client !== undefined && ferretId !== undefined,
+    canSwitch: client !== undefined && ferretId !== undefined,
+    switchRow,
+    switching,
+    approvals,
+    askApprove,
+    approve,
+    cancelApprove,
+  };
 }
 
 const DOT: Readonly<Record<McpTone, string>> = { ok: 'bg-ok', warn: 'bg-warn', err: 'bg-err', none: 'bg-faint' };
@@ -150,6 +298,110 @@ export function PlainFailureText({ failure, spot }: { readonly failure: PlainFai
           </span>
         </details>
       )}
+    </div>
+  );
+}
+
+/** The confirm step: exactly what would be started, so one click approves that one server and nothing else. */
+function ApproveConfirm({
+  preview,
+  writing,
+  onApprove,
+  onCancel,
+}: {
+  readonly preview: McpApprovePreview | undefined;
+  readonly writing: boolean;
+  readonly onApprove: (pick: TrustPick) => void;
+  readonly onCancel: () => void;
+}) {
+  if (preview === undefined)
+    return (
+      <p className="m-0 text-meta text-faint" data-mcp-approve-looking="">
+        Reading what it runs…
+      </p>
+    );
+  return <ApproveConfirmBody preview={preview} writing={writing} onApprove={onApprove} onCancel={onCancel} />;
+}
+
+function ApproveConfirmBody({
+  preview,
+  writing,
+  onApprove,
+  onCancel,
+}: {
+  readonly preview: McpApprovePreview;
+  readonly writing: boolean;
+  readonly onApprove: (pick: TrustPick) => void;
+  readonly onCancel: () => void;
+}) {
+  const [pick, setPick] = useState<TrustPick>(() => trustPickFor(preview.trust));
+  const runs =
+    preview.command === undefined
+      ? `${preview.url ?? ''}${preview.urlHasQuery === true ? ' (its query is not shown)' : ''}`
+      : [preview.command, ...(preview.args ?? [])].join(' ');
+  const loaded = new Set(preview.loaderEnv.map(pair => pair.name));
+  const names = [...preview.envNames.filter(name => !loaded.has(name)), ...preview.headerNames];
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-md border border-line p-sm" data-mcp-approve-confirm="">
+      <p className="m-0 text-meta text-muted">
+        Ferretry will start this on this machine for every ferret of this project, whichever harness it runs, from{' '}
+        {preview.root}. This approves only this one server.
+      </p>
+      <code className="block break-all font-mono text-2xs text-fg" data-mcp-approve-runs="">
+        {runs}
+      </code>
+      {preview.warning === undefined ? null : (
+        <p className="m-0 text-meta text-muted" data-mcp-approve-masked="">
+          {preview.warning}
+        </p>
+      )}
+      {preview.headersHelper === undefined ? null : (
+        <div data-mcp-approve-helper="">
+          <p className="m-0 text-meta text-muted">This command will also run, to build its headers:</p>
+          <code className="block break-all font-mono text-2xs text-fg">{preview.headersHelper}</code>
+        </div>
+      )}
+      {preview.loaderEnv.length === 0 ? null : (
+        <div data-mcp-approve-loader="">
+          <p className="m-0 text-meta text-muted">
+            Warning: these variables change how the program loads, so their values are shown:
+          </p>
+          <code className="block break-all font-mono text-2xs text-fg">
+            {preview.loaderEnv.map(pair => `${pair.name}=${pair.value}`).join('\n')}
+          </code>
+        </div>
+      )}
+      {preview.variableNames.length === 0 ? null : (
+        <p className="m-0 break-words text-meta text-muted" data-mcp-approve-variables="">
+          It reads these variables from this machine: {preview.variableNames.join(', ')}.
+        </p>
+      )}
+      {names.length === 0 ? null : (
+        <p className="m-0 break-words text-meta text-faint" data-mcp-approve-names="">
+          It also sets: {names.join(', ')} (values are not shown).
+        </p>
+      )}
+      <p className="m-0 text-meta text-faint" data-mcp-approve-gap="">
+        Approval is for what you see here: if the repository changes this entry, Ferretry asks again.
+      </p>
+      <TrustChoice trust={preview.trust} root={preview.root} pick={pick} onPick={setPick} />
+      <div className="flex flex-wrap gap-xs">
+        <Button
+          busy={writing}
+          busyLabel="Approving…"
+          type="button"
+          size="sm"
+          variant="primary"
+          disabled={writing}
+          onClick={() => onApprove(pick)}
+          data-mcp-approve-go=""
+        >
+          {`Approve ${preview.name}`}
+        </Button>
+        <Button type="button" size="sm" disabled={writing} onClick={onCancel} data-mcp-approve-cancel="">
+          Cancel
+        </Button>
+      </div>
     </div>
   );
 }
@@ -183,6 +435,16 @@ export function McpServerRow({
   const names = checkedTools(result);
   const refusal = actions.refusals.get(server.id);
   const checking = state?.kind === 'checking';
+  const approving = actions.approvals.get(server.id);
+  const [switching, setSwitching] = useState<'ferret' | 'project' | null>(null);
+  const switchScope = async (scope: 'ferret' | 'project', on: boolean): Promise<void> => {
+    setSwitching(scope);
+    try {
+      await actions.switchRow(server, scope, on);
+    } finally {
+      setSwitching(null);
+    }
+  };
   return (
     <div
       className={cn('flex min-w-0 flex-col gap-1 py-xs', server.shadowedBy !== undefined && 'opacity-70')}
@@ -191,14 +453,18 @@ export function McpServerRow({
     >
       {compact ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
-          <span className="min-w-0 flex-1 truncate font-mono text-cell text-fg">{server.name}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-cell text-fg" data-mcp-title="">
+            {/* Each tool carries its own built-in server, so two rows share the name; the harness tells them apart. */}
+            {server.scope === 'ferretry' ? `${server.name} · ${harnessWord(server.harness)}` : server.name}
+          </span>
           <span
             className="fy-mcp-chip"
             data-tone={server.scope === 'project' || server.scope === 'local' ? 'accent' : 'muted'}
             title={MCP_SCOPE_TITLE[server.scope]}
             data-mcp-scope-chip=""
+            {...(server.origin === undefined ? {} : { 'data-mcp-origin': server.origin.layer })}
           >
-            {MCP_SCOPE_LABEL[server.scope]}
+            {server.origin === undefined ? MCP_SCOPE_LABEL[server.scope] : mcpOriginLabel(server.origin)}
           </span>
           <span className="text-meta text-faint">{MCP_TRANSPORT_LABEL[server.transport]}</span>
         </div>
@@ -214,9 +480,11 @@ export function McpServerRow({
             size="sm"
             disabled={!online || checking}
             onClick={() => void actions.check(server)}
+            busy={checking}
+            busyLabel="Checking…"
             data-mcp-check={server.name}
           >
-            {checking ? 'Checking…' : 'Check'}
+            Check
           </Button>
         ) : null}
         {status.signIn === undefined || !offerSignIn ? null : (
@@ -226,13 +494,73 @@ export function McpServerRow({
             variant="primary"
             disabled={!online || actions.starting !== null}
             onClick={() => void actions.signIn(server)}
+            busy={actions.starting === server.id}
+            busyLabel="Opening sign-in…"
             data-mcp-sign-in={server.name}
           >
-            {actions.starting === server.id ? 'Opening sign-in…' : status.signIn}
+            {status.signIn}
           </Button>
+        )}
+        {status.approve !== true ||
+        !actions.canApprove ||
+        (approving !== undefined && approving.kind !== 'looking') ? null : (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={!online}
+            onClick={() => void actions.askApprove(server)}
+            busy={approving?.kind === 'looking'}
+            busyLabel="Reading…"
+            data-mcp-approve={server.name}
+          >
+            Approve
+          </Button>
+        )}
+        {server.enabled === undefined || !actions.canSwitch ? null : (
+          <span className="flex w-full flex-wrap items-center gap-xs sm:w-auto" data-mcp-switches="">
+            {(['ferret', 'project'] as const).map(scope => {
+              const on = mcpSwitchState(server)[scope];
+              return (
+                <Button
+                  key={scope}
+                  type="button"
+                  size="sm"
+                  aria-pressed={on}
+                  disabled={!online || switching !== null}
+                  onClick={() => void switchScope(scope, !on)}
+                  busy={switching === scope}
+                  busyLabel="Switching…"
+                  data-mcp-switch={scope}
+                >
+                  {`${scope === 'ferret' ? 'This ferret' : 'Project'}: ${on ? 'on' : 'off'}`}
+                </Button>
+              );
+            })}
+          </span>
         )}
         {rowSlot}
       </div>
+      {approving === undefined ? null : approving.kind === 'org-held' ? (
+        <p
+          className="m-0 flex flex-wrap items-center gap-xs text-meta text-warn"
+          data-mcp-approve-org-held=""
+          role="status"
+        >
+          Waiting for you: adding {approving.org} to your trusted organizations needs your confirm at the machine.
+          Nothing runs on this approval until then.
+          <Button type="button" size="sm" onClick={() => actions.cancelApprove(server)} data-mcp-approve-dismiss="">
+            Got it
+          </Button>
+        </p>
+      ) : (
+        <ApproveConfirm
+          preview={approving.kind === 'looking' ? undefined : approving.preview}
+          writing={approving.kind === 'writing'}
+          onApprove={pick => void actions.approve(server, pick)}
+          onCancel={() => actions.cancelApprove(server)}
+        />
+      )}
       {status.detail === undefined || checking ? null : (
         <p className="m-0 break-words text-meta text-faint" data-mcp-detail="">
           {status.detail}

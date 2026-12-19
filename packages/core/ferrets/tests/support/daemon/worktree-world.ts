@@ -1,18 +1,24 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
+import { isWithinDirectory } from '../../../daemon/lib/worktrees/policy.ts';
 import path from 'node:path';
 import should from 'should';
 import { ApiError } from '@ferretry/kernel/contract';
 import { fixedClock, MemoryStateFolder } from '@ferretry/kernel/testing';
-import { WorktreesFile } from '../../../contract/index.ts';
+import { type ProjectRepository, WorktreesFile } from '../../../contract/index.ts';
 import { buildWorktrees } from '../../../daemon/modules/worktrees.ts';
+import type { WorktreeSessionFact } from '../../../daemon/lib/worktrees/service.ts';
 import type { WorktreeRouteKey } from '../../../daemon/lib/runtime/mounts/worktrees.ts';
-import type { FencedPath, FerretId, SpawnBytesResult } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
+import { bunSpawn } from '../../../../kernel/host/adapters/process.ts';
 import { PinRegistry } from '../../../../kernel/host/pins.ts';
+import { restrictSpawn } from '../../../../kernel/host/permissions.ts';
+import { WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { platformRootPinner } from '../../../../kernel/host/adapters/pinned/index.ts';
 import { nodeFs } from '../../../../kernel/host/adapters/node-fs.ts';
 import { ensureWorktreesBase, rootsPortFor } from '../../../../kernel/host/roots.ts';
 import { createKernelWorktreeHostIo } from '../../../daemon/adapters/worktrees/kernel-host-io.ts';
 import { tempDirectory, tempRepository } from '../../integration/daemon/support/repository.ts';
+import { ownerStanding } from '@ferretry/core-gate/contract/testing';
 
 /**
  * The managed-worktree module's host IO over the kernel's REAL roots (the `worktrees` root and the ferret's `work`
@@ -24,49 +30,17 @@ const WORLD_FERRET = 'F1' as FerretId;
 
 /** `kernel.spawn.runBytes` for Git over a real child: a fenced folder by string, a pin by its install. */
 const pins = new PinRegistry(() => platformRootPinner());
+const processes = bunSpawn({ PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' });
 
-const spawn = {
-  runBytes: async (
-    program: string,
-    args: readonly string[],
-    options: {
-      readonly cwd?: FencedPath | { install(): () => void };
-      readonly env?: Readonly<Record<string, string>>;
-      readonly stdin?: string | Uint8Array;
-    },
-  ): Promise<SpawnBytesResult> => {
-    const cwd = options.cwd;
-    const alias = typeof cwd === 'object' ? pins.lookup('ferrets', cwd as never)?.alias : undefined;
-    const release = typeof cwd === 'object' ? cwd.install() : undefined;
-    let child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
-    try {
-      child = Bun.spawn([program, ...args], {
-        cwd: typeof cwd === 'string' ? cwd : (alias ?? '.'),
-        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...options.env },
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-    } finally {
-      release?.();
-    }
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).arrayBuffer(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    return {
-      exitCode,
-      stdout: new Uint8Array(stdout),
-      stderr,
-      stdoutTruncated: false,
-      stderrTruncated: false,
-      timedOut: false,
-    };
-  },
-};
+const spawn = restrictSpawn('ferrets', ['git'], processes, undefined, pins, undefined, WORKTREE_GIT_READS);
 
-export async function composeWorktreeWorld(label: string) {
+/** `ferret: false` stands NO ferret in the repository: the daemon has nothing but its project registry to reach it by. */
+export interface WorktreeWorldOptions {
+  readonly ferret?: boolean;
+  readonly repoPins?: string[];
+}
+
+export async function composeWorktreeWorld(label: string, options: WorktreeWorldOptions = {}) {
   const parent = await tempDirectory(`${label}-home`);
   const repository = await tempRepository(`${label}-repo`);
   const folders = {
@@ -89,17 +63,32 @@ export async function composeWorktreeWorld(label: string) {
   const roots = rootsPortFor(
     nodeFs(() => 'x'),
     layout,
-    ['worktrees', 'work'],
+    ['worktrees', 'work', 'imports'],
     () => folders,
     { pins },
   );
-  const io = createKernelWorktreeHostIo({
-    worktrees: roots.root('worktrees'),
-    work: ferret => roots.root('work', { ferret }),
-    ferrets: () => [{ id: WORLD_FERRET, folder: repository.root }],
+  const inputs = {
+    worktrees: observed(roots.root('worktrees')),
+    work: (ferret: FerretId) => observed(roots.root('work', { ferret })),
+    ferrets: () => (options.ferret === false ? [] : [{ id: WORLD_FERRET, folder: repository.root }]),
     spawn,
-  });
-  return { parent, repository, io };
+  };
+  function observed(root: RootHandle): RootHandle {
+    return {
+      ...root,
+      pin: async (...args) => {
+        options.repoPins?.push(args[0]);
+        return await root.pin(...args);
+      },
+    };
+  }
+  const io = createKernelWorktreeHostIo(inputs);
+  const ioFor = (registered: readonly string[]) =>
+    createKernelWorktreeHostIo({
+      ...inputs,
+      registered: { folders: registered, root: folder => observed(roots.root('imports', { subfolder: folder })) },
+    });
+  return { parent, repository, io, ioFor };
 }
 
 /**
@@ -107,17 +96,46 @@ export async function composeWorktreeWorld(label: string) {
  * called with a request the way the router would: the handler, the schema it parses the body with, the service and the
  * registry are the real ones; the HTTP router and the admission in front of them are not in this world.
  */
-export async function worktreeRouteWorld(label: string) {
-  const world = await composeWorktreeWorld(label);
+export async function worktreeRouteWorld(
+  label: string,
+  terminalRoots: () => Promise<readonly string[] | undefined> = async () => [],
+  withTerminalRemoval?: <T>(path: string, remove: () => Promise<T>) => Promise<T>,
+  options: WorktreeWorldOptions & {
+    /** The daemon's project registry, by id (the real one is Projects'). */
+    readonly projects?: ReadonlyMap<string, ProjectRepository>;
+    /** The synthetic owner's home; a scope test can keep it narrower than the temporary directory. */
+    readonly projectHome?: (repositoryRoot: string) => string;
+    readonly sessions?: () => Promise<readonly WorktreeSessionFact[] | undefined>;
+    readonly withFerretMove?: <T>(path: string, move: () => Promise<T>) => Promise<T>;
+  } = {},
+) {
+  const world = await composeWorktreeWorld(label, options);
   if (world.io === undefined) throw new Error('the worktrees root named no folder');
+  const hostIo = world.io;
   const state = new MemoryStateFolder();
+  const clock = fixedClock('2026-11-16T00:00:00.000Z');
+  let nextId = 0;
   const built = buildWorktrees({
     state: state.port([WorktreesFile]),
-    clock: fixedClock('2026-11-16T00:00:00.000Z'),
-    io: world.io,
-    sessions: async () => [],
-    terminalRoots: async () => [],
-    newId: () => 'ownership-token-0001',
+    clock,
+    stateHomeHolding: async folder =>
+      isWithinDirectory(path.join(world.parent, 'home'), folder) ? path.join(world.parent, 'home') : undefined,
+    io: hostIo,
+    ioFor: folders => {
+      const scoped = world.ioFor(folders);
+      return scoped === undefined ? undefined : { ...scoped, git: hostIo.git };
+    },
+    projectRepository: async project => options.projects?.get(project),
+    projectRoots: async () => [...(options.projects?.values() ?? [])].map(project => project.folder),
+    projectPaths: {
+      home: options.projectHome?.(world.repository.root) ?? path.dirname(world.repository.root),
+      realPath: realpath,
+    },
+    sessions: options.sessions ?? (async () => []),
+    terminalRoots,
+    withFerretMove: options.withFerretMove,
+    ...(withTerminalRemoval === undefined ? {} : { withTerminalRemoval }),
+    newId: () => `ownership-token-${++nextId}`,
   });
   const call = async (
     key: WorktreeRouteKey,
@@ -134,12 +152,12 @@ export async function worktreeRouteWorld(label: string) {
     };
     // The router turns a thrown ApiError into its status and { error, code }; so does this.
     try {
-      const response = await built.routes[key]({ request } as never);
+      const response = await built.routes[key]({ request, ...ownerStanding() } as never);
       return { status: response.status, headers: response.headers, json: JSON.parse(response.body) as unknown };
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       return { status: error.status, headers: new Map(), json: { error: error.message, code: error.code } };
     }
   };
-  return { ...world, io: world.io, call };
+  return { ...world, io: world.io, call, state, built, clock };
 }

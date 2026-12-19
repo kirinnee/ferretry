@@ -94,10 +94,11 @@ describe('the Sign-ins list', () => {
     ).toEqual(['claude-personal', 'claude-work']);
 
     const row = must(c.querySelector('[data-login-row="claude-personal"]'), 'personal row');
-    expect(row.textContent).toContain('you@example.com');
-    expect(row.querySelector('[data-login-badges]')?.textContent).toBe(
-      'Claude onlypersonalShared with claude in your terminal',
-    );
+    // Named by who it is, with the owner's label in brackets; no separate tag, and never the stored id.
+    expect(row.textContent).toContain('you@example.com (personal)');
+    expect(row.textContent).not.toContain('claude-personal');
+    // A card sits under its tool's heading, so it carries no "Claude only" chip.
+    expect(row.querySelector('[data-login-badges]')?.textContent).toBe('Shared with the claude command');
     expect(row.textContent).toContain('Ready · Used by 3 runtimes');
     const bars = Array.from(row.querySelectorAll('[role="img"]'));
     expect(bars.map(bar => bar.getAttribute('aria-label'))).toEqual([
@@ -111,10 +112,10 @@ describe('the Sign-ins list', () => {
     const refresh = must(c.querySelector('[data-login-row="claude-work"]'), 'work row');
     expect(refresh.textContent).toContain('Refresh due · Used by 1 runtime');
     expect(refresh.querySelector('[data-login-usage]')).toBeNull();
-    expect(refresh.querySelector('[data-login-badges]')?.textContent).toBe('Claude onlywork');
+    expect(refresh.querySelector('[data-login-badges]')?.textContent).toBe('');
 
     const codexRow = must(c.querySelector('[data-login-row="codex"]'), 'codex row');
-    expect(codexRow.textContent).toContain('Shared with codex in your terminal');
+    expect(codexRow.textContent).toContain('Shared with the codex command');
     expect(codexRow.querySelector('[data-login-usage="unknown"]')?.textContent).toBe('Usage not measured yet');
     expect(c.querySelector('[data-logins-labels-hint]')?.textContent).toContain('Two logins share an email');
     await view.unmount();
@@ -137,8 +138,9 @@ describe('the Sign-ins list', () => {
     const view = await open([slot, half]);
     const c = view.container;
     const slotRow = must(c.querySelector('[data-login-row="claude-slot"]'), 'slot row');
-    expect(slotRow.textContent).toContain('Claude Code login');
-    expect(slotRow.querySelector('[data-login-badges]')?.textContent).toBe('Claude onlyCopied slot from laptop');
+    expect(slotRow.textContent).toContain('Claude · Claude.ai sign-in');
+    expect(slotRow.textContent).not.toContain('claude-slot');
+    expect(slotRow.querySelector('[data-login-badges]')?.textContent).toBe('Copied slot from laptop');
     expect(slotRow.textContent).toContain('Needs sign-in · Not used yet');
     const halfRow = must(c.querySelector('[data-login-row="claude-half"]'), 'half row');
     expect(Array.from(halfRow.querySelectorAll('[role="img"]')).map(bar => bar.getAttribute('aria-label'))).toEqual([
@@ -146,7 +148,7 @@ describe('the Sign-ins list', () => {
       'Week: not measured yet',
     ]);
     expect(halfRow.textContent).toContain('not measured');
-    expect(halfRow.querySelector('[data-login-badges]')?.textContent).toBe('Claude only');
+    expect(halfRow.querySelector('[data-login-badges]')?.textContent).toBe('');
     expect(c.querySelector('[data-logins-labels-hint]')).toBeNull();
     expect(c.querySelector('[data-logins-group="codex"]')).toBeNull();
     await view.unmount();
@@ -162,10 +164,10 @@ describe('the Sign-ins list', () => {
     const both = must(c.querySelector('[data-logins-group="both"]'), 'the both group');
     expect(both.querySelector('h4')?.textContent).toBe('Claude Code + Codex');
     expect(c.querySelectorAll('[data-login-row="deepseek"]')).toHaveLength(1);
-    expect(both.querySelector('[data-login-scope]')?.getAttribute('data-login-scope')).toBe('both');
-    expect(both.querySelector('[data-login-badges]')?.textContent).toBe('Claude + Codex');
+    expect(both.querySelector('[data-login-scope]')).toBeNull();
     await click(c.querySelector('[data-login-row="deepseek"]'), 'the row');
-    expect(text(c, 'h3')).toBe('Claude Code + Codex login');
+    expect(text(c, 'h3')).toBe('Claude · API key');
+    expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Claude + Codex');
     await view.unmount();
   });
 
@@ -211,19 +213,29 @@ describe('a login’s page', () => {
     const c = view.container;
     await click(c.querySelector('[data-login-row="claude-personal"]'), 'the row');
     expect(c.querySelector('[data-login-page]')?.getAttribute('data-login-page')).toBe('claude-personal');
-    expect(text(c, 'h3')).toBe('Claude Code login');
-    expect(text(c, '[data-login-page] p.font-mono')).toBe('you@example.com (personal)');
-    expect(text(c, '[data-login-page] [data-login-badges]')).toBe(
-      'Claude onlypersonalShared with claude in your terminal',
-    );
+    // The page's title is the login's own name, the same words its card uses.
+    expect(text(c, 'h3')).toBe('you@example.com (personal)');
+    // The stored id has its own small line, and nowhere else on the page reads as a name.
+    expect(text(c, '[data-login-id]')).toBe('id claude-personal');
+    expect(text(c, '[data-login-page] [data-login-badges]')).toBe('Claude onlyShared with the claude command');
     expect(c.querySelector('[data-login-status]')?.getAttribute('data-login-status')).toBe('ready');
     expect(c.querySelectorAll('[data-login-status] [role="img"]')).toHaveLength(2);
-    expect(
-      Array.from(c.querySelectorAll('[data-login-runtime]')).map(item => item.getAttribute('data-login-runtime')),
-    ).toEqual(['claude-default', 'claude-agent', 'claude-review']);
+    // A count a person reads; the runtimes' stored names are one hover away.
+    expect(text(c, '[data-login-used-by]')).toBe('Used by 3 runtimes');
+    expect(c.querySelector('[data-login-used-by]')?.getAttribute('title')).toBe(
+      'claude-default, claude-agent, claude-review',
+    );
     await click(c.querySelector('[data-page-back]'), 'Logins');
     expect(c.querySelector('[data-login-page]')).toBeNull();
     expect(c.querySelectorAll('[data-login-row]')).toHaveLength(3);
+    await view.unmount();
+  });
+
+  it('a login with a runtime made automatically says so, and still counts it', async () => {
+    const auto = login({ id: 'claude-glm', email: undefined, usedBy: ['claude-glm'], usedByDerived: ['claude-glm'] });
+    const view = await open([auto]);
+    await click(view.container.querySelector('[data-login-row="claude-glm"]'), 'the row');
+    expect(text(view.container, '[data-login-used-by]')).toBe('Used by 1 runtime (made automatically): claude-glm');
     await view.unmount();
   });
 
@@ -259,7 +271,7 @@ describe('an environment login', () => {
   const { preset: _preset, ...noPreset } = environment;
   const glm = login({ id: 'glm-env', store: 'environment', email: undefined, environment });
 
-  it('lists it by its id with its scope and preset chips', async () => {
+  it('lists it by its provider with its scope and preset chips, never by its id', async () => {
     const view = await open([
       glm,
       login({ id: 'hand-env', harness: 'codex', harnesses: ['codex'], store: 'environment', email: undefined }),
@@ -267,12 +279,13 @@ describe('an environment login', () => {
     ]);
     const c = view.container;
     const row = must(c.querySelector('[data-login-row="glm-env"]'), 'the GLM row');
-    expect(row.textContent).toContain('glm-env');
-    expect(row.querySelector('[data-login-badges]')?.textContent).toBe('Claude onlyEnvironment · GLM / Z.ai');
-    expect(c.querySelector('[data-login-row="hand-made"] [data-login-environment-chip]')?.textContent).toBe(
-      'Environment',
-    );
-    expect(c.querySelector('[data-login-row="hand-env"] [data-login-badges]')?.textContent).toBe('Codex only');
+    expect(row.textContent).toContain('Claude · GLM / Z.ai');
+    expect(row.textContent).not.toContain('glm-env');
+    expect(c.querySelector('[data-login-row="hand-env"]')?.textContent).toContain('Codex · API key');
+    expect(c.querySelector('[data-login-row="hand-env"]')?.textContent).not.toContain('hand-env');
+    expect(row.querySelector('[data-login-badges]')?.textContent).toBe('');
+    expect(c.querySelector('[data-login-row="hand-made"] [data-login-environment-chip]')).toBeNull();
+    expect(c.querySelector('[data-login-row="hand-env"] [data-login-badges]')?.textContent).toBe('');
     await view.unmount();
   });
 
@@ -386,7 +399,7 @@ describe('a login that is gone', () => {
     );
     await click(view.container.querySelector('[data-login-actions] [data-change-submit]'), 'Check now');
     await until(() => view.container.querySelector('[data-login-missing]') !== null, 'the missing sentence');
-    expect(text(view.container, '[data-login-missing]')).toBe('There is no login claude-b on box any more.');
+    expect(text(view.container, '[data-login-missing]')).toBe('That login is not on box any more.');
     expect(view.container.querySelectorAll('[data-login-row]')).toHaveLength(1);
     await view.unmount();
   });

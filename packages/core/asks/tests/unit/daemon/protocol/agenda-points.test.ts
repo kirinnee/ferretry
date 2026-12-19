@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { stripListMarker, toBullets, unnestBullets } from '../../../../daemon/lib/protocol/agenda.ts';
+import { stripListMarker, toBullets, unnestBullets } from '../../../../contract/snapshot/agenda.ts';
 
 describe('points are plain lines', () => {
   it('strips one leading list marker from a point', () => {

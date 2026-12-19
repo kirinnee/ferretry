@@ -24,6 +24,13 @@ const panel = (daemon: FakeLessonsDaemon, props: Partial<FerretLessonsPanelProps
 const passiveSwitch = (root: HTMLElement) => must(root.querySelector<HTMLInputElement>('[role="switch"]'), 'switch');
 
 describe('Lessons in a ferret’s toolbar', () => {
+  it('stacks its rows in a column on every width, so a phone sheet never pushes the scan row off the edge', async () => {
+    mounted = await mount(panel(fakeLessonsDaemon()));
+    const wrapper = must(mounted.container.querySelector('[data-ferret-lessons]'), 'the lessons rows');
+    expect(wrapper.className).toContain('flex-col');
+    expect(wrapper.className).not.toContain('flex-row');
+  });
+
   it('switches passive lessons, saying what the daemon did, and reports a refusal beside it', async () => {
     const daemon = fakeLessonsDaemon();
     daemon.state.ferrets = [{ ferretId: 'ferret-hadi', passive: false, since: AT, setBy: 'default' }];

@@ -69,6 +69,7 @@ export interface FerretTasksPorts {
     | 'spawn'
     | 'signalDone'
     | 'snapshot'
+    | 'snapshotOf'
     | 'requireHandOver'
     | 'handOver'
     | 'assignForOwner'
@@ -354,7 +355,7 @@ export class FerretTasks {
   }
 
   private async ownerStart(id: TaskId): Promise<DelegationOutcome> {
-    const { cards: tasks } = await this.ports.board.snapshot();
+    const { cards: tasks } = await this.ports.board.snapshotOf([id]);
     const task = tasks.find(each => each.id === id);
     if (task === undefined) return { refusal: `there is no task ${formatTaskRef({ id })} on this machine`, notes: [] };
     return { delegation: ownerDelegation(task), notes: [] };
@@ -362,7 +363,7 @@ export class FerretTasks {
 
   /** Why a task cannot take a new session: it is dropped or closed. `undefined` when it is open work. */
   private async unavailable(id: TaskId): Promise<string | undefined> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshot();
+    const { cards: tasks, laneSets } = await this.ports.board.snapshotOf([id]);
     const task = tasks.find(each => each.id === id);
     if (task === undefined) return `there is no task ${formatTaskRef({ id })} on this machine`;
     if (task.dropped !== null) return `${formatTaskRef(task)} is dropped; reopen it before you start a ferret on it`;
@@ -413,7 +414,7 @@ export class FerretTasks {
    * aside, still the lead's to give (nobody else is on it) — so a delegation reuses it rather than twinning it.
    */
   private async twinOf(lead: string, projectId: BoardProjectId, title: string): Promise<Task | undefined> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshot();
+    const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
     const wanted = normalisedTitle(title);
     return tasks.find(task => {
       if (task.owner !== lead || task.projectId !== projectId || task.dropped !== null) return false;
@@ -479,7 +480,7 @@ export class FerretTasks {
   private async licensed(projectId: BoardProjectId, parent: TaskRef | null): Promise<boolean> {
     if (await this.ports.switches.isOn(projectId)) return true;
     if (parent === null) return false;
-    const { cards: tasks } = await this.ports.board.snapshot();
+    const { cards: tasks } = await this.ports.board.snapshotOf([parent.id]);
     return tasks.find(task => task.id === parent.id)?.projectId === projectId;
   }
 
@@ -514,6 +515,7 @@ export class FerretTasks {
       const moved = await this.ports.board.trigger(task.id, 'work.started', {
         ferret,
         reason: 'the session started on it',
+        cause: `start:${ferret}`,
       });
       return moved === null ? task : moved.card;
     } catch (error) {

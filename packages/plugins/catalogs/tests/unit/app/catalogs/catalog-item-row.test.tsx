@@ -19,6 +19,7 @@ import {
 import { healthOf } from '../support/health.ts';
 import { byText, click, settle } from '../support/dom-form.ts';
 import { mount } from '@ferretry/app/testing';
+import { deferred } from '../support/shared-screens.ts';
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
 beforeEach(() => {
@@ -279,6 +280,26 @@ describe('CatalogItemRow Uninstall', () => {
     expect(q('[data-catalog-failure]')?.textContent).toContain('Nothing was changed');
     expect(q('[data-row-from]')).not.toBeNull();
     await tap('[data-catalog-remove-no]');
+    await view.unmount();
+  });
+
+  it('shows a spinner while it uninstalls, sends once on a double press, and stops on a refusal', async () => {
+    const reply = deferred<unknown>();
+    reply.promise.catch(() => undefined);
+    const { fake, view } = await show(
+      withInstall({ [`DELETE /v1/catalog-installs/runtime/${INSTALL_ID}`]: () => reply.promise }),
+    );
+    await pickMenu('Uninstall');
+    await click(q('[data-catalog-remove-yes]'));
+    await click(q('[data-catalog-remove-yes]'));
+    expect(q('[data-catalog-remove-yes]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-remove-yes]')?.textContent).toContain('Uninstalling…');
+    expect(fake.calls.filter(call => call.method === 'DELETE')).toHaveLength(1);
+    reply.reject(new DaemonCallError(409, 'catalog_install_conflict', 'edited'));
+    await settle();
+    expect(q('[data-catalog-remove-yes]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-catalog-remove-yes]')?.textContent).toBe('Uninstall it');
+    expect(q('[data-catalog-failure]')?.textContent).toContain('Nothing was changed');
     await view.unmount();
   });
 

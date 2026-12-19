@@ -143,3 +143,32 @@ describe('CompactAtForm', () => {
     expect(h.closes).toEqual([]);
   });
 });
+
+for (const fail of [false, true]) {
+  it(`marks a pending save, sends once, and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    let calls = 0;
+    const h = await open({}, async () => {
+      calls += 1;
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      if (fail) throw new Error('Save refused');
+      return { note: 'Saved' };
+    });
+    await choose(h.root, '200000');
+    await interact(() => {
+      const form = must(h.root.querySelector('form'), 'form');
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(calls).toBe(1);
+    expect(h.root.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
+    expect(h.submit.querySelector('[data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    expect(h.root.querySelector('form')?.hasAttribute('aria-busy')).toBe(false);
+    expect(h.submit.querySelector('[data-spinner]')).toBeNull();
+    expect(h.closes).toHaveLength(fail ? 0 : 1);
+    if (fail) expect(h.root.querySelector('[role="alert"]')?.textContent).toBe('Save refused');
+  });
+}

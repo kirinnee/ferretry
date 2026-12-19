@@ -1,12 +1,13 @@
 /** The production {@link CliWorld}: the real terminal, environment, disk and network, wired once. */
 import { existsSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { isLocalDaemonUrl } from '../lib/address.ts';
+import { addressOrAbsence, isLocalDaemonUrl } from '../lib/address.ts';
 import { AS_OWNER_NOTE, credentialPlan, type Environment, ownFerretId } from '../lib/credential.ts';
 import { ShellError } from '../lib/errors.ts';
-import { adminTokenPath, resolveHome } from '../lib/home.ts';
+import { adminTokenPath, daemonRunPath, resolveHome } from '../lib/home.ts';
 import type { CommandRegistry } from '../lib/registry.ts';
-import type { CliWorld, Connection, Identity } from '../lib/world.ts';
+import type { CliWorld, Connection, Identity, Probe } from '../lib/world.ts';
 import {
   daemonAddressing,
   inventoryCache,
@@ -24,7 +25,9 @@ import { createStatuslinePorts } from './statusline/index.ts';
 import { terminalHiddenPrompt } from './terminal/hidden-prompt.ts';
 import { terminalPrompt } from './terminal/prompt.ts';
 import { buildDaemonController } from './daemon/control.ts';
-import { buildUpdateMachine } from './update/machine.ts';
+import { BunDaemonProcess } from './daemon/process.ts';
+import { createRunningUnitReader } from './daemon/running-unit.ts';
+import { buildUpdateMachine, executable } from './update/machine.ts';
 import { DaemonUpdater } from '../lib/update/updater.ts';
 
 export interface WorldInputs {
@@ -38,7 +41,7 @@ export interface WorldInputs {
   /** Where this program lives; the daemon binary is looked for beside it. */
   readonly selfPath: string;
   /** The process ports the daemon launcher uses. Production leaves this out; tests must pass fakes so no test starts a real daemon. */
-  readonly process?: Partial<Pick<LaunchPorts, 'exists' | 'which' | 'spawnDetached'>>;
+  readonly process?: Partial<Pick<LaunchPorts, 'exists' | 'executable' | 'which' | 'spawnDetached'>>;
   /** The network. Production leaves this out (the global `fetch`); tests pass a fake so no test reaches a socket. */
   readonly fetcher?: Fetcher;
 }
@@ -48,13 +51,21 @@ export function createWorld(inputs: WorldInputs): CliWorld {
   const home = resolveHome(inputs.userHome, environment.FY_HOME, inputs.product);
   const fetcher: Fetcher = inputs.fetcher ?? ((url, init) => fetch(url, init));
   /** The kernel's run record, read each time: a daemon that has just started decides its own port and records it. */
-  const addressing = daemonAddressing(environment, home);
+  const addressing = daemonAddressing(environment, home, identity.binary);
   const { pinned, baseUrl } = addressing;
-  const probe = async () => probeHealth(await baseUrl(), fetcher);
+  // A named home whose daemon has recorded nothing has no address to dial: that is the answer "down" (the launcher then
+  // waits for the record to appear), never a throw, and never the well-known port. `baseUrl` names the home instead.
+  const probe = async (): Promise<Probe> => {
+    const address = await addressOrAbsence(baseUrl);
+    return typeof address === 'string'
+      ? probeHealth(address, fetcher)
+      : { state: 'down', baseUrl: address.home, why: 'it has recorded no address' };
+  };
   const launch = async () =>
     launchDaemon({
       selfPath: inputs.selfPath,
       exists: inputs.process?.exists ?? existsSync,
+      executable: inputs.process?.executable ?? executable,
       which: inputs.process?.which ?? (name => Bun.which(name)),
       spawnDetached:
         inputs.process?.spawnDetached ??
@@ -66,6 +77,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       nowMs: () => Date.now(),
       environment,
     });
+  const serviceManager = new BunDaemonProcess();
   const restart = restartWaiting(io, identity.binary);
   const ferretId = ownFerretId(environment);
   const clientHeaders = {
@@ -77,13 +89,26 @@ export function createWorld(inputs: WorldInputs): CliWorld {
     io,
     environment,
     identity,
+    home,
     registry,
     probe,
     launch,
     prompt: terminalPrompt,
     statusline: createStatuslinePorts(home),
     promptHidden: terminalHiddenPrompt,
+    runningUnit: createRunningUnitReader({
+      home,
+      runPath: daemonRunPath(home),
+      run: serviceManager.run.bind(serviceManager),
+    }),
     readText: path => Bun.file(path).text(),
+    readRegularText: async path => {
+      try {
+        return (await lstat(path)).isFile() ? await Bun.file(path).text() : undefined;
+      } catch {
+        return undefined;
+      }
+    },
     host: createPluginHost({ home }),
     daemon: reads =>
       buildDaemonController(
@@ -125,12 +150,15 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       // A ferret never starts a daemon: it exists because one ran. Its connection is the same one the slim `mcp serve` opens.
       if (plan.kind === 'ferret')
         return await openFerretConnection({ environment, addressing, restart, fetcher, bearer: plan.bearer });
-      const address = await baseUrl();
-      if (plan.kind !== 'explicit' && !isLocalDaemonUrl(address)) throw new ShellError(remoteRefusal(address));
-      // The daemon starts itself on the first command of a person's shell.
-      if (!pinned && isLocalDaemonUrl(address) && (await probe()).state === 'down') {
+      let address = await addressOrAbsence(baseUrl);
+      if (typeof address === 'string' && plan.kind !== 'explicit' && !isLocalDaemonUrl(address))
+        throw new ShellError(remoteRefusal(address));
+      // The daemon starts itself on the first command of a person's shell. A named home that has recorded no address
+      // has no daemon: THAT home's daemon is started (the launcher waits for the record it writes), never the one at 7457.
+      if (typeof address !== 'string' || (!pinned && isLocalDaemonUrl(address) && (await probe()).state === 'down')) {
         const launched = await launch();
         if (!launched.started) throw new ShellError(launched.why);
+        address = launched.baseUrl;
       }
       const transport = new HttpTransport({
         baseUrl,

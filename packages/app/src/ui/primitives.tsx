@@ -12,26 +12,124 @@
  * design language for free — which is exactly why they are not allowed opinions.
  */
 
-import { Children, type ComponentPropsWithRef } from 'react';
+import { Children, type ComponentPropsWithRef, type ReactNode, useId } from 'react';
 import { cn } from './lib/class-names.ts';
+import { Spinner } from './spinner.tsx';
 
-type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'danger';
-type ButtonSize = 'sm' | 'md';
+type ButtonRole = 'primary' | 'secondary' | 'quiet' | 'destructive' | 'destructive-quiet';
+/**
+ * The names the system had before the Onboarding redo (decision 9: `outline` -> `secondary`, `ghost` -> `quiet`, `danger` ->
+ * `destructive-quiet`: today's `danger` is an outline with error ink, so the alias keeps the app looking as it did; O9 picks
+ * `destructive` or `destructive-quiet` per call site). They render under their OWN name and the stylesheets draw each exactly as its
+ * new twin, so nothing that reads `data-variant` changes before O9. The last O9 PR deletes the three names here and the
+ * `[data-variant='ghost' | 'danger']` selectors in the stylesheets.
+ */
+type ButtonAlias = 'outline' | 'ghost' | 'danger';
+type ButtonVariant = ButtonRole | ButtonAlias;
+type ButtonSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps extends ComponentPropsWithRef<'button'> {
+  /** primary = the ONE action that answers the page; secondary = a real alternative; quiet = Back/Cancel/Skip; destructive = the confirm INSIDE a confirm dialog; destructive-quiet = the button that STARTS a destructive act. */
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;
+  /**
+   * The button is working. The busy mark REPLACES the icon in its own fixed slot and the label is the one that says what
+   * it is doing, so the button is exactly as wide and as tall busy as idle (C59 O5: "the loader makes the button too big").
+   * A busy button cannot be pressed twice: it is `aria-disabled` and ignores clicks, but is NOT `disabled`, because disabling the
+   * focused button drops keyboard focus to the page in some browsers and the person loses their place.
+   */
+  readonly busy?: boolean;
+  /** The icon in front of the label: a 16px mark. While `busy` the spinner takes its place. */
+  readonly icon?: ReactNode;
+  /**
+   * What the label says while `busy`. The label that is NOT showing is kept as an invisible, zero-height ghost (CSS `attr()`),
+   * so the button is as wide as the longer of the two and neither shows up twice in the text. Needs a string `children`.
+   */
+  readonly busyLabel?: string;
+  /**
+   * WHY the button is disabled, said out loud (rule 2: "disabled says why"). Drawn as a visible line (`.kt-btn-reason`, in
+   * `--warn`) and wired with `aria-describedby`, so the person and a screen reader both get it. It shows only while the button
+   * is disabled and `disabled` is the caller's (a busy button is working, not unavailable), and use it only when the missing
+   * input is on the same screen. Needs a place to sit: the Button returns a fragment, the line goes straight after it.
+   */
+  readonly reason?: string;
 }
 
-export function Button({ className, variant = 'outline', size = 'md', ...rest }: ButtonProps) {
-  return (
+export function Button({
+  className,
+  variant = 'outline',
+  size = 'md',
+  busy,
+  icon,
+  busyLabel,
+  reason,
+  children,
+  disabled,
+  onClick,
+  'aria-describedby': describedBy,
+  ...rest
+}: ButtonProps) {
+  const reasonId = useId();
+  const shown = reason !== undefined && reason !== '' && disabled === true && busy !== true;
+  const rich = busy !== undefined || icon !== undefined || busyLabel !== undefined;
+  const working = busy === true;
+  const ghost =
+    busyLabel === undefined ? undefined : working ? (typeof children === 'string' ? children : undefined) : busyLabel;
+  const button = (
     <button
-      // `outline` is the default and needs no data-variant: `.kt-btn`'s own
-      // resting style IS the outline variant.
-      data-variant={variant === 'outline' ? undefined : variant}
-      className={cn('kt-btn', size === 'sm' && 'kt-btn--sm', className)}
+      // `secondary` (and its old name `outline`) is the default and needs no data-variant: `.kt-btn`'s own resting style IS it.
+      data-variant={variant === 'secondary' || variant === 'outline' ? undefined : variant}
+      className={cn('kt-btn', size !== 'md' && `kt-btn--${size}`, className)}
+      aria-busy={working ? true : undefined}
+      aria-describedby={[describedBy, shown ? reasonId : undefined].filter(Boolean).join(' ') || undefined}
+      disabled={disabled === true}
+      aria-disabled={working ? true : undefined}
+      onClick={
+        working
+          ? event => {
+              // Busy: the press is swallowed (also an Enter or Space on a submit button, which would otherwise send the form).
+              event.preventDefault();
+            }
+          : onClick
+      }
       {...rest}
-    />
+    >
+      {rich ? (
+        <>
+          {icon === undefined && !working ? null : (
+            <span className="kt-btn__lead" aria-hidden="true">
+              {working ? (
+                <Spinner
+                  size={16}
+                  className={variant === 'primary' || variant === 'destructive' ? 'fy-spinner--on-accent' : undefined}
+                />
+              ) : (
+                icon
+              )}
+            </span>
+          )}
+          {busyLabel === undefined ? (
+            children
+          ) : (
+            <span className="kt-btn__label" {...(ghost === undefined ? {} : { 'data-ghost': ghost })}>
+              {working ? busyLabel : children}
+            </span>
+          )}
+        </>
+      ) : (
+        children
+      )}
+    </button>
+  );
+  return shown ? (
+    <>
+      {button}
+      <span id={reasonId} className="kt-btn-reason">
+        {reason}
+      </span>
+    </>
+  ) : (
+    button
   );
 }
 

@@ -23,7 +23,7 @@ import { ferretView } from '../../../support/app/ferret-view.ts';
 const tail =
   (read: (id: string) => Promise<string>) =>
   async (id: string, _options?: LogPageOptions): Promise<LogPage> =>
-    ({ v: 1, ferret: id, log: await read(id), start: 0, file: 'f1' }) as LogPage;
+    ({ v: 2, ferret: id, log: await read(id), start: 0, end: 0, file: 'f1' }) as LogPage;
 
 const NOW = Date.UTC(2026, 9, 18, 12, 0, 0);
 

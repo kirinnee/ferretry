@@ -14,7 +14,6 @@ import {
   type PinnedTarget,
 } from '../contract/pinned.ts';
 import { insideFence, internalRootFolder } from '../contract/home.ts';
-import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import type {
   DirectoryChainProblem,
   RootEntry,
@@ -31,13 +30,26 @@ import type {
   RootLinkTarget,
   RootPublished,
   RootPublishOptions,
+  RootReadLimits,
+  RootReadWindow,
   RootWriteOptions,
   SharedCredential,
   SharedCredentialSource,
   SharedTreeSource,
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
-import type { FolderRemoval, FolderSteps } from './adapters/pinned/descriptor-folder.ts';
+import { rootQuarantine, rootRemoval } from './root-removal.ts';
+import {
+  readBytesOf,
+  readCapped,
+  readTailOf,
+  readTextOf,
+  RootError,
+  type RootRefusal,
+  windowOk,
+  withinDeadline,
+} from './root-reads.ts';
+import { createPrivateDirectory } from './root-directory.ts';
 import {
   absolute,
   type Fence,
@@ -47,6 +59,9 @@ import {
   HARD_LINK_ROOTS,
   hardLinkAllowed,
   hopsThroughFence,
+  forgetPrivateRemoved,
+  reportPrivateFailure,
+  type Opening,
   pinCreatedAt,
   type PinReport,
   type PrivateGuard,
@@ -60,12 +75,16 @@ import {
 import { identityKey, type TruncationWatcher } from './fence-index.ts';
 import { HOME_ROOT_FOLDERS, isInternalRoot, isKernelMadeRoot } from '../contract/internal-roots.ts';
 import type { PinRegistry, UnjudgedRoot } from './pins.ts';
+import { mintRootPin, withWritePin } from './pin-authority.ts';
 import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
-  isCredentialFolder,
-  isCredentialReceiver,
+  credentialScope,
+  CREDENTIAL_DESCRIPTOR_REQUIRED,
+  credentialDestination,
+  credentialSourcePath,
+  credentialSourceRefusal,
   isMintedInode,
   placedLinkHolds,
   credentialHomeLinkVerdict,
@@ -128,6 +147,7 @@ const ROOT_OWNERS: Partial<Record<RootName, string>> = {
   sessions: 'ferrets',
   fleet: 'runtimes',
   'harness-home': 'runtimes',
+  'plugin-sources': 'plugin-host',
 };
 
 /**
@@ -166,7 +186,7 @@ const SESSION_FOLDER = /^[a-z0-9][a-z0-9_-]{0,127}$/u;
  * (`<ferret>/attachments`, so a writer of files an agent is sent holds THAT folder alone, with no link from the home down
  * to it, instead of the whole session where a link to a sibling folder would still be inside the fence), or its own
  * `media` folder (`<ferret>/media`: what its agent made to show the person, read back by the file route's
- * `scope=media`, held the same no-link way). Nothing else.
+ * `scope=media`, held the same no-link way), or `channel` for queued-message reads. Nothing else.
  */
 function sessionFolder(subfolder: string | undefined): string | undefined {
   if (subfolder === undefined) return undefined;
@@ -175,9 +195,9 @@ function sessionFolder(subfolder: string | undefined): string | undefined {
 }
 const SESSION_ATTACHMENTS = '/attachments';
 const SESSION_MEDIA = '/media';
-/** The nested folder a `sessions` subfolder names (`/attachments` or `/media`), or `undefined` for a ferret's own folder. */
+/** The nested folder a `sessions` subfolder names (`/attachments`, `/media`, `/channel`), or `undefined` for its own folder. */
 const nestedSessionScope = (subfolder: string): string | undefined =>
-  [SESSION_ATTACHMENTS, SESSION_MEDIA].find(nested => subfolder.endsWith(nested));
+  [SESSION_ATTACHMENTS, SESSION_MEDIA, '/channel'].find(nested => subfolder.endsWith(nested));
 
 /**
  * The folder below an internal root's anchor that a handle scoped to `subfolder` names, or `undefined` when the
@@ -187,19 +207,12 @@ const nestedSessionScope = (subfolder: string): string | undefined =>
  */
 export function scopedSubfolder(name: RootName, subfolder: string | undefined): string | undefined {
   if (name === 'sessions') return sessionFolder(subfolder);
-  if (name !== 'agent-homes' && name !== 'fleet') return '';
+  if (name !== 'agent-homes' && name !== 'fleet' && name !== 'plugin-sources') return '';
   if (subfolder === undefined || subfolder === '') return '';
   if (subfolder.startsWith('/') || subfolder.includes('\0') || subfolder.split('/').includes('..')) return undefined;
   return subfolder;
 }
 export const DEFAULT_COPY_ENTRIES = 10_000;
-const windowOk = (offset: number, length: number): boolean =>
-  Number.isSafeInteger(offset) &&
-  offset >= 0 &&
-  Number.isSafeInteger(length) &&
-  length >= 0 &&
-  length <= MAX_ROOT_WINDOW_BYTES;
-
 export interface RootLayout {
   readonly home: string;
   readonly plugin: string;
@@ -207,29 +220,7 @@ export interface RootLayout {
   readonly worktrees: string;
 }
 
-/**
- * Why a root refused, host-side: the contract's {@link FolderRefusal}, plus today's guard rules a handle's caller
- * meets only as this error — `hard_link` (a file with another name that could be anywhere), `changed` (what was
- * opened is not what was checked), `not_a_file`, `no_descriptor_reach` (a folder remove, any remove of an owner
- * root, or any `rename`, on a host that cannot reach an entry through its checked folder, S44), and `not_empty` (a
- * `remove` with `onlyIfEmpty` of a folder that holds an entry).
- */
-export type RootRefusal =
-  | FolderRefusal
-  | 'read_only'
-  | 'not_declared'
-  | 'hard_link'
-  | 'changed'
-  | 'not_a_file'
-  | 'no_descriptor_reach'
-  | 'not_empty';
-
-export class RootError extends Error {
-  constructor(readonly refusal: RootRefusal) {
-    super(`root refused: ${refusal}`);
-    this.name = 'RootError';
-  }
-}
+export { RootError, type RootRefusal };
 
 const refuse = (refusal: RootRefusal): never => {
   throw new RootError(refusal);
@@ -277,34 +268,92 @@ interface CheckedBase {
 }
 
 interface PrivateCheck {
+  /** Another operation through a retained pin starts with a fresh private snapshot. Walks are never kept clear. */
+  readonly refresh: () => void;
+  readonly removed: (identity: FileIdentity) => Promise<void>;
   readonly held: (real: string) => Promise<boolean>;
+  readonly heldParent: (real: string) => Promise<boolean>;
   /** Whether an entry already looked at (its identity in hand) is one of them: no path is walked. */
-  readonly heldIdentity: (identity: { readonly device: bigint; readonly inode: bigint }) => Promise<boolean>;
+  readonly heldIdentity: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) => Promise<boolean>;
 }
 
 /** The guard of an internal root at `real`: the places are looked at once per base check, and a doubt refuses. */
-function privateCheckOf(fs: HostFs, home: string, real: string, privateFiles: PrivatePlaces): PrivateCheck {
+function privateCheckOf(
+  fs: HostFs,
+  home: string,
+  real: string,
+  privateFiles: PrivatePlaces,
+  baseIdentity: FileIdentity,
+): PrivateCheck {
   let guard: Promise<PrivateGuard> | undefined;
+  let opening: Promise<Opening> | undefined;
+  const openingOf = async (): Promise<Opening> => {
+    const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
+    if (!within(fence.real, real)) throw new Error('the opening escaped the state home');
+    const paths: string[] = [];
+    for (let current = real; ; current = dirname(current)) {
+      paths.push(current);
+      if (current === fence.real) break;
+    }
+    const ancestors = new Map<string, FileIdentity>();
+    await Promise.all(
+      paths.map(async path => {
+        const entry = await fs.identity(path);
+        if (entry?.kind !== 'directory') throw new Error('the opening cannot be identified');
+        ancestors.set(path, entry);
+      }),
+    );
+    if (!same(baseIdentity, ancestors.get(real))) throw new Error('the opening changed');
+    ancestors.set(real, baseIdentity);
+    return { fence, ancestors };
+  };
   // One place for the doubt: a guard that cannot be built, or a place that cannot be looked at, answers "held".
   const answer = async (ask: (kept: PrivateGuard) => Promise<boolean> | boolean): Promise<boolean> => {
     try {
       guard ??= privateGuardOf(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
-      return await ask(await guard);
-    } catch {
+      const kept = await guard;
+      return await ask(kept);
+    } catch (error) {
+      reportPrivateFailure(privateFiles.report, error);
       return true;
     }
   };
-  // A hit is confirmed against the places as they are NOW: the kept snapshot can be one look interval old, and a private
-  // file removed in that time can free an inode that a new entry (a staged folder, a file just written) then reuses.
-  const now = async (): Promise<PrivateGuard> =>
-    await privateGuardLookedAtNow(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
+  // A folder newer than the index observation forces a fresh look. This is index freshness, never clear-walk memory.
+  const now = (): Promise<PrivateGuard> =>
+    (guard = privateGuardLookedAtNow(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch));
+  const held = async (path: string, parent = false): Promise<boolean> =>
+    await answer(async kept => {
+      opening ??= openingOf();
+      const proof = await opening;
+      let changed = false;
+      const found = await privatelyHeld(
+        fs,
+        kept,
+        path,
+        real,
+        proof,
+        reason => {
+          changed ||= reason === 'changed-folder';
+        },
+        parent,
+      );
+      return found || (changed && (await privatelyHeld(fs, await now(), path, real, proof, undefined, parent)));
+    });
   return {
-    held: async path =>
-      await answer(
-        async kept => (await privatelyHeld(fs, kept, path, real)) && (await privatelyHeld(fs, await now(), path, real)),
-      ),
+    refresh: () => {
+      guard = undefined;
+    },
+    removed: async identity => await forgetPrivateRemoved(fs, home, identity),
+    held: path => held(path),
+    heldParent: path => held(path, true),
     heldIdentity: async identity =>
-      await answer(async kept => heldByIdentity(kept, identity) && heldByIdentity(await now(), identity)),
+      await answer(kept =>
+        identity.device === baseIdentity.device &&
+        identity.inode === baseIdentity.inode &&
+        !kept.departedClosed?.has(identity.device)
+          ? (kept.holds?.(identity) ?? kept.keys.has(identityKey(identity)))
+          : heldByIdentity(kept, identity),
+      ),
   };
 }
 
@@ -327,22 +376,27 @@ async function checkBase(
   } catch {
     return err('outside');
   }
-  if (ownerRoot) {
-    // A home that cannot be identified fails closed: nothing in an owner's root is reached until it can.
-    const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch).catch(
-      () => undefined,
-    );
-    if (fence === undefined || (await fencedReal(fs, fence, real))) return err('fenced');
-    return ok({ real, fence, guard: undefined });
-  }
-  if (anchor !== undefined) {
+  if (!ownerRoot && anchor !== undefined) {
     const named = absolute(base, 'a root');
     const from = relative(anchor, named);
     if (!within(anchor, named)) return err('link_escape');
     const realAnchor = await fs.realpath(anchor).catch(() => undefined);
     if (realAnchor === undefined || real !== join(realAnchor, from)) return err('link_escape');
   }
-  return ok({ real, fence: undefined, guard: privateCheckOf(fs, home, real, privateFiles) });
+  if (ownerRoot || !within(absolute(home, 'the home'), absolute(base, 'a root'))) {
+    // A home that cannot be identified fails closed: nothing in an owner's root is reached until it can.
+    const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch).catch(
+      error => {
+        reportPrivateFailure(privateFiles.report, error);
+        return undefined;
+      },
+    );
+    if (fence === undefined || (await fencedReal(fs, fence, real))) return err('fenced');
+    return ok({ real, fence, guard: undefined });
+  }
+  const identity = await fs.identity(real).catch(() => undefined);
+  if (identity?.kind !== 'directory') return err('outside');
+  return ok({ real, fence: undefined, guard: privateCheckOf(fs, home, real, privateFiles, identity) });
 }
 
 /**
@@ -512,7 +566,7 @@ async function folderProblem(scope: Scope, real: string, opened: FileIdentity): 
   if (opened.kind !== 'directory') return 'not_a_file';
   const again = await scope.fs.realpath(real).catch(() => undefined);
   if (again !== real || !same(opened, await scope.fs.identity(real))) return 'changed';
-  if (await heldPlace(scope, real)) return 'fenced';
+  if ((await heldMember(scope, opened)) || (await heldPlace(scope, real))) return 'fenced';
   return undefined;
 }
 
@@ -521,7 +575,7 @@ async function folderProblem(scope: Scope, real: string, opened: FileIdentity): 
  * and by identity: an owner's root asks its whole fence, any other root asks the home's private places. A doubt is yes.
  */
 async function heldPlace(scope: Scope, path: string): Promise<boolean> {
-  if (scope.base.fence !== undefined) return await fencedReal(scope.fs, scope.base.fence, path);
+  if (scope.base.fence !== undefined) return await fencedReal(scope.fs, scope.base.fence, path, scope.base.real);
   return scope.base.guard !== undefined && (await scope.base.guard.held(path));
 }
 
@@ -546,12 +600,17 @@ async function refuseHeldName(scope: Scope, path: string): Promise<void> {
 }
 
 /** Today's `openedProblem` for a file, plus its hard-link rule (S49). */
-async function fileProblem(scope: Scope, real: string, opened: FileIdentity): Promise<RootRefusal | undefined> {
+async function fileProblem(
+  scope: Scope,
+  real: string,
+  opened: FileIdentity,
+  walk = true,
+): Promise<RootRefusal | undefined> {
   if (opened.kind !== 'file') return opened.kind === 'other' ? 'device_file' : 'not_a_file';
   const again = await scope.fs.realpath(real).catch(() => undefined);
   if (again !== real || !same(opened, await scope.fs.identity(real))) return 'changed';
   if (!within(scope.base.real, real)) return 'link_escape';
-  if (await heldPlace(scope, real)) return 'fenced';
+  if ((await heldMember(scope, opened)) || (walk && (await heldPlace(scope, real)))) return 'fenced';
   if (opened.links > 1 && !(await hardLinkAllowed(scope.fs, await scope.immutable(), real))) return 'hard_link';
   return undefined;
 }
@@ -607,7 +666,7 @@ async function openCheckedFile(scope: Scope, full: string): Promise<OpenedFile> 
   const real = literalReal(scope, full, resolved);
   const before = await scope.fs.identity(real);
   if (before === undefined) return refuse('changed');
-  const judged = await fileProblem(scope, real, before);
+  const judged = await fileProblem(scope, real, before, false);
   if (judged !== undefined) refuse(judged);
   const handle = await openLeaf(scope, real);
   try {
@@ -1089,152 +1148,34 @@ async function adoptLeftoverName(scope: Scope, full: string, random: () => strin
   }
 }
 
-/** Today's `removeEntryWithin`: one name at a time, each folder opened without following a link and proven. */
-async function removeWithin(scope: Scope, through: string, expected: FileIdentity): Promise<void> {
-  if (await heldMember(scope, expected)) refuse('fenced');
-  if (expected.kind !== 'directory') {
-    await scope.fs.unlink(through);
-    return;
-  }
-  const folder = await scope.fs.openDirectory(through).catch(() => refuse('changed'));
-  try {
-    if (!same(expected, folder.identity)) refuse('changed');
-    const self = folder.entryPath('');
-    if (self === undefined) return refuse('no_descriptor_reach');
-    for (const name of await scope.fs.list(self)) {
-      const child = folder.entryPath(name) as string;
-      const identity = await scope.fs.identity(child);
-      if (identity !== undefined) await removeWithin(scope, child, identity);
-    }
-  } finally {
-    await folder.close();
-  }
-  await scope.fs.rmdir(through);
-}
-
-/**
- * `removeWithin` where no path reaches a held folder (macOS): the same walk, one name at a time, but every step goes
- * through the folder's DESCRIPTOR (`FolderSteps`: `unlinkat`, and the working-directory bracket for a listing, an
- * `lstat` and an `rmdir`) and every folder below is opened from its parent's descriptor without following a link, so a
- * folder swapped for a link in the middle of the tree is refused (`changed`), never walked, and nothing outside the
- * proven folder is touched. A name that is not one plain segment is refused `outside`, as the lexical rule would.
- */
-async function removeWithinHeld(
-  scope: Scope,
-  steps: FolderSteps,
-  removal: FolderRemoval,
-  name: string,
-  expected: FileIdentity,
-): Promise<void> {
-  if (await heldMember(scope, expected)) refuse('fenced');
-  if (expected.kind !== 'directory') {
-    await steps.unlink(name).catch(error => heldFailure(error));
-    return;
-  }
-  const child = await removal.openFolder(name).catch(() => refuse('changed'));
-  try {
-    if (!same(expected, child.identity)) refuse('changed');
-    const inside = child.steps.removal as FolderRemoval;
-    for (const member of await inside.list().catch(error => heldFailure(error))) {
-      const identity = await inside.lstat(member).catch(error => heldFailure(error));
-      if (identity !== undefined) await removeWithinHeld(scope, child.steps, inside, member, identity);
-    }
-  } finally {
-    await child.close();
-  }
-  await removal.rmdir(name).catch(error => heldFailure(error));
-}
-
-/** What a step through a held folder that failed means to the caller: a folder that is no longer the proven one is `changed`; anything else is the host's own error. */
-function heldFailure(error: unknown): never {
-  const code = errnoOf(error);
-  if (code === 'EBADF' || code === 'EBUSY') return refuse('changed');
-  if (code === 'EINVAL') return refuse('outside');
-  throw error;
-}
-
-/** `remove` of `leaf` in a checked folder through its descriptor and the bracket (the Linux walk, without a path). */
-async function removeHeld(
-  scope: Scope,
-  steps: FolderSteps,
-  removal: FolderRemoval,
-  leaf: string,
-  onlyIfEmpty: boolean,
-): Promise<void> {
-  const identity = await removal.lstat(leaf).catch(error => heldFailure(error));
-  if (identity === undefined) return;
-  if (onlyIfEmpty && identity.kind === 'directory') {
-    await removeEmptyFolder(() => removal.rmdir(leaf).catch(error => heldFailure(error)));
-    return;
-  }
-  await removeWithinHeld(scope, steps, removal, leaf, identity);
-}
-
-/**
- * `rmdir(2)` through the checked folder: ONE syscall both looks for an entry and removes the folder, so no entry can
- * arrive between a look and the removal (a list-then-remove would have that window). Never recurses.
- */
-async function removeEmptyFolder(rmdirIt: () => Promise<void>): Promise<void> {
-  try {
-    await rmdirIt();
-  } catch (error) {
-    const code = errnoOf(error);
-    if (code === 'ENOTEMPTY' || code === 'EEXIST') return refuse('not_empty');
-    if (code === 'ENOENT') return;
-    // the name is no longer a folder (a link or a file took its place after the look)
-    if (code === 'ENOTDIR') return refuse('changed');
-    throw error;
-  }
-}
-
-async function removeChecked(scope: Scope, full: string, onlyIfEmpty: boolean): Promise<void> {
-  const leaf = basename(full);
-  const parent = dirname(full);
-  const folder =
-    full === scope.base.real
-      ? await openCheckedFolder({ ...scope, base: { ...scope.base, real: parent } }, parent)
-      : await openCheckedFolder(scope, parent);
-  try {
-    const through = folder.entryPath(leaf);
-    if (through === undefined) {
-      // No path reaches the folder (macOS) but the host loaded the C calls AND the working-directory bracket: the
-      // whole remove, a tree included, goes through the proven folder's descriptor (`FolderSteps.removal`), as on
-      // Linux, for an owner's root as for an internal one.
-      const steps = folder.at;
-      if (steps?.removal !== undefined) return await removeHeld(scope, steps, steps.removal, leaf, onlyIfEmpty);
-      // Without that reach (S44): an owner root removes nothing, and no root removes a FOLDER, because a by-path
-      // `rm -r` after one re-proof of the parent deletes an outside tree when the parent is swapped for a link in
-      // between. A file or link leaf of an internal root is unlinked by path (sessions markers, tidy): the leaf is
-      // looked at without following it, and `unlink` never removes a tree, so the worst a swapped parent costs is ONE
-      // same-named file outside the root. Declared GAP: a host whose C library or bracket could not be loaded.
-      if (scope.ownerRoot) return refuse('no_descriptor_reach');
-      const problem = await folderProblem(scope, parent, folder.identity);
-      if (problem !== undefined) return refuse(problem);
-      await refuseHeldName(scope, join(parent, leaf));
-      const found = await scope.fs.identity(join(parent, leaf));
-      if (found === undefined) return;
-      if (found.kind === 'directory') return refuse('no_descriptor_reach');
-      await scope.fs.unlink(join(parent, leaf));
-      return;
-    }
-    const identity = await scope.fs.identity(through);
-    if (identity === undefined) return;
-    if (onlyIfEmpty && identity.kind === 'directory') {
-      await removeEmptyFolder(() => scope.fs.rmdir(through));
-      return;
-    }
-    await removeWithin(scope, through, identity);
-  } finally {
-    await folder.close();
-  }
-}
+const removeChecked = rootRemoval<Scope>({
+  parentScope: scope => ({
+    ...scope,
+    base: {
+      ...scope.base,
+      real: dirname(scope.base.real),
+      guard: scope.base.guard === undefined ? undefined : { ...scope.base.guard, held: scope.base.guard.heldParent },
+    },
+  }),
+  openCheckedFolder,
+  folderProblem,
+  heldMember,
+  refuseHeldName,
+  refuse,
+  removed: async (scope, identity) => await scope.base.guard?.removed(identity),
+});
+const quarantineChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse });
 
 /** The names in a checked folder, each with its own (never followed) identity reached through that folder. */
 async function entriesChecked(
   scope: Scope,
   full: string,
+  strict = false,
 ): Promise<readonly { readonly name: string; readonly identity: FileIdentity | undefined }[]> {
-  const resolved = await scope.fs.realpath(full).catch(() => undefined);
+  const resolved = await scope.fs.realpath(full).catch(error => {
+    if (strict) throw error;
+    return undefined;
+  });
   if (resolved === undefined) return [];
   const real = literalReal(scope, full, resolved);
   const folder = await openCheckedFolder(scope, real);
@@ -1329,8 +1270,6 @@ const leafOf = (info: FileIdentity): RootLstat => ({
   links: info.links,
 });
 
-const decoder = new TextDecoder();
-
 /** One path checked in one root: where it is, and what the operation on it knows. */
 interface Checked {
   readonly full: string;
@@ -1373,6 +1312,8 @@ interface ReachedCredential {
 /** One minted shared credential: how to reach its file again (the minter's own checks), and the name it keeps. */
 interface CredentialEntry {
   readonly file: string;
+  readonly destination: string;
+  readonly idempotent: boolean;
   /** The real path the file had when minted: the link's text, and what a later look must still find. */
   readonly real: string;
   readonly identity: FileIdentity;
@@ -1387,20 +1328,20 @@ const PLACED_LINKS = new PlacedCredentialLinks();
 const linkMark = (found: Pick<FileIdentity, 'device' | 'inode'>): string => `${found.device}:${found.inode}`;
 
 interface HandleSetup {
+  readonly pinWrite?: () => boolean;
   readonly fs: HostFs;
   readonly home: string;
   readonly name: RootName;
   readonly plugin: string;
   readonly base: () => string | undefined;
-  /**
-   * The folders from the caller's `within` anchor down to the scoped folder (`anchorWalk`), each of which must be no
-   * link; `undefined` when the scope names no anchor (every call is then judged exactly as before).
-   */
+  /** Link-free folders from the caller's `within` anchor down to the scope (`anchorWalk`); undefined without one. */
   readonly linkFreeFolders: () => readonly string[] | undefined;
   /** The scope's `within` anchor exactly as the caller spelled it (`project-files` reads it for its descent); `undefined` when none. */
   readonly within?: string;
   readonly anchor: string | undefined;
   readonly scopedParent: string | undefined;
+  /** Whether this handle names exactly one ferret home, with the receiver's required matching identity. */
+  readonly credentialScope?: boolean;
   /** A `sessions` handle scoped to `<ferret>/attachments`: its per-id folders are reached by a no-follow descriptor descent. */
   readonly attachmentsScope?: true;
   readonly check: (path: string) => Result<FencedPath, FolderRefusal> | undefined;
@@ -1456,7 +1397,10 @@ const fenceNow = async (setup: PinFenceSetup): Promise<Fence | undefined> =>
     setup.privateFiles.files,
     setup.privateFiles.recheckMs,
     setup.privateFiles.watch,
-  ).catch(() => undefined);
+  ).catch(error => {
+    reportPrivateFailure(setup.privateFiles.report, error);
+    return undefined;
+  });
 
 /**
  * Whether an entry whose identity is in hand is one of the fence's places, or sits on a device the fence holds unproven
@@ -1467,10 +1411,10 @@ const fenceNow = async (setup: PinFenceSetup): Promise<Fence | undefined> =>
  * about a closed device.
  */
 function heldByIdentity(
-  places: Pick<Fence, 'keys' | 'closed'>,
-  identity: { readonly device: bigint; readonly inode: bigint },
+  places: Pick<Fence, 'keys' | 'closed' | 'holds'>,
+  identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>,
 ): boolean {
-  return places.keys.has(identityKey(identity)) || places.closed.has(identity.device);
+  return (places.holds?.(identity) ?? places.keys.has(identityKey(identity))) || places.closed.has(identity.device);
 }
 
 /**
@@ -1482,8 +1426,21 @@ function heldByIdentity(
 const heldByFence = (fence: Fence, identities: readonly ComponentIdentity[]): boolean => {
   const entry = identities.at(-1);
   return (
-    identities.some(component => fence.keys.has(identityKey({ device: component.dev, inode: component.ino }))) ||
-    (entry !== undefined && heldByIdentity(fence, { device: entry.dev, inode: entry.ino }))
+    identities.some(component => fence.unpinnable?.has(component.dev) === true) ||
+    identities.some(
+      component =>
+        fence.holds?.({
+          device: component.dev,
+          inode: component.ino,
+          ...(component.birthNs === undefined ? {} : { birthNs: component.birthNs }),
+        }) ?? fence.keys.has(`${component.dev}:${component.ino}`),
+    ) ||
+    (entry !== undefined &&
+      heldByIdentity(fence, {
+        device: entry.dev,
+        inode: entry.ino,
+        ...(entry.birthNs === undefined ? {} : { birthNs: entry.birthNs }),
+      }))
   );
 };
 
@@ -1568,6 +1525,7 @@ const toComponent = (identity: FileIdentity): ComponentIdentity => ({
   dev: identity.device,
   ino: identity.inode,
   ctimeNs: 0n,
+  birthNs: identity.birthNs,
   mode: identity.mode,
 });
 
@@ -1583,7 +1541,7 @@ const toComponent = (identity: FileIdentity): ComponentIdentity => ({
  * `unsupported` without walking it, by name and by the identity of the folder it sits in (today's `inHome`). Same
  * `policyCwd`, the object the registry minted.
  */
-function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
+function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup, hardLinks = true): HeldRoot {
   const { fs, immutable } = setup;
   const named = (rel: string): string => join(pinned.rootReal, rel);
   const byFolder = fenceVerdict(pinned, setup, false);
@@ -1599,6 +1557,7 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
         const real = join(pinned.rootReal, target.canonical);
         if (fencedByName(fence, real) || heldByFence(fence, target.identities)) return refuse('fenced');
         if (
+          hardLinks &&
           target.metadata.type === 'file' &&
           (target.metadata.links ?? 1) > 1 &&
           !(await hardLinkAllowed(fs, await immutable(), real))
@@ -1612,8 +1571,6 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
     },
     probe: (): PinnedFileProbe => {
       const inner = pinned.probe();
-      // Each folder is walked once for the probe's life, as today's `fencedRoot` remembered it.
-      let folders: { readonly fence: Fence; readonly ask: (folder: string) => Promise<boolean> } | undefined;
       return {
         // A verdict on names: one in the fence is `unsupported` (nothing a read would serve) without being walked. It
         // is judged by the FOLDER a name sits in, not the leaf: a leaf that is an alias on a closed device answers its
@@ -1621,8 +1578,7 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
         // time or mode); `fenced` (which looks at the leaf) and every read refuse it.
         classify: async (rels, budget) => {
           const fence = (await fenceNow(setup)) ?? refuse('fenced');
-          if (folders?.fence.real !== fence.real) folders = { fence, ask: folderVerdict(pinned, fence) };
-          const asked = await byFolder(rels, folders.ask);
+          const asked = await byFolder(rels, folderVerdict(pinned, fence));
           const kinds = await inner.classify(
             rels.filter((_, index) => !asked[index]),
             budget,
@@ -1641,11 +1597,10 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
 }
 
 /**
- * A PERSON's read of an owner's root (`PinOptions.fence` `'none'`, today's absent fence): nothing beneath the held root
- * is refused for the home or for a hard link, and {@link HeldRoot.fenced} still answers, for a caller that asks.
+ * Person pins share the whole-home and private-identity fence. Ordinary public hard links remain readable.
  */
 function unfencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
-  return Object.freeze({ ...pinned, fenced: fenceVerdict(pinned, setup, true) });
+  return fencedPin(pinned, setup, false);
 }
 
 /**
@@ -1660,11 +1615,24 @@ function internalPin(pinned: UnjudgedRoot, base: CheckedBase): HeldRoot {
   const held = async (rel: string): Promise<boolean> => await guard.held(join(pinned.rootReal, rel));
   return Object.freeze({
     ...pinned,
-    fenced: async (rels: readonly string[]) => await Promise.all(rels.map(held)),
+    fenced: async (rels: readonly string[]) => {
+      guard.refresh();
+      return await Promise.all(rels.map(held));
+    },
     open: async (rel: string, options?: PinnedOpenOptions): Promise<PinnedTarget> => {
+      guard.refresh();
       if (await held(rel)) return refuse('fenced');
       const target = await pinned.open(rel, options);
       try {
+        for (const entry of target.identities)
+          if (
+            await guard.heldIdentity({
+              device: entry.dev,
+              inode: entry.ino,
+              ...(entry.birthNs === undefined ? {} : { birthNs: entry.birthNs }),
+            })
+          )
+            return refuse('fenced');
         if (await guard.held(join(pinned.rootReal, target.canonical))) return refuse('fenced');
       } catch (error) {
         await target.close();
@@ -1825,7 +1793,7 @@ const NO_NOREPLACE: ReadonlySet<string> = new Set(['EINVAL', 'ENOSYS', 'ENOTSUP'
  * at through its held parent without following it (a regular file with one name, passing `guard`), then
  * `renameat2(RENAME_NOREPLACE)` between the two held descriptors. A taken target is `exists` with the source untouched,
  * decided by the kernel in the same call (no look-then-move window on the target). A host with no no-replace move
- * (macOS, a `renameat2` that did not load or failed its self-test, a filesystem without the flag) is
+ * (a native primitive that did not load or failed its self-test, a filesystem without the flag) is
  * `no_descriptor_reach`: there is no plain-rename fallback.
  *
  * The source checks and the move are still two calls (a same-user writer can swap the leaf or add a hard link in
@@ -2006,34 +1974,41 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
       const info = await leafIdentity(scope, full);
       return info === undefined ? undefined : leafOf(info);
     },
-    readText: async (limit?: number) => decoder.decode(await read(async file => await file.read(limit))),
-    readBytes: async (limit?: number | { readonly offset: number; readonly length: number }) => {
-      if (typeof limit === 'object') {
-        if (!windowOk(limit.offset, limit.length)) refuse('outside');
-        return (await read(async file => await file.readWindow(limit.offset, limit.length))).bytes;
-      }
-      return await read(async file => await file.read(limit));
-    },
+    readText: async (limit?: number, limits?: RootReadLimits) => await readTextOf(read, limit, limits),
+    readBytes: async (limit?: number | RootReadWindow, limits?: RootReadLimits) =>
+      await readBytesOf(read, limit, limits),
     fileIdentity: identityNow,
-    readDurable: async <T>(limit?: number, hold?: (read: RootDurableHeld) => Promise<T>): Promise<T | undefined> => {
+    readDurable: async <T>(
+      limit?: number,
+      hold?: (read: RootDurableHeld) => Promise<T>,
+      limits?: RootReadLimits,
+    ): Promise<T | undefined> => {
       try {
-        return await read(async file => {
-          const bytes = await file.read(limit);
-          await file.sync();
-          const done = { bytes, identity: identityOfEntry(file.identity) };
-          if (hold === undefined) return done as T;
-          try {
-            return await hold({
-              ...done,
-              stillNames: async () => {
-                const named = await identityNow();
-                return named?.device === done.identity.device && named.inode === done.identity.inode;
-              },
-            });
-          } catch (failure) {
-            throw new HoldFailure(failure);
-          }
-        });
+        return await withinDeadline(
+          limits,
+          async () =>
+            await read(async file => {
+              const { bytes, truncated } = await readCapped(file, limit, limits);
+              await file.sync();
+              const done = {
+                bytes,
+                identity: identityOfEntry(file.identity),
+                ...(truncated ? { truncated: true as const } : {}),
+              };
+              if (hold === undefined) return done as T;
+              try {
+                return await hold({
+                  ...done,
+                  stillNames: async () => {
+                    const named = await identityNow();
+                    return named?.device === done.identity.device && named.inode === done.identity.inode;
+                  },
+                });
+              } catch (failure) {
+                throw new HoldFailure(failure);
+              }
+            }),
+        );
       } catch (error) {
         if (error instanceof HoldFailure) throw error.cause;
         if (errnoOf(error) === 'ENOENT') return undefined;
@@ -2046,14 +2021,8 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
 function rootHandle(setup: HandleSetup): RootHandle {
   const { fs, home, name, plugin, base, anchor, scopedParent, check, immutable, random, pins, privateFiles } = setup;
   /**
-   * A scope that names an anchor (`within`): every folder from the anchor's first child down to the scoped folder is
-   * looked at WITHOUT following it, and a link at any of them is refused `link_escape`. The anchor itself and its
-   * ancestors are not looked at (a symlinked project folder works). A folder that is not there yet is no link, and
-   * nothing below it exists either. An anchor equal to the scoped folder walks nothing. The walk is the EARLY refusal
-   * (a link is told before any descriptor is opened). For `imports` and `project-files` the descriptors their calls then
-   * hold are the PROOF, so a folder swapped for a link after the walk is still caught (except where
-   * `descriptorReachNote` says a listing or a stat goes by path); `harness-history` and `harness-home` hold no such
-   * descriptor, and for them this walk is the only link check.
+   * Refuse links below `within`, stopping at the first absent folder; the anchor itself may be a link.
+   * Imports/project-files prove by descriptor (see `descriptorReachNote`); harness roots rely on this early check.
    */
   const anchoredFolders = async (): Promise<void> => {
     for (const folder of setup.linkFreeFolders() ?? []) {
@@ -2179,15 +2148,20 @@ function rootHandle(setup: HandleSetup): RootHandle {
     path: FencedPath,
     limit: number | undefined,
     hold: (read: RootDurableRead, stillNames: () => Promise<boolean>) => Promise<T>,
+    limits?: RootReadLimits,
   ): Promise<T | undefined> => {
     let adoptionTried = false;
     for (let attempt = 0; ; attempt += 1) {
       try {
         const { full, scope } = await real(path);
         return await withCheckedFile(scope, full, async file => {
-          const bytes = await file.read(limit);
+          const { bytes, truncated } = await readCapped(file, limit, limits);
           await file.sync();
-          const read = { bytes, identity: identityOfEntry(file.identity) };
+          const read = {
+            bytes,
+            identity: identityOfEntry(file.identity),
+            ...(truncated ? { truncated: true as const } : {}),
+          };
           try {
             return await hold(read, async () => {
               const named = await rootHandleIdentity(path);
@@ -2478,32 +2452,35 @@ function rootHandle(setup: HandleSetup): RootHandle {
       if (!lexical.ok) return lexical;
       return check(lexical.value) ?? lexical;
     },
-    readText: async (path, limit) => decoder.decode(await read(path, async file => await file.read(limit))),
-    readBytes: async (path, limit) => {
-      if (typeof limit === 'object') {
-        if (!windowOk(limit.offset, limit.length)) refuse('outside');
-        return (await read(path, async file => await file.readWindow(limit.offset, limit.length))).bytes;
-      }
-      return await read(path, async file => await file.read(limit));
-    },
-    readTail: async (path, maxBytes) => {
-      if (!windowOk(0, maxBytes)) refuse('outside');
-      return await read(path, async file => await file.readWindow(-maxBytes, maxBytes));
-    },
+    readText: async (path, limit, limits) => await readTextOf(use => read(path, use), limit, limits),
+    readBytes: async (path, limit, limits) => await readBytesOf(use => read(path, use), limit, limits),
+    readTail: async (path, maxBytes, limits) => await readTailOf(use => read(path, use), maxBytes, limits),
     openBytes,
     writeText: async (path, text, options) => await write(path, text, options),
     writeBytes: async (path, bytes, options) => await write(path, bytes, options),
     publish: async (path, bytes, options) => {
       writable();
       gate(path, 'file');
-      const { full, scope } = await realParent(path, true);
+      const { full, scope: reached } = await realParent(path, true);
+      // An agent home's exclusive publish (the Antigravity marker) must stay at its literal name, including every
+      // parent: a link into the home's sibling tmp directory must never redirect it. Descend by no-follow descriptors.
+      const literal = name === 'agent-homes' && options?.exclusive === true;
+      if (literal && full !== path) refuse('link_escape');
+      const scope: Scope = literal ? { ...reached, literal: true, descent: reached.base.real } : reached;
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
     },
-    readDurable: async (path, limit, hold) => {
+    readDurable: async (path, limit, hold, limits) => {
       gate(path, 'file');
-      return await readDurable(path, limit, async (read, stillNames) =>
-        hold === undefined ? (read as never) : await hold({ ...read, stillNames }),
+      return await withinDeadline(
+        limits,
+        async () =>
+          await readDurable(
+            path,
+            limit,
+            async (read, stillNames) => (hold === undefined ? (read as never) : await hold({ ...read, stillNames })),
+            limits,
+          ),
       );
     },
     syncDirectory: async (path, options) => {
@@ -2610,10 +2587,11 @@ function rootHandle(setup: HandleSetup): RootHandle {
         // One ferret's home and nothing wider, and the link lands at `<that home>/<file>`: the receiver chooses neither the
         // folder nor the name.
         const root = base();
-        if (scopedParent === undefined || root === undefined) return refuse('outside');
+        if (setup.credentialScope !== true || scopedParent === undefined || root === undefined)
+          return refuse('outside');
         const lexical = lexicalInRoot(home, root, ownerRoot, to);
         if (!lexical.ok) return refuse(lexical.error);
-        if (!credentialPlacement(absolute(root, 'a root'), minted.file, lexical.value)) return refuse('outside');
+        if (!credentialPlacement(absolute(root, 'a root'), minted.destination, lexical.value)) return refuse('outside');
         // The file is judged again NOW, by the minter's own checks: it must be the very one minted (a rename-over, a
         // re-sign-in or a swapped folder is `changed`, and the next launch mints afresh).
         const lookAgain = async (): Promise<ReachedCredential> => {
@@ -2633,39 +2611,82 @@ function rootHandle(setup: HandleSetup): RootHandle {
         // No link on the way: the folder `to` names, as this root names it, is the very folder reached.
         if (relative(placed.scope.base.real, placed.full) !== relative(absolute(root, 'a root'), lexical.value))
           refuse('link_escape');
-        const made = await openFolderMaking(placed.scope, dirname(placed.full), 0o700, false);
+        const made = await openFolderMaking(
+          plugin === 'antigravity' ? { ...placed.scope, literal: true, descent: placed.scope.base.real } : placed.scope,
+          dirname(placed.full),
+          0o700,
+          false,
+        );
         try {
-          const leafAt = await entry(placed.scope, made.folder, made.real, basename(placed.full));
+          // Antigravity needs descriptor paths for creation and cleanup; Codex retains its checked-path fallback.
+          const descriptorAt = made.folder.entryPath(basename(placed.full));
+          if (plugin === 'antigravity' && descriptorAt === undefined) return refuse('no_descriptor_reach');
+          const leafAt = descriptorAt ?? (await entry(placed.scope, made.folder, made.real, basename(placed.full)));
           // THE exemption: the TARGET (a pinned sign-in file) is not asked of the private-place fence — only the identity
           // the mint table holds is linked. The link's PLACE is fenced as for every link.
           await refuseHeldName(placed.scope, join(made.real, basename(placed.full)));
-          if ((await fs.identity(leafAt)) !== undefined) refuse('outside');
-          await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
-          // PROVED before it stays: the source is judged again by descriptor (no link on the way, the minted inode) and the
-          // link, followed, must land on that same real path. Anything else — a swap between the first look and the
-          // `symlink` call — takes the link back and refuses; no link that reaches an unminted file is ever left.
+          const existing = await fs.identity(leafAt);
+          const reusing = existing !== undefined;
+          if (reusing) {
+            // Revive may retain this exact host link. It never replaces a file, a directory, or a different link.
+            if (!minted.idempotent || existing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
+              refuse('outside');
+          } else await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
+          const itself = reusing ? existing : await fs.identity(leafAt);
+          const ourLink =
+            itself?.kind === 'link' && (await fs.readlink(leafAt).catch(() => undefined)) === reached.real
+              ? itself
+              : undefined;
+          // Prove the leaf without following it, then re-judge only the minted source path by descriptor and inode.
           const held = await (async () => {
             try {
-              // The link itself, looked at BEFORE the proof (the proof stays the last thing asked of the disk): what is
-              // recorded so a later move of it is told from any other name.
-              const itself = await fs.identity(leafAt);
+              const now = await fs.identity(leafAt);
+              if (
+                ourLink === undefined ||
+                now?.kind !== 'link' ||
+                !same(ourLink, now) ||
+                (await fs.readlink(leafAt).catch(() => undefined)) !== minted.real
+              )
+                return undefined;
               const after = await lookAgain();
-              const landed = await fs.realpath(leafAt);
-              const there = await fs.identity(landed);
+              // The descriptor still reaches the original folder even after a rename. It must also remain the
+              // intended HOME parent; a failed proof cleans up through that descriptor, preserving any replacement.
+              if ((await folderProblem(placed.scope, made.real, made.folder.identity)) !== undefined) return undefined;
+              const there = await fs.identity(minted.real);
               const holds =
                 there !== undefined &&
                 placedLinkHolds(
                   { real: minted.real, ...minted.identity },
-                  { real: landed, device: there.device, inode: there.inode },
+                  { real: minted.real, device: there.device, inode: there.inode },
                 ) &&
                 isMintedInode(minted.identity, after.identity);
-              return holds && itself?.kind === 'link' ? itself : undefined;
+              return holds && same(ourLink, await fs.identity(leafAt)) ? ourLink : undefined;
             } catch {
               return undefined;
             }
           })();
           if (held === undefined) {
-            await fs.unlink(leafAt).catch(() => undefined);
+            // Move BEFORE the last check: a vendor replacement at the well-known name must never be unlinked.
+            // If the move captures somebody else's entry, keep it quarantined and refuse rather than delete it.
+            if (ourLink !== undefined) {
+              const aside = await entry(
+                placed.scope,
+                made.folder,
+                made.real,
+                `.${basename(placed.full)}.${random()}.credential`,
+              );
+              await (async () => {
+                if ((await fs.identity(aside)) !== undefined) return;
+                await fs.rename(leafAt, aside);
+                const quarantined = await fs.identity(aside);
+                if (
+                  quarantined?.kind === 'link' &&
+                  same(ourLink, quarantined) &&
+                  (await fs.readlink(aside)) === minted.real
+                )
+                  await fs.unlink(aside);
+              })().catch(() => undefined);
+            }
             refuse('changed');
           } else PLACED_LINKS.place(placed.full, linkMark(held));
         } finally {
@@ -2676,6 +2697,8 @@ function rootHandle(setup: HandleSetup): RootHandle {
         await place();
       } catch (error) {
         claim.release();
+        if (error instanceof RootError && error.refusal === 'no_descriptor_reach')
+          throw new RootError(error.refusal, CREDENTIAL_DESCRIPTOR_REQUIRED);
         throw error;
       }
       claim.spend();
@@ -2871,9 +2894,14 @@ function rootHandle(setup: HandleSetup): RootHandle {
         await made.folder.close();
       });
     },
+    createDirectory: async path => {
+      writable();
+      gate(path, 'make');
+      const { full, scope } = await realParent(path);
+      return await pinning(full, () => createPrivateDirectory(scope, full, setup.daemonUid, openCheckedFolder, refuse));
+    },
     realPath: async path => {
-      // `real` resolved every existing component inside the root; the whole must exist (a broken link throws), and a
-      // name that moved between the two answers is refused rather than re-resolved.
+      // Refuse a broken link or a name that moved after `real` proved its components.
       gate(path, 'probe');
       const { full } = await real(path);
       const again = await fs.realpath(full);
@@ -2885,12 +2913,12 @@ function rootHandle(setup: HandleSetup): RootHandle {
       const { full, scope } = await real(path);
       return await listChecked(scope, full);
     },
-    entries: async path => {
+    entries: async (path, options) => {
       gate(path, 'folder');
       const { full, scope } = await real(path);
       const out: RootEntry[] = [];
       // A private place's size, mode and times are facts about it too (`stat` refuses them): its entry is left out.
-      for (const found of await entriesChecked(scope, full))
+      for (const found of await entriesChecked(scope, full, options?.strict))
         if (found.identity !== undefined && !(await heldMember(scope, found.identity)))
           out.push({ name: found.name, ...leafOf(found.identity) });
       return out;
@@ -2907,15 +2935,31 @@ function rootHandle(setup: HandleSetup): RootHandle {
       // name (a link leaf is removed as a link). The root's own folder has no parent inside the root, so it is judged
       // as itself.
       const { full, scope } = path === base() ? await real(path) : await realParent(path);
-      // What sits at the name is judged by its own identity, still without following it: a second name of a fenced
-      // file (the key, planted as a hard link) is refused, while a link leaf (never the thing it points at) goes.
+      // Judge the leaf's own identity: refuse a hard link to a fenced file; remove a symlink without following it.
       const fence = scope.base.fence;
       if (fence !== undefined) {
         const found = await scope.fs.identity(full);
         if (found !== undefined && found.kind !== 'link' && heldByFence(fence, [toComponent(found)])) refuse('fenced');
       }
-      await removeChecked(scope, full, removeOptions?.onlyIfEmpty === true);
+      const result = await removeChecked(
+        scope,
+        full,
+        removeOptions?.onlyIfEmpty === true,
+        removeOptions?.expectedIdentity,
+        removeOptions?.beforeDelete,
+      );
       PLACED_LINKS.forgetUnder(full);
+      return removeOptions?.expectedIdentity === undefined ? undefined : result;
+    },
+    quarantineRename: async (from, to, expected, beforeRename) => {
+      writable();
+      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
+      gate(from, 'remove');
+      gate(to, 'remove');
+      const source = await realParent(from);
+      const target = await realParent(to);
+      if (source.full !== from || target.full !== to) return refuse('link_escape');
+      await quarantineChecked(source.scope, source.full, target.full, expected, beforeRename);
     },
     linkTo: async (at: FencedPath, target: RootLinkTarget) => {
       writable();
@@ -3009,12 +3053,11 @@ function rootHandle(setup: HandleSetup): RootHandle {
       await setModeChecked(scope, full, bits);
     },
     pin: async (path, options) => {
-      // A held folder is walked by descriptor beneath it with no per-name check, so it could reach past the declared set.
+      // Descriptor walks bypass per-name grants, so project-files cannot pin; check the held object's location below.
       if (projectRoot) return refuse('not_declared');
       if (pins === undefined) return refuse('not_declared');
       const { full, scope } = await real(path);
-      const pinned = await pins.pin(plugin, full, options);
-      // The name was checked; now the OBJECT held: what the descriptor resolves to must still be in the root.
+      const pinned = await mintRootPin(pins, plugin, full, options, readOnly, setup.pinWrite);
       try {
         if (!within(scope.base.real, pinned.rootReal)) refuse('link_escape');
         if (await heldPlace(scope, pinned.rootReal)) refuse('fenced');
@@ -3022,11 +3065,13 @@ function rootHandle(setup: HandleSetup): RootHandle {
         await pinned.close();
         throw error;
       }
-      if (scope.base.fence === undefined) return internalPin(pinned, scope.base);
-      // Caller-scoped (S47): an agent's read is fenced beneath the root, a person's is not; saying nothing is fenced.
-      return options?.fence === 'none'
-        ? unfencedPin(pinned, { fs, home, immutable, privateFiles })
-        : fencedPin(pinned, { fs, home, immutable, privateFiles });
+      const held =
+        scope.base.fence === undefined
+          ? internalPin(pinned, scope.base)
+          : options?.fence === 'none'
+            ? unfencedPin(pinned, { fs, home, immutable, privateFiles })
+            : fencedPin(pinned, { fs, home, immutable, privateFiles });
+      return withWritePin(held, plugin, pins, full, fs, setup.pinWrite);
     },
   };
   HANDLES.set(handle, {
@@ -3207,6 +3252,7 @@ async function ensureHomeRootBase(fs: HostFs, home: string, base: string): Promi
 }
 
 export interface RootsOptions {
+  readonly pinWrite?: (root: RootName) => boolean;
   /** A temp file's random suffix. */
   readonly random?: () => string;
   /** Where a file with several names may be read once proven immutable (S49); today's `/nix/store`. */
@@ -3226,6 +3272,10 @@ export interface RootsOptions {
   readonly shareTrees?: boolean;
   /** The manifest's `permissions.shareCredentials` (`RootsPort.shareCredential`); absent, every mint is refused. */
   readonly shareCredentials?: readonly string[];
+  /** The person's own Codex home as the kernel names it (`hostCodexHomeOf`), for a host sign-in; none named: `absent`. */
+  readonly hostCodexHome?: () => string | undefined;
+  /** The owner's `.gemini/antigravity-cli`, named only by kernel composition, never by a plugin. */
+  readonly hostAntigravityHome?: () => string | undefined;
   /** The manifest's `permissions.projectFiles`, for the `project-files` root; absent, every name of it is refused. */
   readonly projectFiles?: readonly string[];
   /** The manifest's `permissions.historyPool` (`RootHandle.linkHistory`); absent, every history link is refused. */
@@ -3280,6 +3330,115 @@ export function rootsPortFor(
   options.onStop?.(() => {
     life.live = false;
   });
+  /**
+   * Hands out a root. `kernelAsked` is the kernel's OWN request (`shareCredential` naming the harness home it judges):
+   * it skips the declaration check only. It is a parameter of this PRIVATE function, never a property of the port, so no
+   * plugin can reach it, replace the way the kernel gets here, or ask for it.
+   */
+  const rootOf = (name: RootName, scope: Parameters<RootsPort['root']>[1], kernelAsked: boolean): RootHandle => {
+    if (!kernelAsked && (!allowed.has(name) || !mayHoldRoot(layout.plugin, name))) throw new RootError('not_declared');
+    const subfolder = scope?.subfolder;
+    const internal = internalRootBase(home, layout.plugin, name);
+    const anchor = ((): string | undefined => {
+      if (internal !== undefined) return home;
+      return name === 'worktrees' ? dirname(absolute(layout.worktrees, 'the worktrees folder')) : undefined;
+    })();
+    const within = scope?.within;
+    /**
+     * A `within` anchor is judged BEFORE the folder is named: it must be the scoped folder itself or an ancestor of it,
+     * component by component, on a root that takes an absolute folder at all. Anything else names no folder, so every
+     * call on the handle is refused `outside`, as for any scope the kernel does not accept.
+     */
+    const anchored = (folder: string | undefined): string | undefined =>
+      within === undefined || (folder !== undefined && takesAnchor(name) && anchorWalk(folder, within) !== undefined)
+        ? folder
+        : undefined;
+    const unanchoredBase = (): string | undefined => {
+      switch (name) {
+        case 'agent-homes':
+        case 'plugin-sources':
+        case 'fleet': {
+          const below = scopedSubfolder(name, subfolder);
+          return below === undefined || internal === undefined ? undefined : absolute(join(internal, below), 'a root');
+        }
+        case 'sessions': {
+          // One ferret's own folder and nothing else: never the whole base, never a nested path.
+          const below = scopedSubfolder(name, subfolder);
+          return below === undefined || internal === undefined ? undefined : absolute(join(internal, below), 'a root');
+        }
+        case 'downloads':
+        case 'credentials':
+          return internal;
+        case 'worktrees':
+          return absolute(layout.worktrees, 'the worktrees folder');
+        case 'work':
+          return scope?.ferret === undefined ? undefined : workFolders()?.folderOf(scope.ferret);
+        case 'project-files':
+          // ONE absolute project folder per call, plain (no `.`, `..`, empty segment, NUL) and never the filesystem root.
+          return projectFilesScope(subfolder);
+        case 'harness-history':
+        case 'harness-home':
+        case 'imports':
+          // The owner-named folder, the harness's documented history folder, or the harness's own home (CLAUDE_CONFIG_DIR,
+          // CODEX_HOME or the default under the owner's home): absolute, given by the caller.
+          return subfolder?.startsWith('/') === true && !subfolder.includes('\0')
+            ? absolute(subfolder, 'a root')
+            : undefined;
+      }
+    };
+    const base = (): string | undefined => anchored(unanchoredBase());
+    /** The folders from the anchor down to the scoped folder, each to be no link; none without an anchor. */
+    const linkFreeFolders = (): readonly string[] | undefined => {
+      const folder = base();
+      return within === undefined || folder === undefined ? undefined : anchorWalk(folder, within);
+    };
+    const check = (path: string): Result<FencedPath, FolderRefusal> | undefined => {
+      if (name !== 'work' || scope?.ferret === undefined) return undefined;
+      return workFolders()?.check(scope.ferret, path) ?? err('unknown_ferret');
+    };
+    const scopedParent =
+      (name === 'agent-homes' || name === 'fleet' || name === 'plugin-sources' || name === 'sessions') &&
+      subfolder !== undefined &&
+      subfolder !== ''
+        ? internal
+        : undefined;
+    return rootHandle({
+      fs,
+      home,
+      name,
+      plugin: layout.plugin,
+      base,
+      linkFreeFolders,
+      ...(within === undefined ? {} : { within }),
+      anchor,
+      scopedParent,
+      credentialScope: name === 'agent-homes' && credentialScope(layout.plugin, subfolder, scope?.ferret),
+      ...(name === 'sessions' &&
+      subfolder !== undefined &&
+      nestedSessionScope(subfolder) !== undefined &&
+      base() !== undefined
+        ? { attachmentsScope: true as const }
+        : {}),
+      check,
+      immutable,
+      random,
+      pins: options.pins,
+      privateFiles,
+      ...(options.setMode === true ? { setMode: true } : {}),
+      pinWrite: () => options.pinWrite?.(name) === true,
+      ...(daemonUid === undefined ? {} : { daemonUid }),
+      ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
+      ...(name === 'agent-homes' && internal !== undefined
+        ? {
+            history: {
+              permission: options.historyPool,
+              stateFiles: options.stateFiles ?? [],
+              top: absolute(internal, 'a root'),
+            },
+          }
+        : {}),
+    });
+  };
   const port: RootsPort = {
     historyPool: () => {
       const folder = ownHistoryPool(options.historyPool, options.stateFiles ?? []);
@@ -3335,17 +3494,37 @@ export function rootsPortFor(
       if (!credentialFileListed(options.shareCredentials, source?.file)) return refuseShared('not_permitted');
       if (!mayHoldRoot(layout.plugin, 'credentials') || !allowed.has('credentials'))
         return refuseShared('not_permitted');
-      if (!isCredentialFolder(source.folder) || !isCredentialReceiver(source.receiver)) return refuseShared('not_own');
-      const handle = port.root('credentials');
+      // The kernel names host sign-in folders and judges their files by descriptor, never reading their contents.
+      const host = 'host' in source;
+      if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
+      const hostHome = host
+        ? ((source.host === 'antigravity' ? options.hostAntigravityHome?.() : options.hostCodexHome?.()) ??
+          refuseShared('absent'))
+        : undefined;
+      const handle =
+        hostHome === undefined
+          ? rootOf('credentials', undefined, false)
+          : rootOf('harness-home', { subfolder: hostHome }, true);
       const known = HANDLES.get(handle) as SourceAccess;
-      const rootBase = internalRootBase(home, layout.plugin, 'credentials') as string;
-      const path = handle.resolve(`${source.folder}/${source.file}`);
+      const rootBase = hostHome ?? (internalRootBase(home, layout.plugin, 'credentials') as string);
+      const path = handle.resolve(host ? credentialSourcePath(source) : `${source.folder}/${source.file}`);
       if (!path.ok) return refuseShared('not_own');
       const from = path.value;
       /** The file as the minter's own handle reaches it: no link on the way, a regular file with one name. */
       const reach = async (): Promise<ReachedCredential> => {
-        const checked = await known.realParent(from);
-        const lexical = lexicalInRoot(home, rootBase, false, from);
+        const checked = await known.realParent(from).catch(async (error: unknown) => {
+          // An optional host file may have no parent yet (agy has never completed onboarding). An absent name is not a
+          // sign-in, but an existing name behind a refused parent must keep that refusal. This probes identity only.
+          if (
+            host &&
+            error instanceof RootError &&
+            error.refusal === 'outside' &&
+            (await fs.identity(from)) === undefined
+          )
+            return refuseShared('absent');
+          throw error;
+        });
+        const lexical = lexicalInRoot(home, rootBase, host, from);
         if (!lexical.ok) return refuseShared('not_own');
         if (relative(checked.scope.base.real, checked.full) !== relative(absolute(rootBase, 'a root'), lexical.value))
           return refuseShared('not_own');
@@ -3362,118 +3541,20 @@ export function rootsPortFor(
       return CREDENTIALS.mint(
         source.file,
         source.receiver,
-        { file: source.file, real: reached.real, identity: reached.identity, reach },
+        {
+          file: source.file,
+          destination: credentialDestination(source),
+          idempotent: host && source.host === 'antigravity',
+          real: reached.real,
+          identity: reached.identity,
+          reach,
+        },
         life,
       );
     },
-    root: (name, scope) => {
-      if (!allowed.has(name)) throw new RootError('not_declared');
-      if (!mayHoldRoot(layout.plugin, name)) throw new RootError('not_declared');
-      const subfolder = scope?.subfolder;
-      const internal = internalRootBase(home, layout.plugin, name);
-      const anchor = ((): string | undefined => {
-        if (internal !== undefined) return home;
-        return name === 'worktrees' ? dirname(absolute(layout.worktrees, 'the worktrees folder')) : undefined;
-      })();
-      const within = scope?.within;
-      /**
-       * A `within` anchor is judged BEFORE the folder is named: it must be the scoped folder itself or an ancestor of it,
-       * component by component, on a root that takes an absolute folder at all. Anything else names no folder, so every
-       * call on the handle is refused `outside`, as for any scope the kernel does not accept.
-       */
-      const anchored = (folder: string | undefined): string | undefined =>
-        within === undefined || (folder !== undefined && takesAnchor(name) && anchorWalk(folder, within) !== undefined)
-          ? folder
-          : undefined;
-      const unanchoredBase = (): string | undefined => {
-        switch (name) {
-          case 'agent-homes':
-          case 'fleet': {
-            const below = scopedSubfolder(name, subfolder);
-            return below === undefined || internal === undefined
-              ? undefined
-              : absolute(join(internal, below), 'a root');
-          }
-          case 'sessions': {
-            // One ferret's own folder and nothing else: never the whole base, never a nested path.
-            const below = scopedSubfolder(name, subfolder);
-            return below === undefined || internal === undefined
-              ? undefined
-              : absolute(join(internal, below), 'a root');
-          }
-          case 'downloads':
-          case 'credentials':
-            return internal;
-          case 'worktrees':
-            return absolute(layout.worktrees, 'the worktrees folder');
-          case 'work':
-            return scope?.ferret === undefined ? undefined : workFolders()?.folderOf(scope.ferret);
-          case 'project-files':
-            // ONE absolute project folder per call, plain (no `.`, `..`, empty segment, NUL) and never the filesystem root.
-            return projectFilesScope(subfolder);
-          case 'harness-history':
-          case 'harness-home':
-          case 'imports':
-            // The owner-named folder, the harness's documented history folder, or the harness's own home (CLAUDE_CONFIG_DIR,
-            // CODEX_HOME or the default under the owner's home): absolute, given by the caller.
-            return subfolder?.startsWith('/') === true && !subfolder.includes('\0')
-              ? absolute(subfolder, 'a root')
-              : undefined;
-        }
-      };
-      const base = (): string | undefined => anchored(unanchoredBase());
-      /** The folders from the anchor down to the scoped folder, each to be no link; none without an anchor. */
-      const linkFreeFolders = (): readonly string[] | undefined => {
-        const folder = base();
-        return within === undefined || folder === undefined ? undefined : anchorWalk(folder, within);
-      };
-      const check = (path: string): Result<FencedPath, FolderRefusal> | undefined => {
-        if (name !== 'work' || scope?.ferret === undefined) return undefined;
-        return workFolders()?.check(scope.ferret, path) ?? err('unknown_ferret');
-      };
-      const scopedParent =
-        (name === 'agent-homes' || name === 'fleet' || name === 'sessions') &&
-        subfolder !== undefined &&
-        subfolder !== ''
-          ? internal
-          : undefined;
-      return rootHandle({
-        fs,
-        home,
-        name,
-        plugin: layout.plugin,
-        base,
-        linkFreeFolders,
-        ...(within === undefined ? {} : { within }),
-        anchor,
-        scopedParent,
-        ...(name === 'sessions' &&
-        subfolder !== undefined &&
-        nestedSessionScope(subfolder) !== undefined &&
-        base() !== undefined
-          ? { attachmentsScope: true as const }
-          : {}),
-        check,
-        immutable,
-        random,
-        pins: options.pins,
-        privateFiles,
-        ...(options.setMode === true ? { setMode: true } : {}),
-        ...(daemonUid === undefined ? {} : { daemonUid }),
-        ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
-        ...(name === 'agent-homes' && internal !== undefined
-          ? {
-              history: {
-                permission: options.historyPool,
-                stateFiles: options.stateFiles ?? [],
-                top: absolute(internal, 'a root'),
-              },
-            }
-          : {}),
-      });
-    },
+    root: (name, scope) => rootOf(name, scope, false),
   };
-  return port;
+  return Object.freeze(port);
 }
 
 /**

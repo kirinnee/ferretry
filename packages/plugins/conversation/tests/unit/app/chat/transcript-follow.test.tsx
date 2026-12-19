@@ -18,7 +18,10 @@ import {
   TRANSCRIPT_INTENT_WINDOW_MS,
   TRANSCRIPT_REENGAGE_PX,
 } from '../../../../app/chat/transcript-follow.ts';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+
+// This file reads `window` in its own hooks, so it owns its DOM (a lone run has none until the first mount).
+ensureDom();
 
 const inside = { id: 'inside' } as unknown as Node;
 const outside = { id: 'outside' } as unknown as Node;
@@ -208,7 +211,7 @@ describe('Transcript follow', () => {
     const first = rows(4);
     const { view, element } = await open(first, { busy: true });
     expect(element.getAttribute('aria-live')).toBe('polite');
-    expect(view.container.textContent).toContain('Working…');
+    expect(view.container.textContent).toContain('Working');
     expect(element.scrollTop).toBe(2_000);
     metrics.scrollHeight = 2_400;
     await view.render(<Transcript busy daemonId="d" entries={[...first, ...rows(1, 'next')]} sessionId="s" />);

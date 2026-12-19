@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../../support/asks.ts';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -44,7 +44,7 @@ async function sweepOver(helper: Partial<FerretSummary>) {
   const ferrets = new FakeFerrets();
   const { conversation, typed } = conversationWithAsk();
   const clock = fixedClock('2026-11-07T12:00:00.000Z');
-  const host = await testHost({ plugins: [daemon], fakes: { ferrets, asks: new FakeAsks(), conversation }, clock });
+  const host = await testHost({ plugins: [daemon], fakes: { ferrets, asks: fakeAsks(), conversation }, clock });
   ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: ASKED_AT });
   ferrets.add({
     id: ferretId('child'),
@@ -54,7 +54,11 @@ async function sweepOver(helper: Partial<FerretSummary>) {
     stateAt: ASKED_AT,
     ...helper,
   });
-  const ran = await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+  const ran = await host.request('POST', '/v1/warden/run', {
+    body: { spawn: false },
+    as: owner(),
+    headers: { 'x-fy-request-id': crypto.randomUUID() },
+  });
   expect(ran.status).toBe(200);
   const flags = ran.json<{ flags: { kind: string; ferret: string }[] }>().flags;
   return { flags: flags.map(flag => [flag.kind, flag.ferret]), typed, ferrets };

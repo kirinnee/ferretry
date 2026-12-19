@@ -22,13 +22,14 @@ const B = parseSessionId('boot-b');
 const C = parseSessionId('boot-c');
 const EVENTS = 4;
 
-/** Journal reads per session, through the state port every read of the storage goes by. */
+/** Journal reads per session (a read of the journal begins at its first byte), through the state port every read goes by. */
 function counting(reads: Map<string, number>) {
   return (port: StatePort): StatePort => ({
     ...port,
-    lines: (file, name) => {
-      if (file === FerretHistoryFiles && name !== undefined) reads.set(name, (reads.get(name) ?? 0) + 1);
-      return port.lines(file, name);
+    range: (file, options) => {
+      if (file === FerretHistoryFiles && options.name !== undefined && options.offset === 0)
+        reads.set(options.name, (reads.get(options.name) ?? 0) + 1);
+      return port.range(file, options);
     },
   });
 }
@@ -126,12 +127,13 @@ describe('a reconcile after a restart', () => {
       wrapState: port => ({
         ...counting(reads)(port),
         append: async (file, line, name) => {
-          await port.append(file, line, name);
+          const placed = await port.append(file, line, name);
           if (armed && file === FerretHistoryFiles && name === A) {
             armed = false;
             const event = createSessionEvent(A, EVENTS + 1, T0, 'note', { behind: EVENTS + 2 });
             await behind.append(FerretHistoryFiles, encodeSessionEvent(event), A);
           }
+          return placed;
         },
       }),
     });

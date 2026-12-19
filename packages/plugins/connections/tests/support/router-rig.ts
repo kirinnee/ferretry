@@ -82,3 +82,12 @@ export const carriedOver = (fx: KernelFixture): readonly string[] =>
   fx.requests.map(
     request => `${request.path} ${request.arrival.kind === 'carried' ? request.arrival.carrier : 'local'}`,
   );
+
+/**
+ * For a suite that is not about the retry itself: a refused-full leg's waits (with no jitter spread — `random` is
+ * fixed at 0.5, so exactly 375, 750, 1500 and 3000 ms) pass at once, and every other timer stays in hand.
+ */
+export const promptBusyRetries = (timers: HandTimers): Partial<CarrierRouterDependencies> => ({
+  random: () => 0.5,
+  after: (ms, run) => ([375, 750, 1_500, 3_000].includes(ms) ? void setTimeout(run, 0) : timers.after(ms, run)),
+});

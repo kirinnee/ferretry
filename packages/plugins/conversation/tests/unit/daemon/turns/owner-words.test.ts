@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
@@ -144,6 +144,19 @@ describe('the owner’s words from the queue and the send ledger', () => {
     expect(ownerPartOf('[answer to ^A3] yes')).toBe('[answer to ^A3] yes');
   });
 
+  test('the Writing plugin’s notice to a running ferret (one paragraph, no prompt text) is never the owner’s words', async () => {
+    // The text `writingChangedMessage` builds (packages/plugins/writing/contract/prompt.ts); a plugin cannot import its
+    // consumer, so the opening words are pinned here, where the rule that drops them lives.
+    const notice =
+      'Ferretry changed the writing prompt the owner set. Before your next task title or spec, agenda ask, topic page or title, run `fy writing` and follow what it prints in place of the prompt you were given. No reply is needed; carry on with your work.';
+    expect(ownerPartOf(notice)).toBeNull();
+    const words = await reader({
+      queue: [queued({ text: 'Make the badge blue.' }), queued({ id: 'm2', text: notice })],
+      sends: [{ senderKind: 'human', message: notice }],
+    }).said(ID);
+    expect(words).toEqual(['Make the badge blue.']);
+  });
+
   test('no turn documents are written yet, so the words come from the queue and the ledger alone', async () => {
     const words = await new OwnerWordsReader({
       queue: { list: async () => [queued({ text: 'only this' })] },
@@ -181,7 +194,7 @@ describe('Conversation’s port answers what the owner said', () => {
     const queue = new FakeMailbox();
     const host = await testHost({
       plugins: [implementation],
-      fakes: { mailbox: queue, ferrets, asks: new FakeAsks() },
+      fakes: { mailbox: queue, ferrets, asks: new StubAsksV2() },
       clock: fixedClock('2026-11-07T09:00:00Z'),
     });
     return { host, state, queue, api: () => host.provided(ConversationPort) };

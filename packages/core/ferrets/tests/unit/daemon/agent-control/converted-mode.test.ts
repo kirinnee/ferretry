@@ -13,6 +13,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { effectiveMode, FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { switchesOfRecord } from '../../../../daemon/lib/agent-control/launch-environment.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A ferret converted from v4 carries NO `ferret.json.mode`: v4's mode survives as
@@ -64,7 +65,7 @@ function launching(options: { readonly record?: 'auto' | 'interactive'; readonly
         return ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   const service = new FerretsService(registry, new FerretTokenDirectory(), ports);
   return { id, registry, harness, handed, service };
@@ -115,11 +116,11 @@ describe('the mode is resolved once: the record wins, a genuine auto stays auto,
     expect(f.handed[0]?.FY_SESSION_MODE).toBe('auto');
   });
 
-  test('a record with neither field hands the harness no mode and the pane no variable', async () => {
+  test('a record with neither field is auto at the launch: the harness and the pane are both told so', async () => {
     const f = launching({});
     expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
-    expect(f.harness.launched[0]).not.toHaveProperty('mode');
-    expect(f.handed[0]).not.toHaveProperty('FY_SESSION_MODE');
+    expect(f.harness.launched[0]?.mode).toBe('auto');
+    expect(f.handed[0]?.FY_SESSION_MODE).toBe('auto');
   });
 
   test('effectiveMode is the one rule', () => {

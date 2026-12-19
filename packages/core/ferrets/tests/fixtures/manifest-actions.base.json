@@ -204,6 +204,10 @@
           "help": "ownership label; filter later with `ps --label`"
         },
         {
+          "flag": "--purpose <purpose>",
+          "help": "what it is for: comms, review, planning, implementation or other; Usage groups spend by it"
+        },
+        {
           "flag": "--task <id>",
           "help": "an existing task it takes over (assigned to it; no second task is made); needs a prompt"
         },
@@ -362,8 +366,16 @@
           "help": "with --teammate: auto-assign a free callsign instead of failing on a collision"
         },
         {
+          "flag": "--parent <id>",
+          "help": "start it as a helper under this ferret (defaults to the ferret that runs this)"
+        },
+        {
           "flag": "--label <label>",
           "help": "ownership label; filter later with `ps --label`"
+        },
+        {
+          "flag": "--purpose <purpose>",
+          "help": "what it is for: comms, review, planning, implementation or other; Usage groups spend by it"
         },
         {
           "flag": "--task <id>",
@@ -454,15 +466,36 @@
       "verb": "new [words...]"
     },
     {
-      "args": [],
+      "args": [
+        {
+          "help": "id or callsign of the one ferret to stop",
+          "name": "ferret",
+          "optional": true
+        }
+      ],
       "options": [
         {
           "flag": "-r, --reason <text>",
           "help": "reason recorded against every stopped session"
+        },
+        {
+          "flag": "-n, --dry-run",
+          "help": "a bulk mode’s switch: put it after the mode",
+          "hidden": true
+        },
+        {
+          "flag": "-y, --yes",
+          "help": "a bulk mode’s switch: put it after the mode",
+          "hidden": true
+        },
+        {
+          "flag": "--include-caller",
+          "help": "a bulk mode’s switch: put it after the mode",
+          "hidden": true
         }
       ],
-      "summary": "stop ferrets in bulk, selected by lineage or pack",
-      "verb": "stop"
+      "summary": "stop one ferret by id or callsign (it can resume), or ferrets in bulk with a sub-verb below",
+      "verb": "stop [ferret]"
     },
     {
       "args": [
@@ -938,7 +971,7 @@
           "help": "leave the session running after its result is collected (a settled wait stops it otherwise)"
         }
       ],
-      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 needs a human, 69 daemon lost, 124 timeout",
+      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
       "verb": "wait <id>"
     },
     {
@@ -981,6 +1014,14 @@
         {
           "flag": "--peer <id>",
           "help": "park until this teammate sends a reply"
+        },
+        {
+          "flag": "--for <duration>",
+          "help": "working: honest long work (45m, 2h; at most 4h) — it does not park you, and the Warden will not nudge you until then"
+        },
+        {
+          "flag": "--why <text>",
+          "help": "working: a short reason for the long work, shown on your summary"
         },
         {
           "flag": "--json",
@@ -1042,6 +1083,22 @@
       ],
       "summary": "unpin a ferret from the top of the sidebar",
       "verb": "session unpin <session>"
+    },
+    {
+      "args": [
+        {
+          "help": "the existing linked worktree root",
+          "name": "path"
+        }
+      ],
+      "options": [
+        {
+          "flag": "--json",
+          "help": "print the protocol payload instead of the human rendering"
+        }
+      ],
+      "summary": "track an existing linked checkout in place so it can be safely removed later",
+      "verb": "worktree adopt <path>"
     },
     {
       "args": [],
@@ -1212,6 +1269,10 @@
           "help": "the session that will own the new checkout"
         },
         {
+          "flag": "--project <name>",
+          "help": "file the checkout in this registered project's folder of worktrees"
+        },
+        {
           "flag": "--json",
           "help": "print the protocol payload instead of the human rendering"
         }
@@ -1248,6 +1309,10 @@
           "help": "the session that will own the new checkout"
         },
         {
+          "flag": "--project <name>",
+          "help": "file the checkout in this registered project's folder of worktrees"
+        },
+        {
           "flag": "--json",
           "help": "print the protocol payload instead of the human rendering"
         }
@@ -1258,24 +1323,6 @@
   ],
   "rest": {},
   "routes": [
-    {
-      "audit": {
-        "record": "session.opened"
-      },
-      "caller": "person",
-      "capability": {
-        "axis": "configure",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the fresh ferret summary and the public plan projection; no transcript text"
-      },
-      "key": "POST /v1/ferrets/:ferretId/fork",
-      "method": "POST",
-      "minimum": "operator",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/fork"
-    },
     {
       "audit": {
         "skip": "drives an existing session; its journal records it"
@@ -1291,6 +1338,7 @@
       "key": "POST /v1/ferrets/:ferretId/handover",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the handler requires x-fy-request-id and keys the handover plan on (ferret, request id): a repeat follows the same handover",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/handover"
     },
@@ -1327,6 +1375,7 @@
       "key": "POST /v1/ferrets/:ferretId/handover/cancel",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the cancel is keyed on its request id: a repeat drives the same handover receipt, never a second cancel",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/handover/cancel"
     },
@@ -1363,6 +1412,7 @@
       "key": "POST /v1/ferrets/:ferretId/conversion-preview",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "a read with a body: it previews a conversion and writes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/conversion-preview"
     },
@@ -1381,6 +1431,7 @@
       "key": "POST /v1/ferrets/:ferretId/move",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the handler requires x-fy-request-id and its replay ledger answers a repeat with the first move: one request id, one move",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/move"
     },
@@ -1399,6 +1450,7 @@
       "key": "POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the queued message id derives from the jobs themselves, so a repeat answers with the message already queued",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/move/ask-to-stop-jobs"
     },
@@ -1415,10 +1467,10 @@
       "guard": {
         "none": "ferret identity records: names, lineage, folders and states, no pane or vault text"
       },
+      "keep": true,
       "key": "GET /v1/ferrets",
       "method": "GET",
       "minimum": "operator",
-      "noStore": true,
       "path": "/v1/ferrets"
     },
     {
@@ -1482,6 +1534,24 @@
       "caller": "any",
       "capability": {
         "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "actor kinds and ids, instants, a boot id and one bounded reason sentence; no pane or vault text"
+      },
+      "key": "GET /v1/ferrets/:ferretId/causes",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/causes"
+    },
+    {
+      "audit": {
+        "skip": "a ferret read records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
         "capability": "terminal"
       },
       "guard": "secrets",
@@ -1524,6 +1594,7 @@
       "key": "POST /v1/ferrets",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the handler requires x-fy-request-id and the start gate answers a repeat with the ferret it already started",
       "noStore": true,
       "path": "/v1/ferrets"
     },
@@ -1560,6 +1631,7 @@
       "key": "POST /v1/ferrets/:ferretId/pin",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "pinning a pinned ferret keeps its place and its instant",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/pin"
     },
@@ -1578,6 +1650,7 @@
       "key": "POST /v1/ferrets/:ferretId/unpin",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "unpinning a ferret that is not pinned writes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/unpin"
     },
@@ -1614,6 +1687,7 @@
       "key": "POST /v1/ferrets/:ferretId/pins",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "an add of the same note or message is deduplicated, an edit sets the text, a remove of an absent pin changes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/pins"
     },
@@ -1632,6 +1706,7 @@
       "key": "POST /v1/ferrets/:ferretId/stop",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "stopping a ferret that is already stopped changes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/stop"
     },
@@ -1669,6 +1744,7 @@
       "key": "POST /v1/ferrets/:ferretId/rename",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "a rename sets the same name again",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/rename"
     },
@@ -1687,6 +1763,7 @@
       "key": "POST /v1/ferrets/:ferretId/revoke-credential",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "revoking a credential that is already revoked answers revoked: false and changes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/revoke-credential"
     },
@@ -1719,6 +1796,22 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/fs/file"
+    },
+    {
+      "audit": {
+        "skip": "a media read records nothing, as a file read does not"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "filesystem"
+      },
+      "guard": "secrets",
+      "key": "GET /v1/ferrets/:ferretId/fs/media",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/fs/media"
     },
     {
       "audit": {
@@ -1804,6 +1897,25 @@
     },
     {
       "audit": {
+        "skip": "a harness hook report is a fact about the ferret, rate-limited per ferret, and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "takes one kind word and answers none of the ferret’s text"
+      },
+      "key": "POST /v1/ferrets/hook-event",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a repeat only brings a sweep forward again; sweeps coalesce and the rate limit bounds them",
+      "noStore": true,
+      "path": "/v1/ferrets/hook-event"
+    },
+    {
+      "audit": {
         "skip": "a restart is recorded in each ferret history, as today"
       },
       "caller": "any",
@@ -1853,6 +1965,7 @@
       "key": "DELETE /v1/restarts",
       "method": "DELETE",
       "minimum": "operator",
+      "naturallyIdempotent": "clearing a queue that is already empty clears nothing",
       "noStore": true,
       "path": "/v1/restarts"
     },
@@ -1873,6 +1986,61 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/archived-sessions"
+    },
+    {
+      "audit": {
+        "skip": "moving a checkout preserves its files and branch; the registry retains its ownership"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": {
+        "none": "answers the old and new checkout paths, no file contents"
+      },
+      "key": "POST /v1/worktrees/move",
+      "method": "POST",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/worktrees/move"
+    },
+    {
+      "audit": {
+        "skip": "adopting files ownership in the worktree registry, as creating a checkout does"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": {
+        "none": "answers the adopted checkout and its removal verdict, no file contents"
+      },
+      "key": "POST /v1/worktrees/adopt",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "an already-adopted checkout is answered as it stands",
+      "noStore": true,
+      "path": "/v1/worktrees/adopt"
+    },
+    {
+      "audit": {
+        "skip": "the use projection is read-only; configure-authorized recovery retains its durable move intent"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "filesystem"
+      },
+      "guard": {
+        "none": "worktree paths, branches, heads and ferret ids of one repository, no file contents"
+      },
+      "key": "GET /v1/worktrees/repo",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/worktrees/repo"
     },
     {
       "audit": {
@@ -1907,6 +2075,7 @@
       "key": "POST /v1/worktrees/remove",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "a checkout that is already removed is refused and nothing changes",
       "noStore": true,
       "path": "/v1/worktrees/remove"
     },

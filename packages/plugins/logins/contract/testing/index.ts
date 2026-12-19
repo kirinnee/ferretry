@@ -8,7 +8,7 @@ import {
   type EnvironmentLoginTemplate,
   type LoginChange,
   type LoginChangesApi,
-  LoginChangeError,
+  type LoginChangeError,
   type LoginChangeOutcome,
   type LoginChangeView,
   type LoginEnvImportApi,
@@ -28,6 +28,16 @@ import {
   type ModelPriceCatalog,
   ProviderPresetCatalogSchema,
 } from '../index.ts';
+import type { ProviderPlan } from '../provider-plan.ts';
+import realProviderPresets from './provider-presets.json';
+
+/**
+ * THE one copy of the real provider catalog: what `ProviderPresetService.catalog()` answers over the shipped built-in
+ * presets, whole, so other packages' tests (Onboarding's picker, the app's first-run fake daemon) draw the same rows the
+ * wire carries. It is held to the service by `tests/unit/provider-probe/real-presets.test.ts`: change a built-in preset and
+ * that test goes red until this file is regenerated from the service.
+ */
+export const REAL_PROVIDER_PRESET_CATALOG = ProviderPresetCatalogSchema.parse(realProviderPresets);
 
 /** A signed-in `host` login with no usage measured: the smallest honest row. */
 export function sampleLogin(id: string, overrides: Partial<LoginView> = {}): LoginView {
@@ -55,6 +65,8 @@ export function sampleLogin(id: string, overrides: Partial<LoginView> = {}): Log
 }
 
 export interface FakeLogins extends LoginsApi {
+  /** What `providerPlan` answers for one login (default: no such login). Names only, never a value. */
+  setProviderPlan(id: string, plan: Result<ProviderPlan, string>): void;
   setLogins(logins: readonly LoginView[]): void;
   /** What `environmentTemplates` answers (default none): variable templates, never a secret's value. */
   setTemplates(templates: readonly EnvironmentLoginTemplate[]): void;
@@ -142,10 +154,19 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
   let prices: readonly ModelPriceCatalog[] = [];
   let sources: ModelCatalogSourcesView = ModelCatalogSourcesSchema.parse({ catalogs: {}, presets: [] });
   let spendAnswer: AuthorizedOutcome = { kind: 'refused' };
+  const plans = new Map<string, Result<ProviderPlan, string>>();
   const spends: FakeLogins['spends'] = [];
   const list = (): LoginList => LoginListSchema.parse({ format: 1, machine: 'fake', logins });
   return {
     list: async () => list(),
+    launchRefusal: async (id, harness) =>
+      harness === 'opencode' && logins.find(login => login.id === id)?.store !== 'environment'
+        ? 'OpenCode refuses subscription sign-ins, including Anthropic Claude subscriptions; choose an API key or endpoint login'
+        : (harness === 'ferretry-free' || harness === 'ferretry-strict') &&
+            logins.find(login => login.id === id)?.store !== 'environment'
+          ? 'The built-in agent spends API keys, proxies and endpoints only; pick an API key or another login.'
+          : undefined,
+    providerPlan: async id => plans.get(id) ?? err(`there is no login named ${id} the built-in agent can spend`),
     get: async id => logins.find(login => login.id === id),
     quota: async id => logins.find(login => login.id === id)?.usage,
     environmentTemplates: async () => templates,
@@ -155,6 +176,7 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
       ModelCatalogsViewSchema.parse({ published: { origin: 'https://example.invalid', enabled: false }, catalogs: [] }),
     modelPrices: async () => prices,
     modelSources: async () => sources,
+    modelLists: async () => ({}),
     authorizeFetch: async (loginId, variable, hosts) => {
       spends.push({ loginId, variable, hosts });
       return spendAnswer;
@@ -165,6 +187,9 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     },
     setLogins: next => {
       logins = [...next];
+    },
+    setProviderPlan: (id, plan) => {
+      plans.set(id, plan);
     },
     setModelSources: next => {
       sources = next;
@@ -227,3 +252,46 @@ export function fakeLoginEnvImport(): FakeLoginEnvImport {
     },
   };
 }
+
+/**
+ * The same login as the daemon PERSISTS it: the staged change above, derived by Logins' own change service into the file it writes
+ * (one `claude` half and one `codex` half, as the preset declares them). The Logins unit test `derive-deepseek.test.ts` derives the
+ * staged change and fails unless it equals this, so an end-to-end test that holds this file holds what production holds.
+ */
+export const DEEPSEEK_LOGIN_AS_PERSISTED = {
+  harness: 'claude-code',
+  store: 'environment',
+  preset: 'deepseek',
+  claude: {
+    env: {
+      ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
+      ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}',
+    },
+  },
+  codex: {
+    env: { DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' },
+    codexProvider: {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      baseUrl: 'https://api.deepseek.com/',
+      keyVariable: 'DEEPSEEK_API_KEY',
+      model: 'deepseek-flash',
+    },
+  },
+} as const;
+
+/**
+ * The login file `fy login add deepseek` stages on a clean home (the CLI's own test pins that it stages exactly this): one shared
+ * `env` under Claude Code's file kind, every value a `${secret:…}` reference or a plain address, never a key. Other packages'
+ * end-to-end tests write it as the login the daemon holds, so what they start a ferret on is what the CLI makes.
+ */
+export const DEEPSEEK_LOGIN_AS_STAGED = {
+  harness: 'claude-code',
+  store: 'environment',
+  preset: 'deepseek',
+  env: {
+    ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
+    ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}',
+    DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}',
+  },
+} as const;

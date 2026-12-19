@@ -2,10 +2,11 @@
  * One canonical reference grammar and proof gate for every Markdown surface.
  *
  * References are authored as plain sigil tokens:
- *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `%surface:key`
+ *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `~loop`  `%surface:key`
  *   `/skill` or `$skill`
  *
  * `^A3` is the attention sigil; the old `!A3` is still READ (an alias) and never written.
+ * `~L12` names a loop. It is lexical until the Loops plugin supplies a `loop` resolver: with none it is plain prose.
  *
  * A reference is a TOKEN, never a Markdown link. `[label](#fy-reference?…)`
  * written by hand is not a reference and never becomes one: the renderer only
@@ -60,6 +61,8 @@ import { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS, askReference } from '@f
 export type AgendaId = string;
 /** A paired daemon's durable id. */
 export type DaemonId = string;
+/** A loop id: `L` and a positive number (`~L12`). The Loops plugin owns the shape; this is the same bound. */
+export type LoopId = string;
 
 interface AgentReference {
   readonly kind: 'agent';
@@ -89,6 +92,12 @@ interface AgendaReference {
   readonly id: AgendaId;
 }
 
+/** A loop, by its machine-wide id (`~L12`). Loops are machine-wide like asks, so no daemon travels with it. */
+interface LoopReference {
+  readonly kind: 'loop';
+  readonly id: LoopId;
+}
+
 /**
  * The addressable live surfaces of a session.
  *
@@ -100,7 +109,7 @@ interface AgendaReference {
  * the kind now is what stops a second surface grammar being invented next to
  * this one.
  */
-const SURFACE_KINDS = ['terminal', 'browser'] as const;
+const SURFACE_KINDS = ['terminal', 'browser', 'attachment'] as const;
 export type SurfaceKind = (typeof SURFACE_KINDS)[number];
 
 /**
@@ -128,6 +137,7 @@ export type Reference =
   | FileReference
   | TaskReference
   | AgendaReference
+  | LoopReference
   | SurfaceReference
   | SkillReference;
 
@@ -156,6 +166,7 @@ export type ResolvedReference =
   | FileReference
   | TaskReference
   | AgendaReference
+  | LoopReference
   | ResolvedSurfaceReference
   | SkillReference;
 
@@ -181,6 +192,9 @@ const FILE_TOKEN = /^@(?!@)([/.\p{L}\p{N}_+@#-]*[\p{L}\p{N}_+@#-])(?::([1-9][0-9
 const AGENT_NAME_BODY = '[a-z][a-z0-9-]{0,31}';
 const TASK_ID_BODY = '[BFIC][0-9]{1,9}';
 const AGENDA_ID_BODY = 'A[1-9][0-9]*';
+// The sigil is written here, as `&` is: the app does not depend on a plugin, and Loops' own `LOOP_ID_PATTERN` is the same bound.
+const LOOP_SIGIL = '~';
+const LOOP_ID_BODY = 'L[1-9][0-9]{0,8}';
 const SKILL_NAME_BODY = '[a-z][a-z0-9-]{0,63}';
 const AGENT_NAME = new RegExp(`^${AGENT_NAME_BODY}$`, 'iu');
 const AGENT_TOKEN = new RegExp(`^:(${AGENT_NAME_BODY})$`, 'iu');
@@ -191,6 +205,8 @@ const AGENDA_ID = new RegExp(`^${AGENDA_ID_BODY}$`, 'u');
 // The attention sigil is `ASK_REFERENCE_SIGIL` (core-asks owns the spelling); the legacy one is READ as an alias.
 const ATTENTION_SIGIL_CLASS = ASK_REFERENCE_SIGIL_CLASS;
 const AGENDA_TOKEN = new RegExp(`^${ATTENTION_SIGIL_CLASS}(${AGENDA_ID_BODY})$`, 'u');
+const LOOP_ID = new RegExp(`^${LOOP_ID_BODY}$`, 'u');
+const LOOP_TOKEN = new RegExp(`^${LOOP_SIGIL}(${LOOP_ID_BODY})$`, 'u');
 /**
  * A surface key is deliberately dot-free. Daemon terminal ids are twelve hex
  * characters and page keys are `page-<n>`, so a dot buys nothing — and it would
@@ -199,6 +215,19 @@ const AGENDA_TOKEN = new RegExp(`^${ATTENTION_SIGIL_CLASS}(${AGENDA_ID_BODY})$`,
  */
 const SURFACE_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 const SURFACE_TOKEN = /^%(terminal|browser):([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/iu;
+/**
+ * An attachment is named by the folder and the file name the agent was delivered it under
+ * (`…/attachments/<attachment id>/<delivered name>`, `deliveredFilename`), so the key is `<attachment id>/<name>` and
+ * two delivered files of one name are two keys. The id is a word-character run (a real one is `att_` and 64 hex
+ * digits); the name keeps the dots a file name has, and starts and ends on a word character: a closing full stop or
+ * dash would be the sentence's, never the name's, and a name that cannot end that way is a file this grammar cannot
+ * point at.
+ */
+const ATTACHMENT_ID_BODY = '[A-Za-z0-9][A-Za-z0-9_-]{0,79}';
+const ATTACHMENT_NAME_BODY = '[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])?';
+const ATTACHMENT_KEY_BODY = `${ATTACHMENT_ID_BODY}/${ATTACHMENT_NAME_BODY}`;
+const ATTACHMENT_KEY = new RegExp(`^${ATTACHMENT_KEY_BODY}$`, 'u');
+const ATTACHMENT_TOKEN = new RegExp(`^%(attachment):(${ATTACHMENT_KEY_BODY})$`, 'iu');
 // LOWERCASE ONLY, unlike an agent callsign. A skill name is a directory name,
 // not a daemon-normalised identity, and `$HOME`/`$PATH` are far more common in
 // prose and in code than a capitalised skill invocation is. Reading `$HOME` as
@@ -229,7 +258,9 @@ const CANDIDATE_ALTERNATIVES = [
   `:${AGENT_NAME_BODY}${BOUNDARY_AFTER}`,
   `&${TASK_ID_BODY}${BOUNDARY_AFTER}`,
   `${ATTENTION_SIGIL_CLASS}${AGENDA_ID_BODY}${BOUNDARY_AFTER}`,
+  `${LOOP_SIGIL}${LOOP_ID_BODY}${BOUNDARY_AFTER}`,
   `%(?:terminal|browser):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
+  `%attachment:${ATTACHMENT_KEY_BODY}${BOUNDARY_AFTER}`,
   `[/$]${SKILL_NAME_BODY}${BOUNDARY_AFTER}`,
   `@(?!@)[/.\\p{L}\\p{N}_+@#-]*[\\p{L}\\p{N}_+@#-](?::[1-9][0-9]*(?:-[1-9][0-9]*)?)?${BOUNDARY_AFTER_FILE}`,
 ];
@@ -319,7 +350,10 @@ function safeSessionId(value: string): boolean {
 const surfaceKind = (value: string): value is SurfaceKind => (SURFACE_KINDS as readonly string[]).includes(value);
 
 function validSurfaceReference(reference: SurfaceReference): boolean {
-  return surfaceKind(reference.surface) && SURFACE_KEY.test(reference.key);
+  return (
+    surfaceKind(reference.surface) &&
+    (reference.surface === 'attachment' ? ATTACHMENT_KEY : SURFACE_KEY).test(reference.key)
+  );
 }
 
 function validCodeReference(reference: CodeReference): boolean {
@@ -342,6 +376,9 @@ export function parseReferenceToken(raw: string): Reference | null {
   const agenda = raw.match(AGENDA_TOKEN);
   if (agenda?.[1]) return { kind: 'attention', id: agenda[1] as AgendaId };
 
+  const loop = raw.match(LOOP_TOKEN);
+  if (loop?.[1]) return { kind: 'loop', id: loop[1] };
+
   const surface = raw.match(SURFACE_TOKEN);
   // The KIND is case-folded, exactly as an agent callsign is. The KEY is not: it
   // is an owner-issued identity, and case-folding one would let `%terminal:AB…`
@@ -349,6 +386,9 @@ export function parseReferenceToken(raw: string): Reference | null {
   // two.
   if (surface?.[1] && surface[2])
     return { kind: 'surface', surface: surface[1].toLowerCase() as SurfaceKind, key: surface[2] };
+
+  const attachment = raw.match(ATTACHMENT_TOKEN);
+  if (attachment?.[1] && attachment[2]) return { kind: 'surface', surface: 'attachment', key: attachment[2] };
 
   const skill = raw.match(SKILL_TOKEN);
   if (skill?.[1]) return { kind: 'skill', name: skill[1] };
@@ -400,6 +440,8 @@ export type AgentReferenceResolver = (lookup: AgentReferenceLookup) => ResolvedA
 type FileReferenceResolver = (candidatePath: string) => string | null | undefined;
 export type TaskReferenceResolver = (id: string) => boolean;
 export type AgendaReferenceResolver = (id: AgendaId) => boolean;
+/** Answers whether the Loops plugin knows this loop. Absent, nothing proves a `~L` token and it stays prose. */
+export type LoopReferenceResolver = (id: LoopId) => boolean;
 /** Answers whether this session's own skills catalog carries that name. */
 export type SkillReferenceResolver = (name: string) => boolean;
 
@@ -436,6 +478,7 @@ export interface ReferenceResolvers {
   readonly file?: FileReferenceResolver;
   readonly task?: TaskReferenceResolver;
   readonly attention?: AgendaReferenceResolver;
+  readonly loop?: LoopReferenceResolver;
   readonly surface?: SurfaceReferenceResolver;
   readonly skill?: SkillReferenceResolver;
 }
@@ -476,6 +519,9 @@ export function formatReference(reference: Reference | ResolvedReference): strin
     case 'attention':
       if (!AGENDA_ID.test(reference.id)) throw new TypeError('invalid attention reference');
       return askReference(reference.id);
+    case 'loop':
+      if (!LOOP_ID.test(reference.id)) throw new TypeError('invalid loop reference');
+      return `${LOOP_SIGIL}${reference.id}`;
     case 'surface':
       if (!validSurfaceReference(reference)) throw new TypeError('invalid surface reference');
       return `%${reference.surface}:${reference.key}`;
@@ -562,6 +608,8 @@ export function resolveReference(reference: Reference, resolvers: ReferenceResol
         return resolvers.task?.(reference.id) ? reference : null;
       case 'attention':
         return resolvers.attention?.(reference.id) ? reference : null;
+      case 'loop':
+        return LOOP_ID.test(reference.id) && resolvers.loop?.(reference.id) ? reference : null;
       case 'surface':
         return validSurfaceReference(reference) && resolvers.surface
           ? resolvedSurface(reference, resolvers.surface(reference))
@@ -610,6 +658,10 @@ export function referenceHref(reference: ResolvedReference): string {
       break;
     case 'attention':
       if (!AGENDA_ID.test(reference.id)) throw new TypeError('invalid resolved attention reference');
+      query.set('id', reference.id);
+      break;
+    case 'loop':
+      if (!LOOP_ID.test(reference.id)) throw new TypeError('invalid resolved loop reference');
       query.set('id', reference.id);
       break;
     case 'surface':
@@ -671,6 +723,11 @@ export function parseReferenceHref(href: string | undefined): ResolvedReference 
     const id = one(query, 'id');
     return id && AGENDA_ID.test(id) ? { kind: 'attention', id: id as AgendaId } : null;
   }
+  if (kind === 'loop') {
+    if (!exactKeys(query, ['kind', 'id'])) return null;
+    const id = one(query, 'id');
+    return id && LOOP_ID.test(id) ? { kind: 'loop', id } : null;
+  }
   if (kind === 'surface') {
     if (!exactKeys(query, ['kind', 'daemon', 'session', 'surface', 'key'])) return null;
     const daemon = one(query, 'daemon');
@@ -700,6 +757,8 @@ export function referenceIdentity(reference: ResolvedReference): string {
       return `task:${reference.id}`;
     case 'attention':
       return `attention:${reference.id}`;
+    case 'loop':
+      return `loop:${reference.id}`;
     case 'surface':
       // Identity is (daemon, session, kind, key) — the same four facts the
       // envelope carries, and nothing that a rename can move.
@@ -734,6 +793,8 @@ export function revalidateReference(
         return resolvers.task?.(reference.id) ? reference : null;
       case 'attention':
         return resolvers.attention?.(reference.id) ? reference : null;
+      case 'loop':
+        return LOOP_ID.test(reference.id) && resolvers.loop?.(reference.id) ? reference : null;
       case 'surface': {
         const current = resolvers.surface ? resolvedSurface(reference, resolvers.surface(reference)) : null;
         // Identity is (daemon, session, kind, key). A reader whose foreground
@@ -764,6 +825,8 @@ export function referenceTitle(reference: ResolvedReference): string {
       return `Open task &${reference.id}`;
     case 'attention':
       return `Open agenda item ${askReference(reference.id)}`;
+    case 'loop':
+      return `Open loop ${LOOP_SIGIL}${reference.id}`;
     case 'surface':
       return `Open this session's ${reference.surface} ${reference.key}`;
     case 'skill':

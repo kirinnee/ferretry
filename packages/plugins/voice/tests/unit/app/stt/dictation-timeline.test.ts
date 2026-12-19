@@ -43,7 +43,7 @@ const cleanup = (overrides: Partial<CleanupTiming> = {}): CleanupTiming => ({
 
 const timeline = (overrides: Partial<DictationTimeline> = {}): DictationTimeline => ({
   totalMs: 1_000,
-  speech: { engine: 'parakeet', totalMs: 600 },
+  speech: { engine: 'parakeet-tdt-110m', totalMs: 600 },
   cleanup: cleanup({ totalMs: 300 }),
   ...overrides,
 });
@@ -101,7 +101,7 @@ describe('DictationTimelineRecorder', () => {
 
     // Act
     const built = recorder.build({
-      engine: 'parakeet',
+      engine: 'parakeet-tdt-110m',
       provider: 'on-device',
       session: { audioMs: 4_000, audioBytes: 256_000, prepareMs: 40, transcribeMs: 550, loadMs: 1_200.04, model: 'v3' },
       cleanup: cleanupDetailsOf({ provider: 'groq', model: 'm', via: 'device', outcome: 'cleaned' }),
@@ -112,7 +112,7 @@ describe('DictationTimelineRecorder', () => {
       totalMs: 1_000,
       audio: { ms: 4_000, bytes: 256_000 },
       prepareMs: 40,
-      speech: { engine: 'parakeet', provider: 'on-device', model: 'v3', totalMs: 550, loadMs: 1_200 },
+      speech: { engine: 'parakeet-tdt-110m', provider: 'on-device', model: 'v3', totalMs: 550, loadMs: 1_200 },
       contextMs: 20,
       cleanup: { provider: 'groq', model: 'm', via: 'device', outcome: 'cleaned', attempts: 1, totalMs: 300 },
     });
@@ -139,11 +139,11 @@ describe('DictationTimelineRecorder', () => {
     const details = cleanupDetailsOf({ provider: 'groq', via: 'device', outcome: 'cleaned' });
 
     // Act / Assert: described but never ran
-    should(recorder.build({ engine: 'parakeet', cleanup: details })).not.have.property('cleanup');
+    should(recorder.build({ engine: 'parakeet-tdt-110m', cleanup: details })).not.have.property('cleanup');
 
     // ran but did not describe itself
     await recorder.measure('cleanup', async () => c.advance(10));
-    should(recorder.build({ engine: 'parakeet' })).not.have.property('cleanup');
+    should(recorder.build({ engine: 'parakeet-tdt-110m' })).not.have.property('cleanup');
   });
 });
 
@@ -192,7 +192,7 @@ describe('barSegments and slowestStage', () => {
   });
 
   it('names nothing when nothing took time', () => {
-    should(slowestStage({ totalMs: 0, speech: { engine: 'parakeet', totalMs: 0 } })).be.undefined();
+    should(slowestStage({ totalMs: 0, speech: { engine: 'parakeet-tdt-110m', totalMs: 0 } })).be.undefined();
   });
 });
 
@@ -224,8 +224,18 @@ describe('summarizeTimelines', () => {
   it('groups speech by engine and cleanup by provider and path, busiest first', () => {
     // Arrange
     const entries = [
-      { timeline: timeline({ speech: { engine: 'parakeet', totalMs: 100 }, cleanup: cleanup({ totalMs: 200 }) }) },
-      { timeline: timeline({ speech: { engine: 'parakeet', totalMs: 300 }, cleanup: cleanup({ totalMs: 400 }) }) },
+      {
+        timeline: timeline({
+          speech: { engine: 'parakeet-tdt-110m', totalMs: 100 },
+          cleanup: cleanup({ totalMs: 200 }),
+        }),
+      },
+      {
+        timeline: timeline({
+          speech: { engine: 'parakeet-tdt-110m', totalMs: 300 },
+          cleanup: cleanup({ totalMs: 400 }),
+        }),
+      },
       {
         timeline: timeline({
           speech: { engine: 'web-speech', totalMs: 50 },
@@ -241,7 +251,7 @@ describe('summarizeTimelines', () => {
     // Assert
     should(summary.dictations).equal(3);
     should(summary.speech).eql([
-      { key: 'parakeet', count: 2, medianMs: 100, p90Ms: 300 },
+      { key: 'parakeet-tdt-110m', count: 2, medianMs: 100, p90Ms: 300 },
       { key: 'web-speech', count: 1, medianMs: 50, p90Ms: 50 },
     ]);
     should(summary.cleanup).eql([
@@ -253,7 +263,7 @@ describe('summarizeTimelines', () => {
   it('reads only the newest twenty timed dictations', () => {
     // Arrange: 25 timed entries, newest first; the 5 oldest are huge
     const entries = Array.from({ length: 25 }, (_, index) => ({
-      timeline: timeline({ speech: { engine: 'parakeet', totalMs: index < 20 ? 100 : 99_999 } }),
+      timeline: timeline({ speech: { engine: 'parakeet-tdt-110m', totalMs: index < 20 ? 100 : 99_999 } }),
     }));
 
     // Act
@@ -262,7 +272,7 @@ describe('summarizeTimelines', () => {
     // Assert
     should(TIMING_SUMMARY_WINDOW).equal(20);
     should(summary.dictations).equal(20);
-    should(summary.speech).eql([{ key: 'parakeet', count: 20, medianMs: 100, p90Ms: 100 }]);
+    should(summary.speech).eql([{ key: 'parakeet-tdt-110m', count: 20, medianMs: 100, p90Ms: 100 }]);
   });
 
   it('counts entries without a timeline against nothing', () => {

@@ -3,6 +3,7 @@
  * real disk (a temp directory standing in for `$FY_HOME/config`): the all-or-none writer, the model in effect, the
  * components other plugins provide and Runtimes' own `instructions`. Nothing here reads a real home.
  */
+import { memoryPins, TEST_MODEL_SOURCES } from '../../support/starters.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -286,10 +287,10 @@ describe('the components other plugins provide', () => {
     expect(reading.skills).toEqual({ state: 'unread', reason: 'the part of Ferretry that owns them is not running' });
   });
 
-  it('does not read a kind that holds an invalid component, or two components of one name', async () => {
+  it('sets an invalid component aside by name and keeps its good siblings, but does not read a kind with two components of one name', async () => {
     const lookup = lookupOf(
       new Map<ProvideHook<string, 'components', ProfileComponentSource>, ProfileComponentSource>([
-        [ProfileMcpSource, provider({ bad: { command: '' } })],
+        [ProfileMcpSource, provider({ bad: { command: '' }, good: { command: 'good-mcp' } })],
         [ProfileClaudeSettingsSource, provider({ dup: { document: { a: 1 } } })],
         [ProfileCodexSettingsSource, provider({ dup: { document: { b: 2 } } })],
       ]),
@@ -297,8 +298,11 @@ describe('the components other plugins provide', () => {
 
     const reading = await readProfileComponents(lookup, own, within);
 
-    expect(reading.mcp).toMatchObject({ state: 'unread' });
-    expect((reading.mcp as { reason: string }).reason).toMatch(/^"bad" is not a valid mcp component \(/u);
+    expect(reading.mcp).toMatchObject({ state: 'read' });
+    expect([...componentsOf(reading.mcp).keys()]).toEqual(['good']);
+    const rejected = (reading.mcp as { rejected?: ReadonlyMap<string, string> }).rejected;
+    expect([...(rejected?.keys() ?? [])]).toEqual(['bad']);
+    expect(rejected?.get('bad')).toMatch(/^"bad" is not a valid mcp component \(/u);
     expect(reading.settings).toEqual({
       state: 'unread',
       reason: 'two parts of Ferretry give a settings component named "dup"',
@@ -341,6 +345,7 @@ describe('the model in effect over Runtimes’ files', () => {
     patch: Partial<Parameters<typeof runtimesConfigFiles>[0]> = {},
   ) =>
     runtimesConfigFiles({
+      pins: memoryPins(),
       config: port,
       logins: fakeLogins([sampleLogin('claude-you', { store: 'ferretry' })]),
       components: () => 'unavailable',
@@ -411,6 +416,26 @@ describe('the model in effect over Runtimes’ files', () => {
     expect(files.mentionsRenamed(loaded, { from: 'a', to: 'b' } as never)).toEqual([]);
   });
 
+  it('refuses a new runtime on a generated profile whose model pin cannot be read, rather than writing it onto that profile', async () => {
+    const { port } = await world();
+    const files = adapter(port, {
+      pins: memoryPins({}, true),
+      logins: fakeLogins([sampleLogin('claude-you', { store: 'ferretry' })]),
+      components: EMPTY_OWNERS,
+    });
+    const loaded = await files.load();
+    const before = modelOf(loaded);
+    expect(before.runtimes['claude-you']?.refused).toContain('model pins unreadable');
+    const next = {
+      ...before,
+      runtimes: { ...before.runtimes, mine: { credential: 'claude-you', profile: 'ferretry-claude' } },
+    } as AccountModel;
+
+    expect(() => files.editsFor(loaded, next, NO_MOVES)).toThrow(
+      /^mine: model pins unreadable: starter-pins\.json; nothing was changed$/u,
+    );
+  });
+
   it('refuses a change proposed while a part stands in, a setting no file holds and a component another plugin owns', async () => {
     const standing = await world({
       ...BASE,
@@ -427,10 +452,10 @@ describe('the model in effect over Runtimes’ files', () => {
     expect(() =>
       files.editsFor(
         loaded,
-        { ...before, machine: { ...before.machine, agentPermissions: 'auto' } } as AccountModel,
+        { ...before, machine: { ...before.machine, timeZone: 'Pacific/Auckland' } } as AccountModel,
         NO_MOVES,
       ),
-    ).toThrow(/agentPermissions.*no file of Runtimes holds/su);
+    ).toThrow(/timeZone.*no file of Runtimes holds/su);
     expect(() =>
       files.editsFor(
         loaded,
@@ -456,6 +481,7 @@ describe('the model in effect over Runtimes’ files', () => {
         list: async () => ({ format: 1 as const, machine: 'm', logins: [glm] }),
         // Logins could not give the templates: the login stands in rather than being read as empty.
         environmentTemplates: async () => await Promise.reject(new Error('locked')),
+        modelSources: async () => TEST_MODEL_SOURCES,
       },
     });
     const loaded = await files.load();

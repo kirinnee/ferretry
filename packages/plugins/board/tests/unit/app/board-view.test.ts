@@ -26,6 +26,8 @@ const data = (tasks: ReturnType<typeof boardTask>[]): BoardMachineData => ({
   ]),
   counts: COUNTS,
   quarantined: [],
+  laneCounts: new Map(),
+  moreLanes: new Set<string>(),
 });
 
 const model = (tasks: ReturnType<typeof boardTask>[]) => mergeBoard([data(tasks)], NO_BOARD_FILTERS);

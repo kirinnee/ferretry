@@ -1,11 +1,11 @@
 import type { Instant } from '@ferretry/std';
 import {
-  CONVERSATION_PREVIEW_MAX,
   LinkIdSchema as ImportConversationIdSchema,
   type LinkableConversation,
   type LinkPreview as ConversationPreview,
 } from '../../../contract/index.ts';
 import type { TranscriptHarness as Harness } from '../../reader/lib/transcript/types.ts';
+import { byHarnessFamily } from '../../seams/harness-family.ts';
 import type { PacedTranscriptParser } from '../../reader/lib/transcript/sliced.ts';
 import type { TranscriptEvent } from '../../reader/lib/transcript/types.ts';
 import { transcriptNames } from './conversation-name.ts';
@@ -13,14 +13,16 @@ import {
   HANDOFF_READ_MAX_BYTES,
   type HandoffDocuments,
   type HandoffScope,
+  firstSpokenBrief,
+  SOURCE_TEXT_MAX,
   handoffPointers,
   isReadableHandoff,
   isWrapperTitle,
   NO_HANDOFF_SCOPE,
   recentExchanges,
-  spokenMessages,
+  spokenSources,
   wrapperOnlyWords,
-  writtenMessages,
+  writtenSources,
 } from './conversation-text.ts';
 
 /**
@@ -67,6 +69,13 @@ export interface ConversationCandidate {
 /** The listing row a transcript describes, before the listing adds where it was kept. */
 export type DescribedConversation = Omit<LinkableConversation, 'harness' | 'keptBy' | 'keptIn'> & {
   readonly harness: Harness;
+  /**
+   * The first thing the owner said, lines kept (r11 S11): what a title is made from when the CLI named none.
+   * Absent when the conversation is only hand-off pointers. It stays inside the daemon and is never listed.
+   */
+  readonly brief?: string;
+  /** Who gave `name`: the owner (`/rename`) or the CLI. An owner's name is the owner's data and is not run through the credential cue. */
+  readonly nameBy?: 'owner' | 'generated';
 };
 
 /** Describes the conversation one transcript holds; where its read and parse run is the adapter's choice. */
@@ -141,15 +150,26 @@ function conversationHead(
     }
     if (typeof value !== 'object' || value === null) continue;
     const record = value as Record<string, unknown>;
-    const holder =
-      harness === 'claude'
-        ? record
-        : record.type === 'session_meta' && typeof record.payload === 'object' && record.payload !== null
+    // A harness with no family has no head this reads: it is not taken for Claude's (a cwd on every record) or Codex's.
+    const holder = byHarnessFamily<Record<string, unknown> | undefined>(harness, {
+      claude: () => record,
+      codex: () =>
+        record.type === 'session_meta' && typeof record.payload === 'object' && record.payload !== null
           ? (record.payload as Record<string, unknown>)
-          : undefined;
+          : undefined,
+      unknown: () => undefined,
+    });
     const cwd = holder?.cwd;
     if (typeof cwd === 'string' && cwd.startsWith('/'))
-      return { project: cwd, id: typeof holder?.id === 'string' && harness === 'codex' ? holder.id : undefined };
+      return {
+        project: cwd,
+        // Claude names a conversation by its file; only Codex's head carries the id.
+        id: byHarnessFamily(harness, {
+          claude: () => undefined,
+          codex: () => (typeof holder?.id === 'string' ? holder.id : undefined),
+          unknown: () => undefined,
+        }),
+      };
   }
   return undefined;
 }
@@ -182,23 +202,25 @@ export function describeConversation(
    * nothing (the index lists it, named by its ferret or title; a preview of it reads as the line the CLI was given).
    */
   pointersAsWritten = false,
+  /** The names of the whole transcript when the caller read it all and `text` is only some of it; else read from `text`. */
+  names = transcriptNames(candidate.harness, text),
 ): DescribedConversation | undefined {
   const head = conversationHead(candidate.harness, text);
   if (head === undefined) return undefined;
   const { project } = head;
   const id = conversationIdOf(candidate, head);
   if (id === undefined) return undefined;
-  const said = spokenMessages(events, documents);
-  const spoken = said.length > 0 || !pointersAsWritten ? said : writtenMessages(events);
+  const said = spokenSources(events, documents);
+  const spoken = said.length > 0 || !pointersAsWritten ? said : writtenSources(events);
   const first = spoken[0];
   if (first === undefined) return undefined;
-  const names = transcriptNames(candidate.harness, text);
   const generated =
     names.generated === undefined || isWrapperTitle(names.generated, wrapperOnlyWords(events, documents))
       ? undefined
       : names.generated;
   const name = names.chosen ?? generated;
   const latest = spoken.at(-1);
+  const brief = said.length > 0 ? firstSpokenBrief(events, SOURCE_TEXT_MAX, documents) : undefined;
   let model: string | undefined;
   let last: string | undefined;
   for (const event of events) {
@@ -212,9 +234,13 @@ export function describeConversation(
     id,
     harness: candidate.harness,
     project,
-    ...(name === undefined ? {} : { name }),
-    preview: first.slice(0, CONVERSATION_PREVIEW_MAX),
-    ...(latest === undefined || latest === first ? {} : { latest: latest.slice(0, CONVERSATION_PREVIEW_MAX) }),
+    ...(name === undefined
+      ? {}
+      : { name, nameBy: names.chosen === undefined ? ('generated' as const) : ('owner' as const) }),
+    ...(brief === undefined ? {} : { brief }),
+    // The words AS WRITTEN (lines kept, not cut to a preview): the index masks the secrets in them first, then collapses and cuts.
+    preview: first,
+    ...(latest === undefined || latest === first ? {} : { latest }),
     lastActivityAt: new Date(Number.isNaN(parsedLast) ? modifiedAtMs : parsedLast).toISOString() as Instant,
     turns: spoken.length,
     ...(partial ? { turnsAtLeast: true as const } : {}),
@@ -252,12 +278,13 @@ export class FileConversationDescriber implements ConversationDescriber {
     if (cached !== undefined && cached.modifiedAtMs === info.modifiedAtMs && cached.size === info.size)
       return cached.described;
     const read = await boundedTranscript(this.files, candidate.source, info.size);
+    // A family with no parser here is never described as another one.
+    const parser = this.parsers[candidate.harness];
     // A live conversation may end mid-record; the complete records before it still describe it.
     const events =
-      read === undefined
+      read === undefined || parser === undefined
         ? undefined
-        : (await this.parsers[candidate.harness].parse({ text: read.text, source: candidate.source, endOfInput: true }))
-            .events;
+        : (await parser.parse({ text: read.text, source: candidate.source, endOfInput: true })).events;
     const described =
       read === undefined || events === undefined
         ? undefined
@@ -280,7 +307,9 @@ export class FileConversationDescriber implements ConversationDescriber {
     const head = conversationHead(candidate.harness, read.text);
     const id = head === undefined ? undefined : conversationIdOf(candidate, head);
     if (id === undefined) return undefined;
-    const { events } = await this.parsers[candidate.harness].parse({
+    const parser = this.parsers[candidate.harness];
+    if (parser === undefined) return undefined;
+    const { events } = await parser.parse({
       text: read.text,
       source: candidate.source,
       endOfInput: true,

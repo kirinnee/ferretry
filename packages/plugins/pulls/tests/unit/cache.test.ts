@@ -7,8 +7,8 @@ import { PullsCache } from '../../daemon/lib/cache/store.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
 const P2 = '22222222-2222-4222-8222-222222222222';
-const A1 = 'gha_1' as GitAccountId;
-const A2 = 'gha_2' as GitAccountId;
+const A1 = 'github-1' as GitAccountId;
+const A2 = 'github-2' as GitAccountId;
 const quiet: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
 
 function world() {

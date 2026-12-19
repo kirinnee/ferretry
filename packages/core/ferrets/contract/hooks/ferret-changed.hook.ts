@@ -6,8 +6,11 @@ export const FerretChangedPayloadSchema = z.strictObject({
   ferret: FerretIdSchema,
   state: FerretStateSchema,
   previous: FerretStateSchema.optional(),
-  /** What changed besides the state. */
-  change: z.enum(['started', 'state', 'stopped', 'renamed', 'moved', 'archived', 'removed']),
+  /**
+   * What changed besides the state. `archived`: the ferret left memory (its record is read from disk by id). `revived`: a write
+   * or a pin brought an archived ferret back into memory, announced once, after the revival is durable (never `started`).
+   */
+  change: z.enum(['started', 'state', 'stopped', 'renamed', 'moved', 'archived', 'revived', 'removed']),
 });
 export type FerretChangedPayload = z.infer<typeof FerretChangedPayloadSchema>;
 

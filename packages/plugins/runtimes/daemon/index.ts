@@ -21,6 +21,7 @@ import { profileSecretNames } from './lib/service/profile-references.ts';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import {
   INSTRUCTION_ITEMS,
+  type KitEndHost,
   MODEL_SET_ITEMS,
   PROFILE_COMPONENTS_KEY,
   PROFILE_ITEMS,
@@ -38,10 +39,12 @@ import {
   type RuntimeHomesApi,
   type RuntimeId,
   type RuntimesFile,
+  type ToolInstallProgress,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
+import type { HarnessKind } from './lib/manifest.ts';
 import { fleetHomes } from './adapters/fleet-home-reader.ts';
-import { PROFILE_COMPONENT_SOURCE_HOOKS } from './adapters/profile-components.ts';
+import { harnessKits, PROFILE_COMPONENT_SOURCE_HOOKS } from './adapters/profile-components.ts';
 import {
   endedSeams,
   fileAssembly,
@@ -57,6 +60,8 @@ import { organizationTypeOfAccountDocument } from './lib/account-organization-ty
 import { loginOrganizationType } from './lib/login-organization-type.ts';
 import { LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { FleetPublication } from './lib/service/publication.ts';
+import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
+import { startableCatalog } from './lib/service/startable-catalog.ts';
 import { assembleServices, unavailableCatalogDeps, unavailableSetupDeps } from './lib/service/assembly.ts';
 import type { FleetCatalogService } from './lib/service/catalog-service.ts';
 import { autoResumeAnswer, autoResumeSwitch, readAutoResume } from './lib/service/auto-resume-answer.ts';
@@ -66,11 +71,16 @@ import { loginUsers } from './lib/service/login-users.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
 import { createProfileLayers } from './lib/service/profile-layers.ts';
 import { createRuntimesApi } from './lib/service/runtimes-api.ts';
-import { RuntimeEndSupervision, type RuntimeEndSeams } from './lib/service/runtime-end-supervision.ts';
+import { loginsModelCatalogs } from './adapters/model-sources.ts';
+import { statePins } from './adapters/starter-pins.ts';
+import { withDerived } from './lib/account/derived-runtimes.ts';
+import { starterModelsOf } from './lib/models/catalog.ts';
+import { RuntimeEnd } from './lib/service/runtime-end.ts';
 import type { FleetSetupService } from './lib/service/setup-service.ts';
 import { ferretRuntimeRoutes } from './routes/ferret-runtime.ts';
 import { fleetCatalogRoutes } from './routes/fleet-catalog.ts';
 import { fleetSetupRoutes } from './routes/fleet-setup.ts';
+import { GenericRuntimes } from './lib/generic-runtime.ts';
 
 // The contract widens its config defs so `manifest.data.config` accepts them (`contract/config-def.ts`); these put the shapes back.
 const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
@@ -87,6 +97,8 @@ export interface RuntimesAssembly {
     Partial<
       Pick<FleetCatalogService, 'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'currentRuntimeName'>
     >;
+  /** What the tool install now running is doing, per tool (generic harnesses only). Absent: nothing is running. */
+  readonly installProgress?: () => ToolInstallProgress;
   readonly setup: Pick<
     FleetSetupService,
     'scan' | 'installTools' | 'exportBundle' | 'reviewClone' | 'forgetCloneSource' | 'recordCloneKeys' | 'executors'
@@ -97,7 +109,7 @@ export interface RuntimesAssembly {
    * What an ended Codex ferret's follow-up stands on: the app-server supervisor, a runtime's published wrapper and the
    * dead pane's last screen. Absent until the host offers the process and pane seams; the subscriber then does nothing.
    */
-  readonly ended?: RuntimeEndSeams;
+  readonly ended?: KitEndHost;
   /** The harness homes the fleet published and a reader of one. Absent: no homes (the fail-closed fallback). */
   readonly homes?: RuntimeHomesApi;
   /**
@@ -106,6 +118,10 @@ export interface RuntimesAssembly {
    * profile layers answer in a sentence that they cannot read the files, and change nothing.
    */
   readonly profileEtag?: (profile: string) => Promise<string>;
+  /** The harnesses installed here, as of the last lookup: which CLI a login that drives both gets its derived runtime on. Absent or `undefined`: not known. */
+  readonly installed?: () => readonly HarnessKind[] | undefined;
+  /** Looks the harness commands up ahead of a read of `installed`, as the catalogue's own read does. Absent: nothing to look up. */
+  readonly primeInstalled?: () => Promise<void>;
   /**
    * The machine's "Auto-resume after restart" switch: `true` on, `false` off, `undefined` when it cannot be read (a no:
    * nothing is resumed). Absent, the switch is `runtimes.yaml` `autoResume` as that file stands; present, this answer is
@@ -276,6 +292,21 @@ export const hostAssembly: RuntimesAssembler = ctx => {
       ),
     ),
     profileEtag: async profile => await assembled().profileEtag(profile),
+    // The fleet folder may not open: then what is installed is not known (not "nothing"), so no login's runtime is hidden for it.
+    installed: () => {
+      try {
+        return assembled().installed();
+      } catch {
+        return undefined;
+      }
+    },
+    primeInstalled: async () => {
+      try {
+        await assembled().primeInstalled();
+      } catch {
+        // Not known stays not known: `installed` answers `undefined` too.
+      }
+    },
     launchFacts: launchFactsSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     hostClaudeAccount: hostClaudeAccountText(ctx.kernel),
     checkEnvironment: checkEnvironmentSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
@@ -291,45 +322,71 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
   return implementDaemon(manifest, {
     build(ctx) {
       const { config, events, clock } = ctx.kernel;
-      const assembly = assemble(ctx);
+      const generic = new GenericRuntimes({ kernel: ctx.kernel, ferrets: ctx.needs.ferrets, logins: ctx.needs.logins });
+      const assembly = generic.assembly(assemble({ ...ctx, kernel: generic.accountKernel() }));
 
-      const api = createRuntimesApi({
-        runtimes: () => config.collection(runtimeItems),
-        profiles: () => config.collection(profileItems),
-        defaultSetting: () => config.file(runtimesFile)?.defaultRuntime,
-        harnesses: () => ctx.needs.ferrets.harnesses(),
-        logins: ctx.needs.logins,
-        now: () => clock.nowMs(),
-        currentName: async former => await assembly.catalog.currentRuntimeName?.(former),
+      const pins = statePins(ctx.kernel.state, sentence => {
+        ctx.kernel.log.warn(sentence);
       });
+      const catalogs = loginsModelCatalogs(ctx.needs.logins, sentence => {
+        ctx.kernel.log.warn(sentence);
+      });
+      const { listFor, derived, ...api } = generic.api(
+        createRuntimesApi({
+          runtimes: () => config.collection(runtimeItems),
+          profiles: () => config.collection(profileItems),
+          defaultSetting: () => config.file(runtimesFile)?.defaultRuntime,
+          // Every harness the registry holds; the API refuses (by name) the ones Runtimes has no behaviour for.
+          harnesses: () => ctx.needs.ferrets.harnesses(),
+          logins: ctx.needs.logins,
+          now: () => clock.nowMs(),
+          currentName: async former => await assembly.catalog.currentRuntimeName?.(former),
+          installed: () => assembly.installed?.(),
+          primeInstalled: async () => await assembly.primeInstalled?.(),
+          // What the account model derives the runtimes from, so a start, `runtime show` and the layers agree on the profile.
+          derivation: async () => {
+            const [pinned, sources] = await Promise.all([pins.read(), catalogs()]);
+            return {
+              starters: starterModelsOf(sources),
+              catalogs: sources,
+              ...(pinned.state === 'read' ? { pins: pinned.pins } : { pinsUnreadable: pinned.file }),
+            };
+          },
+        }),
+      );
       // What a runtime's profile stack names, and the one act that edits a profile's layers: read live, written through
       // the kernel's config writer, never kept. The etag is the profile file's own, read when asked.
-      const layers = createProfileLayers({
-        runtimes: () => config.collection(runtimeItems),
-        profiles: () => config.collection(profileItems),
-        etag: async name => {
-          if (assembly.profileEtag === undefined)
-            throw new Error('Runtimes cannot read its profile files on this daemon right now');
-          return await assembly.profileEtag(name);
-        },
-        state: name => config.fileState(profileItems, name),
-        writeAll: async documents => await config.writeAll(documents),
-        // The same one-at-a-time section as an apply (S67). A daemon whose catalogue cannot be opened has no apply to
-        // run beside, so the act stands alone there (and its etag read refuses in a sentence).
-        serialise: async act => {
-          let entered = false;
-          try {
-            return await assembly.catalog.serialise(async () => {
-              entered = true;
+      const layers = generic.layers(
+        createProfileLayers({
+          effective: () => ({
+            runtimes: withDerived(config.collection(runtimeItems), derived().runtimes),
+            profiles: withDerived(config.collection(profileItems), derived().profiles),
+          }),
+          profiles: () => config.collection(profileItems),
+          etag: async name => {
+            if (assembly.profileEtag === undefined)
+              throw new Error('Runtimes cannot read its profile files on this daemon right now');
+            return await assembly.profileEtag(name);
+          },
+          state: name => config.fileState(profileItems, name),
+          writeAll: async documents => await config.writeAll(documents),
+          // The same one-at-a-time section as an apply (S67). A daemon whose catalogue cannot be opened has no apply to
+          // run beside, so the act stands alone there (and its etag read refuses in a sentence).
+          serialise: async act => {
+            let entered = false;
+            try {
+              return await assembly.catalog.serialise(async () => {
+                entered = true;
+                return await act();
+              });
+            } catch (error) {
+              // The section itself could not be reached: stand alone. Whatever the act itself threw is not caught here.
+              if (entered) throw error;
               return await act();
-            });
-          } catch (error) {
-            // The section itself could not be reached: stand alone. Whatever the act itself threw is not caught here.
-            if (entered) throw error;
-            return await act();
-          }
-        },
-      });
+            }
+          },
+        }),
+      );
 
       // A change to the files wakes the views, once per change and naming what moved. The first reading is the baseline.
       let runtimes = config.collection(runtimeItems);
@@ -505,9 +562,10 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       });
 
       // Ferrets never calls a plugin (§2.1): Runtimes hears that a ferret stopped and looks after its own runtime.
-      const ending = new RuntimeEndSupervision({
+      const ending = new RuntimeEnd({
         ferrets: ctx.needs.ferrets,
-        seams: assembly.ended,
+        host: assembly.ended,
+        kits: () => harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
         warn: message => {
           ctx.kernel.log.warn(message);
         },
@@ -521,17 +579,38 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         },
       };
 
+      // How a runtime's replies are talked to (`replies-catalog.ts`): its file's `channel` and what its harness declares.
+      // GAP: Live replies has no hook to read until the streaming plugin lands, so it reads as on; this is where it plugs in.
+      const replies: RepliesSource = {
+        asked: name => config.collection(runtimeItems).get(name)?.channel,
+        protocol: harness => ctx.needs.ferrets.harnessFacts(harness)?.protocol,
+        liveOn: () => true,
+      };
+      const listed = async () =>
+        repliesCatalog(await startableCatalog(await assembly.catalog.runtimes(), api), replies);
+
+      // `GET /v1/runtimes` calls a runtime ready only when a start would take it (`startable-catalog.ts`).
+      const catalogForRoutes = new Proxy(assembly.catalog, {
+        get(target, property) {
+          if (property === 'runtimes') return listed;
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+
       // The "Auto-resume after restart" switch, as the `auto-resume.decide` answer and `autoResume()` both read it.
       const autoResumeOn = (): boolean | undefined =>
         readAutoResume(assembly.autoResume, () =>
           autoResumeSwitch(config.fileState(runtimesFile).state, config.file(runtimesFile)),
         );
 
-      // What is published, read as `GET /v1/runtimes` and `GET /v1/runtimes/machine` read it (no caller: the machine's own view).
+      // Published facts and cached settings (no caller: the machine’s own view).
       const facts: RuntimeFactsApi = {
+        // Config already holds the parsed runtime files: no catalogue, discovery or login roster under a launch lock.
+        channel: async runtime => config.collection(runtimeItems).get(runtime)?.channel,
         // The machine's one switch for unattended resumes: the Warden's auto-revive reads it (no per-ferret one exists).
         autoResume: async () => autoResumeOn(),
-        catalog: async () => (await assembly.catalog.runtimes()).runtimes,
+        catalog: async () => (await listed()).runtimes,
         tools: async () => (await assembly.catalog.machine(undefined)).tools,
         // Two settings only, never the rest of the machine view: Browsers' loopback firewall and Logins' shared-ports fact.
         // They are `runtimes.yaml` keys, left out = `random` and `warn`, as a file that is not there. A file that cannot be
@@ -557,13 +636,14 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           ctx.needs.logins,
           async () => organizationTypeOfAccountDocument(await assembly.hostClaudeAccount?.()),
           login,
+          harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
         );
       const launchGate = new LaunchGate({ source: launchFacts, organizationType });
 
       return {
         routes: {
-          ...fleetCatalogRoutes(assembly.catalog),
-          ...fleetSetupRoutes(assembly.setup),
+          ...fleetCatalogRoutes(catalogForRoutes, ctx.kernel.log),
+          ...fleetSetupRoutes(assembly.setup, assembly.installProgress),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {
@@ -614,6 +694,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
               if (assembly.catalog.runtimesAfterLoginChange === undefined) throw new Error('no preview here');
               return await assembly.catalog.runtimesAfterLoginChange(change);
             },
+            // What "Used by" shows is the list `runtime ls` shows: the files plus the runtimes derived per ready login.
+            listFor,
           ),
           // Whether an automatic resume may spend (W2-a): the switch, then the ferret's runtime, each a no when in doubt.
           'auto-resume.decide': autoResumeAnswer({
@@ -622,17 +704,26 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           }),
           // A start that names a runtime spends that runtime's login: its harness and login, or why it cannot start now.
           'runtime.start:runtimes': {
-            ...runtimeStartAnswer({
-              resolve: async id => await api.resolve(id),
-              default: async () => await api.default(),
-              logins: ctx.needs.logins,
-              // What the runtime serves, for a move or handover to plan its model on (`catalog?`): the published view.
-              catalog: facts.catalog,
-            }),
+            ...generic.start(
+              runtimeStartAnswer({
+                resolve: async (id, harness) => await api.resolve(id, harness),
+                default: async () => await api.default(),
+                logins: ctx.needs.logins,
+                // What the runtime serves, for a move or handover to plan its model on (`catalog?`): the published view.
+                catalog: facts.catalog,
+                autoRefusal: async (runtime, harness) => {
+                  // Only a harness offering an Auto check requires the published refusal to be verified too.
+                  if (ctx.needs.ferrets.harnessFacts(harness)?.checksAutoLaunch !== true) return undefined;
+                  const found = await launchFacts.facts(runtime);
+                  if (found === undefined) throw new Error('the published runtime could not be checked');
+                  return found.autoRefusal;
+                },
+              }),
+            ),
           },
           // A start's own compaction trigger is judged against its model's window, and the facts launch.parts uses are read
           // here; with no facts to read, a Claude start of a runtime is refused.
-          'start.decide': launchGate.decide,
+          'start.decide': async input => (await generic.decide(input)) ?? (await launchGate.decide(input)),
           // The secret NAMES a runtime's profile binds (the manifest account's `secretEnv`), for the Vault to let a check
           // put them into the one command it starts for that runtime. Names only; none when the fleet is unreadable.
           'secrets.profile-references:profiles': {

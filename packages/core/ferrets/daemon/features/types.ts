@@ -1,6 +1,7 @@
+import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { FerretIngestEvidence, FerretsApi, FerretSummary, FerretWaitFiles } from '../../contract/index.ts';
+import type { FerretIngestEvidence, FerretsApi, FerretSummary, FerretWaitFiles, Runner } from '../../contract/index.ts';
 import type manifest from '../../manifest.ts';
 import type { RunnerSessionGit } from '../adapters/session/filesystem/index.ts';
 import type { SessionFilesystem } from '../lib/session/filesystem/index.ts';
@@ -15,9 +16,12 @@ import type { OutdatedMark } from '../lib/fleet-list/outdated-mark.ts';
 import type { BootPassGate } from '../lib/session/auto-resume/boot-gate.ts';
 import type { LaunchStepRegistrar } from '../lib/ferrets/launch-steps.ts';
 import type { FerretsService } from '../lib/ferrets/service.ts';
+import type { ReservationStore } from '../lib/ferrets/reservations.ts';
+import type { StartGate } from '../lib/ferrets/start-gate.ts';
 import type { LaunchInstructionSectionId } from '../lib/protocol/session.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { StateHomeLaunchReach } from '../lib/route-security/state-home.ts';
+import type { RelocationFence } from './relocation-source.feature.ts';
 
 /**
  * A Ferrets FEATURE: one file under `daemon/features/`, one default export, nothing else to edit. The generator
@@ -64,14 +68,21 @@ type WaitDocument = typeof FerretWaitFiles extends StateFileDef<string, infer Sh
 
 /** The shared composition every feature registers against: what `index.ts` builds once, in one place. */
 export interface FerretsContext {
+  readonly relocations: RelocationFence;
   /** The context the kernel handed Ferrets' `build` (a feature that composes another module's `needs` takes it whole). */
   readonly daemon: Daemon;
   readonly kernel: Daemon['kernel'];
   readonly hooks: Daemon['hooks'];
   readonly needs: Daemon['needs'];
   readonly log: ReturnType<Daemon['kernel']['log']['child']>;
+  /** The runner a ferret is on, from its record (`FerretRecord.runner`); `undefined` while that runner's plugin is off. */
+  readonly runnerOf: (ferret: FerretId) => Runner | undefined;
   readonly registry: FerretRegistry;
   readonly service: FerretsService;
+  /** Every start that carries a request id goes through this gate (reserved, one at a time, a replay adopts). */
+  readonly startGate: StartGate;
+  /** The durable reservations behind the gate (the recovery read asks them). */
+  readonly reservations: ReservationStore;
   /** The session store (documents, config, state, archive) and the ferret's private session files. */
   readonly sessionStore: DaemonStorage;
   readonly sessionFiles: SessionFiles;
@@ -109,6 +120,12 @@ export interface FerretsContext {
     readonly sections: (ferret: FerretId) => Promise<readonly LaunchInstructionSectionId[]>;
     readonly marks: OutdatedMark;
   };
+  /** The lineage index's durable half: the archive pass reads the ferrets that are due from it by end time. */
+  readonly lineageStore: Pick<LineageStore, 'due' | 'dueDelete'>;
+  /** Commits every pending lineage change to the index's database; whether it is all committed. */
+  readonly lineageFlush: () => Promise<boolean>;
+  /** A write to an archived ferret brings its record back first (a no-op for a held one or for a read method). */
+  readonly reviveForWrite: (ferret: FerretId, method: string) => Promise<void>;
   /** The ferret an id or a name addresses, or none. */
   readonly resolveFerret: (reference: string) => FerretId | undefined;
   /** The ferret a path names (`:ferretId`): an id or a name; refuses with 400, 404 or 409. */
@@ -128,5 +145,7 @@ export interface FerretsContext {
   /** Whether the archive took this ferret out of the live set; brings an archived ferret back. */
   readonly isArchived: (ferret: string) => boolean;
   readonly reviveArchived: (ferret: string) => Promise<void>;
+  /** An archived ferret's summary, read by id from its own documents (a read: it does not bring it back). */
+  readonly archivedSummary: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly late: LateBindings;
 }

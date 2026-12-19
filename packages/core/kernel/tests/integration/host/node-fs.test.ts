@@ -1,6 +1,19 @@
 /** The host filesystem adapter against the real kernel: what it describes, what it refuses, and what it cleans up. */
 import { afterAll, describe, expect, spyOn, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
 
@@ -101,6 +114,16 @@ describe('files and folders', () => {
     await host.link(`${root}/one`, `${root}/two`);
     expect((await stat(`${root}/one`)).nlink).toBe(2);
     await expect(host.link(`${root}/one`, `${root}/two`)).rejects.toMatchObject({ code: 'EEXIST' });
+  });
+
+  test('symlink: makes a link to the asked target (dangling is fine, the target is never read), refuses an occupied name with EEXIST', async () => {
+    const root = await scratch();
+    const host = fsUnderTest();
+    await host.symlink(`${root}/absent`, `${root}/dangling`);
+    expect(await readlink(`${root}/dangling`)).toBe(`${root}/absent`);
+    expect((await lstat(`${root}/dangling`)).isSymbolicLink()).toBe(true);
+    await expect(host.symlink(`${root}/other`, `${root}/dangling`)).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readlink(`${root}/dangling`)).toBe(`${root}/absent`);
   });
 
   test('list answers sorted names, and nothing for a folder that is not there', async () => {

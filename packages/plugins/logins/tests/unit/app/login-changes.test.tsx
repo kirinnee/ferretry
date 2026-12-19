@@ -117,7 +117,7 @@ describe('changing a login from its page', () => {
     const choices = Array.from(wait.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
     expect(choices.map(radio => radio.value)).toEqual(['until-on', '1h', '1d', '1w']);
     expect(Array.from(wait.querySelectorAll('label')).map(label => label.textContent)).toEqual([
-      'Until on',
+      'No limit',
       '1 hour',
       '1 day',
       '1 week',
@@ -198,8 +198,75 @@ describe('changing a login from its page', () => {
     await click(view.container.querySelector('[data-login-sign-out] [data-change-submit]'), 'Sign out');
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the hold');
     expect(view.container.querySelector('[data-login-sign-out] [data-change-refusal]')?.textContent).toBe(
-      'Saved, but this loosens something, so the owner has to confirm it before it takes effect. The tighter version stays in effect until then: raises the budget; widens a model.',
+      'Waiting for your confirmation. Review the held change in Settings › Configuration files. It takes effect only after you confirm: raises the budget; widens a model.',
     );
+    await view.unmount();
+  });
+
+  it('writes the mark “Allow automatic moves” through one staged, applied change, and takes it away again', async () => {
+    let allowed = false;
+    const calls: Call[] = [];
+    const view = await openPage(
+      {
+        [LIST]: () => loginList(login(allowed ? { allowAutoMove: true } : {})),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => staged(call.body),
+        [APPLY]: () => {
+          allowed = !allowed;
+          return { outcome: 'applied' };
+        },
+      },
+      calls,
+    );
+    const mark = () => view.container.querySelector('[data-login-auto-move]');
+    const toggle = () => view.container.querySelector<HTMLElement>('[data-login-auto-move] [role="switch"]');
+    expect(mark()?.getAttribute('data-login-auto-move')).toBe('off');
+    expect(toggle()?.getAttribute('aria-checked')).toBe('false');
+    expect(mark()?.textContent).toContain('Allow automatic moves');
+
+    await click(toggle(), 'the mark');
+    await until(() => mark()?.getAttribute('data-login-auto-move') === 'on', 'the mark to read on');
+    expect(calls.filter(call => call.route === STAGE).map(call => call.body)).toEqual([
+      { kind: 'login.auto-move', id: 'claude-you', allowed: true },
+    ]);
+    expect(toggle()?.getAttribute('aria-checked')).toBe('true');
+
+    await click(toggle(), 'the mark');
+    await until(() => mark()?.getAttribute('data-login-auto-move') === 'off', 'the mark to read off');
+    expect(calls.filter(call => call.route === STAGE)[1]?.body).toEqual({
+      kind: 'login.auto-move',
+      id: 'claude-you',
+      allowed: false,
+    });
+    await view.unmount();
+  });
+
+  it('says the mark is held for the owner when someone but the owner turned it on, and keeps it reading off', async () => {
+    const view = await openPage({
+      [LIST]: loginList(login()),
+      [GRANTS]: OPEN,
+      [STAGE]: (call: Call) => staged(call.body),
+      [APPLY]: { outcome: 'held', sentences: ['login "claude-you" is allowed for automatic moves'] },
+    });
+    await click(view.container.querySelector('[data-login-auto-move] [role="switch"]'), 'the mark');
+    await until(() => view.container.querySelector('[data-login-auto-move-note]') !== null, 'the hold');
+    expect(view.container.querySelector('[data-login-auto-move-note]')?.textContent).toContain(
+      'Waiting for your confirmation.',
+    );
+    expect(view.container.querySelector('[data-login-auto-move]')?.getAttribute('data-login-auto-move')).toBe('off');
+    await view.unmount();
+  });
+
+  it('locks the mark for a caller who may never change a login, and says why', async () => {
+    const view = await openPage({ [LIST]: loginList(login()), [GRANTS]: NOT_GRANTED });
+    await until(
+      () =>
+        view.container.querySelector<HTMLButtonElement>('[data-login-auto-move] [role="switch"]')?.disabled === true,
+      'the mark to lock',
+    );
+    expect(
+      view.container.querySelector('[data-login-auto-move] [role="switch"]')?.getAttribute('title'),
+    ).not.toBeNull();
     await view.unmount();
   });
 

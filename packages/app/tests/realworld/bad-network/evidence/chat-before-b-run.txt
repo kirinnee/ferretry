@@ -1,0 +1,41 @@
+2026-12-05T02:14:41.015Z world up: 10 big board items; results go to /tmp/claude-1000/is-rig-before-B
+2026-12-05T02:14:44.185Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 13.1)
+2026-12-05T02:17:22.778Z [B] chat send run 1: shown 43097 ms, gone 0 ms, ledger 43097 ms, box 34138 ms, labels 43097 ms Delivered
+2026-12-05T02:25:11.293Z [B] chat send run 2: shown 123920 ms, gone 0 ms, ledger 123920 ms, box 114787 ms, labels 123920 ms Read
+2026-12-05T02:27:54.904Z [B] chat send run 3: shown 26730 ms, gone 0 ms, ledger 26730 ms, box 21 ms, labels 26730 ms Sending
+2026-12-05T02:30:13.234Z [B] chat send run 4: shown 48320 ms, gone 0 ms, ledger 48320 ms, box 24711 ms, labels 48320 ms Delivered
+2026-12-05T02:42:02.769Z [B] chat send run 5: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T02:48:14.016Z [B] chat blackout run 1: shown 306150 ms, labels 315229 ms Read, restore → ledger 285453 ms, daemon held 1×
+2026-12-05T03:00:03.535Z [B] chat blackout run 2: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T03:11:53.245Z [B] chat blackout run 3: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T03:19:15.611Z [B] chat blackout run 4: shown 344788 ms, labels 344788 ms Read, restore → ledger 315007 ms, daemon held 1×
+2026-12-05T03:26:00.302Z [B] chat blackout run 5: shown 345426 ms, labels 345426 ms Read, restore → ledger 315645 ms, daemon held 1×
+2026-12-05T03:26:00.330Z [B] chatSend took 4276 s
+2026-12-05T03:30:08.466Z [B] chat reply run 1 reply200: 201789 ms, 556266 B down, 43923 B up
+2026-12-05T03:31:17.820Z [B] chat reply run 1 reply4k: 66833 ms, 138353 B down, 12976 B up
+2026-12-05T03:33:54.868Z [B] chat reply run 1 turn: last record 135476 ms after it was written, 325836 B down
+2026-12-05T03:37:35.461Z [B] chat reply run 1 reply40k: 218038 ms, 501191 B down, 38724 B up
+2026-12-05T03:41:35.653Z [B] chat reply run 2 reply200: 54770 ms, 73057 B down, 6180 B up
+2026-12-05T03:42:03.598Z [B] chat reply run 2 reply4k: 25420 ms, 63276 B down, 3453 B up
+2026-12-05T03:49:17.305Z [B] chat reply run 2 turn: last record 412105 ms after it was written, 739138 B down
+2026-12-05T03:54:36.753Z [B] chat reply run 2 reply40k: 316901 ms, 1113575 B down, 83639 B up
+2026-12-05T03:57:50.217Z [B] chat reply run 3 reply200: 102304 ms, 227912 B down, 25215 B up
+2026-12-05T03:58:31.120Z [B] chat reply run 3 reply4k: 38394 ms, 72038 B down, 6106 B up
+2026-12-05T04:04:00.460Z [B] chat reply run 3 turn: last record 307778 ms after it was written, 716159 B down
+2026-12-05T04:04:59.760Z [B] chat reply run 3 reply40k: 56787 ms, 118970 B down, 4395 B up
+2026-12-05T04:12:42.242Z [B] chat reply run 4 reply200: 315565 ms, 952000 B down, 56071 B up
+2026-12-05T04:13:30.767Z [B] chat reply run 4 reply4k: 45999 ms, 66429 B down, 4683 B up
+2026-12-05T04:19:33.504Z [B] chat reply run 4 turn: last record 341178 ms after it was written, 588911 B down
+2026-12-05T04:31:11.921Z [B] chat reply run 4 reply40k: 695903 ms, 1952332 B down, 152731 B up
+2026-12-05T04:36:19.988Z [B] chat reply run 5 reply200: 41849 ms, 65089 B down, 4381 B up
+2026-12-05T04:38:26.833Z [B] chat reply run 5 reply4k: 124294 ms, 275055 B down, 27711 B up
+2026-12-05T04:43:49.268Z [B] chat reply run 5 turn: last record 300848 ms after it was written, 646790 B down
+2026-12-05T04:46:52.802Z [B] chat reply run 5 reply40k: 180998 ms, 499989 B down, 39325 B up
+2026-12-05T04:46:52.846Z [B] chatReply took 4853 s
+2026-12-05T04:51:32.121Z [B] chat resume run 1: 10/10 shown, 86820 B down for 23390 B missed
+2026-12-05T05:02:05.171Z [B] chat resume run 2: 10/10 shown, 79671 B down for 23390 B missed
+2026-12-05T05:23:04.823Z [B] chat resume run 4: 10/10 shown, 172378 B down for 23390 B missed
+2026-12-05T05:40:49.160Z [B] chat resume run 5: 10/10 shown, 526169 B down for 23390 B missed
+2026-12-05T05:40:49.184Z [B] chatResume took 3236 s
+2026-12-05T05:40:49.247Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 0 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T05:40:49.251Z done

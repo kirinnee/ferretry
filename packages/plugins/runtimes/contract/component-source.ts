@@ -29,6 +29,7 @@
  */
 import { defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import type { RuntimesHarnessKit } from './harness-kit.ts';
 
 /** One component, as its owner projects it for the account model (plain parsed data in the model's shape). */
 export type ProfileComponentDocument = Readonly<Record<string, unknown>>;
@@ -49,6 +50,13 @@ export type ComponentPutResult =
        * the import record, so a later accepted update replaces only what an import made, never what a person made.
        */
       readonly created?: readonly string[];
+      /**
+       * The config etag of each file this write put down, by the item's name (the component's own item and every one in
+       * `created` that is a config file). Runtimes keeps them in the import record: a later accepted update replaces an
+       * item only while its file still has the etag the import left, so an item a person deleted and made again by hand
+       * under the same name is never overwritten.
+       */
+      readonly etags?: Readonly<Record<string, string>>;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -71,6 +79,11 @@ export interface ComponentPutOptions {
    * is left exactly as it is, in a sentence.
    */
   readonly owned?: readonly string[];
+  /**
+   * With `replace`: what an earlier import's `etags` answered, by item name. An item is replaced only while its file still
+   * carries the recorded etag; one that moved (or has none recorded) is left exactly as it is, in a sentence.
+   */
+  readonly etags?: Readonly<Record<string, string>>;
 }
 
 /** A view of one kind's component documents, read live from the owner's own configuration. */
@@ -87,6 +100,11 @@ export interface ProfileComponentSource {
    * owner that offers none is read at the next change Runtimes does hear.
    */
   watch?(listener: () => void): () => void;
+  /**
+   * What the harness this source is for does inside Runtimes (`./harness-kit.ts`). Only a harness's own settings source
+   * (`ProfileClaudeSettingsSource`, `ProfileCodexSettingsSource`) gives one; every other source leaves it out.
+   */
+  readonly kit?: RuntimesHarnessKit;
   /**
    * Writes one component as the owner's own file. `documentText` is the component in the account model's shape, as a
    * YAML 1.2 document (JSON-formatted): the same projection `read` answers, so a `read` after a `put` gives it back. A

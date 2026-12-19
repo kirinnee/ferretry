@@ -7,20 +7,16 @@
  *    a poll, a panel's own read). A view says it is busy with {@link useBackgroundLoad}; the shell draws ONE bar
  *    ({@link LoadingBarHost}) however many views are busy, so ten panels reading at once are one bar, not ten lines.
  *
- * Both wait a beat before they show (`loading.css`): a read that answers inside that beat paints nothing, which is
- * what stops a fast load from flashing. Reduced motion (the OS setting or Settings › Appearance › Motion) keeps both
- * visible and stills the movement. The mark and the bar read colour from the theme's tokens, light and dark alike.
+ * Both wait the one 300 ms threshold (`loading-gate.ts`, drawn by `loading.css`) before they show: a read that answers
+ * inside it paints nothing, which is what stops a fast load from flashing. Reduced motion (the OS setting or Settings › Appearance › Motion) keeps both
+ * visible and stills the movement. A loader leaves WITH its read: nothing of it is ever left drawn over the content that
+ * replaced it (a page that has drawn shows no blocking loader). The mark and the bar read colour from the theme's tokens, light and dark alike.
  */
-import { type CSSProperties, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS, loadingGateStyle } from './loading-gate.ts';
 import { Spinner } from './spinner.tsx';
 
-/** A loader stays invisible this long: a read that answers inside it paints nothing (no flash for a fast load). */
-export const LOADING_DELAY_MS = 180;
-/** Once a loader has become visible it stays at least this long, so a slow-then-fast read never blinks it. */
-export const LOADING_MIN_MS = 300;
-
-/** How long a loader takes to fade in once it is due; the minimum display time starts when it is FULLY there. */
-export const LOADING_FADE_MS = 160;
+export { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS };
 
 export interface LoadingGate {
   readonly delay?: number;
@@ -42,9 +38,11 @@ export function useHeldLoading(active: boolean, gate: LoadingGate = {}): boolean
   const fade = gate.fade ?? LOADING_FADE_MS;
   const began = useRef<number | undefined>(undefined);
   const [held, setHeld] = useState(active);
-  if (active && began.current === undefined) began.current = Date.now();
   useEffect(() => {
     if (active) {
+      // The clock starts once the loader is IN the document, not when React first rendered it: a slow commit between the two would
+      // otherwise be taken out of the minimum the person gets to see (a hold that ends a few ms short of its minimum).
+      began.current ??= Date.now();
       setHeld(true);
       return undefined;
     }
@@ -70,10 +68,7 @@ export function useHeldLoading(active: boolean, gate: LoadingGate = {}): boolean
   return active || held;
 }
 
-const delayStyle = {
-  '--loading-delay': `${LOADING_DELAY_MS}ms`,
-  '--loading-fade': `${LOADING_FADE_MS}ms`,
-} as CSSProperties;
+const delayStyle = loadingGateStyle();
 
 export interface LoadingProps {
   /**
@@ -89,12 +84,32 @@ export interface LoadingProps {
    * a page) that must not jump tall while it waits. A page-sized wait leaves this off.
    */
   readonly compact?: boolean;
+  /** `page` only: how long the loader stays invisible before it fades in, in ms (default: the one 300 ms threshold). A wait the person is HELD on (a setup step) asks for less. */
+  readonly delayMs?: number;
   /** `data-*` attributes a test or another feature reads off the loader (the marker the inline line used to carry). */
   readonly marks?: Readonly<Record<`data-${string}`, string>>;
 }
 
-export function Loading({ kind, label, className, compact = false, marks }: LoadingProps) {
+export function Loading({ kind, label, className, compact = false, delayMs, marks }: LoadingProps) {
   if (kind === 'bar') return <BackgroundLoading label={label} marks={marks} />;
+  return <PageLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
+}
+
+function PageLoading({
+  label,
+  className,
+  compact,
+  delayMs,
+  marks,
+}: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
+  useEffect(() => {
+    pages += 1;
+    for (const listener of [...listeners]) listener();
+    return () => {
+      pages -= 1;
+      for (const listener of [...listeners]) listener();
+    };
+  }, []);
   const extra = (compact ? ' fy-loading--compact' : '') + (className === undefined ? '' : ` ${className}`);
   return (
     <div
@@ -102,7 +117,7 @@ export function Loading({ kind, label, className, compact = false, marks }: Load
       className={`fy-loading fy-loading--page${extra}`}
       data-loading="page"
       role="status"
-      style={delayStyle}
+      style={delayMs === undefined ? delayStyle : loadingGateStyle(delayMs)}
       {...marks}
     >
       <span aria-hidden="true" className="fy-loading__orb">
@@ -143,6 +158,7 @@ function TopBar() {
 // ---- the background count: one bar for however many views are busy ------------------------------------------------
 
 let busy = 0;
+let pages = 0;
 const listeners = new Set<() => void>();
 
 function change(by: 1 | -1): void {
@@ -157,7 +173,8 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-const anyBusy = (): boolean => busy > 0;
+// One indicator at a time: while a page loader is up the page already shows the wait, so the bar is for side-only reads.
+const barWanted = (): boolean => busy > 0 && pages === 0;
 
 /**
  * Says this view is doing background work while `active` is true (a refresh, a poll, a read behind content that is
@@ -171,13 +188,19 @@ export function useBackgroundLoad(active: boolean): void {
   }, [active]);
 }
 
-/** Whether any view is busy in the background right now. */
+/** Whether the shell's one bar is wanted right now: a view is busy in the background and no page loader is up. */
 export function useAnyBackgroundLoad(): boolean {
-  return useSyncExternalStore(subscribe, anyBusy, () => false);
+  return useSyncExternalStore(subscribe, barWanted, () => false);
 }
 
 /** The shell's one top bar: drawn while any view says it is busy, nothing otherwise. Mount it once. */
 export function LoadingBarHost() {
   const held = useHeldLoading(useAnyBackgroundLoad());
-  return held ? <TopBar /> : null;
+  // The hold keeps a bar steady while its read goes quiet, but a page loader that has started IS the one indicator now: the bar goes at once.
+  const pageUp = useSyncExternalStore(
+    subscribe,
+    () => pages > 0,
+    () => false,
+  );
+  return held && !pageUp ? <TopBar /> : null;
 }

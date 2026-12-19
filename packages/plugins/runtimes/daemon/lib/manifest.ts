@@ -15,7 +15,7 @@
 import { basename } from 'node:path';
 import { z } from 'zod';
 import { malformedSecretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
-import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { HarnessKindSchema } from './harness-kind.ts';
 import { CompactAtSchema } from '../../contract/index.ts';
 
 const NonEmptyString = z.string().min(1);
@@ -47,15 +47,8 @@ const SecretTemplateSchema = NonEmptyString.check(ctx => {
 
 /** Opaque, stable, per-account identity. The only key any consumer may join on. */
 export const AccountIdSchema = z.uuid();
-/** The agent harness an account drives. */
-export const HarnessKindSchema = z.enum(['claude', 'codex']);
-export type HarnessKind = z.infer<typeof HarnessKindSchema>;
-
-/** The harness a wire or plugin key names: the plugin id `claude-code` is the CLI `claude`. */
-export const harnessKindOfKey = (key: HarnessKey): HarnessKind => (key === 'claude-code' ? 'claude' : key);
-
-/** The wire and plugin key of a harness: the CLI `claude` is the plugin `claude-code`. */
-export const harnessKeyOfKind = (kind: HarnessKind): HarnessKey => (kind === 'claude' ? 'claude-code' : kind);
+/** The harness an account drives, as the word it is stored under; `harness-kind.ts` owns it and what it refuses. */
+export { type HarnessKind, HarnessKindSchema, harnessKeyOfKind, harnessKindOfKey } from './harness-kind.ts';
 
 /**
  * The lane an account runs in. Declared, never derived from a name: an account whose wrapper is
@@ -75,6 +68,8 @@ const AccountModeSchema = z.enum(['interactive', 'auto']);
 const CATALOG_MODEL_SHAPE = {
   tier: z.enum(['best', 'balanced', 'fast']).optional(),
   context: z.number().int().positive().optional(),
+  /** `context` is the owner's own number: it beats a harness's report. */
+  contextOwn: z.literal(true).optional(),
   reasoning: z.boolean().optional(),
   efforts: z.array(NonEmptyString).readonly().optional(),
   defaultEffort: NonEmptyString.optional(),
@@ -139,6 +134,11 @@ const accountShape = {
   available: z.boolean(),
   /** Required when `available` is false, `null` otherwise. */
   unavailableReason: NonEmptyString.nullable(),
+  /**
+   * Why a launch in AUTO mode alone is refused (the harness cannot honour its fixed layer). The account is still
+   * `available` for every other mode: a start asks per launch mode (`runtime.start`), never reads this as unavailable.
+   */
+  autoRefusal: NonEmptyString.optional(),
   /**
    * The environment variables a profile binds to Ferretry's secret store, as `${secret:NAME}`
    * templates. REFERENCES, NEVER VALUES — the store holds the values and the daemon puts them into
@@ -246,11 +246,13 @@ export type FleetManifestAccount = z.infer<typeof FleetManifestAccountSchema>;
  * Published beside `accounts`. The id is the same opaque join key an account's is and, as for an account,
  * `wrapper` is the generated executable's absolute path; {@link wrapperNameOf} recovers its name.
  *
+ * A manifest written before a runtime lost its `agent` flag still reads: the field is dropped, nothing is migrated.
+ *
  * `models` uses the published model shape, so a model this runtime's credential cannot use is carried
  * as `available: false` with its reason (K8) instead of disappearing.
  */
 export const FleetManifestRuntimeSchema = z
-  .strictObject({
+  .object({
     id: AccountIdSchema,
     /** The runtime's name: the word a person types. */
     name: NonEmptyString,
@@ -259,8 +261,6 @@ export const FleetManifestRuntimeSchema = z
     credential: NonEmptyString,
     /** The profile's name in the configuration. */
     profile: NonEmptyString,
-    /** "Ferretry launches this as an agent" (R3). Only an agent runtime may start unattended. */
-    agent: z.boolean(),
     wrapper: NonEmptyString,
     models: z.array(FleetManifestModelSchema).readonly(),
     /** The model the runtime uses when nobody names one, or `null` when its profile has no model set. */

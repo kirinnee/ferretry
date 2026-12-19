@@ -9,10 +9,10 @@ import type {
 import { openTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES } from '@ferretry/kernel/contract';
 import type { FencedPath, FerretId, RootHandle, RootStat } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
+import { milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
-import { parseEntries } from '../../lib/harness/transcript.ts';
+import { parseEntries, parseReplyEntries } from '../../lib/harness/transcript.ts';
 import {
   advanceCursor,
   advanceFrom,
@@ -72,10 +72,13 @@ async function transcriptFile(
   return found;
 }
 
-async function resolveTranscriptFile(
+export async function resolveTranscriptFile(
   core: ClaudeCore,
   ferret: FerretId,
-): Promise<{ readonly home: RootHandle; readonly file: FencedPath; readonly stat: RootStat } | undefined> {
+): Promise<
+  | { readonly home: RootHandle; readonly file: FencedPath; readonly stat: RootStat; readonly conversation: string }
+  | undefined
+> {
   const home = claudeHome(core, ferret);
   const binding = home.resolve(HOME_FILES.conversation);
   if (!binding.ok) return undefined;
@@ -97,13 +100,15 @@ async function resolveTranscriptFile(
   if (!file.ok) return undefined;
   const stat = await root.stat(file.value);
   if (stat?.kind !== 'file') return undefined;
-  return { home: root, file: file.value, stat };
+  return { home: root, file: file.value, stat, conversation: id };
 }
 
 /** Read only the assigned id in its encoded cwd, including after a daemon restart. */
 export async function transcriptText(core: ClaudeCore, ferret: FerretId): Promise<string | undefined> {
   const found = await transcriptFile(core, ferret);
-  return found === undefined ? undefined : await found.home.readText(found.file, MAX_TRANSCRIPT_BYTES);
+  return found === undefined
+    ? undefined
+    : await found.home.readText(found.file, MAX_TRANSCRIPT_BYTES, { allowTruncated: true });
 }
 
 /**
@@ -145,11 +150,19 @@ async function window(
   }
   // The same record gets the same id in a whole read and in a cut one: an id that has none of its own is its byte offset
   // IN THE FILE (`from + keep` is where these bytes begin in it), not a place within whatever window was read.
-  const entries = await core.deps.redaction.read(scope =>
-    parseEntries(bytes.subarray(keep), from + keep).map(entry =>
-      entry.text === undefined ? entry : { ...entry, text: scope.text(entry.text) },
-    ),
-  );
+  // Each text through the scope's sliced `textAsync` (one reaches the window, 8 MiB), else its `text`.
+  const entries = await core.deps.redaction.read(async scope => {
+    const masked: TranscriptEntry[] = [];
+    for (const entry of parseEntries(bytes.subarray(keep), from + keep)) {
+      const text = entry.text;
+      masked.push(
+        text === undefined
+          ? entry
+          : { ...entry, text: scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text) },
+      );
+    }
+    return masked;
+  });
   return { entries, cut };
 }
 
@@ -170,6 +183,53 @@ async function* follow(core: ClaudeCore, ferret: FerretId, signal: AbortSignal):
     }
     await core.deps.clock.sleep(milliseconds(1_000), signal).catch(() => undefined);
   }
+}
+
+/** How much of a reply's front a turn's newest reply keeps, masked: only its first sixty letters and digits are ever compared. */
+const REPLY_FRONT_CHARS = 400;
+
+/** The turn summary a ferret's transcript last gave, for the stamp (file, size, mtime) it was read at. */
+interface HeldTurn {
+  readonly stamp: string;
+  readonly turn: ReplyTurn | undefined;
+}
+const TURNS = new WeakMap<ClaudeCore, Map<FerretId, HeldTurn>>();
+/** The most ferrets' turn summaries kept per core. */
+const MAX_TURNS = 256;
+
+/**
+ * Where the ferret's newest turn stands in its transcript: the turn's user message (its instant names the turn), how many
+ * replies with words it holds, and the front of the newest one, MASKED (`docs/reply-streaming.md`: a pane draft is shown
+ * only while the transcript does not hold it yet). Read from the END of the file, and read again only when the file's
+ * stamp moved, so asking every 150 ms while a reply streams costs one stat. `undefined`: no transcript is proved, or its
+ * newest window holds no user message.
+ */
+export async function replyTurn(core: ClaudeCore, ferret: FerretId): Promise<ReplyTurn | undefined> {
+  const found = await transcriptFile(core, ferret);
+  if (found === undefined) return undefined;
+  const stamp = `${found.file}|${found.stat.size}|${found.stat.modified}`;
+  const held = TURNS.get(core) ?? new Map<FerretId, HeldTurn>();
+  TURNS.set(core, held);
+  const kept = held.get(ferret);
+  if (kept?.stamp === stamp) return kept.turn;
+  // A transcript that cannot be read is a throw, which `Harness.replyDraft` reads as "no draft".
+  const tail = await found.home.readTail(found.file, TAIL_READ_BYTES);
+  const read = replyTurnOf(parseReplyEntries(tail.bytes));
+  const newest = read?.newest;
+  const turn =
+    read === undefined || newest === undefined
+      ? read
+      : {
+          ...read,
+          newest: await core.deps.redaction.read(async scope => scope.text(newest.slice(0, REPLY_FRONT_CHARS))),
+        };
+  held.delete(ferret);
+  held.set(ferret, { stamp, turn });
+  for (const oldest of held.keys()) {
+    if (held.size <= MAX_TURNS) break;
+    held.delete(oldest);
+  }
+  return turn;
 }
 
 const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');

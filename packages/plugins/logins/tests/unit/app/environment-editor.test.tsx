@@ -205,7 +205,7 @@ describe('editing a login’s environment', () => {
     await click(t.c.querySelector('[data-login-env-edit]'), 'Edit variables');
     await typeInto(t.field('ANTHROPIC_BASE_URL value'), 'https://gw.example.test/v1');
     await click(t.c.querySelector('[data-change-submit]'), 'Save variables');
-    await until(() => t.c.textContent?.includes('the owner has to confirm it') === true, 'the held sentence');
+    await until(() => t.c.textContent?.includes('Waiting for your confirmation') === true, 'the held sentence');
     expect(t.c.textContent).toContain('ANTHROPIC_BASE_URL now points somewhere new');
     expect(t.c.querySelector('[data-login-env-editor]')).not.toBeNull();
     await t.view.unmount();

@@ -1,15 +1,13 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
-  type AgendaId,
   AgendaIdSchema,
-  agendaNotificationPath,
-  ASK_LINK_PARAMETER,
-  isMachineAgendaId,
+  AskFullSchema,
+  AskRowSchema,
   AskItemSchema,
   AskListSnapshotSchema,
   MAX_AGENDA_SUBJECT_LENGTH,
-} from '@ferretry/core-asks/contract';
+} from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 
 /** The id the daemon agenda goes by: the daemon's own ledger for notices that belong to no ferret. */
@@ -40,9 +38,32 @@ export type AgendaModePatchResult = z.infer<typeof AgendaModePatchResultSchema>;
 export const AGENDA_OPEN_MAX_LIMIT = 500;
 export const AGENDA_OPEN_DEFAULT_LIMIT = 200;
 
+/**
+ * `view=summary` answers every item as a LIST ROW: the long prose a list row never draws (the situation, what is decided and
+ * still open, the impact, the context, the main tab, the ferret's own tabs, the folded detail) is left off, and the row
+ * stays whole for what a task draws and answers with (title, why, ask and options, questions, form fields, versions
+ * and the revisions' names). A row is about a kilobyte, so a lead's whole roll-up is small enough to hold on the device
+ * and to ask again for the cost of a header. The full item is the ferret's board read, on a tap. Absent, every item is
+ * whole, as the CLI and the connector read it.
+ */
+export const AGENDA_OPEN_SUMMARY = 'summary';
+
+/** The item fields a summary row leaves off (and each revision's `previous`): prose a list row never draws. */
+export const AGENDA_SUMMARY_OMITS = [
+  'premise',
+  'decided',
+  'stillOpen',
+  'impact',
+  'context',
+  'whereWeAre',
+  'tabs',
+  'detail',
+] as const;
+
 export const AgendaOpenQuerySchema = z.strictObject({
   after: z.string().min(1).max(128).optional(),
   limit: z.number().int().min(1).max(AGENDA_OPEN_MAX_LIMIT).optional(),
+  view: z.literal(AGENDA_OPEN_SUMMARY).optional(),
 });
 export type AgendaOpenQuery = z.infer<typeof AgendaOpenQuerySchema>;
 
@@ -57,6 +78,8 @@ export type AgendaOpenSession = z.infer<typeof AgendaOpenSessionSchema>;
 export const AgendaOpenPageSchema = z.strictObject({
   sessions: z.array(AgendaOpenSessionSchema),
   next: z.string().min(1).optional(),
+  /** The read behind this page hit its cap (5 pages of 200 open asks): the oldest asks of the machine are not in it. */
+  truncated: z.literal(true).optional(),
 });
 export type AgendaOpenPage = z.infer<typeof AgendaOpenPageSchema>;
 
@@ -72,8 +95,15 @@ export const AgendaClearAgentsResultSchema = z.strictObject({
 export type AgendaClearAgentsResult = z.infer<typeof AgendaClearAgentsResultSchema>;
 
 // ─── the daemon agenda ───────────────────────────────────────────────────────────────────────────────────────────
-export const DaemonAgendaSchema = AskListSnapshotSchema;
+/** The machine's own asks; `truncated` when a read hit its cap, so the list says "there is more" instead of dropping asks silently. */
+export const DaemonAgendaSchema = AskListSnapshotSchema.extend({ truncated: z.literal(true).optional() });
 export type DaemonAgenda = z.infer<typeof DaemonAgendaSchema>;
+/** What an owner verb on the daemon agenda answers: the board, and `replayed` when it was already applied for that request id. */
+export const DaemonAgendaAnswerSchema = z.intersection(
+  DaemonAgendaSchema,
+  z.object({ replayed: z.literal(true).optional() }),
+);
+export type DaemonAgendaAnswer = z.infer<typeof DaemonAgendaAnswerSchema>;
 /** The owner's few verbs on the daemon agenda: dismiss, snooze, unsnooze, resolve. Raising and editing are the daemon's. */
 export const DaemonAgendaActionSchema = z.discriminatedUnion('action', [
   z.strictObject({
@@ -130,19 +160,10 @@ export const AgendaConfigSchema = z.strictObject({
 export type AgendaConfig = z.infer<typeof AgendaConfigSchema>;
 
 // ─── seen: the owner opened an ask ───────────────────────────────────────────────────────────────────────────────
-/** The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. */
-export const agendaAskBuzzTag = (ferret: string, ask: string): string => `agenda-${ferret}:${ask}`;
+/** The tag an ask's buzz goes out under, and where a tap on it opens: Asks' (core), because Access sends that buzz. */
+export { agendaAskBuzzTag, askBuzzPath } from '@ferretry/core-asks/contract/v2';
 /** The tag a stop's buzz goes out under: it is about the ferret, not one ask. */
 export const agendaStopBuzzTag = (ferret: string): string => `agenda-${ferret}`;
-/**
- * Where a buzz about an ask opens, RELATIVE TO THE MACHINE'S OWN PAGES. A ferret's ask opens that ferret's chat AT the ask
- * (`/ferrets/<ferret>/chat?ask=A3`); an ask with NO ferret (a machine notice: the machine's own ledger, or no ferret named)
- * has no chat, so it opens the machine's Agenda page AT the ask (`/agenda?ask=A3`). Never `/ferrets//chat`.
- */
-export const askBuzzPath = (ferret: string, ask: AgendaId): string =>
-  ferret.trim() === '' || isMachineAgendaId(ferret)
-    ? `/agenda?${ASK_LINK_PARAMETER}=${encodeURIComponent(ask)}`
-    : agendaNotificationPath(ferret, ask);
 
 /** The ask's own page in the Inbox (`/agenda/:ferret/:ask`). A buzz opens the ferret's chat instead (`agendaNotificationPath`). */
 export const agendaAskPath = (ferret: string, ask: string): string =>
@@ -197,13 +218,13 @@ export type NudgesFile = z.infer<typeof NudgesFileSchema>;
 // ─── the rest nudge's counters ──────────────────────────────────────────────────────────────────────────────────
 /**
  * `state/agenda/rest-nudges.json`: for each ferret, each item resting on it that has been nudged: the rest it was nudged
- * in (`since`, when the item began resting), how many nudges that rest has had, when the last went, and its send id. A
+ * in (`since`, when this daemon first saw the item resting; 0 nudges = seen, not yet nudged), how many nudges that rest has had, when the last went, and its send id. A
  * count is written BEFORE its send, so a restart never nudges an item more often than its cap allows.
  */
 export const AGENDA_REST_NUDGES_FORMAT = 1;
 export const RestNudgeRecordSchema = z.strictObject({
   since: InstantSchema,
-  nudges: z.number().int().positive(),
+  nudges: z.number().int().nonnegative(),
   at: InstantSchema,
   sendId: z.string().min(1),
 });
@@ -214,9 +235,8 @@ export const RestNudgesFileSchema = z.strictObject({
 });
 export type RestNudgesFile = z.infer<typeof RestNudgesFileSchema>;
 
-/** The push text limits (a lock screen shows little): title and body are clipped at a word. */
-export const AGENDA_PUSH_TITLE_LENGTH = 40;
-export const AGENDA_PUSH_BODY_LENGTH = 120;
+/** The push text limits (a lock screen shows little): title and body are clipped at a word. Asks' (core), which sends the ask buzz. */
+export { AGENDA_PUSH_BODY_LENGTH, AGENDA_PUSH_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 
 // ─── the open summary a ferret's row carries ──────────────────────────────────────────────────────────────────────
 /**
@@ -249,3 +269,50 @@ export const SessionAgendaSummarySchema = z.object({
   stopped: z.literal(true).optional(),
 });
 export type SessionAgendaSummary = z.infer<typeof SessionAgendaSummarySchema>;
+
+// ─── the ask reads (G1): Find pages, one ask, and its child pages ───────────────────────────────────────────────────
+/** The most rows the Agenda's first screen asks for (PLAN §8: 25 rows ≈ 13 KiB). */
+export const AGENDA_FIRST_PAGE = 25;
+/** The most rows of a child page (messages) one read asks for. */
+export const AGENDA_CHILD_PAGE = 25;
+
+/** What an unknown cursor or a `since` the store cannot serve says: re-read page one. */
+const PageShape = {
+  v: z.literal(1),
+  entity: z.string().min(1),
+  next: z.string().min(1).nullable(),
+  version: z.number().int().nonnegative(),
+  indexedAt: z.string().min(1),
+  total: z.strictObject({ n: z.number().int().nonnegative(), exact: z.boolean() }).optional(),
+  stale: z.strictObject({ reason: z.string() }).optional(),
+  reset: z.literal(true).optional(),
+};
+
+/** `GET /v1/agenda/asks`: one v2 Find page of summary rows. */
+export const AskRowsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskRowSchema) });
+export type AskRowsPage = z.infer<typeof AskRowsPageSchema>;
+
+const AskTabSchema = z.strictObject({
+  tab: z.string(),
+  body: z.string(),
+  offset: z.number().int().nonnegative().optional(),
+});
+const AskMessageSchema = z.strictObject({
+  seq: z.number().int(),
+  who: z.string(),
+  text: z.string(),
+  at: z.string(),
+});
+const AskVersionSchema = z.strictObject({ v: z.number().int(), at: z.string(), summary: z.string() });
+
+/** `GET /v1/agenda/asks/:ask/tabs|messages|versions`: a child page of one ask. */
+export const AskTabsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskTabSchema) });
+export const AskMessagesPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskMessageSchema) });
+export const AskVersionsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskVersionSchema) });
+export type AskTabsPage = z.infer<typeof AskTabsPageSchema>;
+export type AskMessagesPage = z.infer<typeof AskMessagesPageSchema>;
+export type AskVersionsPage = z.infer<typeof AskVersionsPageSchema>;
+
+/** `GET /v1/agenda/asks/:ask`: the full ask. */
+export { AskFullSchema };
+export type { AskFull, AskRow } from '@ferretry/core-asks/contract/v2';

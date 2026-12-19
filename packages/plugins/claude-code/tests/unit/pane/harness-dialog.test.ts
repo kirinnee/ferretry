@@ -17,6 +17,7 @@ import {
 
 const DIALOGS = join(import.meta.dir, '../../fixtures/harness-dialogs');
 const PERMISSIONS = join(import.meta.dir, '../../fixtures/permission-prompts');
+const LOGIN_ENDED = join(import.meta.dir, '../../fixtures/login-ended');
 const fixture = (name: string): string => readFileSync(join(DIALOGS, `${name}.txt`), 'utf8');
 
 const RULE = '─'.repeat(40);
@@ -104,6 +105,60 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     ],
     escape: 'cancel',
     selected: 1,
+  },
+  'claude-2.1.327-directory-trust': {
+    harness: 'claude-code',
+    kind: 'directory-trust',
+    title: 'Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open',
+    body: [
+      "source project, or work from your team). If not, take a moment to review what's in this folder first.",
+      "Claude Code'll be able to read, edit, and execute files here.",
+      'Security guide',
+    ].join('\n'),
+    options: [opt(1, 'No, exit'), opt(2, 'Yes, I trust this folder', true)],
+    escape: 'cancel',
+    selected: 1,
+  },
+  'claude-2.1.327-api-key': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Detected a custom API key in your environment',
+    body: 'ANTHROPIC_API_KEY: sk-ant-...FAKEFAKEFAKEFAKEFAKE\nDo you want to use this API key?',
+    options: [opt(1, 'Yes'), opt(2, 'No (recommended)')],
+    escape: 'cancel',
+    selected: 2,
+  },
+  'claude-2.1.327-bypass-warning': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'WARNING: Claude Code running in Bypass Permissions mode',
+    body: [
+      'In Bypass Permissions mode, Claude Code will not ask for your approval before running potentially',
+      'dangerous commands.',
+      'This mode should only be used in a sandboxed container/VM that has restricted internet access and can',
+      'easily be restored if damaged.',
+      'By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode.',
+      'https://code.claude.com/docs/en/security',
+    ].join('\n'),
+    options: [opt(1, 'No, exit'), opt(2, 'Yes, I accept')],
+    escape: 'cancel',
+    selected: 1,
+  },
+  // A notice with no rows (drawn by `--chrome`): nothing to select, answered by Esc alone.
+  'claude-2.1.327-chrome-notice': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Claude in Chrome',
+    body: [
+      'Claude can use Chrome through its extension: open sites, fill forms, take screenshots, record GIFs, and',
+      'read console logs and network requests.',
+      'Requires the Chrome extension. Get started at https://claude.ai/chrome',
+      'Site-level permissions are inherited from the Chrome extension. Manage permissions in the Chrome extension',
+      'settings to control which sites Claude can browse, click, and type on.',
+      'For more info, use /chrome or visit https://code.claude.com/docs/en/chrome',
+    ].join('\n'),
+    options: [],
+    escape: 'close',
   },
 };
 
@@ -474,6 +529,9 @@ describe('readHarnessDialogFrame — every shipped dialog fixture, cursor remove
   it('names every fixture that draws a cursor row under the same id, with no selected row', () => {
     const checked: string[] = [];
     for (const path of shipped) {
+      // An UNNAMED list drawn with no digits and no cursor is not a dialog by design (the markerless case below): these
+      // two screens are `other`, and the home keys / startup answers clear them before a person could see a redraw.
+      if (/claude-2\.1\.327-(?:api-key|bypass-warning)/u.test(path)) continue;
       const frame = readFileSync(path, 'utf8');
       const read = readHarnessDialogFrame(frame);
       if (read === undefined || !read.cursorRead || read.dialog.options.length === 0) continue;
@@ -512,5 +570,191 @@ describe('readHarnessDialogFrame — every shipped dialog fixture, cursor remove
     const frame = [RULE, '  Pick one', '', '    A', '    B', '', '  Enter to confirm · Esc to cancel'].join('\n');
 
     should(readHarnessDialogFrame(frame)).be.undefined();
+  });
+});
+
+describe('a notice with no rows to choose (Claude in Chrome, 2.1.327)', () => {
+  const NOTICE = fixture('claude-2.1.327-chrome-notice');
+
+  const EDITOR_FRAME = [RULE, '  Edit settings', '', '  ❯', '', '  Enter to continue · Esc to close'].join('\n');
+  const HELP_FRAME = [
+    RULE,
+    '  Keyboard help',
+    '',
+    '  Press / for commands.',
+    '❯',
+    '',
+    '  Enter to continue · Esc to close',
+  ].join('\n');
+  const SPOOF_FRAME = [
+    RULE,
+    '  Claude in Chrome',
+    '',
+    '  Some prose.',
+    '  ❯',
+    '',
+    '  Enter to continue · Esc to close',
+  ].join('\n');
+
+  it('reads nothing from an editor or help frame that only borrows the footer (a bare composer chevron is no notice)', () => {
+    should([EDITOR_FRAME, HELP_FRAME, SPOOF_FRAME].map(frame => readHarnessDialogFrame(frame))).deepEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('is a dialog with no options and no selected row, and Esc is its only answer', () => {
+    const read = readHarnessDialogFrame(NOTICE);
+
+    should(read?.cursorRead).be.true();
+    should(read?.dialog.options).eql([]);
+    should(read?.dialog.selected).be.undefined();
+    should(read?.dialog.escape).equal('close');
+    should(paneBlockingDialog(NOTICE)).equal('Harness dialog — Claude in Chrome');
+  });
+
+  it('keeps one id however the frame is drawn around it', () => {
+    const lower = parseHarnessDialog(`${NOTICE}\n`.replaceAll('\n', '\r\n'));
+
+    should(lower?.id).equal(parsed('claude-2.1.327-chrome-notice').id);
+  });
+
+  it('reads nothing from the idle composer, whatever line ends the frame', () => {
+    const idle = ['● Done.', '', RULE, '❯ ', RULE, '  Enter to continue · Esc to close'].join('\n');
+
+    should(readHarnessDialogFrame(idle)).be.undefined();
+  });
+
+  it('reads nothing from a title with no paragraph under it, or a footer that is not Enter to continue', () => {
+    const bare = [RULE, '  Claude in Chrome', '', '  Enter to continue · Esc to close'].join('\n');
+    const confirm = [RULE, '  Claude in Chrome', '', '  Some prose.', '', '  Enter to confirm · Esc to cancel'].join(
+      '\n',
+    );
+
+    should([readHarnessDialogFrame(bare), readHarnessDialogFrame(confirm)]).deepEqual([undefined, undefined]);
+  });
+});
+
+describe('the login-ended line (Claude Code 2.1.327 wording, read off real dead-login panes)', () => {
+  const COMPOSER = [
+    RULE,
+    '❯ ',
+    RULE,
+    '  👤 dev │ 🤖 Sonnet 5.5 │ 📂 project',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+  ];
+  const frameOf = (...above: string[]): string => [...above, ...COMPOSER].join('\n');
+  const kindOf = (frame: string): string | undefined => parseHarnessDialog(frame)?.kind;
+
+  it('reads the real dead-login frames as login-ended, with no option and nothing selected', () => {
+    for (const name of ['claude-login-ended-time-limit', 'claude-login-ended-repeated']) {
+      const frame = readFileSync(join(LOGIN_ENDED, `${name}.txt`), 'utf8');
+      const read = readHarnessDialogFrame(frame);
+      should({ name, kind: read?.dialog.kind, cursorRead: read?.cursorRead }).eql({
+        name,
+        kind: 'login-ended',
+        cursorRead: true,
+      });
+      should(read?.dialog.options).eql([]);
+      should(read?.dialog.selected).be.undefined();
+      should(paneBlockingDialog(frame)).equal('Harness dialog — Login reached its time limit · Please run /login');
+    }
+  });
+
+  it('reads the seven real Claude Code 2.1.327 constants, wrapped or not, in any letter case', () => {
+    const wordings = [
+      '● Login reached its time limit · Please run /login',
+      '● Login expired · Please run /login',
+      '● OAuth token revoked · Please run /login',
+      '● Not logged in · Please run /login',
+      '● Authentication required · Sign in again to continue',
+      '● Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile',
+      '● Failed to authenticate: this login reached its time limit · Sign in again to continue',
+    ];
+    should(wordings.map(line => kindOf(frameOf('', line, '')))).deepEqual(wordings.map(() => 'login-ended'));
+    should(kindOf(frameOf('', '● Login reached its time limit · Please run', '  /login', ''))).equal('login-ended');
+    should(kindOf(frameOf('', '● LOGIN EXPIRED · PLEASE RUN /LOGIN', ''))).equal('login-ended');
+  });
+
+  it('reads nothing from a bare form or a tail-less / punctuated near-miss that is no real constant', () => {
+    const bare = [
+      '● Login expired',
+      '● Login expired.',
+      '● OAuth token revoked',
+      '● Please run /login',
+      '● Login reached its time limit',
+      '● Login expired · Please run /login.',
+    ];
+    should(bare.map(line => kindOf(frameOf('', line, '')))).deepEqual(bare.map(() => undefined));
+  });
+
+  it('keeps one id however many times the line repeats, and a different id for a different wording', () => {
+    const once = parseHarnessDialog(frameOf('', '● Login expired · Please run /login'));
+    const twice = parseHarnessDialog(
+      frameOf('● Login expired · Please run /login', '', '● Login expired · Please run /login'),
+    );
+    const other = parseHarnessDialog(frameOf('', '● OAuth token revoked · Please run /login'));
+
+    should(twice?.id).equal(once?.id);
+    should(other?.id).not.equal(once?.id);
+    should(HarnessDialogSchema.safeParse(once).success).be.true();
+  });
+
+  it('still reads it with a draft in the composer, and with no "Not logged in" status', () => {
+    const draft = [
+      '● Login expired · Please run /login',
+      '',
+      RULE,
+      '❯ Once fixed, resend your message',
+      RULE,
+      '  ? for shortcuts',
+    ];
+
+    should(kindOf(draft.join('\n'))).equal('login-ended');
+  });
+
+  it('reads nothing when the words are only QUOTED inside a sentence', () => {
+    const quotes = [
+      '● The error said "Login reached its time limit · Please run /login", so I am checking the login.',
+      '● It printed Login reached its time limit · Please run /login on claude-4.',
+      '● Login reached its time limit · Please run /login is what claude-4 shows; claude-atomi is healthy.',
+      '● "Login reached its time limit · Please run /login"',
+    ];
+    should(quotes.map(line => kindOf(frameOf('', line, '')))).deepEqual(quotes.map(() => undefined));
+  });
+
+  it('reads nothing when the whole line is quoted but something was said after it', () => {
+    const frame = frameOf(
+      '● Login reached its time limit · Please run /login',
+      '',
+      '● That was the old login; the new one works.',
+      '',
+    );
+
+    should(kindOf(frame)).be.undefined();
+  });
+
+  it('reads nothing when the line is a tool result or a prompt echo, not a conversation item of Claude’s own', () => {
+    const result = frameOf('● Bash(cat note.txt)', '  ⎿  Login reached its time limit · Please run /login', '');
+    const echo = frameOf('❯ Login reached its time limit · Please run /login', '');
+
+    should([kindOf(result), kindOf(echo)]).deepEqual([undefined, undefined]);
+  });
+
+  it('reads nothing from the words in a pane with no composer under them', () => {
+    should(kindOf('● Login reached its time limit · Please run /login')).be.undefined();
+    should(
+      kindOf(['● Login reached its time limit · Please run /login', '', '  some other output'].join('\n')),
+    ).be.undefined();
+  });
+
+  it('reads nothing from an idle healthy composer', () => {
+    should(kindOf(frameOf('● Done.', ''))).be.undefined();
+  });
+
+  it('is not shadowed by, and does not shadow, a real dialog with a footer', () => {
+    should(parseHarnessDialog(fixture('claude-2.1.281-spend-limit'))?.kind).equal('usage-limit');
+    should(parseHarnessDialog(fixture('claude-2.1.220-mcp-servers'))?.kind).equal('mcp-servers');
   });
 });

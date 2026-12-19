@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { DaemonCallError } from '@ferretry/app';
 import { TerminalSnapshotView } from '../../../app/components/terminal-snapshot.tsx';
 import { readPaneSnapshot, SNAPSHOT_ROUTE } from '../../../app/components/terminal-snapshot-model.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
@@ -83,6 +84,57 @@ describe('terminal snapshot view', () => {
       await repoll();
       expect(view.container.textContent).toContain('first frame');
       expect(view.container.textContent).toContain('stale · last update <1s ago · daemon unreachable');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('says a first read that failed is unreadable, with no age: there is no snapshot for it to be stale against', async () => {
+    setHidden(false);
+    const view = await mount(
+      <TerminalSnapshotView
+        daemon={daemon}
+        scope={scope}
+        tmuxSession="pane"
+        now={() => 0}
+        readSnapshot={async () => {
+          throw new Error('daemon unreachable');
+        }}
+      />,
+    );
+    try {
+      const header = view.container.textContent ?? '';
+      expect(header).toContain('unreadable · daemon unreachable');
+      expect(header).not.toContain('stale');
+      expect(header).not.toContain('last update');
+      expect(header).not.toContain('— ago');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('words a refused first read in the Console’s own name when it is the live pane', async () => {
+    setHidden(false);
+    const view = await mount(
+      <TerminalSnapshotView
+        daemon={daemon}
+        scope={scope}
+        live
+        readSnapshot={async () => {
+          throw new DaemonCallError(
+            403,
+            'grant_step_up_required',
+            'using session terminals needs a passkey confirmation from this device.',
+          );
+        }}
+      />,
+    );
+    try {
+      const header = view.container.textContent ?? '';
+      expect(header).toContain(
+        'unreadable · Using the Console needs your passkey — confirm on this device and it goes ahead.',
+      );
+      expect(header).not.toContain('session terminals');
     } finally {
       await view.unmount();
     }
@@ -286,7 +338,7 @@ describe('terminal snapshot view', () => {
     const toggle = (container: HTMLElement): HTMLButtonElement =>
       must(container.querySelector<HTMLButtonElement>('[data-terminal-fit]'), 'the Fit / Scroll toggle');
 
-    it('fits the widest line to the pane by default, and scrolls at full size after one tap', async () => {
+    it('opens in Scroll at full size when fitting would shrink the text below 10px, and fits after one tap', async () => {
       setHidden(false);
       asPhone();
       try {
@@ -294,17 +346,75 @@ describe('terminal snapshot view', () => {
           <TerminalSnapshotView daemon={daemon} scope={scope} live now={() => 0} readSnapshot={async () => PANE} />,
         );
         try {
-          // 366px less the pre's 24px of padding, over 80 columns.
-          expect(pre(view.container).style.fontSize).toBe('7px');
-          expect(toggle(view.container).getAttribute('aria-pressed')).toBe('true');
-          expect(toggle(view.container).textContent).toBe('Fit');
+          // 366px less the pre's 24px of padding, over 80 columns would be 7px: unreadable, so the default is Scroll.
+          expect(pre(view.container).style.fontSize).toBe('');
+          expect(toggle(view.container).getAttribute('aria-pressed')).toBe('false');
+          expect(toggle(view.container).textContent).toBe('Scroll');
           expect(view.container.querySelector('[data-terminal-live-dot]')).not.toBeNull();
 
           await interact(() => toggle(view.container).click());
 
+          expect(pre(view.container).style.fontSize).toBe('7px');
+          expect(toggle(view.container).getAttribute('aria-pressed')).toBe('true');
+          expect(toggle(view.container).textContent).toBe('Fit');
+        } finally {
+          await view.unmount();
+        }
+      } finally {
+        restore();
+      }
+    });
+
+    it('opens in Wrap where lines may wrap and fitting would be unreadable: nothing runs past the edge, and a tap steps Wrap, Scroll, Fit', async () => {
+      setHidden(false);
+      asPhone();
+      try {
+        const view = await mount(
+          <TerminalSnapshotView
+            daemon={daemon}
+            scope={scope}
+            live
+            now={() => 0}
+            readSnapshot={async () => PANE}
+            wrapLines
+          />,
+        );
+        try {
+          expect(toggle(view.container).textContent).toBe('Wrap');
+          expect(pre(view.container).className).toContain('whitespace-pre-wrap');
           expect(pre(view.container).style.fontSize).toBe('');
-          expect(toggle(view.container).getAttribute('aria-pressed')).toBe('false');
+          await interact(() => toggle(view.container).click());
           expect(toggle(view.container).textContent).toBe('Scroll');
+          expect(pre(view.container).className).toContain('whitespace-pre');
+          expect(pre(view.container).className).not.toContain('whitespace-pre-wrap');
+          await interact(() => toggle(view.container).click());
+          expect(toggle(view.container).textContent).toBe('Fit');
+          expect(pre(view.container).style.fontSize).toBe('7px');
+        } finally {
+          await view.unmount();
+        }
+      } finally {
+        restore();
+      }
+    });
+
+    it('defaults to Fit when the fitted text stays at 10px or more', async () => {
+      setHidden(false);
+      asPhone();
+      try {
+        // 342px of text over 30 columns is 12px (the cap), well above the 10px floor.
+        const view = await mount(
+          <TerminalSnapshotView
+            daemon={daemon}
+            scope={scope}
+            now={() => 0}
+            readSnapshot={async () => 'x'.repeat(30)}
+          />,
+        );
+        try {
+          expect(pre(view.container).style.fontSize).toBe('12px');
+          expect(toggle(view.container).getAttribute('aria-pressed')).toBe('true');
+          expect(toggle(view.container).textContent).toBe('Fit');
         } finally {
           await view.unmount();
         }
@@ -323,6 +433,8 @@ describe('terminal snapshot view', () => {
           <TerminalSnapshotView daemon={daemon} scope={scope} now={() => 0} readSnapshot={async () => PANE} />,
         );
         try {
+          expect(pre(view.container).style.fontSize).toBe('');
+          await interact(() => toggle(view.container).click());
           expect(pre(view.container).style.fontSize).toBe('7px');
         } finally {
           await view.unmount();
@@ -333,15 +445,17 @@ describe('terminal snapshot view', () => {
       }
     });
 
-    it('opens at full size on a desktop, where the toggle can still fit it', async () => {
+    it('fits the widest line on a desktop too, so no text is cut at the right edge, and the toggle is not hidden there', async () => {
       setHidden(false);
       const view = await mount(
         <TerminalSnapshotView daemon={daemon} scope={scope} now={() => 0} readSnapshot={async () => PANE} />,
       );
       try {
-        expect(pre(view.container).style.fontSize).toBe('');
-        await interact(() => toggle(view.container).click());
         expect(pre(view.container).style.fontSize).not.toBe('');
+        expect(toggle(view.container).getAttribute('aria-pressed')).toBe('true');
+        expect(toggle(view.container).className).not.toContain('md:hidden');
+        await interact(() => toggle(view.container).click());
+        expect(pre(view.container).style.fontSize).toBe('');
       } finally {
         await view.unmount();
       }

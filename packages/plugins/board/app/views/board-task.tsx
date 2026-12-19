@@ -19,7 +19,7 @@
 import { formatTaskRef, type LaneCategory } from '../../contract/index.ts';
 import { MessageSquarePlus } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import { taskSegments, type FerretNames } from '../lib/board-present.ts';
+import { type BoardSegment, taskSegments, type FerretNames } from '../lib/board-present.ts';
 import type { BoardTaskOf } from '../lib/board-view.ts';
 import { plainPreview } from '../lib/plain-label.ts';
 import { RouteLink } from '@ferretry/app/ui';
@@ -48,6 +48,15 @@ export interface BoardTaskProps {
   readonly touch?: boolean;
 }
 
+function SegmentChip({ segment }: { readonly segment: BoardSegment }) {
+  return (
+    <span className="fy-board-seg" data-seg={segment.key} data-tone={segment.tone} title={segment.title}>
+      {segment.icon === null ? null : <BoardIcon name={segment.icon} />}
+      {segment.text}
+    </span>
+  );
+}
+
 export function BoardTask({
   card: boardTask,
   density,
@@ -70,6 +79,11 @@ export function BoardTask({
     category,
     machine: showMachine ? boardTask.machine : null,
   }).filter(segment => density === 'page' || !segment.optional);
+  // What holds a task back or asks something of the owner is never clipped off the meta line: it has a row of its own.
+  const isBadge = (segment: BoardSegment): boolean =>
+    segment.key.startsWith('badge-') || (segment.key === 'blocked' && task.badges?.includes('blocked') === true);
+  const badges = segments.filter(isBadge);
+  const meta = segments.filter(segment => !isBadge(segment));
   return (
     <li
       className="fy-board-card"
@@ -97,19 +111,17 @@ export function BoardTask({
               {lane}
             </span>
           )}
-          {segments.map(segment => (
-            <span
-              className="fy-board-seg"
-              data-seg={segment.key}
-              data-tone={segment.tone}
-              key={segment.key}
-              title={segment.title}
-            >
-              {segment.icon === null ? null : <BoardIcon name={segment.icon} />}
-              {segment.text}
-            </span>
+          {meta.map(segment => (
+            <SegmentChip key={segment.key} segment={segment} />
           ))}
         </span>
+        {badges.length === 0 ? null : (
+          <span className="fy-board-card__badges">
+            {badges.map(segment => (
+              <SegmentChip key={segment.key} segment={segment} />
+            ))}
+          </span>
+        )}
       </RouteLink>
       {onAddToChat === undefined ? null : (
         <button

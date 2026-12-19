@@ -6,7 +6,7 @@
  * CHANGES FROM TODAY, all renames or clean-slate cuts:
  * - the word is **login**, not credential: `FleetCredential*` is `Login*`, `credentialId` is `loginId`, the path
  *   parameter is `:loginId`;
- * - the harness key is the harness plugin's id (`claude` → `claude-code`), via `HarnessKeySchema`;
+ * - the harness key is the harness plugin's id (`claude` → `claude-code`), via `HarnessKeyOnWireSchema`, which refuses a key Logins has no behaviour for;
  * - `LoginListSchema.format` is `1` (every stored or served format starts at 1);
  * - small foreign pieces are inlined here instead of imported: `LoginIdSchema` (today `LoginIdSchema`),
  *   the secret-name reference is a plain non-empty string, `InstantSchema`/`NonEmptyStringSchema`/
@@ -15,11 +15,37 @@
  */
 import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { ModelDiscoverySchema } from './model-discovery.ts';
+import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
+import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
-import { malformedSecretReference } from '@ferretry/core-vault/contract';
+import { HarnessKeyOnWireSchema } from './harness-words.ts';
+import { RegisteredToolSchema } from './registered-tool.ts';
 import { nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
+import { LocalModelsSchema, ModelTierSchema } from './model-catalog-wire.ts';
 
-const HarnessKindSchema = HarnessKeySchema;
+// The model-catalog and installed-model schemas live in './model-catalog-wire.ts'; re-exported so no importer changes.
+export {
+  ModelTierSchema,
+  ModelCatalogEntryViewSchema,
+  type ModelCatalogEntryView,
+  ModelCatalogViewSchema,
+  type ModelCatalogView,
+  ModelCatalogRefreshOutcomeSchema,
+  type ModelCatalogRefreshOutcome,
+  ModelCatalogRefreshResultSchema,
+  type ModelCatalogRefreshResult,
+  ModelCatalogsViewSchema,
+  type ModelCatalogsView,
+  LocalModelsStateSchema,
+  type LocalModelsState,
+  LocalModelSchema,
+  type LocalModel,
+  LocalModelsSchema,
+  type LocalModels,
+} from './model-catalog-wire.ts';
+
+const HarnessKindSchema = HarnessKeyOnWireSchema;
 const NonEmpty = z.string().min(1);
 
 /**
@@ -66,6 +92,15 @@ export type LoginStatusReason = z.infer<typeof LoginStatusReasonSchema>;
 /** Where a credential is kept (C3). */
 export const LoginStoreSchema = z.enum(['host', 'ferretry', 'environment']);
 export type LoginStore = z.infer<typeof LoginStoreSchema>;
+
+/** The provider a login really is, for a `store: environment` login whose harness does not say (a Claude 1-year token). */
+export const LoginProviderSchema = z.enum(['anthropic', 'openai']);
+export type LoginProvider = z.infer<typeof LoginProviderSchema>;
+
+/** Why a login ended. `time_limit` is the provider's own cap; `refresh_expired` an unrenewable refresh; `revoked` and `rejected` the provider's refusal. */
+export const LOGIN_ENDED_REASONS = ['time_limit', 'refresh_expired', 'revoked', 'rejected'] as const;
+export const LoginEndedReasonSchema = z.enum(LOGIN_ENDED_REASONS);
+export type LoginEndedReason = z.infer<typeof LoginEndedReasonSchema>;
 
 /** One credential's status: the word, the sentence that explains it, and how old the evidence is. */
 export const LoginStatusSchema = z.strictObject({
@@ -385,12 +420,20 @@ export const LoginBudgetSchema = z.strictObject({
 });
 export type LoginBudget = z.infer<typeof LoginBudgetSchema>;
 
+/** A login that ended: the sign-in counter it ended at, why, and since when. */
+export const LoginEndedSchema = z.strictObject({
+  signIn: NonNegativeIntegerSchema,
+  reason: LoginEndedReasonSchema,
+  since: InstantSchema,
+});
+export type LoginEnded = z.infer<typeof LoginEndedSchema>;
+
 /** One credential, as the Sign-ins tab shows it. */
 export const LoginViewSchema = z.strictObject({
   id: LoginIdSchema,
   harness: HarnessKindSchema,
   /** Every harness it drives, Claude Code first: one for a sign-in, both for an environment login with a `claude-code:` and a `codex:` half. */
-  harnesses: z.array(HarnessKindSchema).min(1).readonly(),
+  harnesses: z.array(HarnessKeySchema).min(1).readonly(),
   store: LoginStoreSchema,
   /** The login's email, when the harness recorded one. Display only. */
   email: NonEmptyStringSchema.optional(),
@@ -405,6 +448,7 @@ export const LoginViewSchema = z.strictObject({
   disabled: LoginDisabledSchema.optional(),
   /** Its spend budget, when it has one (`budget:` in its file). */
   budget: LoginBudgetSchema.optional(),
+  allowAutoMove: AllowAutoMoveViewSchema,
   /** Set by Clone on an empty slot: the machine it was copied from, by the name it gave itself. */
   clonedFrom: NonEmptyStringSchema.optional(),
   /** That machine's daemon id as the copying browser reported it, so a surface can name it by its own label. */
@@ -415,6 +459,13 @@ export const LoginViewSchema = z.strictObject({
   usage: LoginUsageSchema,
   /** The runtimes that use this credential, by name. */
   usedBy: z.array(NonEmptyStringSchema).readonly(),
+  /** The names in `usedBy` that Runtimes derived from this login (no runtime file holds them): shown as "made automatically". Absent: none. */
+  usedByDerived: z.array(NonEmptyStringSchema).readonly().optional(),
+  /**
+   * Set when none of the harnesses this login drives has its command installed on this machine, so nothing here can run
+   * it. Absent when one does. A surface says which to install; the command was located, never run.
+   */
+  cliMissing: z.literal(true).optional(),
   /** Whether `POST /v1/logins/sign-in` can sign this credential in. */
   signIn: LoginActSchema,
   /** Whether `POST /v1/logins/:loginId/check` can run. */
@@ -422,6 +473,16 @@ export const LoginViewSchema = z.strictObject({
   signOut: LoginSignOutSchema,
   /** `store: environment` only: its variables, its preset, what it still needs and its Test. */
   environment: LoginEnvironmentSchema.optional(),
+  /** The provider the login really is (a `store: environment` Claude token login says `anthropic`). */
+  provider: LoginProviderSchema.optional(),
+  /**
+   * The sign-in COUNTER: it goes up each time the login is signed in, or a read finds it alive after being dead. Every
+   * effect of a login ending is keyed by login id plus this number, so a replay does nothing twice. (Named apart from
+   * `signIn`, the act above.) Absent until a reader sets it.
+   */
+  signInCounter: NonNegativeIntegerSchema.optional(),
+  /** Set while the login is ended: which sign-in ended, why and since when. A level, re-stated on every read while it holds. */
+  ended: LoginEndedSchema.optional(),
 });
 export type LoginView = z.infer<typeof LoginViewSchema>;
 
@@ -659,6 +720,7 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
     until: InstantSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('login.enable'), id: NonEmptyStringSchema }),
+  AutoMoveChangeSchema,
 ]);
 export type LoginChange = z.infer<typeof LoginChangeSchema>;
 
@@ -670,8 +732,6 @@ export type LoginChange = z.infer<typeof LoginChangeSchema>;
 export const LoginRuntimePreviewSchema = z.strictObject({
   name: NonEmptyStringSchema,
   harness: HarnessKindSchema.optional(),
-  /** An agent runtime, as against an interactive one. */
-  agent: z.boolean().optional(),
   launch: z.strictObject({ available: z.boolean(), reason: NonEmptyStringSchema.optional() }).optional(),
 });
 export type LoginRuntimePreview = z.infer<typeof LoginRuntimePreviewSchema>;
@@ -680,6 +740,8 @@ export type LoginRuntimePreview = z.infer<typeof LoginRuntimePreviewSchema>;
 export const LoginChangeViewSchema = z.strictObject({
   id: NonEmptyStringSchema,
   change: LoginChangeSchema,
+  /** The held derived file edit adds a secret name absent from that login; requires this change's named proof. */
+  addsSecretReferences: z.literal(true).optional(),
   summary: NonEmptyStringSchema,
   /** The sentences a confirm card shows: who else it changes, what it signs out, what it leaves behind. */
   consequences: z.array(NonEmptyStringSchema).readonly(),
@@ -733,8 +795,11 @@ export const PresetVariableSchema = z.strictObject({
   allowEmpty: z.boolean(),
   /** What it is for, in a few words. */
   description: NonEmptyStringSchema.optional(),
-  /** The halves that set it, for a preset that drives both CLIs. Absent: the preset's one CLI. */
-  harnesses: z.array(HarnessKindSchema).min(1).readonly(),
+  /**
+   * The halves that set it, for a preset that drives both CLIs. Absent: the preset's one CLI. A key only one other tool spends (a GitHub
+   * Copilot token) names that tool, so any registered harness key is read here.
+   */
+  harnesses: z.array(HarnessKeySchema).min(1).readonly(),
 });
 export type PresetVariable = z.infer<typeof PresetVariableSchema>;
 
@@ -789,7 +854,8 @@ export const ProviderPresetViewSchema = z.strictObject({
   halves: z
     .array(
       z.strictObject({
-        harness: HarnessKindSchema,
+        /** The CLI this half is for, or the one other tool that spends the provider's login (a GitHub Copilot token). */
+        harness: HarnessKeySchema,
         offered: LoginActSchema,
         /** This CLI's own guide at the provider, when it has one apart from `docs`. */
         docs: NonEmptyStringSchema.optional(),
@@ -809,6 +875,11 @@ export type ProviderPresetView = z.infer<typeof ProviderPresetViewSchema>;
  */
 export const ProviderPresetCatalogSchema = z.strictObject({
   presets: z.array(ProviderPresetViewSchema).readonly(),
+  /**
+   * Every tool the daemon's registry has installed, in its own words: the tool beyond Claude Code and Codex is offered by the
+   * same list. `machine`: its own CLI holds the one sign-in for the whole machine, so there is no login to add for it.
+   */
+  tools: z.array(RegisteredToolSchema).readonly().optional(),
 });
 export type ProviderPresetCatalog = z.infer<typeof ProviderPresetCatalogSchema>;
 
@@ -1102,121 +1173,25 @@ export const HarnessLoginSubmissionSchema = z.discriminatedUnion('outcome', [
 ]);
 export type HarnessLoginSubmission = z.infer<typeof HarnessLoginSubmissionSchema>;
 
-// ── Model catalogs (docs/model-catalog.md) ────────────────────────────────────────────────────────────────
+// ── The Claude 1-year token login (request and answer shapes only; no route serves them yet) ──────────────────────────
 
-export const ModelTierSchema = z.enum(['best', 'balanced', 'fast']);
-
-export const ModelCatalogEntryViewSchema = z.strictObject({
-  /** The value a CLI is handed (with a context suffix, when the catalog gives one). */
-  id: NonEmpty,
-  label: NonEmpty,
-  tier: ModelTierSchema,
-  context: z.number().int().positive().optional(),
-  efforts: z.array(NonEmpty).readonly(),
-  default: z.boolean(),
-  /** The catalog's one sentence about it, when it has one. */
-  note: NonEmpty.optional(),
-  /** List price, USD per million input and output tokens, when the catalog states one. */
-  price: z.strictObject({ input: z.number().finite().min(0), output: z.number().finite().min(0) }).optional(),
-  /** The day (YYYY-MM-DD) its provider retires it, when the catalog says. */
-  retires: NonEmpty.optional(),
-});
-export type ModelCatalogEntryView = z.infer<typeof ModelCatalogEntryViewSchema>;
-
-export const ModelCatalogViewSchema = z.strictObject({
-  id: NonEmpty,
-  label: NonEmpty,
-  /** Which copy is in effect: this machine's own file, the published catalog, or this build's. */
-  origin: z.enum(['file', 'published', 'built-in']),
-  verified: NonEmpty,
-  customIds: z.boolean(),
-  claude: z.array(ModelCatalogEntryViewSchema).readonly().optional(),
-  codex: z.array(ModelCatalogEntryViewSchema).readonly().optional(),
-});
-export type ModelCatalogView = z.infer<typeof ModelCatalogViewSchema>;
-
-/** What one check for a newer published catalog came to. */
-export const ModelCatalogRefreshOutcomeSchema = z.enum([
-  /** A different version was published, checked and is now in effect. */
-  'updated',
-  /** The published version is the one this machine already holds: nothing was downloaded. */
-  'unchanged',
-  /** The last check was recent; nothing was asked. */
-  'not-due',
-  /** The published catalog could not be reached; the one held stays in effect. */
-  'unreachable',
-  /** What was published did not check — signature, hash or shape; the one held stays in effect. */
-  'refused',
-  /** This daemon follows no published catalog (`FY_MODEL_CATALOG=off`). */
-  'disabled',
-]);
-export type ModelCatalogRefreshOutcome = z.infer<typeof ModelCatalogRefreshOutcomeSchema>;
-
-export const ModelCatalogRefreshResultSchema = z.strictObject({
-  outcome: ModelCatalogRefreshOutcomeSchema,
-  /** The published version in effect after the check, when there is one. */
-  version: z.number().int().nonnegative().optional(),
-  /** Why, in one sentence, for `unreachable` and `refused`. */
-  reason: NonEmpty.optional(),
-});
-export type ModelCatalogRefreshResult = z.infer<typeof ModelCatalogRefreshResultSchema>;
-
-export const ModelCatalogsViewSchema = z.strictObject({
-  published: z.strictObject({
-    /** The hosted app's origin the published catalog is read from. */
-    origin: NonEmpty,
-    enabled: z.boolean(),
-    version: z.number().int().nonnegative().optional(),
-    fetchedAt: InstantSchema.optional(),
-    checkedAt: InstantSchema.optional(),
-    last: ModelCatalogRefreshResultSchema.optional(),
-  }),
-  catalogs: z.array(ModelCatalogViewSchema).readonly(),
-});
-export type ModelCatalogsView = z.infer<typeof ModelCatalogsViewSchema>;
-
-// ── Models installed on this machine ─────────────────────────────────────────────────────────────
+/** `POST /v1/logins/:loginId/token/start` answers where the person signs in; the token itself never leaves the daemon. */
+export const LoginTokenStartResponseSchema = z.strictObject({ url: HarnessLoginVerificationUrlSchema });
+export type LoginTokenStartResponse = z.infer<typeof LoginTokenStartResponseSchema>;
 
 /**
- * What the last read of the local server found. `not-running` and `unreadable` are the two ways a
- * server that should be there is not usable; `refused` is an address that is not this machine's;
- * `disabled` is a daemon told to read none (`FY_LOCAL_MODELS=off`).
+ * `POST /v1/logins/:loginId/token/code`: the one code a person brings back. WRITE-ONLY AND SINGLE-USE, like
+ * {@link HarnessLoginCodeSubmitSchema}: kept nowhere, in no status, message or log line.
  */
-export const LocalModelsStateSchema = z.enum([
-  'found',
-  'none-pulled',
-  'not-running',
-  'unreadable',
-  'refused',
-  'disabled',
+export const LoginTokenCodeRequestSchema = z.strictObject({ code: z.string().min(1).max(4_096) });
+export type LoginTokenCodeRequest = z.infer<typeof LoginTokenCodeRequestSchema>;
+
+/** The answer to a code: `{ ok: true }`, or a refusal in a sentence (the token is never in either). */
+export const LoginTokenCodeResponseSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), reason: NonEmptyStringSchema }),
 ]);
-export type LocalModelsState = z.infer<typeof LocalModelsStateSchema>;
-
-/** One model the local server has installed. The id is what the CLI is handed (`gpt-oss:20b`). */
-export const LocalModelSchema = z.strictObject({
-  id: NonEmpty,
-  label: NonEmpty,
-  sizeBytes: z.number().int().nonnegative().optional(),
-  parameterSize: NonEmpty.optional(),
-  quantization: NonEmpty.optional(),
-  family: NonEmpty.optional(),
-  modifiedAt: InstantSchema.optional(),
-});
-export type LocalModel = z.infer<typeof LocalModelSchema>;
-
-export const LocalModelsSchema = z.strictObject({
-  provider: z.literal('ollama'),
-  /** The address that was read, without a trailing slash. */
-  baseUrl: NonEmpty,
-  state: LocalModelsStateSchema,
-  models: z.array(LocalModelSchema).readonly(),
-  checkedAt: InstantSchema,
-  /** One sentence a person can act on, for every state. */
-  message: NonEmpty,
-  /** The exact command that installs a model, e.g. `ollama pull gpt-oss:20b`. */
-  pullCommand: NonEmpty,
-});
-export type LocalModels = z.infer<typeof LocalModelsSchema>;
+export type LoginTokenCodeResponse = z.infer<typeof LoginTokenCodeResponseSchema>;
 
 // ── Config files (§9.2): `logins/<id>.yaml`, `endpoints/<id>.yaml`, `models/<name>.yaml` ──────────────────────────
 //
@@ -1295,16 +1270,38 @@ export const LoginHalfSchema = z.strictObject({
 /** How a login is kept: the host's own sign-in, Ferretry's own copy of a harness login, or environment variables. */
 export const LoginStoreFileSchema = z.enum(['host', 'ferretry', 'environment']);
 
+/**
+ * A login's long-lived token, as a login file names it: exactly one `${secret:NAME}` reference and nothing else. The
+ * value is in the Vault; a raw token (or a reference mixed with text) is refused.
+ */
+export const LoginTokenReferenceSchema = z.string().refine(
+  value => {
+    const names = secretReferencesIn(value);
+    const [name] = names;
+    return names.length === 1 && name !== undefined && value === secretReference(name);
+  },
+  { message: 'a token is written as exactly one secret reference, like ${secret:CLAUDE_TOKEN_WORK}' },
+);
+
 /** `config/logins/<id>.yaml`. A secret travels as `${secret:NAME}`, never a value. */
 export const LoginFileSchema = z.strictObject({
   harness: HarnessKindSchema,
   store: LoginStoreFileSchema.default('ferretry'),
+  provider: LoginProviderSchema.optional(),
+  token: LoginTokenReferenceSchema.optional(),
+  tokenIssuedAt: InstantSchema.optional(),
   label: z.string().min(1).optional(),
+  // pool was removed (F9010); an old file may still carry it, and it is ignored.
+  pool: z
+    .unknown()
+    .transform((): undefined => undefined)
+    .optional(),
   clonedFrom: z.string().min(1).optional(),
   clonedFromDaemon: z.string().min(1).optional(),
   clonedFromKey: z.string().min(1).optional(),
   disabled: LoginDisabledFileSchema.optional(),
   budget: BudgetSchema.optional(),
+  allowAutoMove: AllowAutoMoveFileSchema,
   env: LoginEnvSchema.optional(),
   preset: z.string().min(1).max(64).optional(),
   cloudCredential: CloudCredentialReferenceSchema.optional(),
@@ -1444,9 +1441,8 @@ export const CatalogPriceSchema = z.strictObject({
 });
 
 /**
- * What Usage reads to price a session at list price (`LoginsApi.modelPrices`): each catalog in effect, each half's models
- * THAT STATE A PRICE with the whole of it, and Claude Code's tier slots as bare model ids (`opus` -> the model it is
- * pinned to). No label, no login, no credential: a catalog is public data.
+ * What Usage reads to price a session at list price (`LoginsApi.modelPrices`): each catalog in effect, each half's models THAT STATE
+ * A PRICE with the whole of it, and Claude Code's tier slots as bare model ids (`opus` -> its model). Public data, no credential.
  */
 export const ModelPriceHalfSchema = z.strictObject({
   models: z.array(z.strictObject({ id: ModelIdSchema, price: CatalogPriceSchema })).readonly(),
@@ -1474,6 +1470,8 @@ export const CatalogModelSchema = z.strictObject({
     .regex(/^\[[a-z0-9]{1,8}\]$/u)
     .optional(),
   context: z.number().int().positive().max(100_000_000).optional(),
+  /** The OWNER's own number for this model (a machine's `config/models/<id>.yaml`): it beats the list and a harness's report. */
+  ownContext: z.number().int().positive().max(100_000_000).optional(),
   reasoning: z.boolean().optional(),
   efforts: z.array(EffortSchema).default([]),
   defaultEffort: EffortSchema.optional(),
@@ -1509,16 +1507,19 @@ export const ModelCatalogFileSchema = z.strictObject({
   detect: z.enum(['ollama']).optional(),
   claude: CatalogHalfFileSchema.optional(),
   codex: CatalogHalfFileSchema.optional(),
+  gemini: CatalogHalfFileSchema.optional(),
+  copilot: CatalogHalfFileSchema.optional(),
+  kiro: CatalogHalfFileSchema.optional(),
+  opencode: CatalogHalfFileSchema.optional(),
 });
 export type ModelCatalogFile = z.infer<typeof ModelCatalogFileSchema>;
 
 /**
- * What `LoginsApi.modelSources` answers: every catalog in effect WHOLE (the models a runtime on a login offers, with the
- * words a picker shows), the slice of each preset that says which catalog a login reads and which variables are the
- * person's own, and what the last read of a local server found. Public catalog data only: no login, key, variable value
- * or credential is in it (a preset's variables are named, never valued).
+ * Public catalog, verified discovery, preset names and local model metadata for runtime pickers.
+ * No login, key, variable value or credential is in it; variables are named only.
  */
 export const ModelCatalogSourcesSchema = z.strictObject({
+  discovery: ModelDiscoverySchema.optional(),
   catalogs: z.record(
     z.string().min(1),
     ModelCatalogFileSchema.extend({

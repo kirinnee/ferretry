@@ -23,7 +23,7 @@ import { type PaneSnapshotReader, TerminalSnapshotView } from '../../components/
 import { readPaneSnapshot } from '../../components/terminal-snapshot-model.ts';
 import { terminalFontFamily } from '../../lib/terminal-font.ts';
 import { typeIntoSessionConsole } from '../../lib/web-terminals.ts';
-import { type DaemonConnection, type DaemonSessionScope, grantRefusalNotice } from '../../shell.ts';
+import { type DaemonConnection, type DaemonSessionScope, grantRefusalText } from '../../shell.ts';
 import { consoleKeyInput } from './console-keys.ts';
 
 /** Sends one write to the session's own pane. Injected so tests and the harness never reach a daemon. */
@@ -53,9 +53,8 @@ export const CONSOLE_REFRESH_MIN_MS = 1_000;
 
 /** A refusal in the grant's own words when it is one; the daemon's message otherwise. */
 const refusalText = (error: unknown): string => {
-  const grant = grantRefusalNotice(error);
-  if (grant !== null)
-    return grant.detail === '' ? grant.guidance.explanation : `${grant.guidance.explanation} ${grant.detail}`;
+  const grant = grantRefusalText(error, 'the Console');
+  if (grant !== null) return grant;
   return error instanceof Error ? error.message : String(error);
 };
 
@@ -74,7 +73,7 @@ export function ConsoleSurface({
   const whom = agentName === '' ? 'the agent' : agentName;
   const whose = `${whom}’s`;
   const reader = useMemo<PaneSnapshotReader>(
-    () => readSnapshot ?? ((daemon, at) => readPaneSnapshot(client, daemon, at, undefined, true)),
+    () => readSnapshot ?? ((daemon, at) => readPaneSnapshot(client, daemon, at, undefined, true, 'history', true)),
     [client, readSnapshot],
   );
   const typer = useMemo<ConsoleTyper>(
@@ -176,6 +175,7 @@ export function ConsoleSurface({
         daemon={connection}
         live
         readSnapshot={reader}
+        wrapLines
         refreshKey={refreshKey}
         scope={scope}
         {...(font === undefined ? {} : { fontFamily: font })}
@@ -189,7 +189,7 @@ export function ConsoleSurface({
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
-          className="mono min-h-[44px] min-w-0 flex-1 border-0 bg-transparent text-ui text-code-fg outline-none focus-visible:outline-none"
+          className="mono min-h-[44px] min-w-0 flex-1 border-0 bg-transparent text-ui text-code-fg outline-none placeholder:text-code-fg placeholder:opacity-70 focus-visible:outline-none"
           data-console-input=""
           enterKeyHint="send"
           onCompositionEnd={event => {
@@ -200,7 +200,7 @@ export function ConsoleSurface({
           }}
           onInput={onInput}
           onKeyDown={onKeyDown}
-          placeholder={`Type here — keys go to ${whose} pane as you press them`}
+          placeholder={`Keys go to ${whose} pane`}
           ref={inputRef}
           spellCheck={false}
           type="text"

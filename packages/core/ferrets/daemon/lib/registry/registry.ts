@@ -4,28 +4,30 @@ import type {
   FerretState,
   FerretSummary,
   FerretWaiting,
+  FerretWorking,
   PackId,
 } from '../../../contract/index.ts';
-import { type FerretDetails } from '../../../contract/index.ts';
+import type { FerretDetails } from '../../../contract/index.ts';
 import { sessionNameClaim } from '../names/session-names.ts';
+import { LineageIndex, lineageRowOf } from './lineage-index.ts';
 import type { NameClaim } from '../names/types.ts';
 
 /**
  * WHO EACH FERRET IS, in memory (§2.2): every `state/ferrets/<ferret>/ferret.json` the daemon holds, and the lineage
  * read from their `parent` links. Pure: the daemon half loads it from the state port and writes through it.
  *
- * Lineage has ONE owner, this registry: the agenda, the board, the file reads and the subtree all ask `mayTouch` /
- * `isAncestorOf` here (today's `lib/sub-ferret` directory over `config.parent`), so they cannot disagree about who
- * is whose helper. Nothing here is ever read from a request.
+ * Lineage has ONE owner, this registry's {@link LineageIndex} (CORE-21): the agenda, the board, the file reads and the
+ * subtree all ask `mayTouch` / `isAncestorOf` here, so they cannot disagree about who is whose helper. The index holds a
+ * row for EVERY ferret, so an archived ferret (whose full record left memory, see {@link FerretRegistry.evict}) still
+ * answers as a lead and as a child. Nothing here is ever read from a request.
  */
-
-/** Deepest lineage the ancestor walk follows; a longer chain is treated as not an ancestor (today's value). */
-const MAX_LINEAGE_DEPTH = 16;
 
 export interface FerretFilter {
   readonly state?: FerretState;
   readonly parent?: FerretId;
   readonly pack?: PackId;
+  /** Only ferrets that are not stopped: summaries of an ended ferret are never made, marked or sent to the caller. */
+  readonly live?: true;
 }
 
 /**
@@ -47,6 +49,7 @@ export function summaryOf(
   details?: FerretDetails,
   waiting?: FerretWaiting,
   finishedAt?: string,
+  working?: FerretWorking,
 ): FerretSummary {
   const { format: _format, handle: _handle, transcript, ...rest } = record;
   // Public reads never carry the launch-time rollout exclusion set (today's session view).
@@ -57,7 +60,8 @@ export function summaryOf(
           ...rest,
           transcript: (({ baseline: _baseline, ...shown }) => shown)(transcript),
         };
-  const waited = waiting === undefined ? summary : { ...summary, waiting };
+  const waitingKept = waiting === undefined ? summary : { ...summary, waiting };
+  const waited = working === undefined ? waitingKept : { ...waitingKept, working };
   // Finished only while it is still stopped on that word: a later stop, or a resume, is not the ferret finishing.
   const waits =
     finishedAt !== undefined && record.state === 'stopped' && finishedAt >= record.stateAt
@@ -69,6 +73,7 @@ export function summaryOf(
   const fast = details.options?.fast;
   const task = details.options?.card;
   const label = details.options?.label;
+  const purpose = details.options?.purpose;
   // A converted ferret's record carries no `mode` (v4 kept it in `config.json`; the conversion files it under the start
   // options), yet the Agents filter and "Clear all from agent ferrets" read the summary's. The record's own wins.
   const mode = record.mode === undefined ? effectiveMode(record, details) : undefined;
@@ -76,19 +81,23 @@ export function summaryOf(
   const killAfterSeconds = details.options?.killAfterSeconds;
   return {
     ...waits,
+    ...(details.notice === undefined ? {} : { notice: details.notice }),
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
     ...(fast === undefined ? {} : { fast }),
     ...(task === undefined ? {} : { task: task }),
     ...(label === undefined ? {} : { label }),
+    ...(purpose === undefined ? {} : { purpose }),
     ...(mode === undefined ? {} : { mode }),
     ...(nudgeAfterSeconds === undefined ? {} : { nudgeAfterSeconds }),
     ...(killAfterSeconds === undefined ? {} : { killAfterSeconds }),
-    ...(details.title === undefined ? {} : { title: details.title }),
+    ...(details.title === undefined ? {} : { title: details.title, titleSource: details.titleSource ?? 'owner' }),
   };
 }
 
 export class FerretRegistry {
+  /** Every ferret ever started, one small row each: the authority for `mayTouch` / `isAncestorOf`. */
+  readonly lineage = new LineageIndex();
   private readonly records = new Map<FerretId, FerretRecord>();
   /** Each record's summary, kept beside it: the same object while the record has not moved (R501 reuse). */
   private readonly summaries = new Map<FerretId, FerretSummary>();
@@ -96,9 +105,13 @@ export class FerretRegistry {
   private readonly details = new Map<FerretId, FerretDetails>();
   /** Each ferret's declared wait while it has one (`signal waiting`), held beside its record. */
   private readonly waits = new Map<FerretId, FerretWaiting>();
+  /** Each ferret's declared long work while it has some (`signal working --for`), held beside its record. */
+  private readonly works = new Map<FerretId, FerretWorking>();
   /** When each ferret said `signal done`. */
   private readonly finished = new Map<FerretId, string>();
   private moved = 0;
+  /** The records in creation order as of one generation (see {@link ordered}). */
+  private sorted: { readonly generation: number; readonly records: readonly FerretRecord[] } | undefined;
 
   constructor(
     records: readonly FerretRecord[] = [],
@@ -107,6 +120,7 @@ export class FerretRegistry {
       readonly state: FerretState;
       readonly gone?: true;
     }) => void = () => {},
+    private readonly decorate: (summary: FerretSummary) => FerretSummary = summary => summary,
   ) {
     for (const record of records) this.put(record);
   }
@@ -121,27 +135,47 @@ export class FerretRegistry {
   }
 
   summary(ferret: FerretId): FerretSummary | undefined {
-    return this.summaries.get(ferret);
+    const summary = this.summaries.get(ferret);
+    return summary === undefined ? undefined : this.decorate(summary);
   }
 
   /** Summaries in creation order (then id), filtered. The same objects while nothing moved. */
   list(filter: FerretFilter = {}): readonly FerretSummary[] {
-    return [...this.records.values()]
+    return this.ordered()
       .filter(
         record =>
           (filter.state === undefined || record.state === filter.state) &&
+          (filter.live === undefined || record.state !== 'stopped') &&
           (filter.parent === undefined || record.parent === filter.parent) &&
           (filter.pack === undefined || record.pack === filter.pack),
       )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-      .map(record => this.summaries.get(record.id) as FerretSummary);
+      .map(record => this.summary(record.id) as FerretSummary);
+  }
+
+  /** The records in creation order, sorted once per {@link generation}: a read between two changes never sorts again. */
+  private ordered(): readonly FerretRecord[] {
+    if (this.sorted?.generation !== this.moved)
+      this.sorted = {
+        generation: this.moved,
+        records: [...this.records.values()].sort(
+          (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+        ),
+      };
+    return this.sorted.records;
   }
 
   put(record: FerretRecord): void {
     this.records.set(record.id, record);
+    this.lineage.set(lineageRowOf(record, effectiveMode(record, this.details.get(record.id))));
     this.summaries.set(
       record.id,
-      summaryOf(record, this.details.get(record.id), this.waits.get(record.id), this.finished.get(record.id)),
+      summaryOf(
+        record,
+        this.details.get(record.id),
+        this.waits.get(record.id),
+        this.finished.get(record.id),
+        this.works.get(record.id),
+      ),
     );
     this.moved += 1;
     this.changed({ ferret: record.id, state: record.state });
@@ -152,7 +186,11 @@ export class FerretRegistry {
     this.details.set(ferret, details);
     const record = this.records.get(ferret);
     if (record === undefined) return;
-    this.summaries.set(ferret, summaryOf(record, details, this.waits.get(ferret), this.finished.get(ferret)));
+    this.lineage.set(lineageRowOf(record, effectiveMode(record, details)));
+    this.summaries.set(
+      ferret,
+      summaryOf(record, details, this.waits.get(ferret), this.finished.get(ferret), this.works.get(ferret)),
+    );
     this.moved += 1;
     this.changed({ ferret, state: record.state });
   }
@@ -163,7 +201,10 @@ export class FerretRegistry {
     else this.waits.set(ferret, waiting);
     const record = this.records.get(ferret);
     if (record === undefined) return;
-    this.summaries.set(ferret, summaryOf(record, this.details.get(ferret), waiting, this.finished.get(ferret)));
+    this.summaries.set(
+      ferret,
+      summaryOf(record, this.details.get(ferret), waiting, this.finished.get(ferret), this.works.get(ferret)),
+    );
     this.moved += 1;
     this.changed({ ferret, state: record.state });
   }
@@ -173,13 +214,34 @@ export class FerretRegistry {
     this.finished.set(ferret, finishedAt);
     const record = this.records.get(ferret);
     if (record === undefined) return;
-    this.summaries.set(ferret, summaryOf(record, this.details.get(ferret), this.waits.get(ferret), finishedAt));
+    this.summaries.set(
+      ferret,
+      summaryOf(record, this.details.get(ferret), this.waits.get(ferret), finishedAt, this.works.get(ferret)),
+    );
+    this.moved += 1;
+    this.changed({ ferret, state: record.state });
+  }
+
+  /** A ferret's declared long work, or `undefined` to end it; its summary is remade when the ferret is known. */
+  putWorking(ferret: FerretId, working: FerretWorking | undefined): void {
+    if (working === undefined) this.works.delete(ferret);
+    else this.works.set(ferret, working);
+    const record = this.records.get(ferret);
+    if (record === undefined) return;
+    this.summaries.set(
+      ferret,
+      summaryOf(record, this.details.get(ferret), this.waits.get(ferret), this.finished.get(ferret), working),
+    );
     this.moved += 1;
     this.changed({ ferret, state: record.state });
   }
 
   waitingOf(ferret: FerretId): FerretWaiting | undefined {
     return this.waits.get(ferret);
+  }
+
+  workingOf(ferret: FerretId): FerretWorking | undefined {
+    return this.works.get(ferret);
   }
 
   detailsOf(ferret: FerretId): FerretDetails | undefined {
@@ -192,7 +254,9 @@ export class FerretRegistry {
     this.summaries.delete(ferret);
     this.details.delete(ferret);
     this.waits.delete(ferret);
+    this.works.delete(ferret);
     this.finished.delete(ferret);
+    this.lineage.delete(ferret);
     if (had && record !== undefined) {
       this.moved += 1;
       this.changed({ ferret, state: record.state, gone: true });
@@ -200,53 +264,64 @@ export class FerretRegistry {
     return had;
   }
 
-  /** The ferret that started this one; `undefined` for a lead or an unknown ferret. */
-  leadOf(ferret: FerretId): FerretId | undefined {
-    return this.records.get(ferret)?.parent;
+  /**
+   * Takes an ARCHIVED ferret out of memory: its record, summary, details and wait are dropped, its lineage row stays
+   * (marked archived), so it still answers as a lead and as a child. Its full record is read from disk by id on demand
+   * and a write brings it back with {@link put}. Answers whether it was held.
+   *
+   * A held record that is NOT stopped is running (a write brought it back, or it never ended): it is refused, nothing is
+   * dropped or marked, so no path can leave a running ferret out of memory with its token unable to authenticate.
+   */
+  evict(ferret: FerretId): boolean {
+    const record = this.records.get(ferret);
+    if (record === undefined) {
+      this.lineage.setArchived(ferret, true);
+      return false;
+    }
+    if (record.state !== 'stopped') return false;
+    this.records.delete(ferret);
+    this.summaries.delete(ferret);
+    this.details.delete(ferret);
+    this.waits.delete(ferret);
+    this.works.delete(ferret);
+    this.finished.delete(ferret);
+    this.lineage.setArchived(ferret, true);
+    this.moved += 1;
+    this.changed({ ferret, state: record.state, gone: true });
+    return true;
   }
 
-  /** Direct helpers, in creation order. */
+  /** Whether the ferret exists at all, held in memory or archived. */
+  known(ferret: FerretId): boolean {
+    return this.lineage.has(ferret);
+  }
+
+  /** The ferret that started this one, archived or not; `undefined` for a lead or an unknown ferret. */
+  leadOf(ferret: FerretId): FerretId | undefined {
+    return this.lineage.leadOf(ferret);
+  }
+
+  /** Direct helpers held in memory, in creation order (an archived helper is not listed: it is read by id). */
   children(ferret: FerretId): readonly FerretId[] {
-    return this.list({ parent: ferret }).map(summary => summary.id);
+    return this.lineage.children(ferret).filter(child => this.records.has(child));
   }
 
   /**
-   * Whether `ancestor` started `ferret`, directly or through a chain of leads. Fails closed: an unknown ferret, a
-   * cycle, or a chain past {@link MAX_LINEAGE_DEPTH} is "no", because this widens authority.
+   * Whether `ancestor` started `ferret`, directly or through a chain of leads, from the lineage index. Fails closed: an
+   * unknown ferret, a cycle, or a chain past the depth limit is "no", because this widens authority.
    */
   isAncestorOf(ancestor: FerretId, ferret: FerretId): boolean {
-    const seen = new Set<FerretId>([ferret]);
-    let current = ferret;
-    for (let depth = 0; depth < MAX_LINEAGE_DEPTH; depth += 1) {
-      const lead = this.leadOf(current);
-      if (lead === undefined || seen.has(lead)) return false;
-      if (lead === ancestor) return true;
-      seen.add(lead);
-      current = lead;
-    }
-    return false;
+    return this.lineage.isAncestorOf(ancestor, ferret);
   }
 
   /** "A ferret touches only its own; a lead also its helpers'": itself, or a ferret of its own lineage. */
   mayTouch(caller: FerretId, target: FerretId): boolean {
-    return caller === target || this.isAncestorOf(caller, target);
+    return this.lineage.mayTouch(caller, target);
   }
 
-  /** Every descendant of `root` with its depth (1 = a direct helper), breadth first; a cycle is cut. */
+  /** Every descendant of `root` with its depth (1 = a direct helper), breadth first, archived ones included; a cycle is cut. */
   depths(root: FerretId): ReadonlyMap<FerretId, number> {
-    const depths = new Map<FerretId, number>([[root, 0]]);
-    const queue: FerretId[] = [root];
-    while (queue.length > 0) {
-      const current = queue.shift() as FerretId;
-      const depth = depths.get(current) ?? 0;
-      if (depth >= MAX_LINEAGE_DEPTH) continue;
-      for (const child of this.children(current)) {
-        if (depths.has(child)) continue;
-        depths.set(child, depth + 1);
-        queue.push(child);
-      }
-    }
-    return depths;
+    return this.lineage.depths(root);
   }
 
   /**

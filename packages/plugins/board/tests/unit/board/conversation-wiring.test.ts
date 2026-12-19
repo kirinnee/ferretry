@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { AskAnswer } from '@ferretry/core-asks/contract';
-import { sourceKey } from '@ferretry/core-asks/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { as, boot, makeTask } from '../../integration/daemon/harness.ts';
 
@@ -10,20 +8,6 @@ import { as, boot, makeTask } from '../../integration/daemon/harness.ts';
  * Ferrets' `ferret.started` makes a started ferret's task (today's `SessionCards.open`).
  */
 
-const gateAnswer = (ask: { ferret?: string; id: string; entry: string }, choice: string, text?: string): AskAnswer =>
-  ({
-    id: 'an_000000000000000000000009',
-    ferret: ask.ferret,
-    ask: ask.id,
-    source: 'card',
-    entry: ask.entry,
-    effect: 'choose',
-    choice,
-    ...(text === undefined ? {} : { text }),
-    by: { kind: 'host' },
-    at: '2026-11-07T09:00:00.000Z',
-  }) as unknown as AskAnswer;
-
 const atTryIt = async (world: Awaited<ReturnType<typeof boot>>) => {
   const made = await makeTask(world.host, { howToTest: 'Open the badge and look at its colour.' });
   for (const to of ['doing', 'to-test'])
@@ -32,7 +16,7 @@ const atTryIt = async (world: Awaited<ReturnType<typeof boot>>) => {
       headers: as('owner'),
     });
   await world.host.settle();
-  const [ask] = await world.asks.open({ source: sourceKey('card') });
+  const [ask] = world.openAsks();
   if (ask === undefined) throw new Error('no ask was raised');
   return { made, ask };
 };
@@ -43,7 +27,7 @@ describe('D2 #12 Board talks to ferrets through Conversation', () => {
     const world = await boot({ uses: { conversation } });
     const { ask } = await atTryIt(world);
 
-    expect(await world.apply(gateAnswer(ask, 'Not good', 'the badge is clipped'))).toBe('applied');
+    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
     await world.host.settle();
 
     const sent = (await conversation.sends('f1' as never)).sends;
@@ -56,7 +40,7 @@ describe('D2 #12 Board talks to ferrets through Conversation', () => {
     const world = await boot();
     const { made, ask } = await atTryIt(world);
 
-    expect(await world.apply(gateAnswer(ask, 'Not good', 'the badge is clipped'))).toBe('applied');
+    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
 
     const read = await world.host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
     expect(read.json<{ task: { laneId: string } }>().task.laneId).not.toBe('to-test');

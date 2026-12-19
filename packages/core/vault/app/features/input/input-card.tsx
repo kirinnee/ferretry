@@ -16,8 +16,10 @@
  * agent presses it itself when it said so, and then there is no tick at all.
  */
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Button } from '@ferretry/app/ui';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import {
+  codeLineParts,
   defaultSubmit,
   differentFromWords,
   expiryWords,
@@ -27,6 +29,7 @@ import {
   type FieldState,
   type InputCardField,
   inputFailure,
+  isCodeCard,
   offerBody,
   offerCodes,
   offerElsewhereWords,
@@ -39,6 +42,8 @@ import {
   HIDE_OTHER_ACCOUNTS_WORDS,
   oneFactorLine,
   OTHER_ACCOUNT_WORDS,
+  PASTE_UNAVAILABLE_WORDS,
+  pastedCode,
   savedChoices,
   settledSlotProps,
   signInNote,
@@ -61,7 +66,7 @@ import {
 import type { InputRequest, InputSavedOffer } from '../../../contract/index.ts';
 import { Eye, EyeOff, ShieldAlert, type VaultClient } from '../../shell.tsx';
 import { CodeButtons, CodesSlot } from './code-offers.tsx';
-import { FieldShot } from './field-shot.tsx';
+import { FieldShot, FoldedFieldShot } from './field-shot.tsx';
 import { SettledSlot } from './settled-slot.tsx';
 
 /** The style hook of the input box: a class name, kept as it is (not owner text). */
@@ -130,13 +135,26 @@ interface FieldInputProps {
   readonly revealed: boolean;
   readonly disabled: boolean;
   readonly many: boolean;
+  /** The code card's one box: large, centred digits (the phone's number pad comes from `inputMode`). */
+  readonly pad?: boolean;
   readonly problem: string | undefined;
   readonly onChange: (value: string) => void;
   readonly onReveal: () => void;
   readonly onEnter: () => void;
 }
 
-function FieldInput({ field, nodes, revealed, disabled, many, problem, onChange, onReveal, onEnter }: FieldInputProps) {
+function FieldInput({
+  field,
+  nodes,
+  revealed,
+  disabled,
+  many,
+  pad = false,
+  problem,
+  onChange,
+  onReveal,
+  onEnter,
+}: FieldInputProps) {
   const inputId = useId();
   const attributes = fieldAttributes(field.sensitivity, revealed);
 
@@ -164,7 +182,7 @@ function FieldInput({ field, nodes, revealed, disabled, many, problem, onChange,
           {...attributes}
           autoCapitalize="off"
           autoCorrect="off"
-          className="kt-input min-h-[44px] min-w-0 flex-1 rounded-control border border-border bg-surface-2 px-2 text-fg"
+          className={`kt-input min-h-[44px] min-w-0 flex-1 rounded-control border border-border bg-surface-2 px-2 text-fg${pad ? ' mono text-center text-row tracking-widest' : ''}`}
           data-input-value=""
           disabled={disabled}
           id={inputId}
@@ -277,12 +295,15 @@ function InputForm({
   const [revealed, setRevealed] = useState<Readonly<Record<string, boolean>>>({});
   const [submit, setSubmit] = useState(() => defaultSubmit(request));
   const [sending, setSending] = useState(false);
+  // The clipboard read is on its way: Paste code shows it and cannot be pressed twice.
+  const [pasting, setPasting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // A send the daemon never answered keeps its id, so pressing Send again cannot type twice.
   const pending = useRef<{ readonly key: string; readonly id: string } | null>(null);
   const many = fields.length !== 1;
   const choices = savedChoices(request);
   const [showOther, setShowOther] = useState(false);
+  const codeCard = isCodeCard(request);
 
   /** Empties what the card knows of the fields AND the DOM nodes: a typed value is not kept one moment past where it is needed. */
   const clear = useCallback((): void => {
@@ -375,6 +396,31 @@ function InputForm({
     }
   };
 
+  /**
+   * Paste (code card): the clipboard's code goes straight into the box's own node, like a typed one, and is kept nowhere
+   * else. A clipboard the browser will not hand over is said in words.
+   */
+  const paste = async (): Promise<void> => {
+    if (off || pasting) return;
+    const field = fields[0];
+    let text: string;
+    setPasting(true);
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      setFailure(PASTE_UNAVAILABLE_WORDS);
+      return;
+    } finally {
+      setPasting(false);
+    }
+    const code = pastedCode(text);
+    const node = field === undefined ? undefined : nodes.current.get(field.key);
+    if (field === undefined || node === undefined || code === undefined) return;
+    node.value = code;
+    setFailure(null);
+    setStates(current => ({ ...current, [field.key]: fieldStateOf(field, code) }));
+  };
+
   /** One account: a button per code key when it makes codes here, else the one "use saved" button. */
   const drawOffer = (offer: InputSavedOffer) => {
     const keys = offerCodes(request, offer);
@@ -457,6 +503,7 @@ function InputForm({
             key={field.key}
             many={many}
             nodes={nodes.current}
+            pad={codeCard}
             onChange={value => setStates(current => ({ ...current, [field.key]: fieldStateOf(field, value) }))}
             onEnter={() => {
               // Enter inside a field sends only when every field is typed.
@@ -467,6 +514,19 @@ function InputForm({
             revealed={revealed[field.key] === true}
           />
         ))}
+        {!codeCard ? null : (
+          <Button
+            busy={pasting}
+            busyLabel="Pasting…"
+            className="min-h-[44px] justify-center"
+            data-input-paste-code=""
+            disabled={off}
+            onClick={() => void paste()}
+            type="button"
+          >
+            Paste code
+          </Button>
+        )}
         {!offersPressEnter(request) ? null : (
           <label className="flex min-h-[44px] items-center gap-2 text-cell text-fg">
             <input
@@ -485,15 +545,17 @@ function InputForm({
         )}
         <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
           {cancel}
-          <button
-            className="kt-btn min-h-[44px] justify-center"
+          <Button
+            busy={sending}
+            busyLabel="Sending…"
+            className="min-h-[44px] justify-center"
             data-input-send=""
-            data-variant="primary"
             disabled={off || !ready}
             type="submit"
+            variant="primary"
           >
-            {sending ? 'Sending…' : 'Send'}
-          </button>
+            Send
+          </Button>
         </div>
       </form>
     </div>
@@ -577,7 +639,7 @@ function SealedPasteSection({
   return (
     <div className="flex min-w-0 flex-col gap-2" data-input-paste="">
       <dl
-        className="m-0 grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-control border border-border-strong bg-surface-2 p-3 text-ui"
+        className="m-0 grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-panel border border-border-strong bg-surface-2 p-panel text-ui"
         data-input-paste-route=""
       >
         <dt className="text-faint">Copy</dt>
@@ -626,16 +688,18 @@ function SealedPasteSection({
       <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
         {ended ? null : cancel}
         {ended ? null : (
-          <button
-            className="kt-btn min-h-[44px]"
+          <Button
+            busy={sending}
+            busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
+            className="min-h-[44px]"
             data-input-allow=""
-            data-variant={replacing ? 'danger' : 'primary'}
             disabled={off}
             onClick={() => void allow()}
             type="button"
+            variant={replacing ? 'danger' : 'primary'}
           >
-            {sending ? (replacing ? 'Replacing…' : 'Pasting…') : allowWords(request)}
-          </button>
+            {allowWords(request)}
+          </Button>
         )}
       </div>
     </div>
@@ -645,7 +709,7 @@ function SealedPasteSection({
 export function InputCard({
   request,
   client,
-  agentName = 'The ferret',
+  agentName: namedAgent,
   now: fixedNow,
   onDone,
   onRefresh,
@@ -680,9 +744,12 @@ export function InputCard({
     hold.current?.(holding, holding || settled === null ? undefined : settled);
   }, [holding, settled]);
 
+  const agentName = namedAgent ?? 'The ferret';
   const blocked = sendBlock(request, now);
   const facts = factsOf(request);
   const title = titleWords(request, agentName);
+  // One code and nothing else: the card is the number pad under one line (site, account, ferret, time left).
+  const codeCard = isCodeCard(request);
 
   const cancel = async (): Promise<void> => {
     setCancelling(true);
@@ -699,15 +766,16 @@ export function InputCard({
   };
 
   const cancelButton = (
-    <button
-      className="kt-btn min-h-[44px]"
+    <Button
+      busy={cancelling}
+      busyLabel="Cancelling…"
+      className="min-h-[44px]"
       data-input-cancel=""
-      disabled={cancelling}
       onClick={() => void cancel()}
       type="button"
     >
       Cancel request
-    </button>
+    </Button>
   );
 
   return (
@@ -720,19 +788,25 @@ export function InputCard({
     >
       <header className="flex items-baseline gap-x-2">
         {/* The title and the target wrap among themselves; the time left keeps its own column, never a line of its own. */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
-          {embedded ? null : (
-            <h3 className="m-0 min-w-0 text-row font-semibold text-fg" data-input-title="" id={headingId}>
-              {title}
-            </h3>
-          )}
-          <p className="m-0 text-cell text-muted">
-            Goes to{' '}
-            <code className="mono text-fg" data-input-target="">
-              {targetRef(request)}
-            </code>
+        {codeCard ? (
+          <p className="m-0 min-w-0 flex-1 break-words text-cell font-semibold text-fg" data-input-code-line="">
+            {codeLineParts(request, namedAgent ?? request.sessionId).join(' · ')}
           </p>
-        </div>
+        ) : (
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
+            {embedded ? null : (
+              <h3 className="m-0 min-w-0 text-row font-semibold text-fg" data-input-title="" id={headingId}>
+                {title}
+              </h3>
+            )}
+            <p className="m-0 text-cell text-muted">
+              Goes to{' '}
+              <code className="mono text-fg" data-input-target="">
+                {targetRef(request)}
+              </code>
+            </p>
+          </div>
+        )}
         <span className="shrink-0 whitespace-nowrap text-meta text-faint" data-input-expiry="">
           {/* No time left to count once the request is over, however it ended and before any refresh says so. */}
           {settled !== null || pasteEnded || (request.state !== 'pending' && request.state !== 'delivering')
@@ -743,79 +817,85 @@ export function InputCard({
         </span>
       </header>
 
-      <div
-        className="flex min-w-0 flex-col gap-1 rounded-control border border-border-strong bg-surface-2 p-3"
-        data-input-facts=""
-      >
-        {facts === undefined ? (
-          <p className="m-0 text-ui text-warn" data-input-observing="" role="status">
-            {blocked ?? 'Ferretry is looking at the target again'}…
-          </p>
-        ) : (
-          <>
-            <p className="m-0 text-ui font-semibold text-fg">
-              <span className="mono text-row" data-input-program="">
-                {facts.program}
-              </span>{' '}
-              {facts.verb}
-              {facts.echo === undefined ? null : (
-                <span className="font-normal text-muted" data-input-echo="">
-                  {' '}
-                  · {facts.echo}
-                </span>
-              )}
+      {codeCard ? null : (
+        <div
+          className="flex min-w-0 flex-col gap-1 rounded-panel border border-border-strong bg-surface-2 p-panel"
+          data-input-facts=""
+        >
+          {facts === undefined ? (
+            <p className="m-0 text-ui text-warn" data-input-observing="" role="status">
+              {blocked ?? 'Ferretry is looking at the target again'}…
             </p>
-            {facts.promptLine === undefined ? null : (
-              <code className="mono block min-w-0 break-words text-cell text-fg" data-input-prompt-line="">
-                {facts.promptLine}
-              </code>
-            )}
-          </>
-        )}
-        {facts?.promptLine !== undefined && facts.promptLine.trim() === request.prompt.trim() ? null : (
-          <p className="m-0 text-meta text-faint" data-input-agent-says="">
-            {agentName} says: “{request.prompt}”
+          ) : (
+            <>
+              <p className="m-0 text-ui font-semibold text-fg">
+                <span className="mono text-row" data-input-program="">
+                  {facts.program}
+                </span>{' '}
+                {facts.verb}
+                {facts.echo === undefined ? null : (
+                  <span className="font-normal text-muted" data-input-echo="">
+                    {' '}
+                    · {facts.echo}
+                  </span>
+                )}
+              </p>
+              {facts.promptLine === undefined ? null : (
+                <code className="mono block min-w-0 break-words text-cell text-fg" data-input-prompt-line="">
+                  {facts.promptLine}
+                </code>
+              )}
+            </>
+          )}
+          {facts?.promptLine !== undefined && facts.promptLine.trim() === request.prompt.trim() ? null : (
+            <p className="m-0 text-meta text-faint" data-input-agent-says="">
+              {agentName} says: “{request.prompt}”
+            </p>
+          )}
+        </div>
+      )}
+
+      {[
+        ...new Map(
+          [request.risk, ...(request.risks ?? [])].filter(risk => risk !== undefined).map(risk => [risk.reason, risk]),
+        ).values(),
+      ].map(risk =>
+        risk === undefined ||
+        // A paste card says "you type nothing" once, below: the generic green hidden-typing line is not repeated on it.
+        (request.source !== undefined && risk.level === 'green') ? null : replacesSecret(request) ? (
+          // Overwriting a secret cannot be undone: said loudly, in its own box, and the approval below is a destructive one.
+          <div
+            className="flex gap-2 rounded-panel border border-err bg-surface-2 p-panel text-ui font-semibold text-err"
+            key={risk.reason}
+            data-input-replace=""
+            data-input-risk={risk.level}
+            role="alert"
+          >
+            <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={16} />
+            <span>{risk.reason}</span>
+          </div>
+        ) : risk.level === 'amber' ? (
+          // The daemon could not promise the value was never seen: a warning the owner must be able to notice, never footer help.
+          <div
+            className="flex gap-2 rounded-panel border border-warn bg-warn/10 p-panel text-ui font-semibold text-fg"
+            data-input-risk={risk.level}
+            key={risk.reason}
+            data-input-warning=""
+            role="status"
+          >
+            <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
+            <span>{risk.reason}</span>
+          </div>
+        ) : (
+          <p
+            key={risk.reason}
+            className={`m-0 text-cell ${risk.level === 'red' ? 'text-err font-semibold' : 'text-muted'}`}
+            data-input-risk={risk.level}
+          >
+            {risk.reason}
           </p>
-        )}
-      </div>
-
-      {request.risk === undefined ||
-      // A paste card says "you type nothing" once, below: the generic green hidden-typing line is not repeated on it.
-      (request.source !== undefined && request.risk.level === 'green') ? null : replacesSecret(request) ? (
-        // Overwriting a secret cannot be undone: said loudly, in its own box, and the approval below is a destructive one.
-        <div
-          className="flex gap-2 rounded-control border border-err bg-surface-2 p-3 text-ui font-semibold text-err"
-          data-input-replace=""
-          data-input-risk={request.risk.level}
-          role="alert"
-        >
-          <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={16} />
-          <span>{request.risk.reason}</span>
-        </div>
-      ) : request.risk.level === 'amber' ? (
-        // The daemon could not promise the value was never seen: a warning the owner must be able to notice, never footer help.
-        <div
-          className="flex gap-2 rounded-control border border-warn bg-warn/10 p-3 text-ui font-semibold text-fg"
-          data-input-risk={request.risk.level}
-          data-input-warning=""
-          role="status"
-        >
-          <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
-          <span>{request.risk.reason}</span>
-        </div>
-      ) : (
-        <p className="m-0 text-cell text-muted" data-input-risk={request.risk.level}>
-          {request.risk.reason}
-        </p>
+        ),
       )}
-      {request.lock === undefined ? null : (
-        <p className="m-0 text-meta text-muted" data-input-lock="">
-          Hidden from the ferret for{' '}
-          {request.lock.seconds >= 60 ? `${Math.round(request.lock.seconds / 60)} min` : `${request.lock.seconds} s`}{' '}
-          after you type.
-        </p>
-      )}
-
       {settled !== null ? (
         <>
           <p className="m-0 text-ui text-fg" data-input-settled="" role="status">
@@ -853,12 +933,12 @@ export function InputCard({
         </>
       ) : (
         <>
-          {blocked !== undefined && facts !== undefined ? (
+          {blocked !== undefined && (facts !== undefined || codeCard) ? (
             <p className="m-0 text-meta text-warn" data-input-blocked="" role="status">
               {blocked}
             </p>
           ) : null}
-          {request.pictured === true && request.target.kind === 'page' ? (
+          {request.pictured === true && request.target.kind === 'page' && !codeCard ? (
             <FieldShot client={client} fields={fields} request={request} />
           ) : null}
           <InputForm
@@ -891,6 +971,9 @@ export function InputCard({
                 }
               : {})}
           />
+          {request.pictured === true && request.target.kind === 'page' && codeCard ? (
+            <FoldedFieldShot client={client} fields={fields} request={request} />
+          ) : null}
           {problem === null ? null : (
             <p className="m-0 text-meta text-err" data-input-cancel-failure="" role="alert">
               {problem}

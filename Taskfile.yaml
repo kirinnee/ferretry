@@ -39,6 +39,31 @@ tasks:
     cmds:
       - ./scripts/ci/quick.sh
 
+  train:install:
+    desc: 'Install the merge-train cutter on this machine: its build worktree and the 10-minute systemd timer (the owner runs it once)'
+    cmds:
+      - ./scripts/train/install.sh
+
+  train:status:
+    desc: Show where the merge train is (add -- --pr <n> for one pull request, -- --dry-run to be sure nothing is written)
+    cmds:
+      - bun scripts/train/train.ts status {{.CLI_ARGS}}
+
+  ci:prove:
+    desc: Prove the head commit locally (hooks + the scoped unit set) and record a Local-Proof trailer in it
+    cmds:
+      - ./scripts/ci/local-proof.sh
+
+  pr:ready:
+    desc: 'Mark a pull request ready for the merge train (needs a local proof): task pr:ready -- <number>'
+    cmds:
+      - ./scripts/local/pr-label.sh ready {{.PR | default .CLI_ARGS}}
+
+  pr:reviewing:
+    desc: 'Mark a review round started on a pull request: task pr:reviewing -- <number>'
+    cmds:
+      - ./scripts/local/pr-label.sh reviewing {{.PR | default .CLI_ARGS}}
+
   setup:
     desc: Install locked workspace dependencies
     cmds:
@@ -164,6 +189,16 @@ tasks:
     desc: Run the non-blocking realworld suite (machine-dependent timing, memory and rate claims)
     cmds:
       - ./scripts/test/swept.sh bun test --config=bunfig.realworld.toml --timeout 120000
+
+  bench:fyh:
+    desc: 'Run the Ferretry harness benchmark: fake-provider path by default; the real matrix needs FY_REALWORLD=1 and named runtimes (FY_BENCH_RUNTIMES). Flags after --, e.g. -- --baseline --out dir'
+    cmds:
+      - bun scripts/bench/ferretry-harness.ts {{if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}--fake{{end}}
+
+  test:stealth:
+    desc: 'Score the browser against public bot-check pages through the real launcher (network and a display; not in task test). Flags after --, e.g. -- --modes headless --runs 1 --label stock-5.0'
+    cmds:
+      - bun packages/plugins/browsers/tests/realworld/stealth/run.ts {{.CLI_ARGS}}
 
   test:coverage:
     desc: Run every coverage-capable suite with coverage

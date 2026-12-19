@@ -1,0 +1,365 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
+import { nodeFs, type HostFs } from '../../../kernel/host/index.ts';
+import { rootsPortFor } from '../../../kernel/host/roots.ts';
+import { installPinnedArchive, unpackPinnedArchive } from '../../contract/index.ts';
+
+const parents: string[] = [];
+afterEach(async () => {
+  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+});
+
+const MEMBER = 'pkg/bin/tool';
+const hex = async (bytes: Uint8Array) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource)), b =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+
+/** The real system `tar`, the way the production spawn port runs it: bytes in on stdin, bytes out. */
+async function runBytes(program: string, args: readonly string[], options?: { stdin?: Uint8Array | string }) {
+  const child = Bun.spawn([program, ...args], {
+    stdin: (options?.stdin ?? new Uint8Array()) as Uint8Array,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).arrayBuffer(),
+    child.exited,
+  ]);
+  return {
+    exitCode,
+    signal: null,
+    stdout: new Uint8Array(stdout),
+    stderr: new Uint8Array(stderr),
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  };
+}
+
+/** A tar.gz built by the real `tar` from the files `plant` puts under `pkg/`. */
+async function archiveOf(plant: (root: string) => Promise<void>): Promise<Uint8Array> {
+  const parent = await mkdtemp(join(tmpdir(), 'fy-archive-'));
+  parents.push(parent);
+  await mkdir(join(parent, 'pkg/bin'), { recursive: true });
+  await plant(parent);
+  const made = await runBytes('tar', ['-czf', '-', '-C', parent, 'pkg']);
+  expect(made.exitCode).toBe(0);
+  return made.stdout;
+}
+
+async function world(archive: Uint8Array, wrap: (fs: HostFs) => HostFs = fs => fs) {
+  const parent = await mkdtemp(join(tmpdir(), 'fy-pinned-'));
+  parents.push(parent);
+  const home = join(parent, 'home');
+  await mkdir(join(home, 'state'), { recursive: true, mode: 0o700 });
+  const roots = rootsPortFor(
+    wrap(nodeFs(() => crypto.randomUUID())),
+    { home, plugin: 'tool', worktrees: `${home}-w` },
+    ['downloads'],
+    () => undefined,
+  );
+  const destination = roots.root('downloads').resolve('tool/1.0/bin/tool');
+  if (!destination.ok) throw new Error('unplaceable');
+  const path = destination.value;
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, 'the existing install', { mode: 0o700 });
+  const kernel = {
+    fetch: { request: async () => new Response(archive as unknown as BodyInit) },
+    roots,
+    spawn: { runBytes },
+  } as unknown as Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>;
+  const options = async () => ({
+    label: 'Tool',
+    pin: { url: 'https://releases.example.test/tool.tar.gz', bytes: archive.byteLength, sha256: await hex(archive) },
+    member: MEMBER,
+    destination: path as FencedPath,
+  });
+  return { kernel, path, options };
+}
+
+const UNPACKED = 'could not be unpacked';
+
+describe('the pinned-archive install against real tar and the production downloads root', () => {
+  test('a regular file at the exact member path is published as the program (0700)', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const w = await world(archive);
+    expect(await installPinnedArchive(w.kernel, await w.options())).toEqual({ installed: true });
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+  });
+
+  test('a member that is a DIRECTORY (hash-matched) is refused: its child file is never published over the install', async () => {
+    const archive = await archiveOf(async root => {
+      await mkdir(join(root, MEMBER), { recursive: true });
+      await writeFile(join(root, MEMBER, 'document.txt'), 'a document, not a program');
+    });
+    const w = await world(archive);
+    const done = await installPinnedArchive(w.kernel, await w.options());
+    expect(done).toEqual({ installed: false, sentence: expect.stringContaining(UNPACKED) });
+    expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+  });
+
+  test('a member that is a symlink, or a member the archive does not hold, is refused and the install stays', async () => {
+    const link = await archiveOf(async root => void (await symlink('/etc/hostname', join(root, MEMBER))));
+    const linked = await world(link);
+    expect((await installPinnedArchive(linked.kernel, await linked.options())).installed).toBe(false);
+    expect(await readFile(linked.path, 'utf8')).toBe('the existing install');
+    const empty = await archiveOf(async root => void (await writeFile(join(root, 'pkg/bin/other'), 'x')));
+    const absent = await world(empty);
+    expect((await installPinnedArchive(absent.kernel, await absent.options())).installed).toBe(false);
+    expect(await readFile(absent.path, 'utf8')).toBe('the existing install');
+  });
+
+  test('a candidate is run from its own path first: an accepted one is promoted, a refused one never touches the install and is removed', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const w = await world(archive);
+    const roots = w.kernel.roots.root('downloads');
+    const place = roots.resolve('tool/1.0/candidate/bin/tool');
+    if (!place.ok) throw new Error('unplaceable');
+    const candidatePath = place.value;
+    const seen: { path: string; text: string; mode: number; installNow: string }[] = [];
+    const gate = (answer: boolean) => ({
+      path: candidatePath,
+      refusal: 'The candidate was refused.',
+      accept: async (path: string) => {
+        seen.push({
+          path,
+          text: await readFile(path, 'utf8'),
+          mode: (await stat(path)).mode & 0o777,
+          installNow: await readFile(w.path, 'utf8'),
+        });
+        return answer;
+      },
+    });
+    const refused = await installPinnedArchive(w.kernel, { ...(await w.options()), candidate: gate(false) });
+    expect(refused).toEqual({ installed: false, sentence: 'The candidate was refused.' });
+    expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+    expect(await stat(candidatePath).catch(() => undefined)).toBeUndefined();
+    const accepted = await installPinnedArchive(w.kernel, { ...(await w.options()), candidate: gate(true) });
+    expect(accepted).toEqual({ installed: true });
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+    expect(await stat(candidatePath).catch(() => undefined)).toBeUndefined();
+    expect(seen).toEqual([
+      { path: candidatePath, text: 'real program', mode: 0o700, installNow: 'the existing install' },
+      { path: candidatePath, text: 'real program', mode: 0o700, installNow: 'the existing install' },
+    ]);
+  });
+
+  test('a directory sync that fails AFTER the rename reports the install that happened, not a failure over a replaced file', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    let target = '';
+    const eio = Object.assign(new Error('EIO: i/o error, fsync'), { code: 'EIO' });
+    type Folder = Awaited<ReturnType<HostFs['openDirectory']>>;
+    const failing = (folder: Folder): Folder => ({
+      ...folder,
+      openChild: async (...args) => {
+        const child = await folder.openChild(...args);
+        return { ...child, folder: failing(child.folder) };
+      },
+      sync: async () => {
+        // The folder sync that follows the rename: the destination already holds the new bytes.
+        if ((await readFile(target, 'utf8').catch(() => '')) === 'real program') throw eio;
+        await folder.sync();
+      },
+    });
+    const w = await world(archive, fs => ({
+      ...fs,
+      openDirectory: async path => failing(await fs.openDirectory(path)),
+    }));
+    target = w.path;
+    expect(await installPinnedArchive(w.kernel, await w.options())).toEqual({ installed: true });
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+  });
+
+  test('a publish that fails before the rename, leaving the old file, is still a failure', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const w = await world(archive, fs => ({
+      ...fs,
+      openDirectory: async () => {
+        throw Object.assign(new Error('EIO: i/o error, open'), { code: 'EIO' });
+      },
+    }));
+    const done = await installPinnedArchive(w.kernel, await w.options());
+    expect(done.installed).toBe(false);
+    expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+  });
+
+  test('a write that fails BEFORE the rename is a failure even when the old file already holds the same bytes at a non-executable mode', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const eio = Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' });
+    const w = await world(archive, fs => ({
+      ...fs,
+      // The new temporary file's write: the step before the rename.
+      writeNew: async () => {
+        throw eio;
+      },
+    }));
+    await writeFile(w.path, 'real program');
+    await chmod(w.path, 0o600);
+    const done = await installPinnedArchive(w.kernel, await w.options());
+    expect(done.installed).toBe(false);
+    expect((await stat(w.path)).mode & 0o777).toBe(0o600);
+  });
+});
+
+/**
+ * A ustar archive written byte by byte, so the test controls what `tar` cannot be made to create: absolute names, `..`
+ * components, links, a fifo, a device. `size` is the length of `content` for a file.
+ */
+interface Raw {
+  readonly name: string;
+  readonly type?: '0' | '1' | '2' | '3' | '4' | '5' | '6';
+  readonly content?: string;
+  readonly link?: string;
+}
+function ustar(entries: readonly Raw[]): Uint8Array {
+  const blocks: Uint8Array[] = [];
+  const field = (header: Uint8Array, at: number, length: number, value: string) =>
+    header.set(new TextEncoder().encode(value).subarray(0, length), at);
+  for (const entry of entries) {
+    const data = new TextEncoder().encode(entry.content ?? '');
+    const header = new Uint8Array(512);
+    field(header, 0, 100, entry.name);
+    field(header, 100, 8, `${(entry.type === '5' ? 0o755 : 0o644).toString(8).padStart(7, '0')}\0`);
+    field(header, 108, 8, '0000000\0');
+    field(header, 116, 8, '0000000\0');
+    field(header, 124, 12, `${data.byteLength.toString(8).padStart(11, '0')}\0`);
+    field(header, 136, 12, '00000000000\0');
+    field(header, 148, 8, '        ');
+    field(header, 156, 1, entry.type ?? '0');
+    field(header, 157, 100, entry.link ?? '');
+    field(header, 257, 6, 'ustar\0');
+    field(header, 263, 2, '00');
+    const sum = header.reduce((total, byte) => total + byte, 0);
+    field(header, 148, 8, `${sum.toString(8).padStart(6, '0')}\0 `);
+    blocks.push(header);
+    if (data.byteLength > 0) {
+      const padded = new Uint8Array(Math.ceil(data.byteLength / 512) * 512);
+      padded.set(data);
+      blocks.push(padded);
+    }
+  }
+  blocks.push(new Uint8Array(1024));
+  const out = new Uint8Array(blocks.reduce((total, block) => total + block.byteLength, 0));
+  let at = 0;
+  for (const block of blocks) {
+    out.set(block, at);
+    at += block.byteLength;
+  }
+  return Bun.gzipSync(out as unknown as Uint8Array<ArrayBuffer>);
+}
+
+describe('the pinned-archive TREE unpack against real tar and a real folder (review finding 3)', () => {
+  const LIMITS = { totalBytes: 4_096, memberBytes: 2_048 };
+  async function place(archive: Uint8Array) {
+    const parent = await mkdtemp(join(tmpdir(), 'fy-tree-'));
+    parents.push(parent);
+    const destination = join(parent, 'stage');
+    await mkdir(destination);
+    const kernel = {
+      fetch: { request: async () => new Response(archive as unknown as BodyInit) },
+      spawn: { runBytes },
+    } as unknown as Pick<KernelPorts, 'fetch' | 'spawn'>;
+    const run = async (limits = LIMITS) =>
+      await unpackPinnedArchive(kernel, {
+        label: 'Tool',
+        pin: {
+          url: 'https://releases.example.test/tool.tar.gz',
+          bytes: archive.byteLength,
+          sha256: await hex(archive),
+        },
+        members: ['top/bin/tool', 'top/lib'],
+        destination: destination as FencedPath,
+        strip: 1,
+        limits,
+      });
+    return { parent, destination, run };
+  }
+  const entries = async (dir: string): Promise<string[]> =>
+    (await readdir(dir, { recursive: true }).catch(() => [])).sort();
+  const REFUSED = { installed: false, sentence: 'The Tool release could not be unpacked.' };
+  const GOOD: readonly Raw[] = [
+    { name: 'top/', type: '5' },
+    { name: 'top/bin/', type: '5' },
+    { name: 'top/bin/tool', content: 'program' },
+    { name: 'top/lib/', type: '5' },
+    { name: 'top/lib/a.js', content: 'module' },
+    { name: 'top/unrelated/big', content: 'not extracted and not counted' },
+  ];
+
+  test('regular files and folders under the named members are extracted (and the rest of the archive is not)', async () => {
+    const w = await place(ustar(GOOD));
+    expect(await w.run()).toEqual({ installed: true });
+    expect(await entries(w.destination)).toEqual(['bin', 'bin/tool', 'lib', 'lib/a.js']);
+    expect(await readFile(join(w.destination, 'bin/tool'), 'utf8')).toBe('program');
+  });
+
+  test.each<[string, Raw]>([
+    ['a symlink', { name: 'top/lib/link', type: '2', link: '/etc/passwd' }],
+    ['a hard link', { name: 'top/lib/hard', type: '1', link: 'top/bin/tool' }],
+    ['a character device', { name: 'top/lib/null', type: '3' }],
+    ['a block device', { name: 'top/lib/disk', type: '4' }],
+    ['a fifo', { name: 'top/lib/pipe', type: '6' }],
+    ['a name that climbs out', { name: 'top/lib/../../escape', content: 'x' }],
+    ['a name that leaves the members', { name: 'top/lib/../other', content: 'x' }],
+    ['a member over the per-member cap', { name: 'top/lib/big', content: 'x'.repeat(2_049) }],
+  ])('%s is refused before anything is extracted and nothing lands on disk', async (_name, bad) => {
+    const w = await place(ustar([...GOOD, bad]));
+    expect(await w.run()).toEqual(REFUSED);
+    expect(await entries(w.destination)).toEqual([]);
+    expect(await entries(w.parent)).toEqual(['stage']);
+  });
+
+  test('members that together pass the total cap are refused with nothing extracted, and the cap is the caller’s', async () => {
+    const big = ustar([
+      { name: 'top/bin/tool', content: 'x'.repeat(2_000) },
+      { name: 'top/lib/a', content: 'x'.repeat(2_000) },
+      { name: 'top/lib/b', content: 'x'.repeat(200) },
+    ]);
+    const w = await place(big);
+    expect(await w.run()).toEqual(REFUSED);
+    expect(await entries(w.destination)).toEqual([]);
+    expect(await w.run({ totalBytes: 4_200, memberBytes: 2_048 })).toEqual({ installed: true });
+    expect(await entries(w.destination)).toEqual(['bin', 'bin/tool', 'lib', 'lib/a', 'lib/b']);
+  });
+
+  test('a member the archive does not hold is refused', async () => {
+    const w = await place(ustar([{ name: 'top/lib/a.js', content: 'module' }]));
+    expect(await w.run()).toEqual(REFUSED);
+  });
+});
+
+describe('the tree unpack and a name tar itself does not select', () => {
+  test('an absolute name is not one of the members, so real tar never extracts it and nothing is written outside the destination', async () => {
+    const archive = ustar([
+      { name: 'top/lib/a.js', content: 'module' },
+      { name: '/top/lib/abs', content: 'x' },
+    ]);
+    const parent = await mkdtemp(join(tmpdir(), 'fy-tree-'));
+    parents.push(parent);
+    await mkdir(join(parent, 'stage'));
+    const kernel = {
+      fetch: { request: async () => new Response(archive as unknown as BodyInit) },
+      spawn: { runBytes },
+    } as unknown as Pick<KernelPorts, 'fetch' | 'spawn'>;
+    expect(
+      await unpackPinnedArchive(kernel, {
+        label: 'Tool',
+        pin: {
+          url: 'https://releases.example.test/tool.tar.gz',
+          bytes: archive.byteLength,
+          sha256: await hex(archive),
+        },
+        members: ['top/lib'],
+        destination: join(parent, 'stage') as FencedPath,
+        strip: 1,
+        limits: { totalBytes: 4_096, memberBytes: 2_048 },
+      }),
+    ).toEqual({ installed: true });
+    expect((await readdir(join(parent, 'stage'), { recursive: true })).sort()).toEqual(['lib', 'lib/a.js']);
+    expect((await stat('/top').catch(() => undefined))?.isDirectory()).toBeUndefined();
+  });
+});

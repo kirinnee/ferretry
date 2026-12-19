@@ -13,8 +13,8 @@ set -euo pipefail
 #   preflight [--kind homebrew|nix-profile|standalone|manual]   tools, versions, release, disk; creates the notes file
 #   baseline  --asks-open N [--answered-ask TEXT]               what v4 holds now (names, ids, lanes, panes; no secrets)
 #   quiet     --owner-confirmed                                 prove no pane writes, stop the v4 daemon, prove it again
-#   backup    --owner-yes                                       mv H B
-#   convert                                                     converter dry run, then the real run
+#   backup    --owner-yes                                       converter dry run on H (nothing moved), then mv H B
+#   convert                                                     the converter real run (the dry run passed in backup)
 #   install   [--rehearsal-build DIR]                           put v5 programs in place (never starts the daemon)
 #   start                                                       fyd --check, one deliberate daemon start, then config check
 #   verify                                                      compare v5 with the baseline, print a table, fy doctor
@@ -155,6 +155,8 @@ fy4() { orig_env "$(resolve "$(note_get ORIG_PATH)" fy)" "$@"; }
 # fy of v5: its PATH, no FY_URL (it talks to the v5 daemon); `pinned` adds the dummy address so nothing starts a daemon.
 v5_fy() { resolve "$(v5_path)" fy; }
 v5_fyd() { resolve "$(v5_path)" fyd; }
+# The SHA-256 of a file, first 12 hex digits (the id-list hashes verify prints; no value is ever hashed here).
+sha256_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-12; }
 fy5() { fy_pin "$(v5_path)" - "$(v5_fy)" "$@"; }
 fy5_pinned() { fy_pin "$(v5_path)" "${PIN_URL}" "$(v5_fy)" "$@"; }
 fyd5_pinned() { fy_pin "$(v5_path)" "${PIN_URL}" "$(v5_fyd)" "$@"; }
@@ -259,6 +261,9 @@ version_of() {
 # The same, with the recorded home and port pinned (v5 programs: their PATH; v4 programs: the original PATH and FY_URL).
 v5_version() { version_of fy_pin "$(v5_path)" - "$1"; }
 v4_version_of() { version_of orig_env "$1"; }
+# The v4 line this converter reads: 4.291.10 or later of 4.291.x, or any 4.296.x (the line the owner's machine runs; v4 is
+# frozen there until the cutover, so no v4 release changes a stored file). One pattern, so every check agrees.
+V4_LINE_RE='^4\.(291|296)\.'
 
 # macOS: drop the quarantine attribute from a file. An absent attribute is expected (exit 1 of the probe), not an error.
 unquarantine() {
@@ -282,7 +287,7 @@ preflight)
   # EVERY external tool a later phase calls, so a missing one stops here and not at verify, after the backup. (nix, brew, curl and
   # xattr are optional and each checked where it is used.)
   missing_tools=""
-  for tool in bash jq tmux bun git awk basename cat chmod cmp comm cp date df dirname du env find grep ls mkdir mktemp mv rm sed sleep sort tail tr uname wc; do
+  for tool in bash jq tmux bun git awk basename cat chmod cmp comm cp date df dirname du env find grep ls mkdir mktemp mv rm sed sleep sort stat tail tr uname wc; do
     command -v "${tool}" >/dev/null || missing_tools="${missing_tools:+${missing_tools}, }${tool}"
   done
   [ -z "${missing_tools}" ] || fail "not on PATH: ${missing_tools}; install them and run preflight again"
@@ -303,15 +308,15 @@ preflight)
   done
   [ -d "${H}" ] || fail "no Ferretry home at ${H}"
   [ -f "${H}/layout-version" ] || fail "${H} has no layout-version: it is not a v4 home (a v5 home has none)"
-  [ "$(cat "${H}/layout-version")" = 2 ] || fail "${H}/layout-version is not 2: the converter reads layout 2 of 4.291.x only"
+  [ "$(cat "${H}/layout-version")" = 2 ] || fail "${H}/layout-version is not 2: the converter reads layout 2 of 4.291.x and 4.296.x only"
 
   v4_fy="$(command -v fy)" || fail "fy is not on PATH"
   v4_fyd="$(command -v fyd)" || fail "fyd is not on PATH"
   v4_worker=""
   if worker="$(command -v fyd-browser-worker)"; then v4_worker="${worker}"; fi # absent on a very old install: expected
   v4_version="$(version_of "${v4_fy}")" || fail "'${v4_fy} --version' printed no version"
-  [[ ${v4_version} =~ ^4\.291\.([0-9]+)$ ]] || fail "fy is ${v4_version}; the converter needs 4.291.10 or later of 4.291.x (bring v4 up first, by the install kind)"
-  [ "${BASH_REMATCH[1]}" -ge 10 ] || fail "fy is ${v4_version}; 4.291.10 is the first v4 that refuses the jump to 5.x without --major: update to it first (never 'fy daemon update --yes' bare)"
+  [[ ${v4_version} =~ ^4\.(291|296)\.([0-9]+)$ ]] || fail "fy is ${v4_version}; the converter needs 4.291.10 or later of 4.291.x, or 4.296.x (bring v4 up first, by the install kind)"
+  [ "${BASH_REMATCH[1]}" = 296 ] || [ "${BASH_REMATCH[2]}" -ge 10 ] || fail "fy is ${v4_version}; 4.291.10 is the first v4 that refuses the jump to 5.x without --major: update to it first (never 'fy daemon update --yes' bare)"
 
   # The converter and the programs come from ONE released tag, which is the checkout this script lives in.
   src="$(git -C "${CONVERTER_DIR}" rev-parse --show-toplevel)" || fail "this script is not inside a git checkout"
@@ -478,6 +483,18 @@ baseline)
   jq -r '[.secrets[].name] | sort | .[]' <<<"${secret_listing}" >"${base}/secrets.txt"
   secret_listing=""
 
+  # The Claude connector, read from its files (no daemon call): the switch from config/daemon.json, and how many grants are
+  # live (not revoked) in state/connector/connector.json. verify compares both with v5's.
+  connector_on=false
+  if [ -f "${H}/config/daemon.json" ]; then
+    [ "$(jq -r '.connector.enabled // false' "${H}/config/daemon.json" 2>/dev/null || echo false)" = true ] && connector_on=true
+  fi
+  connector_grants=0
+  if [ -f "${H}/state/connector/connector.json" ]; then
+    connector_grants="$(jq '[.grants[] | select(.revokedAt == null)] | length' "${H}/state/connector/connector.json")" || fail "cannot read the v4 connector state (state/connector/connector.json); do not go on. Nothing was changed. Fix it (restore it from your v4 backup, or correct the JSON), or move it aside in the v4 home (mv state/connector/connector.json state/connector/connector.json.damaged) to move WITHOUT the connector's approved apps: Claude then signs in again"
+  fi
+  printf '%s %s\n' "${connector_on}" "${connector_grants}" >"${base}/connector.txt"
+
   note_set BASE "${base}"
   note_set ASKS_OPEN "${asks_open}"
   note_set ASKS_ANSWERED "${answered_ask}"
@@ -527,16 +544,14 @@ quiet)
   queued=""
   emptyq=""
   oddq=""
-  for f in "${H}"/state/sessions/*/agenda-*.pending.json "${H}/fleet/.fy-fleet-apply.lock" "${H}"/fleet/shared/*/.migration-journal; do
+  for f in "${H}"/state/sessions/*/agenda-*.pending.json "${H}"/state/sessions/*/agenda-*.pending "${H}/fleet/.fy-fleet-apply.lock" "${H}"/fleet/shared/*/.migration-journal; do
     if [ -e "${f}" ]; then
       # agenda-changes.pending.json is v4's QUEUE of agenda-change notices for a ferret's next turn end. It is queued
       # state, not an in-flight write: a quiet window has no turns, so it can never drain, and starting v4 does not
-      # drain it. It is not "pending" here; convert carries it into v5's own queue (steps/agenda.ts).
+      # drain it. It is not "pending" here. Nothing of the agenda is carried to v5 (steps/agenda.ts), queue included.
       case "${f}" in
       */agenda-changes.pending.json)
-        # Say what convert will really do with each file (steps/agenda.ts carryChanges): a non-empty queue is carried, an
-        # empty `[]` one is skipped (nothing to carry, so it is NOT counted as carried), and one v5 cannot read is set aside
-        # byte for byte and named in convert's report. Listing all three as "carried" made quiet and convert disagree.
+        # Listed by kind (a non-empty queue, an empty `[]` one, one that is not a list) so the owner sees what is left in v4.
         fname="$(basename "$(dirname "${f}")")"
         qkind="$(jq -r 'if type == "array" then (if length == 0 then "empty" else "queue" end) else "odd" end' "${f}" 2>/dev/null)" || qkind=odd
         case "${qkind}" in
@@ -552,21 +567,24 @@ quiet)
     fi
   done
   if [ -n "${queued}" ]; then
-    say "📝 queued agenda changes (not in flight; convert carries each queue into v5) for:${queued}"
+    say "📝 queued agenda changes (not in flight; not carried: Asks start empty in 5.0) for:${queued}"
     note_set QUEUED_AGENDA_CHANGES "${queued# }"
   fi
   if [ -n "${emptyq}" ]; then
-    say "📝 empty agenda-change queue files (an empty list: nothing to carry; convert skips them and does not count them) for:${emptyq}"
+    say "📝 empty agenda-change queue files (an empty list; nothing to carry) for:${emptyq}"
   fi
   if [ -n "${oddq}" ]; then
-    say "📝 agenda-change queues that are not a readable list (convert cannot carry them: it sets each aside byte for byte and names it in its report) for:${oddq}"
+    say "📝 agenda-change queues that are not a readable list (not carried either) for:${oddq}"
   fi
   if [ "${found}" = 1 ]; then
-    say "⚠️ FOUND: something is pending (names above). Starting v4 for a minute so it can finish, then stopping it again"
+    say "⚠️ pending files (names above). Starting v4 for a minute so it can finish, then stopping it again"
     mark quiet-retry
     orig_env "${v4_fy}" daemon start || fail "'fy daemon start' failed"
     sleep 60
     orig_env "${v4_fy}" daemon stop || fail "'fy daemon stop' failed"
+    if daemon_live; then fail "the retry could not prove v4 stopped (${DAEMON_WHY}); do not run backup"; fi
+    (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts stopped "${H}") || fail "the retry could not prove v4 stopped (daemon lock held or unreadable); do not run backup"
+    say "⚠️ FOUND: something is pending (names above); the retry stopped v4 again"
     fail "pending files were found. The quiet window is NOT established: ask the owner again and rerun quiet (the whole phase). If the same files are listed again, stop and tell the owner"
   fi
   mark quiet
@@ -581,7 +599,20 @@ backup)
   [ "${owner_yes}" = 1 ] || fail "tell the owner: 'I will move ${H} to ${B}; that folder is the backup and stays untouched until you delete it', then pass --owner-yes"
   has_mark quiet || fail "run quiet first"
   rehearsal_phase_guard "${H}"
-  if has_mark backed-up && [ -d "${B}" ] && [ ! -e "${H}" ]; then
+  lease="$(note_get LEASE)"
+  if [ -n "${lease}" ] && { [ -e "${lease}" ] || [ -L "${lease}" ]; }; then
+    interrupted="$(cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts interrupted "${lease}" "${H}" "${B}")" || fail "cannot verify interrupted cutover; all entries kept"
+    if [ -n "${interrupted}" ]; then
+      if [ "$(note_get PANES)" != none ]; then
+        [ -S "${interrupted}/tmux.sock" ] || unreadable "cannot find the interrupted home's tmux socket; all entries kept"
+        quiet_check "${interrupted}/tmux.sock" || fail "interrupted home's panes could not be proven quiet; all entries kept"
+      fi
+      original_mode="$(note_get HOME_MODE)"
+      (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts restore "${lease}" "${B}" "${H}" "${original_mode:-700}") || fail "cannot restore interrupted cutover; all entries kept"
+      fail "interrupted backup restored at ${H}; run preflight again with fresh notes before another backup"
+    fi
+  fi
+  if has_mark backed-up && [ -d "${B}" ] && [ -f "${H}" ]; then
     say "✅ already backed up at ${B}"
     exit 0
   fi
@@ -590,10 +621,45 @@ backup)
   # The quiet phase stopped the daemon; a daemon that is live or UNKNOWN now (restarted since, or never stopped) would keep running on a
   # home that moves under it. Nothing is moved: the quiet window no longer holds, so it is rebuilt from the start.
   if daemon_live; then fail "a daemon is running or may be (${DAEMON_WHY}): the quiet window no longer holds. Nothing was moved and nothing was written: stop that daemon yourself, run quiet again, then run backup again"; fi
+  # The converter's dry run reads H read-only (v4 is stopped and quiet, so the converter accepts it) BEFORE anything moves: a
+  # converter that would refuse or fail is found now, with nothing moved, not after the move.
+  src="$(note_get SRC)"
+  [ "$(git -C "${src}" rev-parse HEAD)" = "$(note_get COMMIT)" ] || fail "the converter checkout moved off the recorded commit. Nothing was moved. Run rollback --owner-yes if v4 must come back, then run preflight again from a fresh checkout"
+  [ -z "$(git -C "${src}" status --porcelain)" ] || fail "the converter checkout has local changes. Nothing was moved: undo them, then run backup again"
+  dry_report="$(dirname "${NOTES}")/v4-v5-dry-run-$(note_get STAMP).json"
+  (cd "${CONVERTER_DIR}" && bun install --frozen-lockfile) || fail "bun install failed in ${CONVERTER_DIR}. Nothing was moved"
+  # v4 owns an exclusive SQLite transaction on daemon.lock. Keep that same exclusion across BOTH phases, including
+  # the dependency-install/restart race, dry pass, verified copy, rename and real conversion. flock is not sufficient.
+  # Both exchanges must stay on H's filesystem even when the notes live on a different mount.
+  lease="$(dirname "${H}")/v4-v5-lease-$(note_get STAMP)"
+  (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts start "${H}" "${lease}") || fail "cannot prove v4 stopped and exclusively locked; nothing was moved. Run quiet again"
+  note_set LEASE "${lease}"
+  trap '(cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts release "${lease}") >/dev/null 2>&1 || true' EXIT
+  if daemon_live; then fail "a daemon restarted (${DAEMON_WHY}); nothing was moved. Run quiet again"; fi
+  note_set HOME_MODE "$(stat -c '%a' "${H}" 2>/dev/null || stat -f '%Lp' "${H}")"
+  say "🔨 converter dry run on ${H} (reads home; writes its report at ${dry_report}; nothing is moved yet)"
+  mark dry-running
+  status=0
+  (cd "${CONVERTER_DIR}" && bun src/main.ts --from "${H}" --to "${B}.dry-target" --original-home "${H}" --cutover-lease "${lease}" --dry-run --report "${dry_report}") || status=$?
+  case "${status}" in
+  0) ;;
+  3) echo "❌ the dry run says a step would not convert (exit 3): read the summary to the owner. NOTHING was moved and v4 is still stopped: run rollback --owner-yes (or fy daemon start with the v4 fy) to bring v4 back, and wait for a fixed converter" >&2 && exit 3 ;;
+  2) echo "❌ the converter refused (exit 2): not a stopped 4.291.x or 4.296.x home, the v4 daemon holds its lock, or the target is not empty. NOTHING was moved" >&2 && exit 2 ;;
+  *) fail "the converter dry run exited ${status}. Nothing was moved" ;;
+  esac
+  [ ! -e "${B}.dry-target" ] || fail "the dry run created ${B}.dry-target: that must never happen"
+  mark dry-run-ok
+  say "⚙️ making and verifying the independent recovery copy (counts, sizes and SHA-256 hashes)"
+  (cd "${CONVERTER_DIR}" && bun src/recovery-copy.ts copy "${H}" "${B}.recovery") || fail "recovery copy failed; nothing was moved"
+  note_set RECOVERY "${B}.recovery"
+  [ ! -e "${B}" ] && [ ! -L "${B}" ] || fail "${B} appeared during backup; nothing was moved"
+  # A chmod failure must happen while the original home is still in place.
+  chmod 700 "${H}" || fail "chmod 700 ${H} failed; nothing was moved"
   mark backing-up
-  mv "${H}" "${B}" || fail "mv ${H} ${B} failed"
-  chmod 700 "${B}" || fail "chmod 700 ${B} failed"
-  mark backed-up
+  # The keeper atomically swaps H with a prepared blocking file, then publishes the displaced home at B.
+  # It restores H under the lock if a later step fails; H is never absent during backup.
+  (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts move "${lease}" "${B}" "${NOTES}") || fail "cutover exclusion was lost or the move failed; inspect the original home before retrying"
+  trap - EXIT # The lease remains held until convert finishes or rollback releases it.
   say "✅ backed up: ${B} (mode 700). Send nothing to any ferret and type into no pane until v5 is started"
   ;;
 
@@ -604,29 +670,21 @@ convert)
   src="$(note_get SRC)"
   has_mark backed-up || fail "run backup first"
   rehearsal_phase_guard "${H}"
-  [ "$(git -C "${src}" rev-parse HEAD)" = "$(note_get COMMIT)" ] || fail "the converter checkout moved off the recorded commit"
+  [ "$(git -C "${src}" rev-parse HEAD)" = "$(note_get COMMIT)" ] || fail "the converter checkout moved off the recorded commit: run rollback --owner-yes, then preflight again from a fresh checkout"
   [ -z "$(git -C "${src}" status --porcelain)" ] || fail "the converter checkout has local changes"
-  [ ! -e "${H}" ] || fail "${H} exists: the converter writes a new home"
-  dry_report="$(dirname "${NOTES}")/v4-v5-dry-run-$(note_get STAMP).json"
   (cd "${CONVERTER_DIR}" && bun install --frozen-lockfile) || fail "bun install failed in ${CONVERTER_DIR}"
-
-  say "🔨 converter dry run (creates and changes no home)"
-  mark dry-running
-  status=0
-  (cd "${CONVERTER_DIR}" && bun src/main.ts --from "${B}" --to "${H}" --dry-run --report "${dry_report}") || status=$?
-  case "${status}" in
-  0) ;;
-  3) echo "❌ the dry run says a step would not convert (exit 3): read the summary to the owner; nothing was changed" >&2 && exit 3 ;;
-  2) echo "❌ the converter refused (exit 2): not a stopped 4.291.x home, the v4 daemon holds its lock, or the target is not empty" >&2 && exit 2 ;;
-  *) fail "the converter dry run exited ${status}" ;;
-  esac
-  mark dry-run-ok
-  [ ! -e "${H}" ] || fail "the dry run created ${H}: that must never happen"
+  has_mark dry-run-ok || fail "the converter dry run has not passed: run backup first (it dry-runs before anything moves)"
+  lease="$(note_get LEASE)"
+  [ -n "${lease}" ] || fail "no cutover lease recorded; roll back before trying again"
+  (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts check "${lease}" "${B}/daemon.lock") || fail "cutover exclusion was lost; roll back before trying again"
+  # Exchange the placeholder for an already SQLite-locked empty target. A v4 restart at the ORIGINAL path is
+  # refused both between phases (a regular file) and during conversion (the actual v4 lock).
+  (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts prepare "${lease}" "${B}") || fail "cannot reserve the new home under the cutover lock; roll back before trying again"
 
   say "🔨 converter real run"
   mark converting
   status=0
-  (cd "${CONVERTER_DIR}" && bun src/main.ts --from "${B}" --to "${H}") || status=$?
+  (cd "${CONVERTER_DIR}" && bun src/main.ts --from "${B}" --to "${H}" --original-home "${H}" --cutover-lease "${lease}") || status=$?
   case "${status}" in
   0) ;;
   3) echo "❌ the conversion did not finish (exit 3): there is no home.json, v5 refuses it by design. Roll back, or wait for a fixed converter" >&2 && exit 3 ;;
@@ -635,6 +693,7 @@ convert)
   esac
   [ -f "${H}/home.json" ] || fail "exit 0 but ${H}/home.json is missing"
   mark converted
+  (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts release "${lease}") || fail "converted but could not release cutover lease"
   say "✅ converted; report at ${H}.conversion-report.json (show the owner the summary above)"
   ;;
 
@@ -895,13 +954,26 @@ verify)
   # that was BLOCKED (`session.restart_blocked`: its runtime cannot start, a login that needs sign-in) left the old v4
   # harness running untouched and is still queued: a REVIEW naming the login (from `fy ps`), never a FAIL, because v5 goes
   # on trying and restarts it once the owner signs that login in. The owner of a pane comes from the baseline's
-  # terminal-pane.json map; the history is read for event TYPES only.
+  # terminal-pane.json map; the history is read for event TYPES only (and, for an exit, its status).
+  # A restarted ferret whose agent then ended cleanly (exit status 0, or the done marker) has no pane because it is
+  # finished: a REVIEW, not a missing pane. A crash or a vanished pane after the restart stays a FAIL.
   if [ "$(note_get PANES)" = none ]; then
     row "panes" "SKIP" "no live ferret at baseline"
   else
     psock="${H}/state/terminals/tmux.sock"
-    if panes="$(tmux -S "${psock}" list-panes -a -F '#{session_name} #{pane_id}')"; then
-      sort <<<"${panes}" >"${work}/panes.now"
+    # A pane whose agent ENDED stays listed (v5 sets remain-on-exit, so `pane_dead` is 1): only a LIVE row is a pane that is
+    # still there or was restarted. When the last pane is removed the private tmux server exits and answers "no server running"
+    # (or cannot connect to its removed socket): that is no live panes, so the ferrets' exit history decides. Any other read
+    # error is still a FAIL.
+    panes_ok=0
+    if panes="$(tmux -S "${psock}" list-panes -a -F '#{session_name} #{pane_id} #{pane_dead}' 2>"${work}/tmux.err")"; then
+      panes_ok=1
+    elif grep -qE 'no server running|error connecting to .*\(No such file or directory\)' "${work}/tmux.err"; then
+      panes_ok=1
+      panes=""
+    fi
+    if [ "${panes_ok}" = 1 ]; then
+      awk '$3 != 1 {print $1, $2}' <<<"${panes}" | sort >"${work}/panes.now"
       # The last restart event in a ferret's v5 history: restarted, gave_up, blocked, none, or unreadable.
       restart_of() {
         local file="${H}/state/ferrets/$1/history.jsonl" last
@@ -924,7 +996,16 @@ verify)
       login_of() {
         jq -r --arg id "$1" 'first(.[]? | select(.id == $id) | .login // .runtime) // empty' "${work}/ps.json" 2>/dev/null || true
       }
-      kept=0 restarted=0 missing=0 blocked_n=0 gave_up="" blocked="" signins=""
+      # Whether the agent v5 restarted then ended cleanly, so its pane is gone because the work is done: the LAST event that
+      # says how the session stands is `session.completed` or a `session.exited` with status `stopped` (exit status 0; a
+      # crash, a signal or a vanished pane is `failed`), and nothing started or resumed it again after.
+      ended_clean() {
+        local file="${H}/state/ferrets/$1/history.jsonl"
+        [ -f "${file}" ] || return 1
+        jq -rs '[.[] | select(.type | IN("session.restarted", "session.resumed", "session.exited", "session.stopped", "session.completed", "session.failed"))]
+          | last | (.type == "session.completed" or (.type == "session.exited" and .data.status == "stopped"))' "${file}" 2>/dev/null | grep -qx true
+      }
+      kept=0 restarted=0 missing=0 blocked_n=0 exited_n=0 gave_up="" blocked="" exited="" signins=""
       while read -r session pane; do
         [ -n "${session}" ] || continue
         owner="$(awk -F'\t' -v p="${pane}" '$3 == p {print $1; exit}' "${base}/pane-owners.tsv")"
@@ -943,6 +1024,9 @@ verify)
           kept=$((kept + 1))
         elif [ "${how}" = restarted ] && awk -v s="${session}" '$1 == s {found = 1} END {exit !found}' "${work}/panes.now"; then
           restarted=$((restarted + 1))
+        elif [ "${how}" = restarted ] && ended_clean "${owner}"; then
+          exited_n=$((exited_n + 1))
+          exited="${exited}${exited:+, }${owner}"
         else
           missing=$((missing + 1))
         fi
@@ -952,7 +1036,11 @@ verify)
       elif [ "${missing}" -gt 0 ]; then
         row "panes" FAIL "${missing} baseline panes missing (not restarted by v5 either)"
       elif [ -n "${blocked}" ]; then
-        row "panes" REVIEW "$((kept + blocked_n)) baseline panes still present (${blocked_n} not restarted yet: ${blocked}), ${restarted} restarted by v5 in a new pane. Sign each in (${signins}) and v5 restarts them by itself"
+        tail_note=""
+        [ -z "${exited}" ] || tail_note=". Already finished: ${exited} exited cleanly after v5 restarted it (${exited_n} ended, not lost)"
+        row "panes" REVIEW "$((kept + blocked_n)) baseline panes still present (${blocked_n} not restarted yet: ${blocked}), ${restarted} restarted by v5 in a new pane. Sign each in (${signins}) and v5 restarts them by itself${tail_note}"
+      elif [ -n "${exited}" ]; then
+        row "panes" REVIEW "${exited} exited cleanly after v5 restarted it (its history says session.exited with exit status 0, or session.completed): the work is done, not lost. ${kept} baseline panes still present, ${restarted} restarted by v5 in a new pane"
       else
         row "panes" OK "${kept} baseline panes still present, ${restarted} restarted by v5 in a new pane"
       fi
@@ -961,21 +1049,76 @@ verify)
     fi
   fi
 
-  # Board: ids exactly (FAIL), lanes shown to the owner (REVIEW).
-  for s in open closed dropped; do
-    if fy5 board --project all --state "${s}" --all --json >"${work}/board-${s}.raw" && jq -S '{truncated: (.nextCursor != null), cards: ([.cards[] | {id, laneId}] | sort_by(.id))}' "${work}/board-${s}.raw" >"${work}/board-${s}.json"; then
-      if [ "$(jq -c '[.cards[].id]' "${base}/board-${s}.json")" != "$(jq -c '[.cards[].id]' "${work}/board-${s}.json")" ] || [ "$(jq -r '.truncated' "${work}/board-${s}.json")" != false ]; then
-        row "board ${s}: task ids" FAIL "differ from the baseline (or the board is truncated)"
-      elif [ "$(jq -c '.cards' "${base}/board-${s}.json")" != "$(jq -c '.cards' "${work}/board-${s}.json")" ]; then
-        row "board ${s}: task ids" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks"
-        row "board ${s}: lanes" REVIEW "some tasks sit in another lane: show the owner, who decides"
-      else
-        row "board ${s}" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks, same lanes"
-      fi
-    else
-      row "board ${s}" FAIL "v5 'fy board --state ${s}' failed"
+  # Board and Agenda are OFF in 5.0 on purpose (`work` in config/plugins.yaml; owner rule 2026-11-22: they stay off until the loops
+  # redesign), so `fy board` answers exit 69 "turned off". That is not a failure, and nothing here may read the data through a surface
+  # that is off: the carried files are counted instead (the card ids against the v4 baseline, the agenda items against v4's files).
+  board_rc=0
+  fy5 board --project all --state open --all --json >/dev/null 2>&1 || board_rc=$?
+  if [ "${board_rc}" = 69 ]; then
+    : >"${work}/cards.v4"
+    for s in open closed dropped; do jq -r '.cards[].id' "${base}/board-${s}.json" >>"${work}/cards.v4" || fail "cannot read the baseline board (${s})"; done
+    sort -o "${work}/cards.v4" "${work}/cards.v4"
+    # Each carried card is read through the schema the Board itself reads with (a file that only has an id was not kept).
+    : >"${work}/cards.v5"
+    cards_bad=""
+    # Judged by the helper's EXIT STATUS (any nonzero, signals included): stderr is only the detail, so a silent exit 1 or a SIGKILL fails too.
+    cards_rc=0
+    (cd "${CONVERTER_DIR}" && bun src/verify-cards.ts "${H}/state/board/cards") >"${work}/cards.v5" 2>"${work}/cards.err" || cards_rc=$?
+    if [ "${cards_rc}" != 0 ]; then
+      cards_bad="$(head -n 1 "${work}/cards.err")"
+      [ -n "${cards_bad}" ] || cards_bad="the card check exited ${cards_rc} without saying why"
     fi
-  done
+    sort -o "${work}/cards.v5" "${work}/cards.v5"
+    cards_n="$(wc -l <"${work}/cards.v4" | tr -d ' ')"
+    if [ -n "${cards_bad}" ]; then
+      row "cards (Board is off in 5.0)" FAIL "a carried card cannot be read: ${cards_bad}"
+    elif cmp -s "${work}/cards.v4" "${work}/cards.v5"; then
+      cards_ok=1
+      row "cards (Board is off in 5.0)" OK "${cards_n} cards carried, same ids (id-list hash $(sha256_of "${work}/cards.v4"))"
+    else
+      row "cards (Board is off in 5.0)" FAIL "carried card ids differ from the baseline (${cards_n} in v4, $(wc -l <"${work}/cards.v5" | tr -d ' ') in v5)"
+    fi
+    # Agenda: NOT carried. Asks start empty in 5.0 (no importer), so v4's items are counted from v4's own files only to
+    # say what was left in v4's home; none may appear in v5's ledgers (the converter writes none, and v5 reads none).
+    agenda_n=0
+    for d in "$(note_get B)"/state/sessions/* "$(note_get B)"/state/machine-agenda; do
+      f="${d}/agenda.json"
+      [ -e "${f}" ] || f="${d}/attention.json"
+      [ -e "${f}" ] || continue
+      n="$(jq -r '[.entries[]?] | length' "${f}")" || fail "cannot read the v4 agenda ${f}"
+      agenda_n=$((agenda_n + n))
+    done
+    carried_n=0
+    for f in "${H}"/state/asks/ferrets/*/agenda.json; do
+      [ -e "${f}" ] || continue
+      n="$(jq -r '[.entries[]?] | length' "${f}")" || fail "cannot read the agenda ledger ${f}"
+      carried_n=$((carried_n + n))
+    done
+    if [ "${carried_n}" = 0 ]; then
+      agenda_ok=1
+      row "agenda items (Agenda is off in 5.0)" OK "not carried: Asks start empty in 5.0 (${agenda_n} items stay in v4's home)"
+    else
+      row "agenda items (Agenda is off in 5.0)" FAIL "${carried_n} v4 agenda items are in the v5 home, but 5.0 carries none"
+    fi
+    [ "${cards_ok:-0}" = 1 ] && [ "${agenda_ok:-0}" = 1 ] &&
+      board_note="Your ${cards_n} cards were kept. Your ${agenda_n} agenda items were not: Asks start empty in 5.0 (they stay in v4's home). Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you."
+  else
+    # Board: ids exactly (FAIL), lanes shown to the owner (REVIEW).
+    for s in open closed dropped; do
+      if fy5 board --project all --state "${s}" --all --json >"${work}/board-${s}.raw" && jq -S '{truncated: (.nextCursor != null), cards: ([.cards[] | {id, laneId}] | sort_by(.id))}' "${work}/board-${s}.raw" >"${work}/board-${s}.json"; then
+        if [ "$(jq -c '[.cards[].id]' "${base}/board-${s}.json")" != "$(jq -c '[.cards[].id]' "${work}/board-${s}.json")" ] || [ "$(jq -r '.truncated' "${work}/board-${s}.json")" != false ]; then
+          row "board ${s}: task ids" FAIL "differ from the baseline (or the board is truncated)"
+        elif [ "$(jq -c '.cards' "${base}/board-${s}.json")" != "$(jq -c '.cards' "${work}/board-${s}.json")" ]; then
+          row "board ${s}: task ids" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks"
+          row "board ${s}: lanes" REVIEW "some tasks sit in another lane: show the owner, who decides"
+        else
+          row "board ${s}" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks, same lanes"
+        fi
+      else
+        row "board ${s}" FAIL "v5 'fy board --state ${s}' failed"
+      fi
+    done
+  fi
 
   # Logins by name and secrets by NAME (never a value).
   : >"${work}/logins.raw"
@@ -995,11 +1138,38 @@ verify)
     row "secret names" FAIL "v5 'fy secret ls --json' failed, was unreadable, or says the store is not healthy"
   fi
 
+  # The Claude connector, as v5's daemon has it in effect: the live grant count must be the same (Claude stays signed in); the switch is shown to the owner when it differs.
+  if [ -f "${base}/connector.txt" ]; then
+    read -r v4_on v4_grants <"${base}/connector.txt"
+    # What is IN EFFECT, from v5's own daemon (the switch actually on, and the grants it holds): never the files. An edit
+    # held at the move can leave `enabled: true` in config/connector.yaml while the daemon keeps the connector off.
+    if connector_json="$(fy5 connector --json 2>/dev/null)" && jq -e '(.switchedOn | type) == "boolean" and (.grants | type) == "array"' <<<"${connector_json}" >/dev/null 2>&1; then
+      v5_on="$(jq -r '.switchedOn' <<<"${connector_json}")"
+      v5_grants="$(jq '[.grants[] | select(.revokedAt == null)] | length' <<<"${connector_json}")"
+    else
+      v5_on=unknown
+      v5_grants=unreadable
+    fi
+    connector_json=""
+    if [ "${v5_on}" = unknown ]; then
+      row "claude connector" FAIL "v5 'fy connector --json' failed or was unreadable, so what is in effect is unknown: show the owner"
+    elif [ "${v4_grants}" != "${v5_grants}" ]; then
+      row "claude connector" FAIL "live grants: ${v4_grants} in v4, ${v5_grants} in v5 (Claude would have to sign in again)"
+    elif [ "${v4_on}" != "${v5_on}" ]; then
+      row "claude connector" REVIEW "switch: on=${v4_on} in v4, on=${v5_on} in v5 (the converter never carries a block v5 refuses, and a held edit keeps the switch off until the owner confirms it in the app); ${v5_grants} live grants in effect"
+    else
+      row "claude connector" OK "on=${v5_on}, ${v5_grants} live grants, as in v4"
+    fi
+  else
+    row "claude connector" SKIP "no connector baseline (taken before this check existed)"
+  fi
+
   # Asks: the owner's count against v5's list.
   if fy5 ask >"${work}/ask.out"; then
     # Exactly the empty form (one line, "no asks are waiting"), else one header line and one line per ask.
     if [ "$(wc -l <"${work}/ask.out" | tr -d ' ')" = 1 ] && grep -qxE 'no asks are waiting.*' "${work}/ask.out"; then listed=0; else listed=$(($(wc -l <"${work}/ask.out") - 1)); fi
-    if [ "${listed}" = "$(note_get ASKS_OPEN)" ]; then row "asks" OK "${listed} open, as the owner counted"; else row "asks" REVIEW "v5 lists ${listed}, the owner counted $(note_get ASKS_OPEN): show the owner"; fi
+    # Asks start empty in 5.0: v4's open asks are not carried, so v5 lists none until a ferret raises a new one.
+    if [ "${listed}" = 0 ]; then row "asks" OK "0 open: Asks start empty in 5.0 (v4 had $(note_get ASKS_OPEN) open, not carried)"; else row "asks" REVIEW "v5 lists ${listed} open (new ones raised since the start): show the owner"; fi
   else
     row "asks" FAIL "v5 'fy ask' failed"
   fi
@@ -1014,13 +1184,17 @@ verify)
     printf 'CHECK\tRESULT\tDETAIL\n'
     cat "${rows}"
   } | awk -F'\t' '{printf "%-34s %-8s %s\n", $1, $2, $3}'
+  [ -z "${board_note:-}" ] || say "📝 ${board_note}"
   grep -q $'\tREVIEW\t' "${rows}" && say "⚠️ REVIEW rows are not failures: show them to the owner, who decides."
   # A ferret whose restart is blocked on a login runs on in its v4 harness: the one thing to do is said on its own line.
   [ -z "${signins:-}" ] || say "🔑 Some running ferrets are still on v4 until a login is signed in: ${signins}. Nothing was stopped; v5 restarts each by itself (within about 2 minutes) once its login is signed in."
   [ "${bad}" = 0 ] || fail "verify found a difference (FAIL rows above): stop, tell the owner, offer the rollback"
   mark verified
   left_behind "$(note_get B)"
-  say "✅ verify: no FAIL row. By eye, with the owner: message one running ferret, resume one stopped ferret, open one task with history, reload the app on a phone"
+  # Opening a card needs Board: with it off (fy board exited 69) there is no card to open, so the check is not asked for.
+  open_card="open one task with history, "
+  [ "${board_rc}" != 69 ] || open_card=""
+  say "✅ verify: no FAIL row. By eye, with the owner: message one running ferret, resume one stopped ferret, ${open_card}reload the app on a phone"
   ;;
 
 # ================================================================ rollback
@@ -1032,6 +1206,11 @@ rollback)
   base="$(note_get BASE)"
   v4_version="$(note_get V4_VERSION)"
   [ "${owner_yes}" = 1 ] || fail "tell the owner what a rollback costs: v4 returns exactly as it was at the backup; anything done in v5 since the start (messages, tasks, asks, new ferrets, new secrets) stays whole in ${H}-v5-failed-${stamp} and is not in v4. With their yes pass --owner-yes"
+  lease="$(note_get LEASE)"
+  interrupted=""
+  if [ -n "${lease}" ] && { [ -e "${lease}" ] || [ -L "${lease}" ]; }; then
+    interrupted="$(cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts interrupted "${lease}" "${H}" "${B}")" || fail "cannot verify interrupted cutover; all entries kept"
+  fi
   mark rolling-back
 
   # 1. Quiet first, then the daemon. The panes of the harnesses run in tmux whether or not any daemon does, so a quiet
@@ -1040,7 +1219,7 @@ rollback)
   want_quiet=1
   if [ "$(note_get PANES)" = none ]; then want_quiet=0; fi
   rb_sock=""
-  for cand in "${H}/state/terminals/tmux.sock" "${B}/tmux.sock" "${H}/tmux.sock"; do
+  for cand in "${H}/state/terminals/tmux.sock" "${B}/tmux.sock" "${H}/tmux.sock" "${interrupted:+${interrupted}/tmux.sock}"; do
     if [ -S "${cand}" ] && [ -z "${rb_sock}" ]; then rb_sock="${cand}"; fi
   done
   rb_quiet() { # $1 when: "before" or "after" the daemon stop
@@ -1048,7 +1227,7 @@ rollback)
     if [ -z "${rb_sock}" ]; then
       # Live panes were expected (the baseline recorded them). A socket that cannot be found does not prove they are gone:
       # the tmux server and the harnesses may run on. Unknown is a stop, never a success.
-      unreadable "no tmux socket was found at ${H} or ${B} (${1}), but the baseline recorded live ferret panes: whether they still write is UNKNOWN, so nothing was moved. Find the tmux server (the owner checks that no ferret pane is alive), then run rollback again"
+      unreadable "no tmux socket was found at ${H} or ${B} or the journalled interrupted home (${1}), but the baseline recorded live ferret panes: whether they still write is UNKNOWN, so nothing was moved. Find the tmux server (the owner checks that no ferret pane is alive), then run rollback again"
     fi
     local qs=0
     quiet_check "${rb_sock}" || qs=$?
@@ -1079,12 +1258,12 @@ rollback)
       # or refuse BEFORE any move. v4 programs first (the notes say the last daemon launched was v4), else v5 programs.
       stop_with=""
       stop_fy="$(resolve "$(note_get ORIG_PATH)" fy)" || stop_fy=""
-      if [ -n "${stop_fy}" ] && out="$(v4_version_of "${stop_fy}")" && [[ ${out} =~ ^4\.291\. ]]; then
+      if [ -n "${stop_fy}" ] && out="$(v4_version_of "${stop_fy}")" && [[ ${out} =~ ${V4_LINE_RE} ]]; then
         stop_with=v4
       elif stop_fy="$(v5_fy)" && out="$(v5_version "${stop_fy}")" && [[ ${out} =~ ^5\. ]]; then
         stop_with=v5
       fi
-      [ -n "${stop_with}" ] || fail "a daemon is running or may be (${DAEMON_WHY}), and fy here is neither v4 (4.291.x) nor v5, so the right way to stop it cannot be chosen. Nothing was moved and nothing was written: stop that daemon yourself, then run rollback again"
+      [ -n "${stop_with}" ] || fail "a daemon is running or may be (${DAEMON_WHY}), and fy here is neither v4 (4.291.x or 4.296.x) nor v5, so the right way to stop it cannot be chosen. Nothing was moved and nothing was written: stop that daemon yourself, then run rollback again"
       say "⚙️ a daemon is running or may be (${DAEMON_WHY}); the notes record no v5 launch, but that does not show it is v4: reaching a quiet point, then stopping it with the ${stop_with} fy (panes keep running)"
       rb_quiet before
       stop_ok=0
@@ -1194,8 +1373,8 @@ rollback)
   fi
 
   # 2. Homes. Only move H aside when the backup exists (otherwise H still IS the v4 home).
-  if [ -d "${B}" ]; then
-    if [ -e "${H}" ]; then
+  if [ -d "${B}" ] || [ -n "${interrupted}" ]; then
+    if [ -d "${H}" ]; then
       failed="${H}-v5-failed-${stamp}"
       [ ! -e "${failed}" ] || failed="${failed}-$$"
       mv "${H}" "${failed}" || fail "cannot move ${H} aside"
@@ -1203,7 +1382,15 @@ rollback)
       note_set V5_FAILED_HOME "${failed}"
       say "📝 the v5 home was moved to ${failed} (nothing deleted; it holds copies of sealed files: the owner decides when to delete it)"
     fi
-    mv "${B}" "${H}" || fail "cannot restore ${B} to ${H}"
+    lease="$(note_get LEASE)"
+    original_mode="$(note_get HOME_MODE)"
+    if [ -n "${lease}" ]; then
+      (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts restore "${lease}" "${B}" "${H}" "${original_mode:-700}") || fail "cannot restore backup: cutover placeholder changed or lock unavailable; nothing was removed"
+      (cd "${CONVERTER_DIR}" && bun src/cutover-lease.ts release "${lease}") >/dev/null 2>&1 || true
+    else
+      (cd "${CONVERTER_DIR}" && bun src/recovery-copy.ts move "${B}" "${H}") || fail "cannot restore ${B} to ${H} without replacing a destination"
+    fi
+    if [ -n "${original_mode}" ]; then chmod "${original_mode}" "${H}" || fail "cannot restore original home mode"; fi
   elif [ -e "${H}" ] && [ -f "${H}/layout-version" ]; then
     say "📝 no backup folder and ${H} is still a v4 home: nothing moved"
   else
@@ -1292,10 +1479,10 @@ rollback)
       ;;
     rehearsal) say "📝 a rehearsal build changed no installed package: nothing to restore" ;;
     manual | *)
-      # The owner restores the v4 programs by hand; a rerun recognises it (fy AND fyd print 4.291.x) and goes on.
+      # The owner restores the v4 programs by hand; a rerun recognises it (fy AND fyd print 4.291.x or 4.296.x) and goes on.
       v4_back=0
-      if got_fy="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fy)" 2>/dev/null)" && got_fyd="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fyd)" 2>/dev/null)" && [[ ${got_fy} =~ ^4\.291\. ]] && [[ ${got_fyd} =~ ^4\.291\. ]]; then v4_back=1; fi
-      [ "${v4_back}" = 1 ] || fail "restore the v4 programs (4.291.10 or later) by hand, the way this machine installs Ferretry, then run rollback again (the homes are already restored)"
+      if got_fy="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fy)" 2>/dev/null)" && got_fyd="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fyd)" 2>/dev/null)" && [[ ${got_fy} =~ ${V4_LINE_RE} ]] && [[ ${got_fyd} =~ ${V4_LINE_RE} ]]; then v4_back=1; fi
+      [ "${v4_back}" = 1 ] || fail "restore the v4 programs (4.291.10 or later, or 4.296.x) by hand, the way this machine installs Ferretry, then run rollback again (the homes are already restored)"
       say "📝 the v4 programs are back (fy ${got_fy}, fyd ${got_fyd}): going on"
       ;;
     esac
@@ -1305,7 +1492,7 @@ rollback)
 
   # 4. v4 again: ORIGINAL PATH and FY_URL exactly as recorded (never the shell's current ones).
   got="$(fy4 --version)" || fail "fy does not run with the recorded PATH"
-  [[ ${got} =~ 4\.291\.[0-9]+ ]] || fail "fy --version prints '${got}', not 4.291.x: the v4 programs are not back"
+  [[ ${got} =~ 4\.(291|296)\.[0-9]+ ]] || fail "fy --version prints '${got}', not 4.291.x or 4.296.x: the v4 programs are not back"
   fy4 daemon start || fail "'fy daemon start' failed: if it says v4 is already running, run 'fy daemon restart'"
   mark v4-daemon-started
 

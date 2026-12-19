@@ -8,7 +8,6 @@
  */
 
 import { daemonHomeHref } from '../shell.ts';
-import { sessionNotificationPath } from '@ferretry/core-asks/contract';
 import type { SessionConfig, SessionStatus } from '../shell.ts';
 import { parseTaskName } from '../shell.ts';
 import { displayCallsign } from '../shell.ts';
@@ -58,7 +57,7 @@ export interface NotifiedFleet {
 
 /** A ferret's chat under its machine, as a daemon names it (`/ferrets/<id>/chat`, relative to the machine's pages). */
 const ferretPagePath = (daemonId: DaemonId, sessionId: string): string =>
-  `${daemonHomeHref(daemonId)}${sessionNotificationPath(sessionId)}`;
+  `${daemonHomeHref(daemonId)}/ferrets/${encodeURIComponent(sessionId)}/chat`;
 
 /**
  * The kinds a SESSION transition can produce. `device-paired` is never one of them — no session

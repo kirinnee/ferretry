@@ -4,7 +4,7 @@ import {
   AgendaActionRequestSchema,
   AgendaItemSchema,
   agendaInputProblems,
-} from '../../../../daemon/lib/protocol/agenda.ts';
+} from '../../../../contract/snapshot/agenda.ts';
 
 const REQUEST_ID = 'a'.repeat(32);
 

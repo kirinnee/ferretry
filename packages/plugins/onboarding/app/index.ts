@@ -1,12 +1,4 @@
-import {
-  type DaemonlessPorts,
-  type DaemonlessScreenProps,
-  type DaemonlessViews,
-  type DeviceViewProps,
-  forSubject,
-  provideToShell,
-  type ShellProvides,
-} from '@ferretry/app';
+import { type DeviceViewProps, forSubject, provideToShell, type ShellProvides } from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
@@ -29,7 +21,15 @@ const flowScreen = (client: PluginClient): AppComponent<ScreenProps> =>
   );
 
 const shellPanel =
-  (name: 'createNamePanel' | 'createAppearancePanel') =>
+  (
+    name:
+      | 'createNamePanel'
+      | 'createAppearancePanel'
+      | 'createAgentsPanel'
+      | 'createSignInPanel'
+      | 'createPermissionsPanel'
+      | 'createHostToolsPanel',
+  ) =>
   (client: PluginClient): AppComponent<PanelProps> =>
     lazyComponent<PanelProps>(async () =>
       ((await loadViews())[name] as (client: PluginClient) => AppComponent<PanelProps>)(client),
@@ -45,13 +45,10 @@ const setupTab = (client: PluginClient): AppComponent<SettingsProps> =>
     ((await loadViews()).createSetupTab as (client: PluginClient) => AppComponent<SettingsProps>)(client),
   );
 
-/** The per-machine slot of the daemon-less `onboarding` screen: never drawn (its route is under no `/d/<machine>/`). */
-const daemonlessPlaceholder = (): null => null;
-
 /**
- * Onboarding's app half. The first run (`/onboarding`) is DAEMON-LESS on purpose: it happens before any daemon is
- * paired, so the shell mounts it from `shell.daemonless` with no client. The shell does not draw the steps; Onboarding
- * does: `onboarding/steps` is its per-machine screen, which OFFERS the `onboarding.step` slot and draws one panel
+ * Onboarding's app half. The first run asks no daemon-less page of Onboarding: an empty device is sent to Access's Connect
+ * page (`/pair`), and a machine just paired with steps waiting is handed to the setup flow by `steps-opener`. The shell does not
+ * draw the steps; Onboarding does: `onboarding/steps` is its per-machine screen, which OFFERS the `onboarding.step` slot and draws one panel
  * slot per step the plugins declared (`subject = <plugin>.<stepId>`).
  */
 export default provideToShell(
@@ -60,15 +57,17 @@ export default provideToShell(
       const steps = stepsScreen(client);
       return {
         screens: {
-          onboarding: daemonlessPlaceholder,
-          handoff: daemonlessPlaceholder,
           steps,
           setup: steps,
           flow: flowScreen(client),
         },
         panels: {
           'first-run-stepper': stepperPanel(client),
+          'agents-step': forSubject('onboarding.agents', shellPanel('createAgentsPanel')(client)),
+          'sign-in-step': forSubject('onboarding.sign-in', shellPanel('createSignInPanel')(client)),
           'name-step': forSubject('onboarding.name', shellPanel('createNamePanel')(client)),
+          'permissions-step': forSubject('onboarding.permissions', shellPanel('createPermissionsPanel')(client)),
+          'host-tools-step': forSubject('onboarding.host-tools', shellPanel('createHostToolsPanel')(client)),
           'appearance-step': forSubject('onboarding.appearance', shellPanel('createAppearancePanel')(client)),
         },
         settings: { setup: setupTab(client) },
@@ -82,15 +81,6 @@ export default provideToShell(
       'steps-opener': lazyComponent<DeviceViewProps>(async () =>
         ((await loadViews()).createStepsOpener as () => AppComponent<DeviceViewProps>)(),
       ) as NonNullable<ShellProvides['device']>[string],
-    },
-    daemonless: ports => {
-      // `/onboarding` and the hand-off link's `/setup` are one page: the same view answers both addresses.
-      const firstRun = lazyComponent<DaemonlessScreenProps>(async () =>
-        ((await loadViews()).createOnboardingRoute as (ports: DaemonlessPorts) => AppComponent<DaemonlessScreenProps>)(
-          ports,
-        ),
-      ) as DaemonlessViews[string];
-      return { onboarding: firstRun, handoff: firstRun };
     },
   },
 );

@@ -38,9 +38,6 @@ import {
   type SpeechAssets,
   type SpeechGlobalLike,
 } from './stt/on-device-voices.ts';
-import { browserParakeetVoice, type ParakeetVoice } from './stt/parakeet-voice.ts';
-import { speedPlannerFor } from './stt/speed-planner.ts';
-import type { SpeedGlobalLike } from './stt/speed-signals.ts';
 import { DeviceSpeedupKeys, IndexedDbSpeedupKeyRecords } from './stt/speedup-keys.ts';
 import { SttSettingsStore } from './stt/stt-settings.ts';
 import { TranscriptionLog } from './stt/transcription-log.ts';
@@ -69,9 +66,7 @@ export interface VoiceStore {
   readonly stt: SttSettingsStore;
   /** This device's voice-chat settings (Auto-read replies, voice, rate), kept in this browser only. */
   readonly liveVoice: LiveVoiceSettingsStore;
-  /** Parakeet on this device: whether it can run, its install, and on-device dictation sessions. */
-  readonly voice: ParakeetVoice;
-  /** Every on-device speech model this device can install and run, Parakeet's voice among them. */
+  /** Every on-device speech model this device can install and run. */
   readonly voices: OnDeviceVoices;
   /** Groq/Cerebras keys THIS device holds for direct dictation clean-up; never synced, never sent to a daemon. */
   readonly speedupKeys: DeviceSpeedupKeys;
@@ -87,7 +82,6 @@ export interface VoiceStore {
 export type AppStore = VoiceStore;
 
 export interface VoiceStoreOptions {
-  readonly voice?: ParakeetVoice;
   readonly voices?: OnDeviceVoices;
   readonly speechAssets?: SpeechAssets | null;
   readonly speedupKeys?: DeviceSpeedupKeys;
@@ -113,17 +107,10 @@ export function createVoiceStore(options: VoiceStoreOptions = {}): VoiceStore {
     options.transcriptionLog ?? new TranscriptionLog(new IndexedDbTranscriptionLogRecords(globalThis.indexedDB));
   void transcriptionLog.hydrate();
   const speechGlobal = globalThis as unknown as SpeechGlobalLike;
-  const speedPlanner = speedPlannerFor(globalThis as unknown as SpeedGlobalLike);
-  const voice = options.voice ?? browserParakeetVoice(speechGlobal, options.speechAssets ?? null, speedPlanner);
-  const voices =
-    options.voices ??
-    (options.voice === undefined
-      ? browserOnDeviceVoices(speechGlobal, options.speechAssets ?? null, voice, speedPlanner)
-      : new OnDeviceVoices([voice]));
+  const voices = options.voices ?? browserOnDeviceVoices(speechGlobal, options.speechAssets ?? null);
   // Reads what is already installed; it never downloads.
   void voices.refresh();
-  if (voices.get(voice.model.id) !== voice) void voice.refresh();
-  return { stt, liveVoice, voice, voices, speedupKeys, dictationDebug, transcriptionLog };
+  return { stt, liveVoice, voices, speedupKeys, dictationDebug, transcriptionLog };
 }
 
 const StoreContext = createContext<VoiceStore | null>(null);
@@ -177,11 +164,6 @@ export function useLiveVoiceSettingsStore(): LiveVoiceSettingsStore | null {
 /** This device's transcription log, or `null` outside a store. */
 export function useTranscriptionLog(): TranscriptionLog | null {
   return useContext(StoreContext)?.transcriptionLog ?? null;
-}
-
-/** Parakeet on this device, or `null` outside a store. */
-export function useParakeetVoice(): ParakeetVoice | null {
-  return useContext(StoreContext)?.voice ?? null;
 }
 
 /** Every on-device voice this device can install, or `null` outside a store. */

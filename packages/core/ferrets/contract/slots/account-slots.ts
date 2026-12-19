@@ -16,6 +16,8 @@ export interface ChosenFerretAccount {
   readonly kind: HarnessKey;
   /** `null` = the harness's own default. */
   readonly defaultModel: string | null;
+  /** Discovery supplied no exact default, so a new start needs the person's explicit model choice. */
+  readonly requiresModel?: true;
   readonly models: readonly {
     readonly id: string;
     readonly label?: string;
@@ -28,6 +30,17 @@ export interface ChosenFerretAccount {
   }[];
   /** The login's model catalog, when it reads one; `customIds` means the model box also takes a typed id. */
   readonly modelCatalog?: { readonly id: string; readonly label: string; readonly customIds: boolean };
+  /**
+   * The login's live model list (docs/model-catalog.md § Live model list), once the panel has read it: the ids its provider
+   * listed and, where this browser may press it, "Refresh list". Absent when the login has no list to give. Information only:
+   * it never changes `defaultModel`.
+   */
+  readonly live?: {
+    readonly list:
+      | { readonly fetchedAt: string; readonly complete: boolean; readonly ids: readonly string[] }
+      | undefined;
+    readonly refresh?: { readonly run: () => void; readonly busy: boolean };
+  };
 }
 
 /** What every account slot's page hands its panels, besides the shell's `subject`. */
@@ -43,6 +56,11 @@ interface AccountSlotProps {
    * asks; a panel that cannot say simply never calls it. Optional: a page that does not care leaves it out.
    */
   readonly onOffered?: (wrappers: readonly string[] | null) => void;
+  /**
+   * Told once, when the roster's first read has finished, answered or failed. The page draws nothing of the form before
+   * every field has said so, so the first thing drawn is the real one. Optional: a page that does not wait leaves it out.
+   */
+  readonly onSettled?: () => void;
   /** The id the typed fallback input takes, so the page's own label keeps pointing at it. */
   readonly fallbackId: string;
   /** The element naming this field, for the radio group. */
@@ -58,6 +76,8 @@ interface AccountSlotProps {
 export interface NewFerretAccountSlotProps extends AccountSlotProps {
   /** A Launch button's runtime, used only when offered and usable. */
   readonly preferred?: string;
+  /** A picked past conversation was held by this harness: only its runtimes are offered. */
+  readonly harness?: HarnessKey;
 }
 
 export interface MoveAccountSlotProps extends AccountSlotProps {
@@ -74,6 +94,7 @@ function hasAccountSlotProps(props: unknown): props is AccountSlotProps {
     typeof candidate.onValueChange === 'function' &&
     typeof candidate.onChosen === 'function' &&
     (candidate.onOffered === undefined || typeof candidate.onOffered === 'function') &&
+    (candidate.onSettled === undefined || typeof candidate.onSettled === 'function') &&
     typeof candidate.fallbackId === 'string' &&
     typeof candidate.labelId === 'string' &&
     typeof candidate.fallbackPlaceholder === 'string'

@@ -1,4 +1,4 @@
-import type { CallContext } from '@ferretry/kernel/contract';
+import { type CallContext, jsonResponse } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   type FerretId,
@@ -6,9 +6,9 @@ import {
   JobKeeper,
   type RuntimeStartResolution,
   Harnesses,
+  harnessKeyOfRecorded,
   RUNTIME_START_DEADLINE_MS,
   RUNTIME_START_KEY,
-  Runners,
   RuntimeStart,
 } from '../../contract/index.ts';
 import { FerretMonitorSend } from '../adapters/session/monitor/index.ts';
@@ -36,20 +36,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     registry,
     service,
     sessionStore,
-    sessionFiles,
     storeLoaded,
     pathFerret,
     mayAct,
     late,
+    runnerOf,
   } = f;
   // THE FERRET'S PANE, through its own runner by the registry's handle (c58-37): never a tmux session name. Both answers are
   // three-valued: a ferret with no handle has no pane (proved gone), a runner that cannot identify or read one is a blind
   // spot the gate refuses on.
-  const runnerOf = (ferret: FerretId) => {
-    const key = registry.get(ferret)?.runner;
-    const found = key === undefined ? 'unavailable' : hooks.provider(Runners, key);
-    return found === 'unavailable' ? undefined : found;
-  };
   const identify = async (id: SessionId) => {
     const record = registry.get(id as unknown as FerretId);
     if (record?.handle === undefined) return 'gone' as const;
@@ -110,6 +105,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       jobs: keeper,
       storage: sessionStore,
       clientName: 'fy',
+      // The facts of the harness a session records: a family word (`claude`) names its plugin key first.
+      harnessFacts: harness => {
+        const found = hooks.provider(Harnesses, harnessKeyOfRecorded(harness));
+        return found === 'unavailable' ? undefined : found.facts;
+      },
       move: {
         sessions: directory,
         pane,
@@ -156,8 +156,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           },
         },
       },
-      environment: sessionFiles.environment,
-      createLifecycle: sessionFiles.createLifecycle,
       // The relaunch-settings read (W2-c, RULING #27 Q9): the ferret's own harness compares what it launched under with
       // its settings now; Ferrets reads no harness file. The caller check is `mayAct` below, as for every move route.
       launch: relaunchSettings({
@@ -176,7 +174,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const MOVE_ACTING_ROUTES: readonly string[] = [
     'POST /v1/ferrets/:ferretId/move',
     'POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs',
-    'POST /v1/ferrets/:ferretId/fork',
     'POST /v1/ferrets/:ferretId/handover',
     'GET /v1/ferrets/:ferretId/handover',
     'POST /v1/ferrets/:ferretId/handover/cancel',
@@ -189,7 +186,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       async (call: CallContext) => {
         if (MOVE_ACTING_ROUTES.includes(key)) mayAct(call, await pathFerret(call));
         await storeLoaded;
-        return await moves.routes[key](call);
+        const answer = await moves.routes[key](call);
+        if (key !== 'POST /v1/ferrets/:ferretId/move' || answer.status !== 200) return answer;
+        // A Restart or move that went on without Fast says why in its own answer, as a start's and a resume's do.
+        const notice = registry.detailsOf(await pathFerret(call))?.notice;
+        return notice === undefined ? answer : jsonResponse({ ...JSON.parse(answer.body), notice });
       },
     ]),
   ) as typeof moves.routes;
@@ -227,6 +228,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
   });
 
+  // THE FORK ROUTE is Conversation's (it owns the message selection, the attachments and the form). The cut and the start it
+  // calls are `forks.feature.ts`.
   return { routes: moveRoutes };
 }
 

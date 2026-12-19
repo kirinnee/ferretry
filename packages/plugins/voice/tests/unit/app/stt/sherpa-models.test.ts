@@ -1,6 +1,6 @@
 /**
- * Proves the sherpa entries keep the catalog's pinning rules, that both Zipformers name the four files
- * a streaming transducer is built from, and that the runtime binary pinned here is byte for byte the
+ * Proves the sherpa entry keeps the catalog's pinning rules, that it names the four files a NeMo
+ * transducer is built from, and that the runtime binary pinned here is byte for byte the
  * one the installed `@sherpaw/asr` ships — so a version bump that forgets the pin fails here.
  */
 
@@ -11,56 +11,30 @@ import { dirname, join } from 'node:path';
 import should from 'should';
 import { ON_DEVICE_MODELS, SPEECH_RUNTIMES, validateModelCatalog } from '../../../../app/lib/stt/model-catalog.ts';
 import {
-  MOONSHINE_BASE_MODEL,
-  MOONSHINE_TINY_MODEL,
   PARAKEET_TDT_110M_MODEL,
   SHERPA_MODELS,
   SHERPA_RUNTIME,
   SHERPA_RUNTIME_VERSION,
-  SHERPA_ZIPFORMER_MODEL,
 } from '../../../../app/lib/stt/sherpa-models.ts';
 
 const PWA_DIR = join(import.meta.dir, '..', '..', '..', '..');
 
 describe('the sherpa models', () => {
-  it('keep every pinning rule and are listed first, as the owner asked', () => {
+  it('keeps every pinning rule and is listed first', () => {
     should(validateModelCatalog(SHERPA_MODELS)).eql([]);
-    should(ON_DEVICE_MODELS[0]).equal(SHERPA_ZIPFORMER_MODEL);
-    // Sherpa streaming and Moonshine first; Whisper sits between Moonshine and Parakeet small.
-    should(ON_DEVICE_MODELS.slice(0, 3)).eql([...SHERPA_MODELS.slice(0, 3)]);
+    should(ON_DEVICE_MODELS[0]).equal(PARAKEET_TDT_110M_MODEL);
     should(SPEECH_RUNTIMES['sherpa-onnx']).equal(SHERPA_RUNTIME);
   });
 
-  it('build a streaming transducer from an encoder, decoder, joiner and vocabulary, in capitals', () => {
-    for (const model of SHERPA_MODELS.filter(entry => entry.streaming)) {
-      should(model.recognizer).eql({ kind: 'online-transducer' });
-      should(model.streaming).be.true();
-      should(model.textCase).equal('upper');
-      should(model.files.map(file => file.role).sort()).eql(['decoder', 'encoder', 'joiner', 'tokens']);
-    }
-  });
-
-  it('decode whole takes with the files each recognizer is built from, in their own casing', () => {
-    const roles = (model: (typeof SHERPA_MODELS)[number]) => model.files.map(file => file.role).sort();
-    for (const model of [MOONSHINE_TINY_MODEL, MOONSHINE_BASE_MODEL]) {
-      should(model.recognizer).eql({ kind: 'offline-moonshine' });
-      should(roles(model)).eql(['cached-decoder', 'encoder', 'preprocessor', 'tokens', 'uncached-decoder']);
-    }
+  it('decodes a whole take from an encoder, decoder, joiner and vocabulary, in its own casing', () => {
     should(PARAKEET_TDT_110M_MODEL.recognizer).eql({ kind: 'offline-nemo-transducer' });
-    should(roles(PARAKEET_TDT_110M_MODEL)).eql(['decoder', 'encoder', 'joiner', 'tokens']);
-    for (const model of [MOONSHINE_TINY_MODEL, MOONSHINE_BASE_MODEL, PARAKEET_TDT_110M_MODEL]) {
-      should(model.streaming).be.false();
-      should(model.textCase).equal('as-is');
-    }
-    should(SHERPA_MODELS.map(model => model.id)).eql([
-      'sherpa-zipformer-en',
-      'moonshine-tiny-en',
-      'moonshine-base-en',
-      'parakeet-tdt-110m',
-    ]);
+    should(PARAKEET_TDT_110M_MODEL.files.map(file => file.role).sort()).eql(['decoder', 'encoder', 'joiner', 'tokens']);
+    should(PARAKEET_TDT_110M_MODEL.streaming).be.false();
+    should(PARAKEET_TDT_110M_MODEL.textCase).equal('as-is');
+    should(SHERPA_MODELS.map(model => model.id)).eql(['parakeet-tdt-110m']);
   });
 
-  it('share one runtime bundle of their own', () => {
+  it('shares one runtime bundle of its own', () => {
     should(SHERPA_RUNTIME.shared).eql({ cache: 'fy:voice:runtime-sherpa', keyRoot: '/fy-stt/runtime/sherpa' });
   });
 });

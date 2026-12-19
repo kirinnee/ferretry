@@ -8,18 +8,18 @@
  * request identity of the move.
  */
 
-import {
-  AlertOctagon,
-  AlertTriangle,
-  ArrowRight,
-  LoaderCircle,
-  MessageSquare,
-  RefreshCw,
-  ShieldAlert,
-} from 'lucide-react';
+import { Spinner } from '@ferretry/app/ui';
+import { AlertOctagon, AlertTriangle, ArrowRight, MessageSquare, RefreshCw, ShieldAlert } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AskToStopJobsResult, ChosenFerretAccount, FerretSummary, InflightItem } from '../../../contract/index.ts';
-import { Button } from '../../ui.ts';
+import type { ConvertibleSummary } from './conversion-model.ts';
+import {
+  type AskToStopJobsResult,
+  type ChosenFerretAccount,
+  type FerretSummary,
+  harnessProductName,
+  type InflightItem,
+} from '../../../contract/index.ts';
+import { ActionButton, Button } from '../../ui.ts';
 import { AccountSlot, type RenderAccountSlot } from './account-slot.tsx';
 import { moveCallFailure } from './call-failure.ts';
 import {
@@ -79,7 +79,7 @@ const chosenAccountModels = (chosen: ChosenFerretAccount | null, agent: string):
     : chosen.models.filter(model => model.available).map(model => model.id);
 
 export interface ChangeAccountProps {
-  readonly summary: FerretSummary;
+  readonly summary: ConvertibleSummary;
   readonly slot: RenderAccountSlot;
   readonly move: MoveFerret;
   /** Asks the agent to stop its own background jobs. */
@@ -235,7 +235,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
         data-move-submitting=""
         role="status"
       >
-        <LoaderCircle aria-hidden="true" className="animate-spin text-accent" size={28} />
+        <Spinner size={28} wait />
         <p className="m-0 text-title font-semibold text-fg">
           Moving — running the safety gate, stopping the old pane and relaunching…
         </p>
@@ -255,9 +255,8 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
               Target account
             </h2>
             <p className="mt-1 text-meta leading-base text-muted">
-              Only this daemon’s {summary.harness === 'codex' ? 'Codex' : 'Claude Code'} accounts are offered. A wrapper
-              it has never published is still submitted exactly as typed — the daemon is the thing that accepts or
-              refuses one.
+              Only this daemon’s {harnessProductName(summary.harness)} accounts are offered. A wrapper it has never
+              published is still submitted exactly as typed — the daemon is the thing that accepts or refuses one.
             </p>
             {/* Not a wrapping `<label>`: the rows are inside this control, and a click on one inside a label would
                 be re-dispatched at the input and close the panel under the finger. */}
@@ -314,7 +313,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
 
             {context.conversationTooLarge ? (
               <div
-                className="mt-3 rounded-control border border-err bg-surface-2 p-3 text-ui leading-base text-err"
+                className="mt-3 rounded-panel border border-err bg-surface-2 p-panel text-ui leading-base text-err"
                 role="alert"
               >
                 <div className="flex items-start gap-sm">
@@ -326,7 +325,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
                 </div>
               </div>
             ) : context.isDowngrade && context.currentWindow !== undefined && context.targetWindow !== undefined ? (
-              <div className="mt-3 rounded-control border border-warn-border bg-surface-2 p-3">
+              <div className="mt-3 rounded-panel border border-warn-border bg-surface-2 p-panel">
                 <div className="flex items-start gap-sm text-warn">
                   <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={17} />
                   <p className="m-0 text-ui leading-base">
@@ -336,6 +335,11 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
                   </p>
                 </div>
               </div>
+            ) : context.windowUnknown ? (
+              <p className="mt-2 text-meta leading-base text-muted" data-testid="move-window-unknown">
+                Context window: unknown here. The daemon checks the real size before it moves anything, and asks you to
+                accept the move when the new window is smaller or cannot be read.
+              </p>
             ) : null}
           </section>
 
@@ -384,7 +388,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
         {phase === 'refused' && failure ? (
           <section
             aria-labelledby={`${headingId}-refused-heading`}
-            className="rounded-control border border-err bg-surface-2 p-4"
+            className="rounded-panel border border-err bg-surface-2 p-4"
           >
             <div className="flex items-start gap-sm text-err">
               <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={19} />
@@ -396,7 +400,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
               </div>
             </div>
             <pre
-              className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-control border border-border bg-code-bg p-3 text-code leading-base text-code-fg"
+              className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-border bg-code-bg p-panel text-code leading-base text-code-fg"
               role="alert"
             >
               {failure.message}
@@ -415,7 +419,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
         ) : phase === 'downgrade' && failure ? (
           <section
             aria-labelledby={`${headingId}-downgrade-heading`}
-            className="rounded-control border border-warn-border bg-surface-2 p-4"
+            className="rounded-panel border border-warn-border bg-surface-2 p-4"
           >
             <div className="flex items-start gap-sm text-warn">
               <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={19} />
@@ -438,7 +442,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
               Use {failure.suggestedModel ? <span className="mono">{failure.suggestedModel}</span> : 'a 1M model'}{' '}
               instead
             </Button>
-            <label className="mt-3 flex min-h-[52px] items-start gap-sm rounded-control border border-warn-border p-3 text-ui text-fg">
+            <label className="mt-3 flex min-h-[52px] items-start gap-sm rounded-panel border border-warn-border p-panel text-ui text-fg">
               <input
                 checked={downgradeAcknowledged}
                 className="mt-1 h-4 w-4 shrink-0"
@@ -451,7 +455,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
         ) : (
           <section
             aria-labelledby={`${headingId}-confirm-heading`}
-            className="rounded-control border border-warn-border bg-surface-2 p-4"
+            className="rounded-panel border border-warn-border bg-surface-2 p-4"
           >
             <div className="flex items-start gap-sm text-warn">
               <AlertTriangle aria-hidden="true" className="mt-0.5 shrink-0" size={19} />
@@ -473,7 +477,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
           <h2 id={`${headingId}-target-heading`} className="m-0 text-ui font-semibold text-fg">
             Requested runtime
           </h2>
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-sm rounded-control border border-border bg-surface-2 p-3 text-ui">
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-sm rounded-panel border border-border bg-surface-2 p-panel text-ui">
             {accountName(currentAgent, 'text-muted')}
             <ArrowRight aria-hidden="true" className="shrink-0 text-accent" size={15} />
             {accountName(target?.agent ?? agent.trim(), 'font-semibold text-fg')}
@@ -483,7 +487,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
 
         {busy ? (
           <div
-            className="flex items-center gap-sm rounded-control border border-warn bg-surface-2 p-3 text-ui font-semibold text-warn"
+            className="flex items-center gap-sm rounded-panel border border-warn bg-surface-2 p-panel text-ui font-semibold text-warn"
             role="alert"
           >
             <RefreshCw aria-hidden="true" className="shrink-0" size={17} />
@@ -492,7 +496,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
         ) : null}
 
         {phase === 'confirm' && failure ? (
-          <div className="rounded-control border border-err bg-surface-2 p-4" role="alert">
+          <div className="rounded-panel border border-err bg-surface-2 p-4" role="alert">
             <h2 className="m-0 text-title font-semibold text-fg">{failure.title}</h2>
             <p className="mt-2 break-words text-ui leading-base text-err">{failure.message}</p>
             <p className="mt-2 text-ui leading-base text-muted">{failure.guidance}</p>
@@ -511,11 +515,10 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
           >
             Back
           </Button>
-          <Button
+          <ActionButton
             className="min-h-[44px]"
             disabled={phase === 'downgrade' && !downgradeAcknowledged}
-            onClick={() => void performMove(phase === 'downgrade')}
-            type="button"
+            onAction={() => performMove(phase === 'downgrade')}
             variant="danger"
           >
             {phase === 'downgrade'
@@ -525,7 +528,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
                 : terminal
                   ? 'Relaunch on selected runtime'
                   : 'Move and relaunch'}
-          </Button>
+          </ActionButton>
         </div>
       </div>
     </div>
@@ -548,7 +551,7 @@ function AgentJobsAsk({
 }) {
   const asked = ask.state === 'asked' ? ask.result : null;
   return (
-    <div className="mt-3 rounded-control border border-border bg-surface p-3" data-agent-jobs-ask="">
+    <div className="mt-3 rounded-panel border border-border bg-surface p-panel" data-agent-jobs-ask="">
       <p className="m-0 text-ui font-semibold text-fg">
         {jobs.length === 1 ? 'This is a job the agent started itself' : 'These are jobs the agent started itself'}
       </p>
@@ -574,11 +577,7 @@ function AgentJobsAsk({
           type="button"
           variant="primary"
         >
-          {ask.state === 'asking' ? (
-            <LoaderCircle aria-hidden="true" className="animate-spin" size={15} />
-          ) : (
-            <MessageSquare aria-hidden="true" size={15} />
-          )}
+          {ask.state === 'asking' ? <Spinner size={15} wait /> : <MessageSquare aria-hidden="true" size={15} />}
           {ask.state === 'asking' ? 'Asking the agent…' : 'Ask the agent to stop its background jobs'}
         </Button>
       )}

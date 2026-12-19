@@ -33,8 +33,146 @@
   ],
   "int": [
     {
-      "name": "all",
-      "prefixes": ["packages/"]
+      "name": "shard-1",
+      "job": "a",
+      "prefixes": [
+        "packages/plugins/projects/",
+        "packages/plugins/voice/",
+        "packages/plugins/accounts/",
+        "packages/app/tests/integration/o",
+        "packages/plugins/warden/",
+        "packages/app/tests/integration/u",
+        "packages/plugins/chatgpt-signin/",
+        "packages/plugins/terminals/"
+      ]
+    },
+    {
+      "name": "shard-2",
+      "job": "b",
+      "prefixes": [
+        "packages/core/asks/",
+        "packages/app/tests/integration/l",
+        "packages/plugins/usage/",
+        "packages/plugins/claude-code/",
+        "packages/plugins/runtimes/",
+        "packages/app/tests/integration/sh"
+      ]
+    },
+    {
+      "name": "shard-3",
+      "job": "b",
+      "prefixes": [
+        "packages/plugins/codex/",
+        "packages/app/tests/integration/h",
+        "packages/app/tests/integration/z",
+        "packages/app/tests/integration/sw",
+        "packages/plugins/onboarding/tests/integration/app/living-background",
+        "packages/plugins/onboarding/tests/integration/app/end-page",
+        "packages/app/tests/integration/b",
+        "packages/plugins/streaming/",
+        "packages/core/ferrets/"
+      ]
+    },
+    {
+      "name": "shard-4",
+      "job": "a",
+      "prefixes": [
+        "packages/app/tests/integration/ra",
+        "packages/plugins/onboarding/tests/integration/app/sign-in-step",
+        "packages/plugins/search/",
+        "packages/plugins/skills/",
+        "packages/plugins/mcp/",
+        "packages/app/tests/integration/se",
+        "packages/plugins/layouts/"
+      ]
+    },
+    {
+      "name": "shard-5",
+      "job": "a",
+      "prefixes": [
+        "packages/plugins/dsh/",
+        "packages/app/tests/integration/t",
+        "packages/app/tests/integration/a",
+        "packages/plugins/pulls/",
+        "packages/app/tests/integration/st",
+        "packages/plugins/catalogs/",
+        "packages/core/vault/",
+        "packages/app/tests/integration/g"
+      ]
+    },
+    {
+      "name": "shard-6",
+      "job": "b",
+      "prefixes": [
+        "packages/core/gate/",
+        "packages/plugins/onboarding/tests/integration/app/stepper",
+        "packages/plugins/onboarding/tests/integration/app/appearance-step",
+        "packages/app/tests/integration/f",
+        "packages/app/tests/integration/re",
+        "packages/core/kernel/",
+        "packages/plugins/git-accounts/"
+      ]
+    },
+    {
+      "name": "shard-7",
+      "job": "b",
+      "prefixes": [
+        "packages/plugins/onboarding/tests/integration/app/permissions-step",
+        "packages/app/tests/integration/round-safe-",
+        "packages/plugins/onboarding/tests/integration/app/setup-",
+        "packages/plugins/board/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-8",
+      "job": "a",
+      "prefixes": [
+        "packages/plugins/logins/",
+        "packages/plugins/lessons/",
+        "packages/app/tests/integration/so",
+        "packages/plugins/conversation/",
+        "packages/app/tests/integration/c",
+        "packages/app/tests/integration/n",
+        "packages/plugins/packs/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-9",
+      "job": "a",
+      "prefixes": [
+        "packages/app/tests/integration/sc",
+        "packages/plugins/connections/",
+        "packages/plugins/acp/",
+        "packages/plugins/shells/",
+        "packages/app/tests/integration/p",
+        "packages/plugins/updates/",
+        "packages/plugins/browsers/",
+        "packages/app/tests/integration/m",
+        "packages/core/mailbox/",
+        "packages/plugins/opencode/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-10",
+      "job": "b",
+      "prefixes": [
+        "packages/plugins/relocate/",
+        "packages/plugins/ferretry-harness/",
+        "packages/plugins/access/",
+        "packages/plugins/onboarding/tests/integration/app/agents-step",
+        "packages/plugins/connector/",
+        "packages/plugins/agenda/",
+        "packages/app/tests/integration/e",
+        "packages/app/tests/integration/sp",
+        "packages/plugins/onboarding/tests/integration/onboarding-host",
+        "packages/app/tests/integration/d",
+        "packages/cli/",
+        "packages/plugins/copilot/"
+      ],
+      "folderDefault": true
     }
   ]
 }

@@ -14,6 +14,7 @@ import {
   isInBoardState,
   type LaneCategory,
   type PrLink,
+  waitsOnWorld,
 } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
 import { taskVisibility } from './visibility.ts';
@@ -51,7 +52,7 @@ const inState = (query: Pick<BoardQuery, 'state'>, scoped: ScopedView): boolean 
 const matchesActivity = (filter: NonNullable<BoardQuery['activity']>, scoped: ScopedView): boolean => {
   switch (filter) {
     case 'blocked':
-      return scoped.view.blocked !== null || scoped.view.blockedBy.length > 0;
+      return waitsOnWorld(scoped.view) || scoped.view.blockedBy.length > 0;
     default:
       return scoped.view.activity === filter;
   }
@@ -86,8 +87,13 @@ export const isOpenOnBoard = (category: LaneCategory | undefined, dropped: boole
 
 const isOpen = (scoped: ScopedView): boolean => isOpenOnBoard(scoped.category, scoped.view.dropped !== null);
 
-/** The header's counts over the scoped board. Closed tasks are "hidden" only while the page hides them. */
-export const countsOf = (query: BoardQuery, scoped: readonly ScopedView[]): BoardCounts => {
+/**
+ * The header's counts over the scoped board. Closed tasks are "hidden" only while the page hides them. STEPS (private
+ * tasks) are never counted: the board is the work people asked for, unless the query asks for the private ones.
+ */
+export const countsOf = (query: BoardQuery, every: readonly ScopedView[]): BoardCounts => {
+  const scoped =
+    query.visibility === 'private' ? every : every.filter(entry => taskVisibility(entry.view) === 'public');
   const open = scoped.filter(isOpen);
   const hidesClosed = query.state === 'open' || query.state === 'dropped';
   return {

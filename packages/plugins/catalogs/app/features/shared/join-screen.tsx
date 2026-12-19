@@ -10,7 +10,7 @@ import { revealHidden, type ShareLinkSeed } from '../../../contract/wire/index.t
 import { ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { MemberSubscription } from '../../lib/member-keys.ts';
-import { Button } from '@ferretry/app/ui';
+import { ActionButton, Button } from '@ferretry/app/ui';
 import { FailureLine } from '../catalogs/catalog-parts.tsx';
 import { AccessRefused, JoinAgain } from './access-refused.tsx';
 import type { ProveStep, SharedController } from './shared-controller.ts';
@@ -275,11 +275,12 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
           <Button
             type="button"
             variant="primary"
-            disabled={busy}
+            busy={busy}
+            busyLabel={JOINING}
             onClick={() => void join(phase.seed, phase.oldKey)}
             data-join-button=""
           >
-            {busy ? JOINING : JOIN_BUTTON}
+            {JOIN_BUTTON}
           </Button>
           {busy ? (
             <p className="m-0 text-cell text-muted" role="status">
@@ -295,14 +296,9 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
           <FailureLine sentence={phase.sentence} />
           <div className="flex flex-wrap gap-xs">
             {phase.why === 'refused' ? null : (
-              <Button
-                type="button"
-                variant="primary"
-                onClick={() => void join(phase.seed, phase.oldKey)}
-                data-join-again-try=""
-              >
+              <ActionButton variant="primary" onAction={() => join(phase.seed, phase.oldKey)} data-join-again-try="">
                 {TRY_AGAIN}
-              </Button>
+              </ActionButton>
             )}
             <Button type="button" onClick={onHome} data-join-home="">
               {BACK_TO_START}
@@ -321,11 +317,12 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
           <Button
             type="button"
             variant="primary"
-            disabled={phase.busy}
+            busy={phase.busy}
+            busyLabel={WORKING}
             onClick={() => void proveStep(phase)}
             data-join-prove-button=""
           >
-            {phase.busy ? WORKING : SIGN_IN_BUTTON}
+            {SIGN_IN_BUTTON}
           </Button>
         </SharedPage>
       );
@@ -338,14 +335,9 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
             <Named sentence={noPasskeyHere(phase.memberLabel, INVITE_SENDER)} />
           </p>
           <div className="flex flex-wrap gap-xs">
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => void join(phase.seed, phase.oldKey)}
-              data-join-again-try=""
-            >
+            <ActionButton variant="primary" onAction={() => join(phase.seed, phase.oldKey)} data-join-again-try="">
               {TRY_AGAIN}
-            </Button>
+            </ActionButton>
             <Button type="button" onClick={onHome} data-join-home="">
               {BACK_TO_START}
             </Button>
@@ -403,11 +395,12 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
           <Button
             type="button"
             variant="primary"
-            disabled={phase.busy}
+            busy={phase.busy}
+            busyLabel={WORKING}
             onClick={() => void passkeyStep(sub, phase.proved, phase.stage)}
             data-passkey-step={phase.stage}
           >
-            {phase.busy ? WORKING : again ? TRY_AGAIN : phase.stage === 'add' ? PASSKEY_BUTTON : UNLOCK_BUTTON}
+            {again ? TRY_AGAIN : phase.stage === 'add' ? PASSKEY_BUTTON : UNLOCK_BUTTON}
           </Button>
         </SharedPage>
       );
@@ -434,21 +427,23 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={phase.busy}
+                  busy={phase.busy}
+                  busyLabel={WORKING}
                   onClick={() => void unlockKnown(seed, sub)}
                   data-known-unlock=""
                 >
-                  {phase.busy ? WORKING : UNLOCK_BUTTON}
+                  {UNLOCK_BUTTON}
                 </Button>
               ) : (
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={phase.busy}
+                  busy={phase.busy}
+                  busyLabel={ADDING}
                   onClick={() => void redeem(seed, sub)}
                   data-known-redeem=""
                 >
-                  {phase.busy ? ADDING : ADD_FROM_LINK}
+                  {ADD_FROM_LINK}
                 </Button>
               )}
             </>

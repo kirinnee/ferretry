@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { InstantSchema, NonNegativeIntegerSchema } from '@ferretry/std';
-import { AskIdSchema } from '@ferretry/core-asks/contract';
+import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 
 // ─── tidy plan (`POST /v1/tidy/plan`) ─────────────────────────────────────────────────────────────────────────────
@@ -73,6 +73,20 @@ export const TidyPlanSchema = z.strictObject({
 });
 export type TidyPlan = z.infer<typeof TidyPlanSchema>;
 
+/**
+ * `POST /v1/tidy/close`: closes ONE ask the plan listed. `ferret` is the owner's way to name the ferret (as in the plan);
+ * a ferret's own credential leaves it out or names itself. The daemon closes only an open ask that is from that ferret.
+ */
+export const TidyCloseRequestSchema = z.strictObject({
+  ferret: FerretIdSchema.optional(),
+  id: AskIdSchema,
+  note: z.string().max(500).optional(),
+});
+export type TidyCloseRequest = z.infer<typeof TidyCloseRequestSchema>;
+
+export const TidyClosedSchema = z.strictObject({ id: AskIdSchema });
+export type TidyClosed = z.infer<typeof TidyClosedSchema>;
+
 // ─── scratch (`GET`/`POST /v1/gc`) ────────────────────────────────────────────────────────────────────────────────
 
 export const SCRATCH_PATH = '/v1/gc' as const;
@@ -123,6 +137,8 @@ export const TIDY_CODES = {
   notYours: 'not_yours',
   unknownFerret: 'unknown_ferret',
   unavailable: 'unavailable',
+  /** The ask to close is not this ferret's, or is not open. */
+  notCloseable: 'not_closeable',
 } as const;
 
 // ─── config and state ─────────────────────────────────────────────────────────────────────────────────────────────

@@ -20,6 +20,17 @@ import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import {
+  type McpApprovePreview,
+  McpApprovePreviewRequestSchema,
+  McpApprovePreviewSchema,
+  McpApproveRequestSchema,
+  type RepoFilesApproved,
+  RepoFilesApprovedSchema,
+  RepoFilesApproveRequestSchema,
+  type RepoFilesRead,
+  RepoFilesReadSchema,
+  type McpApproved,
+  McpApprovedSchema,
   McpCheckRequestSchema,
   type McpCheckResult,
   McpCheckResultSchema,
@@ -28,6 +39,8 @@ import {
   type McpOAuthCompletion,
   McpOAuthCompleteRequestSchema,
   McpOAuthCompletionSchema,
+  McpOAuthRefreshedSchema,
+  type McpOAuthRefreshed,
   type McpOAuthConnectionList,
   McpOAuthConnectionListSchema,
   type McpOAuthFlow,
@@ -38,8 +51,22 @@ import {
   McpOAuthSignedOutSchema,
   type McpOAuthStartRequest,
   McpOAuthStartRequestSchema,
+  McpSwitchRequestSchema,
+  type McpSwitched,
+  McpSwitchedSchema,
+  type McpTrustChanged,
+  McpTrustChangedSchema,
+  type McpTrustList,
+  McpTrustListSchema,
+  McpTrustNarrowRequestSchema,
+  McpTrustRevokeRequestSchema,
+  type McpTrustScope,
   type SessionMcpAdded,
   SessionMcpAddedSchema,
+  type SessionMcpMachineAdded,
+  SessionMcpMachineAddedSchema,
+  type SessionMcpMachinePreview,
+  SessionMcpMachinePreviewSchema,
   type SessionMcpAddRequest,
   SessionMcpAddRequestSchema,
   type SessionMcpListing,
@@ -60,6 +87,7 @@ const CHECK_ROUTE = 'POST /v1/mcp/check' as const;
 const SIGN_INS_ROUTE = 'GET /v1/mcp/auth' as const;
 const START_ROUTE = 'POST /v1/mcp/auth/:component' as const;
 const SIGN_OUT_ROUTE = 'DELETE /v1/mcp/auth/:component' as const;
+const REFRESH_ROUTE = 'POST /v1/mcp/auth/:component/refresh' as const;
 const FINISH_ROUTE = 'POST /v1/mcp/auth/flows/:flowId' as const;
 const CANCEL_ROUTE = 'DELETE /v1/mcp/auth/flows/:flowId' as const;
 
@@ -84,6 +112,68 @@ export const checkMcpServer = async (client: McpClient, id: string, ferretId?: s
     await client.call(CHECK_ROUTE, {
       // The contract keeps today's field name; it holds a ferret id.
       body: McpCheckRequestSchema.parse({ id, ...(ferretId === undefined ? {} : { sessionId: ferretId }) }),
+    }),
+  );
+
+/** What approving one project server would let run (nothing is written), with the digest the approval must carry back. */
+export const previewMcpApproval = async (client: McpClient, ferretId: string, id: string): Promise<McpApprovePreview> =>
+  McpApprovePreviewSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/servers/approve/preview', {
+      params: { ferretId },
+      body: McpApprovePreviewRequestSchema.parse({ id }),
+    }),
+  );
+
+/**
+ * Approves that ONE server, only while it still reads as the preview showed, into the scope the person chose (none chosen:
+ * the scope that already covers this repository) and with the approved digest riding to its other branches and worktrees or not.
+ */
+export const approveMcpServer = async (
+  client: McpClient,
+  ferretId: string,
+  id: string,
+  digest: string,
+  choice: { readonly scope?: McpTrustScope; readonly rides?: boolean } = {},
+): Promise<McpApproved> =>
+  McpApprovedSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/servers/approve', {
+      params: { ferretId },
+      body: McpApproveRequestSchema.parse({ id, digest, ...choice }),
+    }),
+  );
+
+/** Every approval on this machine, by scope: the repositories, branches and organizations the person trusts. */
+export const readMcpTrust = async (client: McpClient): Promise<McpTrustList> =>
+  McpTrustListSchema.parse(await client.call('GET /v1/mcp/trust'));
+
+/** Takes one approval back: what it covered asks again. */
+export const revokeMcpTrust = async (client: McpClient, id: string): Promise<McpTrustChanged> =>
+  McpTrustChangedSchema.parse(
+    await client.call('POST /v1/mcp/trust/revoke', { body: McpTrustRevokeRequestSchema.parse({ id }) }),
+  );
+
+/** Narrows one approval (never widens it). */
+export const narrowMcpTrust = async (
+  client: McpClient,
+  id: string,
+  to: 'repo' | 'branch' | 'exact',
+): Promise<McpTrustChanged> =>
+  McpTrustChangedSchema.parse(
+    await client.call('POST /v1/mcp/trust/narrow', { body: McpTrustNarrowRequestSchema.parse({ id, to }) }),
+  );
+
+/** Switches one catalog row on or off for one ferret or its whole project (`null` clears the switch). */
+export const switchMcpServer = async (
+  client: McpClient,
+  ferretId: string,
+  id: string,
+  scope: 'ferret' | 'project',
+  on: boolean | null,
+): Promise<McpSwitched> =>
+  McpSwitchedSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/servers/switch', {
+      params: { ferretId },
+      body: McpSwitchRequestSchema.parse({ id, scope, on }),
     }),
   );
 
@@ -120,6 +210,10 @@ export const finishMcpSignIn = async (
 /** Ends one sign-in that has not finished. `cancelled: false` means there was nothing left to end. */
 export const cancelMcpSignIn = async (client: McpClient, flowId: string): Promise<McpOAuthFlowCancelled> =>
   McpOAuthFlowCancelledSchema.parse(await client.call(CANCEL_ROUTE, { params: { flowId } }));
+
+/** Renews one sign-in now, with no browser; `outcome` says what happened, and a failed renewal comes back as the connection saying why. */
+export const refreshMcpSignIn = async (client: McpClient, component: string): Promise<McpOAuthRefreshed> =>
+  McpOAuthRefreshedSchema.parse(await client.call(REFRESH_ROUTE, { params: { component } }));
 
 /** Deletes one server's stored tokens, asking the provider to revoke them when it can. */
 export const signOutMcp = async (client: McpClient, component: string): Promise<McpOAuthSignedOut> =>
@@ -172,6 +266,24 @@ export const addFerretMcp = async (
     await client.call(ADD_ROUTES[scope], { params: { ferretId }, body: SessionMcpAddRequestSchema.parse(request) }),
   );
 
+/** What adding this server for EVERY ferret would do, and whether its address asks for a sign-in. Writes nothing. */
+export const previewMachineMcp = async (
+  client: McpClient,
+  request: SessionMcpPreviewRequest,
+): Promise<SessionMcpMachinePreview> =>
+  SessionMcpMachinePreviewSchema.parse(
+    await client.call('POST /v1/mcp/servers/preview', { body: SessionMcpPreviewRequestSchema.parse(request) }),
+  );
+
+/** Adds the server for every ferret: no ferret and no profile in the request, and no project file is touched. */
+export const addMachineMcp = async (
+  client: McpClient,
+  request: SessionMcpPreviewRequest,
+): Promise<SessionMcpMachineAdded> =>
+  SessionMcpMachineAddedSchema.parse(
+    await client.call('POST /v1/mcp/servers', { body: SessionMcpPreviewRequestSchema.parse(request) }),
+  );
+
 /**
  * Restarts these ferrets' CLIs with their conversations: `when: 'now'` restarts a busy one at once (its turn is
  * interrupted), `'idle'` leaves it waiting for its next idle moment. The answer is Ferrets' own `RestartResult`: a 200 can
@@ -208,3 +320,26 @@ export const readFerret = async (client: McpClient, ferretId: string): Promise<F
 /** Every ferret on this machine, from Ferrets' own route. */
 export const readFerrets = async (client: McpClient): Promise<readonly FerretRow[]> =>
   z.array(FerretRowSchema).parse(await client.call(FERRETS_ROUTE));
+
+/** What this ferret's repository harness files would run, and where their approval stands (docs/repo-trust.md). */
+export const readRepoFiles = async (
+  client: McpClient,
+  ferretId: string,
+  press: ReadPress = {},
+): Promise<RepoFilesRead> =>
+  RepoFilesReadSchema.parse(
+    await client.call('GET /v1/ferrets/:ferretId/mcp/repo-files', { params: { ferretId }, ...press }),
+  );
+
+/** Approves exactly the digest the person saw, for the repository; ferrets refused for these files start again. */
+export const approveRepoFiles = async (
+  client: McpClient,
+  ferretId: string,
+  digest: string,
+): Promise<RepoFilesApproved> =>
+  RepoFilesApprovedSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
+      params: { ferretId },
+      body: RepoFilesApproveRequestSchema.parse({ digest }),
+    }),
+  );

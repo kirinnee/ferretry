@@ -9,7 +9,7 @@
 root = "packages"
 pathIgnorePatterns = ["**/tests/unit/**", "**/tests/integration/**", "**/tests/sit/**", "**/tests/realworld/**"]
 # The unit tier's DOM clean-up, for the perf tests of app code.
-preload = ["./packages/app/tests/support/dom-leak-guard.ts"]
+preload = ["./packages/core/kernel/tests/support/offline-guard.ts", "./packages/app/tests/support/dom-leak-guard.ts"]
 # THE PER-TEST TIMEOUT IS NOT SET HERE (`timeout` under `[test]` is ignored by Bun): test.sh passes it.
 #
 # NO COVERAGE LEDGER. A budget proves how fast or small the code ran, not that a line is correct; the lines a

@@ -7,10 +7,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import './step-parts.css';
 
-/** The words every import page says about the Next button before the import has run. */
-export const NEXT_LEAVES =
-  'Next leaves the import for later. You can import any time from Settings › Runtimes › Import.';
-
 /** The page body: a column of lines, cards and actions. `step` names the page for tests and the gate (`data-onboarding-step`). */
 export function StepBody({
   step,
@@ -58,56 +54,12 @@ export function StepActions({ children }: { readonly children: ReactNode }) {
   return <div className="ob-actions">{children}</div>;
 }
 
-/** What a pick means, and the explicit presses that write it or keep what is saved. */
-export function StepConfirm({
-  children,
-  ...data
-}: {
-  readonly children: ReactNode;
-  readonly [key: `data-${string}`]: string | undefined;
-}) {
-  return (
-    <div className="ob-confirm" {...data}>
-      {children}
-    </div>
-  );
-}
-
 /** A command the person may run, shown whole. */
 export function StepCommand({ children }: { readonly children: string }) {
   return (
     <pre className="ob-command" data-install-command="">
       {children}
     </pre>
-  );
-}
-
-/** The runtime-name field of the import page. */
-export function RuntimeNameField({
-  value,
-  invalid,
-  disabled,
-  onChange,
-}: {
-  readonly value: string;
-  readonly invalid: boolean;
-  readonly disabled?: boolean;
-  readonly onChange: (next: string) => void;
-}) {
-  return (
-    <label className="ob-field">
-      Runtime name
-      <input
-        type="text"
-        className="ob-input"
-        value={value}
-        maxLength={200}
-        disabled={disabled === true}
-        aria-invalid={invalid}
-        data-runtime-name=""
-        onChange={event => onChange(event.currentTarget.value)}
-      />
-    </label>
   );
 }
 

@@ -48,9 +48,10 @@ export const UNKNOWN_FACTS: StepperFacts = Object.freeze({
  * step is never chosen past a step that could not be read: a later step picked first would jump back to the earlier one
  * when it answers (a button that moves), so while an EARLIER step is unknown no step is current and nothing is drawn.
  */
-export const deriveSteps = (facts: StepperFacts): readonly StepperStep[] => {
+export const deriveSteps = (facts: StepperFacts, skipsPasskey = false): readonly StepperStep[] => {
   let currentTaken = false;
-  return STEP_IDS.map((id): StepperStep => {
+  // A machine that asks no passkey (a test instance) has no passkey step: it is never up next, never unread, never offered.
+  return STEP_IDS.filter(id => !(skipsPasskey && id === 'passkey')).map((id): StepperStep => {
     const held = id === 'pair' ? true : facts[id];
     const title = STEP_TITLES[id];
     if (held === true) return { id, title, state: 'done' };

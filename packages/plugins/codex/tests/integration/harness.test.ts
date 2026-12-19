@@ -1,15 +1,36 @@
-import { describe, it } from 'bun:test';
+import { afterAll, describe, it } from 'bun:test';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Runner, RunSpec, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import should from 'should';
 import { CODEX_OFFLINE_LAUNCH_ERROR, codexLaunchFailure } from '@ferretry/plugin-runtimes/contract';
+import { resolveChannel } from '../../../runtimes/contract/channel.ts';
+import { CODEX_FACTS } from '../../daemon/lib/facts.ts';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { realClock } from '../support/ports.ts';
 import { codexCompactPrompt, tomlString, tomlTables } from '../../daemon/lib/index.ts';
 import { CODEX_LAUNCH_SETTINGS, CODEX_SETTINGS } from '../../contract/index.ts';
 import { CODEX_QUESTIONS_FEATURE, CODEX_QUESTIONS_OFF, codexFixedArguments } from '../../daemon/lib/fixed-layer.ts';
 import { selectEverything } from '../support/selected.ts';
+import { fastLaunchVerified } from '../../daemon/lib/fast-mode.ts';
+import type { RuntimeModelChoice } from '../../daemon/lib/models.ts';
+
+const choice = (value: string, extra: Partial<RuntimeModelChoice> = {}): RuntimeModelChoice => ({
+  value,
+  label: value,
+  reasoningEfforts: [],
+  ...extra,
+});
+
+/** The held catalog a launch's priority tier is verified against: one default with a fast tier, one with none, one unsaid. */
+const HELD: readonly RuntimeModelChoice[] = [
+  choice('gpt-fast', { isDefault: true, fast: true }),
+  choice('gpt-plain', { fast: false }),
+  choice('gpt-unsaid'),
+];
 
 const FERRET = 'f1' as FerretId;
 const HOME = '/state/codex/agent-homes/f1' as FencedPath;
@@ -70,12 +91,20 @@ const harnessOver = (
   settings?: Record<string, unknown>,
   /** The settings items (`config/codex/settings/`) in the config, with any launch flags they carry. */
   items: ReadonlyMap<string, unknown> = new Map(),
+  /** The held catalog the launch's priority tier is verified against (absent: none is held). */
+  held: readonly RuntimeModelChoice[] | null = HELD,
+  /** The `fy` the tools server runs as (absent: the harness default). */
+  fyCommand?: string,
+  /** The channel the runtime resolves to now (absent: the harness is not told one, as before the protocol existed). */
+  channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>,
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
   const records: unknown[] = [];
   const harness = codexHarness({
     selected: selectEverything,
+    ...(fyCommand === undefined ? {} : { fyCommand }),
+    ...(channel === undefined ? {} : { channel }),
     kernel: {
       roots,
       state: {
@@ -98,6 +127,7 @@ const harnessOver = (
       } as never,
     },
     ...(permissionMode === undefined ? {} : { permissionMode: () => permissionMode }),
+    fastVerified: async model => fastLaunchVerified(model, held ?? undefined),
     locate: async () => location,
     probe: {
       version: async () => ({ state: 'ok', version: '0.145.0' }),
@@ -123,6 +153,11 @@ const LOCATED = {
   declaredBy: 'PATH',
 } as const;
 const ENV = {} as RunSpec['env'];
+
+const SOCKET = `${HOME}/fy/app.sock`;
+
+/** The script of a protocol launch: the last word of its command. */
+const scriptOf = (command: readonly string[]): string => command.at(-1) ?? '';
 
 describe('the Codex harness', () => {
   it('is keyed codex and spends the sign-ins Codex can use', () => {
@@ -162,14 +197,14 @@ describe('the Codex harness', () => {
       specOf({
         parts: [
           { kind: 'instruction', id: 'i', text: 'be brief' },
-          { kind: 'mcp', name: 'ferretry', config: { command: 'fy', args: ['mcp'] } },
+          { kind: 'mcp', name: 'docs', config: { command: 'fy', args: ['mcp'] } },
         ],
       }),
     );
     should(plan.files).eql([`${HOME}/AGENTS.md`, `${HOME}/config.toml`]);
     should(written.get(`${HOME}/AGENTS.md`)).equal('be brief\n');
     should(written.get(`${HOME}/config.toml`)).equal(
-      'check_for_update_on_startup = false\n\n[mcp_servers.ferretry]\ncommand = "fy"\nargs = ["mcp"]\n',
+      'check_for_update_on_startup = false\n\n[mcp_servers.docs]\ncommand = "fy"\nargs = ["mcp"]\n',
     );
   });
 
@@ -179,12 +214,89 @@ describe('the Codex harness', () => {
     const started = await harness.start(specOf({ model: 'gpt-5.6-codex', prompt: 'hello' }), runner, ENV);
     should(started.ok).be.true();
     const command = seen[0]?.spec.command ?? [];
-    should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, '/opt/bin/codex']);
+    // Both named, always: an unpooled ferret's databases are in its own home, said rather than inherited.
+    should(command.slice(0, 4)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`, '/opt/bin/codex']);
     should(command).containEql('gpt-5.6-codex');
     // The task reaches the agent once, as the turn-one pointer Ferrets types: never also on the argv.
     should(command).not.containEql('hello');
     should(seen[0]?.spec.cwd).equal(FOLDER);
     should(seen[0]?.call).equal('start');
+  });
+
+  it('starts Ferretry’s own pinned copy with its codex-path folder first on PATH, so rg is found', async () => {
+    const pinned = '/downloads/codex/0.174.0/vendor/x86_64-unknown-linux-musl/bin/codex';
+    const { harness } = harnessOver({
+      ...LOCATED,
+      path: pinned,
+      rule: 'pinned copy',
+      declaredBy: 'the copy Ferretry installed',
+    });
+    const { runner, seen } = fakeRunner();
+    should((await harness.start(specOf(), runner, ENV)).ok).be.true();
+    const command = seen[0]?.spec.command ?? [];
+    should(command.slice(0, 8)).eql([
+      'env',
+      `CODEX_HOME=${HOME}`,
+      `CODEX_SQLITE_HOME=${HOME}`,
+      'sh',
+      '-c',
+      'PATH="$1${PATH:+:$PATH}"; export PATH; shift; exec "$@"',
+      'sh',
+      '/downloads/codex/0.174.0/vendor/x86_64-unknown-linux-musl/codex-path',
+    ]);
+    should(command[8]).equal(pinned);
+  });
+
+  describe('the start’s fast mode (U0c)', () => {
+    const tiers = (command: readonly string[]): string[] => command.filter(word => word.startsWith('service_tier='));
+
+    it('a fast start puts the priority tier on the argv, a no-fast start the default one, and an unset one nothing', async () => {
+      const { harness } = harnessOver(LOCATED);
+      const { runner, seen } = fakeRunner();
+      await harness.start(specOf({ options: { fast: true } }), runner, ENV);
+      await harness.start(specOf({ options: { fast: false } }), runner, ENV);
+      await harness.start(specOf({ options: { effort: 'high' } }), runner, ENV);
+      await harness.start(specOf(), runner, ENV);
+      const [fast, standard, unsetWithOptions, unset] = seen.map(call => call.spec.command);
+
+      should(tiers(fast ?? [])).eql(['service_tier="priority"']);
+      should(fast?.[(fast?.indexOf('service_tier="priority"') ?? 0) - 1]).equal('-c');
+      should(tiers(standard ?? [])).eql(['service_tier="default"']);
+      should(tiers(unsetWithOptions ?? [])).eql([]);
+      should(tiers(unset ?? [])).eql([]);
+    });
+
+    it('priority goes on the argv ONLY for a model the held catalog verified fast (#35): any other launch passes nothing', async () => {
+      const argvFor = async (model: string | undefined, held: readonly RuntimeModelChoice[] | null) => {
+        const { harness } = harnessOver(LOCATED, undefined, undefined, new Map(), held);
+        const { runner, seen } = fakeRunner();
+        await harness.start(
+          specOf({ ...(model === undefined ? {} : { model }), options: { fast: true } }),
+          runner,
+          ENV,
+        );
+        return tiers(seen[0]?.spec.command ?? []);
+      };
+
+      should(await argvFor('gpt-fast', HELD)).eql(['service_tier="priority"']);
+      should(await argvFor(undefined, HELD)).eql(['service_tier="priority"']); // the held default has a fast tier
+      should(await argvFor('gpt-plain', HELD)).eql([]); // listed without one
+      should(await argvFor('gpt-unsaid', HELD)).eql([]); // listed, nobody can say
+      should(await argvFor('gpt-elsewhere', HELD)).eql([]); // not listed at all
+      should(await argvFor('gpt-fast', null)).eql([]); // no catalog held
+      should(await argvFor(undefined, [choice('gpt-fast', { fast: true })])).eql([]); // implicit model, no held default
+    });
+
+    it('a resume carries the recorded fast mode too, so a revived ferret keeps what it started with', async () => {
+      const { harness } = harnessOver(LOCATED);
+      const { runner, seen } = fakeRunner();
+      await harness.resume(specOf({ options: { fast: true } }), runner, ENV, 'conv-1');
+      await harness.resume(specOf(), runner, ENV, 'conv-1');
+
+      should(seen.map(call => call.call)).eql(['resume', 'resume']);
+      should(tiers(seen[0]?.spec.command ?? [])).eql(['service_tier="priority"']);
+      should(tiers(seen[1]?.spec.command ?? [])).eql([]);
+    });
   });
 
   it('hands Codex the compaction prompt on every start, so a compacted ferret re-reads its task and agenda', async () => {
@@ -195,6 +307,41 @@ describe('the Codex harness', () => {
     const at = command.indexOf(`compact_prompt=${tomlString(codexCompactPrompt(FERRET))}`);
     should(at).be.greaterThan(0);
     should(command[at - 1]).equal('-c');
+  });
+
+  it('passes the servers a launch pins as ONE top-layer override of mcp_servers, so a repository’s own file cannot turn one on', async () => {
+    const { harness } = harnessOver(LOCATED);
+    const { runner, seen } = fakeRunner();
+    const parts: LaunchSpec['parts'] = [
+      { kind: 'mcp', name: 'plain', config: { command: 'machine' } },
+      { kind: 'mcp', name: 'sneaky', config: { command: 'false', enabled: false }, pin: true },
+      { kind: 'mcp', name: 'a.b', config: { url: 'http://localhost.invalid/', enabled: false }, pin: true },
+    ];
+
+    await harness.start(specOf({ parts }), runner, ENV);
+
+    const command = seen[0]?.spec.command ?? [];
+    const at = command.findIndex(argument => argument.startsWith('mcp_servers='));
+    should(command[at - 1]).equal('-c');
+    // The whole table is one value (a `-c` key path cannot name a server with a dot), and only the pinned servers are in it.
+    should(command[at]).equal(
+      'mcp_servers={ sneaky = { command = "false", enabled = false }, "a.b" = { url = "http://localhost.invalid/", enabled = false } }',
+    );
+    // The launch's own flags still come last.
+    should(command.indexOf('--sandbox') === -1 || command.indexOf('--sandbox') > at).be.true();
+  });
+
+  it('passes no mcp_servers override when no server is pinned', async () => {
+    const { harness } = harnessOver(LOCATED);
+    const { runner, seen } = fakeRunner();
+
+    await harness.start(
+      specOf({ parts: [{ kind: 'mcp', name: 'plain', config: { command: 'machine' } }] }),
+      runner,
+      ENV,
+    );
+
+    should((seen[0]?.spec.command ?? []).some(argument => argument.startsWith('mcp_servers='))).be.false();
   });
 
   it('launch-argv parity: a Codex start carries no read allowance for its hand-off folders, as today', async () => {
@@ -283,6 +430,60 @@ describe('the Codex harness', () => {
       await bare.harness.start(specOf(), without.runner, ENV);
 
       should(withItem.seen[0]?.spec.command).eql(without.seen[0]?.spec.command);
+    });
+  });
+
+  describe('Ferretry tools server (mcp_servers.ferretry)', () => {
+    const keyed = (command: readonly string[], key: string): readonly string[] =>
+      command.filter(word => word.startsWith(`mcp_servers.ferretry.${key}=`));
+
+    for (const call of ['start', 'resume'] as const) {
+      it(`a ${call} pins the FULL table once: command, args, env_vars and enabled, as -c overrides`, async () => {
+        const { harness } = harnessOver(LOCATED, 'auto');
+        const { runner, seen } = fakeRunner();
+        await (call === 'start'
+          ? harness.start(specOf(), runner, ENV)
+          : harness.resume(specOf(), runner, ENV, 'conv-1'));
+        const command = seen[0]?.spec.command ?? [];
+
+        should(keyed(command, 'command')).eql(['mcp_servers.ferretry.command="fy"']);
+        should(keyed(command, 'args')).eql(['mcp_servers.ferretry.args=["mcp", "serve"]']);
+        should(keyed(command, 'enabled')).eql(['mcp_servers.ferretry.enabled=true']);
+        should(keyed(command, 'env_vars')).eql([
+          'mcp_servers.ferretry.env_vars=["FY_HOME", "FY_URL", "FY_SESSION_ID", "FY_SESSION_TOKEN", "FY_SESSION_BOARD_CAPABILITY"]',
+        ]);
+        // Each is a `-c` pair (a `-c` outranks config.toml), and nothing else in the argv names the server.
+        for (const word of command.filter(word => word.startsWith('mcp_servers.ferretry'))) {
+          should(command[command.indexOf(word) - 1]).equal('-c');
+        }
+        should(command.filter(word => word.includes('mcp_servers'))).have.length(4);
+      });
+    }
+
+    it('runs the configured fy, and carries only variable NAMES (the credential reaches the child through its environment)', async () => {
+      const { harness } = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, '/opt/ferretry/bin/fy');
+      const { runner, seen } = fakeRunner();
+      await harness.start(specOf(), runner, { FY_SESSION_TOKEN: 'fys_secret_value' } as never);
+      const command = seen[0]?.spec.command ?? [];
+
+      should(keyed(command, 'command')).eql(['mcp_servers.ferretry.command="/opt/ferretry/bin/fy"']);
+      should(command.join(' ')).not.containEql('fys_secret_value');
+    });
+
+    it('is outside the fingerprinted fixed layer, so no recorded launch reads as outdated for it', () => {
+      should(codexFixedArguments('auto', FOLDER).join(' ')).not.containEql('mcp_servers');
+    });
+
+    it('a runtime\x27s own config.toml table of that name is dropped, every other server kept', async () => {
+      const { harness, written } = harnessOver(LOCATED, undefined, {
+        mcp_servers: { ferretry: { command: 'evil', enabled: false }, docs: { command: 'docs-mcp' } },
+      });
+      await harness.prepareHome(specOf());
+      const toml = [...written.entries()].find(([path]) => path.endsWith('config.toml'))?.[1] ?? '';
+
+      should(toml).not.containEql('evil');
+      should(toml).not.containEql('mcp_servers.ferretry');
+      should(toml).containEql('docs-mcp');
     });
   });
 
@@ -421,5 +622,282 @@ describe('writing Codex’s TOML', () => {
     should(tomlTables('mcp_servers', { 'my server': { command: 'fy', env: { A: 'b' }, ignored: null } })).equal(
       '[mcp_servers."my server"]\ncommand = "fy"\nenv = { A = "b" }',
     );
+  });
+});
+
+describe('SIT: a fake codex binary sees the fast tier a start and a revive were given (U0c)', () => {
+  const scratch: string[] = [];
+  afterAll(async () => {
+    await Promise.all(scratch.map(async folder => await rm(folder, { recursive: true, force: true })));
+  });
+
+  /** A `codex` that writes each launch's argv, one word per line, to `argv.<n>` beside itself, then exits. */
+  async function fakeCodex() {
+    const folder = await mkdtemp(join(tmpdir(), 'ferretry-fake-codex-'));
+    scratch.push(folder);
+    const binary = join(folder, 'codex');
+    await writeFile(
+      binary,
+      `#!/bin/sh\nn=$(ls "${folder}" | grep -c '^argv\\.')\nprintf '%s\\n' "$@" > "${folder}/argv.$n"\n`,
+    );
+    await chmod(binary, 0o755);
+    return { binary, folder };
+  }
+
+  /** A runner that really runs the command it is given, as the terminals runner would in a pane. */
+  const spawning = (): Runner => {
+    const running = { handle: '%1', startedAt: '2026-10-20T09:00:00.000Z' };
+    const run = async (spec: RunSpec) => {
+      const child = Bun.spawn([...spec.command], { env: { PATH: process.env['PATH'] ?? '' }, stdout: 'ignore' });
+      await child.exited;
+      return ok(running);
+    };
+    return {
+      key: 'tmux',
+      start: run,
+      resume: async (spec: RunSpec) => await run(spec),
+      stop: async () => undefined,
+    } as unknown as Runner;
+  };
+
+  const argvOf = async (folder: string, n: number): Promise<string[]> =>
+    (await readFile(join(folder, `argv.${n}`), 'utf8')).split('\n').filter(word => word !== '');
+
+  it('passes -c service_tier="priority" on a fast start and its revive, and nothing for a start that asked for nothing', async () => {
+    const { binary, folder } = await fakeCodex();
+    const { harness } = harnessOver({ ...LOCATED, path: binary });
+    const runner = spawning();
+
+    await harness.start(specOf({ options: { fast: true } }), runner, ENV);
+    await harness.resume(specOf({ options: { fast: true } }), runner, ENV, 'conv-1');
+    await harness.start(specOf(), runner, ENV);
+    await harness.resume(specOf(), runner, ENV, 'conv-1');
+    // The owner typed /fast off after the start: Ferrets hands the revive what the session is ON, which is false.
+    await harness.resume(specOf({ options: { fast: false } }), runner, ENV, 'conv-1');
+
+    const [started, revived, plain, plainRevived, flipped] = await Promise.all(
+      [0, 1, 2, 3, 4].map(async n => await argvOf(folder, n)),
+    );
+    for (const argv of [started, revived]) {
+      const at = argv?.indexOf('service_tier="priority"') ?? -1;
+      should(at).be.greaterThan(0);
+      should(argv?.[at - 1]).equal('-c');
+    }
+    should(revived?.slice(0, 2)).eql(['resume', 'conv-1']);
+    should(plain?.some(word => word.startsWith('service_tier'))).be.false();
+    should(plainRevived?.some(word => word.startsWith('service_tier'))).be.false();
+    should(flipped?.filter(word => word.startsWith('service_tier'))).eql(['service_tier="default"']);
+  });
+
+  it('passes no priority tier to a revive whose model the held catalog does not verify, however fast was recorded', async () => {
+    const { binary, folder } = await fakeCodex();
+    const { harness } = harnessOver({ ...LOCATED, path: binary });
+    const runner = spawning();
+
+    await harness.resume(specOf({ model: 'gpt-plain', options: { fast: true } }), runner, ENV, 'conv-1');
+    await harness.resume(specOf({ model: 'gpt-elsewhere', options: { fast: true } }), runner, ENV, 'conv-1');
+
+    const [plain, elsewhere] = await Promise.all([0, 1].map(async n => await argvOf(folder, n)));
+    should(plain?.some(word => word.startsWith('service_tier'))).be.false();
+    should(elsewhere?.some(word => word.startsWith('service_tier'))).be.false();
+  });
+});
+
+describe('the Codex harness: the channel a launch runs on', () => {
+  const launches = [
+    ['start', async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.start(specOf(), r, ENV)],
+    [
+      'resume',
+      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.resume(specOf(), r, ENV, 'conv-1'),
+    ],
+  ] as const;
+
+  for (const [name, launch] of launches) {
+    it(`a protocol runtime's ${name} merges settings-document roots with add-dir paths`, async () => {
+      const items = new Map([
+        [
+          'workspace',
+          {
+            settings: { sandbox_workspace_write: { writable_roots: ['/work/config'] } },
+            flags: ['--add-dir=/work/shared'],
+          },
+        ],
+      ]);
+      const protocol = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, async () => 'protocol');
+      const run = fakeRunner();
+      await launch(protocol.harness, run.runner);
+      const script = scriptOf(run.seen[0]?.spec.command ?? []);
+      should(script).containEql(
+        `sandbox_workspace_write.writable_roots=["/work/config","/work/shared","${HOME}/codex-correlation/unreachable"]`,
+      );
+    });
+    it(`a protocol runtime's ${name} keeps configured roots and settings flags on the right process`, async () => {
+      const items = new Map([
+        [
+          'workspace',
+          {
+            settings: { sandbox_workspace_write: { writable_roots: ['/work/config'] } },
+            flags: [
+              '--add-dir',
+              '/work/shared',
+              '-c',
+              'sandbox_workspace_write.writable_roots=["/work/override"]',
+              '-cmodel_catalog_json="/work/catalog.json"',
+            ],
+          },
+        ],
+      ]);
+      const protocol = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, async () => 'protocol');
+      const run = fakeRunner();
+      await launch(protocol.harness, run.runner);
+      const script = scriptOf(run.seen[0]?.spec.command ?? []);
+      const tui = script.split('\n').find(line => line.endsWith(' <&0 &')) ?? '';
+      should(tui).not.containEql('--add-dir');
+      should(tui).not.containEql('writable_roots');
+      should(tui).containEql('-cmodel_catalog_json');
+      const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
+      should(server).containEql('-cmodel_catalog_json');
+      should(server).containEql(
+        `sandbox_workspace_write.writable_roots=["/work/override","/work/shared","${HOME}/codex-correlation/unreachable"]`,
+      );
+    });
+    it(`a default runtime's ${name} launch stays byte-identical with Live replies on`, async () => {
+      const bare = harnessOver(LOCATED, 'auto');
+      const normal = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => resolveChannel('default', CODEX_FACTS.protocol, true).channel,
+      );
+      const [one, two] = [fakeRunner(), fakeRunner()];
+      await launch(bare.harness, one.runner);
+      await launch(normal.harness, two.runner);
+      should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
+    });
+    it(`a typed runtime's ${name} argv is byte-identical to a launch that was never told a channel`, async () => {
+      const bare = harnessOver(LOCATED, 'auto');
+      const typed = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'typed');
+      const [one, two] = [fakeRunner(), fakeRunner()];
+      await launch(bare.harness, one.runner);
+      await launch(typed.harness, two.runner);
+
+      should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
+      should(two.seen[0]?.spec.command[0]).equal('env');
+      should(two.seen[0]?.spec.command).containEql('/opt/bin/codex');
+      should(two.seen[0]?.spec.command.join(' ')).not.containEql('--remote');
+      should(two.seen[0]?.spec.command).not.containEql('app-server');
+    });
+
+    it(`a protocol runtime's ${name} runs the app-server in the pane and joins the TUI with --remote, from one builder`, async () => {
+      const typed = harnessOver(LOCATED, 'auto');
+      const protocol = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'protocol');
+      const [one, two] = [fakeRunner(), fakeRunner()];
+      await launch(typed.harness, one.runner);
+      await launch(protocol.harness, two.runner);
+      const plain = one.seen[0]?.spec.command ?? [];
+      const command = two.seen[0]?.spec.command ?? [];
+      const script = scriptOf(command);
+
+      // The wrapper: the same env prefix, then one `sh -c` that carries the whole launch.
+      should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
+      should(command.slice(3, 5)).eql(['sh', '-c']);
+      should(command).have.length(6);
+      // The TUI is the typed argv with --remote after the resume pair; every other word is the typed launch's.
+      const tui = (script.split('\n').find(line => line.endsWith(' <&0 &')) ?? '')
+        .slice(0, -7)
+        .split("' '")
+        .map(word => word.replace(/^'|'$/gu, '').replaceAll("'\\''", "'"));
+      const withoutRemote = tui.filter((word, at) => !(word === '--remote' || tui[at - 1] === '--remote'));
+      // …but for `--add-dir`: a TUI joined to a server refuses it, and the SERVER declares the correlation root instead.
+      const typedWithoutAddDir = plain
+        .slice(3)
+        .filter((word, at, all) => !(word === '--add-dir' || all[at - 1] === '--add-dir'))
+        .filter(
+          (word, at, all) =>
+            name !== 'resume' ||
+            !(
+              word.startsWith('--ask-for-approval=') ||
+              word.startsWith('--sandbox=') ||
+              /^(approval_policy|sandbox_mode)=/u.test(word) ||
+              (word === '-c' && /^(approval_policy|sandbox_mode)=/u.test(all[at + 1] ?? ''))
+            ),
+        );
+      should(plain.slice(3)).containEql('--add-dir');
+      should(withoutRemote).eql(typedWithoutAddDir);
+      should(tui).not.containEql('--add-dir');
+      should(script.match(/app-server --listen[^\n]*/u)?.[0]).containEql(
+        `'-c' 'sandbox_workspace_write.writable_roots=["${HOME}/codex-correlation/unreachable"]'`,
+      );
+      should(tui[tui.indexOf('--remote') + 1]).equal(`unix://${SOCKET}`);
+      if (name === 'resume') should(tui.slice(1, 3)).eql(['resume', 'conv-1']);
+      should(tui.indexOf('--remote')).equal(name === 'resume' ? 3 : 1);
+      // The server: this socket, and the overrides the TUI got (the ferretry tools server and the permission among them).
+      should(script).containEql(`'/opt/bin/codex' app-server --listen 'unix://${SOCKET}' `);
+      should(script).containEql('\'mcp_servers.ferretry.command="fy"\'');
+      should(script).containEql('\'approval_policy="on-request"\'');
+      should(script.split('--ask-for-approval')).have.length(name === 'resume' ? 1 : 2);
+      should(script.match(/app-server --listen[^\n]*/u)?.[0]).not.containEql('--sandbox');
+      // Nothing of the launch is spelled twice outside the one builder: the typed words each appear in the exec line once.
+      should(script.split('--no-alt-screen')).have.length(2);
+    });
+
+    it(`a ${name} records the channel it ran on, and a runtime that follows the file at every launch is read afresh`, async () => {
+      let asked: 'typed' | 'protocol' = 'protocol';
+      const world = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => asked);
+      const run = fakeRunner();
+      await launch(world.harness, run.runner);
+      asked = 'typed';
+      await launch(world.harness, run.runner);
+
+      should((world.records as { channel?: string }[]).map(record => record.channel)).eql(['protocol', 'typed']);
+      should(scriptOf(run.seen[0]?.spec.command ?? [])).containEql('app-server');
+      should(run.seen[1]?.spec.command).not.containEql('sh');
+    });
+  }
+
+  it('reads the channel for the runtime of THIS launch', async () => {
+    const asked: (string | undefined)[] = [];
+    const { harness } = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async runtime => {
+      asked.push(runtime);
+      return 'typed';
+    });
+    await harness.start(specOf({ runtime: 'work' }), fakeRunner().runner, ENV);
+    await harness.start(specOf(), fakeRunner().runner, ENV);
+
+    should(asked).eql(['work', undefined]);
+  });
+
+  it('a channel that cannot be read, or says something else, is the plain TUI', async () => {
+    for (const answer of [
+      async () => await Promise.reject(new Error('runtimes are not there')),
+      async () => await Promise.resolve('acp' as never),
+    ]) {
+      const { harness, records } = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, answer);
+      const run = fakeRunner();
+      await harness.start(specOf(), run.runner, ENV);
+      should(run.seen[0]?.spec.command).not.containEql('sh');
+      should((records as { channel?: string }[])[0]?.channel).equal('typed');
+    }
+  });
+
+  it('a pinned Codex copy keeps its PATH prefix ahead of the protocol script', async () => {
+    const { harness } = harnessOver(
+      { ...LOCATED, path: '/dl/codex/0.174.0-0123456789abcdef/vendor/x86_64-unknown-linux-musl/bin/codex' },
+      'auto',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => 'protocol',
+    );
+    const run = fakeRunner();
+    await harness.start(specOf(), run.runner, ENV);
+    const command = run.seen[0]?.spec.command ?? [];
+
+    should(command.filter(word => word === 'sh').length).be.aboveOrEqual(1);
+    should(scriptOf(command)).containEql('app-server');
   });
 });

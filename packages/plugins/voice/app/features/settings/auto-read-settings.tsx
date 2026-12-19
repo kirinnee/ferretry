@@ -1,5 +1,5 @@
 /**
- * Settings › This device › Voice › READ REPLIES ALOUD (F137 slice 2; `docs/voice.md` › Auto-read replies).
+ * Settings › This device › Voice › READ REPLIES ALOUD (F137 slice 2; `docs/voice/reply-voice.md` › Auto-read replies).
  *
  * The device's own choices for hearing a ferret's reply: whether a finished turn is read on its own
  * ("Auto-read replies", OFF until chosen), which voice, how fast, how long one reading may run, and
@@ -29,17 +29,19 @@ import {
 import type { SpeakerVoice } from '../../lib/voice-chat/ports.ts';
 import type { ReadAloudController } from '../../lib/voice-chat/read-aloud.ts';
 import { voiceNote } from '../../lib/voice-chat/voice-choice.ts';
-import { Button, ChoiceCards, SettingGroup, SettingRow, SettingSwitch } from '../../shell-voice.ts';
+import { Button, ChoiceCards, SelectBox, SettingGroup, SettingRow, SettingSwitch } from '../../shell-voice.ts';
 import './voice-settings.css';
 import { VoicePicker } from './voice-picker.tsx';
 
 const AUTO_READ_EXPLANATION =
   'When a ferret finishes a turn, this device reads its reply aloud. It reads the last message of the turn, describes code, tables and pictures instead of reading them, and says “Done. No message.” for a turn that wrote nothing. If the ferret asks you something, it reads the question and its options — you still answer by tapping. Tap anywhere or press a key to stop. The microphone is never used.';
 
-const AUTO_READ_OFF_EXPLANATION = 'Off by default. Nothing is read aloud unless you press Read aloud on a message.';
+const AUTO_READ_OFF_EXPLANATION = 'Off by default. Nothing is read aloud on its own.';
 
-const OLDER_MACHINE_NOTE =
-  'Auto-read needs a newer Ferretry on your computer. Until you update the Ferretry app on your computer, nothing is read on its own, but Read aloud on a message still works.';
+/** One name for the switch, so the old-machine note points at exactly the row below it. */
+const READ_ALOUD_SWITCH = 'Show Read aloud on each reply';
+
+const OLDER_MACHINE_NOTE = `Auto-read needs a newer Ferretry on your computer. Until you update the Ferretry app on your computer, nothing is read on its own. To have a reply read aloud now, turn on “${READ_ALOUD_SWITCH}” below, then tap Read aloud on a message.`;
 
 const READ_ALOUD_PRIVACY_NOTE =
   'Replies are spoken with the voices built into this device. Nothing is sent to your machine or stored. A voice marked “sends text away” hands the words to its maker to speak them.';
@@ -184,6 +186,19 @@ function Supported({
         </SettingRow>
 
         <SettingRow
+          settingId="read-aloud-button"
+          name={READ_ALOUD_SWITCH}
+          hint="Off by default."
+          control={labelId => (
+            <SettingSwitch
+              checked={settings.readAloudButton}
+              labelledBy={labelId}
+              onChange={readAloudButton => update({ readAloudButton })}
+            />
+          )}
+        />
+
+        <SettingRow
           name="Voice"
           hint="Which voice on this device reads"
           control={() => (
@@ -250,22 +265,18 @@ function Supported({
           hint="A longer reply stops at this length"
           wide
           explanation="A longer reply stops at this length and says “There’s more on screen.” Faster speech fits more words in the same time."
-          control={labelId => (
-            <select
-              aria-labelledby={labelId}
+          control={() => (
+            <SelectBox
+              className="fy-ar-target fy-vs-wide"
               id="auto-read-length"
-              className="kt-input fy-ar-target fy-vs-wide"
+              label="Longest reading"
+              onChange={chosen => update({ maxSeconds: chosen === 'none' ? null : Number(chosen) })}
+              options={READING_LENGTH_OPTIONS.map(option => ({
+                value: option.seconds === null ? 'none' : String(option.seconds),
+                label: option.label,
+              }))}
               value={settings.maxSeconds === null ? 'none' : String(settings.maxSeconds)}
-              onChange={event =>
-                update({ maxSeconds: event.target.value === 'none' ? null : Number(event.target.value) })
-              }
-            >
-              {READING_LENGTH_OPTIONS.map(option => (
-                <option key={String(option.seconds)} value={option.seconds === null ? 'none' : String(option.seconds)}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            />
           )}
         />
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DAEMON_RUN_FILE, DaemonRunSchema } from '@ferretry/kernel/contract';
 import { PairingCodeMintResponseSchema } from '../../../../contract/index.ts';
+import { testDaemon } from '../../../../../../core/kernel/testing/test-daemon.ts';
 
 /**
  * THE MERGE-BAR LINE: `fy pair` GIVES A LINK ON A LOOPBACK DAEMON (docs/rebuild/merge-bar.md, before-merge line 8;
@@ -79,10 +80,11 @@ async function boot(options: {
     FY_UPDATE_CHECK: 'off',
     ...options.env,
   };
+  const launch = testDaemon(FYD);
   const child: Subprocess<'ignore', 'pipe', 'pipe'> = spawn({
-    cmd: [process.execPath, FYD, ...(options.args ?? [])],
+    cmd: [...launch.cmd, ...(options.args ?? [])],
     cwd: REPO,
-    env,
+    env: { ...env, ...launch.env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

@@ -1,0 +1,660 @@
+/**
+ * THE "WHICH AI TOOLS" PAGE: a ChoiceList of the registry's harnesses in two groups, ticked iff installed, one value line per row
+ * ("Checking…" until the daemon's install fact arrives, then ONE re-read), install-on-Next for exactly the ticked + not installed +
+ * installable tools, a status line, and one primary (the footer's Next, which this page never draws). Choosing writes nothing: the
+ * page only remembers, in the run's memory.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import type { StepHost } from '@ferretry/kernel/contract';
+import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
+import { AgentsPage, type InstallTarget } from '../../../app/features/agents/agents-page.tsx';
+import { type Harness, type HostTool, type Provider, hostToolsOf } from '../../../app/features/agents/agents-model.ts';
+
+ensureDom();
+
+let view: Mounted | undefined;
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+});
+
+const CLAUDE: Harness = { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } };
+const CODEX_MISSING: Harness = {
+  key: 'codex',
+  label: 'Codex',
+  install: { found: false, reason: 'Codex is not on this computer' },
+};
+const INSTALLED: readonly Harness[] = [CLAUDE, CODEX_MISSING];
+
+const PROVIDERS: readonly Provider[] = [
+  { id: 'alpha-ai', label: 'Alpha AI', harnesses: ['claude-code'] },
+  { id: 'beta-ai', label: 'Beta AI', harnesses: ['claude-code', 'codex'] },
+];
+
+const HOSTS = hostToolsOf({
+  codex: { stage: 'not-installed', install: { kind: 'runnable', command: 'install codex' } },
+} as never);
+
+const held: { save: (() => Promise<void>) | null } = { save: null };
+
+const fakeStep = () => {
+  held.save = null;
+  const calls: string[] = [];
+  const memory: Record<string, unknown> = {};
+  const step = {
+    ready: () => calls.push('ready'),
+    segment: memory,
+    remember: (patch: Record<string, unknown>) => Object.assign(memory, patch),
+    done: () => calls.push('done'),
+    skip: () => calls.push('skip'),
+    notNeeded: () => calls.push('notNeeded'),
+    commit: (save: (() => Promise<void>) | null) => {
+      calls.push(save === null ? 'commit:clear' : 'commit:hold');
+      held.save = save;
+    },
+    busy: () => calls.push('busy'),
+  } as unknown as StepHost;
+  return { step, calls, memory };
+};
+
+interface Options {
+  readonly read?: () => Promise<readonly Provider[]>;
+  readonly list?: () => Promise<readonly Harness[]>;
+  readonly hosts?: Readonly<Record<string, HostTool>>;
+  readonly install?: (targets: readonly InstallTarget[]) => Promise<void>;
+  readonly recheckMs?: number;
+  readonly readProgress?: () => Promise<ToolInstallProgress>;
+}
+
+const mountPage = async (options: Options = {}) => {
+  const fake = fakeStep();
+  view = await mount(
+    <AgentsPage
+      step={fake.step}
+      readHarnesses={options.list ?? (async () => INSTALLED)}
+      readProviders={options.read ?? (async () => PROVIDERS)}
+      hosts={options.hosts ?? HOSTS}
+      {...(options.install === undefined ? {} : { install: options.install })}
+      {...(options.recheckMs === undefined ? {} : { recheckMs: options.recheckMs })}
+      {...(options.readProgress === undefined ? {} : { readProgress: options.readProgress, progressMs: 20 })}
+    />,
+  );
+  return fake;
+};
+
+const box = (name: string): HTMLInputElement =>
+  must(view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`), name);
+const rowText = (name: string): string => view?.container.querySelector(`[data-choice="${name}"]`)?.textContent ?? '';
+const pageText = (): string => view?.container.textContent ?? '';
+const rows = (): (string | null)[] =>
+  [...(view?.container.querySelectorAll('[data-choice]') ?? [])].map(row => row.getAttribute('data-choice'));
+const settle = (ms = 30): Promise<void> => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+
+describe('Which AI tools should your ferrets use?', () => {
+  it('lists the registry in two groups: installed on this computer first, then the rest', async () => {
+    await mountPage();
+    expect(rows()).toEqual(['claude-code', 'codex']);
+    expect(
+      [...(view?.container.querySelectorAll('[data-group]') ?? [])].map(group => group.getAttribute('data-group')),
+    ).toEqual(['here', 'more']);
+    expect(view?.container.textContent).toContain('On this computer');
+    expect(view?.container.textContent).toContain('More tools');
+  });
+
+  it('ticks a tool iff it is installed: Claude Code is, Codex (not installed) is not', async () => {
+    await mountPage();
+    expect(box('claude-code').checked).toBe(true);
+    expect(box('codex').checked).toBe(false);
+  });
+
+  it('ticks nothing while no install fact has arrived, and says "Checking…" on that row', async () => {
+    const { memory } = await mountPage({
+      list: async () => [{ key: 'claude-code', label: 'Claude Code' }, CODEX_MISSING],
+      recheckMs: 600_000,
+    });
+    expect(box('claude-code').checked).toBe(false);
+    expect(rowText('claude-code')).toContain('Checking…');
+    expect(rowText('codex')).not.toContain('Checking…');
+    expect(memory).toMatchObject({ agentsOn: '', agentsOff: 'claude-code,codex' });
+  });
+
+  it('asks the registry ONCE more for a row still being checked, and the fact (and its tick) arrives with that read', async () => {
+    let reads = 0;
+    const { memory } = await mountPage({
+      list: async () => {
+        reads += 1;
+        return reads === 1 ? [{ key: 'claude-code', label: 'Claude Code' }, CODEX_MISSING] : INSTALLED;
+      },
+      recheckMs: 10,
+    });
+    expect(rowText('claude-code')).toContain('Checking…');
+    await settle();
+    expect(reads).toBe(2);
+    expect(rowText('claude-code')).toContain('Installed 2.1.0');
+    expect(rowText('claude-code')).not.toContain('Checking…');
+    expect(box('claude-code').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'codex' });
+    // No loop: a long wait asks nothing more.
+    await settle(60);
+    expect(reads).toBe(2);
+  });
+
+  it('a second answer that is still absent stays "Checking…" and is never asked a third time', async () => {
+    let reads = 0;
+    await mountPage({
+      list: async () => {
+        reads += 1;
+        return [{ key: 'claude-code', label: 'Claude Code' }];
+      },
+      recheckMs: 10,
+    });
+    await settle(80);
+    expect(reads).toBe(2);
+    expect(rowText('claude-code')).toContain('Checking…');
+  });
+
+  it('once the one re-read is spent, a still-absent fact no longer holds Next with "Still checking" words', async () => {
+    let reads = 0;
+    await mountPage({
+      list: async () => {
+        reads += 1;
+        return [{ key: 'claude-code', label: 'Claude Code' }, CODEX_MISSING];
+      },
+      recheckMs: 10,
+    });
+    // Before the re-read: the hold says it is still checking.
+    await expect(held.save?.()).rejects.toThrow(/Still checking/);
+    await settle(80);
+    expect(reads).toBe(2);
+    expect(box('claude-code').checked).toBe(false);
+    await expect(held.save?.()).rejects.toThrow(/^(?!.*Still checking)/);
+    expect(view?.container.querySelector('[data-agent-none]')?.textContent ?? '').not.toContain('Still checking');
+  });
+
+  it('reads nothing a second time when every fact was there at once', async () => {
+    let reads = 0;
+    await mountPage({
+      list: async () => {
+        reads += 1;
+        return INSTALLED;
+      },
+      recheckMs: 10,
+    });
+    await settle(60);
+    expect(reads).toBe(1);
+  });
+
+  it('draws the recommended tool with ONE pill (Recommended) and every other row with its state', async () => {
+    await mountPage();
+    const pills = (name: string): string[] =>
+      [...(view?.container.querySelectorAll(`[data-choice="${name}"] .fy-cl__pill`) ?? [])].map(
+        pill => pill.textContent ?? '',
+      );
+    expect(pills('claude-code')).toEqual(['Recommended']);
+    expect(pills('codex')).toEqual(['Not installed']);
+  });
+
+  it('never says npm anywhere on the page, whatever the plan or the harness sentence', async () => {
+    await mountPage({
+      hosts: hostToolsOf({
+        codex: {
+          stage: 'not-installed',
+          install: { kind: 'runnable', command: 'npm install -g @openai/codex', pinned: true },
+        },
+      } as never),
+      list: async () => [CLAUDE, { ...CODEX_MISSING, accepts: ['openai', 'api-key'] }],
+    });
+    expect(rowText('codex')).toContain('Downloads the official release, checked first');
+    expect(pageText().toLowerCase()).not.toContain('npm');
+  });
+
+  it('shows Antigravity as it really is: Not installed, the harness sentence, and not pickable (no Ferretry install step)', async () => {
+    await mountPage({
+      list: async () => [
+        CLAUDE,
+        {
+          key: 'antigravity',
+          label: 'Antigravity',
+          accepts: [],
+          install: {
+            found: false,
+            reason: 'Needs a Google sign-in · install it yourself: antigravity.google/download',
+          },
+        },
+      ],
+      hosts: {},
+    });
+    expect(rowText('antigravity')).toContain('Antigravity');
+    expect(rowText('antigravity')).toContain('Not installed');
+    expect(rowText('antigravity')).toContain(
+      'Needs a Google sign-in · install it yourself: antigravity.google/download',
+    );
+    expect(box('antigravity').disabled).toBe(true);
+  });
+
+  it('shows Antigravity as Installed once the daemon finds it, and ticks it', async () => {
+    await mountPage({
+      list: async () => [
+        CLAUDE,
+        { key: 'antigravity', label: 'Antigravity', install: { found: true, version: '1.5.24' } },
+      ],
+      hosts: {},
+    });
+    expect(rowText('antigravity')).toContain('Installed');
+    expect(rowText('antigravity')).toContain('Installed 1.5.24');
+    expect(box('antigravity').checked).toBe(true);
+  });
+
+  it('says it is ready at once, and remembers Claude only: nothing is written by drawing it', async () => {
+    const { calls, memory } = await mountPage();
+    expect(calls).toEqual(['ready']);
+    expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'codex' });
+  });
+
+  it('draws no 2-up grid, and no button of its own (Next is the one primary, drawn by the flow)', async () => {
+    await mountPage();
+    expect(view?.container.querySelector('[data-choice-list]')?.getAttribute('data-layout')).toBe('list');
+    expect(view?.container.querySelectorAll('button.kt-btn--primary, [data-variant="primary"]').length).toBe(0);
+  });
+
+  it('the status line counts the pick and names who signs in next', async () => {
+    await mountPage({
+      hosts: hostToolsOf({
+        'claude-code': { stage: 'ready', install: null },
+        codex: { stage: 'not-installed', install: { kind: 'runnable', command: 'install codex' } },
+      } as never),
+    });
+    const line = (): string => view?.container.querySelector('[data-agent-status]')?.textContent ?? '';
+    expect(line()).toBe('1 selected');
+    await interact(() => box('codex').click());
+    expect(line()).toBe('2 selected · Codex signs in next');
+  });
+
+  it('remembers each tick in the order the run walks them', async () => {
+    const { memory } = await mountPage();
+    await interact(() => box('codex').click());
+    expect(memory).toMatchObject({ agentsOn: 'claude-code,codex', agentsOff: '' });
+    await interact(() => box('claude-code').click());
+    expect(memory).toMatchObject({ agentsOn: 'codex', agentsOff: 'claude-code' });
+  });
+
+  it("keeps the person's own choice when a later read brings facts", async () => {
+    let reads = 0;
+    const { memory } = await mountPage({
+      list: async () => {
+        reads += 1;
+        return reads === 1 ? [{ key: 'claude-code', label: 'Claude Code' }, CODEX_MISSING] : INSTALLED;
+      },
+      recheckMs: 30,
+    });
+    await interact(() => box('codex').click());
+    await settle(80);
+    expect(box('claude-code').checked).toBe(false);
+    expect(box('codex').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'codex' });
+  });
+});
+
+describe('Next installs what was ticked, and only that', () => {
+  it('installs a ticked, not installed, installable tool: Next runs the install with the command the plan showed', async () => {
+    const calls: string[][] = [];
+    const { calls: step } = await mountPage({
+      install: async targets => {
+        calls.push(targets.map(target => `${target.harness.key}:${target.command}`));
+      },
+    });
+    expect(step).toEqual(['ready']);
+    await interact(() => box('codex').click());
+    expect(step).toEqual(['ready', 'commit:hold']);
+    await interact(async () => {
+      await held.save?.();
+    });
+    expect(calls).toEqual([['codex:install codex']]);
+  });
+
+  it('shows "Installing…" on the row while it works, and a failure keeps the page with its sentence', async () => {
+    let fail: (error: Error) => void = () => undefined;
+    await mountPage({
+      install: () => new Promise<void>((_, reject) => (fail = reject)),
+    });
+    await interact(() => box('codex').click());
+    let running: Promise<void> | undefined;
+    await interact(() => {
+      running = held.save?.();
+    });
+    expect(rowText('codex')).toContain('Installing…');
+    await interact(async () => {
+      fail(new Error('Codex could not be installed: needs admin'));
+      await expect(running).rejects.toThrow('could not be installed');
+    });
+    expect(rowText('codex')).not.toContain('Installing…');
+  });
+
+  it("shows how each tool is installed and the daemon's real step while it installs, and no step before it is asked", async () => {
+    let stage: ToolInstallProgress['items'][number]['stage'] = 'installing';
+    let finish: () => void = () => undefined;
+    await mountPage({
+      install: () => new Promise<void>(resolve => (finish = resolve)),
+      readProgress: async () => ({
+        running: true,
+        items: [{ harness: 'codex', how: 'Download Codex 1.0 from its official release.', stage }],
+      }),
+    });
+    expect(view?.container.querySelector('[data-install-progress]')).toBeNull();
+    await interact(() => box('codex').click());
+    let running: Promise<void> | undefined;
+    await interact(() => {
+      running = held.save?.();
+    });
+    await settle(80);
+    const item = must(view?.container.querySelector('[data-install-item="codex"]'), 'the install item');
+    expect(item.textContent).toContain('Download Codex 1.0 from its official release.');
+    expect(item.querySelector('[data-install-step="installing"]')?.getAttribute('data-step-state')).toBe('now');
+    expect(item.querySelector('[data-install-step="installing"] [data-spinner]')).not.toBeNull();
+    expect(item.querySelector('[data-install-step="waiting"]')?.getAttribute('data-step-state')).toBe('done');
+    expect(item.querySelector('[data-install-step="checking"]')?.getAttribute('data-step-state')).toBe('next');
+    stage = 'checking';
+    await settle(80);
+    expect(view?.container.querySelector('[data-install-step="checking"]')?.getAttribute('data-step-state')).toBe(
+      'now',
+    );
+    await interact(async () => {
+      finish();
+      await running;
+    });
+  });
+
+  it("says why a tool failed in the installer's own sentence, with a Retry that installs that tool again and reads the registry", async () => {
+    const sentence = 'Codex could not be installed: The download is not the release this version expects.';
+    let installs = 0;
+    let installedNow = false;
+    await mountPage({
+      list: async () =>
+        installedNow ? [CLAUDE, { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } }] : INSTALLED,
+      install: async () => {
+        installs += 1;
+        if (installs === 1) throw new Error(sentence);
+        installedNow = true;
+      },
+      readProgress: async () => ({
+        running: false,
+        items: [
+          installedNow
+            ? { harness: 'codex', how: 'Download Codex.', stage: 'done' }
+            : { harness: 'codex', how: 'Download Codex.', stage: 'failed', sentence },
+        ],
+      }),
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await expect(held.save?.()).rejects.toThrow('could not be installed');
+    });
+    await settle(60);
+    expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(sentence);
+    expect(view?.container.querySelector('[data-install-steps]')).toBeNull();
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]'), 'Retry').click(),
+    );
+    await settle(80);
+    expect(installs).toBe(2);
+    expect(view?.container.querySelector('[data-install-item="codex"]')).toBeNull();
+    expect(rowText('codex')).toContain('Installed 1.0.0');
+  });
+
+  it('installs nothing when only installed tools are ticked (no commit is held at all)', async () => {
+    const { calls } = await mountPage({ install: async () => undefined });
+    expect(calls).toEqual(['ready']);
+    expect(held.save).toBeNull();
+  });
+
+  it('never installs a tool that is not ticked, one with no install step, or one already installed', async () => {
+    const seen: string[] = [];
+    const { calls } = await mountPage({
+      list: async () => [
+        CLAUDE,
+        CODEX_MISSING,
+        { key: 'antigravity', label: 'Antigravity', install: { found: false, reason: 'install it yourself' } },
+      ],
+      install: async targets => {
+        seen.push(...targets.map(target => target.harness.key));
+      },
+    });
+    // Codex is installable but not ticked; Antigravity has no plan; Claude Code is installed.
+    expect(calls).toEqual(['ready']);
+    expect(held.save).toBeNull();
+    expect(box('antigravity').disabled).toBe(true);
+    expect(seen).toEqual([]);
+  });
+
+  it('un-ticking the installable tool gives Next back its plain save', async () => {
+    const { calls } = await mountPage({ install: async () => undefined });
+    await interact(() => box('codex').click());
+    await interact(() => box('codex').click());
+    expect(calls).toEqual(['ready', 'commit:hold', 'commit:clear']);
+  });
+});
+
+describe('Other models', () => {
+  it('is one quiet row; opening it lists the catalog providers, and a ticked provider asks which harness runs it', async () => {
+    const { memory } = await mountPage();
+    expect(view?.container.querySelector('[data-agent-providers]')).toBeNull();
+    await interact(() =>
+      must(view?.container.querySelector<HTMLButtonElement>('.fy-cl__more'), 'Other models').click(),
+    );
+    const list = must(view?.container.querySelector('[data-agent-providers]'), 'the providers');
+    expect([...list.querySelectorAll('[data-choice]')].map(row => row.getAttribute('data-choice'))).toEqual([
+      'alpha-ai',
+      'beta-ai',
+    ]);
+    expect(list.querySelector('[data-agent-harness]')).toBeNull();
+    await interact(() => must(list.querySelector<HTMLInputElement>('[data-choice="beta-ai"] input'), 'beta').click());
+    const harness = must(list.querySelector('[data-agent-harness="beta-ai"]'), 'the harness choice');
+    expect([...harness.querySelectorAll('input')].map(input => input.value)).toEqual(['claude-code', 'codex']);
+    await interact(() => must(harness.querySelectorAll<HTMLInputElement>('input')[1], 'codex').click());
+    expect(memory).toMatchObject({ agentsOn: 'claude-code,codex', agentsOff: '' });
+  });
+
+  it('a catalog that cannot be read says so and offers to try again', async () => {
+    let attempts = 0;
+    await mountPage({
+      read: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('down');
+        return PROVIDERS;
+      },
+    });
+    await interact(() =>
+      must(view?.container.querySelector<HTMLButtonElement>('.fy-cl__more'), 'Other models').click(),
+    );
+    expect(view?.container.querySelector('[data-agent-providers-failed]')).not.toBeNull();
+    await interact(() =>
+      must(view?.container.querySelector<HTMLButtonElement>('[data-agent-providers-failed] button'), 'retry').click(),
+    );
+    expect(view?.container.querySelector('[data-agent-providers-failed]')).toBeNull();
+    expect(attempts).toBe(2);
+  });
+});
+
+describe('an empty pick', () => {
+  it('holds Next with a clear message and says so; a pick lets it through again', async () => {
+    const { calls } = await mountPage();
+    await interact(() => box('claude-code').click());
+    expect(calls).toEqual(['ready', 'commit:hold']);
+    expect(view?.container.querySelector('[data-agent-none]')?.textContent).toContain('at least one');
+    await expect(held.save?.()).rejects.toThrow('at least one');
+    await interact(() => box('claude-code').click());
+    expect(calls).toEqual(['ready', 'commit:hold', 'commit:clear']);
+    expect(view?.container.querySelector('[data-agent-none]')).toBeNull();
+  });
+
+  it('with nothing on this computer says to tick one and we install it, not a dead end', async () => {
+    const { calls } = await mountPage({ list: async () => [CODEX_MISSING] });
+    expect(calls).toEqual(['ready', 'commit:hold']);
+    expect(view?.container.querySelector('[data-agent-none]')?.textContent).toContain('we install it');
+    await expect(held.save?.()).rejects.toThrow('we install it');
+  });
+
+  it('a machine whose registry lists no harness says there is nothing to set up, rather than asking for a pick', async () => {
+    const { calls } = await mountPage({ list: async () => [] });
+    expect(calls).toEqual(['ready', 'commit:hold']);
+    const note = view?.container.querySelector('[data-agent-none]')?.textContent ?? '';
+    expect(note).toContain('No AI tool is installed');
+    expect(note).not.toContain('Pick at least one');
+    await expect(held.save?.()).rejects.toThrow('No AI tool is installed');
+  });
+});
+
+describe("the list is the registry's, not the page's", () => {
+  it('lists a third harness, in registry order after Claude Code, and ticks it only when it is installed', async () => {
+    const { memory } = await mountPage({
+      list: async () => [
+        { key: 'fake-third', label: 'Fake Third', install: { found: false, reason: 'not here' } },
+        CODEX_MISSING,
+        CLAUDE,
+      ],
+    });
+    expect(rows()).toEqual(['claude-code', 'fake-third', 'codex']);
+    expect(box('fake-third').checked).toBe(false);
+    expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'fake-third,codex' });
+  });
+
+  it('draws nothing to pick until the registry is known, then says it is ready', async () => {
+    const fake = fakeStep();
+    let release: (list: readonly Harness[]) => void = () => undefined;
+    view = await mount(
+      <AgentsPage
+        step={fake.step}
+        readHarnesses={() => new Promise<readonly Harness[]>(resolve => (release = resolve))}
+        readProviders={async () => PROVIDERS}
+      />,
+    );
+    expect(view?.container.querySelector('[data-choice]')).toBeNull();
+    expect(view?.container.querySelector('[data-agent-harnesses-reading]')).not.toBeNull();
+    expect(fake.calls).toEqual([]);
+    await interact(() => release(INSTALLED));
+    expect(view?.container.querySelector('[data-choice="claude-code"]')).not.toBeNull();
+    expect(fake.calls).toEqual(['ready']);
+  });
+
+  it('says so and offers to try again when the registry cannot be read', async () => {
+    const fake = fakeStep();
+    let attempts = 0;
+    view = await mount(
+      <AgentsPage
+        step={fake.step}
+        readHarnesses={async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error('down');
+          return INSTALLED;
+        }}
+        readProviders={async () => PROVIDERS}
+      />,
+    );
+    expect(view?.container.querySelector('[data-agent-harnesses-failed]')).not.toBeNull();
+    await interact(() =>
+      must(view?.container.querySelector<HTMLButtonElement>('[data-agent-harnesses-failed] button'), 'retry').click(),
+    );
+    expect(view?.container.querySelector('[data-choice="claude-code"]')).not.toBeNull();
+    expect(attempts).toBe(2);
+  });
+});
+
+describe('the built-in Ferretry row', () => {
+  const FERRETRY: readonly Harness[] = [
+    { key: 'ferretry-free', label: 'Ferretry (free)', install: { found: true, version: '5.0.0' } },
+    { key: 'ferretry-strict', label: 'Ferretry (strict)', install: { found: true, version: '5.0.0' } },
+  ];
+  const NONE_FOUND: readonly Harness[] = [
+    {
+      key: 'claude-code',
+      label: 'Claude Code',
+      install: { found: false, reason: 'Claude Code is not on this computer' },
+    },
+    CODEX_MISSING,
+    ...FERRETRY,
+  ];
+
+  it('shows ONE row "Ferretry (built in)" with "Nothing to install" for both keys', async () => {
+    await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
+    expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry']);
+    expect(rowText('ferretry')).toContain('Ferretry (built in)');
+    expect(rowText('ferretry').toLowerCase()).toContain('nothing to install');
+  });
+
+  it('is ticked when neither Claude Code nor Codex is found, and walks both Ferretry keys', async () => {
+    const { memory } = await mountPage({ list: async () => NONE_FOUND });
+    expect(box('ferretry').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'ferretry-free,ferretry-strict', agentsOff: 'claude-code,codex' });
+  });
+
+  it('is not ticked when one of them is found', async () => {
+    const { memory } = await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
+    expect(box('ferretry').checked).toBe(false);
+    expect(box('claude-code').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'claude-code' });
+  });
+
+  it('installs nothing when it is ticked and Next is pressed', async () => {
+    const installs: (readonly InstallTarget[])[] = [];
+    await mountPage({
+      list: async () => NONE_FOUND,
+      install: async targets => void installs.push(targets),
+    });
+    expect(box('ferretry').checked).toBe(true);
+    await held.save?.();
+    expect(installs).toEqual([]);
+    expect(pageText()).not.toContain('Installing…');
+  });
+
+  it('unticking it, with nothing else ticked, holds Next like any empty pick', async () => {
+    await mountPage({ list: async () => NONE_FOUND });
+    await interact(() => box('ferretry').click());
+    expect(box('ferretry').checked).toBe(false);
+    await expect(held.save?.()).rejects.toThrow();
+  });
+
+  describe('while the harness has not been built (found: false)', () => {
+    const STUB: readonly Harness[] = [
+      {
+        key: 'ferretry-free',
+        label: 'Ferretry (free)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+      {
+        key: 'ferretry-strict',
+        label: 'Ferretry (strict)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+    ];
+    const FRESH: readonly Harness[] = [
+      {
+        key: 'claude-code',
+        label: 'Claude Code',
+        install: { found: false, reason: 'Claude Code is not on this computer' },
+      },
+      CODEX_MISSING,
+      ...STUB,
+    ];
+
+    it('shows no built-in row and ticks nothing on a fresh machine', async () => {
+      const { memory } = await mountPage({ list: async () => FRESH });
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(pageText()).not.toContain('Ferretry (built in)');
+      expect(box('claude-code').checked).toBe(false);
+      expect(memory).not.toMatchObject({ agentsOn: expect.stringContaining('ferretry') });
+    });
+
+    it('holds Next exactly as before: nothing ticked, with the words that say to tick one', async () => {
+      await mountPage({ list: async () => FRESH });
+      expect(pageText()).toContain('Tick one below and we install it');
+      await expect(held.save?.()).rejects.toThrow();
+    });
+
+    it('does not offer the row beside an installed tool either', async () => {
+      await mountPage({ list: async () => [...INSTALLED, ...STUB] });
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(box('claude-code').checked).toBe(true);
+    });
+  });
+});

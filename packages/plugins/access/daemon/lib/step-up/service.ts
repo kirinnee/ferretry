@@ -23,6 +23,7 @@ import {
   type StepUpRefusal,
   type StepUpSubjectOf,
   STEP_UP_SUBJECTS,
+  STEP_UP_ACTS,
   type StoredProofStepUpAct,
   type StoredStepUpProof,
   StoredStepUpProofSchema,
@@ -85,6 +86,12 @@ export interface StepUpServiceDeps {
    * Absent means nobody is asked to unlock on opening and no key is ever due for rotation.
    */
   readonly settings?: () => SecuritySettings;
+  /**
+   * Whether the machine asks THIS device to unlock on opening (owner ruling 2026-12-17: the unlock is a per-device
+   * setting — off for a phone, on for a laptop). Read at every question. Absent asks every device, which is what a
+   * machine without the setting always did; the machine-wide `unlockOnOpen` stays the master switch above it.
+   */
+  readonly unlockOn?: (deviceId: string) => boolean;
   /** Replacing a device's key inside a passkey ceremony. Absent means no rotation is ever asked for. */
   readonly rotation?: DeviceKeyRotationPort;
   /**
@@ -226,8 +233,13 @@ export class StepUpService {
    */
   unlockRequired(subject: StepUpSubject): boolean {
     const settings = this.deps.settings?.();
-    if (settings?.unlockOnOpen !== true) return false;
+    if (settings?.unlockOnOpen !== true || !this.#unlockAsked(subject.deviceId)) return false;
     return this.#unlockedUntil(subject.deviceId, settings) <= this.deps.clock.nowMs();
+  }
+
+  /** Whether the machine asks this device to unlock at all (per-device setting; unset asks). */
+  #unlockAsked(deviceId: string): boolean {
+    return this.deps.unlockOn?.(deviceId) ?? true;
   }
 
   /**
@@ -274,8 +286,10 @@ export class StepUpService {
    *
    * THE UNLOCK IS THE STEP-UP (owner decision 2026-10-14, `docs/design/zero-trust.md` B6): on a machine
    * that unlocks on opening and does not ask again per act, a device holding a current unlock may do
-   * every act its grants allow, with no further prompt. Otherwise — the owner asked per act too, or
-   * there is no unlock — a per-act step-up for this copy of the app is what counts.
+   * every act its grants allow, with no further prompt. With the unlock OFF and no per-act step-up there
+   * is nothing to ask either (owner ruling 2026-12-17: turning the unlock off is not "a passkey on every
+   * act"; the lasting acts still ask their own fresh passkey, which this never answers). Only when the
+   * owner asked per act, or the settings are damaged, a per-act step-up for this copy of the app counts.
    */
   held(subject: StepUpSubject): boolean {
     const now = this.deps.clock.nowMs();
@@ -283,7 +297,9 @@ export class StepUpService {
     if (
       settings !== undefined &&
       !asksStepUpPerAction(settings) &&
-      this.#unlockedUntil(subject.deviceId, settings) > now
+      (!settings.unlockOnOpen ||
+        !this.#unlockAsked(subject.deviceId) ||
+        this.#unlockedUntil(subject.deviceId, settings) > now)
     )
       return true;
     return this.deps.registry.held(subject, now);
@@ -303,13 +319,25 @@ export class StepUpService {
    * Takes the fresh proof for an act, atomically: of concurrent acts on one proof, one gets `true`. With `notAfterMs`,
    * only a proof proved at or before that instant (epoch ms) is taken; a later one stays where it is.
    */
-  claimFresh(subject: StepUpSubject, act?: MachineSkippableStepUpAct, bound?: undefined, notAfterMs?: number): boolean;
+  claimFresh(
+    subject: StepUpSubject,
+    act?: MachineSkippableStepUpAct,
+    bound?: string,
+    notAfterMs?: number,
+    spentAtAdmission?: boolean,
+  ): boolean;
   /**
    * An act every caller must prove takes only a proof proved for it AND bound to `bound` (the staged save it is for):
    * there is no way to ask for one without naming what it is bound to.
    */
   claimFresh(subject: StepUpSubject, act: SpentProofStepUpAct, bound: string): boolean;
-  claimFresh(subject: StepUpSubject, act?: StepUpAct, bound?: string, notAfterMs?: number): boolean {
+  claimFresh(
+    subject: StepUpSubject,
+    act?: StepUpAct,
+    bound?: string,
+    notAfterMs?: number,
+    spentAtAdmission = false,
+  ): boolean {
     const now = this.deps.clock.nowMs();
     if (act !== undefined && !stepUpSkippableAtMachine(act))
       return bound !== undefined && !stepUpKeepsProof(act) && this.deps.registry.claimFresh(subject, now, act, bound);
@@ -317,8 +345,9 @@ export class StepUpService {
       subject,
       now,
       act as MachineSkippableStepUpAct | undefined,
-      undefined,
+      bound,
       notAfterMs,
+      spentAtAdmission,
     );
   }
 
@@ -523,6 +552,7 @@ export class StepUpService {
     caller: StepUpCaller,
     origin: string,
     act?: MachineSkippableStepUpAct,
+    bound?: string,
   ): Promise<StepUpOutcome<StepUpOptions>>;
   /**
    * Options for an act every caller must prove: the challenge, and so the proof it buys, is bound to `bound` (the one
@@ -643,7 +673,7 @@ export class StepUpService {
         ? this.deps.registry.grantBound(device, now, proved.act, proved.stage, proved.kept)
         : proved?.kind === 'bound'
           ? this.deps.registry.grantBound(device, now, proved.act, proved.bound)
-          : this.deps.registry.grant(device, now, true, proved?.act);
+          : this.deps.registry.grant(device, now, true, proved?.act, proved?.bound);
     const expiresAt = instant(until);
     return { ok: true, value: done.rotated ? { expiresAt, keyRotated: true } : { expiresAt } };
   }
@@ -873,7 +903,8 @@ type Proved =
 
 /**
  * What a `step-up` challenge may be issued for, or a refusal. An act the machine may skip, or none, takes neither a
- * binding nor a challenge. An act every caller must prove names what its proof is bound to; when its proof is STORED it
+ * binding nor a challenge, except `loosen-config` may bind its random challenge to one staged login id.
+ * An act every caller must prove names what its proof is bound to; when its proof is STORED it
  * also takes the challenge DERIVED from that body (exactly {@link CHALLENGE_BYTES}) and is bound to a well-formed stage
  * of its own kind, and otherwise takes no challenge: the daemon draws its own.
  */
@@ -883,8 +914,14 @@ function challengeStampOf(
   challenge: Uint8Array | undefined,
 ): { readonly ok: true; readonly stamp?: ChallengeStamp } | { readonly ok: false } {
   if (act === undefined || stepUpSkippableAtMachine(act)) {
-    if ((bound !== undefined && bound !== '') || challenge !== undefined) return { ok: false };
-    return act === undefined ? { ok: true } : { ok: true, stamp: { kind: 'act', act } };
+    if (
+      challenge !== undefined ||
+      (bound !== undefined && (act !== STEP_UP_ACTS.loosenConfig || bound === '' || bound.length > 256))
+    )
+      return { ok: false };
+    return act === undefined
+      ? { ok: true }
+      : { ok: true, stamp: { kind: 'act', act, ...(bound === undefined ? {} : { bound }) } };
   }
   if (bound === undefined || bound === '') return { ok: false };
   if (!stepUpKeepsProof(act))

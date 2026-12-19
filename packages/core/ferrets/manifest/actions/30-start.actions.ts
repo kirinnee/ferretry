@@ -7,6 +7,8 @@ export default fragment({
   routes: [
     // R-0332
     route('POST /v1/ferrets', {
+      naturallyIdempotent:
+        'the handler requires x-fy-request-id and the start gate answers a repeat with the ferret it already started',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_START,
@@ -57,6 +59,10 @@ export default fragment({
           help: 'with --teammate: auto-assign a free callsign instead of failing on a collision',
         },
         { flag: '--label <label>', help: 'ownership label; filter later with `ps --label`' },
+        {
+          flag: '--purpose <purpose>',
+          help: 'what it is for: comms, review, planning, implementation or other; Usage groups spend by it',
+        },
         {
           flag: '--task <id>',
           help: 'an existing task it takes over (assigned to it; no second task is made); needs a prompt',
@@ -132,7 +138,15 @@ export default fragment({
           flag: '--teammate-fallback',
           help: 'with --teammate: auto-assign a free callsign instead of failing on a collision',
         },
+        {
+          flag: '--parent <id>',
+          help: 'start it as a helper under this ferret (defaults to the ferret that runs this)',
+        },
         { flag: '--label <label>', help: 'ownership label; filter later with `ps --label`' },
+        {
+          flag: '--purpose <purpose>',
+          help: 'what it is for: comms, review, planning, implementation or other; Usage groups spend by it',
+        },
         {
           flag: '--task <id>',
           help: 'an existing task it takes over (assigned to it; no second task is made); needs a prompt',

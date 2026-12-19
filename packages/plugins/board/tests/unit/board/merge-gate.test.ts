@@ -1,9 +1,10 @@
 import { describe, it } from 'bun:test';
 import { type BoardProjectId, type Task, type LaneSet, type PrLink, PrLinkSchema } from '../../../contract/index.ts';
 import should from 'should';
+import { workBlock, workTask } from '../../support/work.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from './support.ts';
+import { boardTask, lanes, MACHINE, NOW, PROJECT, withHistory } from './support.ts';
 
 const PR = 'https://github.com/kirinnee/ferretry/pull/42';
 const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
@@ -28,9 +29,64 @@ const waitsOn = (id: string) => ({ dependsOn: [{ task: { id: id as Task['id'] },
 const gate = (tasks: readonly Task[], unreadable: readonly string[] = []) =>
   mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), laneSets, unreadable });
 
+describe('mergeGateOf across repos', () => {
+  const ZINC = 'https://github.com/AtomiCloud/zinc/pull/42';
+  const ARGON = 'https://github.com/AtomiCloud/argon/pull/7';
+  const orders = new Map([[PROJECT as string, ['atomicloud/zinc', 'atomicloud/argon']]]);
+  const zinc = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(42, 'AtomiCloud/zinc'), ...extra });
+  const argon = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(7, 'AtomiCloud/argon'), ...extra });
+  const across = (url: string, tasks: readonly Task[], repoOrders: ReadonlyMap<string, readonly string[]> = orders) =>
+    mergeGateOf(url, { index: new BoardIndex(tasks, MACHINE), laneSets, unreadable: [], repoOrders });
+  const card = (...prs: PrLink[]) => [boardTask({ id: 'F20', ...linking(...prs) })];
+
+  it('should make a later repo PR wait on the earlier repo PR while that one is open, naming it', () => {
+    const answer = across(ARGON, card(zinc(), argon()));
+    should(answer?.repoWaits).eql([{ card: { id: 'F20' }, pr: ARGON, first: ZINC }]);
+    should(answer?.waits).eql([]);
+  });
+
+  it('should leave the earlier repo PR free to merge first', () => {
+    should(across(ZINC, card(zinc(), argon()))?.repoWaits).eql([]);
+  });
+
+  it('should never wait on an earlier PR GitHub has not answered for, so a mistyped link cannot hold a PR forever', () => {
+    const stuck = zinc({ state: 'unknown', polledAt: null });
+    should(across(ARGON, card(stuck, argon()))?.repoWaits).eql([]);
+    should(across(ARGON, card(zinc({ state: 'unknown' }), argon()))?.repoWaits).eql([]);
+  });
+
+  it('should not wait on an earlier PR that merged or was closed', () => {
+    const merged = zinc({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) });
+    should(across(ARGON, card(merged, argon()))?.repoWaits).eql([]);
+    should(across(ARGON, card(zinc({ state: 'closed' }), argon()))?.repoWaits).eql([]);
+  });
+
+  it('should never wait on a PR of the same repo, and not at all when the card has one PR', () => {
+    should(across(ARGON, card(argon(), prLink(8, 'AtomiCloud/argon')))?.repoWaits).eql([]);
+    should(across(ARGON, card(argon()))?.repoWaits).eql([]);
+  });
+
+  it('should tell repos the order does not name apart by name, so the answer is total', () => {
+    const none = new Map<string, readonly string[]>();
+    // argon < zinc by name, so zinc waits on argon and argon waits on nothing.
+    should(across(ZINC, card(zinc(), argon()), none)?.repoWaits.length).equal(1);
+    should(across(ARGON, card(zinc(), argon()), none)?.repoWaits).eql([]);
+    // A gate asked with no orders at all reads the same way.
+    should(
+      mergeGateOf(ZINC, { index: new BoardIndex(card(zinc(), argon()), MACHINE), laneSets, unreadable: [] })?.repoWaits
+        .length,
+    ).equal(1);
+  });
+
+  it('should leave a dropped card out of it', () => {
+    const dropped = [boardTask({ id: 'F20', dropped: { reason: 'gone', at: NOW }, ...linking(zinc(), argon()) })];
+    should(across(ARGON, dropped)?.repoWaits).eql([]);
+  });
+});
+
 describe('mergeGateOf', () => {
   it('should be free when no card links the PR', () => {
-    should(gate([boardTask()])).eql({ pr: PR, unit: [], waits: [], unreadable: [] });
+    should(gate([boardTask()])).eql({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] });
   });
 
   it('should name the wait of a card linking the PR on a card not done yet', () => {
@@ -46,6 +102,26 @@ describe('mergeGateOf', () => {
     // Assert
     should(answer?.unit).eql([{ id: 'F20' }]);
     should(answer?.waits).eql([{ card: { id: 'F20' }, on: { id: 'F18' }, until: 'shipped' }]);
+  });
+
+  it.each([
+    {
+      name: 'a make task shown as Built with its build recorded',
+      block: { stage: 'built', milestones: { builtAt: NOW } },
+      waits: 0,
+    },
+    {
+      name: 'a make task at the built stage with no milestone (the stage says it was built)',
+      block: { stage: 'built' },
+      waits: 0,
+    },
+    { name: 'a make task at the done stage with no milestone', block: { stage: 'done' }, waits: 0 },
+    { name: 'a make task still working', block: { stage: 'work' }, waits: 1 },
+    { name: 'a find-out that is done', block: { kind: 'find-out', stage: 'done' }, waits: 0 },
+    { name: 'a find-out still working', block: { kind: 'find-out', stage: 'work' }, waits: 1 },
+  ] as const)('should read the wait on $name from its Work facts', ({ block, waits }) => {
+    const tasks = [workTask(block, { id: 'F18' }), boardTask({ id: 'F20', ...linking(prLink(42)), ...waitsOn('F18') })];
+    should(gate(tasks)?.waits.length).equal(waits);
   });
 
   it('should match the PR whatever the case of its repository', () => {
@@ -194,6 +270,39 @@ describe('mergeGateOf', () => {
         unreadable: [],
       });
 
+    it("should hold nothing for a unit the task's owner overrode the wait on, as for one it took out of its queue", () => {
+      // Arrange — F3 claimed x.ts after F2, and the owner overrode its wait on F2 on purpose
+      const tasks = [
+        claiming('F2', [['x.ts', 1]], linking(prLink(42))),
+        claiming('F3', [['x.ts', 2]], {
+          ...linking(prLink(43)),
+          dependsOn: [{ task: { id: 'F2' }, until: 'shipped', override: { by: 'owner', reason: 'go', at: at(3) } }],
+        }),
+      ];
+
+      // Act / Assert
+      should(gateFor(43, tasks)?.waits).eql([]);
+      should(gateFor(43, [tasks[0] as Task, { ...(tasks[1] as Task), dependsOn: [] }])?.waits).eql([
+        { card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' },
+      ]);
+    });
+
+    it('should hold the clash when the owner overrode a NON-ship wait (a sign-off is not a file-clash waiver)', () => {
+      // Arrange — the same clash, the override sits on a legal-review wait
+      const tasks = [
+        claiming('F2', [['x.ts', 1]], linking(prLink(42))),
+        claiming('F3', [['x.ts', 2]], {
+          ...linking(prLink(43)),
+          dependsOn: [
+            { task: { id: 'F2' }, until: 'legal-review', override: { by: 'owner', reason: 'fine', at: at(3) } },
+          ],
+        }),
+      ];
+
+      // Act / Assert
+      should(gateFor(43, tasks)?.waits).eql([{ card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' }]);
+    });
+
     it('should queue siblings that claimed before either had a PR, in claim order', () => {
       // Arrange — F2 and F3 sat under PR-free F1 when they claimed x.ts (F2 first); each opened its own PR later.
       const tasks = [
@@ -234,20 +343,17 @@ describe('mergeGateOf', () => {
     it("should not weigh the daemon's stale claim-time dependency", () => {
       // Arrange — F3 was queued behind F1 when it claimed, but F1 no longer claims anything that clashes.
       const f3 = claiming('F3', [['x.ts', 2]], { ...linking(prLink(43)), ...waitsOn('F1') });
-      const stale = {
-        ...f3,
-        history: [
-          ...f3.history,
-          {
-            seq: 3,
-            at: at(2),
-            actor: { kind: 'daemon' as const },
-            type: 'depended' as const,
-            task: { id: 'F1' as Task['id'] },
-            until: 'shipped' as const,
-          },
-        ],
-      };
+      const stale = withHistory(f3, [
+        ...f3.history,
+        {
+          seq: 3,
+          at: at(2),
+          actor: { kind: 'daemon' as const },
+          type: 'depended' as const,
+          task: { id: 'F1' as Task['id'] },
+          until: 'shipped' as const,
+        },
+      ]);
 
       // Act / Assert
       should(gateFor(43, [boardTask({ id: 'F1', laneId: 'implement' }), stale])?.waits).eql([]);
@@ -256,20 +362,17 @@ describe('mergeGateOf', () => {
     it('should let a lead waive a wait by removing it on purpose', () => {
       // Arrange
       const f3 = claiming('F3', [['x.ts', 2]], linking(prLink(43)));
-      const waiving = {
-        ...f3,
-        history: [
-          ...f3.history,
-          {
-            seq: 3,
-            at: at(3),
-            actor: { kind: 'ferret' as const, name: 'lead', ferret: 'lead' },
-            type: 'undepended' as const,
-            task: { id: 'F2' as Task['id'] },
-            reason: 'F3 goes first',
-          },
-        ],
-      };
+      const waiving = withHistory(f3, [
+        ...f3.history,
+        {
+          seq: 3,
+          at: at(3),
+          actor: { kind: 'ferret' as const, name: 'lead', ferret: 'lead' },
+          type: 'undepended' as const,
+          task: { id: 'F2' as Task['id'] },
+          reason: 'F3 goes first',
+        },
+      ]);
 
       // Act / Assert
       should(gateFor(43, [claiming('F2', [['x.ts', 1]], linking(prLink(42))), waiving])?.waits).eql([]);
@@ -345,6 +448,33 @@ describe('mergeGateOf', () => {
 
       // Act / Assert
       should(gateFor(42, tasks)?.waits).eql([{ card: { id: 'F1' }, on: { id: 'F9' }, until: 'shipped' }]);
+    });
+
+    it.each(['failed', 'dropped', 'superseded'] as const)(
+      'should not hold a PR on a Work task that ended unbuilt (%s), while a dependent of it still waits',
+      stage => {
+        // Arrange — F2 (PR 42) claimed x.ts first and will never ship; F3 (PR 43) claimed it next.
+        const ended = claiming('F2', [['x.ts', 1]], { work: workBlock({ stage }), ...linking(prLink(42)) });
+        const tasks = [ended, claiming('F3', [['x.ts', 2]], linking(prLink(43)))];
+
+        // Act / Assert
+        should(gateFor(43, tasks)?.waits).eql([]);
+        // what DEPENDS on the ended task is unchanged: it waits for work that never ships
+        const dependent = boardTask({ id: 'F4', ...linking(prLink(44)), ...waitsOn('F2') });
+        should(gateFor(44, [ended, dependent])?.waits).eql([
+          { card: { id: 'F4' }, on: { id: 'F2' }, until: 'shipped' },
+        ]);
+      },
+    );
+
+    it('should still hold a PR on a Work task that is still working', () => {
+      for (const stage of ['work'] as const) {
+        const tasks = [
+          claiming('F2', [['x.ts', 1]], { work: workBlock({ stage }), ...linking(prLink(42)) }),
+          claiming('F3', [['x.ts', 2]], linking(prLink(43))),
+        ];
+        should(gateFor(43, tasks)?.waits).eql([{ card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' }]);
+      }
     });
 
     it('should not hold a PR on a unit that already shipped', () => {

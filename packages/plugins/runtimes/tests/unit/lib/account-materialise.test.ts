@@ -14,6 +14,7 @@ import { type AccountModel, type AccountModelDocument, parseAccountModel } from 
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation } from '../../../daemon/lib/provisioning.ts';
 import { MANAGED_MARKER, shellQuote } from '../../../daemon/lib/wrappers.ts';
+import { REAL_KITS, realKitsAt } from '../../support/real-kits.ts';
 
 const LAYOUT: FleetLayout = {
   stateHome: '/fy',
@@ -23,7 +24,7 @@ const LAYOUT: FleetLayout = {
   homesDirectory: '/fy/fleet/homes',
   assetsDirectory: '/fy/fleet/assets',
   manifestPath: '/fy/fleet/manifest.json',
-  defaultHomeDirectories: { claude: '/home/person/.claude', codex: '/home/person/.codex' },
+  defaultHomeDirectories: ['/home/person/.claude', '/home/person/.codex'],
 };
 
 const ID_A = '00000000-0000-4000-8000-00000000000a';
@@ -85,6 +86,7 @@ const plan = (model: AccountModel, overrides: Partial<MaterialiseInput> = {}): F
     hostCodexHome: '/home/person/.codex',
     acceptsAutoPermissionMode: true,
     loginStores: LOGIN_STORES,
+    kits: REAL_KITS,
     ...overrides,
   });
 
@@ -103,6 +105,17 @@ const wrapperOf = (result: FleetModelApplyPlan, name: string): string => {
   return operation.content;
 };
 
+/** The block a wrapper runs only for a ferret started in auto mode (`FY_SESSION_MODE=auto`), or `''` when it has none. */
+const AUTO_BLOCK = /\n# A ferret started in auto mode[\s\S]*?\nfi\n/u;
+const autoBlockOf = (wrapper: string): string => AUTO_BLOCK.exec(wrapper)?.[0] ?? '';
+/** What the person's own run, and an interactive ferret, gets: the wrapper without its auto block. */
+const interactivePart = (wrapper: string): string => wrapper.replace(AUTO_BLOCK, '');
+/** The auto block's own `exec …` line, as the old agent wrapper ended: from `exec` to the end of the line. */
+const autoExec = (wrapper: string): string =>
+  autoBlockOf(wrapper)
+    .replace(/^[\s\S]*\n {2}exec /u, 'exec ')
+    .replace(/\nfi\n$/u, '\n');
+
 const failure = (run: () => unknown): FleetMaterialiseError => {
   try {
     run();
@@ -114,6 +127,44 @@ const failure = (run: () => unknown): FleetMaterialiseError => {
 };
 
 describe('materialiseFleet', () => {
+  it('should give the autonomous layer to a ferret started in auto mode and NOTHING of it to the interactive launch', () => {
+    // Arrange / Act
+    const result = plan(modelOf());
+
+    // Assert — a runtime has no agent flag: the launch mode decides.
+    for (const name of ['claude-default', 'codex-default']) {
+      const wrapper = wrapperOf(result, name);
+      should(/permission|sandbox_mode/.test(autoBlockOf(wrapper))).be.true();
+      should(autoBlockOf(wrapper)).containEql('$_fy_sections').and.containEql('FY_SESSION_MODE');
+      // The person's own run and an interactive ferret: the harness's own permissions, no seeding, no trust, no sections.
+      const interactive = interactivePart(wrapper);
+      for (const word of [
+        'permission',
+        'sandbox_mode',
+        '_fy_sections',
+        'trust_level',
+        'hasTrustDialogAccepted',
+        'FY_SEED',
+      ])
+        should(interactive).not.containEql(word);
+    }
+  });
+
+  it('should write an interactive launch and settings byte-identical to what a runtime with no fixed layer got', () => {
+    // Arrange / Act
+    const result = plan(modelOf());
+
+    // Assert — the shared home's settings carry the profile only; the fixed layer lives in the auto block and its overlay file.
+    const settings = result.operations.filter(
+      operation => operation.kind === 'settings' && operation.path === `${HOME_A}/settings.json`,
+    );
+    should(JSON.stringify(settings)).not.containEql('bypassPermissions');
+    should(JSON.stringify(settings)).not.containEql('skipDangerousModePermissionPrompt');
+    should(interactivePart(wrapperOf(result, 'claude-default'))).endWith(
+      `exec claude '--model' 'claude-opus-5-5' "$@"\n`,
+    );
+  });
+
   it('should mint an id per runtime and write ids.json inside the same plan', () => {
     // Arrange / Act
     const result = plan(modelOf());
@@ -212,6 +263,7 @@ describe('materialiseFleet', () => {
       ['prune-directory', '/skills'],
       ['settings', '/settings.json'],
       ['settings', '/.claude.json'],
+      ['file', '/.fy/fixed.json'],
       ['file', '/.fy/materialised.json'],
     ]);
     should(inHome[3]).eql({
@@ -220,19 +272,43 @@ describe('materialiseFleet', () => {
       keep: [],
       only: ['hooks'],
       record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+      ownLinksUnder: '/fy/fleet/assets',
     });
-    should(inHome[2]).eql({ kind: 'prune-directory', path: `${HOME_A}/.fy`, keep: ['materialised.json'] });
+    should(inHome[2]).eql({
+      kind: 'prune-directory',
+      path: `${HOME_A}/.fy`,
+      keep: ['materialised.json', 'fixed.json'],
+      record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+      recordedAs: RUNTIME_STATE_DIRECTORY,
+    });
     should(inHome[4]).eql({
       kind: 'symlink',
       source: '/fy/fleet/assets/components/instructions/main.md',
       path: `${HOME_A}/CLAUDE.md`,
+      unlessUnrecorded: {
+        record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+        key: 'CLAUDE.md',
+        ownLinksUnder: '/fy/fleet/assets',
+      },
     });
     should(inHome[6]).eql({
       kind: 'symlink',
       source: '/fy/fleet/assets/skills/review',
       path: `${HOME_A}/skills/review`,
+      unlessUnrecorded: {
+        record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+        key: 'skills/review',
+        ownLinksUnder: '/fy/fleet/assets',
+      },
     });
-    should(inHome[7]).eql({ kind: 'prune-directory', path: `${HOME_A}/skills`, keep: ['review'] });
+    should(inHome[7]).eql({
+      kind: 'prune-directory',
+      path: `${HOME_A}/skills`,
+      keep: ['review'],
+      record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+      recordedAs: 'skills',
+      ownLinksUnder: '/fy/fleet/assets/skills',
+    });
     should(inHome[8]).eql({
       kind: 'settings',
       path: `${HOME_A}/settings.json`,
@@ -263,12 +339,16 @@ describe('materialiseFleet', () => {
       mode: 0o600,
       preserveExisting: true,
       replaceKeys: ['mcpServers'],
+      record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+      priorMembers: { mcpServers: {} },
     });
-    should(inHome[10]).eql({
+    should(inHome[10]).match({ kind: 'file', path: `${HOME_A}/.fy/fixed.json` });
+    should(inHome[11]).eql({
       kind: 'file',
       path: `${HOME_A}/.fy/materialised.json`,
-      content: '{"version":1,"entries":["CLAUDE.md"]}\n',
+      content: '{"version":1,"entries":[".fy/fixed.json","CLAUDE.md","skills/review"]}\n',
       mode: 0o600,
+      recordsMaterialised: true,
     });
   });
 
@@ -282,7 +362,16 @@ describe('materialiseFleet', () => {
     const sweeps = result.operations.filter(
       operation => operation.kind === 'prune-directory' && operation.path === `${HOME_B}/skills`,
     );
-    should(sweeps).eql([{ kind: 'prune-directory', path: `${HOME_B}/skills`, keep: ['review', '.system'] }]);
+    should(sweeps).eql([
+      {
+        kind: 'prune-directory',
+        path: `${HOME_B}/skills`,
+        keep: ['review', '.system'],
+        record: `${HOME_B}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+        recordedAs: 'skills',
+        ownLinksUnder: '/fy/fleet/assets/skills',
+      },
+    ]);
     should(only(result, `${HOME_B}/config.toml`)).match({
       kind: 'settings',
       format: 'toml',
@@ -300,7 +389,7 @@ describe('materialiseFleet', () => {
     });
     should(JSON.parse((only(result, `${HOME_B}/.fy/materialised.json`) as { content: string }).content)).eql({
       version: 1,
-      entries: ['AGENTS.md'],
+      entries: ['AGENTS.md', 'rules/ferretry.rules', 'skills/review'],
     });
   });
 
@@ -358,10 +447,10 @@ describe('materialiseFleet', () => {
     should(wrapper).containEql('[ -z "${GITHUB_TOKEN:-}" ]').and.containEql('ferretry: GITHUB_TOKEN is not set');
     should(wrapper).not.match(/export HOME=/);
     should(wrapper).containEql("'/opt/ferretry/bin/fy' history claim --harness claude --pid $$ --from-arguments");
-    // A runtime that is not an agent behaves like the person's own CLI: no mode, no seeding.
-    should(wrapper).not.containEql('--permission-mode');
-    should(wrapper).not.containEql('FY_SEED_FIRST_RUN');
-    should(wrapper).endWith(`exec claude '--model' 'claude-opus-5-5' "$@"\n`);
+    // The person's own run behaves like their own CLI: no mode, no seeding (the auto block holds those).
+    should(interactivePart(wrapper)).not.containEql('--permission-mode');
+    should(interactivePart(wrapper)).not.containEql('FY_SEED_FIRST_RUN');
+    should(interactivePart(wrapper)).endWith(`exec claude '--model' 'claude-opus-5-5' "$@"\n`);
   });
 
   it("should export a Ferretry-kept Claude login's own store and the Codex SQLite pool", () => {
@@ -382,7 +471,7 @@ describe('materialiseFleet', () => {
     );
     should(at(result, '/fy/fleet/credentials/claude-you')).be.empty();
     should(wrapperOf(result, 'codex-default')).containEql("export CODEX_SQLITE_HOME='/fy/fleet/shared/codex/sqlite'");
-    should(wrapperOf(result, 'codex-default')).containEql(`exec codex '-c' 'model="gpt-6"' "$@"`);
+    should(interactivePart(wrapperOf(result, 'codex-default'))).containEql(`exec codex '-c' 'model="gpt-6"' "$@"`);
   });
 
   it("should export an environment credential's variables and publish only the secret references", () => {
@@ -427,7 +516,7 @@ describe('materialiseFleet', () => {
         modelSets: { ...COMPONENTS.modelSets, 'kimi-models': { models: ['kimi-k3'], default: 'kimi-k3' } },
       },
       profiles: { kimi: { layers: ['modelSets/claude', 'modelSets/kimi-models'] } },
-      runtimes: { 'claude-kimi': { credential: 'claude-you', profile: 'kimi', agent: true } },
+      runtimes: { 'claude-kimi': { credential: 'claude-you', profile: 'kimi' } },
     });
 
     // Act
@@ -534,9 +623,7 @@ describe('materialiseFleet', () => {
 
   it('should publish each runtime and a version-1 account row beside it', () => {
     // Act
-    const result = plan(
-      modelOf({ runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: true } } }),
-    );
+    const result = plan(modelOf({ runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } } }));
 
     // Assert
     should(result.manifest.runtimes).eql([
@@ -546,7 +633,6 @@ describe('materialiseFleet', () => {
         harness: 'claude',
         credential: 'claude-you',
         profile: 'default',
-        agent: true,
         wrapper: '/fy/fleet/bin/claude-default',
         models: [
           { id: 'claude-opus-5-5', available: true },
@@ -659,7 +745,25 @@ describe('materialiseFleet', () => {
       available: false,
       unavailableReason: 'profile "default" names no model it can use',
     });
-    should(wrapperOf(result, 'claude-default')).endWith('exec claude "$@"\n');
+    should(interactivePart(wrapperOf(result, 'claude-default'))).endWith('exec claude "$@"\n');
+  });
+
+  it('should publish a derived runtime that is refused as unavailable with the refusal, and its wrapper says why', () => {
+    // Arrange: a pinned model no catalog offers any more (or pins nobody could read) is a refusal on the runtime.
+    const reason = 'provider-old is no longer offered for claude-you; pick a model or use Update now';
+    const base = modelOf();
+    const model = {
+      ...base,
+      runtimes: { ...base.runtimes, 'claude-default': { ...base.runtimes['claude-default'], refused: reason } },
+    } as AccountModel;
+
+    // Act
+    const result = plan(model);
+
+    // Assert: refused, with the sentence; the runtime that is not refused still launches.
+    should(result.manifest.accounts[0]).match({ available: false, unavailableReason: reason });
+    should(result.manifest.accounts[1]).match({ available: true, unavailableReason: null });
+    should(wrapperOf(result, 'claude-default')).containEql(reason);
   });
 
   it('should have each wrapper exec the harness path the caller resolved, per harness', () => {
@@ -744,45 +848,43 @@ describe('materialiseFleet', () => {
   });
 
   describe('agent runtimes', () => {
-    const agents = (agentPermissions: 'auto' | 'skip'): AccountModel =>
+    const agents = (): AccountModel =>
       modelOf({
-        machine: { agentPermissions },
         runtimes: {
-          'claude-agent': { credential: 'claude-you', profile: 'default', agent: true },
-          'codex-agent': { credential: 'codex-work', profile: 'default', agent: true },
+          'claude-agent': { credential: 'claude-you', profile: 'default' },
+          'codex-agent': { credential: 'codex-work', profile: 'default' },
         },
       });
 
     it('should launch a Claude agent with an explicit Auto mode and re-assert trust and onboarding', () => {
       // Act
-      const result = plan(agents('auto'));
+      const result = plan(agents(), { kits: realKitsAt('auto') });
       const wrapper = wrapperOf(result, 'claude-agent');
 
       // Assert — the overlay names the mode too, so no one-shot dialog offers to change it.
       const overlay = `${HOME_A}/.fy/${FIXED_SETTINGS_FILE}`;
       should(wrapper).containEql('FY_SEED_FIRST_RUN');
       should(wrapper).containEql('hasSeenAutoDefaultNudge');
-      should(wrapper).endWith(
+      should(autoExec(wrapper)).endWith(
         `exec claude '--model' 'claude-opus-5-5' '--permission-mode' 'auto' '--mcp-config={"mcpServers":{"ferretry":{"type":"stdio","command":"/opt/ferretry/bin/fy","args":["mcp","serve"],"env":{"FY_TOKEN":""}}}}' ${shellQuote(`--append-system-prompt=${AGENT_BASE_INSTRUCTION('fy')}`)}"$_fy_sections" '--settings' '${overlay}' "$@"\n`,
       );
       should(JSON.parse((only(result, overlay) as { content: string }).content)).eql({
-        permissions: { defaultMode: 'auto' },
+        permissions: { defaultMode: 'auto', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
         remoteControlAtStartup: false,
         skipAutoPermissionPrompt: true,
       });
-      should(only(result, `${HOME_A}/settings.json`)).match({
-        layers: [{ settings: { permissions: { defaultMode: 'auto' } } }],
-      });
+      // The shared home's settings are the profile's alone: the mode is the auto launch's (flag and overlay).
+      should(JSON.stringify(only(result, `${HOME_A}/settings.json`))).not.containEql('defaultMode');
     });
 
     it('should give a Claude agent on Skip the settings overlay and keep the placeholder folder out of every file', () => {
       // Act
-      const result = plan(agents('skip'));
+      const result = plan(agents(), { kits: realKitsAt('skip') });
       const wrapper = wrapperOf(result, 'claude-agent');
 
       // Assert
       const overlay = `${HOME_A}/.fy/fixed.json`;
-      should(wrapper).endWith(
+      should(autoExec(wrapper)).endWith(
         `exec claude '--model' 'claude-opus-5-5' '--permission-mode' 'bypassPermissions' '--mcp-config={"mcpServers":{"ferretry":{"type":"stdio","command":"/opt/ferretry/bin/fy","args":["mcp","serve"],"env":{"FY_TOKEN":""}}}}' ${shellQuote(`--append-system-prompt=${AGENT_BASE_INSTRUCTION('fy')}`)}"$_fy_sections" '--settings' '${overlay}' "$@"\n`,
       );
       should(only(result, overlay)).eql({
@@ -790,7 +892,7 @@ describe('materialiseFleet', () => {
         path: overlay,
         content: `${JSON.stringify(
           {
-            permissions: { defaultMode: 'bypassPermissions' },
+            permissions: { defaultMode: 'bypassPermissions', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
             remoteControlAtStartup: false,
             skipDangerousModePermissionPrompt: true,
           },
@@ -798,44 +900,56 @@ describe('materialiseFleet', () => {
           2,
         )}\n`,
         mode: 0o600,
+        unlessUnrecorded: {
+          record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+          key: '.fy/fixed.json',
+          byName: true,
+        },
       });
       should(
         result.operations.find(operation => operation.path === `${HOME_A}/.fy` && operation.kind === 'prune-directory'),
-      ).eql({ kind: 'prune-directory', path: `${HOME_A}/.fy`, keep: ['materialised.json', 'fixed.json'] });
+      ).eql({
+        kind: 'prune-directory',
+        path: `${HOME_A}/.fy`,
+        keep: ['materialised.json', 'fixed.json'],
+        record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+        recordedAs: RUNTIME_STATE_DIRECTORY,
+      });
       should(JSON.stringify(result.operations)).not.containEql('ferretry-launch-folder');
     });
 
     it('should launch a Codex agent with its approval and sandbox, trusting the real folder at launch', () => {
       // Act
-      const result = plan(agents('auto'));
+      const result = plan(agents(), { kits: realKitsAt('auto') });
       const wrapper = wrapperOf(result, 'codex-agent');
 
       // Assert
-      should(wrapper).endWith(
+      should(autoExec(wrapper)).endWith(
         `exec codex '-c' 'model="gpt-6"' '-c' 'approval_policy="on-request"' '-c' 'sandbox_mode="workspace-write"' '--no-alt-screen' '-c' 'notice={hide_full_access_warning=true,hide_world_writable_warning=true,hide_rate_limit_model_nudge=true,hide_gpt5_1_migration_prompt=true,"hide_gpt-5.1-codex-max_migration_prompt"=true}' '-c' 'mcp_servers.ferretry.command="/opt/ferretry/bin/fy"' '-c' 'mcp_servers.ferretry.args=["mcp","serve"]' '-c' 'mcp_servers.ferretry.env_vars=["FY_HOME","FY_URL","FY_SESSION_ID","FY_SESSION_TOKEN","FY_SESSION_BOARD_CAPABILITY"]' '-c' ${shellQuote(`developer_instructions=${tomlString(AGENT_BASE_INSTRUCTION('fy')).slice(0, -1)}`)}"$_fy_sections"'"' "$@"\n`,
       );
-      should(wrapper).containEql('set -- -c "projects={\\"$_fy_cwd\\"={trust_level=\\"trusted\\"}}" "$@"');
+      should(autoBlockOf(wrapper))
+        .containEql('set -- -c "projects={$_fy_projects}" "$@"')
+        .and.containEql('_fy_level="trusted"');
+      should(interactivePart(wrapper)).not.containEql('trust_level');
       should(wrapper).not.containEql('ferretry-launch-folder');
-      should(only(result, `${HOME_B}/config.toml`)).match({
-        layers: [{ settings: { approval_policy: 'on-request', sandbox_mode: 'workspace-write' } }],
-      });
+      // The shared home's config.toml is the profile's alone: approval and sandbox are the auto launch's (`-c` flags).
+      should(JSON.stringify(only(result, `${HOME_B}/config.toml`))).not.containEql('approval_policy');
       should(JSON.stringify(only(result, `${HOME_B}/config.toml`))).not.containEql('projects');
     });
 
     it('should default a machine that names no agent permissions to Skip, and materialise bypass wrappers for it', () => {
-      // Arrange — a fresh machine: nothing in `machine` names agentPermissions (a v4 home without it parses the same way)
+      // Arrange — a fresh machine: no harness file names a permissionMode
       const model = modelOf({
         runtimes: {
-          'claude-agent': { credential: 'claude-you', profile: 'default', agent: true },
-          'codex-agent': { credential: 'codex-work', profile: 'default', agent: true },
+          'claude-agent': { credential: 'claude-you', profile: 'default' },
+          'codex-agent': { credential: 'codex-work', profile: 'default' },
         },
       });
 
       // Act
       const result = plan(model);
 
-      // Assert — the model says what ferrets really run: Skip, never Auto
-      should(model.machine.agentPermissions).equal('skip');
+      // Assert — a file that says nothing means what ferrets really run: Skip, never Auto
       should(wrapperOf(result, 'claude-agent')).containEql(`'--permission-mode' 'bypassPermissions'`);
       should(wrapperOf(result, 'claude-agent')).not.containEql(`'--permission-mode' 'auto'`);
       should(wrapperOf(result, 'codex-agent')).containEql(`'-c' 'approval_policy="never"'`);
@@ -844,19 +958,90 @@ describe('materialiseFleet', () => {
 
     it('should refuse to launch a Claude agent in Auto mode on a Claude that does not accept it (O4)', () => {
       // Act
-      const result = plan(agents('auto'), { acceptsAutoPermissionMode: false });
+      const result = plan(agents(), { kits: realKitsAt('auto'), acceptsAutoPermissionMode: false });
 
       // Assert
       const wrapper = wrapperOf(result, 'claude-agent');
-      should(wrapper).containEql(
-        'ferretry: claude-agent cannot start: Claude Code on this machine does not accept Auto mode',
+      // Only the AUTO launch is refused (inside its block); the person's own run and an interactive ferret still start.
+      should(autoBlockOf(wrapper)).containEql(
+        'ferretry: claude-agent cannot start an auto ferret: Claude Code on this machine does not accept Auto mode',
       );
-      should(wrapper).containEql('exit 1');
-      should(wrapper).not.containEql('exec claude');
-      should(result.manifest.accounts[0]).match({ available: false, mode: 'auto' });
+      should(autoBlockOf(wrapper)).containEql('exit 1').and.not.containEql('exec claude');
+      should(interactivePart(wrapper)).containEql('exec claude').and.not.containEql('cannot start');
+      // E-245: the runtime stays available for every other mode; only the auto launch carries the refusal.
+      should(result.manifest.accounts[0]).match({
+        available: true,
+        unavailableReason: null,
+      });
+      should(result.manifest.accounts[0]?.autoRefusal).startWith(
+        'Claude Code on this machine does not accept Auto mode',
+      );
+      should(result.manifest.accounts[1]?.autoRefusal).be.undefined();
       // Codex is unaffected by what Claude accepts.
       should(wrapperOf(result, 'codex-agent')).containEql('exec codex');
     });
+
+    it('should follow the harness files: a Claude that cannot do Auto is no refusal at all while the files say skip', () => {
+      // Act — the same Claude, the files say skip
+      const result = plan(agents(), { kits: realKitsAt('skip'), acceptsAutoPermissionMode: false });
+
+      // Assert
+      should(result.manifest.accounts[0]?.autoRefusal).be.undefined();
+      should(autoBlockOf(wrapperOf(result, 'claude-agent'))).not.containEql('cannot start an auto ferret');
+    });
+  });
+
+  // E-276 PR 2 (addendum 12): a Claude runtime whose plugin gives no kit is unavailable as a WHOLE, not only for auto launches.
+  it('should make an environment-backed Claude runtime unavailable, and no Claude wrapper launchable, when only the Codex kit is present', () => {
+    // Arrange — an environment login, not the host's own (a host login can be refused for an unrelated credential-store reason).
+    const model = modelOf({
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'environment', env: { ANTHROPIC_API_KEY: '${secret:WORK_KEY}' } },
+        'codex-work': { harness: 'codex', store: 'ferretry' },
+      },
+    });
+    const codexOnly = new Map([...REAL_KITS].filter(([harness]) => harness === 'codex'));
+
+    // Act
+    const result = plan(model, { kits: codexOnly });
+
+    // Assert — Claude is refused by name and never launches; Codex still publishes healthy.
+    const reason = 'claude-code is not supported here';
+    should(result.manifest.accounts[0]).match({ available: false, unavailableReason: reason });
+    should(result.manifest.accounts[0]?.autoRefusal).be.undefined();
+    const wrapper = wrapperOf(result, 'claude-default');
+    should(wrapper).containEql(`ferretry: claude-default cannot start: ${reason}`).and.containEql('exit 1');
+    should(wrapper).not.containEql('exec claude');
+    should(result.manifest.accounts[1]).match({ available: true, unavailableReason: null });
+    should(wrapperOf(result, 'codex-default')).containEql('exec codex');
+  });
+
+  // E-276 PR 3 (addendum 12): the same typed, runtime-wide refusal for a Codex runtime whose plugin gives no kit.
+  it('should make an environment-backed Codex runtime unavailable, once and by name, and no Codex wrapper launchable, when only the Claude kit is present', () => {
+    // Arrange — an environment login, not the host's own (a host login has its own refusal that would hide this).
+    const model = modelOf({
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'ferretry' },
+        'codex-work': { harness: 'codex', store: 'environment', env: { OPENAI_API_KEY: '${secret:WORK_KEY}' } },
+      },
+    });
+    const claudeOnly = new Map([...REAL_KITS].filter(([harness]) => harness === 'claude'));
+
+    // Act
+    const result = plan(model, { kits: claudeOnly });
+
+    // Assert — Codex is refused by name, once, never as an auto refusal, and writes nothing; Claude still publishes healthy.
+    const reason = 'codex is not supported here';
+    const codex = result.manifest.accounts.find(account => account.displayName === 'codex-default');
+    should(codex).match({ available: false, unavailableReason: reason });
+    should(codex?.autoRefusal).be.undefined();
+    should(codex?.unavailableReason?.split(reason).length).equal(2);
+    const wrapper = wrapperOf(result, 'codex-default');
+    should(wrapper).containEql(`ferretry: codex-default cannot start: ${reason}`).and.containEql('exit 1');
+    should(wrapper).not.containEql('exec codex');
+    const claude = result.manifest.accounts.find(account => account.displayName === 'claude-default');
+    should(claude).match({ available: true, unavailableReason: null });
+    should(wrapperOf(result, 'claude-default')).containEql('exec claude');
   });
 
   // A project's own `.claude` settings win over a login's environment (v4 before 4.291.9; owner, ^A500). Claude Code ranks
@@ -867,7 +1052,11 @@ describe('materialiseFleet', () => {
     const OVERLAY = `${HOME_A}/.fy/${FIXED_SETTINGS_FILE}`;
     const SECRET_VALUE = 'FIXTURE-LOGIN-TOKEN-4471';
 
-    const login = (agent: boolean, env: Record<string, string>, claudeEnv: Record<string, string> = {}): AccountModel =>
+    const login = (
+      _agent: boolean,
+      env: Record<string, string>,
+      claudeEnv: Record<string, string> = {},
+    ): AccountModel =>
       modelOf({
         credentials: {
           loge: {
@@ -877,7 +1066,7 @@ describe('materialiseFleet', () => {
             ...(Object.keys(claudeEnv).length === 0 ? {} : { claude: { env: claudeEnv } }),
           },
         },
-        runtimes: { 'claude-loge': { credential: 'loge', profile: 'default', ...(agent ? { agent: true } : {}) } },
+        runtimes: { 'claude-loge': { credential: 'loge', profile: 'default' } },
       });
 
     const wrapperExports = (wrapper: string): Record<string, string> =>
@@ -892,10 +1081,7 @@ describe('materialiseFleet', () => {
       return operation?.kind === 'file' ? operation.content : undefined;
     };
 
-    describe.each([
-      ['an agent runtime', true],
-      ['an interactive runtime', false],
-    ] as const)('%s', (_label, agent) => {
+    describe.each([['a runtime', true]] as const)('%s', (_label, agent) => {
       it('should leave a login’s plain env (FOO=1) in the process environment only, with no env in fixed.json', () => {
         // Act
         const result = plan(login(agent, { FOO: '1', ANTHROPIC_AUTH_TOKEN: SECRET_VALUE }));
@@ -950,18 +1136,6 @@ describe('materialiseFleet', () => {
       });
     });
 
-    it('should not write a fixed.json for an interactive runtime, and pass no --settings', () => {
-      // Act
-      const result = plan(login(false, { ANTHROPIC_BASE_URL: 'https://loge.example/anthropic' }));
-
-      // Assert — v4 before afec015e34: an interactive runtime launches with only what its profile passes.
-      should(at(result, OVERLAY)).have.length(0);
-      should(wrapperOf(result, 'claude-loge')).not.containEql('--settings');
-      should(
-        result.operations.find(operation => operation.path === `${HOME_A}/.fy` && operation.kind === 'prune-directory'),
-      ).not.eql({ kind: 'prune-directory', path: `${HOME_A}/.fy`, keep: ['materialised.json', 'fixed.json'] });
-    });
-
     it('should leave an agent runtime’s fixed.json to the fixed layer alone (no env, whatever the login holds)', () => {
       // Act
       const result = plan(login(true, { ANTHROPIC_BASE_URL: 'https://loge.example/anthropic', FOO: '1' }));
@@ -970,46 +1144,6 @@ describe('materialiseFleet', () => {
       const document = JSON.parse(fixedText(result) as string) as Record<string, unknown>;
       should(document).not.have.property('env');
       should(Object.keys(document).length).be.above(0);
-    });
-
-    it('should apply an interactive runtime whose profile passes its own --settings (nothing is pinned, so nothing clashes)', () => {
-      // Arrange
-      const model = modelOf({
-        components: {
-          ...COMPONENTS,
-          settings: { own: { harness: 'claude', flags: ['--settings', '/home/person/own.json'] } },
-        },
-        credentials: {
-          loge: { harness: 'claude', store: 'environment', env: { ANTHROPIC_BASE_URL: 'https://loge.example' } },
-        },
-        profiles: { default: { layers: [...DEFAULT_LAYERS, 'settings/own'] } },
-        runtimes: { 'claude-loge': { credential: 'loge', profile: 'default' } },
-      });
-
-      // Act
-      const result = plan(model);
-
-      // Assert — the profile's own flag is the only --settings
-      should(wrapperOf(result, 'claude-loge')).containEql("'--settings' '/home/person/own.json'");
-      should(wrapperOf(result, 'claude-loge')).not.containEql(FIXED_SETTINGS_FILE);
-    });
-
-    it('should pin nothing for a host login or for Codex', () => {
-      // Act
-      const host = plan(modelOf());
-      const codex = plan(
-        modelOf({
-          credentials: {
-            'codex-work': { harness: 'codex', store: 'environment', env: { OPENAI_BASE_URL: 'https://x.example/v1' } },
-          },
-          runtimes: { 'codex-default': { credential: 'codex-work', profile: 'default' } },
-        }),
-      );
-
-      // Assert
-      should(at(host, OVERLAY)).have.length(0);
-      should(wrapperOf(host, 'claude-default')).not.containEql("'--settings'");
-      should(at(codex, OVERLAY)).have.length(0);
     });
   });
 
@@ -1057,7 +1191,7 @@ describe('materialiseFleet', () => {
       // Assert
       const wrapper = wrapperOf(result, 'claude-default');
       should(wrapper).containEql("export LOG_LEVEL='debug'");
-      should(wrapper).endWith(`exec claude '--model' 'claude-opus-5-5' '--verbose' "$@"\n`);
+      should(wrapper).containEql("'--model' 'claude-opus-5-5'").and.containEql("'--verbose'");
       should(only(result, `${HOME_A}/settings.json`)).match({ layers: [{ settings: { theme: 'dark' } }] });
     });
 
@@ -1092,6 +1226,11 @@ describe('materialiseFleet', () => {
         kind: 'copy',
         source: '/home/person/AGENTS.md',
         path: `${HOME_B}/AGENTS.md`,
+        unlessUnrecorded: {
+          record: `${HOME_B}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+          key: 'AGENTS.md',
+          ownLinksUnder: '/fy/fleet/assets',
+        },
       });
     });
 
@@ -1184,7 +1323,7 @@ describe('materialiseFleet', () => {
         .containEql('[ -z "${ANTHROPIC_AUTH_TOKEN:-}" ]')
         .and.containEql('ferretry: ANTHROPIC_AUTH_TOKEN is not set');
       should(claudeWrapper).not.containEql('OPENROUTER_API_KEY');
-      should(claudeWrapper).endWith(`exec claude '--model' 'claude-opus-5-5' "$@"\n`);
+      should(claudeWrapper).containEql("'--model' 'claude-opus-5-5'").and.endWith('"$@"\n');
 
       const codexWrapper = wrapperOf(result, 'codex-default');
       should(codexWrapper)
@@ -1201,7 +1340,7 @@ describe('materialiseFleet', () => {
       // Arrange: the schema refuses this, so only a model built without parsing can get here.
       const model = {
         ...modelOf(),
-        runtimes: { 'claude-default': { credential: 'claude-you', profile: 'gone', agent: false } },
+        runtimes: { 'claude-default': { credential: 'claude-you', profile: 'gone' } },
       };
 
       // Act
@@ -1395,5 +1534,40 @@ describe('the variables a runtime publishes for a check to fill from', () => {
     should(Object.keys(account?.launchEnv ?? {})).not.containEql('ANTHROPIC_AUTH_TOKEN');
     should(JSON.stringify(result.manifest)).not.containEql('loge-internal');
     should(account?.secretEnv).containEql({ ANTHROPIC_API_KEY: '${secret:WORK_KEY}' });
+  });
+});
+
+// E-276 PR 5 (addendum 12): a harness whose plugin gives no kit is unavailable as a WHOLE, in every credential store.
+describe('a runtime whose harness has no kit', () => {
+  it('should make every Codex runtime unavailable as unsupported, in both credential stores, while Claude publishes, when only the Claude kit is present', () => {
+    // Arrange — Codex on an environment login and on the person's own login; only Claude has a kit.
+    const model = modelOf({
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'host' },
+        'codex-env': { harness: 'codex', store: 'environment', env: { OPENAI_API_KEY: '${secret:WORK_KEY}' } },
+        'codex-host': { harness: 'codex', store: 'host' },
+      },
+      runtimes: {
+        'claude-default': { credential: 'claude-you', profile: 'default' },
+        'codex-env': { credential: 'codex-env', profile: 'default' },
+        'codex-host': { credential: 'codex-host', profile: 'default' },
+      },
+    });
+    const claudeOnly = new Map([...REAL_KITS].filter(([harness]) => harness === 'claude'));
+
+    // Act
+    const result = plan(model, { kits: claudeOnly });
+
+    // Assert — each Codex runtime is refused by name, with no Codex launch; Claude is untouched.
+    const reason = 'codex is not supported here';
+    const accountOf = (name: string) => result.manifest.accounts.find(account => account.displayName === name);
+    for (const name of ['codex-env', 'codex-host']) {
+      should(accountOf(name)).match({ available: false, unavailableReason: reason });
+      should(wrapperOf(result, name))
+        .containEql(`ferretry: ${name} cannot start: ${reason}`)
+        .and.not.containEql('exec codex');
+    }
+    should(accountOf('claude-default')).match({ available: true, unavailableReason: null });
+    should(wrapperOf(result, 'claude-default')).containEql('exec claude');
   });
 });

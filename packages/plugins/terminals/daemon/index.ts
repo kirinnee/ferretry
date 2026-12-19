@@ -46,6 +46,7 @@ import {
   TERMINAL_MAX_GLOBAL,
   TERMINAL_MAX_PER_SESSION,
   TerminalAskOwnerInputSchema,
+  TerminalChanged,
   TerminalCloseInputSchema,
   TerminalListInputSchema,
   TerminalOpenInputSchema,
@@ -56,13 +57,18 @@ import {
   TerminalWaitInputSchema,
 } from '../contract/index.ts';
 import manifest, { JobAttachments, JobFiles } from '../manifest.ts';
-import { hostPlatform, hostUserId, readText, signalProcess, stat } from './adapters/host/fs.ts';
+import { WorktreeGuard } from './lib/terminal/worktree-guard.ts';
+import { maskedInk, maskedText } from './lib/terminal/redacted-capture.ts';
+import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } from './adapters/host/fs.ts';
 import { ExecutableCodePrograms } from './adapters/system/executable-code-programs.ts';
 import { KernelProgramProof } from './adapters/system/kernel-program-proof.ts';
 import {
+  EndedPanes,
+  endedFerretOf,
   FerretTerminalOwnerDirectory,
   ManagedTerminalService,
   programRunner,
+  pruneEndedPanes,
   RedactingTerminalStreamService,
   type StreamAct,
   StateSurfaceEvents,
@@ -77,7 +83,10 @@ import {
 } from './adapters/terminal/index.ts';
 import { ControlModeTmuxProcess, type ControlChild } from './adapters/tmux/control-tmux-process.ts';
 import { KernelTmuxProcess, TMUX_PROGRAM } from './adapters/tmux/kernel-tmux-process.ts';
+import { ServerScopedTmuxProcess } from './adapters/tmux/server-scoped-tmux-process.ts';
+import { TmuxServerScopeSlot } from './lib/cgroups/tmux-server.ts';
 import { TmuxRunner, ferretTmuxSession } from './adapters/tmux/tmux-runner.ts';
+import { TypingHold } from './lib/session/console/index.ts';
 import { paneProcessHost } from './adapters/tmux/pane-process-host.ts';
 import { tmuxAvailabilityDoctor } from './adapters/tmux/tmux-availability-check.ts';
 import { RealHarnessLaunchGuard } from './adapters/tmux/harness-launch-guard.ts';
@@ -112,6 +121,7 @@ import {
   terminalStreamAccept,
 } from './lib/runtime/mounts/terminals.ts';
 import { decideTerminalOpener } from './lib/terminal/ownership.ts';
+import { ClosedNotices } from './lib/terminal/closed-notice.ts';
 import type { TerminalRuntimePort } from './lib/terminal/contracts.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
 import { TerminalsReferenceMenu } from './lib/reference-menu.ts';
@@ -126,6 +136,7 @@ import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtim
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
+import { LimitsPlacement } from './adapters/cgroups/index.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 
 /** Today's idle timeout: a terminal nobody touched for an hour is closed. */
@@ -138,6 +149,8 @@ const JOB_RETENTION_EVERY_MS = 10 * 60_000;
 const JOB_ORPHAN_EVERY_MS = 15_000;
 /** How long after a job ended its attachment is left to report it before the backstop treats it as unattended. */
 const JOB_BACKSTOP_GRACE_MS = 10_000;
+/** The scrollback lines a live snapshot asks tmux for: the most a terminal keeps (D: `history-limit` 5000 in tmux-terminal-runtime), so a pane with more history is read from its tail, not whole. */
+const SNAPSHOT_HISTORY_LINES = 5_000;
 /** The CLI's binary name, as `packages/cli/package.json` declares it (the two-name model). */
 const BINARY_NAME = 'fy';
 
@@ -151,6 +164,7 @@ export interface TerminalsOverrides {
   readonly socketPath?: string;
   /** The terminals' runtime (the daemon: `TmuxTerminalRuntime` over `tmux`). */
   readonly runtime?: TerminalRuntimePort;
+  readonly realPath?: (path: string) => Promise<string>;
   /** What the guarded write asks of the host (the daemon: tmux above, `ps`/`stty` via kernel.spawn, the kernel's proofs). */
   readonly inputs?: {
     readonly tmux?: TmuxCommandPort;
@@ -337,10 +351,14 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
 
   // ─── the tmux server ────────────────────────────────────────────────────────────────────────────────────────────
   const socketPath = overrides.socketPath ?? stateSocketPath(kernel);
+  // The server's own scope: every command that can start the server asks this slot first (`ServerScopedTmuxProcess`), and
+  // the process side binds the guard into it once the host's facts are measured.
+  const serverScope = new TmuxServerScopeSlot();
+  const plainTmux = overrides.tmux ?? new KernelTmuxProcess(kernel.spawn, socketPath);
   const tmux: TmuxCommandPort =
-    overrides.tmux ??
+    (overrides.tmux === undefined ? undefined : new ServerScopedTmuxProcess(overrides.tmux, serverScope)) ??
     (() => {
-      const spawned = new KernelTmuxProcess(kernel.spawn, socketPath);
+      const spawned = new ServerScopedTmuxProcess(plainTmux, serverScope);
       const control = new ControlModeTmuxProcess(TMUX_PROGRAM, socketPath, spawned, {
         nowMs,
         after: (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
@@ -352,12 +370,24 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
 
   const [, stateFile] = manifest.data.state;
   const terminalsState: TerminalsStateFile = stateFile;
-  const panes = new StateTerminalPanes(kernel.state, terminalsState);
-  const effectiveLimits = ferrets.effectiveLimits?.bind(ferrets);
+  // The ferrets whose pane ended: one ledger for the panes and the events of the one file, so a late event never undoes an end.
+  const endedPanes = new EndedPanes();
+  const panes = new StateTerminalPanes(kernel.state, terminalsState, endedPanes);
+  // A daemon a test booted (the kernel's launch guard is armed) never limits: the machine has ONE fleet slice, and a
+  // test daemon that configured, read or placed ferrets in it would act on the real daemon's ferrets (2026-11-24 outage).
+  const testDaemon = kernel.hostFacts.launchGuard().active;
+  const effectiveLimits = testDaemon
+    ? async (): Promise<{ readonly enabled: false }> => ({ enabled: false })
+    : ferrets.effectiveLimits?.bind(ferrets);
+  // ONE hold for the daemon: the Console's keys stamp it, the runner's pane look reads it (the draft guard's `typing`).
+  const typing = new TypingHold(nowMs);
   const processes = buildProcesses({
     kernel,
     tmux,
+    plainTmux,
+    serverScope,
     socketPath,
+    typing,
     ferrets,
     ...(effectiveLimits === undefined ? {} : { limits: effectiveLimits }),
     paneOf: async ferret => await panes.of(ferret),
@@ -376,6 +406,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const runtime: TerminalRuntimePort =
     overrides.runtime ??
     new TmuxTerminalRuntime(tmux, nowMs, loginShell, processes.limits, () => liveTerminalEnvironment(kernel));
+  // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
+  const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
+  const worktrees = new WorktreeGuard(overrides.realPath ?? realpath);
   const service = new ManagedTerminalService(
     runtime,
     {
@@ -387,6 +420,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     { now: nowMs },
     { next: hex12 },
     {
+      worktrees,
       maximumPerSession: config.perFerret,
       maximumGlobal: config.global,
       idleTimeoutMs: TERMINAL_IDLE_TIMEOUT_MS,
@@ -398,6 +432,17 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         }
       },
       owners: new FerretTerminalOwnerDirectory(ferrets),
+      // A ferret whose driving marker is up on a terminal is using it: by terminal id, under the name the marker shows.
+      driving: async ownerId =>
+        new Map(
+          (await control.view(ownerId, 'terminal')).driving.map(marker => [
+            marker.id,
+            marker.agentName ?? marker.agentSessionId,
+          ]),
+        ),
+      // A terminal that ended (closed, reclaimed, or its shell exited): a wake-up; the list is the truth.
+      onEnded: (ownerId, terminalId) =>
+        kernel.events.publish(TerminalChanged, { ferret: ownerId, terminal: terminalId, change: 'closed' }),
       // Today's `terminal.closed` audit record has no audit port in 5.0 yet: the daemon log says it (counts only).
       onClosed: async (holder, trigger) =>
         log.info('terminals closed', { ferret: holder.sessionId, count: holder.count, status: holder.status, trigger }),
@@ -426,7 +471,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     generations.get(paneKeys.get(terminalId) ?? terminalId) ?? 0;
   const terminalTarget = async (terminalId: string) => targetRef('terminal', await keyOf(terminalId));
   const streamAct: StreamAct = async (_ferret, terminalId, read, capture) => {
-    let shown: ReturnType<typeof read> | undefined;
+    let shown: Awaited<ReturnType<typeof read>> | undefined;
     const answer = await kernel.act(await terminalTarget(terminalId), 'stream', async () => {
       await capture();
       shown = await kernel.redaction.read(scope => read(scope));
@@ -449,7 +494,20 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await service.resize(ferret, terminalId, cols, rows),
     capture: async (ferret: string, terminalId: string, historyLines: number) =>
       await service.capture(ferret, terminalId, historyLines),
+    ended: async (ferret: string, terminalId: string) => await service.ended(ferret, terminalId),
   };
+
+  /** "The owner closed your terminal": the one notice a ferret gets when the owner closes a terminal it opened (never revives a stopped one). */
+  const closedNotices = new ClosedNotices({
+    terminal: async (ferret, terminalId) => await service.get(ferret, terminalId),
+    live: async ferret => (await ferrets.get(ferret as FerretId))?.state !== 'stopped',
+    tell: async (ferret, sendId, message) => {
+      const sent = await ctx.uses.conversation
+        .current()
+        ?.send(ferret as FerretId, { kind: 'terminals' }, { message, sendId, label: 'fyi' });
+      if (sent?.ok === false) throw new Error(sent.error.message);
+    },
+  });
 
   const subsystem: TerminalSubsystem = {
     holders: async () => await service.holders().catch(translate),
@@ -468,7 +526,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         .catch(translate),
     get: async (ferret, terminalId) => await service.get(ferret, terminalId).catch(translate),
     rename: async (ferret, terminalId, title) => await service.rename(ferret, terminalId, title).catch(translate),
-    close: async (ferret, terminalId) => await service.close(ferret, terminalId).catch(translate),
+    close: async (ferret, terminalId, closedBy) =>
+      await closedNotices.closing(ferret, terminalId, closedBy, async () => {
+        await service.close(ferret, terminalId).catch(translate);
+      }),
     write: async (ferret, terminalId, bytes) => await service.write(ferret, terminalId, bytes).catch(translate),
     text: async (ferret, terminalId, lines) => await service.text(ferret, terminalId, lines).catch(translate),
     foreground: async (ferret, terminalId) => await service.foreground(ferret, terminalId).catch(translate),
@@ -479,11 +540,11 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         terminalId,
         downstream,
         scheduler,
+        await service.attachViewer(ferret, terminalId),
       ),
   };
 
   // ─── the terminal tools ─────────────────────────────────────────────────────────────────────────────────────────
-  const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState), { now: nowMs });
   const tools = new TerminalToolService({
     terminals: subsystem,
     control,
@@ -593,6 +654,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
    * pane registration was (Ferrets persists the handle; this keeps the incarnation the proofs need after a restart).
    */
   const remember = async (ferret: string, paneId: string, pid: number | undefined): Promise<void> => {
+    // A start or an adoption: this ferret's events count again, whether or not a pane could be registered below.
+    endedPanes.revive(ferret);
     if (pid === undefined) return;
     const start = await incarnation.startOf(pid).catch(() => undefined);
     if (start === undefined) return;
@@ -611,7 +674,12 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       )
     : undefined;
   const runner = new TmuxRunner({
+    scopes: panes,
+    // A stop that ended the session drops the pane and compacts its ring in terminals.json (CORE-1c).
+    ended: async ferret => await panes.forget(ferret),
+    worktrees,
     tmux,
+    typing,
     ...(launchGuard === undefined ? {} : { launchGuard }),
     log,
     spawn: kernel.spawn,
@@ -621,6 +689,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     wrap: async (ferret, command) => await processes.limits.command(ferret, command),
     // `identify` and `signalDescendant` (c58-37): the pane's root start, and the one proved-descendant signal.
     processes: paneProcessHost(kernel.spawn),
+    // A stop waits on this clock for the session and every process under it to be gone before it says so.
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     remember: async (ferret, running) => await remember(ferret, running.handle, running.pid),
     delivery: {
       act: kernel.act.bind(kernel),
@@ -742,7 +812,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const shownJobs = async <T>(
     ferret: string,
     build: () => Promise<T>,
-    mask: (scope: RedactionScope, value: T) => T,
+    mask: (scope: RedactionScope, value: T) => T | Promise<T>,
   ): Promise<T> => {
     const answer = await kernel.act(targetRef('terminal', `job:${ferret}`), 'read', async () => {
       const value = await build();
@@ -771,14 +841,14 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await shownJobs(
         ferret,
         async () => await jobService.output(ferret, key, request),
-        (scope, view) => ({
+        async (scope, view) => ({
           ...view,
-          text: scope.text(view.text),
+          text: await maskedText(scope, view.text),
           job: maskJob(scope, view.job),
         }),
       ).catch(jobError),
-    stop: async (ferret, key) =>
-      await shownJobs(ferret, async () => await jobService.stop(ferret, key), maskJob).catch(jobError),
+    stop: async (ferret, key, stoppedBy) =>
+      await shownJobs(ferret, async () => await jobService.stop(ferret, key, stoppedBy), maskJob).catch(jobError),
     registerAttachment: async (ferret, input) => await jobService.registerAttachment(ferret, input).catch(jobError),
     unregisterAttachment: async (ferret, id) => await jobService.unregisterAttachment(ferret, id).catch(jobError),
     listAttachments: async ferret => await jobService.listAttachments(ferret).catch(jobError),
@@ -835,6 +905,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await processes.look.still(ferret, browser).catch(() => ({ still: false as const, why: 'not-proved' as const })),
   };
 
+  /** The ferret limits as a port (docs/ferret-limits.md): the ACP runner puts its children in the ferret's own slice through it. */
+  const placement = new LimitsPlacement(processes.limits);
+
   const routes = terminalRouteHandlers(subsystem);
   return {
     routes: {
@@ -844,16 +917,21 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // The ferret's pane as text, redacted inside one read of the pane's target (a hold refuses it).
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
-          capture: async (ferret, extent) => {
+          capture: async (ferret, extent, ink) => {
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
-              const args = extent === 'screen' ? ['capture-pane', '-p'] : ['capture-pane', '-p', '-S', '-'];
+              // `-e` keeps the SGR codes, for a viewer that draws them; they are masked cell for cell, never stripped.
+              const args = [
+                'capture-pane',
+                ...(ink ? ['-e', '-p'] : ['-p']),
+                ...(extent === 'screen' ? [] : ['-S', `-${String(SNAPSHOT_HISTORY_LINES)}`]),
+              ];
               const captured = await tmux.execute([...args, '-t', pane.paneId]);
               if (captured.code !== 0) throw new Error(captured.stderr.trim() || `tmux exited ${captured.code}`);
-              return await kernel.redaction.read(scope => ({
+              return await kernel.redaction.read(async scope => ({
                 kind: 'content' as const,
-                text: scope.text(captured.stdout),
+                text: await (ink ? maskedInk : maskedText)(scope, captured.stdout),
               }));
             });
             if (!answer.ok) throw new ApiError(423, 'the pane is held; it cannot be read now', 'held');
@@ -901,7 +979,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       terminal_ask_owner: tool('terminal_ask_owner'),
       terminal_request_input: tool('terminal_request_input'),
     },
-    provides: { terminals: provided },
+    provides: { terminals: provided, placement },
     // At boot, before listeners: a tmux server an earlier daemon started inside a ferret's pane may still hold that
     // ferret's identity. Best effort — a failure is never a boot failure, and no value is read or logged. Each client is
     // killed at its bound, and a server that does not answer one is asked nothing more (one line says so).
@@ -922,11 +1000,24 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       } catch {
         log.warn('the tmux server identity scrub did not run');
       }
+      // The first reconcile (CORE-1c): a pane whose tmux session is gone leaves terminals.json and its ring is compacted. Bounded like
+      // the scrub; a server that cannot be asked prunes nothing, and the next boot asks again.
+      try {
+        const pruned = await pruneEndedPanes({
+          panes,
+          tmux: new KernelTmuxProcess(boundedSpawn(kernel.spawn, IDENTITY_SCRUB_TIMEOUT_MS), socketPath),
+        });
+        if (pruned > 0) log.info('dropped ended panes from terminals.json', { count: pruned });
+      } catch {
+        log.warn('the ended panes could not be pruned from terminals.json');
+      }
     },
     doctor: {
       // Required, as today: no tmux, no sessions. Resolved by the name every launch uses; nothing is run to find out.
       tmux: tmuxAvailabilityDoctor(async name => await kernel.paths.which(name)),
       'tmux-release': tmuxReleaseDoctor(async () => await reader.read()),
+      // A server that could not be moved out of the daemon's unit means a daemon stop would stop every pane.
+      'tmux-scope': async () => await processes.scopeDoctor(),
     },
     hooks: {
       'input.targets:terminal': inputTarget,
@@ -934,8 +1025,29 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // The composer's `%terminal` menu (reference.catalog): the ferret's terminals. Asked only while Conversation is on.
       'reference.catalog:%terminal': new TerminalsReferenceMenu(provided),
       'jobs.keeper': () => [{ id: 'terminals', item: jobKeeper }],
+      'terminal.roots': () => [
+        {
+          id: 'terminals',
+          item: {
+            roots: async () => await service.roots(),
+            withRemoval: async <T>(path: string, remove: () => Promise<T>): Promise<T> =>
+              await worktrees.withRemoval(path, remove),
+          },
+        },
+      ],
     },
     subscribers: {
+      // A ferret that stopped or went away: its pane leaves terminals.json, its ring is compacted or (gone) dropped (CORE-1c).
+      'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
+        try {
+          await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);
+        } catch (error) {
+          log.warn('could not drop an ended pane from terminals.json', {
+            ferret: change.ferret,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
       'vault.holds-changed': (payload: {
         readonly target: { readonly kind: string; readonly key: string };
         readonly generation: number;

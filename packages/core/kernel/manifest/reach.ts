@@ -1,4 +1,5 @@
 import { historyPoolFault } from './history-pool.ts';
+import { delegateProblems } from './delegate.ts';
 import type { ItemKind, Manifest, Needer } from './types.ts';
 
 /** `'*'` in `permissions.spawn` / `network`: any program or host. A core piece's alone: `effectivePermissions` drops it from any other manifest. */
@@ -19,13 +20,23 @@ export function hostAllowed(host: string, declared: readonly string[]): boolean 
 }
 
 /**
+ * `'$daemon'` in `permissions.spawn`: the daemon's OWN executable (`process.execPath`, exactly), for a plugin that runs a
+ * program of its own in a child process (Voice's native speech host: `fyd --plugin-child`). It is a name no program has, so it
+ * cannot be matched by a basename, and it never allows a path other than the one this process was started from. The spawn
+ * guard (`spawnPermitted`) also admits it only with `--plugin-child` as the first argument, never with arguments of the plugin's own.
+ */
+export const DAEMON_PROGRAM = '$daemon';
+
+/**
  * Whether a program is among `named` program names (no installed items): a declared name matches the program or its
- * basename, a declared path only that exact path, and `'*'` anything. The kernel's own spawn check reads the same rule.
+ * basename, a declared path only that exact path, `'$daemon'` the daemon's own executable, and `'*'` anything. The kernel's
+ * own spawn check reads the same rule.
  */
 export function programAmong(named: readonly string[], program: string): boolean {
   if (named.includes(WILDCARD)) return true;
+  if (named.includes(DAEMON_PROGRAM) && program === process.execPath) return true;
   const exact = new Set(named.filter(entry => entry.includes('/')));
-  const allowed = new Set(named.filter(entry => !entry.includes('/')));
+  const allowed = new Set(named.filter(entry => !entry.includes('/') && entry !== DAEMON_PROGRAM));
   return exact.has(program) || allowed.has(program) || allowed.has(programName(program));
 }
 
@@ -63,7 +74,7 @@ export function itemOwnersOf(manifests: readonly Manifest[], kind: ItemKind): re
 /** One way a manifest's reach declarations are wrong; the plugin is not started (boot) and the graph fails (build). */
 export interface ReachFault {
   readonly plugin: string;
-  readonly code: 'item-owner' | 'resolver-axes' | 'history-pool';
+  readonly code: 'item-owner' | 'resolver-axes' | 'history-pool' | 'delegate';
   /** A sentence that starts with a verb, to follow the plugin's name. */
   readonly sentence: string;
 }
@@ -81,6 +92,8 @@ export interface ReachFault {
 export function reachFaults(manifests: readonly Manifest[]): readonly ReachFault[] {
   const faults: ReachFault[] = [];
   for (const manifest of manifests) {
+    for (const sentence of delegateProblems(manifest, manifests))
+      faults.push({ plugin: manifest.id, code: 'delegate', sentence });
     if (!manifest.kinds.includes('item'))
       for (const def of manifest.data?.config ?? [])
         if (def.shape === 'collection' && def.itemKind !== undefined)

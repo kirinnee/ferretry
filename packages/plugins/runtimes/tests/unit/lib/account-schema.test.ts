@@ -44,18 +44,13 @@ describe('AccountModelSchema', () => {
 
     // Assert
     should(actual.machine).deepEqual({
-      agentPermissions: 'skip',
-      agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      browserMode: 'headless',
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
       autoResume: true,
-      agendaMode: true,
-      publicUsageFeed: false,
       attentionNudge: true,
       conversations: { listComputer: true },
     });
-    should(actual.runtimes['claude-default']).deepEqual({ credential: 'claude-you', profile: 'default', agent: false });
+    should(actual.runtimes['claude-default']).deepEqual({ credential: 'claude-you', profile: 'default' });
     should(actual.components.mcp).deepEqual({});
     should(actual.components.settings).deepEqual({});
     should(actual.advanced.aliases).deepEqual({});
@@ -97,7 +92,7 @@ describe('AccountModelSchema', () => {
         agent: { layers: ['settings/agent-settings', 'modelSets/heavy'] },
         'agent-work': { layers: ['profile/default', 'profile/agent'] },
       },
-      runtimes: { 'claude-agent': { credential: 'claude-you', profile: 'agent-work', agent: true } },
+      runtimes: { 'claude-agent': { credential: 'claude-you', profile: 'agent-work' } },
     });
 
     // Act
@@ -123,6 +118,25 @@ describe('AccountModelSchema', () => {
 
     // Assert
     should(actual).matchAny(/agnet/);
+  });
+
+  it('should read a runtime written before the agent flag was removed, and drop that key', () => {
+    // Act
+    const parsed = AccountModelSchema.safeParse(
+      documentWith({ runtimes: { a: { credential: 'claude-you', profile: 'default', agent: true } } }),
+    );
+
+    // Assert
+    should(parsed.success).be.true();
+    should(parsed.success ? parsed.data.runtimes.a : undefined).eql({ credential: 'claude-you', profile: 'default' });
+  });
+
+  it('should refuse a runtime that is not a mapping', () => {
+    // Act
+    const actual = messagesOf(documentWith({ runtimes: { a: 'claude-you' } }));
+
+    // Assert
+    should(actual).have.length(1);
   });
 
   it.each(['has space', '-leading', 'trailing-', 'dot.ted', 'under_score', ''])(
@@ -523,7 +537,7 @@ describe('AccountModelSchema', () => {
       const actual = parseAccountModel(
         documentWith({
           machine: { defaultRuntime: 'claude-default' },
-          runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: true } },
+          runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } },
         }),
       );
 
@@ -536,28 +550,13 @@ describe('AccountModelSchema', () => {
       const actual = messagesOf(
         documentWith({
           machine: { defaultRuntime: 'missing' },
-          runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: true } },
+          runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } },
         }),
       );
 
       // Assert
       should(actual).deepEqual([
-        'machine.defaultRuntime: the default runtime for new agents, "missing", is not an agent runtime on this machine (agent runtimes: claude-default)',
-      ]);
-    });
-
-    it('should refuse a default runtime that exists but is not an agent runtime, naming none available', () => {
-      // Act
-      const actual = messagesOf(
-        documentWith({
-          machine: { defaultRuntime: 'claude-default' },
-          runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: false } },
-        }),
-      );
-
-      // Assert
-      should(actual).deepEqual([
-        'machine.defaultRuntime: the default runtime for new agents, "claude-default", is not an agent runtime on this machine (agent runtimes: none)',
+        'machine.defaultRuntime: the default runtime for new agents, "missing", is not a runtime on this machine (runtimes: claude-default)',
       ]);
     });
   });
@@ -659,8 +658,8 @@ describe('resolveDefaultRuntime', () => {
         documentWith({
           machine: { defaultRuntime: 'claude-review' },
           runtimes: {
-            'claude-default': { credential: 'claude-you', profile: 'default', agent: true },
-            'claude-review': { credential: 'claude-you', profile: 'default', agent: true },
+            'claude-default': { credential: 'claude-you', profile: 'default' },
+            'claude-review': { credential: 'claude-you', profile: 'default' },
           },
         }),
       ),
@@ -674,7 +673,7 @@ describe('resolveDefaultRuntime', () => {
     // Act
     const actual = resolveDefaultRuntime(
       parseAccountModel(
-        documentWith({ runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: true } } }),
+        documentWith({ runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } } }),
       ),
     );
 
@@ -682,78 +681,34 @@ describe('resolveDefaultRuntime', () => {
     should(actual).equal('claude-default');
   });
 
-  it('should resolve to nothing when claude-default is not an agent runtime and nothing was set', () => {
-    // Act
-    const actual = resolveDefaultRuntime(
-      parseAccountModel(
-        documentWith({
-          runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: false } },
-        }),
-      ),
-    );
-
-    // Assert
-    should(actual).be.undefined();
-  });
-
-  it('should resolve to nothing on a machine with no claude-default runtime at all', () => {
+  it('should fall back to the first runtime on a machine with no claude-default runtime', () => {
     // Act
     const actual = resolveDefaultRuntime(
       parseAccountModel(documentWith({ runtimes: { other: { credential: 'claude-you', profile: 'default' } } })),
     );
 
     // Assert
+    should(actual).equal('other');
+  });
+
+  it('should resolve to nothing on a machine with no runtime at all', () => {
+    // Act
+    const actual = resolveDefaultRuntime(parseAccountModel(documentWith({ runtimes: {} })));
+
+    // Assert
     should(actual).be.undefined();
   });
 });
 
-describe('the agent-control switches', () => {
-  it('should leave agents without the Ferretry settings switch until the owner turns it on', () => {
-    // Arrange
-    const input = documentWith({ machine: { agentControl: { terminals: false } } });
-
-    // Act
-    const actual = parseAccountModel(input).machine.agentControl;
-
-    // Assert — the three older switches default on; this one is a kill switch that defaults off.
-    should(actual).deepEqual({
-      terminals: false,
-      browsers: true,
-      files: true,
-      ferretrySettings: false,
-      pageScripts: false,
+describe('the settings other plugins own', () => {
+  // What agents may control is limits.yaml's, the browser's mode and proxy browsers.yaml's, agenda mode agenda.yaml's and
+  // the public usage feed usage.yaml's: Runtimes' model holds no copy of any of them, so a machine document that names
+  // one is refused rather than read.
+  for (const key of ['agentControl', 'browserMode', 'browserProxy', 'agendaMode', 'publicUsageFeed'])
+    it(`should refuse a machine document that still names ${key}`, () => {
+      const actual = messagesOf(documentWith({ machine: { [key]: key === 'browserMode' ? 'window' : true } }));
+      should(actual.length).be.above(0);
     });
-  });
-
-  it('should keep the Ferretry settings switch when the owner sets it', () => {
-    // Arrange
-    const input = documentWith({ machine: { agentControl: { ferretrySettings: true, pageScripts: false } } });
-
-    // Act
-    const actual = parseAccountModel(input).machine.agentControl.ferretrySettings;
-
-    // Assert
-    should(actual).be.true();
-  });
-
-  it('should leave agents without Page scripts until the owner turns it on, and keep it when they do', () => {
-    // Act
-    const unset = parseAccountModel(documentWith({ machine: { agentControl: {} } })).machine.agentControl;
-    const set = parseAccountModel(documentWith({ machine: { agentControl: { pageScripts: true } } })).machine
-      .agentControl;
-
-    // Assert
-    should(unset.pageScripts).be.false();
-    should(set.pageScripts).be.true();
-  });
-
-  it('should refuse a switch that is not a boolean', () => {
-    // Act
-    const actual = messagesOf(documentWith({ machine: { agentControl: { ferretrySettings: 'yes' } } }));
-
-    // Assert
-    should(actual.some(message => message.startsWith('machine.agentControl.ferretrySettings'))).be.true();
-  });
 });
 
 describe('the conversations setting', () => {
@@ -1020,8 +975,21 @@ describe('RuntimeSchema.harness (docs/provider-presets.md § One login, both CLI
     should(parseAccountModel(dualDocument({})).runtimes['claude-default']).deepEqual({
       credential: 'glm',
       profile: 'default',
-      agent: false,
     });
+  });
+});
+
+describe('RuntimeSchema.channel (CORE-0: how the runtime’s ferrets are talked to)', () => {
+  const withChannel = (channel: unknown) =>
+    documentWith({ runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', channel } } });
+
+  it('should accept a runtime naming a channel the contract lists', () => {
+    should(messagesOf(withChannel('typed'))).deepEqual([]);
+    should(parseAccountModel(withChannel('protocol')).runtimes['claude-default']?.channel).equal('protocol');
+  });
+
+  it('should refuse a channel the contract does not list', () => {
+    should(messagesOf(withChannel('pane')).length).equal(1);
   });
 });
 

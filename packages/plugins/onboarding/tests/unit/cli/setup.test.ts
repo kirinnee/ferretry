@@ -22,16 +22,11 @@ const machine = (overrides: Record<string, unknown> = {}) => ({
   name: 'studio',
   format: 'none',
   setUp: false,
-  agentPermissions: 'auto',
   defaultRuntime: null,
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
   lastAutoResume: null,
   tools: [],
   runtimeCount: 0,
@@ -40,7 +35,7 @@ const machine = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const harness = (key: 'claude-code' | 'codex', installed: boolean, state = 'signed-in') => ({
+const harness = (key: 'claude-code' | 'codex' | 'kiro', installed: boolean, state = 'signed-in') => ({
   harness: key,
   installed,
   account: { state, ...(state === 'signed-in' ? { email: 'you@example.com' } : {}) },
@@ -83,7 +78,7 @@ const view = (change: unknown) => ({
     kind: 'apply',
     operations: [],
     documents: [],
-    runtimes: [{ name: 'claude-default', harness: 'claude-code', agent: true, launch: { available: true } }],
+    runtimes: [{ name: 'claude-default', harness: 'claude-code', launch: { available: true } }],
   },
 });
 
@@ -222,8 +217,213 @@ describe('daemon setup', () => {
     expect(you.asked[0]).toBe('Codex is not installed. Install now? [Y/n]');
     expect(report).toContain('Codex will be installed with: npm i -g @openai/codex');
     expect(report).toContain('Codex is installed.');
-    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({ harnesses: ['codex'] });
+    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+      harnesses: ['codex'],
+      shown: [{ harness: 'codex', command: 'npm i -g @openai/codex' }],
+    });
     expect(fake.routes().filter(route => route === ROUTE.scan)).toHaveLength(2);
+  });
+
+  test('a missing Kiro is named by the scan, its plan is shown BEFORE the question, and the request carries that plan', async () => {
+    const kiroCommand = 'fy machine install kiro';
+    const missing = scan({
+      tools: [
+        { harness: 'claude-code', label: 'Claude Code', installed: true },
+        { harness: 'kiro', label: 'Kiro CLI', installed: false, install: { kind: 'runnable', command: kiroCommand } },
+      ],
+      harnesses: [harness('claude-code', true)],
+    } as Partial<SetupScan>);
+    const fake = daemon({
+      [ROUTE.machine]: machine(),
+      [ROUTE.scan]: [missing, scan()],
+      [ROUTE.install]: { outcomes: [{ harness: 'kiro', outcome: 'installed', command: kiroCommand }] },
+      [ROUTE.apply]: committed,
+    });
+    const timeline: string[] = [];
+    const you = person('y', 'n', 'n');
+    const { deps, report } = setup(fake.client, {
+      ask: async question => {
+        timeline.push(`ASK ${question}`);
+        return await you.prompt.ask(question);
+      },
+    });
+    const say = deps.out.report;
+    deps.out.report = text => {
+      say(text);
+      timeline.push(text);
+    };
+    await runDaemonSetup(deps, flags);
+    expect(timeline.slice(0, 2)).toEqual([
+      `Kiro CLI will be installed with: ${kiroCommand}`,
+      'ASK Kiro CLI is not installed. Install now? [Y/n]',
+    ]);
+    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+      harnesses: ['kiro'],
+      shown: [{ harness: 'kiro', command: kiroCommand }],
+    });
+    expect(report).toContain('Kiro CLI is installed.');
+    expect([...timeline, ...report].some(line => line.includes('undefined'))).toBe(false);
+  });
+
+  describe('an opt-in tool (dsh) is never installed by default', () => {
+    const dshCommand = 'about 1.3 GB on disk (the private Node comes on top): download Node, then npm ci dsh';
+    const codexCommand = 'npm i -g @openai/codex';
+    const dsh = {
+      harness: 'dsh',
+      label: 'dsh',
+      installed: false,
+      optIn: true,
+      install: { kind: 'runnable', command: dshCommand },
+    };
+    const codex = {
+      harness: 'codex',
+      label: 'Codex',
+      installed: false,
+      install: { kind: 'runnable', command: codexCommand },
+    };
+    const without = (...tools: unknown[]) =>
+      scan({
+        tools: [{ harness: 'claude-code', label: 'Claude Code', installed: true }, ...tools],
+        harnesses: [harness('claude-code', true)],
+      } as Partial<SetupScan>);
+    const timelineOf = (fake: ReturnType<typeof daemon>, answers: string[]) => {
+      const timeline: string[] = [];
+      const you = person(...answers);
+      const { deps, report } = setup(fake.client, {
+        ask: async question => {
+          timeline.push(`ASK ${question}`);
+          return await you.prompt.ask(question);
+        },
+      });
+      const say = deps.out.report;
+      deps.out.report = text => {
+        say(text);
+        timeline.push(text);
+      };
+      return { deps, report, timeline };
+    };
+
+    test('a blank answer installs the default group but leaves dsh out, which is offered on its own with its size first', async () => {
+      const fake = daemon({
+        [ROUTE.machine]: machine(),
+        [ROUTE.scan]: [without(codex, dsh), scan()],
+        [ROUTE.install]: { outcomes: [{ harness: 'codex', outcome: 'installed', command: codexCommand }] },
+        [ROUTE.apply]: committed,
+      });
+      const { deps, timeline } = timelineOf(fake, ['', '', 'n', 'n']);
+      await runDaemonSetup(deps, flags);
+      expect(timeline.slice(0, 4)).toEqual([
+        `Codex will be installed with: ${codexCommand}`,
+        `dsh is optional and is only installed if you say yes below: ${dshCommand}`,
+        'ASK Codex is not installed. Install now? [Y/n]',
+        'ASK Install the optional dsh too? [y/N]',
+      ]);
+      expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+        harnesses: ['codex'],
+        shown: [{ harness: 'codex', command: codexCommand }],
+      });
+    });
+
+    test('with only dsh missing, a blank answer installs nothing and asks no default-group question', async () => {
+      const fake = daemon({ [ROUTE.machine]: machine(), [ROUTE.scan]: without(dsh), [ROUTE.apply]: committed });
+      const { deps, timeline } = timelineOf(fake, ['', 'n']);
+      await runDaemonSetup(deps, flags);
+      expect(timeline.filter(line => line.startsWith('ASK ')).slice(0, 1)).toEqual([
+        'ASK Install the optional dsh too? [y/N]',
+      ]);
+      expect(fake.routes()).not.toContain(ROUTE.install);
+    });
+
+    test('an explicit yes installs dsh, and the request carries the command it was shown', async () => {
+      const fake = daemon({
+        [ROUTE.machine]: machine(),
+        [ROUTE.scan]: [without(dsh), scan()],
+        [ROUTE.install]: { outcomes: [{ harness: 'dsh', outcome: 'installed', command: dshCommand }] },
+        [ROUTE.apply]: committed,
+      });
+      const { deps, report } = timelineOf(fake, ['y', 'n', 'n']);
+      await runDaemonSetup(deps, flags);
+      expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+        harnesses: ['dsh'],
+        shown: [{ harness: 'dsh', command: dshCommand }],
+      });
+      expect(report).toContain('dsh is installed.');
+    });
+  });
+
+  test('a manual-only tool is explained but never put in the request, so it cannot block the install that can run', async () => {
+    const kiroCommand = 'fy machine install kiro';
+    const missing = scan({
+      tools: [
+        { harness: 'kiro', label: 'Kiro CLI', installed: false, install: { kind: 'runnable', command: kiroCommand } },
+        {
+          harness: 'antigravity',
+          label: 'Antigravity',
+          installed: false,
+          install: { kind: 'no-package-manager', reason: 'Ferretry has no install step for Antigravity.' },
+        },
+        {
+          harness: 'codex',
+          label: 'Codex',
+          installed: false,
+          install: { kind: 'no-package-manager', reason: 'no npm', manualCommand: 'npm i -g @openai/codex' },
+        },
+      ],
+      harnesses: [],
+    } as Partial<SetupScan>);
+    const fake = daemon({
+      [ROUTE.machine]: machine(),
+      [ROUTE.scan]: [missing, scan({ tools: [], harnesses: [] })],
+      [ROUTE.install]: {
+        outcomes: [
+          {
+            harness: 'kiro',
+            outcome: 'failed',
+            cause: 'no-package-manager',
+            reason: 'no pinned release',
+            manualCommand: 'install Kiro yourself',
+          },
+          { harness: 'gemini', outcome: 'already-installed' },
+        ],
+      },
+    });
+    const you = person('y');
+    const { deps, report, warn } = setup(fake.client, you.prompt);
+    await runDaemonSetup(deps, flags);
+    expect(you.asked[0]).toBe('Kiro CLI is not installed. Install now? [Y/n]');
+    expect(report.slice(0, 3)).toEqual([
+      `Kiro CLI will be installed with: ${kiroCommand}`,
+      'Antigravity cannot be installed from here: Ferretry has no install step for Antigravity.',
+      'Codex cannot be installed from here: no npm\n  Run it yourself: npm i -g @openai/codex',
+    ]);
+    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+      harnesses: ['kiro'],
+      shown: [{ harness: 'kiro', command: kiroCommand }],
+    });
+    expect(warn[0]).toBe('Kiro CLI was not installed: no pinned release\n  Run it yourself: install Kiro yourself');
+    expect(report).toContain('gemini is installed.');
+  });
+
+  test('when every missing tool is manual-only nothing is asked and no install is requested', async () => {
+    const missing = scan({
+      tools: [
+        {
+          harness: 'antigravity',
+          label: 'Antigravity',
+          installed: false,
+          install: { kind: 'no-package-manager', reason: 'Ferretry has no install step for Antigravity.' },
+        },
+      ],
+      harnesses: [],
+    } as Partial<SetupScan>);
+    const fake = daemon({ [ROUTE.machine]: machine(), [ROUTE.scan]: missing });
+    const you = person('y');
+    const { deps, report } = setup(fake.client, you.prompt);
+    await runDaemonSetup(deps, flags);
+    expect(report[0]).toBe('Antigravity cannot be installed from here: Ferretry has no install step for Antigravity.');
+    expect(you.asked.some(question => question.includes('Install now'))).toBe(false);
+    expect(fake.routes()).not.toContain(ROUTE.install);
+    expect(fake.routes().filter(route => route === ROUTE.scan)).toHaveLength(1);
   });
 
   test('V-0241 stages and applies nothing when every tool is declined', async () => {
@@ -343,7 +543,7 @@ describe('daemon setup', () => {
     expect(warn).toEqual(['Saved, but the shared claude-code history could not be set up: permission denied']);
   });
 
-  test('V-0241 says when a tool cannot be installed from here, and names the command when an install fails', async () => {
+  test('V-0241 says when a tool cannot be installed from here and asks nothing about it', async () => {
     const missing = scan({
       tools: [
         { harness: 'claude-code', label: 'Claude Code', installed: true },
@@ -356,27 +556,15 @@ describe('daemon setup', () => {
       ],
       harnesses: [harness('claude-code', true), harness('codex', false)],
     } as Partial<SetupScan>);
-    const fake = daemon({
-      [ROUTE.machine]: machine(),
-      [ROUTE.scan]: [missing, scan()],
-      [ROUTE.install]: {
-        outcomes: [
-          {
-            harness: 'codex',
-            outcome: 'failed',
-            cause: 'no-package-manager',
-            reason: 'No npm was found.',
-            manualCommand: 'npm i -g @openai/codex',
-          },
-        ],
-      },
-    });
-    const { deps, report, warn } = setup(fake.client, person('y', 'n', 'n').prompt);
+    const fake = daemon({ [ROUTE.machine]: machine(), [ROUTE.scan]: missing });
+    const you = person('n', 'n');
+    const { deps, report } = setup(fake.client, you.prompt);
     expect(await runDaemonSetup(deps, flags)).toBe(0);
     expect(report).toContain(
       'Codex cannot be installed from here: No npm was found.\n  Run it yourself: npm i -g @openai/codex',
     );
-    expect(warn).toEqual(['Codex was not installed: No npm was found.\n  Run it yourself: npm i -g @openai/codex']);
+    expect(you.asked.some(question => question.includes('Install now'))).toBe(false);
+    expect(fake.routes()).not.toContain(ROUTE.install);
   });
 
   test('V-0241 reports each tool’s notes, and a duplicate only for a tool that is being imported', async () => {

@@ -51,6 +51,26 @@ afterEach(async () => {
 });
 
 describe('browser worker client — lifecycle', () => {
+  it('should keep delivering closes and act results when a close listener throws', async () => {
+    const client = await connect();
+    const closed: string[] = [];
+    client.onPageClosed(() => {
+      throw new Error('the viewer left');
+    });
+    client.onPageClosed(pageId => closed.push(pageId));
+    await client.navigate('p1', 'chrome-closes-page');
+    should(closed).deepEqual(['p1']);
+    should((await client.location()).activePageId).equal('p1');
+  });
+
+  it('should deliver a Chrome close before the pending act settles, without a snapshot request', async () => {
+    const client = await connect();
+    const closed: string[] = [];
+    client.onPageClosed(pageId => closed.push(pageId));
+    await client.navigate('p1', 'chrome-closes-page');
+    should(closed).deepEqual(['p1']);
+  });
+
   it('should become ready despite junk and unknown records before the handshake', async () => {
     // Act
     const client = await connect();
@@ -391,13 +411,28 @@ describe('browser worker client — screencast', () => {
 
     // Act
     await client.startScreencast('p1', VIEWPORT, frame => void first.push(frame));
-    // A second viewer joins an already-running screencast, so the worker is not asked twice.
+    // A second viewer joins an already-running screencast.
     await client.startScreencast('p1', VIEWPORT, frame => void second.push(frame));
     await client.navigate('p1', 'emit-frames');
 
     // Assert: the identity-free frame the worker emitted never reaches a viewer.
     should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
     should(second.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+  });
+
+  it('should give a viewer that joins a running screencast of a still page a frame of its own', async () => {
+    // Arrange: the worker sends one frame when a cast starts and none after, as Chrome does for a page that is not moving.
+    const client = await connect({ endpoint: 'frame-on-start' });
+    const first: BrowserScreencastFrame[] = [];
+    const second: BrowserScreencastFrame[] = [];
+    await client.startScreencast('p1', VIEWPORT, frame => void first.push(frame));
+    await waitFor(() => first.length === 1, 'the first viewer to receive the cast’s one frame');
+
+    // Act: a screen that reconnected while its old stream was still counted joins the running cast.
+    await client.startScreencast('p1', VIEWPORT, frame => void second.push(frame));
+
+    // Assert: without asking again, the newcomer would wait for a frame the page never sends.
+    await waitFor(() => second.length > 0, 'the newcomer to receive a frame of the restarted cast');
   });
 
   it('should keep serving actions when a viewer callback throws', async () => {
@@ -445,6 +480,43 @@ describe('browser worker client — screencast', () => {
     should((await first).code).equal('upstream_failed');
     should((await second).code).equal('upstream_failed');
     should(frames).be.empty();
+  });
+
+  it('should keep the existing viewer receiving frames when a newcomer restart fails', async () => {
+    const client = await connect();
+    const first: BrowserScreencastFrame[] = [];
+    const newcomer: BrowserScreencastFrame[] = [];
+    const viewer = (frame: BrowserScreencastFrame): void => void first.push(frame);
+    await client.startScreencast('p1', VIEWPORT, viewer);
+    const failure = await rejection(
+      client.startScreencast('p1', { width: 0, height: 0 }, frame => void newcomer.push(frame)),
+    );
+    should(failure.code).equal('upstream_failed');
+    await client.navigate('p1', 'emit-frames');
+    should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    should(newcomer).be.empty();
+    await client.stopScreencast('p1', viewer);
+  });
+
+  it('should keep the existing viewer streaming when a newcomer restart fails with another queued behind it', async () => {
+    // Arrange: A is streaming.
+    const client = await connect();
+    const first: BrowserScreencastFrame[] = [];
+    const queued: BrowserScreencastFrame[] = [];
+    const viewer = (frame: BrowserScreencastFrame): void => void first.push(frame);
+    await client.startScreencast('p1', VIEWPORT, viewer);
+
+    // Act: B's restart fails while C is queued behind it.
+    const failed = rejection(client.startScreencast('p1', { width: 0, height: 0 }, () => undefined));
+    const next = client.startScreencast('p1', VIEWPORT, frame => void queued.push(frame));
+
+    // Assert: B fails alone, C starts on its own, and A was never stopped.
+    should((await failed).code).equal('upstream_failed');
+    await next;
+    await client.navigate('p1', 'emit-frames');
+    should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    should(queued.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    await client.stopScreencast('p1', viewer);
   });
 
   it('should let a later viewer start a fresh screencast after an earlier attempt failed', async () => {
@@ -660,7 +732,9 @@ describe('browser worker client — the input bridge', () => {
     should(text).equal('Welcome back');
     should(refound.ok && refound.facts.fields[0]?.backendNodeId).equal(9);
     should(refoundMissing).deepEqual({ ok: false, missing: 'password' });
-    should(refoundAmbiguous).deepEqual({ ok: false, ambiguous: 'password' });
+    // Several look-alikes arrive as ONE candidate to show, flagged: never a gone target, never something to type into.
+    should(refoundAmbiguous.ok && refoundAmbiguous.ambiguous).equal(true);
+    should(refoundAmbiguous.ok && refoundAmbiguous.facts.fields[0]?.backendNodeId).equal(9);
     should([probed, echoes, odd, refused]).deepEqual(['hidden', 'shown', 'aborted', 'aborted']);
     should(shot).deepEqual({ pngBase64: 'iVBORw0KGgo=', clip: { x: 0, y: 0, w: 10, h: 10 } });
     should(typed).equal('typed');

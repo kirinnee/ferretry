@@ -95,6 +95,8 @@ authenticated request session — on either carrier — and opens a separate str
 stream when it wants events or a terminal. Pairing is one exchange, and everything after it is the
 product's normal traffic over whichever carrier the walk won.
 
+**The browser is asked to keep what pairing stored.** At start with a machine stored, and right after each pairing, the app calls `navigator.storage.persist()` (`packages/app/src/storage/keep-storage.ts`) so the machine list and device keys are not evicted under storage pressure; it is a request with no prompt of ours. Only when storage is truly unavailable (no `localStorage` or IndexedDB, or a write throws, so the app runs memory-only) the paired screen says once, without blocking, "This browser will not remember this connection: its site data is turned off here."; what `persist()` answers, `false` or a rejection included, is never shown.
+
 ### What a redemption hands back
 
 The `paired` outcome carries `carriers`: **every way this daemon can be reached**, not merely the address
@@ -112,9 +114,18 @@ contract is [relay-protocol.md](relay-protocol.md) §13.
 
 **A newly paired device can do anything on this machine — once it unlocks it with its passkey**
 (owner decision 2026-10-14; [design/zero-trust.md](design/zero-trust.md) B1 and B5; [grants.md](grants.md)).
-Before its first unlock it can do nothing but unlock and register its first passkey. Every unlock lasts the
+Before its first unlock it can do nothing but unlock and register its first passkey (a device paired as a **phone** is asked for no unlock at all, [below](#what-a-new-device-may-do)). Every unlock lasts the
 machine's unlock period (8 hours unless the owner changed it), for every page of that device, and a revoke
 ends it at once.
+
+**Phone or laptop** (owner ruling 2026-12-17). The person who mints a code says what the device is — `POST /v1/pair/code`
+takes `{ "form": "phone" | "laptop" }`, and a mint that says nothing is a `laptop`. The machine cannot tell them apart and
+what a redeeming device says about itself is untrusted, so the choice is the minter's, held with the code (the QR and the
+link carry nothing extra). A **phone** starts with the machine unlock OFF (its own screen lock is the check); a **laptop**
+with it ON. The mint answers `form`, so the host's screen says which it drew. Turning the unlock off later is a loosening
+that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). Add a device asks "Phone or laptop?" (prefilled from the minting browser, one sentence each) and `fy pair --phone|--laptop`
+says it at a terminal (default `--laptop`); each paired device's row in Settings › Devices holds its own unlock switch, and
+turning it off asks for the passkey.
 
 **`fy pair --limited`** mints a code whose redemption gives the device `fleet.use` only: it can read the
 fleet and work with sessions (send, stop, resume, rename, signal, pin), and terminals, files, the browser, secrets,
@@ -372,6 +383,69 @@ not who will **redeem**; the normal phone journey is minted locally and redeemed
 - the comparison is constant-time and runs even when there is no active code, so timing says nothing
   about whether one exists.
 
+### Try builds only: a code that lives two hours
+
+A **try build** is the daemon that `scripts/local/try/` compiles in a throwaway Docker container (and the hosted try app) to test one
+pull request. It is the only build in which a pairing code lives **two hours** instead of two minutes, so the owner can be handed one
+connect link on his agenda and use it when he gets to it (`fy-try link`, [scripts/local/try/README.md](../scripts/local/try/README.md)).
+
+- **What changes:** the code's lifetime (`pairingCodeTtlSeconds()`, 7 200 s), the daemon says `tryInstance: <pr>` on
+  `GET /v1/health`, and an app connected to it shows a red "TEST INSTANCE · PR n" banner (the daemon says `testInstance: "try"` on `/v1/health` too; the app reads it per machine, see [grants.md](grants.md#test-builds-ask-no-passkey)). Nothing else about pairing moves.
+- **What does not change:** a code still works **once**; the next mint still replaces it; the budget is still **five
+  guesses per code** (and the separate five on the relay path) — a **count**, not a rate, so two hours give an attacker no more guesses
+  than two minutes did; a daemon still grants at most 10 redemptions an hour and holds at most 32 devices. A device that pairs
+  holds what any new device holds (the grants of [What a new device may do](#what-a-new-device-may-do)); the instance is
+  seeded with no passkey, so on it that is a full device grant until revoked or one day idle.
+- **How it stays off a real install:** it is a **compile-time define** (`__FY_TRY_INSTANCE__`), not a setting. No file,
+  environment variable or route turns it on. Only `fy-try`'s in-container compile (**every** fy-try instance, real logins or not) and
+  the preview's own daemon compile set it (through `scripts/ci/hosted-app-origin.sh`, which requires a test origin too), and
+  `scripts/validate/try-instance.sh` fails if any release, nix-release, hosted-app workflow or other CI route can. A daemon built with it **refuses to
+  boot** (exit 78, one sentence) unless its hosted-app origin is `https://try-pr-<n>.ferretry-try.pages.dev`, its port is 7600–7602
+  and `FY_TRY_SLOT` is 0, 1 or 2 — `fy-try` sets that variable on its containers. (The design first said "`FY_HOME` under
+  `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
+- **The 5.0 preview is a test build too (owner order, 2026-12-11).** The owner's `fy5` test install (`https://ferretry-v5.pages.dev`, port 7457,
+  `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and an app connected to it says "TEST INSTANCE · PREVIEW · no passkey".
+  The define is set by the preview's daemon compile only (`FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev
+FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package); `hosted-app-origin.sh` honours it on exactly that origin or a
+  try origin. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
+  so each daemon tells the app on `/v1/health` whether it is a test instance. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
+  field refuses with a sentence naming it. A release build never sets the define, and the daemon says no `tryInstance` on `/v1/health` (there is no pull request).
+- **Real logins are a try build too (owner order, 2026-12-11).** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
+  ask no passkey and its codes last two hours. `--owner-asked` is still accepted and does nothing. The only thing that keeps the define off a real install is
+  the boot refusal above and `scripts/validate/try-instance.sh` (no release route can set it).
+- **The link may be copied onto the owner's agenda item.** That is an owner-accepted residual for try instances only: the copy is a
+  live credential until its code is paired or expires (two hours at most).
+
+### Workers: another machine that dials in
+
+A **worker** is a second kind of grant for the SAME redemption path: a machine (a build box, a Mac, a VM) that dials this
+daemon to be driven. A mint takes `kind: "device" | "worker"` (absent is `device`); the redemption is the sealed `pair` record
+above, unchanged, so a worker registers its own key and the daemon keeps only the public half.
+
+- **Minted from the app only, with a passkey for this act.** The refusal for a governed caller who has not confirmed is
+  `403 grant_step_up_required` with `demand.act: "register-worker"`. It is its own act: a passkey proved for `add-device` buys
+  no worker, and one proved for `register-worker` buys no device. The owner's passkey, once, is the whole authorisation —
+  no approval waits anywhere.
+- **The host admin token is refused**, not asked: `fy pair --worker` answers `403 worker_registration_from_app` with a
+  sentence that names the app (Machines › Add machine). A host command line cannot give a passkey, and a browser on the host
+  is an ordinary governed device that can.
+- **Every grant is off.** The record is `platform: "worker"` with `NO_DEVICE_GRANTS`; a worker code names no grant set (a request
+  that does is refused) and the mint answers `grants: "none"`. No route can give a worker grants — the machine included:
+  `PATCH /v1/pair/devices/:deviceId/grants` refuses it. To change what a worker is, remove it and register it again.
+- **A live link counts as seen.** While the worker holds a session it never idles out, a lease renewal keeps the on-disk
+  "last seen" moving (so a restart after weeks connected does not expire it), and its idle period counts from the moment
+  the link ended. A worker offline for **30 days** expires like a device. A browser's open tab does NOT count: only a
+  worker is kept alive by a link.
+- **It is audited by its own kinds** — `worker.registered` (instead of `device.paired`) and `worker.revoked` (instead of
+  `device.expired`) — and still counts toward the 32-device ceiling and the hourly grant limit below. The other devices are
+  still sent the new-device alert.
+
+- **It reaches one route.** Gate admits a worker session only on a route that declares `principal: 'worker'` and refuses it on every
+  other (`403 worker_not_admitted`), the pairing mint and the passkey routes included; see [grants.md](grants.md#a-worker-machine-reaches-only-its-own-route).
+
+The worker program is [`fyw`](remotes.md#the-worker-program-registering): `register` redeems the code, `run` stays connected, `install` keeps it running; what the daemon then asks of it is another piece
+([surfaces design](https://ferretry-surfaces.pages.dev/workers/)); this section is the registration.
+
 ### What bounds how many devices
 
 A paired device may mint a code and redeem it itself, so guesses are not the only thing to bound. A
@@ -453,7 +527,20 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   Playwright's mirror of them for frames in other processes), including frames that are gone by the time anyone asks, and the
   daemon compares two answers (the strictly parsed `NavigationEvidence`): a navigation or a swapped frame during a call that
   touched an app origin is treated as the call having read it. A committed address carrying the pairing-fragment grammar
-  **taints the target for life** (the app screen it arrived on is refused outright, and `eval` on it, wherever it goes after).
+  **taints the target for life** (`eval` on it is refused wherever it goes after, and so is a read of an app page it sits on **while a
+  credential was live at any instant that page's documents have existed**: `NavigationEvidence.documentAt`, when the oldest
+  document a frame shows now began, against the daemon's own ledger). So a target a link once tainted reads the app's own page again
+  once a REAL document load brought it in after the pairing was over: that is why the `/pair` page leaves by a document load
+  (`location.assign`) rather than a router move, which would keep the link's own document.
+  **Console and network reads keep the lifetime refusal**: their worker buffers span document loads and may still hold
+  records from the pairing document. A new document authorizes only current-document content, never those older logs.
+  The non-secret, pending "Name this machine" offer stays with the paired machine across this document load until the
+  offer first shows or is settled. Showing it consumes the stored flag while keeping the open form in memory, so
+  subsequent loads do not offer it again.
+  **A document a pairing link opened is refused on ANY origin, while it is the page’s current document** (`NavigationEvidence.linked`, v4
+  #1598): the daemon cannot know every deployment’s app origin (another daemon’s app, a self-hosted one), and a link-entered page
+  is a pairing screen wherever it is served. It falls when a new document replaces that one (an in-document change of its
+  address does not), where the life-long taint does not.
   **The worker also keeps totals across every page it has ever watched** (`NavigationTotals`, in the worker, not on any page):
   how many addresses carrying the pairing grammar were committed under each origin, and how many navigations it **lost** track
   of. Every answer carries them, they only go up, and a page that closes or leaves the group takes none of it away. A call
@@ -495,6 +582,24 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   while it is open, so nothing can be asked of it first); and a marker inside a shadow root or a cross-site frame is not searched for.
 
 ## Revoking
+
+A carrier walk that proves the daemon at the paired address was replaced offers **Pair again** and opens
+`/pair?replaced=<machine>`. That page says Ferretry on the machine was reinstalled or replaced and asks
+the browser to pair again; it never describes this as the browser being removed or idle-expired. The
+old pairing stays until the person replaces or removes it. The proof is defined in
+[relay-protocol.md](relay-protocol.md#a-replaced-daemon).
+
+A browser that reaches a machine **only over a relay** (it did not pair over a direct address and holds no direct or
+tunnel address for it) can never prove a replacement: a relay's `4404` reads the same for a reinstalled machine and an
+asleep one. So no verdict is drawn. Once such an outage has lasted about ten minutes (`PAIR_AGAIN_AFTER_MS`, measured
+from the first failure of the outage), the machine's Connection panel adds the line "If Ferretry was reinstalled
+there, pair again." and a **Pair again** button, which opens `/pair?unreachable=<machine>`. That page names the machine
+and says this browser has not been able to reach it for a while, with the same conditional; it claims neither
+replacement nor removal. The backoff keeps running underneath, the first answer clears the offer, and nothing
+removes or changes the stored pairing: the person decides. The same offer is drawn on that machine's stop page
+(a machine whose plugin list cannot be read when the app opens or reloads, which has no Connection panel), with the
+same words and the same ten minutes, so it is there in the case it exists for; it stays quiet on every other
+machine's pages.
 
 Two different things are revocable and they are not the same act:
 

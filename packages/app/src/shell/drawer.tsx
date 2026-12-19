@@ -7,10 +7,11 @@ import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { useShell } from './context.tsx';
 import { drawerState, useDrawerCollapsed, useDrawerOpen } from './drawer-state.ts';
 import { DrawerFind } from './drawer-find.tsx';
-import { DrawerNav } from './drawer-nav.tsx';
+import { DrawerDock, DrawerNav, navPlacement } from './drawer-nav.tsx';
+import { ShellIndicators } from './indicators.tsx';
 import { MachineItem } from './machine-switcher.tsx';
 import { useApplyPanelWidths } from './panel-widths.ts';
-import { SideBody, useSideHolds } from './side-column.tsx';
+import { drawerHoldsSide, SideBody, useSideHolds } from './side-column.tsx';
 
 /**
  * THE LEFT DRAWER, the shell's one side of navigation (owner, 11-18: no bar of places across the top; Find in the side bar;
@@ -52,7 +53,6 @@ export function Drawer({
   route,
   findRef,
   onFind,
-  listed,
 }: {
   /** The machine this page is on (none on the list and device pages). */
   readonly daemon: string | undefined;
@@ -61,8 +61,6 @@ export function Drawer({
   readonly route: Route;
   readonly findRef: RefObject<HTMLButtonElement | null>;
   readonly onFind: () => void;
-  /** Whether the list slot may draw (not while a whole-machine line replaces the pages). */
-  readonly listed: boolean;
 }) {
   useApplyPanelWidths();
   const { viewport, plan } = useShell();
@@ -70,7 +68,10 @@ export function Drawer({
   const { entryKey } = useRouter();
   const [collapsed, setCollapsed] = useDrawerCollapsed(plan.nav.style === 'rail');
   const [open, setOpen] = useDrawerOpen();
-  const holds = useSideHolds(daemon, route, phone);
+  // The list is for the machine the places are for: the page's, else the selected one (the Daemons page and device Settings have none).
+  // The drawer is where the list lives at EVERY width and on EVERY page, the Ferrets page included: a wide drawer (an unfolded
+  // Fold, a tablet) drew none there ("the ferrets still dont appear on the <== bar").
+  const holds = useSideHolds(navDaemon, route, true);
   const panel = useRef<HTMLElement | null>(null);
   const shown = !phone || open;
   const { onKeyDown } = useDialogFocus(phone && open, panel, () => setOpen(false));
@@ -85,6 +86,7 @@ export function Drawer({
   }, [phone]);
   if (!shown) return null;
   const rail = !phone && collapsed;
+  const placement = navPlacement(plan.nav);
   const Toggle = phone ? X : rail ? PanelLeftOpen : PanelLeftClose;
   const toggleLabel = phone ? 'Close the menu' : rail ? 'Expand the side bar' : 'Collapse the side bar';
   return (
@@ -103,6 +105,9 @@ export function Drawer({
         <MachineItem daemon={daemon} rail={rail} />
         <div className="fy-drawer__bar">
           <DrawerFind findRef={findRef} onOpen={onFind} rail={rail} />
+          {/* This device's status indicators (a slow link): beside Find on a wide screen, and in the phone's menu, which a
+          page with no title bar (a ferret's chat) still opens. */}
+          <ShellIndicators />
           <button
             type="button"
             className="fy-drawer__toggle"
@@ -115,13 +120,18 @@ export function Drawer({
             <Toggle aria-hidden="true" size={18} />
           </button>
         </div>
-        <DrawerNav daemon={navDaemon} rail={rail} />
+        {/* THE NOTICES ROW: a device notice (the slow-link panel) opens here, in the drawer's flow between the toolbar and the list,
+        so it covers nothing and sits inside the phone drawer's focus trap. It takes no room while empty, and the rail has none. */}
+        {rail ? null : <div className="fy-drawer__notices" data-slot="drawer-notices" />}
+        {placement === 'list' ? <DrawerNav daemon={navDaemon} rail={rail} /> : null}
         {/* THE LIST SLOT: the ferret list (its Mine / All / Agents header and rows) is drawn here, whole; the rail has no room for it. */}
-        {rail || !listed || plan.side.at !== 'left' || holds === undefined || daemon === undefined ? null : (
+        {rail || !drawerHoldsSide(plan.side) || holds === undefined || navDaemon === undefined ? null : (
           <div className="fy-drawer__list" data-slot="side">
-            <SideBody daemon={daemon} holds={holds} />
+            <SideBody daemon={navDaemon} holds={holds} />
           </div>
         )}
+        {/* THE DOCK: the places at the foot of the drawer, under the ferret list (r11 S1). */}
+        {placement === 'dock' ? <DrawerDock daemon={navDaemon} rail={rail} /> : null}
       </aside>
       {/* The grab strip on the drawer's edge: wide only, and not on the rail (a rail is one width). */}
       {phone || rail ? null : <ResizeHandle panel="drawer" edge="end" label="side bar" />}

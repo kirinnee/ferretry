@@ -47,6 +47,7 @@ This file is a pure index — the linked documents own their subjects.
 | [Conventional Commits](docs/standards/conventional-commits/index.md)             | Commit grammar and the commit-msg gate              |
 | [Semantic Release](docs/standards/semantic-release/index.md)                     | Versioning and the release pipeline                 |
 | [Contributor Docs](docs/standards/contributor-docs/index.md)                     | How to write documentation in this repo             |
+| [Theme](docs/standards/theme/index.md)                                           | Round-safe geometry: write for the highest rounding |
 
 Parked subjects (deliberately stubbed, read before reviving):
 [Docker](docs/standards/docker/index.md) · [Authorization](docs/standards/authorization/index.md).
@@ -70,16 +71,23 @@ profile, nix shell, modules, deb/rpm, standalone), is [docs/updating.md](docs/up
 
 ## Layout
 
-Bun workspaces monorepo — see [README.md](README.md#layout). `packages/cli`, `protocol`,
-`daemon`, `fleet`, `pwa` and `relay` are all live packages.
+Bun workspaces monorepo — see [README.md](README.md#layout). The live packages are `packages/app` (the
+web app and the shared app shell), `packages/cli` (`fy`), `packages/std` (shared helpers),
+`packages/core/*` and `packages/plugins/*`. There are **six core ids** (`CORE_IDS` in
+`packages/core/kernel/contract/ids.ts`): the kernel and five pieces — Gate, Vault, Ferrets, Mailbox, Asks —
+each under `packages/core/<id>/`. Everything else is a plugin under `packages/plugins/<id>/` (38 today,
+all compiled in; none load at run time), each split into `contract/`, `daemon/`, `app/`, `cli/` halves as it
+needs them. The old 4.x packages `protocol`, `daemon`, `fleet`, `pwa` and `relay` no longer exist; where this
+guide names one below it names what replaced it.
 
-`packages/relay` owns how a browser reaches a daemon: the end-to-end session protocol and the
+`packages/plugins/connections` (its `worker/` is the Cloudflare rendezvous) owns how a browser reaches a
+daemon: the end-to-end session protocol and the
 Cloudflare rendezvous that can carry it. The wire contract is
 [docs/relay-protocol.md](docs/relay-protocol.md) — implement against that document, not the code.
-Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **Relay is the
-default** (a later same-day decision: no Auto unless chosen) and asks nothing — and an UNCHOSEN Relay that cannot reach its relay
+Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **the default is
+Relay, and where the machine published a tunnel it is the tunnel raced against Relay** (a later same-day decision: no Auto unless chosen, so Auto stays a value a person picks; the owner's 2026-12-10 words "also we should always go tunnel first -- can that work?" made the default tunnel first, raced since 2026-12-11 — the relay is dialled after a head start of 4 round trips, 0.25–2 s, and the first socket to deliver a frame wins — once per machine per page: that winner then carries every later walk alone, and only a failure, a changed preference or a cleared pairing races again; the tunnel itself stays an owner opt-in per machine, and a machine with none keeps plain Relay) and asks nothing — and an UNCHOSEN default that can reach neither
 uses the direct address the device paired over (only a record carrying the positive `pairedOver: 'direct'` mark has one; older records behave as Relay only did) and says so for as long as any live lane or stream is on it, while a chosen "Relay only" never does; Auto walks direct → WebRTC →
-the hosted Cloudflare tunnel when the daemon published one → relay, and "WebRTC / tunnel / relay only"
+the hosted Cloudflare tunnel when the daemon published one, raced against the relay, and "WebRTC / tunnel / relay only"
 narrow that walk; every surface still names
 the live carrier and why the others were passed over. Pairing ignores the choice (direct, then the
 hosted relay). A tunnel arrival reaches the daemon through `cloudflared` on loopback, so it lands on a
@@ -94,7 +102,7 @@ in: each build carries only the
 **discovery origin** it reads the advertisement from — a service address, never a user's — while the
 relay endpoint and the daemon URL are runtime values. The hosted default therefore comes from a
 no-store runtime advertisement whose operator can change or disable it without a release.
-**Both ends discover it** from `HOSTED_RELAY_DIRECTORY_ORIGIN` in `@ferretry/relay`, compiled into
+**Both ends discover it** from `HOSTED_RELAY_DIRECTORY_ORIGIN` in `packages/plugins/connections/contract/hosted-directory.ts`, compiled into
 the PWA and daemon on every build route. It is temporarily Ferretry's personal `workers.dev`
 subdomain; moving to a product domain changes that single source fact. Forks consequently discover
 Ferretry's hosted directory too — an accepted owner trade-off until that move. A daemon that read
@@ -129,7 +137,7 @@ cannot discover a self-hosted rendezvous, and naming one in the link is deferred
 three modes are built on both ends; read §14 for the state machine and §13 for what is still
 outstanding around it rather than restating either here.
 
-`packages/fleet` and the daemon's fleet routes implement **the account model**: a machine owns
+`packages/plugins/runtimes` (with Logins, Accounts, MCP and Skills beside it) implements **the account model**: a machine owns
 credentials, components, profiles and runtimes, and a runtime is one credential plus one profile. The
 contract is [docs/account-model.md](docs/account-model.md); the why is
 [docs/design/account-model.md](docs/design/account-model.md). **A credential is stored once and never
@@ -142,53 +150,63 @@ login is shared in place and never seeded. A stray `fleet/config.yaml` is **igno
 never read, converted or refused, so a machine that still has one boots as if it were not there.
 There is no switch, no old reader and no migration: the old account system is deleted.
 
-`packages/pwa` reads every reference — `:agent`, `@file`, `&task`, `^attention` (the old `!A3` is still read, never written: `!` is shell mode in agent composers), `/skill` or
-`$skill`, `%terminal:<key>`, `%browser:<key>` — through one grammar, one proof-before-link gate, one
-renderer and one click behaviour. The authoring and implementation contract is
+`packages/app` and Conversation's hypermedia reader read every reference — `:agent`, `@file`, `&task`, `^attention` (the old `!A3` is still read, never written: `!` is shell mode in agent composers), `/skill` or
+`$skill`, `%terminal:<key>`, `%browser:<key>` — through one grammar, one proof-before-link gate and
+one click behaviour. The authoring and implementation contract is
 [docs/reference-standard.md](docs/reference-standard.md) — implement against that document, and
 extend the grammar there rather than adding a second one.
 
-A fenced `fy-render` block renders an illustration inline in an assistant's own transcript message,
-and **no author-supplied code executes** — `svg` and `image` become an `<img>`; `mermaid` and
-`lottie` are handed as **data** to a trusted library inside an opaque-origin sandbox frame, which is
-a narrower claim than "author code is sandboxed" and the difference is the point. A compiled Mermaid
-diagram returns as SVG text and re-enters through that same measured `<img>` sink; Lottie stays live
-because an animation must. `html` is still shown as escaped source with the limitation stated on
-screen, because no browser-only boundary for executing author JavaScript survived measurement — so
-**handover row 65 stays open**. The frame is denied every ordinary **subresource** — which is not the
-same as having no network, since self-navigation, prerender and WebRTC egress were all measured from
-that frame shape and remain a declared residual: the parent fetches the one pinned library and
-transfers the bytes over a capability port, and the shell's `script-src` lists nothing but build-time
-hashes, so author bytes cannot become code. The watchdogs bound
-**wall-clock lifetime only**, never CPU or memory. Chromium evidence is not Safari evidence, and a
-real `macos-15` `safaridriver` job is a release gate. The grammar, the measured `<img>` result and
+A fenced `fy-render` block renders an illustration inline in an assistant's own chat message (and in a
+closed top-level block of a ferret's queued message). The chat reads a message as Durian hypermedia
+(`HypermediaProse`), and `fy-render` is one of its fences, drawn only where a surface lends the fence
+door (`ReferenceSurface.fences`, lent by the chat alone: the agenda, All queues and the shell's
+`Markdown` show a block as code),
+and **author code runs in exactly one kind of frame, the interactive shell; the other frame is hash-pinned** — `svg` and
+`image` become an `<img>`. `mermaid` and `lottie` are handed as **data** to a trusted library in the **library
+shell** (`fy-render-sandbox`): its `script-src` lists nothing but build-time hashes, and those pin only the trusted
+bootstrap and library code, so author bytes cannot become code _there_; the parent fetches the one pinned library and
+transfers the bytes over a capability port. A compiled Mermaid diagram returns as SVG text and re-enters through the
+measured `<img>` sink; Lottie stays live because an animation must. `html` without script is a sanitized static
+fragment in a closed shadow root. `html` **with script runs author code** in the other frame, the **interactive
+shell** (`fy-render-html`): its policy is `script-src 'unsafe-inline'` with `default-src 'none'` and
+`connect-src 'none'`, so **no hash pins it and the author's own script executes** — the owner's stated decision, with
+the residual declared, because no browser-only boundary that bounds author JavaScript's CPU and memory survived
+measurement, so **handover row 65 stays open**. Both frames are opaque (`sandbox="allow-scripts"`, no
+`allow-same-origin`: no app storage, cookies, document or daemon token) and both are denied every ordinary
+**subresource**, which is not the same as having no network: self-navigation, prerender and WebRTC egress were
+measured from that frame shape and remain a declared residual. What a request from the interactive frame can carry is
+the page's own content, the reader's IP address and the values the parent hands it — the theme paint (colours, type,
+radii, spacing, the colour scheme) and the fullscreen state — so it is **not** "nothing of the app". The watchdogs bound **wall-clock lifetime only**, never CPU or memory. Chromium evidence is not Safari
+evidence, and a real `macos-15` `safaridriver` job is a release gate. The grammar, the measured `<img>` result and
 its scope, and the declared gaps are [docs/fy-render.md](docs/fy-render.md). It is
-**conversation-only**: a fence opener in any durable file fails
+**conversation-only**: a fence opener in any durable file outside the three teaching files fails
 `scripts/validate/no-fy-render-in-docs.sh`.
 
-`packages/daemon` owns a secret store whose contract is **use, never read**: an agent names a secret
+`packages/core/vault` owns a secret store whose contract is **use, never read**: an agent names a secret
 and Ferretry runs a command with the value in _that child's_ environment, so the agent never holds a
-credential. **No route, command or API returns a secret value** — that is enforced by the types, and
+credential. **No route, command or API returns a secret value** (two named exceptions, a running ferret's own renewed MCP token or ChatGPT access token, in docs/secrets.md) — that is enforced by the types, and
 adding a getter would delete the feature. The threat model, the `${secret:NAME}` grammar and the
 declared GAPs are [docs/secrets.md](docs/secrets.md); read it before describing what this protects
 against, because the useful property is narrower than people assume.
 A remote MCP server that needs OAuth is signed in to from the PWA with the daemon as the OAuth client,
 and its tokens land in that same store: [docs/mcp-oauth.md](docs/mcp-oauth.md).
 
-`packages/daemon` locates the harness commands (`claude`, `codex`) through **one** rule an operator can
+`packages/plugins/claude-code` and `packages/plugins/codex` locate the harness commands (`claude`, `codex`) through **one** rule an operator can
 change: an explicit per-harness path, then declared search directories, then the inherited
 environment — the contract is [docs/harness-paths.md](docs/harness-paths.md). It exists because a
 daemon started by systemd or launchd inherits a minimal environment, so a harness that works in the
-operator's terminal is invisible to their daemon. **Both surfaces exist deliberately** — a `harness`
-block in `config/daemon.json` and `FY_CLAUDE_BIN` / `FY_CODEX_BIN` / `FY_HARNESS_PATH`, the
-environment winning per harness — because a unit file cannot edit a JSON document. **A named path
+operator's terminal is invisible to their daemon. **In 5.0 the one surface is a file per harness** —
+`binary` and `searchPaths` in `config/harness-claude-code.yaml` and `config/harness-codex.yaml`; the 4.x
+`harness` block in `config/daemon.json` and the `FY_CLAUDE_BIN` / `FY_CODEX_BIN` / `FY_HARNESS_PATH` variables
+are not read by the 5.0 code (the doc below still describes them: a declared doc GAP). **A named path
 that resolves to nothing fails loudly and searches no further**, since a silent fallback leaves an
 operator believing they configured something they did not. Boot, `fyd --check` and the doctor report
 each name the resolved path AND the rule that produced it, and **nothing is ever launched to find
 out**. It is discovery only: a start still launches the absolute wrapper the manifest publishes.
 
-`packages/daemon` also decides **what every caller but the owner may do**, per capability
-(`fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`) and per axis (_use_ /
+`packages/core/gate` also decides **what every caller but the owner may do**, per capability
+(the ten: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`, `device`; `CAPABILITY_NAMES` in
+`packages/core/gate/contract/policy.ts`) and per axis (_use_ /
 _configure_), and **per device**: a governed device gets the daemon-wide grant AND its own record's, and a
 newly paired device holds every capability unless its code was minted `fy pair --limited` (`fleet.use` only). **Only
 the host's admin token over loopback is ungoverned** (`arrivedOnHost`): a browser on the host is an ordinary
@@ -196,7 +214,7 @@ governed device, because a tunnel or proxy to `127.0.0.1` is indistinguishable f
 how the request ARRIVED, decided from the carrier: the relay terminates on the host it serves, so any check
 reading a peer address, a `Host` header or a URL would hand a remote phone full control. Every "at the
 machine" decision calls `arrivedOnHost`. **A governed device does nothing until it UNLOCKS the machine with a
-passkey** (owner decision 2026-10-14; on by default, 8 h per device), and while unlocked it may do anything
+passkey** (owner decision 2026-10-14; 8 h per device; a per-device setting since owner ruling 2026-12-17: on for a laptop, off for a phone, chosen by whoever mints the pairing code), and while unlocked it may do anything
 its grants allow with no further prompt — the unlock is the step-up that guards configure and the
 terminal/browser/pairing/secrets uses, unless the owner turns on a per-act step-up. A grant can only
 ever narrow what a credential could already do, a device can only pass on what it holds, and an
@@ -222,13 +240,20 @@ terminals opened, secrets used — is [docs/audit.md](docs/audit.md): a bounded 
 **names and ids only**, read through `GET /v1/audit`, `fy daemon audit` and Settings › ‹machine› › Machine › Security log.
 
 A machine's configuration is **one human-editable YAML file per building block** under
-`$FY_HOME/config/` (`machine.yaml`, `logins/`, `components/<kind>/`, `profiles/`, `runtimes/`, `warden.yaml`,
-`learning.yaml`, `voice.yaml`), and **the files are the source of truth** — the app, `fy` and agents are
+`$FY_HOME/config/` (`host.yaml`, `plugins.yaml`, `gate.yaml`, `runtimes.yaml`, `warden.yaml`, `lessons.yaml`, `writing.yaml`, `voice.yaml`,
+`limits.yaml`, `harness-<harness>.yaml` and one file per plugin that has settings; the named folders `logins/`, `profiles/`,
+`runtimes/`, `models/`, `mcp/`, `skills/`, `instructions/`, `model-sets/` and the per-harness `claude-code/` and `codex/`
+settings and hooks), and **the files are the source of truth** — the app, `fy` and agents are
 editors of them. A broken file keeps its **last good version** in effect, an edit that **loosens** spend or
 authority is **held until the owner confirms it** (the tighter version stays in effect), a **raw secret in a
 file is refused**, and every write edits only the changed keys so comments survive. The old
 `fleet/config.yaml` is ignored, never read, converted or refused. The contract is
 [docs/config-files.md](docs/config-files.md).
+
+**Simple mode** (`simple: on` in `config/plugins.yaml`; `fy daemon simple on|off`; Settings › General) turns off every plugin,
+built-in ones too, and keeps only the core and a fixed chat set (`chatSet: true` in the manifest; closed by the
+`chat-set-closed` check): just a chat. Turning it off is a loosening, held for the owner. The exact lists, where the
+passkey UI lives and the declared gaps are [docs/simple-mode.md](docs/simple-mode.md).
 
 **Lessons** are rules learned from ferrets ([docs/lessons.md](docs/lessons.md)). The passive switch only
 decides whether a ferret is **instructed** to file them (`fy lesson suggest "<rule>" --scope global|repo`);
@@ -266,7 +291,9 @@ The runbook — key custody, rotation, compromise, and exactly what this does no
 [docs/pwa-release-signing.md](docs/pwa-release-signing.md).
 
 The **reader-facing security model** — every layer and what it stops, the threat table (one compromised
-machine included), recovery steps and what is not protected — is [docs/security.md](docs/security.md). It
+machine included), recovery steps and what is not protected — is [docs/security.md](docs/security.md); its long declared
+residuals (what a device keeps, an MCP App's trust, the known gaps) are one page per topic in `docs/security/`, listed by a
+generated [index](docs/security/index.md) (`bun scripts/validate/security-index.ts --write` after adding a page). It
 summarises the contracts above and owns none of them: when one of them moves, correct that page too.
 
 When a setting reaches a running ferret — live, on restart, or only for new ferrets — and how every launch
@@ -280,18 +307,30 @@ disk priority, and CPU weights that rank the daemon and voice above the ferrets.
 What is enforced, the defaults with a worked example and the one optional owner `sudo` step are
 [docs/ferret-limits.md](docs/ferret-limits.md).
 
-`packages/daemon` also owns the **project board**: one board per project (Unfiled for work outside any git
+`packages/plugins/board` also owns the **project board**: one board per project (Unfiled for work outside any git
 repository), tasks with lanes in six fixed categories, authority from ownership and lineage, staleness, the
 GitHub watcher that moves a task when its PR or release does, and the agenda and dependency links between tasks.
 The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md); the one-time import of the
 old per-session task files is [docs/board-import.md](docs/board-import.md). Implement against those documents.
 
-**Finished autonomous sessions can be archived; the automatic pass is OFF by default** (`config/archive.yaml`
-`afterHours`), and it runs only once Board and Agenda both say what keeps a ferret live. When it runs, a session with
-`mode: auto` that ended longer ago than that leaves the session store's index and the live list (`GET /v1/ferrets`)
-while its record, its directory and every read of it stay; a write or a pin brings it back. Interactive sessions are
-never archived.
+**Finished autonomous ferrets are archived (72 hours after they ended; `config/retention.yaml` `kinds.ferret.archiveAfter` changes the age,
+`off` stops it; the kernel's one retention runner does it and `fy purge` deletes archived things, [docs/retention.md](docs/retention.md)), and an archived ferret leaves memory** — its record, summary and details leave the registry and the
+session store's index and the live list (`GET /v1/ferrets`), while its directory, its documents and every read of it stay
+(read by id from disk). A compact **lineage index** (id, parent, mode, state, ended-at, archived; one sqlite file and one
+in-memory map) stays authoritative for `mayTouch` / `isAncestorOf`, so a live helper of an archived lead keeps the same
+reach; an id it does not know is touched by nobody. **It is also the only archive record** — the archived flag, the purge
+tombstone and a small `archive_info` row (when it left, its agent name, its configuration times) in the same transaction;
+there is no `archive.json`. The pass picks due ferrets from the index by end time and runs only once
+Board and Agenda both say what keeps a ferret live; a write or a pin brings one back. Interactive sessions are never
+archived.
 The rule, what keeps a session live, the timer and the declared gaps are [docs/session-archive.md](docs/session-archive.md).
+
+The **Claude connector** (`packages/plugins/connector`) lets the Claude app reach a machine's ferrets as a remote MCP
+server, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
+**public-door routes** — served only to a door arrival (its own `127.0.0.1` listener, or the built-in tunnel while no
+`publicUrl` is set), never on the API listener, with Gate reading no credential there — and its `/v1/connector` routes
+are a person's. The contract, the pages a person sees and what is built so far are
+[docs/mcp-connector.md](docs/mcp-connector.md); implement against that document.
 
 ## Project record
 

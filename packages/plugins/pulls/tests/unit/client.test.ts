@@ -59,7 +59,7 @@ describe('conditional reads', () => {
 
   test('the cache is per account: another account never reads or validates against this one’s answer', async () => {
     const w = world();
-    const other = 'gha_9' as GitAccountId;
+    const other = 'github-9' as GitAccountId;
     w.github.knownAccounts.add(other);
     w.github.set('/repos/o/r', { id: 1 });
     await w.client.get(w.reading('/repos/o/r'));
@@ -73,7 +73,7 @@ describe('conditional reads', () => {
     expect(!missing.ok && missing.error).toMatchObject({ code: PULLS_CODES.notFound, status: 404 });
     const refused = await w.client.get(w.reading('/repos/o/../r'));
     expect(!refused.ok && refused.error.code).toBe(PULLS_CODES.refused);
-    const unknown = await w.client.get(w.reading('/repos/o/r', 'gha_1' as GitAccountId));
+    const unknown = await w.client.get(w.reading('/repos/o/r', 'github-1' as GitAccountId));
     expect(!unknown.ok && unknown.error.code).toBe(PULLS_CODES.refused);
     expect(JSON.stringify([missing, refused, unknown])).not.toContain('Not Found');
   });

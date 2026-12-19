@@ -18,13 +18,14 @@ import {
 } from '@ferretry/plugin-logins/contract/testing';
 import { hostAssembly, type RuntimesAssembler, runtimesDaemon } from '../../../daemon/index.ts';
 import { cleanupWorlds, fleetWorld } from '../support/fleet-world.ts';
+import { settingsOwners } from '../../support/settings-owners.ts';
 
 afterEach(cleanupWorlds);
 
 const CONFIG = {
   runtimes: {
-    'claude-default': { login: 'claude-you', profile: 'default', agent: true },
-    'claude-extra': { login: 'claude-you', profile: 'default', agent: true },
+    'claude-default': { login: 'claude-you', profile: 'default' },
+    'claude-extra': { login: 'claude-you', profile: 'default' },
   },
   profiles: { default: { contents: ['modelSets/heavy'] } },
   'model-sets': { heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
@@ -35,7 +36,7 @@ async function compose(standing: () => ReturnType<typeof ownerStanding>): Promis
   const real: RuntimesAssembler = ctx =>
     hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: world.roots } } as never);
   return await testHost({
-    plugins: [runtimesDaemon(real) as DaemonImplementation<any>],
+    plugins: [...settingsOwners(), runtimesDaemon(real) as DaemonImplementation<any>],
     fakes: {
       ferrets: new FakeFerrets(),
       logins: fakeLogins([sampleLogin('claude-you', { store: 'ferretry' })]),

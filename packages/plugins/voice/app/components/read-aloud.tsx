@@ -5,7 +5,7 @@ import { captionScrollTop } from '../lib/voice-chat/caption-scroll.ts';
 import { speakableSegments } from '../lib/voice-chat/speakable.ts';
 
 /**
- * READ ALOUD, ON ONE ASSISTANT MESSAGE (F137 slice 1; `docs/voice.md` › Read aloud).
+ * READ ALOUD, ON ONE ASSISTANT MESSAGE (F137 slice 1; `docs/voice/reply-voice.md` › Read aloud).
  *
  * A button with an icon AND words — "Read aloud", and "Stop" while this message is the one being read —
  * so it is never an emoji or colour alone. The same element changes its label, so keyboard focus stays on

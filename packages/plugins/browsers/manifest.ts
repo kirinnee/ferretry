@@ -1,9 +1,10 @@
 import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
-import { GatePort } from '@ferretry/core-gate/contract';
+import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
-import { AgentControlPort, FerretsPort } from '@ferretry/core-ferrets/contract';
+import { AgentControlPort, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { browsersLoosens } from './contract/config-loosens.ts';
 import { InputTargets, VaultPort } from '@ferretry/core-vault/contract';
+import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { PairingWindowPort } from '@ferretry/plugin-access/contract';
 import { ShareWindowPort } from '@ferretry/plugin-catalogs/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
@@ -14,6 +15,10 @@ import {
   BROWSERS_WORDS,
   BrowsersConfigSchema,
   BrowsersPort,
+  CAPTCHA_SECRET_NAME,
+  PROXY_SECRET_NAMES,
+  CAPTCHA_SPEND_FILE,
+  PROXY_LAST_FILE,
   CONFIGURE,
   GUARD_ACK,
   GUARD_NONE,
@@ -23,6 +28,9 @@ import {
   SKIP_READ,
   USE,
 } from './contract/index.ts';
+
+/** The captcha solver's API host (CapSolver): the only host added to `permissions.network` beside Chrome's own loopback endpoint. */
+const CAPSOLVER_HOST = 'api.capsolver.com';
 
 /** Every browser tool: a ferret's call (or the owner's tools), on `browser.use`, kept as one `agent.tool` entry. */
 const TOOL = {
@@ -79,6 +87,8 @@ export default definePlugin({
     connections: ConnectionsPort,
     pairingWindow: PairingWindowPort,
     shareWindow: ShareWindowPort,
+    /** The proxy pool (X3): off or unbound, no identity uses the pool and a launch goes as it did before; one that asked for the pool refuses. */
+    proxies: ProxiesPort,
   },
   /**
    * The Vault: input requests raised from a page (`browser_request_input`), and what a ferret did to a page and where
@@ -108,7 +118,7 @@ export default definePlugin({
       route('POST /v1/browser/proxy/test', {
         minimum: 'operator',
         caller: 'person',
-        capability: CONFIGURE.browser,
+        capability: { ...CONFIGURE.browser, act: STEP_UP_ACTS.testBrowserProxy },
         noStore: true,
         audit: { record: AUDIT.browserProxyTested },
         guard: GUARD_NONE,
@@ -119,6 +129,22 @@ export default definePlugin({
         capability: USE.browser,
         noStore: true,
         audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/browser/identities', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.browser,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/browser/identities/:identity/stop', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.browser,
+        noStore: true,
+        audit: { record: AUDIT.surfaceControl },
         guard: GUARD_NONE,
       }),
       route('GET /v1/ferrets/:ferretId/browser', {
@@ -720,6 +746,8 @@ export default definePlugin({
   ui: {
     panels: [
       panel('ferret.side', { id: 'browser', order: 30 }),
+      // The row's "a page opened where you were not looking" dot (`panel-reveal.ts`).
+      panel('ferrets.list-row-mark', { id: 'page-opened', order: 30 }),
       // Settings › This device › Open links in (S-0519): where a tap on an external link opens.
       panel('device.settings', { id: 'open-links-in', order: 25 }),
     ],
@@ -742,6 +770,10 @@ export default definePlugin({
         onDamaged: { narrower: 'that profile starts empty; the others are kept' },
       }),
       defineState({ name: 'browsers', path: 'data.json', store: 'json', format: 1 }),
+      /** What the captcha solver has spent this month: the cap's ledger. */
+      CAPTCHA_SPEND_FILE,
+      /** Which pool proxy each identity used last: a sticky identity with no named entry keeps to it. */
+      PROXY_LAST_FILE,
       defineState({
         name: 'x11',
         path: 'x11/*',
@@ -767,6 +799,8 @@ export default definePlugin({
       { hook: InputTargets, key: 'page' },
       /** The composer's `%browser` menu is this plugin's: the pages the ferret's browser holds (reference.catalog). */
       { hook: ReferenceCatalog, key: '%browser' },
+      /** What a launch says about stealth: `FY_BROWSER_STEALTH` follows the one switch (daemon/launch-parts.ts). */
+      { hook: LaunchParts },
     ],
   },
 
@@ -807,7 +841,9 @@ export default definePlugin({
     hostFacts: true,
     /** Uploads come from the ferret's own folder, and downloads and PDFs are saved into it (S51). */
     roots: ['work'],
-    /** Chrome's own DevTools endpoint on loopback, which the launcher waits for. */
-    network: ['127.0.0.1'],
+    /** Chrome's own DevTools endpoint on loopback, which the launcher waits for; and the captcha solver's API (D7), the one host a solve may reach. */
+    network: ['127.0.0.1', CAPSOLVER_HOST],
+    /** The solver's key, and the proxy's sign-in (`PROXY_SECRET_NAMES`): named by `browsers.yaml`, resolved in the daemon at the moment they are used, never handed to the worker. */
+    secrets: [CAPTCHA_SECRET_NAME, ...PROXY_SECRET_NAMES],
   },
 });

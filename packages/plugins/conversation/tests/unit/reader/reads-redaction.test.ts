@@ -44,7 +44,10 @@ const masking = (damaged = false): TranscriptReadRedactor => ({
   },
   batch: async work => {
     if (damaged) throw new Error('the vault could not be opened');
-    return work({ text: mask, data: value => JSON.parse(mask(JSON.stringify(value))) as unknown });
+    return work({
+      text: async value => mask(value),
+      data: async value => JSON.parse(mask(JSON.stringify(value))) as unknown,
+    });
   },
 });
 
@@ -64,7 +67,15 @@ const service = (redactor: TranscriptReadRedactor): TranscriptReadService =>
     { read: async () => ({ kind: 'read', context: CONTEXT, rows: [row(`ran with ${SECRET}`, 10), row('clean', 20)] }) },
     CODEC,
     redactor,
-    { page: async () => ({ kind: 'read', events: [message(`an older ${SECRET}`)], start: 0, file: 'file-token' }) },
+    {
+      page: async () => ({
+        kind: 'read',
+        events: [message(`an older ${SECRET}`)],
+        start: 0,
+        end: 10,
+        file: 'file-token',
+      }),
+    },
     {
       search: async () => ({
         kind: 'read',
@@ -85,7 +96,7 @@ describe('the transcript reads are scrubbed', () => {
   test('R265 a log page carries no secret and keeps where it sits', async () => {
     const page = await service(masking()).logPage('s1', {});
     expect(JSON.stringify(page)).not.toContain(SECRET);
-    expect(page).toMatchObject({ v: 1, ferret: 's1', start: 0, file: 'file-token' });
+    expect(page).toMatchObject({ v: 2, ferret: 's1', start: 0, end: 10, file: 'file-token' });
   });
 
   test('R265 a search snippet is cut from masked text, so a match inside a secret finds nothing to quote', async () => {
@@ -142,7 +153,11 @@ describe('a log search cannot tell whether a secret appears (the probe of review
     const hide = (text: string): string => text.split(HIDDEN).join('[redacted]');
     return {
       redact: async text => hide(text),
-      batch: async work => work({ text: hide, data: value => JSON.parse(hide(JSON.stringify(value))) as unknown }),
+      batch: async work =>
+        work({
+          text: async value => hide(value),
+          data: async value => JSON.parse(hide(JSON.stringify(value))) as unknown,
+        }),
     };
   };
   const reads = () => new TranscriptReadService(source, source, CODEC, hiding(), source, source);

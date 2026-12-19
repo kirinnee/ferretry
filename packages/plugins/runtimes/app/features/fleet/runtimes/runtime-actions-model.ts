@@ -47,9 +47,9 @@ export const runtimeActionRefusal = (authority: FleetApplyAuthority | null): str
 export const blocksAsDefault = (runtime: RuntimeView, machine: MachineView | null): boolean =>
   machine?.defaultRuntime === runtime.name;
 
-/** The agent runtimes that could become the default instead of this one. */
+/** The runtimes that could become the default instead of this one. */
 export const defaultCandidates = (runtime: RuntimeView, runtimes: readonly RuntimeView[]): readonly RuntimeView[] =>
-  runtimes.filter(other => other.name !== runtime.name && other.agent);
+  runtimes.filter(other => other.name !== runtime.name);
 
 /**
  * The runtimes the ferrets on this one could move to: every other runtime that can launch, the ones on
@@ -73,11 +73,11 @@ export const runningOnRuntime = (staged: AccountChangeView): readonly RunningSes
 
 const ferrets = (count: number): string => `${String(count)} ${count === 1 ? 'ferret' : 'ferrets'}`;
 
-/** The confirm button: exactly what pressing it does. */
-export const removeLabel = (runtime: RuntimeView, moving: number, target: string | null): string =>
+/** The confirm button: exactly what pressing it does. Both runtimes are named in the words a person reads. */
+export const removeLabel = (runtimeWords: string, moving: number, target: string | null): string =>
   target === null || moving === 0
-    ? `Remove ${runtime.name}`
-    : `Move ${ferrets(moving)} to ${target} and remove ${runtime.name}`;
+    ? `Remove ${runtimeWords}`
+    : `Move ${ferrets(moving)} to ${target} and remove ${runtimeWords}`;
 
 /** One line under the list of ferrets, for the choice the person made about them. */
 export const movePlanSentence = (moving: number, target: string | null): string =>

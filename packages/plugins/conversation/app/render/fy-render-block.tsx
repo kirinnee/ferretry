@@ -59,7 +59,8 @@
  */
 
 import { Code2, Maximize2, Minimize2, MousePointerClick, Pause, Play, RotateCcw } from 'lucide-react';
-import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useDialogFocus } from '@ferretry/app/ui';
 import './fy-render.css';
 import {
@@ -88,7 +89,7 @@ import { FyRenderHtmlFrame, type FyRenderHtmlPaint } from './fy-render-html-fram
 import { FyRenderMap, type FyRenderMapModules } from './fy-render-map.tsx';
 import { FyRenderMedia } from './fy-render-media.tsx';
 import { FyRenderSandbox, type FyRenderSandboxFailure } from './fy-render-sandbox.tsx';
-import { documentThemeName, readTheme } from './fy-render-theme.ts';
+import { documentMode, documentThemeName, readTheme, THEME_ATTRIBUTES } from './fy-render-theme.ts';
 import { FyRenderViewport } from './fy-render-viewport.tsx';
 
 /**
@@ -351,11 +352,14 @@ export function FyRenderBlock({
     if (!near || typeof MutationObserver === 'undefined') return;
     // Sync on attach: the document may have been repainted before this block was near.
     setTheme(themeName());
-    const observer = new MutationObserver(() => setTheme(themeName()));
-    observer.observe(document.documentElement, { attributeFilter: ['data-theme'], attributes: true });
+    // Flushed now, not queued: with the layout effects below, the new palette is read and drawn in the frame the root
+    // changed, instead of one scheduler hop per step (the chart showed the old palette for four frames).
+    const observer = new MutationObserver(() => flushSync(() => setTheme(themeName())));
+    observer.observe(document.documentElement, { attributeFilter: [...THEME_ATTRIBUTES], attributes: true });
     return () => observer.disconnect();
   }, [near]);
-  const mode: FyRenderSandboxTheme = theme.includes('light') ? 'light' : 'dark';
+  // `theme` (the state above) is what makes a switch of ANY axis re-render this block; the mode is then read off the page.
+  const mode: FyRenderSandboxTheme = documentMode();
 
   /**
    * THE THEME AS DATA, for the two illustrations painted by a library that cannot read CSS: a chart's
@@ -367,7 +371,7 @@ export function FyRenderBlock({
   const themed = presentation === 'chart' || (presentation === 'sandbox' && block.type === 'mermaid');
   const [resolved, setResolved] = useState<{ readonly theme: ResolvedTheme; readonly key: string } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `theme` is the repaint trigger; the read is the DOM's
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!themed || !near) return;
     const read = readTheme(hostRef.current);
     const key = paletteKey(read);

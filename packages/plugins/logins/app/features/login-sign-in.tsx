@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { harnessName, isHarnessKey } from '../../contract/harness-words.ts';
 import type { HarnessLoginCodexMethod, HarnessLoginFlow, LoginView } from '../../contract/index.ts';
 import { refusalSentence, type LoginsClient } from '../lib/client.ts';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
@@ -29,10 +30,11 @@ import {
   submitLoginSignInCode,
   switchLoginSignInToLink,
 } from '../lib/harness-login-api.ts';
-import { finishSignInLabel, HARNESS_NAMES, loginName, signedInSentence, signInCoverage } from '../lib/logins-view.ts';
+import { finishSignInLabel, loginName, signedInSentence, signInCoverage } from '../lib/logins-view.ts';
 import { Button, ChangeApplyPanel, useChangeAuthority } from '../ui.ts';
 import { ClaudeLoginPanel } from './claude-login-panel.tsx';
 import { CodexLoginPanel } from './codex-login-panel.tsx';
+import { type ActSink, useStepAct } from './step-act.ts';
 
 /** How often a waiting sign-in is re-read. */
 const SIGN_IN_POLL_MS = 2_000;
@@ -47,6 +49,8 @@ export interface LoginSignInProps {
   readonly pollMs?: number;
   /** Start the sign-in on mount: the login was made a moment ago by the person's own press, so a second press would add nothing. */
   readonly autoStart?: boolean;
+  /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the card draws the button. */
+  readonly onAct?: ActSink;
 }
 
 const WAITING: ReadonlySet<HarnessLoginFlow['state']> = new Set([
@@ -61,7 +65,7 @@ const waiting = (flow: HarnessLoginFlow | null): boolean => flow !== null && WAI
 
 /** A Codex flow that is on its link sign-in, which its endings and its next start follow. */
 const onLink = (flow: HarnessLoginFlow | null): boolean =>
-  flow?.harness === 'codex' && (flow.state === 'awaiting-callback' || flow.state === 'finishing');
+  flow !== null && isHarnessKey(flow, 'codex') && (flow.state === 'awaiting-callback' || flow.state === 'finishing');
 
 export function LoginSignIn({
   login,
@@ -70,12 +74,13 @@ export function LoginSignIn({
   onSignedIn,
   pollMs = SIGN_IN_POLL_MS,
   autoStart = false,
+  onAct,
 }: LoginSignInProps) {
   const [flow, setFlow] = useState<LoginSignInFlow | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  /** Codex's sign-in method for the next start. Follows a flow that moved to a link by itself. */
-  const [method, setMethod] = useState<HarnessLoginCodexMethod>('device-code');
+  /** Codex's sign-in method for the next start: a link unless the person picks a device code (r11 O6). Follows a flow that moved to a link by itself. */
+  const [method, setMethod] = useState<HarnessLoginCodexMethod>('link');
   const reported = useRef<string | null>(null);
   /** What this caller may change here: a remote caller that needs a passkey is told so, one that is refused is not offered the button. */
   const authority = useChangeAuthority(client);
@@ -112,7 +117,7 @@ export function LoginSignIn({
     try {
       const request = {
         loginId: login.id,
-        ...(login.harness === 'codex' && chosen === 'link' ? { method: chosen } : {}),
+        ...(isHarnessKey(login, 'codex') && chosen === 'link' ? { method: chosen } : {}),
       } as Parameters<typeof startLoginSignIn>[1];
       finished(over ? await restartLoginSignIn(client, request, running) : await startLoginSignIn(client, request));
     } catch (error) {
@@ -198,6 +203,20 @@ export function LoginSignIn({
     }
   };
 
+  const name = harnessName(login.harness);
+  const linkStart = isHarnessKey(login, 'codex') && method === 'link';
+  useStepAct(
+    onAct,
+    login.signIn.available && flow === null
+      ? {
+          label: linkStart ? `Sign in to ${name} with a link` : `Sign in to ${name}`,
+          busy,
+          busyLabel: 'Starting sign-in…',
+          disabled: authority === null || authority.kind === 'refused',
+          onClick: () => void start(false),
+        }
+      : null,
+  );
   if (!login.signIn.available)
     return (
       <p className="m-0 text-cell leading-base text-muted" data-login-sign-in="unavailable">
@@ -205,8 +224,6 @@ export function LoginSignIn({
       </p>
     );
 
-  const name = HARNESS_NAMES[login.harness];
-  const linkStart = method === 'link';
   if (flow === null)
     return (
       <section className="fy-lg-group" data-login-sign-in="start">
@@ -222,11 +239,12 @@ export function LoginSignIn({
           refusal={refusal}
           submitLabel={linkStart ? `Sign in to ${name} with a link` : `Sign in to ${name}`}
           onSubmit={() => void start(false)}
+          hideSubmit={onAct !== undefined}
         />
-        {login.harness === 'codex' ? (
+        {isHarnessKey(login, 'codex') ? (
           <div data-login-sign-in-method={method}>
             <p className="m-0 text-meta leading-base text-muted">
-              {linkStart ? 'You’ll paste back the address the browser ends on.' : 'Device code didn’t work?'}
+              {linkStart ? 'You’ll paste back the address the browser ends on.' : 'You’ll type a code at the provider.'}
             </p>
             <Button
               type="button"
@@ -259,7 +277,7 @@ export function LoginSignIn({
   };
   return (
     <div data-login-sign-in={flow.state}>
-      {flow.harness === 'claude-code' ? (
+      {isHarnessKey(flow, 'claude-code') ? (
         <ClaudeLoginPanel key={flow.flowId} {...common} flow={flow} onSubmitCode={code => void submit(code)} />
       ) : (
         <CodexLoginPanel
@@ -271,6 +289,10 @@ export function LoginSignIn({
           onStartLink={() => {
             setMethod('link');
             again('link');
+          }}
+          onStartDeviceCode={() => {
+            setMethod('device-code');
+            again('device-code');
           }}
           onSubmitAddress={address => void submit(address)}
         />

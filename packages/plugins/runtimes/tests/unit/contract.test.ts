@@ -81,7 +81,6 @@ describe('runtimes contract', () => {
     harness: 'claude-code',
     login: 'work',
     profile: 'default',
-    agent: true,
     launch: { available: true },
     ...extra,
   });
@@ -121,7 +120,7 @@ describe('runtimes contract', () => {
 
   test('the conformance suite names each way an implementation can fail it', async () => {
     const fake = fakeRuntimes();
-    const bad = { ...summary('bad'), harness: 'nonsense' } as unknown as RuntimeSummary;
+    const bad = { ...summary('bad'), harness: 'Not A Key' } as unknown as RuntimeSummary;
     fake.setRuntimes([bad], RuntimeIdSchema.parse('ghost'));
     expect(await runtimesConformance(() => fake)).toEqual({
       ok: false,
@@ -151,9 +150,9 @@ describe('runtimes contract', () => {
     expect(ApplyOutcomeSchema.safeParse({ outcome: 'committed' }).success).toBe(false);
   });
 
-  test('the manifest owns sixteen routes and requires Logins', () => {
+  test('the manifest owns seventeen routes and requires Logins', () => {
     const keys = manifest.actions.routes.map(route => route.key);
-    expect(keys).toHaveLength(16);
+    expect(keys).toHaveLength(17);
     expect(keys.filter(key => !key.includes(' /v1/runtimes'))).toEqual([
       'GET /v1/ferrets/:id/runtime-models',
       'POST /v1/ferrets/:id/runtime',
@@ -211,7 +210,11 @@ describe('runtimes contract', () => {
   });
 
   test('a runtime file names a login and refuses a raw field', () => {
-    expect(RuntimeFileSchema.parse({ login: 'work', profile: 'default' }).agent).toBe(false);
+    // An old file that still says `agent` is read, and the field is dropped (no migration).
+    expect(RuntimeFileSchema.parse({ login: 'work', profile: 'default', agent: true })).toEqual({
+      login: 'work',
+      profile: 'default',
+    });
     expect(RuntimeFileSchema.safeParse({ login: 'work', profile: 'default', credential: 'work' }).success).toBe(false);
   });
 
@@ -323,5 +326,27 @@ describe('instructions items: an agent add or change is HELD, never applied (own
 
   test('the sentence never names the text', () => {
     expect(instructionsItemHeld(before, { text: 'SECRET-LOOKING words' }).join(' ')).not.toContain('SECRET');
+  });
+});
+
+describe('a runtime file’s channel key', () => {
+  const file = (extra: object = {}) => ({ login: 'a', profile: 'p', ...extra });
+
+  test('takes default, typed or protocol, and left out is fine', () => {
+    for (const channel of ['default', 'typed', 'protocol'] as const)
+      expect(RuntimeFileSchema.parse(file({ channel })).channel).toBe(channel);
+    expect(RuntimeFileSchema.parse(file()).channel).toBeUndefined();
+  });
+
+  test('another word is a broken file, never a guess', () => {
+    expect(RuntimeFileSchema.safeParse(file({ channel: 'live' })).success).toBe(false);
+    expect(RuntimeFileSchema.safeParse(file({ channel: true })).success).toBe(false);
+  });
+
+  test('is not a loosening: same login, same spend, same approvals', () => {
+    const parsed = (channel?: string) => RuntimeFileSchema.parse(file(channel === undefined ? {} : { channel }));
+    expect(runtimeFileLoosens(parsed(), parsed('protocol'))).toEqual([]);
+    expect(runtimeFileLoosens(parsed('typed'), parsed('protocol'))).toEqual([]);
+    expect(runtimeFileLoosens(parsed('protocol'), parsed())).toEqual([]);
   });
 });

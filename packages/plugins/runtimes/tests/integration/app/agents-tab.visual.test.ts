@@ -89,6 +89,28 @@ describe('the Agents tab in a browser', () => {
         await tab.click('[data-setting-row="Agenda mode for new ferrets"] [data-setting-info]');
         await tab.waitForSelector('[data-change-submit]');
         await keep('changes-picked');
+
+        // The edits wait for Save, so the page says so beside Save, asks before a reload, and asks before leaving.
+        expect(await tab.locator('[data-unsaved-hint]').count(), 'one hint for the one switch waiting for Save').toBe(
+          1,
+        );
+        expect(await tab.locator('[data-unsaved-hint]').first().textContent()).toBe('Unsaved changes');
+        const reloadAsks = async (): Promise<boolean> =>
+          await tab.evaluate(() => {
+            const event = new Event('beforeunload', { cancelable: true });
+            window.dispatchEvent(event);
+            return event.defaultPrevented;
+          });
+        expect(await reloadAsks(), 'a reload asks while edits are unsaved').toBe(true);
+        await tab.click('[data-scene-back]');
+        const dialog = tab.getByRole('dialog', { name: 'Leave without saving?' });
+        await dialog.waitFor();
+        await keep('leave-dialog');
+        await dialog.getByRole('button', { name: 'Stay' }).click();
+        expect(await tab.title(), 'Stay does not leave').not.toBe('left');
+        await tab.click('[data-scene-back]');
+        await dialog.getByRole('button', { name: 'Leave' }).click();
+        expect(await tab.title(), 'Leave leaves').toBe('left');
         expect(problems).toEqual([]);
         await context.close();
       });

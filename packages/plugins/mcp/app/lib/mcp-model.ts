@@ -5,7 +5,7 @@
  */
 
 import { chipsFor, type ContextChip, matchesQuery, type PlainFailure } from '@ferretry/app/ui';
-import type { McpCheckResult, McpInventoryServer, McpScope } from '../../contract/index.ts';
+import type { McpCheckResult, McpInventoryServer, McpOrigin, McpScope } from '../../contract/index.ts';
 import { mcpSignInStatus } from './sign-in-model.ts';
 
 // ── Scope ────────────────────────────────────────────────────────────────────────────────────────
@@ -30,6 +30,18 @@ export const MCP_SCOPE_TITLE: Readonly<Record<McpScope, string>> = {
   local: 'This runtime’s own setting for this project only (Claude’s local scope)',
 };
 
+/** Where a catalog row comes from, as it is shown: `global`, `personal` or `repo: <name>`. */
+export const mcpOriginLabel = (origin: McpOrigin): string =>
+  origin.layer === 'repo' ? `repo: ${origin.repo ?? ''}` : origin.layer;
+
+/** What the two on/off switches of a catalog row say now: its own ferret's wins over its project's; nobody set one means on. */
+export const mcpSwitchState = (
+  server: McpInventoryServer,
+): { readonly ferret: boolean; readonly project: boolean } => ({
+  ferret: server.switches?.ferret ?? server.switches?.project ?? true,
+  project: server.switches?.project ?? true,
+});
+
 // ── MCP status ───────────────────────────────────────────────────────────────────────────────────
 
 export type McpTone = 'ok' | 'warn' | 'err' | 'none';
@@ -48,20 +60,28 @@ export interface McpRowStatus {
   readonly signInUnsupported?: string;
   /** Whether the row counts under "Needs attention". */
   readonly attention: boolean;
+  /** Whether a person may approve this project server from here (it is not approved and no folder trust is the only thing left). */
+  readonly approve?: true;
 }
 
 const tools = (count: number): string => (count === 1 ? '1 tool' : `${count} tools`);
 
-const approvalOf = (server: McpInventoryServer): 'approved' | 'pending' | 'disabled' | undefined => {
+const approvalOf = (server: McpInventoryServer): 'approved' | 'pending' | 'trust' | 'disabled' | undefined => {
   if (server.scope !== 'project') return undefined;
   const approvals = server.runtimes.map(use => use.approval);
   if (approvals.includes('approved')) return 'approved';
+  if (server.runtimes.some(use => use.awaitingTrust === true)) return 'trust';
   if (approvals.includes('pending') || approvals.length === 0) return 'pending';
   return 'disabled';
 };
 
 const NOT_APPROVED =
-  'The ferret asks before it starts a server from the repo. Answer its “New MCP server found” question to use it.';
+  'A repository of this project lists this server, but Ferretry starts a repository’s servers only once you approve them. Not approved yet.';
+/** The catalog's own reasons a row is not started. */
+const HIDDEN = 'Another entry takes its place for this ferret, so it is not started.';
+const SWITCHED_OFF = 'Somebody switched this server off for this ferret or its project, so it is not started.';
+/** Approved in the project's settings, but Claude Code has not been told to trust the folder yet. */
+const AWAITING_TRUST = 'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.';
 const DISABLED = 'Somebody turned this server off for this project, so the ferret never starts it.';
 
 /**
@@ -121,6 +141,12 @@ export function mcpRowStatus(
         ? { signIn: again }
         : { signInUnsupported: unsupported };
 
+  // A catalog row (REG-W1): why this ferret does not get it, said by the catalog itself.
+  if (server.hidden !== undefined)
+    return { label: server.hidden, tone: 'none', detail: HIDDEN, canCheck: true, attention: false };
+  if (server.enabled === false && approval !== 'pending')
+    return { label: 'Switched off', tone: 'none', detail: SWITCHED_OFF, canCheck: true, attention: false };
+
   if (server.shadowedBy !== undefined)
     return {
       label: `Overridden by ${MCP_SCOPE_LABEL[server.shadowedBy]}`,
@@ -128,6 +154,18 @@ export function mcpRowStatus(
       detail: `A ${MCP_SCOPE_LABEL[server.shadowedBy]} server with the same name is the one this ferret uses.`,
       canCheck: true,
       attention: false,
+    };
+
+  // A wrapper that kept stopping is not restarted: the server cannot be reached until somebody signs in again.
+  if (server.connection?.wrapper?.state === 'parked')
+    return {
+      label: 'Wrapper stopped',
+      tone: 'err',
+      detail:
+        server.connection.wrapper.reason ?? 'This server’s wrapper kept stopping, so Ferretry stopped restarting it.',
+      canCheck: true,
+      ...offer(true),
+      attention: true,
     };
 
   if (check !== undefined) {
@@ -144,13 +182,22 @@ export function mcpRowStatus(
       case 'needs-sign-in':
         return { label: 'Needs sign-in', tone: 'warn', ...message, canCheck: true, ...offer(true), attention: true };
       case 'not-approved':
-        return {
-          label: approval === 'disabled' ? 'Disabled in this project' : 'Not approved in this project',
-          tone: 'warn',
-          detail: check.message ?? (approval === 'disabled' ? DISABLED : NOT_APPROVED),
-          canCheck: true,
-          attention: true,
-        };
+        return approval === 'trust'
+          ? {
+              label: 'Approved · waiting for trust',
+              tone: 'warn',
+              detail: AWAITING_TRUST,
+              canCheck: true,
+              attention: false,
+            }
+          : {
+              label: approval === 'disabled' ? 'Disabled in this project' : 'Not approved in this project',
+              tone: 'warn',
+              detail: check.message ?? (approval === 'disabled' ? DISABLED : NOT_APPROVED),
+              canCheck: true,
+              attention: true,
+              ...(approval === 'disabled' ? {} : { approve: true as const }),
+            };
       case 'error':
         return { label: 'Couldn’t connect', tone: 'err', ...message, canCheck: true, attention: true };
     }
@@ -158,6 +205,14 @@ export function mcpRowStatus(
 
   if (approval === 'disabled')
     return { label: 'Disabled in this project', tone: 'none', detail: DISABLED, canCheck: true, attention: false };
+  if (approval === 'trust')
+    return {
+      label: 'Approved · waiting for trust',
+      tone: 'warn',
+      detail: AWAITING_TRUST,
+      canCheck: true,
+      attention: false,
+    };
   if (approval === 'pending')
     return {
       label: 'Not approved in this project',
@@ -165,6 +220,7 @@ export function mcpRowStatus(
       detail: NOT_APPROVED,
       canCheck: true,
       attention: true,
+      approve: true,
     };
 
   if (server.connection !== undefined) {
@@ -223,7 +279,12 @@ const MCP_CHIPS: readonly McpChip[] = ['all', 'attention'];
 const MCP_CHIP_LABEL: Readonly<Record<McpChip, string>> = { all: 'All', attention: 'Needs attention' };
 
 const mcpMatches = (server: McpInventoryServer, query: string): boolean =>
-  matchesQuery(query, server.name, MCP_SCOPE_LABEL[server.scope], server.target);
+  matchesQuery(
+    query,
+    server.name,
+    server.origin === undefined ? MCP_SCOPE_LABEL[server.scope] : mcpOriginLabel(server.origin),
+    server.target,
+  );
 
 const needsAttention = (
   server: McpInventoryServer,

@@ -3,6 +3,7 @@
  * dropped (`LegacyWardenTriage`, the settings, status and spend pre-processors) and the old verb for a move renamed. The settings and the kinds are the contract's (`../../contract`); what is here are the internal views
  * the sweep builds, which `wire-map.ts` restates in the contract's words (ferret, flag, card) at the route.
  */
+import { OpenRecordedHarnessSchema } from '@ferretry/core-ferrets/contract';
 import { NonNegativeFiniteSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
@@ -192,7 +193,8 @@ const WardenVerdictSpawnSchema = z.object({
   agent: z.string().min(1),
   model: z.string().min(1),
   modelSource: z.enum(['harness', 'agent', 'configured', 'unknown']),
-  harness: z.enum(['claude', 'codex']),
+  /** The family the table names (`claude`, `codex`), or the harness's own key for a harness it has no family for. */
+  harness: OpenRecordedHarnessSchema,
   failedOver: z.boolean(),
   policy: WardenFailoverPolicySchema,
   selection: z.enum(['preferred', 'failover', 'rotation']),
@@ -299,6 +301,9 @@ const WardenActionKindSchema = z.enum([
   'failover',
   'close_leftover',
   'revive',
+  'approve_command',
+  'refuse_command',
+  'interrupt',
 ]);
 export type WardenActionKind = z.infer<typeof WardenActionKindSchema>;
 const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
@@ -347,6 +352,9 @@ export function wardenActionOutcome(action: Pick<WardenAction, 'action' | 'outco
       return 'stopped';
     case 'close_leftover':
       return undefined;
+    case 'approve_command':
+    case 'refuse_command':
+      return 'cleared';
   }
 }
 const WardenActorCountsSchema = z.object({
@@ -400,7 +408,14 @@ export const WardenJevCheckSchema = z.object({
   sessionId: z.string().min(1),
   anomalyKind: WardenAnomalyKindSchema,
   verdict: WardenJevCheckVerdictSchema,
-  act: WardenActionKindSchema.exclude(['bless', 'close_leftover', 'revive']).optional(),
+  act: WardenActionKindSchema.exclude([
+    'bless',
+    'close_leftover',
+    'revive',
+    'approve_command',
+    'refuse_command',
+    'interrupt',
+  ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
   confidence: z.number().min(0).max(1),

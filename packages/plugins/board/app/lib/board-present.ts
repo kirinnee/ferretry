@@ -11,8 +11,9 @@
  * stale or idle, whatever the daemon derived.
  */
 
-import { type TaskView, formatTaskRef, type LaneCategory, type PrLink } from '../../contract/index.ts';
+import { type TaskView, formatTaskRef, type LaneCategory, type PrLink, type WorkBadge } from '../../contract/index.ts';
 import { displayCallsign } from './callsign.ts';
+import { BADGE_TEXT, STAGE_LABEL, WORK_KIND_HINT, WORK_KIND_LABEL } from './board-work-lanes.ts';
 
 /** How a segment is coloured; `quiet` is the plain meta text. */
 type BoardTone = 'quiet' | 'ok' | 'warn' | 'err' | 'pend' | 'accent';
@@ -36,7 +37,19 @@ export type BoardIconName =
 
 export interface BoardSegment {
   /** Stable per kind, so a test and a style can name one. */
-  readonly key: 'ref' | 'people' | 'activity' | 'test' | 'pr' | 'blocked' | 'subs' | 'shipped' | 'machine';
+  readonly key:
+    | 'ref'
+    | 'kind'
+    | 'stage'
+    | `badge-${Exclude<WorkBadge, 'blocked'>}`
+    | 'people'
+    | 'activity'
+    | 'test'
+    | 'pr'
+    | 'blocked'
+    | 'subs'
+    | 'shipped'
+    | 'machine';
   readonly text: string;
   /** Drawn before the text, or `null`. */
   readonly icon: BoardIconName | null;
@@ -122,16 +135,28 @@ export const headlinePr = (prs: readonly PrLink[]): PrLink | null => {
   return merged[0] ?? prs[prs.length - 1] ?? null;
 };
 
+/**
+ * How far a card that ships PRs in SEVERAL repos has got: merged ones of those still in play (a closed PR is given up on,
+ * so it is no longer owed). `null` for a card whose PRs sit in one repo: the one PR is the whole story.
+ */
+export const prSetOf = (prs: readonly Pick<PrLink, 'repo' | 'state'>[]): { merged: number; total: number } | null => {
+  if (new Set(prs.map(pr => pr.repo.toLowerCase())).size < 2) return null;
+  const owed = prs.filter(pr => pr.state !== 'closed');
+  return { merged: owed.filter(pr => pr.state === 'merged').length, total: owed.length };
+};
+
 const prSegment = (prs: readonly PrLink[]): BoardSegment | null => {
   const pr = headlinePr(prs);
   if (pr === null) return null;
-  const more = prs.length > 1 ? ` +${prs.length - 1}` : '';
+  const set = prSetOf(prs);
+  const more = set === null && prs.length > 1 ? ` +${prs.length - 1}` : '';
   const make = (text: string, icon: BoardIconName | null, tone: BoardTone, title: string): BoardSegment => ({
     key: 'pr',
-    text: `${text}${more}`,
+    // Short on purpose: a lane card on a laptop is ~160 px wide and clips whole items that do not fit; the tooltip says it in full.
+    text: set === null ? `${text}${more}` : `${set.merged}/${set.total} PRs`,
     icon,
     tone,
-    title: `${title} (${pr.repo}#${pr.number})`,
+    title: `${set === null ? '' : `${set.merged} of ${set.total} merged · `}${title} (${pr.repo}#${pr.number})`,
     optional: false,
   });
   if (pr.state === 'merged') return make('PR', 'pr-merged', 'ok', 'Merged');
@@ -194,10 +219,39 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
     },
     activitySegment(task, context.category, context.now),
   ];
+  // A Work task says what it IS and where it stands; then the badges it wears, so a narrow row drops the rest first.
+  const work = task.work;
+  const worn: BoardSegment[] = [];
+  if (work !== undefined) {
+    worn.push(
+      {
+        key: 'kind',
+        text: WORK_KIND_LABEL[work.kind],
+        icon: null,
+        tone: 'accent',
+        title: WORK_KIND_HINT[work.kind],
+        optional: false,
+      },
+      {
+        key: 'stage',
+        text: STAGE_LABEL[work.stage],
+        icon: null,
+        tone: 'quiet',
+        title: `Stage: ${STAGE_LABEL[work.stage]}`,
+        optional: false,
+      },
+    );
+  }
+  for (const badge of task.badges ?? []) {
+    if (badge === 'blocked') continue;
+    const say = BADGE_TEXT[badge];
+    worn.push({ key: `badge-${badge}`, text: say.text, icon: null, tone: say.tone, title: say.title, optional: false });
+  }
   // In a lane waiting to be tested the activity only repeats the lane, so whether there are test steps comes first
   // there: a narrow column drops items from the right, and this is the one the lead needs to see.
   const test = testSegment(task, context.category);
   if (test !== null) segments.splice(context.category === 'verify' ? 1 : 2, 0, test);
+  segments.splice(1, 0, ...worn);
   const pr = prSegment(task.links.prs);
   if (pr !== null) segments.push(pr);
   if (task.blockedBy.length > 0) {
@@ -207,6 +261,16 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
       icon: 'blocked',
       tone: 'warn',
       title: `Blocked by ${task.blockedBy.map(ref => formatTaskRef(ref)).join(', ')}`,
+      optional: false,
+    });
+  } else if (task.badges?.includes('blocked') === true) {
+    // Held back by something that is not a task (an external wait): the badge says so, without a count.
+    segments.push({
+      key: 'blocked',
+      text: BADGE_TEXT.blocked.text,
+      icon: 'blocked',
+      tone: 'warn',
+      title: BADGE_TEXT.blocked.title,
       optional: false,
     });
   }

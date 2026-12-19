@@ -5,6 +5,7 @@
 import { skeletonSentence } from '@ferretry/kernel/contract';
 import type { VerbHandler } from '@ferretry/kernel/manifest';
 import { declaredSwitches, parseArgs } from './argv.ts';
+import { renamedPointer } from './renamed-verbs.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
 import { AS_OWNER_NOTE, inPane } from './credential.ts';
 import { askVerb } from './commands/ask.ts';
@@ -30,6 +31,7 @@ import {
   configWriteVerb,
 } from './commands/config.ts';
 import { daemonName } from './commands/daemon-name.ts';
+import { daemonSimple } from './commands/daemon-simple.ts';
 import { doctorVerb } from './commands/doctor.ts';
 import { pluginInstall, pluginList, pluginOff, pluginOn, pluginShow } from './commands/plugin.ts';
 import {
@@ -41,6 +43,7 @@ import {
 } from './commands/machine.ts';
 import { setupVerb } from './commands/setup.ts';
 import { statuslineVerb } from './commands/statusline.ts';
+import { purgeVerb } from './commands/purge.ts';
 import { wordsVerb } from './commands/words.ts';
 import { updateVerb } from './commands/update.ts';
 import { EXIT, reportFailure, ShellError } from './errors.ts';
@@ -54,7 +57,7 @@ import { forwardNewToLink } from './forwards.ts';
 import { buildVerbTable, expandAlias, resolveVerb, type VerbEntry, type VerbTable } from './verbs.ts';
 import type { CliWorld } from './world.ts';
 
-/** The shell's own verb lines and their handlers. The line is the key, exactly as `SHELL_VERB_LINES` spells it. */
+/** The shell's own verb lines and their handlers. The line is the key, exactly as `shellVerbLines` (verbs.ts) spells it. */
 const SHELL_HANDLERS: Readonly<Record<string, ShellVerb>> = {
   'plugin list': pluginList,
   'plugin show': pluginShow,
@@ -64,6 +67,7 @@ const SHELL_HANDLERS: Readonly<Record<string, ShellVerb>> = {
   'plugin remove': pluginInstall,
   'plugin check': pluginInstall,
   words: wordsVerb,
+  purge: purgeVerb,
   doctor: doctorVerb,
   'config check': configCheckVerb,
   'config path': configPathVerb,
@@ -83,6 +87,7 @@ const SHELL_HANDLERS: Readonly<Record<string, ShellVerb>> = {
   'daemon which': daemonWhich,
   'daemon reset': daemonReset,
   'daemon name': daemonName,
+  'daemon simple': daemonSimple,
   ask: askVerb,
   machine: machineShowVerb,
   'machine set': machineSetVerb,
@@ -179,6 +184,14 @@ function helpRequest(table: VerbTable, tokens: readonly string[]): HelpRequest |
 /** A known verb with sub-verbs and a word where its sub-verb belongs that is none of them (or no word at all). */
 function subverbRefusal(world: CliWorld, resolved: Subverb): number {
   const { io, identity } = world;
+  const renamed = renamedPointer(identity.binary, [
+    ...resolved.parent.words,
+    ...(resolved.word === undefined ? [] : [resolved.word]),
+  ]);
+  if (renamed !== undefined) {
+    io.err(`${renamed}\n`);
+    return EXIT.usage;
+  }
   const parent = resolved.parent.words.join(' ');
   const subs = resolved.subverbs.map(each => `  ${identity.binary} ${each.words.join(' ')}`);
   const said =
@@ -195,6 +208,11 @@ function subverbRefusal(world: CliWorld, resolved: Subverb): number {
 
 function unknownVerb(world: CliWorld, resolved: Unknown): number {
   const { io, identity } = world;
+  const renamed = renamedPointer(identity.binary, resolved.typed);
+  if (renamed !== undefined) {
+    io.err(`${renamed}\n`);
+    return EXIT.usage;
+  }
   const typed = resolved.typed.join(' ');
   const near = resolved.nearby.map(entry => `  ${identity.binary} ${entry.words.join(' ')}`);
   io.err(
@@ -244,7 +262,7 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   for (let hops = 0; resolved.kind === 'verb' && resolved.entry.alias !== undefined; hops += 1) {
     if (hops >= 4) throw new ShellError(`the alias "${resolved.entry.line}" runs another alias too many times`);
     // A hidden alias is an old spelling: it runs, and says on stderr what replaced it.
-    if (resolved.entry.hidden === true)
+    if (resolved.entry.hidden === true && resolved.entry.quiet !== true)
       io.err(`\`${identity.binary} ${resolved.entry.line}\` is now \`${identity.binary} ${resolved.entry.alias}\`\n`);
     tokens = expandAlias(resolved.entry, resolved.rest) ?? tokens;
     resolved = resolveVerb(table, tokens);
@@ -356,7 +374,7 @@ async function runPluginVerb(
     // The whole context, for every half (lead ruling): a facility left out fails the verb that needs it in the real binary.
     clock: world.host.clock,
     sleep: (delay, signal) => world.host.sleep(delay, signal),
-    readText: path => world.host.readText(path),
+    readText: (path, limitBytes) => world.host.readText(path, limitBytes),
     readBytes: path => world.host.readBytes(path),
     exists: path => world.host.exists(path),
     stdin: () => world.host.stdin(),

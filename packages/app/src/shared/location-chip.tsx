@@ -6,7 +6,8 @@
  * or reading it never involves the position again. Colours are theme tokens only.
  */
 
-import { LoaderCircle, MapPin, RotateCw, X } from 'lucide-react';
+import { Spinner } from '../ui/spinner.tsx';
+import { MapPin, RotateCw, X } from 'lucide-react';
 import { accuracyLabel, coordinatePair, type LocationError, type LocationFix } from './location-share.ts';
 
 /** Where a pending share stands. `null` (no chip) is the resting state, held by the composer. */
@@ -16,7 +17,7 @@ export type LocationDraft =
   | { readonly kind: 'failed'; readonly error: LocationError };
 
 const CHIP =
-  'flex flex-col gap-1 rounded-control border border-border bg-surface-2 px-control-x py-2 text-ui leading-base text-fg';
+  'flex flex-col gap-1 rounded-panel border border-border bg-surface-2 px-panel py-2 text-ui leading-base text-fg';
 
 /** The fix as it reads in a sent message. */
 export function LocationChip({ fix }: { readonly fix: LocationFix }) {
@@ -81,7 +82,7 @@ export function PendingLocationChip({
       <div className={CHIP} data-location-draft="locating" role="status">
         <span className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-2 text-muted">
-            <LoaderCircle size={16} className="shrink-0 animate-spin" aria-hidden="true" />
+            <Spinner className="shrink-0" size={16} wait />
             Finding your location…
           </span>
           {remove}

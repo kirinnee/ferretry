@@ -58,9 +58,10 @@ const withPages = (page: () => Promise<unknown>): TranscriptReadService =>
     page,
   } as never);
 
-const withSearch = (search: (query: { accept: (event: TranscriptEvent) => boolean }) => Promise<unknown>) =>
+const withSearch = (search: (query: { accept: (event: TranscriptEvent) => Promise<boolean> }) => Promise<unknown>) =>
   new TranscriptReadService({ tail: async () => ({ kind: 'read', events: [] }) }, NEVER, CODEC, undefined, undefined, {
-    search: async (_session: string, query: { accept: (event: TranscriptEvent) => boolean }) => await search(query),
+    search: async (_session: string, query: { accept: (event: TranscriptEvent) => Promise<boolean> }) =>
+      await search(query),
   } as never);
 
 const failureOf = async (promise: Promise<unknown>) =>
@@ -75,7 +76,10 @@ describe('TranscriptReadService.logPage refusals', () => {
     should(await failureOf(withPages(async () => ({ kind: 'unreadable' })).logPage('s1', {}))).equal(
       'transcript_unreadable',
     );
-    const other = withPages(async () => ({ kind: 'read', events: [], start: 0, file: 'file-b' }));
+    should(await failureOf(withPages(async () => ({ kind: 'stale' })).logPage('s1', { from: 40 }))).equal(
+      'log_cursor_stale',
+    );
+    const other = withPages(async () => ({ kind: 'read', events: [], start: 0, end: 0, file: 'file-b' }));
     should(await failureOf(other.logPage('s1', { file: 'file-a' }))).equal('log_cursor_stale');
   });
 });
@@ -103,12 +107,14 @@ describe('TranscriptReadService.logSearch', () => {
     const accepted: Record<string, boolean[]> = {};
     const probe = async (label: string, query: { who?: string; tools?: boolean }) => {
       await withSearch(async search => {
-        accepted[label] = [
-          event({ role: 'assistant' }),
-          event({ role: 'user' }),
-          event({ role: 'tool', kind: 'tool-result', result: { text: 'hello world', content: [] } }),
-          event({ role: 'assistant', kind: 'reasoning' }),
-        ].map(each => search.accept(each));
+        accepted[label] = await Promise.all(
+          [
+            event({ role: 'assistant' }),
+            event({ role: 'user' }),
+            event({ role: 'tool', kind: 'tool-result', result: { text: 'hello world', content: [] } }),
+            event({ role: 'assistant', kind: 'reasoning' }),
+          ].map(async each => await search.accept(each)),
+        );
         return { kind: 'read', events: [], truncated: false, file: 'f' };
       }).logSearch('s1', { q: 'hello', ...query });
     };
@@ -131,5 +137,26 @@ describe('TranscriptReadService.logSearch', () => {
     should(answer.matches).have.length(1);
     should(answer.matches[0]).containEql({ offset: 7, role: 'assistant', kind: 'message' });
     should(answer).containEql({ query: 'hello', truncated: false, file: 'f' });
+  });
+});
+
+describe('TranscriptReadService.logSearch over voice markers', () => {
+  it('should search and quote a spoken turn as its words, never as the raw markers', async () => {
+    const reads = withSearch(async () => ({
+      kind: 'read',
+      events: [
+        event({ role: 'user', text: '(voice) check the logs now', byteOffset: 3 }),
+        event({ role: 'user', text: '(voice mode on) Speak a short reply first.', byteOffset: 5 }),
+      ],
+      truncated: false,
+      file: 'f',
+    }));
+    const spoken = await reads.logSearch('s1', { q: 'logs' });
+    should(spoken.matches.map(match => match.snippet)).deepEqual(['check the logs now']);
+    // The raw marker is no text of the chat any more: it is not found, and the entry is found by its chip's words.
+    const marker = await reads.logSearch('s1', { q: '(voice' });
+    should(marker.matches).have.length(0);
+    const entry = await reads.logSearch('s1', { q: 'voice mode on' });
+    should(entry.matches.map(match => match.snippet)).deepEqual(['Voice mode on']);
   });
 });

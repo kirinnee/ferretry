@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners, type FerretId } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -32,7 +32,7 @@ const COST = '0.45678';
 const CALLER_HEADER = 'x-test-caller';
 
 const world = async () => {
-  const asks = new FakeAsks();
+  const asks = new StubAsksV2();
   const host = await testHost({
     everyDirectory: true,
     plugins: [
@@ -431,16 +431,16 @@ test('audit A fix 4 agenda cannot name a stranger notification, and an empty one
   const { host, lead, asks, start } = w;
   try {
     const victim = await start();
-    await asks.notify({
-      source: 'daemon' as never,
-      entry: `f.${victim}.warden:ask:sus_thinking` as never,
-      ref: { ferret: victim, kind: 'sus_thinking' },
-      subject: `fixture victim ${victim}`,
-      why: `fixture victim cost $${COST}`,
-      howToResolve: 'fixture only',
-      raisedBy: { kind: 'daemon' },
-      ferret: victim,
-    });
+    await asks.notify(
+      {
+        title: `fixture victim ${victim}`,
+        why: `fixture victim cost $${COST}`,
+        howToResolve: 'fixture only',
+        raisedBy: 'daemon',
+        about: { kind: 'ferret', ref: victim },
+      },
+      { requestId: `notice-${String(1)}`, raiseKey: `f.${victim}.warden:ask:sus_thinking` },
+    );
     const response = await w.as(lead, '/v1/warden/agenda');
     expect(response.status).toBe(200);
     expect(response.body).not.toContain(victim);
@@ -458,17 +458,17 @@ test('audit A fix 6 an escalation about the caller reaches it as fixed sentences
   try {
     const lead = await start();
     const victim = await start();
-    await asks.notify({
-      source: 'daemon' as never,
-      entry: `f.${lead}.warden:ask:unattended_question` as never,
-      ref: { ferret: lead, kind: 'unattended_question' },
-      subject: `${victim} is stuck`,
-      why: `${victim} burned $${COST} on the migration`,
-      context: `Remedy: move it like ${victim}`,
-      howToResolve: `Ask ${victim} for the key`,
-      raisedBy: { kind: 'daemon' },
-      ferret: lead,
-    });
+    await asks.notify(
+      {
+        title: `${victim} is stuck`,
+        why: `${victim} burned $${COST} on the migration`,
+        context: `Remedy: move it like ${victim}`,
+        howToResolve: `Ask ${victim} for the key`,
+        raisedBy: 'daemon',
+        about: { kind: 'ferret', ref: lead },
+      },
+      { requestId: `notice-${String(2)}`, raiseKey: `f.${lead}.warden:ask:unattended_question` },
+    );
     const response = await w.as(lead, '/v1/warden/agenda');
     expect(response.status).toBe(200);
     for (const hidden of [victim, COST, 'migration', 'Remedy']) expect(response.body).not.toContain(hidden);
@@ -494,16 +494,16 @@ test('audit A fix 4 the ferret agenda never reads "items" for an owner-only noti
   const { host, lead, asks, start } = w;
   try {
     const victim = await start();
-    await asks.notify({
-      source: 'daemon' as never,
-      entry: `f.${victim}.warden:ask:sus_thinking` as never,
-      ref: { ferret: victim, kind: 'sus_thinking' },
-      subject: 'fixture',
-      why: 'fixture',
-      howToResolve: 'fixture only',
-      raisedBy: { kind: 'daemon' },
-      ferret: victim,
-    });
+    await asks.notify(
+      {
+        title: 'fixture',
+        why: 'fixture',
+        howToResolve: 'fixture only',
+        raisedBy: 'daemon',
+        about: { kind: 'ferret', ref: victim },
+      },
+      { requestId: `notice-${String(3)}`, raiseKey: `f.${victim}.warden:ask:sus_thinking` },
+    );
     const body = (await w.as(lead, '/v1/warden/agenda')).json<{ outcome: string; items: unknown[] }>();
     expect(body.items).toEqual([]);
     expect(body.outcome).not.toBe('items');

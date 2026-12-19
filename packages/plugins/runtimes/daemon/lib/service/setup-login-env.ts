@@ -4,10 +4,11 @@
  * login the apply selected or created (through Logins' env-import port). Names and words only: never a value.
  */
 import type { LoginEnvImportApi, LoginEnvImportOutcome } from '@ferretry/plugin-logins/contract';
-import { HARNESS_DISPLAY_NAMES } from '../account/layering.ts';
+import { displayNameOf } from '../harness-kind.ts';
 import type { ImportedLoginEnv } from '../account/import.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { FleetCatalogRefusal, type ExecutorCaller, type FleetCatalogServiceDeps } from './catalog-service.ts';
+import type { WriteNotes } from './apply-ledger.ts';
 import { harnessKey } from './foreign.ts';
 
 const errorMessage = (error: unknown): string =>
@@ -54,27 +55,45 @@ function loginEnvSentences(label: string, login: string, outcome: LoginEnvImport
 export async function createLogins(
   catalog: Pick<FleetCatalogServiceDeps, 'credentials' | 'loginChanges'>,
   plan: LoginEnvPlan,
+  /** Called before each login is created: throws once the request has ended, so the next login is never written. */
+  live?: () => void,
+  /** The apply's ledger: told each login as it is created, and each one that was already there. */
+  notes?: Pick<WriteNotes, 'login' | 'existingLogin'>,
 ): Promise<void> {
   const wanted = plan.newLogins ?? [];
   if (wanted.length === 0) return;
   const { credentials, loginChanges } = catalog;
   const have = new Set((await credentials.list()).logins.map(login => String(login.id)));
   for (const login of wanted) {
-    if (have.has(login.id)) continue;
+    if (have.has(login.id)) {
+      notes?.existingLogin(login.id);
+      continue;
+    }
+    live?.();
+    const refused = (error: unknown): FleetCatalogRefusal =>
+      new FleetCatalogRefusal(
+        'fleet_change_failed',
+        `Logins could not create the login ${login.id}: ${errorMessage(error)}. Nothing else was changed${plan.secrets.length === 0 ? '' : '; the keys already added to the secret store stay there'}.`,
+      );
+    let staged: Awaited<ReturnType<typeof loginChanges.stage>>;
     try {
-      const view = await loginChanges.stage({
+      staged = await loginChanges.stage({
         kind: 'login.add',
         id: login.id,
         harness: harnessKey(login.harness),
         store: login.store as 'host' | 'ferretry' | 'environment',
       });
-      await loginChanges.apply(view.id);
     } catch (error) {
-      throw new FleetCatalogRefusal(
-        'fleet_change_failed',
-        `Logins could not create the login ${login.id}: ${errorMessage(error)}. Nothing else was changed${plan.secrets.length === 0 ? '' : '; the keys already added to the secret store stay there'}.`,
-      );
+      throw refused(error);
     }
+    // Staging awaited Logins' door: a request that ended meanwhile never applies the login (the stage stays pending).
+    live?.();
+    try {
+      await loginChanges.apply(staged.id);
+    } catch (error) {
+      throw refused(error);
+    }
+    notes?.login(login.id);
   }
 }
 
@@ -82,12 +101,15 @@ export async function createLogins(
  * Adds each imported harness's own `env` to the login this apply selected or created, once the login is in effect (r9 A8).
  * The secrets are already filed (every create-only put above succeeded) or were reused from an earlier import, so `minted` is
  * exactly the keys this apply holds: a variable whose secret was neither is left out. Never throws: what could not be added is said in a sentence, and the
- * import that landed stays landed.
+ * import that landed stays landed. The one exception is the request ending (`caller.live` throws `499`): the next login's
+ * variables are then not written.
  */
 export async function importLoginEnvs(
   port: LoginEnvImportApi | undefined,
   plan: LoginEnvPlan,
   caller?: ExecutorCaller,
+  /** The apply's ledger: told each login whose variables were really added. */
+  notes?: Pick<WriteNotes, 'loginVariables'>,
 ): Promise<string[]> {
   const envs = plan.loginEnvs ?? [];
   if (envs.length === 0) return [];
@@ -96,7 +118,9 @@ export async function importLoginEnvs(
   const filed = new Set([...plan.secrets.map(secret => secret.name), ...(plan.reused ?? [])]);
   const sentences: string[] = [];
   for (const env of envs) {
-    const label = HARNESS_DISPLAY_NAMES[env.harness];
+    // The one throw: a request that has ended stops before the next login's variables are written (what landed stays).
+    caller?.live?.();
+    const label = displayNameOf(env.harness);
     let outcome: LoginEnvImportOutcome;
     try {
       outcome = await port.import({
@@ -108,11 +132,15 @@ export async function importLoginEnvs(
         ticked: plan.tickedEnv ?? [],
       });
     } catch (error) {
+      caller?.left?.('refused');
       sentences.push(
         `The variables of your ${label} settings were not added to login ${env.login}: ${errorMessage(error)}.`,
       );
       continue;
     }
+    if (outcome.outcome === 'refused') caller?.left?.('refused');
+    else if (outcome.outcome === 'held') caller?.left?.('held');
+    else if (outcome.outcome !== 'unchanged') notes?.loginVariables(env.login);
     sentences.push(...loginEnvSentences(label, env.login, outcome));
   }
   return sentences;

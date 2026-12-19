@@ -3,10 +3,19 @@ import { DAEMON_RUN_FILE, DaemonRunSchema } from '../contract/run.ts';
 import { decideHome } from '../contract/home.ts';
 import type { HostFs } from './adapters/node-fs.ts';
 import { probeHome } from './home.ts';
+import { overlayCheckLines, unpinnableFolders } from './fence-overlay.ts';
 
 /** The exit codes `--help` documents: the address is held by something else / by another of this daemon. */
 const EXIT_FOREIGN_HOLDER = 69;
 const EXIT_ALREADY_SERVING = 78;
+/** The exit code `--help` documents for a check whose home and address are fine but a checked part reported a problem. */
+export const EXIT_CHECK_FAILED = 1;
+
+/**
+ * Whether a printed line is a failure: the kernel's own `! …` lines, and a labelled line whose text (from the kernel's
+ * 13th column) starts with `!`, which is how every preflight, selftest, worker, receipts and plugins failure is printed.
+ */
+const isFailureLine = (line: string): boolean => line.startsWith('!') || line.slice(13).startsWith('!');
 
 /**
  * What a connection attempt at the address found: nothing listening (`free`), something answering or resetting
@@ -67,14 +76,27 @@ export const processAlive = (pid: number): boolean => {
 };
 
 /**
- * `--check` (R689): the home and address lines, then whatever the plugins add (preflights, selftests, workers). The
- * exit code is the home and address verdict alone: a plugin line that fails is shown (`! …`) and does not change it,
- * as today's engine and worker lines never did.
+ * `--check` (R689): the home and address lines, then whatever the plugins add (preflights, selftests, workers). Every
+ * check runs and every failure is printed. The exit code is the home and address verdict when that failed, else
+ * {@link EXIT_CHECK_FAILED} when any later line failed (`! …`), else 0 — so a 0 means nothing reported a problem.
  */
 export async function checkHost(options: CheckOptions): Promise<number> {
   const exit = await checkAddress(options);
-  await options.plugins?.(options.say, exit);
-  return exit;
+  let failed = false;
+  const say = (line: string): void => {
+    if (isFailureLine(line)) failed = true;
+    options.say(line);
+  };
+  // Read only (a `statfs` and a few `lstat`s), and through the wrapping `say` so its `!` line fails the check.
+  if (
+    await options.fs.lstat(options.home).then(
+      info => info?.kind === 'directory',
+      () => false,
+    )
+  )
+    for (const line of overlayCheckLines(await unpinnableFolders(options.fs, options.home))) say(line);
+  await options.plugins?.(say, exit);
+  return exit !== 0 ? exit : failed ? EXIT_CHECK_FAILED : 0;
 }
 
 /**

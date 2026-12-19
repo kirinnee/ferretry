@@ -41,7 +41,6 @@ const port = hostState.createStatePort({
 });
 const quiet = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
 const storage = new DaemonStorage(port, { now: () => AT }, quiet as never);
-await storage.loadArchive();
 for (let i = 0; i < ferrets; i += 1) {
   const id = parseSessionId(`g${i}`);
   await storage.writeConfig(id, sessionConfig(`g${i}`, { name: `ferret${i}`, harness: i % 2 ? 'codex' : 'claude' }));

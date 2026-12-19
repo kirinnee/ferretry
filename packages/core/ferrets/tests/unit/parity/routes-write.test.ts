@@ -399,6 +399,33 @@ describe('R-0371 POST /v1/ferrets/:ferretId/signal', () => {
     await h.stop();
   });
 
+  test('S1 working --for rides the summary without parking the ferret, lands beside waiting.json, and a plain working ends it', async () => {
+    const { h } = await world();
+    const id = await started(h, 'wren');
+    const long = await say(h, id, { kind: 'working', for: '90m', why: 'full test run' }, id);
+    expect(long.status).toBe(200);
+    expect(long.json<FerretSummary>()).toMatchObject({ state: 'working', working: { why: 'full test run' } });
+    expect(long.json<FerretSummary>().waiting).toBeUndefined();
+    expect(JSON.parse(h.state('ferrets').raw(FerretWaitFiles, id) as string)).toMatchObject({
+      working: { why: 'full test run' },
+    });
+    expect((await view(h, id)).working?.why).toBe('full test run');
+    const ended = await say(h, id, { kind: 'working' }, id);
+    expect(ended.json<FerretSummary>().working).toBeUndefined();
+    expect(events(h, id).map(event => event.type)).toEqual(['session.working_declared', 'session.working_cleared']);
+    await h.stop();
+  });
+
+  test('S1 working --for over four hours is refused with the sentence (400) and writes nothing', async () => {
+    const { h } = await world();
+    const id = await started(h, 'wren');
+    const over = await say(h, id, { kind: 'working', for: '5h' }, id);
+    expect([over.status, codeOf(over)]).toEqual([400, 'invalid_request']);
+    expect(over.body).toContain('longer than the 4 hour limit');
+    expect((await view(h, id)).working).toBeUndefined();
+    await h.stop();
+  });
+
   test('R-0371 refuses an unknown kind (400), a ferret that is nobody’s (404), a stopped ferret’s wait (409) and a stranger (403)', async () => {
     const { h } = await world();
     const id = await started(h, 'wren');
@@ -475,31 +502,41 @@ describe('the managed worktrees write and check routes (real Git over the real r
     });
   });
 
-  test('R-0411 POST /v1/worktrees/remove answers 200 { path, branch, branchRetained, removedAt } and takes the checkout off the disk', async () => {
-    const world = await worktreeRouteWorld('r0411');
-    const made = await world.call('POST /v1/worktrees', {
-      body: { sourcePath: world.repository.root, branch: 'feat/gone', sessionId: 'ses-1' },
-    });
-    const path = (made.json as { worktree: { path: string } }).worktree.path;
-    const refused = await world.call('POST /v1/worktrees/remove', {
-      body: { path, overrides: [], deleteBranch: false, confirmations: [] },
-    });
-    expect([refused.status, (refused.json as { code: string }).code]).toEqual([409, 'unsafe_remove']);
-    const removed = await world.call('POST /v1/worktrees/remove', {
-      body: { path, overrides: ['accept_unpushed_commits'], deleteBranch: false, confirmations: [] },
-    });
-    expect(removed.status).toBe(200);
-    expect(removed.json).toEqual({
-      path,
-      branch: 'feat/gone',
-      branchRetained: true,
-      removedAt: expect.any(String),
-      branchBlockers: [],
-    });
-    expect(await Bun.file(path).exists()).toBe(false);
-    const listed = (await world.call('GET /v1/worktrees')).json as {
-      worktrees: { path: string; removedAt?: string }[];
-    };
-    expect(listed.worktrees.map(row => [row.path, row.removedAt !== undefined])).toEqual([[path, true]]);
-  });
+  // Removal is the slowest route here by design: it makes a checkout, asks for the verdict, is refused, then removes
+  // it, and every one of those reads is a Git child spawned with the checkout PINNED as its working directory (about
+  // 45 serial spawns, measured at ~35 ms each against ~3 ms of Git itself, ~1.6 s on a quiet machine, ~2.3 s beside
+  // other test files). Five seconds left CI's loaded runners nothing to spare (a 5000 ms timeout, then parity-ticks
+  // R-0411 failing with it); the work is legitimately serial, so the bound is what moves, not the assertions.
+  const WORKTREE_REMOVE_TIMEOUT_MS = 30_000;
+  test(
+    'R-0411 POST /v1/worktrees/remove answers 200 { path, branch, branchRetained, removedAt } and takes the checkout off the disk',
+    async () => {
+      const world = await worktreeRouteWorld('r0411');
+      const made = await world.call('POST /v1/worktrees', {
+        body: { sourcePath: world.repository.root, branch: 'feat/gone', sessionId: 'ses-1' },
+      });
+      const path = (made.json as { worktree: { path: string } }).worktree.path;
+      const refused = await world.call('POST /v1/worktrees/remove', {
+        body: { path, overrides: [], deleteBranch: false, confirmations: [] },
+      });
+      expect([refused.status, (refused.json as { code: string }).code]).toEqual([409, 'unsafe_remove']);
+      const removed = await world.call('POST /v1/worktrees/remove', {
+        body: { path, overrides: ['accept_unpushed_commits'], deleteBranch: false, confirmations: [] },
+      });
+      expect(removed.status).toBe(200);
+      expect(removed.json).toEqual({
+        path,
+        branch: 'feat/gone',
+        branchRetained: true,
+        removedAt: expect.any(String),
+        branchBlockers: [],
+      });
+      expect(await Bun.file(path).exists()).toBe(false);
+      const listed = (await world.call('GET /v1/worktrees')).json as {
+        worktrees: { path: string; removedAt?: string }[];
+      };
+      expect(listed.worktrees.map(row => [row.path, row.removedAt !== undefined])).toEqual([[path, true]]);
+    },
+    WORKTREE_REMOVE_TIMEOUT_MS,
+  );
 });

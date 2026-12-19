@@ -1,4 +1,8 @@
 import type { TranscriptImageMarker } from '../../contract/index.ts';
+import { langFromPath } from '@ferretry/app';
+
+/** The one extension table lives in the app (`@ferretry/app`'s highlighter); the transcript reads it from there. */
+export { langFromPath };
 
 /**
  * Pure tool-call parsing — the reading the transcript's tool group is built on.
@@ -308,70 +312,6 @@ const GENERIC_BODY_LINES = 40;
 
 /** CSS custom property carrying a tool kind's consistent hue (see themes.css). */
 export const toolColorVar = (kind: ToolKind): string => `var(--tool-${kind})`;
-
-/**
- * Filename extension to a highlight.js language id. Undefined means "render as
- * plain text" — auto-detection stays off by design: it is slow, and it is wrong
- * on logs and command output.
- *
- * Adding an entry here is deliberate: the language must also be registered in
- * `highlight.ts`, or the extension simply renders as plain text.
- */
-const EXTENSION_LANGUAGES: Readonly<Record<string, string>> = {
-  ts: 'typescript',
-  tsx: 'typescript',
-  js: 'javascript',
-  jsx: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  json: 'json',
-  md: 'markdown',
-  mdx: 'markdown',
-  css: 'css',
-  scss: 'scss',
-  html: 'xml',
-  xml: 'xml',
-  svg: 'xml',
-  sh: 'bash',
-  bash: 'bash',
-  zsh: 'bash',
-  fish: 'bash',
-  py: 'python',
-  rb: 'ruby',
-  go: 'go',
-  rs: 'rust',
-  java: 'java',
-  kt: 'kotlin',
-  c: 'c',
-  h: 'c',
-  cpp: 'cpp',
-  cc: 'cpp',
-  hpp: 'cpp',
-  cs: 'csharp',
-  php: 'php',
-  yml: 'yaml',
-  yaml: 'yaml',
-  toml: 'ini',
-  ini: 'ini',
-  sql: 'sql',
-  lua: 'lua',
-  nix: 'nix',
-  dockerfile: 'dockerfile',
-  swift: 'swift',
-  scala: 'scala',
-  pl: 'perl',
-  r: 'r',
-  diff: 'diff',
-  patch: 'diff',
-};
-
-export const langFromPath = (path?: string): string | undefined => {
-  if (!path) return undefined;
-  const base = path.split(/[/\\]/).pop() ?? path;
-  if (/^dockerfile$/i.test(base)) return 'dockerfile';
-  const extension = base.includes('.') ? (base.split('.').pop() ?? '').toLowerCase() : '';
-  return EXTENSION_LANGUAGES[extension];
-};
 
 /** Best-effort readable text of a tool result. */
 export const resultText = (result: ToolResultData): string | null => {

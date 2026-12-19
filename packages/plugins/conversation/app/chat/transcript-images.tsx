@@ -11,6 +11,7 @@ import { formatTranscriptImageHandle } from '../../contract/index.ts';
 import { useMemo } from 'react';
 import type { TranscriptImage } from '../composer/attachments.ts';
 import { TranscriptAttachmentGallery } from '../composer/attachment-gallery.tsx';
+import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { useHandoffSource } from './handoff-message.tsx';
 
 /** One picture and what it is called for a reader who cannot see it. */
@@ -65,12 +66,16 @@ export function TranscriptImages({ images, initialLimit, className }: Transcript
     [images, sessionId],
   );
   if (source === null || stored.length === 0) return null;
+  // The record that carries a picture holds its bytes, so its length is the best size the transcript can say.
+  const bytes = images.reduce((sum, { marker }) => sum + marker.handle.recordLength, 0);
   return (
-    <TranscriptAttachmentGallery
-      className={className ?? 'fy-transcript-images'}
-      daemon={source.daemon}
-      images={stored}
-      {...(initialLimit === undefined ? {} : { initialLimit })}
-    />
+    <TapToLoad bytes={bytes} what="image">
+      <TranscriptAttachmentGallery
+        className={className ?? 'fy-transcript-images'}
+        daemon={source.daemon}
+        images={stored}
+        {...(initialLimit === undefined ? {} : { initialLimit })}
+      />
+    </TapToLoad>
   );
 }

@@ -1,3 +1,5 @@
+import { LoginListSchema } from '@ferretry/plugin-logins/contract';
+import { chooseStarting, labelOf, openBox, optionsOpen } from '../../../../support/select-box.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { MachineView, RunningSession } from '../../../../../../contract/index.ts';
 import type { MoveConversation } from '../../../../../../app/features/fleet/runtimes/runtime-actions-model.ts';
@@ -6,17 +8,26 @@ import { chooseRuntimeAction, menuButton, openRuntimeMenu } from './runtime-menu
 import {
   type Call,
   CHANGE_ID,
+  credential,
   LANDED_FILE,
   machine,
   machineWith,
   READS,
   ROLLBACK_INCOMPLETE,
+  runtime,
   ROLLED_BACK,
   type Route,
   scripted,
   stagedFrom,
   UNRESTORED_PATH,
 } from '../account-support.ts';
+
+/** The words a person reads for the fixture's runtimes (the stored names stay what `--agent` takes). */
+const CODEX_WORDS = 'Codex · signed in on this machine';
+const REVIEW_WORDS = 'Claude · signed in on this machine (personal) — Review profile';
+const DEFAULT_WORDS = 'Claude · signed in on this machine (personal) — Default profile';
+const AGENT_WORDS = 'Claude · signed in on this machine (personal) — Agent work profile';
+const WORK_WORDS = 'Claude · Claude.ai sign-in (work)';
 
 const PROPOSE = 'POST /v1/runtimes/proposals';
 const MOVE = 'POST /v1/ferrets/:ferretId/move';
@@ -66,12 +77,7 @@ const type = async (input: HTMLInputElement, value: string): Promise<void> => {
   });
 };
 
-const choose = async (select: HTMLSelectElement, value: string): Promise<void> => {
-  await interact(() => {
-    select.value = value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-};
+const choose = chooseStarting;
 
 const text = (container: ParentNode, selector: string): string =>
   must(container.querySelector(selector), selector).textContent ?? '';
@@ -180,14 +186,15 @@ describe('Runtime actions: the buttons', () => {
     // The danger ink is the shared row's own `[data-danger]` rule (--menu-item-fg), not a `text-err` utility.
     expect(items.get('remove')?.hasAttribute('data-danger')).toBe(true);
     expect(items.get('rename')?.hasAttribute('data-danger')).toBe(false);
-    expect(items.has('make-default')).toBe(false);
+    // Every runtime can be the default, so a runtime that is not already the default offers Make default.
+    expect(items.has('make-default')).toBe(true);
     expect(view.container.querySelector('[data-runtime-actions-refused]')).toBeNull();
   });
 
   it('opens the menu from the keyboard, moves with the arrows and closes on Escape with focus back on the button', async () => {
     // Arrange
     const view = await open();
-    const trigger = menuButton(view.container, 'codex-default');
+    const trigger = menuButton(view.container, 'claude-default');
 
     // Act
     await interact(() => trigger.focus());
@@ -243,7 +250,7 @@ describe('Runtime actions: Rename', () => {
     await chooseRuntimeAction(view.container, 'codex-default', 'rename');
 
     // Assert
-    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe('Rename codex-default');
+    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe('Rename Codex · signed in on this machine');
     expect(renameInput(view.container).value).toBe('codex-default');
     expect(text(view.container, '[data-runtime-rename-notes]')).toContain(
       'Running ferrets keep working — nothing restarts.',
@@ -437,8 +444,8 @@ describe('Runtime actions: Remove after a rolled-back apply', () => {
     });
     await chooseRuntimeAction(view.container, 'claude-work', 'remove');
     await choose(
-      must(view.container.querySelector<HTMLSelectElement>('[data-runtime-move-target]'), 'move target'),
-      'codex-default',
+      must(view.container.querySelector<HTMLElement>('[data-runtime-move-target]'), 'move target'),
+      CODEX_WORDS,
     );
 
     // Act
@@ -465,7 +472,7 @@ describe('Runtime actions: Remove', () => {
 
     // Assert
     expect(proposed(calls)).toEqual([{ kind: 'runtime.remove', name: 'codex-default' }]);
-    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove codex-default?');
+    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove Codex · signed in on this machine?');
     expect(text(view.container, '[data-runtime-remove-impact]')).toContain(
       '2 ferrets are running on it. They keep running, but restarting them later needs another runtime.',
     );
@@ -474,7 +481,7 @@ describe('Runtime actions: Remove', () => {
       'OtterClaude Code',
     ]);
     expect(text(view.container, '[data-runtime-move-plan]')).toBe('They keep running until they end.');
-    expect(submit(view.container).textContent).toBe('Remove codex-default');
+    expect(submit(view.container).textContent).toBe(`Remove ${CODEX_WORDS}`);
     expect(submit(view.container).getAttribute('data-variant')).toBe('danger');
     expect(calls.some(call => call.route.endsWith('/apply'))).toBe(false);
   });
@@ -519,8 +526,8 @@ describe('Runtime actions: Remove', () => {
 
     // Act
     await choose(
-      must(view.container.querySelector<HTMLSelectElement>('[data-runtime-move-target]'), 'move target'),
-      'codex-default',
+      must(view.container.querySelector<HTMLElement>('[data-runtime-move-target]'), 'move target'),
+      CODEX_WORDS,
     );
     await interact(() => submit(view.container).click());
     await settle();
@@ -554,8 +561,8 @@ describe('Runtime actions: Remove', () => {
     });
     await chooseRuntimeAction(view.container, 'claude-work', 'remove');
     await choose(
-      must(view.container.querySelector<HTMLSelectElement>('[data-runtime-move-target]'), 'move target'),
-      'claude-review',
+      must(view.container.querySelector<HTMLElement>('[data-runtime-move-target]'), 'move target'),
+      REVIEW_WORDS,
     );
 
     // Act
@@ -565,7 +572,7 @@ describe('Runtime actions: Remove', () => {
     // Assert
     expect(calls.some(call => call.route.endsWith('/apply'))).toBe(false);
     expect(text(view.container, '[data-runtime-move-failed]')).toContain(
-      '2 ferrets could not be moved, so claude-work was not removed.',
+      '2 ferrets could not be moved, so Claude · Claude.ai sign-in (work) was not removed.',
     );
     expect(text(view.container, '[data-runtime-move-failed]')).toContain(
       'Fisher: Ferrets cannot start a ferret on another runtime yet.',
@@ -583,21 +590,23 @@ describe('Runtime actions: Remove', () => {
       routes: { [PROPOSE]: removalStaged(), [APPLY]: COMMITTED },
     });
     await chooseRuntimeAction(view.container, 'claude-work', 'remove');
-    const select = must(view.container.querySelector<HTMLSelectElement>('[data-runtime-move-target]'), 'move target');
+    const select = must(view.container.querySelector<HTMLElement>('[data-runtime-move-target]'), 'move target');
 
     // Act
-    expect([...select.options].map(option => option.value)).toEqual([
-      '',
-      'claude-default',
-      'claude-agent',
-      'claude-review',
-      'codex-default',
+    await openBox(select);
+    // Each target reads in the words a person uses, never its stored name; the three on one login differ by profile.
+    expect(optionsOpen().map(option => labelOf(option))).toEqual([
+      'Leave them running here',
+      DEFAULT_WORDS,
+      AGENT_WORDS,
+      REVIEW_WORDS,
+      CODEX_WORDS,
     ]);
-    await choose(select, 'codex-default');
+    await choose(select, CODEX_WORDS);
     expect(text(view.container, '[data-runtime-move-plan]')).toBe(
-      '2 ferrets restart on codex-default first, each with its conversation, then the runtime is removed.',
+      `2 ferrets restart on ${CODEX_WORDS} first, each with its conversation, then the runtime is removed.`,
     );
-    expect(submit(view.container).textContent).toBe('Move 2 ferrets to codex-default and remove claude-work');
+    expect(submit(view.container).textContent).toBe(`Move 2 ferrets to ${CODEX_WORDS} and remove ${WORK_WORDS}`);
     await interact(() => submit(view.container).click());
     await settle();
 
@@ -625,10 +634,10 @@ describe('Runtime actions: Remove', () => {
 
     // Act
     await choose(
-      must(view.container.querySelector<HTMLSelectElement>('[data-runtime-move-target]'), 'move target'),
-      'claude-review',
+      must(view.container.querySelector<HTMLElement>('[data-runtime-move-target]'), 'move target'),
+      REVIEW_WORDS,
     );
-    expect(submit(view.container).textContent).toBe('Move 1 ferret to claude-review and remove claude-work');
+    expect(submit(view.container).textContent).toBe(`Move 1 ferret to ${REVIEW_WORDS} and remove ${WORK_WORDS}`);
     await interact(() => submit(view.container).click());
     await settle();
 
@@ -646,8 +655,8 @@ describe('Runtime actions: Remove', () => {
     });
     await chooseRuntimeAction(view.container, 'claude-work', 'remove');
     await choose(
-      must(view.container.querySelector<HTMLSelectElement>('[data-runtime-move-target]'), 'move target'),
-      'claude-review',
+      must(view.container.querySelector<HTMLElement>('[data-runtime-move-target]'), 'move target'),
+      REVIEW_WORDS,
     );
 
     // Act
@@ -657,10 +666,10 @@ describe('Runtime actions: Remove', () => {
     // Assert
     expect(calls.some(call => call.route.endsWith('/apply'))).toBe(false);
     expect(text(view.container, '[data-runtime-move-failed]')).toContain(
-      'One ferret could not be moved, so claude-work was not removed.',
+      'One ferret could not be moved, so Claude · Claude.ai sign-in (work) was not removed.',
     );
     expect(text(view.container, '[data-runtime-move-failed]')).toContain('Otter');
-    expect(submit(view.container).textContent).toBe('Remove claude-work');
+    expect(submit(view.container).textContent).toBe(`Remove ${WORK_WORDS}`);
   });
 
   it('asks for another default first when it is the machine’s default runtime', async () => {
@@ -681,15 +690,13 @@ describe('Runtime actions: Remove', () => {
     });
     await chooseRuntimeAction(view.container, 'claude-agent', 'remove');
 
-    // Assert — nothing is staged until a default is picked; only agent runtimes are offered.
+    // Assert — nothing is staged until a default is picked; every other runtime is offered.
     expect(text(view.container, '[data-runtime-remove-default]')).toBe(
-      'claude-agent is studio-mac’s default runtime for new agents. Pick another default first.',
+      `${AGENT_WORDS} is studio-mac’s default runtime for new agents. Pick another default first.`,
     );
     expect(proposed(calls)).toEqual([]);
-    expect(view.container.querySelector('[data-runtime-default-picker]')).toBeNull();
-    expect(text(view.container, '[data-runtime-remove-no-default]')).toBe(
-      'There is no other agent runtime to make the default. Add one first.',
-    );
+    expect(view.container.querySelector('[data-runtime-default-picker]')).not.toBeNull();
+    expect(view.container.querySelector('[data-runtime-remove-no-default]')).toBeNull();
     expect(refreshes).toEqual([]);
   });
 
@@ -710,18 +717,17 @@ describe('Runtime actions: Remove', () => {
           format: 'present',
           runtimes: [...(READS()['GET /v1/runtimes'] as { runtimes: unknown[] }).runtimes].map(entry => ({
             ...(entry as object),
-            agent: true,
           })),
         },
       },
     });
     await chooseRuntimeAction(view.container, 'claude-default', 'remove');
-    expect(text(view.container, '[data-runtime-dialog] [data-change-submit]')).toBe('Make codex-default the default');
+    expect(text(view.container, '[data-runtime-dialog] [data-change-submit]')).toBe(`Make ${CODEX_WORDS} the default`);
 
     // Act
     await choose(
-      must(view.container.querySelector<HTMLSelectElement>('[data-runtime-default-picker]'), 'picker'),
-      'claude-agent',
+      must(view.container.querySelector<HTMLElement>('[data-runtime-default-picker]'), 'picker'),
+      AGENT_WORDS,
     );
     await interact(() => submit(view.container).click());
     await settle();
@@ -730,16 +736,10 @@ describe('Runtime actions: Remove', () => {
     expect(proposed(calls)).toEqual([
       {
         kind: 'machine.settings',
-        agentPermissions: 'auto',
         defaultRuntime: 'claude-agent',
-        agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-        browserMode: 'headless',
-        browserProxy: null,
         browserPorts: 'random',
         browserFirewallFailure: 'warn',
         autoResume: true,
-        agendaMode: false,
-        publicUsageFeed: false,
       },
       { kind: 'runtime.remove', name: 'claude-default' },
     ]);
@@ -764,15 +764,14 @@ describe('Runtime actions: Remove', () => {
           format: 'present',
           runtimes: [...(READS()['GET /v1/runtimes'] as { runtimes: unknown[] }).runtimes].map(entry => ({
             ...(entry as object),
-            agent: true,
           })),
         },
       },
     });
     await chooseRuntimeAction(view.container, 'claude-default', 'remove');
     await choose(
-      must(view.container.querySelector<HTMLSelectElement>('[data-runtime-default-picker]'), 'picker'),
-      'claude-agent',
+      must(view.container.querySelector<HTMLElement>('[data-runtime-default-picker]'), 'picker'),
+      AGENT_WORDS,
     );
 
     // Act
@@ -797,5 +796,58 @@ describe('Runtime actions: Remove', () => {
     expect(view.container.querySelector('[data-runtime-remove-refused]')).not.toBeNull();
     await click(view.container, '[data-runtime-dialog-cancel]');
     expect(view.container.querySelector('[data-runtime-dialog]')).toBeNull();
+  });
+});
+
+describe('Runtime actions: two accounts of one kind (O9-5)', () => {
+  const two = (emails: readonly [string, string]): Record<string, Route> => ({
+    'GET /v1/runtimes': {
+      format: 'present',
+      runtimes: [
+        runtime({ name: 'claude-you', credential: { id: 'login-a', store: 'host', status: 'ready' } }),
+        runtime({ name: 'claude-you-2', credential: { id: 'login-b', store: 'host', status: 'ready' } }),
+      ],
+    },
+    'GET /v1/logins': LoginListSchema.parse({
+      format: 1,
+      machine: 'studio-mac',
+      logins: [
+        credential({ id: 'login-a', store: 'host', email: emails[0] }),
+        credential({ id: 'login-b', store: 'host', email: emails[1] }),
+      ],
+    }),
+    [PROPOSE]: removalStaged([]),
+    [APPLY]: COMMITTED,
+  });
+
+  it('heads Rename and Remove with the account each runtime belongs to, so the two cannot be mixed up', async () => {
+    const view = await open({ routes: two(['kirin@one.example', 'kirin@two.example']) });
+
+    await chooseRuntimeAction(view.container, 'claude-you', 'rename');
+    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe(
+      'Rename Claude · signed in on this machine — kirin@one.example',
+    );
+    await click(view.container, '[data-runtime-dialog-cancel]');
+
+    await chooseRuntimeAction(view.container, 'claude-you-2', 'rename');
+    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe(
+      'Rename Claude · signed in on this machine — kirin@two.example',
+    );
+    await click(view.container, '[data-runtime-dialog-cancel]');
+
+    await chooseRuntimeAction(view.container, 'claude-you-2', 'remove');
+    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe(
+      'Remove Claude · signed in on this machine — kirin@two.example?',
+    );
+    expect(submit(view.container).textContent).toBe('Remove Claude · signed in on this machine — kirin@two.example');
+  });
+
+  it('falls back to each runtime’s own name when both are the same account', async () => {
+    const view = await open({ routes: two(['kirin@one.example', 'kirin@one.example']) });
+
+    await chooseRuntimeAction(view.container, 'claude-you-2', 'remove');
+    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe(
+      'Remove Claude · signed in on this machine — claude-you-2?',
+    );
   });
 });

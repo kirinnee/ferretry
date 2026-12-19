@@ -2,15 +2,24 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { DescriptorRow } from '../../packages/core/kernel/testing/parity.ts';
+import { type DescriptorRow, fieldDiffs, parity } from '../../packages/core/kernel/testing/parity.ts';
 import {
+  type KeptRoute,
+  KEPT_ROUTES,
   type RestoredAct,
   RESTORED_ACTS,
+  isKeptRoute,
   isRestoredAct,
   isTightening,
   movedFindings,
   movedPairs,
+  keptRouteFindings,
+  CHANGES_FILE,
+  misfiledRecords,
+  ownersOf,
   readChanges,
+  withImplicitAdded,
+  RETIRED_CHANGES,
   restoredActFindings,
 } from './descriptor-parity.ts';
 import { junitCases } from './guarantees.ts';
@@ -311,6 +320,65 @@ describe('parity-ticks: a route also needs descriptor-parity', () => {
       ]);
       const root = join(import.meta.dir, '..', '..');
       expect(restoredActFindings(root, [{ ...todayRow('POST /v1/ferrets'), consultsGrants: true }])).toEqual([]);
+    });
+  });
+
+  describe('a kept route: the one bounded exception for dropping noStore', () => {
+    const KEPT = routeRow('R-0001', 'GET /v1/a');
+    const entry: KeptRoute = {
+      table: 'route',
+      key: 'GET /v1/a',
+      reason: 'held sealed',
+      proof: { file: 'p.test.ts', title: 'held' },
+    };
+    const was = todayRow('GET /v1/a', { noStore: true });
+    const records = new Map([['route\tGET /v1/a', rec('changed')]]);
+
+    test('dropping noStore is a recorded loosening, unless the route is a kept one', () => {
+      const dropped = () => routeWorld([was], [todayRow('GET /v1/a')], records);
+      expect(run([KEPT], ctx(named, dropped))[0]).toContain('not a tightening: noStore true → ∅');
+      const diff = { field: 'noStore' as const, before: 'true', after: '∅' };
+      expect(isKeptRoute(diff, todayRow('GET /v1/a'), [entry])).toBe(true);
+      expect(isKeptRoute(diff, todayRow('GET /v1/b'), [entry])).toBe(false);
+      // It excuses that one removal and nothing else on the route.
+      expect(isKeptRoute({ ...diff, before: '∅', after: 'true' }, todayRow('GET /v1/a'), [entry])).toBe(false);
+      expect(isKeptRoute({ field: 'minimum', before: 'operator', after: 'none' }, todayRow('GET /v1/a'), [entry])).toBe(
+        false,
+      );
+    });
+
+    test('the shipped list names the ferret list, the agenda roll-up, the chat tail, ledger and queue and the Board page, counts and task read, and their proofs and keep: true exist in this repository', () => {
+      const keys = [
+        'GET /v1/ferrets',
+        'GET /v1/agenda/open',
+        'GET /v1/ferrets/:ferretId/log-page',
+        'GET /v1/ferrets/:ferretId/sends',
+        'GET /v1/ferrets/:ferretId/queue',
+        'GET /v1/board/tasks/:taskId',
+        'GET /v1/board/cards/:cardId',
+        'GET /v1/board/find',
+        'GET /v1/board/counts',
+      ];
+      expect(KEPT_ROUTES.map(kept => `${kept.table} ${kept.key}`)).toEqual(keys.map(key => `route ${key}`));
+      const root = join(import.meta.dir, '..', '..');
+      expect(keptRouteFindings(root, new Set(keys.map(key => `route\t${key}`)))).toEqual([]);
+      // Each entry is judged on its own: with the roll-up no longer `keep: true`, only the roll-up is a finding.
+      expect(
+        keptRouteFindings(
+          root,
+          new Set(keys.filter(key => key !== 'GET /v1/agenda/open').map(key => `route\t${key}`)),
+        ).map(finding => finding.where),
+      ).toEqual(['route GET /v1/agenda/open']);
+    });
+
+    test('an entry holds only while its proof test exists and the route is still keep: true', () => {
+      const alive = fixture({ 'p.test.ts': "test('held', () => {})" });
+      const keeps = new Set(['route\tGET /v1/a']);
+      expect(keptRouteFindings(alive, keeps, [entry])).toEqual([]);
+      expect(keptRouteFindings(fixture({}), keeps, [entry])[0]?.message).toContain('names a proof that does not exist');
+      const dead = fixture({ 'p.test.ts': "test.skip('held', () => {})" });
+      expect(keptRouteFindings(dead, keeps, [entry])[0]?.message).toContain('names a proof that does not exist');
+      expect(keptRouteFindings(alive, new Set(), [entry])[0]?.message).toContain('no longer `keep: true`');
     });
   });
 
@@ -703,5 +771,114 @@ describe('parity-ticks: every open row’s check cell is a tracked test or a lit
       .stdout.toString()
       .split('\n');
     expect(checkCellFindings(rows, new Set(files))).toEqual([]);
+  });
+});
+
+describe('descriptor-parity changes: one file per package, a record only in its own', () => {
+  const A = 'packages/plugins/alpha';
+  const B = 'packages/plugins/beta';
+  const owners = ownersOf([
+    { pkg: A, rows: [{ table: 'route', key: 'GET /v1/alpha/a' }] },
+    {
+      pkg: B,
+      rows: [
+        { table: 'route', key: 'GET /v1/ferrets/:ferretId/q' },
+        { table: 'tool', key: 'beta_tool' },
+      ],
+    },
+  ]);
+  const fileOf = (pkg: string) => `${pkg}/${CHANGES_FILE}`;
+
+  test('a record in the package that declares its route is clean', () => {
+    expect(misfiledRecords(fileOf(A), 'route\tGET /v1/alpha/a\tadded\twhy\n', owners)).toEqual([]);
+    expect(misfiledRecords(fileOf(B), 'tool\tbeta_tool\tadded\twhy\n', owners)).toEqual([]);
+  });
+
+  test('a record in another package file is refused, and the sentence says where it goes', () => {
+    expect(misfiledRecords(fileOf(B), 'route\tGET /v1/alpha/a\tadded\twhy\n', owners)).toEqual([
+      `${fileOf(B)}: route GET /v1/alpha/a belongs in ${fileOf(A)}, the package that declares it`,
+    ]);
+  });
+
+  test('a moved record belongs with the NEW key, not the old one', () => {
+    const line = 'route\tGET /v1/sessions/:sessionId/q\tmoved\tGET /v1/ferrets/:ferretId/q\twhy\n';
+    expect(misfiledRecords(fileOf(B), line, owners)).toEqual([]);
+    expect(misfiledRecords(fileOf(A), line, owners)).toEqual([expect.stringContaining(`belongs in ${fileOf(B)}`)]);
+  });
+
+  test('a removed record goes where its renamed route lives, else in the retired file', () => {
+    const renamed = 'route\tGET /v1/sessions/:sessionId/q\tremoved\twhy\n';
+    expect(misfiledRecords(fileOf(B), renamed, owners)).toEqual([]);
+    expect(misfiledRecords(RETIRED_CHANGES, renamed, owners)).toEqual([
+      expect.stringContaining(`belongs in ${fileOf(B)}`),
+    ]);
+    const gone = 'route\tGET /v1/old/shim\tremoved\twhy\n';
+    expect(misfiledRecords(RETIRED_CHANGES, gone, owners)).toEqual([]);
+    expect(misfiledRecords(fileOf(A), gone, owners)).toEqual([
+      expect.stringContaining(`belongs in ${RETIRED_CHANGES}`),
+    ]);
+  });
+
+  test('an added or changed record for a route no package declares is refused', () => {
+    expect(misfiledRecords(fileOf(A), 'route\tGET /v1/nobody\tadded\twhy\n', owners)).toEqual([
+      expect.stringContaining('no package declares it'),
+    ]);
+  });
+});
+
+describe('descriptor-parity: a route under its own /v1/<id>/ prefix is implicitly added', () => {
+  const A = 'packages/plugins/alpha';
+  const packages = [
+    { pkg: A, rows: [todayRow('GET /v1/alpha/a'), todayRow('GET /v1/alpha'), todayRow('GET /v1/other/b')] },
+  ];
+  const none = new Map<string, { change: string; reason: string }>();
+
+  test('needs no record: the new route is no finding', () => {
+    const changes = withImplicitAdded(none, [], packages);
+    expect(parity([], packages[0]!.rows, changes).findings).toEqual([
+      expect.objectContaining({ where: 'route GET /v1/other/b' }),
+    ]);
+  });
+
+  test('a route under another plugin prefix, or one only sharing the id as a word prefix, is not implicit', () => {
+    const near = [{ pkg: A, rows: [todayRow('GET /v1/alphabet/a')] }];
+    expect(parity([], near[0]!.rows, withImplicitAdded(none, [], near)).findings).toHaveLength(1);
+  });
+
+  test('a route today already has is never made added, and an explicit record is kept as written', () => {
+    const today = [todayRow('GET /v1/alpha/a')];
+    const changes = withImplicitAdded(new Map([['route\tGET /v1/alpha/a', rec('changed')]]), today, packages);
+    expect(changes.get('route\tGET /v1/alpha/a')?.change).toBe('changed');
+    expect(changes.has('route\tGET /v1/alpha')).toBe(true);
+  });
+
+  test('an explicit moved record may name an implicitly added route', () => {
+    const today = [todayRow('GET /v1/sessions/:sessionId/q')];
+    const changes = withImplicitAdded(
+      new Map([['route\tGET /v1/sessions/:sessionId/q', { change: 'removed', reason: 'why', to: 'GET /v1/alpha/q' }]]),
+      today,
+      [{ pkg: A, rows: [todayRow('GET /v1/alpha/q')] }],
+    );
+    expect(movedPairs(today, [todayRow('GET /v1/alpha/q')], changes).broken.size).toBe(0);
+  });
+});
+
+describe('descriptor-parity: principal is a compared field (it decides who a route admits)', () => {
+  const was = todayRow('GET /v1/link');
+  const worker = { ...was, principal: 'worker' };
+
+  test('a route whose principal drifts between today and 5.0 is a finding, either way', () => {
+    expect(fieldDiffs(was, worker)).toEqual([{ field: 'principal', before: '∅', after: 'worker' }]);
+    expect(parity([was], [worker], new Map()).findings).toEqual([
+      expect.objectContaining({ where: 'route GET /v1/link', message: 'principal ∅ → worker' }),
+    ]);
+    expect(parity([worker], [was], new Map()).findings).toEqual([
+      expect.objectContaining({ message: 'principal worker → ∅' }),
+    ]);
+    expect(parity([worker], [worker], new Map()).findings).toEqual([]);
+  });
+
+  test('a recorded principal change is not a tightening, so a record cannot bless it', () => {
+    expect(isTightening({ field: 'principal', before: '∅', after: 'worker' }, was, worker)).toBe(false);
   });
 });

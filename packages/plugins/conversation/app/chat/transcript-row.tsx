@@ -22,7 +22,6 @@ import {
   PeerMessageRow,
   SystemNoticeRow,
 } from '../transcript/agent-message-rows.tsx';
-import { ChatProse } from '@ferretry/app';
 import { CommandRow } from '@ferretry/app';
 import {
   HandoffBody,
@@ -32,6 +31,7 @@ import {
   HandoffView,
   useHandoffReading,
 } from './handoff-message.tsx';
+import { HypermediaProse } from '../hypermedia/hypermedia-prose.tsx';
 import { HarnessEventRow } from '../transcript/harness-event-row.tsx';
 import {
   type LedgerActions,
@@ -43,6 +43,7 @@ import {
   type SendSubmit,
 } from './ledger-message.tsx';
 import { RowBodySlot, RowSlot } from './row-slots.tsx';
+import { MessageMenu } from '../fork/message-menu.tsx';
 import { CONVERSATION_ROW_ACTIONS_SLOT } from '../../contract/index.ts';
 import { MessageFooter } from './send-receipt.tsx';
 import { SentMessageRow } from './sent-message.tsx';
@@ -59,6 +60,11 @@ export interface TranscriptRowProps {
   readonly live?: boolean;
   /** This row is the final block in the transcript. */
   readonly isLast?: boolean;
+  /**
+   * This row is the last ASSISTANT item, the one a live session is still streaming into. A message the owner queued
+   * meanwhile sits after it, so "the last row" is the wrong question; absent, it is `isLast`.
+   */
+  readonly lastAssistant?: boolean;
   /** Offered on a ledger row, and only when a retry is possible at all. */
   readonly onRetry?: SendRetry;
   /** Offered on a ledger row for a message that was not proven delivered. */
@@ -87,6 +93,7 @@ export function TranscriptRow({
   previous,
   live = false,
   isLast = false,
+  lastAssistant = isLast,
   onRetry,
   onCancel,
   onSubmit,
@@ -174,7 +181,7 @@ export function TranscriptRow({
       <SystemNoticeRow entry={{ ...entry, text: parseFerretryNotice(entry.text) ?? entry.text }} rhythm={rhythm} />
     );
   if (entry.kind === 'user') return <OwnMessageRow answered={answered} entry={entry} rhythm={rhythm} />;
-  return <TranscriptTextRow entry={entry} rhythm={rhythm} run={run} />;
+  return <TranscriptTextRow arriving={live && lastAssistant} entry={entry} rhythm={rhythm} run={run} />;
 }
 
 /**
@@ -419,7 +426,15 @@ function OwnMessageRow({
         receipt={receipt}
         record={record}
         side="own"
-        trailing={actions?.trigger}
+        trailing={
+          actions?.trigger ??
+          (sendRow === 'travelling' ? undefined : (
+            <MessageMenu
+              offsets={entry.offset === undefined ? [] : [entry.offset, ...(entry.alsoAt ?? [])]}
+              text={stripFraming(entry.text).body}
+            />
+          ))
+        }
       />
       {actions?.panels}
     </article>
@@ -454,8 +469,11 @@ function TranscriptTextRow({
   run,
   body,
   aside,
+  arriving = false,
 }: {
   readonly entry: TranscriptEntry;
+  /** This is the live session's last row, whose text may still be growing: a closing fence on its last line is not yet one. */
+  readonly arriving?: boolean;
   readonly rhythm: Record<string, string | undefined>;
   readonly run?: AgentRunMark | undefined;
   /** What the message says, drawn by the caller instead of the chat's prose. */
@@ -484,7 +502,11 @@ function TranscriptTextRow({
         <EntryBody
           entry={entry}
           prose={
-            entry.kind === 'assistant' ? <AssistantProse text={entry.text} /> : <p>{stripFraming(entry.text).body}</p>
+            entry.kind === 'assistant' ? (
+              <AssistantProse arriving={arriving} text={entry.text} />
+            ) : (
+              <p>{stripFraming(entry.text).body}</p>
+            )
           }
           speaker={entry.kind === 'assistant' ? 'assistant' : undefined}
         />
@@ -575,8 +597,8 @@ function speakerOf(entry: TranscriptEntry): string | undefined {
  * is empty and reference-shaped text stays prose, which is correct: nothing there
  * can prove a callsign or a path.
  */
-function AssistantProse({ text }: { readonly text: string }) {
-  return <ChatProse text={text} />;
+function AssistantProse({ text, arriving }: { readonly text: string; readonly arriving: boolean }) {
+  return <HypermediaProse arriving={arriving} text={text} />;
 }
 
 /** What a row with no label of its own is headed by. */

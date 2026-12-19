@@ -3,12 +3,33 @@ import type { ChildEnvironment, FencedPath } from '../bound.ts';
 import type { FerretId } from '../ids.ts';
 import type { PinnedWorkingDirectory } from '../pinned.ts';
 
+/** Separately authorized Git metadata, held by this plugin's roots for this read. */
+export interface GitReadMetadata {
+  readonly gitDirectory: PinnedWorkingDirectory;
+  readonly commonDirectory: PinnedWorkingDirectory;
+}
+
+/**
+ * The byte cap on what a child keeps (CORE-1; a root read's cap is its own `limitBytes`). Optional here: the host applies 1 MiB (and a 60 s deadline,
+ * `SpawnOptions.timeout` / `RootReadLimits.timeout` in roots.ts) when a caller names none, once CORE-1 enforces it. A read cut
+ * at the cap is an ERROR unless `allowTruncated` is set (a cut `git` or `capture-pane` output must never be parsed as
+ * whole); with it the answer says it was cut.
+ */
+export interface ByteCapOptions {
+  /** The most bytes of output kept; past it the child is killed at once (no blocked pipe). */
+  readonly maxBytes?: number;
+  /** Accept a cut answer: the result carries `truncated: true` instead of failing. */
+  readonly allowTruncated?: true;
+}
+
 export interface SpawnOptions {
   /**
    * A fenced folder, or a directory held open by `RootHandle.pin` (`policyCwd`): the child starts INSIDE the held
    * object, installed for the instant of the spawn. A pin this plugin's roots did not mint is refused.
    */
   readonly cwd?: FencedPath | PinnedWorkingDirectory;
+  /** Exact external Git metadata only: both live pins are rechecked by native path and device/inode at use. */
+  readonly gitMetadata?: GitReadMetadata;
   /**
    * Plain values the half owns, or a Vault {@link ChildEnvironment} (secrets resolved for this child). A handle is
    * opened inside the kernel's adapter at exec time; its values never pass through the plugin (lead decision 9).
@@ -24,6 +45,8 @@ export interface SpawnOptions {
    * is NEVER added, whatever the program is called: a name is no evidence that a program is the trusted tool.
    */
   readonly sealed?: true;
+  /** `false` inherits no names at all, including sealed/tool overlays; only explicit `env` is supplied. */
+  readonly inheritEnv?: false;
   /** Runs inside this ferret's limits. */
   readonly forFerret?: FerretId;
   /**
@@ -62,19 +85,26 @@ export interface SpawnResult {
   readonly signal: string | null;
   readonly stdout: string;
   readonly stderr: string;
+  /** `true` when `allowTruncated` was passed and the output was cut at `maxBytes` (CORE-1). */
+  readonly truncated?: true;
 }
+
+/** What `run` takes: the options of every spawn, plus the byte cap. `runBytes` keeps its own per-stream caps. */
+export interface SpawnRunOptions extends SpawnOptions, ByteCapOptions {}
 
 /** `runBytes`: caps on what is kept of each stream (today's Git runner). */
 export interface SpawnBytesOptions extends SpawnOptions {
-  /** Default 1 MiB. Bytes past it are dropped and `stdoutTruncated` is set. */
+  /** Default 1 MiB. Extra bytes are drained and discarded; `stdoutTruncated` is set. */
   readonly maxStdoutBytes?: number;
-  /** Default 64 KiB. */
+  /** Default 64 KiB. Extra bytes are drained and discarded; `stderrTruncated` is set. */
   readonly maxStderrBytes?: number;
+  /** Opt in to killing the child and stopping both streams when either cap is exceeded. */
+  readonly killOnOutputLimit?: boolean;
 }
 
 /** A finished child's raw stdout, capped (today's `GitExecution`). A timeout kills it (`SIGKILL`). */
 export interface SpawnBytesResult {
-  /** `-1` when the child was abandoned at its timeout. */
+  /** `-1` when capture abandons the child at a timeout, cancellation or output cap. */
   readonly exitCode: number;
   readonly stdout: Uint8Array;
   readonly stderr: string;
@@ -95,13 +125,17 @@ export interface ChildHandle {
    * Close-on-exec, so no other child inherits one. Hand them on (a worker's transport) and close with `closePipes`.
    */
   readonly pipes: readonly number[];
-  /** Closes the daemon's ends of the extra pipes, once; later calls do nothing. */
+  /**
+   * Releases the daemon's ends of the extra pipes, once; later calls do nothing. Call it when no read or write is in flight
+   * on them. Where the runtime closes them itself when the child is finalized (Bun 1.3), this leaves that to it, so a
+   * number is never closed twice.
+   */
   closePipes(): void;
 }
 
 export interface SpawnPort {
   /** Only programs the manifest declared in `permissions.spawn`. */
-  run(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnResult>;
+  run(program: string, args: readonly string[], options?: SpawnRunOptions): Promise<SpawnResult>;
   /** The same, keeping stdout as bytes up to a cap and saying whether it was cut. */
   runBytes(program: string, args: readonly string[], options?: SpawnBytesOptions): Promise<SpawnBytesResult>;
   start(program: string, args: readonly string[], options?: SpawnOptions): ChildHandle;

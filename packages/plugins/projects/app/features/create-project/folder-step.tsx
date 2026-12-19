@@ -1,5 +1,5 @@
 /**
- * STEP 1: PICK A FOLDER (or a place to clone into). The explorer is the picker; the folder that is open when Next is
+ * STEP 1: WHERE. Pick a folder (or a place to clone into). The explorer is the picker; the folder that is open when Next is
  * pressed is the chosen one, so there is no separate "Use this folder" button to press first.
  */
 import { ChoiceCards, StepPageFrame, type StepProgressProps } from '@ferretry/app';
@@ -8,7 +8,7 @@ import { FolderOpen, GitBranch } from 'lucide-react';
 import { useCallback, useId, useState } from 'react';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { FolderPicker } from '../folder-explorer/folder-picker.tsx';
-import { type CreateDraft, projectFolder } from './create-project-model.ts';
+import { type CreateDraft, nextLine, projectFolder } from './create-project-model.ts';
 
 export interface FolderStepProps {
   readonly client: ProjectsClient;
@@ -46,12 +46,8 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
 
   return (
     <StepPageFrame
-      title={draft.source === 'clone' ? 'Where should it go?' : 'Which folder?'}
-      line={
-        draft.source === 'clone'
-          ? 'Paste the repository address, then pick the folder to clone it into.'
-          : 'Open the folder that holds your project, then press Next.'
-      }
+      title="Where is the project?"
+      line={nextLine('where', draft.source)}
       progress={progress}
       next={{
         label: 'Next',
@@ -86,7 +82,14 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
           </label>
         )}
 
-        <FolderPicker client={client} startAt={draft.folder ?? undefined} onOpened={onOpened} onBusyChange={setBusy} />
+        {/* Cloning picks a place to put the project, not the project: only a folder that IS the project is warned about. */}
+        <FolderPicker
+          client={client}
+          startAt={draft.folder ?? undefined}
+          onOpened={onOpened}
+          onBusyChange={setBusy}
+          warnBroad={draft.source !== 'clone'}
+        />
 
         {target !== null && (
           <p className="m-0 text-meta text-muted" data-create-chosen="">

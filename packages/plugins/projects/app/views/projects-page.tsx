@@ -5,9 +5,9 @@
  * and hands them to `ProjectsHub`. Everything a reader can see is in the hub, which takes plain values — so the
  * screenshot harness and the unit tier mount the shipped component rather than a stand-in, and neither needs a store.
  *
- * WHY IT READS THE FERRET LIST AT ALL. A discovery is a folder a FERRET used that no registered project covers, so the
- * unregistered set cannot be derived from the registry alone. `discoveriesFrom` owns that derivation, including the
- * fold-away rule, so the hub and every picker can never disagree about which folders are unregistered.
+ * SUGGESTIONS COME FROM THE DAEMON ALONE. A folder a ferret used is suggested too, but the daemon reads the ferret list and judges
+ * it with the same predicate as everything else (no temp or scratchpad folder, no linked checkout of a project), so this page
+ * adds nothing of its own to the list: `suggestedRows` only hides what was put off and ranks what the daemon answered.
  *
  * DAEMON SCOPING. The client is bound to one daemon and credential, and the registration status is dropped whenever the
  * client changes: a refusal from the laptop must never be read as the workstation's answer, and a success notice naming
@@ -23,13 +23,17 @@ import {
   PROJECTS_CONNECT_ACCOUNT_HOOK,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
+import { useMachineGroups } from '../hooks/use-machine-groups.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
+import { useSuggestions } from '../hooks/use-suggestions.ts';
 import { type ProjectsClient, reasonOf } from '../lib/client.ts';
-import { discoveriesFrom } from '../lib/discoveries.ts';
+import { suggestedRows } from '../lib/suggestions-model.ts';
 import { type FerretRow, readFerrets } from '../lib/ferrets.ts';
 import { projectPath } from '../lib/paths.ts';
-import { alreadyRegistered, registerProject } from '../lib/projects-api.ts';
+import { tombstoneOf } from '../features/archive/archive-api.ts';
+import { alreadyRegistered, insideProjectOf, isHomeFolderRefusal, registerProject } from '../lib/projects-api.ts';
 import type { ProjectRegistrationStatus } from '../lib/registration-model.ts';
+import { useProjectPins } from '../features/project-switch/pins-store.ts';
 import { projectsStoreFor } from './context.ts';
 import { ProjectsHub } from './projects-hub.tsx';
 
@@ -38,6 +42,9 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
   const { navigate } = useRouter();
   const now = useNow();
   const slice = useProjectsSlice(store);
+  const pinned = useProjectPins();
+  // The list is across machines: the same project on two of them is one row with a chip each. Boards stay per machine.
+  const groups = useMachineGroups(daemon, store);
   // Git accounts' connect card, if this machine has that plugin: read here so the flow below is handed what it draws.
   const provided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(provided) ? provided : undefined;
@@ -47,7 +54,7 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
   }>({ rows: null, error: null });
   const [status, setStatus] = useState<ProjectRegistrationStatus | null>(null);
 
-  // Discoveries are a claim about ferrets, so the page that shows them reads them. A failed read is a status the hub
+  // The project cards show the ferrets in each project, so the page reads them. A failed read is a status the hub
   // states, never a rethrow.
   useEffect(() => {
     let current = true;
@@ -82,7 +89,10 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     onScreen.current = client;
   }, [client]);
 
-  const discoveries = discoveriesFrom(ferrets.rows, slice.projects);
+  // One list, judged and ranked by the daemon (a scan of the home, and the folders ferrets were started in). Nothing in it is a
+  // project until a person taps "Make a project".
+  const suggested = useSuggestions(client);
+  const rows = suggestedRows(suggested.answer, suggested.dismissedHere);
 
   /**
    * One write, fenced by the client it was issued with. A registration is the one thing here that outlives a render:
@@ -95,7 +105,11 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     const issued = client;
     setStatus({ phase: 'submitting', request });
     try {
-      const project = await registerProject(issued, request);
+      const project = await registerProject(issued, request, {
+        onProgress: job => {
+          if (onScreen.current === issued) setStatus({ phase: 'submitting', request, job });
+        },
+      });
       if (onScreen.current !== issued) return false;
       // Compared against the rows read BEFORE the write, which is the only moment "this folder was already
       // registered" is answerable.
@@ -106,10 +120,20 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
         alreadyRegistered: alreadyRegistered(store.projects(), project),
       });
       await store.refresh().catch(() => {});
+      suggested.reload();
       return true;
     } catch (reason) {
       if (onScreen.current !== issued) return false;
-      setStatus({ phase: 'refused', request, message: reasonOf(reason) });
+      const inside = insideProjectOf(reason);
+      const bringBack = tombstoneOf(reason);
+      setStatus({
+        phase: 'refused',
+        request,
+        message: reasonOf(reason),
+        ...(inside === undefined ? {} : { inside }),
+        ...(bringBack === undefined ? {} : { bringBack }),
+        ...(isHomeFolderRefusal(reason) ? { home: true as const } : {}),
+      });
       return false;
     }
   };
@@ -117,8 +141,16 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
   return (
     <ProjectsHub
       slice={slice}
-      discoveries={discoveries}
-      ferretsError={ferrets.error}
+      suggestions={rows}
+      suggestionsError={suggested.error}
+      scanning={suggested.answer?.scanning ?? false}
+      stoppedBy={suggested.answer?.stoppedBy}
+      onNotNow={suggested.dismiss}
+      onLookAgain={suggested.rescan}
+      ferrets={ferrets.rows}
+      daemon={daemon}
+      groups={groups}
+      pins={{ keys: pinned.pins, toggle: pinned.toggle }}
       status={status}
       onRegister={register}
       onDismiss={() => setStatus(null)}

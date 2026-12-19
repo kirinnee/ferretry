@@ -21,6 +21,7 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
   let n = 0;
   const service = new LoginChangeService({
     files: () => files,
+    etag: async () => 'synthetic-etag',
     presets: async () => [],
     machineName: () => 'this machine',
     usedBy: async () => [],
@@ -69,6 +70,20 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
 }
 
 describe('LoginChangeService', () => {
+  it('should refuse a snapshot that moves while its writer precondition is being captured', async () => {
+    const w = world({
+      etag: async () => {
+        w.setFiles(new Map([['work', { harness: 'claude-code', store: 'ferretry', label: 'Changed concurrently' }]]));
+        return 'newer-etag';
+      },
+    });
+    const error = (await w.service
+      .stage({ kind: 'login.label', id: 'work', label: 'Reviewed' })
+      .catch(error => error)) as LoginChangeError;
+    should(error.code).equal('login_change_stale');
+    should(w.writes).deepEqual([]);
+  });
+
   it('should stage a change, show what it does, and apply exactly what was previewed', async () => {
     const { service, writes, events } = world();
 
@@ -102,9 +117,7 @@ describe('LoginChangeService', () => {
       usedBy: async () => ['alpha'],
       runtimesAfter: async change => {
         seen.push(change);
-        return [
-          { name: 'alpha', harness: 'claude-code', agent: true, launch: { available: false, reason: 'login is off' } },
-        ];
+        return [{ name: 'alpha', harness: 'claude-code', launch: { available: false, reason: 'login is off' } }];
       },
     });
 
@@ -112,7 +125,7 @@ describe('LoginChangeService', () => {
     const signOut = await service.stage({ kind: 'login.signout', id: 'work' });
 
     should(view.runtimes).deepEqual([
-      { name: 'alpha', harness: 'claude-code', agent: true, launch: { available: false, reason: 'login is off' } },
+      { name: 'alpha', harness: 'claude-code', launch: { available: false, reason: 'login is off' } },
     ]);
     should(seen).deepEqual([{ kind: 'login.disable', id: 'work', reason: 'over budget' }]);
     should(signOut.runtimes).be.undefined();
@@ -403,6 +416,28 @@ describe('LoginChangeService: removing a login', () => {
     should(outcome).deepEqual({ outcome: 'applied' });
     should(writes).deepEqual([{ id: 'work', removed: true }]);
     should(events).deepEqual([{ id: 'work', change: 'removed' }]);
+  });
+
+  it('should say a runtime derived from the login disappears with it and its sessions cannot resume, without blocking', async () => {
+    // The files name no runtime on the login; the list shows one that Runtimes derives from it.
+    const { service } = world({
+      usedBy: async () => [],
+      view: async () => ({ usedBy: ['work-exppc'] }) as unknown as LoginView,
+    });
+
+    const view = await service.stage({ kind: 'login.remove', id: 'work' });
+
+    should(view.consequences).containEql(
+      'The derived runtime work-exppc disappears with this login. Sessions on it cannot resume until you pick another runtime.',
+    );
+  });
+
+  it('should say nothing of derived runtimes when the login has none', async () => {
+    const { service } = world({ view: async () => ({ usedBy: [] }) as unknown as LoginView });
+
+    const view = await service.stage({ kind: 'login.remove', id: 'work' });
+
+    should(view.consequences.join(' ')).not.containEql('derived');
   });
 
   it('should ask which runtimes use THAT login', async () => {

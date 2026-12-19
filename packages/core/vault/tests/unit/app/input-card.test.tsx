@@ -60,6 +60,23 @@ async function hidePage(): Promise<() => void> {
   };
 }
 
+describe('all the card risks are visible', () => {
+  it('shows the origin warning beside the red plain-field risk and a new-document warning', async () => {
+    const moved = { level: 'amber' as const, reason: 'The form now sends to another site.' };
+    const document = { level: 'amber' as const, reason: 'This is another document.' };
+    const plain = { level: 'red' as const, reason: 'The ferret can read this value.' };
+    const { mounted } = await card(pageRequest({ risk: plain, risks: [document, moved] }));
+    try {
+      expect(mounted.container.textContent).toContain(plain.reason);
+      expect(mounted.container.textContent).toContain(document.reason);
+      expect(mounted.container.textContent).toContain(moved.reason);
+      expect(mounted.container.querySelectorAll('[data-input-warning]').length).toBe(2);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
 describe('the input card holds a typed value only in its field', () => {
   it('I6 never puts what is typed into the markup: not in the page, not in the value attribute, shown or hidden', async () => {
     const { mounted } = await card();
@@ -118,6 +135,27 @@ describe('the input card holds a typed value only in its field', () => {
       expect(mounted.container.querySelector('[data-input-value]')).toBeNull();
       expect(mounted.container.innerHTML).not.toContain(FAKE_VALUE);
       expect(mounted.container.textContent).toContain('Sent to %terminal:dev.');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('B5-24 Send shows it is working (aria-busy, Sending…) while the daemon answers, and is free to read after', async () => {
+    const hold = held();
+    const { mounted, calls } = await card(terminalRequest(), async () => {
+      await hold.gate;
+      return DELIVERED;
+    });
+    try {
+      await typeInto(field(mounted.container), FAKE_VALUE);
+      const send = q<HTMLButtonElement>(mounted.container, '[data-input-send]');
+      await click(send);
+      expect(send.getAttribute('aria-busy')).toBe('true');
+      expect(send.textContent).toBe('Sending…');
+      expect(send.disabled).toBe(true);
+      expect(calls).toHaveLength(1);
+      hold.release();
+      await settle();
     } finally {
       await mounted.unmount();
     }
@@ -393,6 +431,18 @@ describe('the input card’s Enter default', () => {
       await press(field(mounted.container), 'Enter');
       await settle();
       expect(calls).toHaveLength(1);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the input card says nothing about a lock after the answer', () => {
+  it('should show no "hidden from the ferret" line or timer, even for a request that carries a lock', async () => {
+    const { mounted } = await card({ ...terminalRequest(), lock: { seconds: 120, reason: 'terminal-shows' } });
+    try {
+      expect(mounted.container.querySelector('[data-input-lock]')).toBeNull();
+      expect(mounted.container.textContent).not.toContain('Hidden from the ferret');
     } finally {
       await mounted.unmount();
     }

@@ -6,6 +6,7 @@
  *
  * - `session.exited` with status `failed` is the one revivable end: the terminal vanished (tmux crashed or
  *   was restarted), a signal killed the agent, or the agent exited non-zero.
+ * - a session whose status is `login_ended` is never revived in place (see {@link classifyEnd}).
  * - `session.stopped` (anyone stopped it), `session.completed` (the done marker), `session.failed` (it never
  *   started, or a revive already failed) and a clean exit are all decisions or repeats; a restart would undo
  *   the decision or repeat the failure.
@@ -29,7 +30,7 @@
 
 import type { WardenReviveConfig } from './protocol.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
-import { instantMs } from './time.ts';
+import { instantMs, pacificOf } from './time.ts';
 
 /** One journal event, as the revive reads it. */
 export interface ReviveEvent {
@@ -53,6 +54,7 @@ type ReviveLeaveReason =
   | 'start_failed'
   | 'clean_exit'
   | 'lease_held'
+  | 'login_ended'
   | 'unrecorded_exit'
   | 'no_terminal_event';
 
@@ -124,6 +126,10 @@ const LEASE_HELD_EXIT_CODE = 75;
  * already revived, stopped or finished since is never touched. `events` run oldest first.
  */
 export function classifyEnd(status: string, events: readonly ReviveEvent[]): EndVerdict {
+  // A ferret whose LOGIN ended is never started again where it was: the login is dead, so a revive could only die the
+  // same way. The auth-fail exit it ends in outranks `failed` (Ferrets), and the Warden's move or the sign-in is what
+  // brings it back.
+  if (status === 'login_ended') return { kind: 'leave', why: 'login_ended' };
   if (status !== 'failed') return { kind: 'leave', why: 'not_failed' };
   const last = events.findLast(event => TERMINAL_EVENTS.has(event.type));
   if (last === undefined) return { kind: 'leave', why: 'no_terminal_event' };
@@ -153,7 +159,7 @@ export function classifyEnd(status: string, events: readonly ReviveEvent[]): End
 export function causeText(cause: ReviveCause): string {
   switch (cause.kind) {
     case 'tmux_crashed':
-      return 'the tmux server crashed';
+      return 'several terminals ended together';
     case 'terminal_gone':
       return 'its terminal disappeared';
     case 'signal':
@@ -176,7 +182,11 @@ export function causeKey(cause: ReviveCause): string {
   }
 }
 
-const clock = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
+/** When it happened, the way the owner reads times (Pacific, `Oct 30, 4:59 AM PDT`); an instant that does not parse is said as it came. */
+const clock = (at: string): string => {
+  const ms = instantMs(at);
+  return ms === undefined ? at : pacificOf(ms);
+};
 
 /**
  * What a revived session is told.
@@ -348,13 +358,18 @@ export interface RevivePlan {
   readonly cascade: boolean;
 }
 
-/** Whether `id` or anything above it is a session someone stopped. */
+/**
+ * Whether `id` or anything above it is a session someone stopped. A parent that is NOT in the fleet is read as stopped:
+ * the fleet list leaves out an ARCHIVED ferret (it left memory, its lineage stayed), and an archived ferret is a stopped one,
+ * so its helper must not be auto-revived under it (supervision and spend). A lead that is gone for good reads the same.
+ */
 function ancestorStopped(id: string, fleet: ReadonlyMap<string, ReviveFleetEntry>): boolean {
   const seen = new Set<string>([id]);
   for (let parent = fleet.get(id)?.parent; parent !== undefined; parent = fleet.get(parent)?.parent) {
     if (seen.has(parent)) return false;
     seen.add(parent);
-    if (fleet.get(parent)?.status === 'stopped') return true;
+    const entry = fleet.get(parent);
+    if (entry === undefined || entry.status === 'stopped') return true;
   }
   return false;
 }
@@ -367,8 +382,9 @@ function ancestorStopped(id: string, fleet: ReadonlyMap<string, ReviveFleetEntry
  * `waveSize`: interactive sessions first (a person may be waiting), then leads, then the earliest to die; a
  * child never shares a wave with, or precedes, a lead that is itself being revived.
  *
- * In a cascade a "terminal gone" death is promoted to "the tmux server crashed": three terminals vanishing
- * together is one cause, and saying so is what the session's own notice should read.
+ * In a cascade a "terminal gone" death is promoted to `tmux_crashed`: three terminals vanishing
+ * together is one cause. It is an inference, so the notice says what was seen ("several terminals ended together"), not
+ * that the tmux server crashed.
  */
 export function planRevives(
   subjects: readonly ReviveSubject[],

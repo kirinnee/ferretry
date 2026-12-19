@@ -16,7 +16,7 @@ export type Target =
 
 const GITHUB_REMOTE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/iu;
 
-const sameRepo = (remote: string | undefined, repo: RepoRef): boolean => {
+export const sameRepo = (remote: string | undefined, repo: RepoRef): boolean => {
   const match = remote === undefined ? null : GITHUB_REMOTE.exec(remote);
   return match?.[1]?.toLowerCase() === repo.owner.toLowerCase() && match[2]?.toLowerCase() === repo.name.toLowerCase();
 };

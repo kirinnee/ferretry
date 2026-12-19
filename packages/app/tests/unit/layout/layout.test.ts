@@ -25,6 +25,7 @@ const surfaces = [
     screens: [{ id: 'agenda', path: 'agenda', nav: { label: 'Agenda', order: 1 } }],
     panels: [{ id: 'ferret-agenda', slot: 'ferret.side', order: 10 }],
   }),
+  plugin('asks', { screens: [{ id: 'asks', path: 'asks', nav: { label: 'Waiting on you', order: 11 } }] }),
   plugin('warden', { panels: [{ id: 'ferret-warden', slot: 'ferret.side', order: 30 }] }),
   // The ids the real manifests declare: Ferrets declares the list screen and the new-ferret and move ones.
   plugin('ferrets', {
@@ -48,7 +49,10 @@ const surfaces = [
       { id: 'insights', slot: 'ferret.side', order: 70 },
     ],
   }),
-  plugin('conversation', { panels: [{ id: 'queue', slot: 'ferret.side', order: 10 }] }),
+  plugin('conversation', {
+    // O8-12: Conversation declares no screen with a nav entry any more (the past-conversation list is in New ferret).
+    panels: [{ id: 'queue', slot: 'ferret.side', order: 10 }],
+  }),
   // The rest of what the real manifests declare for `ferret.side` (the default layout lists every one of them).
   plugin('terminals', {
     panels: [
@@ -62,8 +66,19 @@ const surfaces = [
   plugin('packs', { panels: [{ id: 'helpers', slot: 'ferret.side', order: 40 }] }),
   plugin('skills', { panels: [{ id: 'skills', slot: 'ferret.side', order: 50 }] }),
   plugin('ferrets-instructions', { panels: [{ id: 'instructions', slot: 'ferret.side', order: 41 }] }),
+  plugin('ferrets-info', {
+    panels: [
+      { id: 'ferret-info', slot: 'ferret.side', order: 42 },
+      { id: 'ferret-runtime', slot: 'ferret.side', order: 43 },
+    ],
+  }),
   // The ids and orders the real manifests declare for `composer.tools` (voice, conversation, runtimes, usage).
-  plugin('voice', { panels: [{ id: 'dictation', slot: 'composer.tools', order: 20 }] }),
+  plugin('voice', {
+    panels: [
+      { id: 'dictation', slot: 'composer.tools', order: 20 },
+      { id: 'voice-mode-button', slot: 'composer.tools', order: 25 },
+    ],
+  }),
   plugin('conversation-files', { panels: [{ id: 'attachments', slot: 'composer.tools', order: 10 }] }),
   plugin('runtimes', { panels: [{ id: 'runtime-picker', slot: 'composer.tools', order: 10 }] }),
   plugin('quota', { panels: [{ id: 'composer-quota', slot: 'composer.tools', order: 90 }] }),
@@ -73,9 +88,9 @@ const views = viewsOf(surfaces);
 describe('U-L: the default layout puts the ferret list on the left, and a saved layout is kept as it was', () => {
   const planOf = (layout: typeof DEFAULT_LAYOUT) => planFrame(resolveLayout(layout, 'wide'), viewsOf(surfaces));
 
-  test('the built-in default is a top nav row with the ferret column on the left', () => {
+  test('the built-in default is a side bar with the places docked at its foot, and the ferret column on the left', () => {
     const plan = planOf(DEFAULT_LAYOUT);
-    expect(plan.nav.side).toBe('top');
+    expect(plan.nav).toMatchObject({ side: 'left', style: 'dock', labels: 'icons' });
     expect(plan.side.at).toBe('left');
     expect(plan.side.holds).toMatchObject({ kind: 'screen', screen: { id: 'ferrets' } });
   });
@@ -91,8 +106,9 @@ describe('U-L: the default layout puts the ferret list on the left, and a saved 
     expect(planOf(saved).nav.side).toBe('left');
   });
 
-  test('the phone keeps the bottom bar, and a device override that names an edge wins', () => {
-    expect(resolveLayout(DEFAULT_LAYOUT, 'phone').nav.side).toBe('bottom');
+  test('a phone follows the wide layout (the places in its menu, no bottom bar), and a device override that names an edge wins', () => {
+    expect(resolveLayout(DEFAULT_LAYOUT, 'phone').nav).toEqual(resolveLayout(DEFAULT_LAYOUT, 'wide').nav);
+    expect(resolveLayout(DEFAULT_LAYOUT, 'phone').nav.side).toBe('left');
     const moved = applyOverrides(DEFAULT_LAYOUT, { side: { at: 'right' } });
     expect(moved === undefined ? undefined : planOf(moved).side.at).toBe('right');
     const set = setDeviceOverride(DEFAULT_LAYOUT, {}, 'side.at', 'right');
@@ -136,19 +152,43 @@ describe('the layout item', () => {
     expect(checkLayout(layout, views.installed).map(issue => issue.at)).toEqual(['top', 'panels.ferret.side']);
   });
 
-  test('phone overrides apply only on a phone', () => {
-    expect(resolveLayout(DEFAULT_LAYOUT, 'wide').nav.side).toBe('top');
-    const phone = resolveLayout(DEFAULT_LAYOUT, 'phone');
+  test("a qualified panel name passes the check (it names a machine's served panel) and the engine draws nothing for it, but reports what the slot names", () => {
+    const layout = LayoutSchema.parse({
+      id: 'mine',
+      nav: { side: 'left', items: [] },
+      panels: { 'ferret.side': ['ferret-agenda', 'hello.time'] },
+    });
+    expect(checkLayout(layout, views.installed)).toEqual([]);
+    const plan = planFrame(resolveLayout(layout, 'wide'), views);
+    expect(plan.panels('ferret.side').map(panel => panel.id)).toEqual(['ferret-agenda']);
+    expect(plan.named('ferret.side')).toEqual(['ferret-agenda', 'hello.time']);
+    expect(plan.named('card.detail')).toBeUndefined();
+  });
+
+  test('phone overrides apply only on a phone; a stored top, right or bar reads as the side bar with its places docked', () => {
+    expect(resolveLayout(DEFAULT_LAYOUT, 'wide').nav.side).toBe('left');
+    const withBar = applyOverrides(DEFAULT_LAYOUT, { phone: { nav: { side: 'bottom' } } });
+    if (withBar === undefined) throw new Error('the override is a layout');
+    expect(resolveLayout(withBar, 'wide').nav.side).toBe('left');
+    const phone = resolveLayout(withBar, 'phone');
     expect(phone.nav).toEqual({
       side: 'bottom',
-      style: 'bar',
-      items: ['ferrets', 'agenda', 'board', 'projects', 'insights', 'settings'],
+      style: 'dock',
+      labels: 'icons',
+      items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
     });
     // The ferret list is the first bottom-nav item on a phone (S-0231: no Ferrets drawer).
     const bottom = planFrame(phone, views).nav.entries[0];
     expect(bottom?.kind === 'screen' ? `${bottom.screen.plugin}.${bottom.screen.id}` : bottom?.item).toBe(
       'ferrets.ferrets',
     );
+    // O8-12: no Conversations place; Agenda is the second default place.
+    const second = planFrame(phone, views).nav.entries[1];
+    expect(second?.kind === 'screen' ? `${second.screen.plugin}.${second.screen.id}` : second?.item).toBe(
+      'agenda.agenda',
+    );
+    const stored = LayoutSchema.parse({ id: 'old', nav: { side: 'top', style: 'bar', items: ['agenda'] } });
+    expect(resolveLayout(stored, 'wide').nav).toMatchObject({ side: 'left', style: 'dock' });
   });
 });
 
@@ -218,21 +258,31 @@ describe('the owner layout and this device (§5.3)', () => {
 
   test('applyOverrides lays phone fields over the phone overrides the layout has', () => {
     const laid = applyOverrides(DEFAULT_LAYOUT, { phone: { nav: { side: 'top' } } });
-    expect(laid?.phone?.nav).toEqual({
-      side: 'top',
-      items: ['ferrets', 'agenda', 'board', 'projects', 'insights', 'settings'],
-    });
+    // The built-in layout has no phone nav of its own (a phone follows the wide one), so the override is all there is.
+    expect(laid?.phone?.nav).toEqual({ side: 'top' });
   });
 });
 
 describe('the frame plan', () => {
-  test('every built-in layout draws the four composer.tools panels, in the order the composer always drew them', () => {
+  test('every built-in layout draws the five composer.tools panels, in the order the composer always drew them', () => {
     for (const layout of [DEFAULT_LAYOUT, COMPACT_LAYOUT]) {
       for (const viewport of ['wide', 'phone'] as const) {
         const ids = planFrame(resolveLayout(layout, viewport), views)
           .panels('composer.tools')
           .map(panel => panel.id);
-        expect(ids).toEqual(['attachments', 'dictation', 'runtime-picker', 'composer-quota']);
+        expect(ids).toEqual(['attachments', 'dictation', 'voice-mode-button', 'runtime-picker', 'composer-quota']);
+      }
+    }
+  });
+
+  test('every built-in layout places the Info and Runtime tabs, which the Options › Info row also needs (Compact included)', () => {
+    for (const layout of [DEFAULT_LAYOUT, COMPACT_LAYOUT]) {
+      for (const viewport of ['wide', 'phone'] as const) {
+        const ids = planFrame(resolveLayout(layout, viewport), views)
+          .panels('ferret.side')
+          .map(panel => panel.id);
+        expect(ids).toContain('ferret-info');
+        expect(ids).toContain('ferret-runtime');
       }
     }
   });
@@ -242,6 +292,7 @@ describe('the frame plan', () => {
     expect(plan.nav.entries.map(e => (e.kind === 'screen' ? `${e.screen.plugin}.${e.screen.id}` : e.item))).toEqual([
       'ferrets.ferrets',
       'agenda.agenda',
+      'asks.asks',
       'board.board',
       'projects.projects',
       'usage.insights',
@@ -269,12 +320,15 @@ describe('the frame plan', () => {
       'helpers',
       'skills',
       'instructions',
+      'ferret-info',
+      'ferret-runtime',
       'usage',
       'insights',
     ]);
     expect(plan.panels('composer.tools').map(p => p.id)).toEqual([
       'attachments',
       'dictation',
+      'voice-mode-button',
       'runtime-picker',
       'composer-quota',
     ]);
@@ -299,6 +353,8 @@ describe('the frame plan', () => {
       'mcp-servers',
       'helpers',
       'instructions',
+      'ferret-info',
+      'ferret-runtime',
       'skills',
       'usage',
       'insights',

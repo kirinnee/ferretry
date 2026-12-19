@@ -31,6 +31,10 @@ export interface StepperReading {
   /** Whether the stepper should be on screen at all. */
   readonly visible: boolean;
   readonly dismiss: () => void;
+  /** Whether setup is still to do and on screen: the machine's page then shows only the rail (the setup hold). */
+  readonly open: boolean;
+  /** "Skip for now": puts the rail away on this device, and lets the rest of the machine's page show. */
+  readonly skip: () => void;
 }
 
 export function useStepper(
@@ -38,11 +42,14 @@ export function useStepper(
   daemon: string,
   locked: boolean,
   storage: () => StepperStorage | undefined = browserStepperStorage,
+  /** The machine asks no passkey (a test instance says so on its health): the rail has no Passkey step. */
+  skipsPasskey = false,
 ): StepperReading {
   const remembered = useMemo(() => readStepperMemory(storage(), daemon), [storage, daemon]);
   const [facts, setFacts] = useState<StepperFacts | undefined>(remembered?.facts);
   const [dismissed, setDismissed] = useState(remembered?.dismissed ?? false);
   const [seenOpen, setSeenOpen] = useState(remembered?.seenOpen ?? false);
+  const [skipped, setSkipped] = useState(remembered?.skipped ?? false);
 
   useEffect(() => {
     let batch: AbortController | undefined;
@@ -67,7 +74,10 @@ export function useStepper(
     };
   }, [client, locked]); // an unlock changes the passkey fact with no step changing on the machine
 
-  const steps = useMemo(() => (facts === undefined ? undefined : deriveSteps(facts)), [facts]);
+  const steps = useMemo(
+    () => (facts === undefined ? undefined : deriveSteps(facts, skipsPasskey)),
+    [facts, skipsPasskey],
+  );
   // A step opening again ends an old dismissal: the stepper has something to say.
   const open = steps !== undefined && hasOpenStep(steps);
   // "Seen open" is earned by work the machine said is not done; an Unlock card alone is not work (after the unlock a
@@ -78,10 +88,16 @@ export function useStepper(
     const effective = open ? false : dismissed;
     if (open && dismissed) setDismissed(false);
     if (knownOpen && !seenOpen) setSeenOpen(true);
-    writeStepperMemory(storage(), daemon, { facts, dismissed: effective, seenOpen: seenOpen || knownOpen });
-  }, [facts, dismissed, open, knownOpen, seenOpen, storage, daemon]);
+    writeStepperMemory(storage(), daemon, {
+      facts,
+      dismissed: effective,
+      seenOpen: seenOpen || knownOpen,
+      ...(skipped ? { skipped: true } : {}),
+    });
+  }, [facts, dismissed, open, knownOpen, seenOpen, skipped, storage, daemon]);
 
   const dismiss = useCallback(() => setDismissed(true), []);
-  const visible = steps !== undefined && (open || (allDone(steps) && seenOpen && !dismissed));
-  return { steps, visible, dismiss };
+  const skip = useCallback(() => setSkipped(true), []);
+  const visible = !skipped && steps !== undefined && (open || (allDone(steps) && seenOpen && !dismissed));
+  return { steps, visible, dismiss, open: visible && open, skip };
 }

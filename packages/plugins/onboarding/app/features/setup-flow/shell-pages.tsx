@@ -1,11 +1,11 @@
 /**
  * THE TWO PAGES ONBOARDING DRAWS ITSELF (the other plugins' pages are theirs): "Name this machine" (a daemon step) and
- * "Appearance" (a client step). Both are the shell's own pieces, reused whole so the settings and the first run never
- * disagree about what naming a machine or choosing a look does.
+ * "Appearance" (a client step). The name page is the shell's own piece, reused whole so Settings and the first run never
+ * disagree about naming a machine; the Appearance page is this plugin's own (`appearance-page.tsx`).
  */
-import { DeviceAppearance, type NameDecision, NameThisMachine } from '@ferretry/app';
+import { type NameDecision, NameThisMachine } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
-import { type ReactNode, useCallback, useEffect } from 'react';
+import { type ReactNode, useCallback } from 'react';
 
 /** The machine's name. A machine that already has one of the owner's skips the page; saving or skipping moves on. */
 /** What the name step's decision means to the flow: asking shows the page, an already-named machine skips it, an answer moves on. */
@@ -30,13 +30,17 @@ export function NamePage({
     (decision: NameDecision): void => (step === undefined ? undefined : routeNameDecision(step, decision)),
     [step],
   );
-  // A save in flight holds the footer: Next, Back and Later wait, so the page cannot be left under it.
+  // The flow's own page title is "Name this machine", so the form draws no second one. A save in flight holds the footer: Next, Back and Later wait, so the page cannot be left under it.
   const working = useCallback((busy: boolean): void => step?.busy(busy ? 'Saving the name…' : null), [step]);
-  return <NameThisMachine daemon={daemon} onDecided={decided} onBusy={working} />;
-}
-
-/** Mode and theme tiles, the same component Settings › Appearance draws. */
-export function AppearancePage({ step }: { readonly step: StepHost | undefined }): ReactNode {
-  useEffect(() => step?.ready(), [step]);
-  return <DeviceAppearance />;
+  // The flow's footer carries the answers (Next saves the name, Later leaves it): the form draws no Not now / Save of its own.
+  const commit = useCallback((save: (() => Promise<void>) | null): void => step?.commit(save), [step]);
+  return (
+    <NameThisMachine
+      daemon={daemon}
+      onDecided={decided}
+      onBusy={working}
+      heading={false}
+      {...(step === undefined ? {} : { commit })}
+    />
+  );
 }

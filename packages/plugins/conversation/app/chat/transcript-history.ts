@@ -16,10 +16,14 @@
  * was re-bound) drops everything older and is the whole history again.
  */
 
-/** One page the daemon served: its text, the byte it begins at, and which file it came from. */
+/**
+ * One page the daemon served: its text, the byte it begins at, the byte after its last WHOLE record, and which file it
+ * came from. `end` is the cursor the next read starts at (`from=end`): a record the harness is still writing lies after it.
+ */
 export interface LogPage {
   readonly log: string;
   readonly start: number;
+  readonly end: number;
   readonly file: string;
   /** Where each line of `log` came from, one per event; absent from a daemon that predates search. */
   readonly offsets?: readonly number[];
@@ -97,6 +101,36 @@ export const withTail = (history: TranscriptHistory, tail: LogPage): TailOutcome
   if (tail.start === history.anchor) return { kind: 'applied', history: { ...history, tail } };
   if (tail.start > history.anchor) return { kind: 'gap', from: history.anchor, before: tail.start, file: tail.file };
   return { kind: 'applied', history: { ...EMPTY_HISTORY, tail } };
+};
+
+/** What a forward read asks of the history: nothing, the bytes it skipped first, or a fresh start. */
+export type AppendOutcome = TailOutcome | { readonly kind: 'restart' };
+
+/**
+ * The records read FORWARD from the tail's `end`, joined onto the tail.
+ *
+ * The page must begin exactly where the tail ends. One that begins later was cut to the newest `limit` events
+ * (`start` > `from`): the bytes between are read as a gap first, by the same backward reads a moved tail uses. One
+ * that begins before it, or comes from another file, names nothing this history holds, so the tail is read afresh.
+ */
+export const withAppend = (history: TranscriptHistory, page: LogPage): AppendOutcome => {
+  const tail = history.tail;
+  if (tail === null || page.file !== tail.file || page.start < tail.end) return { kind: 'restart' };
+  if (page.start > tail.end) return { kind: 'gap', from: tail.end, before: page.start, file: tail.file };
+  const offsets = joinOffsets(tail.offsets, page.offsets);
+  return {
+    kind: 'applied',
+    history: {
+      ...history,
+      tail: {
+        log: joinLogs(tail.log, page.log),
+        start: tail.start,
+        end: page.end,
+        file: tail.file,
+        ...(offsets === null ? {} : { offsets }),
+      },
+    },
+  };
 };
 
 /**

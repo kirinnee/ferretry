@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { entryId, sourceKey } from '@ferretry/core-asks/contract/testing';
 import { ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { ferret, owner } from '@ferretry/kernel/testing';
 import { WARDEN_CONFIG } from '../../../contract/index.ts';
@@ -250,6 +249,23 @@ describe('route parity', () => {
     expect(journal.map(entry => entry.fields)).toEqual([{ fields: JSON.stringify(['caps']) }]);
   });
 
+  test('E-140 a first naming of the Jev key journals jev; asking again once it is named does not', async () => {
+    const real = realWardenConfig({ judge: 'owner-at-machine' });
+    const { host } = await wardenHost({ realConfig: real });
+    const save = async (enabled: boolean) =>
+      await host.request('PATCH', '/v1/warden/config', { body: { enabled, nameJevKey: true }, as: owner() });
+    const journal = () =>
+      host.logs.filter(entry => entry.message === 'fleet.warden_config_changed').map(entry => entry.fields);
+
+    expect((await save(false)).status).toBe(200);
+    expect(journal()).toEqual([{ fields: JSON.stringify(['enabled', 'jev']) }]);
+    expect((await save(true)).status).toBe(200);
+    expect(journal()).toEqual([
+      { fields: JSON.stringify(['enabled', 'jev']) },
+      { fields: JSON.stringify(['enabled']) },
+    ]);
+  });
+
   test('R-0232 an owner save over a hand edit the kernel has not reloaded yet is refused 409 (try again) and the hand edit is kept', async () => {
     const real = realWardenConfig({ judge: 'owner-at-machine' });
     await real.handEdit('enabled: false\n');
@@ -300,20 +316,16 @@ describe('route parity', () => {
   });
 
   test('R-0407 a flagged ferret can be left alone and the blessing shows on status', async () => {
-    const { host, ferrets, asks, clock } = await wardenHost();
+    const { host, ferrets, store, clock } = await wardenHost();
     ferrets.add({ id: ferretId('f1'), parent: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
-    await asks.raise({
-      source: sourceKey('ferret'),
-      entry: entryId('f1-q'),
-      ref: {},
-      kind: 'yesno',
-      subject: 'Ship it?',
-      why: 'a decision',
-      raisedBy: { kind: 'ferret', ferret: 'f1' },
-      ferret: 'f1',
-    });
+    await store
+      .view('f1')
+      .raise(
+        { kind: 'yesno', title: 'Ship it?', why: 'a decision', raisedBy: 'agent', from: 'f1' },
+        { requestId: 'f1-q' },
+      );
     await clock.advance(3 * 60 * 60 * 1000);
-    await host.request('POST', '/v1/warden/run', { as: owner() });
+    await host.request('POST', '/v1/warden/run', { as: owner(), headers: { 'x-fy-request-id': crypto.randomUUID() } });
 
     const left = await host.request('POST', '/v1/warden/leave', {
       body: { ferret: 'f1', duration: '1h' },

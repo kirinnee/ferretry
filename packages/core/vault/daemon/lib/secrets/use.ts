@@ -133,8 +133,8 @@ export class SecretUseService {
       return {
         outcome,
         masked: {
-          stdout: scrub.text(outcome.stdout, outcome.truncated, during),
-          stderr: scrub.text(outcome.stderr, outcome.truncated, during),
+          stdout: await scrub.textAsync(outcome.stdout, outcome.truncated, during),
+          stderr: await scrub.textAsync(outcome.stderr, outcome.truncated, during),
         },
       };
     });

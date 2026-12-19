@@ -25,6 +25,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Instant, JsonValue } from '@ferretry/std';
 import {
   formatTranscriptImageMarker,
+  LOG_PAGE_MAX_BYTES,
   type LogPage,
   type LogSearch,
   type TranscriptEvent as TranscriptEventView,
@@ -37,13 +38,19 @@ import {
   type ExactConversationMessagePoint,
   ExactConversationMessagePointSchema,
   formatPoint,
+  parsePoint,
 } from './session/protocol.ts';
 import { markerMediaType, numberRecordImages, type RecordImage } from './transcript/images.ts';
+import { appMarkerOf, callMarkerOf } from './transcript/app-marker.ts';
+import { quietVoiceText } from '../../../contract/voice-markers.ts';
+import { neutraliseAppMarkers } from '../../../contract/wire-app-marker.ts';
 import { isOwnerMessage } from './transcript/owner.ts';
 import { snippetAround } from './transcript/search.ts';
 import type { TranscriptEvent } from './transcript/types.ts';
+import type { TranscriptTailIntegrity } from './session/reader.ts';
 import { type PortableConversationRow, sameConversationMessagePoint } from './session/digest.ts';
 import { prefilterNeedle } from './session/log-search.ts';
+import { clipEvent, newestRecords, newestWithinBytes, recordCount } from './session/log-page-budget.ts';
 import {
   issueSessionTranscriptMessageToken,
   readSessionTranscriptMessageCursor,
@@ -59,8 +66,9 @@ import {
  * Structurally `lib/secrets`'s `Scrub`, declared here for the reason the redactor is.
  */
 interface TranscriptReadScrub {
-  text(text: string): string;
-  data(value: unknown): unknown;
+  /** Async: a transcript record can be up to 64 MiB, so the vault masks it sliced by work with the event loop handed back. */
+  text(text: string): Promise<string>;
+  data(value: unknown): Promise<unknown>;
 }
 
 /**
@@ -75,13 +83,13 @@ interface TranscriptReadScrub {
  */
 export interface TranscriptReadRedactor {
   redact(text: string): Promise<string>;
-  batch<T>(work: (scrub: TranscriptReadScrub) => T): Promise<T>;
+  batch<T>(work: (scrub: TranscriptReadScrub) => Promise<T>): Promise<T>;
 }
 
 /** A daemon with nothing to scrub. Its input is its output — a fact, not a fallback. */
 const UNREDACTED: TranscriptReadRedactor = {
   redact: async text => text,
-  batch: async work => work({ text: text => text, data: value => value }),
+  batch: async work => await work({ text: async text => text, data: async value => value }),
 };
 
 /** Why a read could not be answered. */
@@ -107,6 +115,14 @@ export type TranscriptReadFailure =
    */
   | 'message_cursor_stale'
   /**
+   * A fork's selection no longer names the message the caller read (its binding does not hold), or names none.
+   * One answer for every well-formed disagreement, as `message_cursor_stale` is: the remedy is to list the
+   * conversation again and choose from the rows as they now read.
+   */
+  | 'selection_stale'
+  /** The selection is well formed and still holds, but it is not somewhere a fork can cut. */
+  | 'not_a_turn'
+  /**
    * A page of older history was asked for against a transcript file other than the one the caller's
    * earlier pages came from — the session was re-bound, or its file replaced. Byte offsets name places
    * in ONE file, so the caller starts again from the tail rather than stitching two files together.
@@ -131,18 +147,30 @@ export type TranscriptTailResult =
   | { readonly kind: 'unresolved' }
   /** The exact file was proved, but it disappeared or could not be parsed when it was read. */
   | { readonly kind: 'unreadable' }
-  /** A file was resolved and read. `events` may legitimately be empty — the agent has not spoken yet. */
-  | { readonly kind: 'read'; readonly events: readonly TranscriptEvent[] };
+  /**
+   * A file was resolved and read. `events` may legitimately be empty — the agent has not spoken yet. `conversation` is the
+   * harness's own id of the conversation the file holds (a Codex rollout's session id, from its header record), which a
+   * renamed file keeps and another conversation does not; absent where the format names none or the header was unreadable.
+   */
+  | {
+      readonly kind: 'read';
+      readonly events: readonly TranscriptEvent[];
+      readonly conversation?: string;
+      readonly integrity?: TranscriptTailIntegrity;
+    };
 
 export interface SessionTranscriptTail {
-  tail(sessionId: string, limit: number): Promise<TranscriptTailResult>;
+  tail(sessionId: string, limit: number, requireIntegrity?: boolean): Promise<TranscriptTailResult>;
 }
 
-/** Which page of a transcript a `logPage` read is for: the tail when `before` is absent. */
+/**
+ * Which page of a transcript a `logPage` read is for: the tail when neither is given, the page `before` a byte, or —
+ * `from` alone — every whole record AFTER a byte (the forward read).
+ */
 interface TranscriptPageQuery {
   /** The byte the page ends before — the `start` of the page the caller already holds. */
   readonly before?: number;
-  /** The lowest byte the page may begin at; only meaningful with `before`. */
+  /** With `before`: the lowest byte the page may begin at. Alone: the byte a forward read starts after (an `end`). */
   readonly from?: number;
   readonly limit: number;
 }
@@ -152,15 +180,21 @@ interface TranscriptPageQuery {
  *
  * `file` names the transcript file the page was read from — an opaque token, never its path — so a
  * caller can tell that a later page would come from a different file. `start` is the record boundary
- * the page begins at (see `readTranscriptPage`).
+ * the page begins at (see `readTranscriptPage`). `end` is the byte after the last WHOLE record the page covers: a
+ * record the harness is still writing lies after it and is never served.
+ *
+ * `stale`: a forward read from a byte this file does not have (it is past the file's end), which is a cursor from
+ * another file's time and is answered like a different file token.
  */
 export type TranscriptPageResult =
   | { readonly kind: 'unresolved' }
   | { readonly kind: 'unreadable' }
+  | { readonly kind: 'stale' }
   | {
       readonly kind: 'read';
       readonly events: readonly TranscriptEvent[];
       readonly start: number;
+      readonly end: number;
       readonly file: string;
     };
 
@@ -172,7 +206,7 @@ export interface SessionTranscriptPages {
 /** What a transcript search asks the file for: a needle the raw records must hold, and the test for an event. */
 interface TranscriptSearchQuery {
   readonly needle: string | undefined;
-  readonly accept: (event: TranscriptEvent) => boolean;
+  readonly accept: (event: TranscriptEvent) => Promise<boolean>;
   readonly limit: number;
 }
 
@@ -287,6 +321,12 @@ export const DEFAULT_LOG_TAIL = 200;
 /** Largest transcript tail a single `logs` read will render. */
 export const MAX_LOG_TAIL = 2_000;
 
+/** The shortest body a record bigger than the page budget is cut to, in characters: below it the cut stops. */
+const MIN_CLIPPED_BODY_CHARS = 64;
+
+/** The share of the budget a re-cut aims at, so a rendering that is a little more than linear in the cut still fits. */
+const CLIP_SAFETY = 0.9;
+
 /** Matches a `logSearch` answers when the caller names no limit, and the most it will. */
 const DEFAULT_LOG_SEARCH = 500;
 const MAX_LOG_SEARCH = 2_000;
@@ -352,14 +392,22 @@ function body(event: TranscriptEvent, images: readonly RecordImage[] = [], mark:
     case 'message':
     case 'reasoning':
       return event.text;
-    case 'tool-call':
-      return `${event.call.name}(${JSON.stringify(event.call.input)})`;
+    case 'tool-call': {
+      const line = `${neutraliseAppMarkers(event.call.name)}(${neutraliseAppMarkers(JSON.stringify(event.call.input))})`;
+      const marker = callMarkerOf(event);
+      return marker === undefined ? line : `${line}\n${marker}`;
+    }
     case 'tool-result': {
       const prefix = event.result.isError ? 'error ' : '';
-      if (images.length === 0) return `${prefix}${event.result.text ?? JSON.stringify(event.result.content)}`;
-      return [`${prefix}${event.result.text ?? ''}`.trimEnd(), ...images.map(mark)]
-        .filter(line => line !== '')
-        .join('\n');
+      // A tool's own words can never spell the app marker (`wire-app-marker.ts`); the one this daemon writes comes last.
+      const marker = appMarkerOf(event) ?? callMarkerOf(event);
+      const said =
+        images.length === 0
+          ? `${prefix}${neutraliseAppMarkers(event.result.text ?? JSON.stringify(event.result.content))}`
+          : [`${prefix}${neutraliseAppMarkers(event.result.text ?? '')}`.trimEnd(), ...images.map(mark)]
+              .filter(line => line !== '')
+              .join('\n');
+      return marker === undefined ? said : `${said}\n${marker}`;
     }
     case 'attachment': {
       const marker = images[0];
@@ -388,33 +436,37 @@ function body(event: TranscriptEvent, images: readonly RecordImage[] = [], mark:
  * leaves nothing to escape. Rendering also indents the lines of a multi-line body, which breaks a literal match of a
  * secret that holds a newline the same way. Only what `body` prints is carried through.
  */
-function maskedEvent(event: TranscriptEvent, scrub: TranscriptReadScrub): TranscriptEvent {
+async function maskedEvent(event: TranscriptEvent, scrub: TranscriptReadScrub): Promise<TranscriptEvent> {
   switch (event.kind) {
     case 'message':
     case 'reasoning':
-      return { ...event, text: scrub.text(event.text) };
+      return { ...event, text: await scrub.text(event.text) };
     case 'tool-call':
       return {
         ...event,
-        call: { ...event.call, name: scrub.text(event.call.name), input: scrub.data(event.call.input) } as never,
+        call: {
+          ...event.call,
+          name: await scrub.text(event.call.name),
+          input: await scrub.data(event.call.input),
+        } as never,
       };
     case 'tool-result':
       return {
         ...event,
         result: {
           ...event.result,
-          content: scrub.data(event.result.content),
-          ...(event.result.text === undefined ? {} : { text: scrub.text(event.result.text) }),
+          content: await scrub.data(event.result.content),
+          ...(event.result.text === undefined ? {} : { text: await scrub.text(event.result.text) }),
         } as never,
       };
     case 'attachment':
       return event.attachment.kind === 'remote-control'
-        ? { ...event, attachment: { ...event.attachment, url: scrub.text(event.attachment.url) } }
+        ? { ...event, attachment: { ...event.attachment, url: await scrub.text(event.attachment.url) } }
         : event;
     case 'error':
-      return { ...event, error: { ...event.error, message: scrub.text(event.error.message) } };
+      return { ...event, error: { ...event.error, message: await scrub.text(event.error.message) } };
     case 'settings':
-      return { ...event, settings: scrub.data(event.settings) as never };
+      return { ...event, settings: (await scrub.data(event.settings)) as never };
     default:
       return event;
   }
@@ -562,22 +614,35 @@ export class TranscriptReadService {
    * vault open for the whole tail, every string in it masked, the structure untouched. An UNRESOLVED transcript refuses,
    * as `logs` does: an empty tail of a file nobody proved is the ferret's would read as "it did nothing".
    */
-  async transcriptEvents(sessionId: string, limit: number | undefined): Promise<TranscriptEventTail> {
+  async transcriptEvents(
+    sessionId: string,
+    limit: number | undefined,
+    requireIntegrity = false,
+  ): Promise<TranscriptEventTail> {
     const tail = boundedLimit(limit, DEFAULT_LOG_TAIL, MAX_LOG_TAIL, 'limit');
-    const result = await this.transcript.tail(sessionId, tail);
+    const result = await this.transcript.tail(sessionId, tail, requireIntegrity);
     if (result.kind === 'unresolved')
       throw new TranscriptReadError(
         'no_transcript',
         `session ${sessionId} has no transcript this daemon can prove is its own`,
       );
-    if (result.kind === 'unreadable')
+    if (
+      result.kind === 'unreadable' ||
+      (requireIntegrity &&
+        (result.integrity === undefined ||
+          result.integrity.issues > 0 ||
+          result.integrity.pendingBytes > 0 ||
+          !result.integrity.complete))
+    )
       throw new TranscriptReadError(
         'transcript_unreadable',
         `session ${sessionId} has a proved transcript, but this daemon could not read it`,
       );
-    const events = await this.redactor.batch(scrub =>
-      result.events.flatMap((event): TranscriptEventView[] => eventView(event, scrub)),
-    );
+    const events = await this.redactor.batch(async scrub => {
+      const views: TranscriptEventView[] = [];
+      for (const event of result.events) views.push(...(await eventView(event, scrub)));
+      return views;
+    });
     return { v: 1, ferret: sessionId as FerretId, events };
   }
 
@@ -587,6 +652,11 @@ export class TranscriptReadService {
    * The same text as `logs` — one event per line, scrubbed, image markers intact — plus where the page
    * begins and which file it came from, so the reader can ask for the page before this one and lay the
    * two end to end. A page never begins inside a record, so its images are numbered from the first.
+   *
+   * FORWARD. `from` without `before` is every whole record from that byte to the end of the file — what the chat
+   * asks with the `end` of the page it already holds, so it reads what was appended instead of the tail again. Same
+   * render, same one Vault read, same bound (`limit`: the NEWEST events win and `start` says where they begin). A record
+   * the harness is still writing is not served, and `end` stops before it.
    *
    * `file`, when given, is the token an earlier page carried. A page of a different file is refused
    * (`log_cursor_stale`): its offsets name places in a conversation the caller has never seen.
@@ -604,8 +674,6 @@ export class TranscriptReadService {
     };
     const before = offset(query.before, 'before');
     const from = offset(query.from, 'from');
-    if (from !== undefined && before === undefined)
-      throw new TranscriptReadError('invalid_query', 'from is only meaningful with before');
     if (from !== undefined && before !== undefined && from > before)
       throw new TranscriptReadError('invalid_query', 'from must not be past before');
     const result = await this.pages.page(sessionId, {
@@ -623,16 +691,76 @@ export class TranscriptReadService {
         'transcript_unreadable',
         `session ${sessionId} has a proved transcript, but this daemon could not read it`,
       );
+    if (result.kind === 'stale')
+      throw new TranscriptReadError(
+        'log_cursor_stale',
+        `session ${sessionId}'s transcript does not reach the byte those pages ended at`,
+      );
     if (query.file !== undefined && query.file !== result.file)
       throw new TranscriptReadError(
         'log_cursor_stale',
         `session ${sessionId}'s transcript is no longer the file those pages came from`,
       );
-    const log = await this.renderRedacted(result.events, { partialFirstRecord: false });
-    // One per rendered event, in order: where in the file each line of `log` came from, so a search hit
-    // (`logSearch`) can be found among the rows the chat drew from these pages.
-    const offsets = result.events.map(event => event.byteOffset ?? result.start);
-    return { v: 1, ferret: sessionId as FerretId, log, start: result.start, file: result.file, offsets };
+    return await this.budgetedPage(sessionId, result);
+  }
+
+  /**
+   * The page as the byte budget allows it (`LOG_PAGE_MAX_BYTES`, JSON-encoded): the newest whole records whose raw
+   * bytes fit are rendered, and while the rendered answer still passes the budget the oldest records are dropped
+   * and it is rendered again. `start` follows the cut, so the next older read continues exactly where this one
+   * ends. One record bigger than the budget is still served, its long bodies cut and the page marked `truncated`.
+   */
+  private async budgetedPage(
+    sessionId: string,
+    result: Extract<TranscriptPageResult, { readonly kind: 'read' }>,
+  ): Promise<LogPage> {
+    const build = async (events: readonly TranscriptEvent[], cap?: number) => {
+      let clipped = false;
+      const log = await this.renderRedacted(events, {
+        partialFirstRecord: false,
+        ...(cap === undefined
+          ? {}
+          : {
+              clip: {
+                cap,
+                onClip: () => {
+                  clipped = true;
+                },
+              },
+            }),
+      });
+      const start = events.length === result.events.length ? result.start : (events[0]?.byteOffset ?? result.start);
+      const page: LogPage = {
+        v: 2,
+        ferret: sessionId as FerretId,
+        log,
+        start,
+        end: result.end,
+        file: result.file,
+        // One per rendered event, in order: where in the file each line of `log` came from, so a search hit
+        // (`logSearch`) can be found among the rows the chat drew from these pages.
+        offsets: events.map(event => event.byteOffset ?? start),
+        ...(clipped ? { truncated: true } : {}),
+      };
+      return { page, bytes: Buffer.byteLength(JSON.stringify(page)) };
+    };
+    let events = newestWithinBytes(result.events, LOG_PAGE_MAX_BYTES);
+    let built = await build(events);
+    while (built.bytes > LOG_PAGE_MAX_BYTES && recordCount(events) > 1) {
+      const records = recordCount(events);
+      const keep = Math.min(records - 1, Math.floor((records * LOG_PAGE_MAX_BYTES) / built.bytes));
+      events = newestRecords(events, keep);
+      built = await build(events);
+    }
+    // One record is still over the budget: cut its bodies, AFTER they are masked (`renderRedacted`). The first cap is a
+    // share of the budget; each next one is scaled from how far the last answer overshot it, so a record whose
+    // rendering is mostly escapes (a body of short lines) takes a round or two, not a halving each time.
+    let cap = Math.floor(LOG_PAGE_MAX_BYTES / (2 * events.length));
+    while (built.bytes > LOG_PAGE_MAX_BYTES && cap >= MIN_CLIPPED_BODY_CHARS) {
+      built = await build(events, cap);
+      cap = Math.min(cap - 1, Math.floor((cap * LOG_PAGE_MAX_BYTES * CLIP_SAFETY) / built.bytes));
+    }
+    return built.page;
   }
 
   /**
@@ -676,37 +804,38 @@ export class TranscriptReadService {
     // needle only chooses which records are worth scrubbing.
     const { result, matches } = await this.redactor.batch(async scrub => {
       const scrubbed = new Map<TranscriptEvent, string>();
-      const scrubbedBody = (event: TranscriptEvent): string => {
+      const scrubbedBody = async (event: TranscriptEvent): Promise<string> => {
         let held = scrubbed.get(event);
         if (held === undefined) {
-          held = scrub.text(body(maskedEvent(event, scrub)));
+          const shownBody = body(await maskedEvent(event, scrub));
+          // A person's spoken turn is searched and quoted as its words (voice markers are typed parts, never text a match lands in).
+          held = await scrub.text(
+            event.kind === 'message' && event.role === 'user' ? quietVoiceText(shownBody) : shownBody,
+          );
           scrubbed.set(event, held);
         }
         return held;
       };
       const found = await this.search.search(sessionId, {
         needle: prefilterNeedle(text),
-        accept: event => shown(event) && scrubbedBody(event).toLowerCase().includes(needle),
+        accept: async event => shown(event) && (await scrubbedBody(event)).toLowerCase().includes(needle),
         limit,
       });
       if (found.kind !== 'read') return { result: found, matches: [] };
-      return {
-        result: found,
-        matches: found.events.flatMap((event): LogSearchMatch[] => {
-          const shownText = scrubbedBody(event);
-          const at = shownText.toLowerCase().indexOf(needle);
-          if (at < 0) return [];
-          return [
-            {
-              offset: event.byteOffset ?? 0,
-              role: event.role,
-              kind: event.kind,
-              snippet: snippetAround(shownText, at, needle.length),
-              ...(event.timestamp === undefined ? {} : { at: event.timestamp }),
-            },
-          ];
-        }),
-      };
+      const matches: LogSearchMatch[] = [];
+      for (const event of found.events) {
+        const shownText = await scrubbedBody(event);
+        const at = shownText.toLowerCase().indexOf(needle);
+        if (at < 0) continue;
+        matches.push({
+          offset: event.byteOffset ?? 0,
+          role: event.role,
+          kind: event.kind,
+          snippet: snippetAround(shownText, at, needle.length),
+          ...(event.timestamp === undefined ? {} : { at: event.timestamp }),
+        });
+      }
+      return { result: found, matches };
     });
     if (result.kind === 'unresolved')
       throw new TranscriptReadError(
@@ -739,26 +868,39 @@ export class TranscriptReadService {
    */
   private async renderRedacted(
     events: readonly TranscriptEvent[],
-    options: { readonly partialFirstRecord: boolean },
+    options: {
+      readonly partialFirstRecord: boolean;
+      /** Cut every long body to `cap` characters, once it is masked; `onClip` is told when anything was cut. */
+      readonly clip?: { readonly cap: number; readonly onClip: () => void };
+    },
   ): Promise<string> {
     const markers: string[] = [];
+    const { clip, ...render } = options;
     // ONE Vault read for the whole render: each event is masked while it is still structured (`maskedEvent`), the text
     // is rendered, and the rendered text is masked again for a value that only exists across the rendering (a header
     // and a body) — all through the SAME `scrub`, so the page opens the Vault once, not once per step.
-    const scrubbed = await this.redactor.batch(scrub =>
-      scrub.text(
-        renderTranscript(
-          events.map(event => maskedEvent(event, scrub)),
-          {
-            ...options,
-            mark: image => {
-              markers.push(imageMarker(image));
-              return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
-            },
+    const scrubbed = await this.redactor.batch(async scrub => {
+      const structured: TranscriptEvent[] = [];
+      for (const event of events) {
+        const masked = await maskedEvent(event, scrub);
+        if (clip === undefined) {
+          structured.push(masked);
+          continue;
+        }
+        const shown = clipEvent(masked, clip.cap);
+        if (shown.clipped) clip.onClip();
+        structured.push(shown.event);
+      }
+      return await scrub.text(
+        renderTranscript(structured, {
+          ...render,
+          mark: image => {
+            markers.push(imageMarker(image));
+            return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
           },
-        ),
-      ),
-    );
+        }),
+      );
+    });
     if (markers.length === 0) return scrubbed;
     return scrubbed.replace(LIFTED_MARKER, (whole, index: string) => markers[unspell(index)] ?? whole);
   }
@@ -883,11 +1025,12 @@ export class TranscriptReadService {
     const messages =
       bound.length === 0
         ? []
-        : await this.redactor.batch(scrub =>
-            bound.map(({ row, point, selectionBinding }) =>
-              servedRow(row, point, scrub.text(row.text), selectionBinding),
-            ),
-          );
+        : await this.redactor.batch(async scrub => {
+            const served: ReturnType<typeof servedRow>[] = [];
+            for (const { row, point, selectionBinding } of bound)
+              served.push(servedRow(row, point, await scrub.text(row.text), selectionBinding));
+            return served;
+          });
     return {
       v: 1,
       ferret: sessionId as FerretId,
@@ -928,6 +1071,60 @@ export class TranscriptReadService {
     // only safe reading of it.
     if (verdict !== 'accepted') throw staleCursor(sessionId);
     return at + 1;
+  }
+
+  /**
+   * The turn a fork is cut at: the selected message's point and binding, proved against a FRESH read of the raw
+   * conversation, answered as the number of owner turns up to and including it (the cut keeps through the end of that turn).
+   *
+   * Nothing is written and nothing is claimed: a binding that does not hold (a tampered tag, another ferret's or
+   * another run's, a rewritten prefix, a point that is no longer there) is `selection_stale`, one answer for all of them.
+   * A message before the first thing the owner said has no turn to keep, and is `not_a_turn`.
+   */
+  async forkTurn(sessionId: string, point: string, selectionBinding: string): Promise<number> {
+    const wanted = parsePoint(point);
+    if (wanted === undefined)
+      throw new TranscriptReadError('invalid_query', 'point is not a well-formed message point');
+    const read = await this.messageSource.read(sessionId);
+    if (read.kind === 'unresolved')
+      throw new TranscriptReadError(
+        'no_transcript',
+        `session ${sessionId} has no transcript this daemon can prove is its own`,
+      );
+    if (read.kind === 'unreadable')
+      throw new TranscriptReadError(
+        'transcript_unreadable',
+        `session ${sessionId} has a proved transcript this daemon could not read completely${
+          read.reason === undefined ? '' : `: ${read.reason}`
+        }`,
+      );
+    const stale = (): TranscriptReadError =>
+      new TranscriptReadError(
+        'selection_stale',
+        'That message no longer reads as it did when you chose it. Pick it again from the conversation as it is now.',
+      );
+    if (read.context.provenance.identity === 'undiscovered') throw stale();
+    const at = read.rows.findIndex(row => sameConversationMessagePoint(row.point, wanted));
+    const row = read.rows[at];
+    if (row === undefined) throw stale();
+    const verdict = await verifySessionTranscriptMessageToken(
+      this.messageTokens,
+      SESSION_TRANSCRIPT_MESSAGE_TOKEN_SELECTION_DOMAIN,
+      read.context,
+      row.point,
+      row.rawPrefix,
+      selectionBinding,
+    );
+    if (verdict !== 'accepted') throw stale();
+    const turn = read.rows
+      .slice(0, at + 1)
+      .filter(each => each.role === 'user' && each.inputSource !== 'harness').length;
+    if (turn < 1)
+      throw new TranscriptReadError(
+        'not_a_turn',
+        'That message comes before anything you said, so there is no turn to fork.',
+      );
+    return turn;
   }
 
   /**
@@ -985,7 +1182,7 @@ function servedRow(
 }
 
 /** One transcript event as the tail carries it, scrubbed; `[]` for a kind the tail does not carry. */
-function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): TranscriptEventView[] {
+async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Promise<TranscriptEventView[]> {
   const stamped = event.timestamp === undefined ? {} : { timestamp: event.timestamp as Instant };
   switch (event.kind) {
     case 'message':
@@ -993,9 +1190,10 @@ function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Transcri
         {
           kind: 'message',
           role: event.role,
-          text: scrub.text(event.text),
+          text: await scrub.text(event.text),
           ...stamped,
           ...(event.inputSource === undefined ? {} : { inputSource: event.inputSource }),
+          ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
         },
       ];
     case 'tool-call':
@@ -1004,10 +1202,11 @@ function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Transcri
           kind: 'tool-call',
           role: event.role,
           ...stamped,
+          ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
           call: {
             id: event.call.id,
-            name: scrub.text(event.call.name),
-            input: scrub.data(event.call.input) as JsonValue,
+            name: await scrub.text(event.call.name),
+            input: (await scrub.data(event.call.input)) as JsonValue,
           },
         },
       ];
@@ -1019,8 +1218,8 @@ function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Transcri
           ...stamped,
           result: {
             callId: event.result.callId,
-            content: scrub.data(event.result.content) as JsonValue,
-            ...(event.result.text === undefined ? {} : { text: scrub.text(event.result.text) }),
+            content: (await scrub.data(event.result.content)) as JsonValue,
+            ...(event.result.text === undefined ? {} : { text: await scrub.text(event.result.text) }),
             isError: event.result.isError,
           },
         },

@@ -4,11 +4,14 @@ import { ChosenNameSaver } from './chosen-name-saver.tsx';
 import { Frame } from './frame.tsx';
 import { LoadingBarHost } from '../ui/loading.tsx';
 import { NotificationTaps } from './notification-taps.tsx';
+import { TryBannerGate } from './try-banner.tsx';
 
 function Routed() {
   const { routes, runtime } = useShell();
   return (
     <RouterProvider parseRoute={routes.parse} onAddress={runtime.addressChanged}>
+      {/* The red test-instance banner: only a try app, or a daemon that says it is a try build, ever draws one. */}
+      <TryBannerGate />
       <Frame />
       {/* The name typed on the pair screen is saved on whatever route comes next (the first run names no machine). */}
       <ChosenNameSaver />

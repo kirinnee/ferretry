@@ -12,6 +12,7 @@ import {
   AGENDA_INSTRUCTION,
   ALWAYS_ON_SECTIONS,
   AGENT_TOOLS_INSTRUCTION,
+  BROWSER_INSTRUCTION,
   CLAUDE_NO_QUESTIONS_FLAG,
   fixedLayerFor,
   HYPERMEDIA_INSTRUCTION,
@@ -22,6 +23,7 @@ import {
 } from '../../daemon/lib/account/fixed-layer.ts';
 import type { HarnessKind } from '../../daemon/lib/manifest.ts';
 import { type RuntimeWrapperInput, renderRuntimeWrapperScript, shellQuote } from '../../daemon/lib/wrappers.ts';
+import { REAL_KITS } from '../support/real-kits.ts';
 
 const ID_ONE = '00000000-0000-4000-8000-000000000001';
 
@@ -41,11 +43,11 @@ const account = (overrides: RuntimeFacts = {}): RuntimeWrapperInput => {
     name: overrides.wrapper ?? 'claude-auto-kirin',
     id: overrides.id ?? ID_ONE,
     harness,
-    agent: true,
+    kit: REAL_KITS.get(harness),
     configDirectory: overrides.home ?? '$HOME/.state/fleet/homes/auto-kirin',
     env: overrides.env ?? {},
     args: overrides.flags ?? [],
-    seedFirstRun: harness === 'claude',
+    autonomous: { args: overrides.flags ?? [], seedFirstRun: harness === 'claude', trustLaunchFolder: false },
     fyCommand: 'fy',
   };
 };
@@ -56,7 +58,10 @@ const render = (input: RuntimeWrapperInput, options: { readonly secretsFile?: st
 
 /** What the wrapper's question line leaves in "$@" for a launch with the given mode, run for real in sh. */
 const argumentsAfterQuestionLine = (wrapper: string, mode: string | undefined, launchArgs: readonly string[]) => {
-  const line = wrapper.split('\n').find(candidate => candidate.startsWith('set -- ') && candidate.includes('"$@"'));
+  const line = wrapper
+    .split('\n')
+    .map(candidate => candidate.trim())
+    .find(candidate => candidate.startsWith('set -- ') && candidate.includes('"$@"'));
   if (line === undefined) return undefined;
   const { stdout } = Bun.spawnSync(['sh', '-c', `${line}\nprintf '%s\\n' "$@"`, 'wrapper', ...launchArgs], {
     env: mode === undefined ? {} : { FY_SESSION_MODE: mode },
@@ -95,25 +100,8 @@ describe('the question tool, per ferret (O3)', () => {
 
     // Act + Assert
     should(wrapper).not.containEql('--enable');
-    should(wrapper).not.containEql('FY_SESSION_MODE');
     for (const mode of ['interactive', 'auto', undefined] as const)
       should(argumentsAfterQuestionLine(wrapper, mode, ['do the thing'])).deepEqual([...OFF, 'do the thing']);
-  });
-
-  it("should leave a non-agent Codex runtime without the OFF: it behaves like the person's own CLI", () => {
-    // Arrange
-    const wrapper = render({ ...account({ kind: 'codex' }), agent: false });
-
-    // Act + Assert
-    should(wrapper).not.containEql('default_mode_request_user_input');
-  });
-
-  it("should leave a non-agent runtime alone: it behaves like the person's own CLI", () => {
-    // Arrange
-    const wrapper = render({ ...account(), agent: false });
-
-    // Act + Assert
-    should(argumentsAfterQuestionLine(wrapper, 'auto', ['task'])).be.undefined();
   });
 });
 
@@ -140,9 +128,16 @@ const launchArguments = (
   env: Readonly<Record<string, string>>,
   harnesses: string = OLD_HARNESS,
 ): readonly string[] => {
-  const script = wrapper.replace(/^exec (?:claude|codex) /mu, "printf '%s\\0' ");
+  // Every `exec <harness>` (the auto block's and the interactive one) becomes a function that prints what it would run and stops.
+  const script = `_fy_exec() { shift; printf '%s\\0' "$@"; exit 0; }\n${wrapper.replace(/^(\s*)exec (?:claude|codex)(?= )/gmu, '$1_fy_exec x')}`;
   const { stdout } = Bun.spawnSync(['sh', '-c', script, 'wrapper', 'the task'], {
-    env: { PATH: `${harnesses}:${process.env.PATH ?? ''}`, HOME: '/nonexistent', FY_SEED_FIRST_RUN: '0', ...env },
+    env: {
+      PATH: `${harnesses}:${process.env.PATH ?? ''}`,
+      HOME: '/nonexistent',
+      FY_SEED_FIRST_RUN: '0',
+      FY_SESSION_MODE: 'auto',
+      ...env,
+    },
   });
   return stdout.toString().split('\0').slice(0, -1);
 };
@@ -196,27 +191,26 @@ describe("a resumed conversation hears this launch's sections", () => {
     should(args.at(-1)).equal('the task');
   });
 
-  it('should ask the harness the wrapper execs, and leave Codex and a non-agent runtime alone', () => {
+  it('should ask the harness the wrapper execs, and leave Codex alone', () => {
     // Arrange
     const agent = account({ flags: [`--append-system-prompt=${BASE}`] });
 
     // Act
     const resolved = render({ ...agent, harnessCommand: '/opt/harnesses/claude' });
     const codex = render(account({ kind: 'codex', flags: ['-c', `developer_instructions="${BASE}"`] }));
-    const person = render({ ...agent, agent: false });
 
     // Assert
     should(resolved).containEql("_fy_help=\"$({ '/opt/harnesses/claude' --help </dev/null");
     should(launchArguments(codex, {}, RECORDING_HARNESS)).not.containEql('--system-prompt-snapshot=off');
     should(codex).not.containEql('system-prompt-snapshot');
-    should(person).not.containEql('system-prompt-snapshot');
   });
 });
 
 describe("each ferret's sections of the appended system prompt", () => {
   const BASE = 'Ferretry tools: the base instruction.';
-  // A lead's notify, board and lessons rules are the plugins' instruction files: the wrapper adds nothing for a lead.
-  const LEAD = BASE;
+  // A lead's notify, board and lessons rules are the plugins' instruction files: the wrapper adds only the browser section,
+  // which every ferret is told (its off words while FY_BROWSER_STEALTH is not 1).
+  const LEAD = `${BASE}\n\n${BROWSER_INSTRUCTION.off}`;
 
   it('should append exactly the sections this ferret switched on, after a blank line, in the fixed order', () => {
     // Arrange
@@ -271,7 +265,9 @@ describe("each ferret's sections of the appended system prompt", () => {
     const sub = prompt({ FY_SUB_FERRET: '1', FY_AGENDA: '1', FY_PACK: '1' });
 
     // Assert
-    should(sub).startWith(`--append-system-prompt=${BASE}\n\n${SUB_FERRET_INSTRUCTION('fy')}\n\nPack mode: `);
+    should(sub).startWith(
+      `--append-system-prompt=${BASE}\n\n${SUB_FERRET_INSTRUCTION('fy')}\n\n${BROWSER_INSTRUCTION.off}\n\nPack mode: `,
+    );
     should(sub).not.containEql('Agenda mode:');
     should(sub).not.containEql('Board: all work');
     should(sub).not.containEql('Notify: the owner');
@@ -320,13 +316,12 @@ describe("each ferret's sections of the appended system prompt", () => {
     should(JSON.parse(hostile?.slice('developer_instructions='.length) ?? '')).endWith('\nabcde');
   });
 
-  it('should name the binary the runtime launches, and leave every other argument and a non-agent alone', () => {
+  it('should name the binary the runtime launches, and leave every other argument alone', () => {
     // Arrange
     const agent = {
       ...account({ flags: [`--append-system-prompt=${BASE}`, '--other=x'] }),
       fyCommand: '/opt/f/bin/zz',
     };
-    const person = { ...agent, agent: false };
 
     // Act
     const prompt = launchArguments(render(agent), { FY_PACK: '1' }).find(arg => arg.startsWith('--append'));
@@ -334,7 +329,6 @@ describe("each ferret's sections of the appended system prompt", () => {
     // Assert
     should(prompt).containEql('`zz recommend');
     should(launchArguments(render(agent), {})).containEql('--other=x');
-    should(render(person)).not.containEql('_fy_sections');
   });
 });
 
@@ -349,13 +343,16 @@ describe('the appended system prompt of a real agent runtime, for every combinat
     SWITCHES.filter((_switch, index) => (mask & (1 << index)) !== 0),
   );
   const wrapperFor = (harness: HarnessKind): string => {
-    const layer = fixedLayerFor({
-      harness,
-      agentPermissions: 'auto',
-      cwd: '/w',
-      fyCommand: FY,
-      acceptsAutoPermissionMode: true,
-    });
+    const layer = fixedLayerFor(
+      {
+        harness,
+        agentPermissions: 'auto',
+        cwd: '/w',
+        fyCommand: FY,
+        acceptsAutoPermissionMode: true,
+      },
+      REAL_KITS,
+    );
     if (!layer.ok) throw new Error(layer.refusal.message);
     return render({ ...account({ kind: harness, flags: layer.layer.args }), fyCommand: FY });
   };
@@ -367,6 +364,7 @@ describe('the appended system prompt of a real agent runtime, for every combinat
       const env = Object.fromEntries(SWITCHES.map(section => [section.env, on.includes(section) ? '1' : '0']));
       const expected = [
         ...ALWAYS_ON_SECTIONS('fy').map(section => section.text),
+        BROWSER_INSTRUCTION.off,
         ...on.map(section => section.text),
       ].join('\n\n');
 
@@ -383,6 +381,37 @@ describe('the appended system prompt of a real agent runtime, for every combinat
       // Assert
       should(prompt).equal(expected);
       should(args.filter(arg => arg.includes('Pack mode:')).length).equal(on.some(s => s.env === 'FY_PACK') ? 1 : 0);
+    },
+  );
+
+  it.each(
+    (['claude', 'codex'] as const).flatMap(harness =>
+      (
+        [
+          ['0', BROWSER_INSTRUCTION.off],
+          ['1', BROWSER_INSTRUCTION.on],
+          ['yes', BROWSER_INSTRUCTION.off],
+          ['', BROWSER_INSTRUCTION.off],
+        ] as const
+      ).map(([value, words]) => [harness, value, words] as const),
+    ),
+  )(
+    'should give a %s ferret the browser words its FY_BROWSER_STEALTH=%j picks, run in a real shell',
+    (harness, value, words) => {
+      // Act
+      const args = launchArguments(wrapperFor(harness), { FY_BROWSER_STEALTH: value });
+      const prompt =
+        harness === 'claude'
+          ? args.find(arg => arg.startsWith('--append-system-prompt='))?.slice('--append-system-prompt='.length)
+          : JSON.parse(
+              args.find(arg => arg.startsWith('developer_instructions='))?.slice('developer_instructions='.length) ??
+                '""',
+            );
+
+      // Assert — exactly the always-on text, then the one browser section; the other variant's words are absent
+      should(prompt).equal([...ALWAYS_ON_SECTIONS('fy').map(section => section.text), words].join('\n\n'));
+      const other = words === BROWSER_INSTRUCTION.on ? BROWSER_INSTRUCTION.off : BROWSER_INSTRUCTION.on;
+      should(prompt).not.containEql(other);
     },
   );
 
@@ -428,6 +457,7 @@ describe('the appended system prompt of a real agent runtime, for every combinat
       hypermedia: HYPERMEDIA_INSTRUCTION('fy').length,
       pack: PACK_INSTRUCTION('fy').length,
       agenda: AGENDA_INSTRUCTION('fy').length,
+      browser: BROWSER_INSTRUCTION.on.length,
     };
 
     // Assert — the whole prompt, every section on and the longest routing prompt as its one `Routing: ` line,
@@ -479,14 +509,13 @@ describe('the appended system prompt of a real agent runtime, for every combinat
       'terminal_request_input',
       'input_wait',
       'you never receive it',
-      'terminal_send is blocked',
+      'terminal_send is blocked until answered (not for a code).',
       '2FA',
       'captcha',
       'passkey or hardware-key tap',
       'ask_owner',
       'askOwner',
       'exactly what to do',
-      'Never solve captchas',
       'spend money unattended',
       'Never put a secret in chat',
       'terminal_ask_owner',
@@ -498,5 +527,68 @@ describe('the appended system prompt of a real agent runtime, for every combinat
       'account_hint',
     ])
       should(AGENT_TOOLS_INSTRUCTION).containEql(phrase);
+    // "Never solve captchas, spoof a browser or identity" moved to the browser section, which says it while stealth is off.
+    for (const phrase of ['Never solve captchas', 'spoof a browser or identity'])
+      should(BROWSER_INSTRUCTION.off).containEql(phrase);
+    should(AGENT_TOOLS_INSTRUCTION).not.containEql('Never solve captchas');
+    // No lock after an answer: the ferret reads the surface at once, so the prompt never promises a hold.
+    should(AGENT_TOOLS_INSTRUCTION).not.containEql('unreadable');
+  });
+});
+
+/**
+ * The per-launch split (PR 2346, owner: a runtime has no "agent" property; the mode is chosen per launch). The fixed
+ * layer is the autonomous launch's alone: the person's own run and an `interactive` ferret get the profile's flags and
+ * nothing Ferretry adds.
+ */
+describe('the launch mode decides the permissions, not the runtime', () => {
+  const PROFILE_FLAGS = ['--model', 'sonnet', '--verbose'];
+  const FIXED = ['--permission-mode', 'bypassPermissions', '--model', 'sonnet', '--verbose'];
+  const wrapper = render({
+    ...account({ flags: PROFILE_FLAGS }),
+    autonomous: { args: FIXED, seedFirstRun: true, trustLaunchFolder: false },
+  });
+
+  it('should give a ferret started in auto mode the autonomous layer', () => {
+    // Act
+    const args = launchArguments(wrapper, { FY_SESSION_MODE: 'auto' });
+
+    // Assert
+    should(args.slice(0, 5)).eql(['--permission-mode', 'bypassPermissions', '--model', 'sonnet', '--verbose']);
+    should(args.at(-1)).equal('the task');
+  });
+
+  it.each([
+    ['interactive', { FY_SESSION_MODE: 'interactive' }],
+    ['unset (run from a shell)', { FY_SESSION_MODE: '' }],
+  ])('should give a launch with %s mode the profile flags and nothing autonomous', (_label, env) => {
+    // Act
+    const args = launchArguments(wrapper, env);
+
+    // Assert
+    should(args).eql([...PROFILE_FLAGS, 'the task']);
+  });
+
+  it('should render, for the interactive part, exactly what a runtime with no autonomous launch renders (the old agent:false script)', () => {
+    // Arrange
+    const base = render({ ...account({ flags: PROFILE_FLAGS }), autonomous: undefined });
+
+    // Act: drop the guarded auto block
+    const withoutBlock = wrapper.replace(/\n# A ferret started in auto mode[\s\S]*?\nfi\n/u, '');
+
+    // Assert
+    should(withoutBlock).equal(base);
+    for (const word of ['bypassPermissions', 'hasTrustDialogAccepted', 'permission-mode', '_fy_sections'])
+      should(base).not.containEql(word);
+    should(base).not.containEql('FY_SESSION_MODE');
+  });
+
+  it('should refuse only the auto launch when the harness cannot honour the agent permissions', () => {
+    // Arrange
+    const refused = render({ ...account({ flags: PROFILE_FLAGS }), autonomous: { refusal: 'Claude is too old' } });
+
+    // Assert
+    should(launchArguments(refused, { FY_SESSION_MODE: 'interactive' })).eql([...PROFILE_FLAGS, 'the task']);
+    should(refused).containEql('cannot start an auto ferret: Claude is too old');
   });
 });

@@ -9,3 +9,12 @@ const STATUS_PANELS: ReadonlySet<string> = new Set(['runtimes.runtime-picker', '
 
 export const isStatusPanel = (panel: { readonly plugin: string; readonly id: string }): boolean =>
   STATUS_PANELS.has(`${panel.plugin}.${panel.id}`);
+
+/**
+ * THE PANELS THAT SIT AT THE END OF THE ROW, beside Send, so the two sides of the box balance: Voice mode's Talk button. The
+ * mic and attach stay on the start side. A panel here is a control (never a readout), drawn once and never also at the start.
+ */
+const END_PANELS: ReadonlySet<string> = new Set(['voice.voice-mode-button']);
+
+export const isEndPanel = (panel: { readonly plugin: string; readonly id: string }): boolean =>
+  END_PANELS.has(`${panel.plugin}.${panel.id}`);

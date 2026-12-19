@@ -1,3 +1,4 @@
+import type { TestInstanceKind } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import type { ClientOrigin } from '../client/daemon-client.ts';
@@ -23,6 +24,8 @@ export interface DaemonReach {
   readonly online: boolean;
   /** S1's cache says this machine wants an unlock (its grants read answered `401 unlock_required`). */
   readonly locked: boolean;
+  /** Which kind of test build this machine says it is (`GET /v1/health`): such a machine asks no passkey. Absent for an ordinary machine or one not read yet. */
+  readonly testInstance?: TestInstanceKind;
   /** S1's answers for THIS machine, from the one cache: a row applies `controlState` like a view. */
   readonly authority: (capability: CapabilityName, axis: Axis) => Authority;
   readonly authorityOf: (route: string) => Authority;
@@ -164,12 +167,13 @@ export class DaemonReachCache {
       const machine = daemonTitle(paired);
       const online = runtime.online(daemon);
       const locked = runtime.isLocked(daemon);
-      const facts = [client, machine, online, locked, ...runtime.stampOf(daemon)];
+      const testInstance = runtime.testInstanceOf(daemon);
+      const facts = [client, machine, online, locked, testInstance, ...runtime.stampOf(daemon)];
       const previous = held?.byDaemon.get(daemon);
       const row =
         previous !== undefined && sameFacts(previous.facts, facts)
           ? previous.row
-          : this.#row(plugin, daemon, client, machine, online, locked);
+          : this.#row(plugin, daemon, client, machine, online, locked, testInstance);
       byDaemon.set(daemon, { row, facts });
       rows.push(row);
     }
@@ -187,6 +191,7 @@ export class DaemonReachCache {
     machine: string,
     online: boolean,
     locked: boolean,
+    testInstance: TestInstanceKind | undefined,
   ): DaemonReach {
     const runtime = this.#runtime;
     return Object.freeze({
@@ -194,6 +199,7 @@ export class DaemonReachCache {
       machine,
       online,
       locked,
+      ...(testInstance === undefined ? {} : { testInstance }),
       authority: (capability: CapabilityName, axis: Axis) => runtime.authority(daemon, capability, axis),
       authorityOf: (route: string) => runtime.authorityOf(daemon, route),
       unlock: () => runtime.unlock(daemon),

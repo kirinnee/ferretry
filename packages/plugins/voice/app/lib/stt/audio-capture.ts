@@ -66,9 +66,9 @@ export interface AudioRecording {
    */
   readonly monitor: CaptureMonitor | null;
   /**
-   * Everything recorded so far, decoded to 16 kHz mono, while recording carries on. Near-live words
-   * (`near-live.ts`) read it about once a second; it decodes the whole take each time, which costs
-   * far less than the speech model it feeds.
+   * Everything recorded so far, decoded to 16 kHz mono, while recording carries on. The early finish
+   * (`tentative-take.ts`) reads it while the person confirms the pause; it decodes the whole take each time, which
+   * costs far less than the speech model it feeds.
    */
   peek(): Promise<Float32Array>;
   /** Stop, release the microphone, and decode to 16 kHz mono. */
@@ -147,8 +147,15 @@ export function browserAudioCapture(global: AudioCaptureGlobalLike): AudioCaptur
         release();
         settle?.reject((event as { error?: unknown } | null)?.error ?? event);
       };
-      recorder.start();
-      const monitor = streamMonitor(stream, global);
+      // From here on, ANY failure releases every track: a recorder that will not start must not leave the microphone live.
+      let monitor: CaptureMonitor | null;
+      try {
+        recorder.start();
+        monitor = streamMonitor(stream, global);
+      } catch (error) {
+        release();
+        throw error;
+      }
       let done = false;
       return {
         monitor,

@@ -14,7 +14,13 @@
  * Today's view is a structural subtype of {@link ChatSession}, so a caller holding one may still pass it.
  */
 
-import type { FerretContext, FerretSummary, FerretView } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretContext,
+  type FerretSummary,
+  type FerretView,
+  type OpenRecordedHarness,
+  recordedHarnessOf,
+} from '@ferretry/core-ferrets/contract';
 import type { ChatPrompt } from './chat-prompt.ts';
 
 type ViewState = FerretView['state'];
@@ -31,10 +37,10 @@ interface ChatSessionConfig {
   readonly name?: string | undefined;
   /** Its callsign (Ferrets' `name`). */
   readonly teammate?: string | undefined;
-  /** The runtime it runs on. */
-  readonly agent?: string | undefined;
-  /** The harness family it runs (Ferrets' `harness`), spelled as the composer takes it: how a picked skill is invoked. */
-  readonly harness?: 'claude' | 'codex' | undefined;
+  /** The login it runs on: the name Usage's account feed is keyed by (never its runtime's name). */
+  readonly login?: string | undefined;
+  /** The harness family it runs (Ferrets' `harness`), or a third harness's own key: the composer reads only the two families. */
+  readonly harness?: OpenRecordedHarness | undefined;
 }
 
 export type ChatSessionState = Partial<
@@ -62,9 +68,15 @@ export type ChatSessionState = Partial<
 };
 
 export interface ChatSession {
+  readonly movedTo?: FerretSummary['movedTo'];
   readonly config: ChatSessionConfig;
   readonly state: ChatSessionState;
   readonly context?: FerretContext | undefined;
+  /**
+   * Present only for a ferret with NO terminal pane (its runner is not tmux: dsh's agent is an ACP process): the facts the
+   * Agent process card needs that the live state does not carry. Absent for a tmux ferret, so its page is unchanged.
+   */
+  readonly agentProcess?: { readonly startedAt: string; readonly lastTurnAt?: string } | undefined;
 }
 
 /** Whether the chat has read this ferret at all (see {@link UNREAD_STATUS}). */
@@ -128,14 +140,26 @@ const usageOf = (quota: FerretSummary['quota']): ChatSessionState => {
   };
 };
 
+/**
+ * When a pane-less ferret's last turn changed, kept for a ferret that is NOT live. `turnOf` claims nothing for a stopped or
+ * completed ferret (its turn is not a state it is in), but the Agent process card still says when its last turn was, so this
+ * rides on `agentProcess` alone and no other reader of the state sees it.
+ */
+const lastTurnOf = (summary: FerretSummary, prompt: ChatPrompt | undefined): { readonly lastTurnAt?: string } =>
+  summary.state === 'stopped' && prompt?.lastTurnAt !== undefined ? { lastTurnAt: prompt.lastTurnAt } : {};
+
 /** Ferrets' summary of one ferret, with what the observer recorded about its turn (when that was read), as the chat draws it. */
 export const chatSessionOf = (summary: FerretSummary, prompt?: ChatPrompt): ChatSession => ({
+  ...(summary.movedTo === undefined ? {} : { movedTo: summary.movedTo }),
+  ...(summary.runner === 'tmux'
+    ? {}
+    : { agentProcess: { startedAt: summary.createdAt, ...lastTurnOf(summary, prompt) } }),
   config: {
     id: summary.id,
     teammate: summary.name,
     ...(summary.title === undefined ? {} : { name: summary.title }),
-    ...(summary.runtime === undefined ? {} : { agent: summary.runtime }),
-    harness: summary.harness === 'codex' ? 'codex' : 'claude',
+    ...(summary.login === undefined ? {} : { login: summary.login }),
+    harness: recordedHarnessOf(summary.harness),
   },
   state: {
     ...usageOf(summary.quota),

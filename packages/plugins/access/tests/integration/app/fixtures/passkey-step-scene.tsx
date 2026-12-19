@@ -8,7 +8,7 @@
 import { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { StepPageFrame, type CredentialsPort } from '@ferretry/app';
-import type { StepHost } from '@ferretry/kernel/contract';
+import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import { PasskeyStep } from '../../../../app/features/onboarding/passkey-step.tsx';
 import type { StepUpClient } from '../../../../app/lib/step-up-client.ts';
 import { daemonConnection } from '../../../../app/shell-pairing.ts';
@@ -19,7 +19,7 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const NOW = Date.parse('2026-11-17T10:00:00.000Z');
 const connection = daemonConnection({
   daemonId: 'fy_daemon_fake',
-  baseUrl: 'http://127.0.0.1:7617',
+  baseUrl: 'http://127.0.0.1:1',
   deviceId: 'fy_device_fake',
 });
 const bytes = (...values: number[]) => Uint8Array.from(values).buffer as ArrayBuffer;
@@ -62,6 +62,8 @@ const fakeCredentials: CredentialsPort = {
 
 function Scene() {
   const [busy, setBusy] = useState(false);
+  // The page's own act is the footer's primary (onboarding O3, `StepHost.act`): Next while it has none.
+  const [act, setAct] = useState<StepAct | null>(null);
   const host = useMemo<StepHost>(
     () => ({
       phase: 'client',
@@ -71,8 +73,10 @@ function Scene() {
       ready: () => {},
       skip: () => {},
       notNeeded: () => {},
+      commit: () => undefined,
       done: () => {},
       busy: label => setBusy(label !== null),
+      act: spec => setAct(spec),
       next: () => {
         scene.nexts += 1;
       },
@@ -85,7 +89,18 @@ function Scene() {
       title="Add a passkey to this device"
       line="A passkey confirms changes on this machine. It stays on this device."
       back={{}}
-      next={{ label: 'Next', busy }}
+      later={{}}
+      {...(act?.quiet === undefined ? {} : { quiet: act.quiet })}
+      next={
+        act === null
+          ? { label: 'Next', busy }
+          : {
+              label: act.busy === true && act.busyLabel !== undefined ? act.busyLabel : act.label,
+              busy: busy || act.busy === true,
+              ...(act.disabled === true ? { disabled: true } : {}),
+              onClick: act.onClick,
+            }
+      }
       progress={{
         segments: [
           { id: 'machine', label: 'Machine' },

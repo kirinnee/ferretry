@@ -2,6 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { type AddressInfo, createServer } from 'node:net';
 import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import should from 'should';
 import { BrowserProfileStore } from '../../../daemon/worker/control/adapters/profile-store.ts';
@@ -33,11 +34,31 @@ afterEach(() => {
 });
 const PORTS = launcherPorts({ misbehave: () => misbehave });
 
+/** A loopback port the system picks (port 0) and releases at once. */
+async function freeRangePort(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
 /** The shipped launcher gives a Chrome that ignores SIGTERM two seconds before SIGKILL; these cases only need the escalation. */
-const SHORT_SHUTDOWN = { shutdownTimeoutMs: 250, listenerProver: unprovenListenerProver() };
+const SHORT_SHUTDOWN = { shutdownTimeoutMs: 250, listenerProver: unprovenListenerProver(), cdpPort: freeRangePort };
 /** The machine's DevTools transport, named outright where a case is about one of them. */
-const PIPE = { transport: async () => 'pipe' as const, listenerProver: unprovenListenerProver() };
-const PORT = { transport: async () => 'port' as const, listenerProver: unprovenListenerProver() };
+const PIPE = {
+  transport: async () => 'pipe' as const,
+  listenerProver: unprovenListenerProver(),
+  cdpPort: freeRangePort,
+};
+const PORT = {
+  transport: async () => 'port' as const,
+  listenerProver: unprovenListenerProver(),
+  cdpPort: freeRangePort,
+};
 /** Says every listener is the spawned Chrome's, so a test of something else is not judged by this host's sockets. */
 const OWN_LISTENER = { prove: async () => ({ kind: 'proven' as const }), holder: async () => undefined };
 
@@ -61,8 +82,11 @@ const FAKE_CHROME_PROGRAM = `const fs = require('fs');
 if (process.argv.includes('--ignore-term')) process.on('SIGTERM', () => {});
 const port = process.argv.find(argument => argument.startsWith('--port='));
 if (port !== undefined) {
-  require('http').createServer((q, s) => { s.writeHead(200, { 'content-type': 'application/json' }); s.end('{}'); })
-    .listen(Number(port.slice('--port='.length)), '127.0.0.1');
+  const taken = Number(port.slice('--port='.length));
+  const endpoint = 'ws://127.0.0.1:' + taken + '/devtools/browser/' + process.pid;
+  require('http').createServer((q, s) => { s.writeHead(200, { 'content-type': 'application/json' }); s.end(JSON.stringify({webSocketDebuggerUrl:endpoint})); })
+    .on('error', () => setTimeout(() => process.exit(1), 300))
+    .listen(taken, '127.0.0.1', () => process.stderr.write('DevTools listening on ' + endpoint + '\\n'));
   return;
 }
 const replies = fs.createWriteStream('', { fd: 4 });
@@ -155,6 +179,31 @@ function alive(pid: number): boolean {
 }
 
 describe('NodeSessionBrowserLauncher', () => {
+  it('should never attach two parallel launches to the same Chrome when their selected ports collide and ownership is unknown', async () => {
+    const chrome = await fakeChrome();
+    const root = await mkdtemp(join(tmpdir(), 'ferretry-collision-'));
+    roots.push(root);
+    const port = await freeRangePort();
+    const endpoints: string[] = [];
+    const launcher = new NodeSessionBrowserLauncher(
+      new BrowserProfileStore(root),
+      INJECTED_WORKER,
+      PORTS,
+      environment(chrome),
+      async options => {
+        endpoints.push(options.endpoint);
+        return { unexpectedExit: new Promise<number>(() => undefined), close: async () => undefined } as never;
+      },
+      { ...PORT, cdpPort: async () => port },
+    );
+    const results = await Promise.allSettled([
+      launcher.launch({ width: 800, height: 600 }, 'one'),
+      launcher.launch({ width: 800, height: 600 }, 'two'),
+    ]);
+    for (const result of results) if (result.status === 'fulfilled') opened.push(result.value);
+    should(results.filter(result => result.status === 'fulfilled')).have.length(1);
+    should(endpoints).have.length(1);
+  });
   it('should lease a profile, hand the worker the DevTools port, and release both worker and Chrome', async () => {
     const chrome = await fakeChrome();
     const root = await mkdtemp(join(tmpdir(), 'ferretry-session-profile-'));
@@ -183,7 +232,10 @@ describe('NodeSessionBrowserLauncher', () => {
     should(calls[0]).match(/^worker:http:\/\/127\.0\.0\.1:\d+$/u);
     await browser.close();
     should(calls).containEql('worker-close');
-    should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+    should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+      'sessionId',
+      'again',
+    );
   });
 
   it('should hand the input bridge’s four calls to the worker, each on the page it names', async () => {
@@ -216,7 +268,7 @@ describe('NodeSessionBrowserLauncher', () => {
       },
       inputRefind: async (pageId: string, _expected: unknown, fields: readonly unknown[]) => {
         calls.push(`refind:${pageId}:${fields.length}`);
-        return { ok: false, ambiguous: 'password' };
+        return { ok: false, missing: 'password' };
       },
       inputShot: async (pageId: string) => {
         calls.push(`shot:${pageId}`);
@@ -252,7 +304,7 @@ describe('NodeSessionBrowserLauncher', () => {
 
     should(await browser.inputDocument('p1')).eql({ navigationId: 'loader-1' });
     should(await browser.inputObserve('p1', [])).eql({ ok: false, missing: 'password' });
-    should(await browser.inputRefind('p1', facts, [])).eql({ ok: false, ambiguous: 'password' });
+    should(await browser.inputRefind('p1', facts, [])).eql({ ok: false, missing: 'password' });
     should((await browser.inputShot('p1', facts)).clip).eql({ x: 0, y: 0, w: 1, h: 1 });
     should(await browser.inputType('p1', facts, [{ field: 'password', text: 'x' }], true)).equal('typed');
     should(await browser.copyRead('p1', { kind: 'ref', ref: 'e1' }, 'attribute', 'title')).eql({
@@ -301,13 +353,16 @@ describe('NodeSessionBrowserLauncher', () => {
     );
     const browser = await launcher.launch({ width: 800, height: 600 });
     opened.push(browser);
-    should(calls[0]).match(/^worker:http:\/\/127\.0\.0\.1:\d+$/u);
+    should(calls[0]).match(/^worker:ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/\d+$/u);
     const started = await readFile(`${chrome}.args`, 'utf8');
     should(started).containEql('--remote-debugging-address=127.0.0.1');
     should(started).match(/--remote-debugging-port=\d+/u);
     should(started).not.containEql('--remote-debugging-pipe');
     await browser.close();
-    should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+    should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+      'sessionId',
+      'again',
+    );
   });
 
   it.if(process.platform === 'linux')(
@@ -317,7 +372,7 @@ describe('NodeSessionBrowserLauncher', () => {
       const asked: string[] = [];
       const squatter = Bun.serve({
         hostname: '127.0.0.1',
-        port: 0,
+        port: await freeRangePort(),
         fetch: request => {
           asked.push(new URL(request.url).pathname);
           return Response.json({});
@@ -344,7 +399,10 @@ describe('NodeSessionBrowserLauncher', () => {
           `port ${String(port)} is held by another program (uid ${String(process.getuid?.())}), not this browser — someone may be squatting it; pick another port base or free it`,
         );
         should(asked).deepEqual([]);
-        should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+        should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+          'sessionId',
+          'again',
+        );
       } finally {
         await squatter.stop(true);
       }
@@ -365,6 +423,7 @@ describe('NodeSessionBrowserLauncher', () => {
       {
         platform: 'linux',
         listenerProver: unprovenListenerProver(),
+        cdpPort: freeRangePort,
         transport: async () => {
           throw new Error('machine.yaml is mid-write');
         },
@@ -398,7 +457,7 @@ describe('NodeSessionBrowserLauncher', () => {
         HOME: process.env.HOME,
       },
       undefined,
-      { listenerProver: unprovenListenerProver() },
+      { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort },
     );
 
     // Act — a real worker process, started and handshaken by the launcher's own client.
@@ -430,7 +489,10 @@ describe('NodeSessionBrowserLauncher', () => {
       // Act + Assert — the refusal names why, and nothing was leased or started (no Chrome recorded its arguments).
       await should(launcher.launch({ width: 800, height: 600 })).be.rejectedWith(PIPE_TRANSPORT_REFUSAL);
       await should(readFile(`${chrome}.args`, 'utf8')).be.rejected();
-      should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+      should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+        'sessionId',
+        'again',
+      );
     });
   });
 
@@ -487,7 +549,7 @@ describe('NodeSessionBrowserLauncher', () => {
       // A display IS available: the agent browser is headless anyway, so every window keeps painting.
       { FY_CHROME_BIN: chrome, DISPLAY: ':99', PATH: process.env.PATH, HOME: process.env.HOME },
       async () => worker as never,
-      { listenerProver: unprovenListenerProver() },
+      { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort },
     );
 
     // Act
@@ -505,7 +567,11 @@ describe('NodeSessionBrowserLauncher', () => {
   describe('Browser ports', () => {
     /** A loopback port nobody holds right now, taken the way the launcher's own `freePort` does. */
     async function spare(): Promise<number> {
-      const held = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => undefined } });
+      const held = Bun.listen({
+        hostname: '127.0.0.1',
+        port: await freeRangePort(),
+        socket: { data: () => undefined },
+      });
       const port = held.port;
       held.stop(true);
       return port;
@@ -577,7 +643,9 @@ describe('NodeSessionBrowserLauncher', () => {
           async () => worker as never,
           { ...PORT, ports: fixed, checkFirewall, listenerProver: OWN_LISTENER },
         );
-        opened.push(await launcher.launch({ width: 800, height: 600 }));
+        const browser = await launcher.launch({ width: 800, height: 600 });
+        opened.push(browser);
+        await browser.close();
       };
       await started(async () => {
         asked += 1;
@@ -612,7 +680,10 @@ describe('NodeSessionBrowserLauncher', () => {
       should((refused as Error).message).equal(
         'the browser was not started because the loopback firewall failed its check',
       );
-      should(await new BrowserProfileStore(root).acquire({ sessionId: 'after' })).have.property('sessionId', 'after');
+      should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'after' })).have.property(
+        'sessionId',
+        'after',
+      );
     });
 
     it('should not ask the firewall check about a start on random ports', async () => {
@@ -656,7 +727,10 @@ describe('NodeSessionBrowserLauncher', () => {
       const refused = await launcher.launch({ width: 800, height: 600 }).catch((error: unknown) => error);
       should(refused).instanceOf(BrowserControlError);
       should((refused as Error).message).equal('uid 999 gets ports outside 1024–32767');
-      should(await new BrowserProfileStore(root).acquire({ sessionId: 'after' })).have.property('sessionId', 'after');
+      should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'after' })).have.property(
+        'sessionId',
+        'after',
+      );
     });
   });
 
@@ -674,7 +748,16 @@ describe('NodeSessionBrowserLauncher', () => {
         PORTS,
         environment(chrome),
         async () => worker as never,
-        { platform: 'linux', proxy: async () => proxy, listenerProver: unprovenListenerProver() },
+        {
+          platform: 'linux',
+          proxy: async () => proxy,
+          ports: async () => ({
+            kind: 'fixed',
+            ports: { cdp: await freeRangePort(), relay: await freeRangePort(), vnc: await freeRangePort() },
+          }),
+          listenerProver: unprovenListenerProver(),
+          cdpPort: freeRangePort,
+        },
       );
       const browser = await launcher.launch({ width: 800, height: 600 });
       opened.push(browser);
@@ -696,7 +779,7 @@ describe('NodeSessionBrowserLauncher', () => {
       });
       should(started).containEql('--proxy-server=socks5://proxy.example.test:1080');
       should(started).containEql('--proxy-bypass-list=*.internal.example.test;<local>');
-      should(started).containEql('--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+      should(started).containEql('--webrtc-ip-handling-policy=disable_non_proxied_udp');
       should(browser.proxy).eql({ url: 'socks5://proxy.example.test:1080', authenticated: false, bypassCount: 2 });
     });
 
@@ -734,7 +817,7 @@ describe('NodeSessionBrowserLauncher', () => {
         // The host's own DISPLAY is set, and must never be what a real window draws on.
         environment(chrome),
         async () => worker as never,
-        { listenerProver: unprovenListenerProver(), ...modes },
+        { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort, ...modes },
       );
       return { chrome, root, launcher };
     }
@@ -833,7 +916,10 @@ describe('NodeSessionBrowserLauncher', () => {
         'this daemon has no private display for a real browser window',
       );
       for (const { root } of [withoutXvfb, withoutDisplay])
-        should(await new BrowserProfileStore(root).acquire({ sessionId: 'next' })).have.property('sessionId', 'next');
+        should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'next' })).have.property(
+          'sessionId',
+          'next',
+        );
     });
   });
 
@@ -856,7 +942,7 @@ describe('NodeSessionBrowserLauncher', () => {
         HOME: process.env.HOME,
       },
       undefined,
-      { listenerProver: unprovenListenerProver() },
+      { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort },
     );
     const browser = await launcher.launch({ width: 800, height: 600 });
     opened.push(browser);
@@ -918,7 +1004,10 @@ describe('NodeSessionBrowserLauncher', () => {
     should(code).equal(3);
     should(alive(chromePid)).be.false();
     should(WORKERS.terminated(WORKERS.started() - 1)).be.true();
-    should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+    should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+      'sessionId',
+      'again',
+    );
   });
 
   it('should close the worker and free the profile when Chrome is the child that dies', async () => {
@@ -938,7 +1027,7 @@ describe('NodeSessionBrowserLauncher', () => {
         worker = await BrowserWorkerClient.connect(options);
         return worker;
       },
-      { listenerProver: unprovenListenerProver() },
+      { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort },
     );
     const browser = await launcher.launch({ width: 800, height: 600 });
     opened.push(browser);
@@ -951,7 +1040,10 @@ describe('NodeSessionBrowserLauncher', () => {
     // Assert
     should(alive(chromePid)).be.false();
     should(WORKERS.terminated(WORKERS.started() - 1)).be.true();
-    should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+    should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+      'sessionId',
+      'again',
+    );
   });
 
   it('should escalate to SIGKILL and wait for a stubborn Chrome before releasing the lease', async () => {
@@ -986,7 +1078,10 @@ describe('NodeSessionBrowserLauncher', () => {
     // Assert
     should(alive(chromePid)).be.false();
     should(WORKERS.terminated(WORKERS.started() - 1)).be.true();
-    should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+    should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+      'sessionId',
+      'again',
+    );
   });
 
   it('should reap Chrome before releasing the lease when the launch itself fails', async () => {
@@ -1009,7 +1104,7 @@ describe('NodeSessionBrowserLauncher', () => {
         chromePid = await leasedChromePid(root);
         throw new Error('the worker refused to connect');
       },
-      { listenerProver: unprovenListenerProver() },
+      { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort },
     );
 
     // Act
@@ -1017,7 +1112,10 @@ describe('NodeSessionBrowserLauncher', () => {
 
     // Assert
     should(alive(chromePid)).be.false();
-    should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+    should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+      'sessionId',
+      'again',
+    );
   });
 
   it('should keep the profile leased when the worker could not be confirmed dead', async () => {
@@ -1042,7 +1140,7 @@ describe('NodeSessionBrowserLauncher', () => {
       PORTS,
       environment(chrome),
       async () => worker as never,
-      { listenerProver: unprovenListenerProver() },
+      { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort },
     );
     const browser = await launcher.launch({ width: 800, height: 600 });
     opened.push(browser);
@@ -1054,7 +1152,7 @@ describe('NodeSessionBrowserLauncher', () => {
     // Assert — Chrome is still reaped, because an unkillable worker is no reason to leave a browser
     // up, and the profile stays leased to the session whose worker could not be accounted for.
     should(alive(chromePid)).be.false();
-    await should(new BrowserProfileStore(root).acquire({ sessionId: 'again' })).be.rejectedWith(
+    await should(new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).be.rejectedWith(
       /leased by session agent-browser/u,
     );
   });
@@ -1082,7 +1180,7 @@ describe('NodeSessionBrowserLauncher', () => {
       PORTS,
       environment(chrome),
       async () => worker as never,
-      { listenerProver: unprovenListenerProver() },
+      { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort },
     );
     const browser = await launcher.launch({ width: 800, height: 600 });
     opened.push(browser);
@@ -1134,7 +1232,10 @@ exec node -e "require('http').createServer((q, s) => { s.end('{}'); process.stde
     await should(launcher.launch({ width: 800, height: 600 })).be.rejectedWith(
       /^Chrome exited with code 7 before its worker could attach: Failed to move to new namespace$/u,
     );
-    should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+    should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+      'sessionId',
+      'again',
+    );
   });
 
   it('should say why Chrome did not start when it exits before exposing its debugging port', async () => {
@@ -1197,7 +1298,7 @@ exit 7
           chromePid = await leasedChromePid(root);
           throw new Error('the worker refused to connect');
         },
-        { listenerProver: unprovenListenerProver() },
+        { listenerProver: OWN_LISTENER, cdpPort: freeRangePort },
       );
 
       // Act
@@ -1205,7 +1306,10 @@ exit 7
 
       // Assert: the launch failure is the one reported, and the throwing signal did not keep the lease.
       should(alive(chromePid)).be.false();
-      should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+      should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+        'sessionId',
+        'again',
+      );
     });
 
     it('should launch and close normally when the Chrome stderr pipe breaks', async () => {
@@ -1222,7 +1326,7 @@ exit 7
         PORTS,
         environment(chrome),
         async () => ({ unexpectedExit: new Promise<number>(() => undefined), close: async () => undefined }) as never,
-        { listenerProver: unprovenListenerProver() },
+        { listenerProver: OWN_LISTENER, cdpPort: freeRangePort },
       );
 
       // Act
@@ -1231,7 +1335,10 @@ exit 7
       await browser.close();
 
       // Assert
-      should(await new BrowserProfileStore(root).acquire({ sessionId: 'again' })).have.property('sessionId', 'again');
+      should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(
+        'sessionId',
+        'again',
+      );
     });
   });
 });
@@ -1283,7 +1390,7 @@ describe('shared browser limits at the actual child launch seams', () => {
     await browser.close();
     should(alive(chromePid)).be.false();
     should(WORKERS.terminated(WORKERS.started() - 1)).be.true();
-    const next = await new BrowserProfileStore(root).acquire({ sessionId: 'again' });
+    const next = await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' });
     await next.release();
   });
 
@@ -1307,7 +1414,107 @@ describe('shared browser limits at the actual child launch seams', () => {
       },
     );
     await should(launcher.launch({ width: 800, height: 600 })).be.rejectedWith('scope refused');
-    const next = await new BrowserProfileStore(root).acquire({ sessionId: 'again' });
+    const next = await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' });
     await next.release();
+  });
+
+  describe('one identity’s browser', () => {
+    /** A launcher over a recording fake Chrome and an injected worker that records how it was asked to attach. */
+    async function identityLauncher(modes: Omit<SessionBrowserModeOptions, 'listenerProver'>) {
+      const chrome = await fakeChrome({ recordArguments: true });
+      const root = await mkdtemp(join(tmpdir(), 'ferretry-identity-profile-'));
+      roots.push(root);
+      const attached: { readonly pagePrefix?: string }[] = [];
+      const worker = { unexpectedExit: new Promise<number>(() => undefined), close: async () => undefined };
+      const launcher = new NodeSessionBrowserLauncher(
+        new BrowserProfileStore(root),
+        INJECTED_WORKER,
+        PORTS,
+        environment(chrome),
+        async options => {
+          attached.push({ ...(options.pagePrefix === undefined ? {} : { pagePrefix: options.pagePrefix }) });
+          return worker as never;
+        },
+        { listenerProver: unprovenListenerProver(), cdpPort: freeRangePort, ...modes },
+      );
+      return { chrome, root, launcher, attached };
+    }
+    const xvfb = (name: string) => ({
+      taken: 0,
+      closed: 0,
+      async display() {
+        this.taken += 1;
+        return name;
+      },
+      authority: () => undefined,
+      async close() {
+        this.closed += 1;
+      },
+    });
+
+    it('should lease each identity’s own profile, so two identities launch at once and one twice is refused', async () => {
+      // Arrange
+      const { chrome, root, launcher } = await identityLauncher({});
+
+      // Act
+      const work = await launcher.launch({ width: 800, height: 600 }, 'work');
+      opened.push(work);
+      const shop = await launcher.launch({ width: 800, height: 600 }, 'shop');
+      opened.push(shop);
+      const again = await launcher.launch({ width: 800, height: 600 }, 'work').then(
+        () => undefined,
+        (error: unknown) => error as Error,
+      );
+
+      // Assert — each Chrome ran over its own folder, and the same identity is exclusive.
+      should(await readFile(`${chrome}.args`, 'utf8')).match(/--user-data-dir=.*\/data\/(work|shop)/u);
+      should(again?.name).equal('BrowserProfileBusyError');
+      await new BrowserProfileStore(root).acquire('agent', { sessionId: 'free' }).then(lease => lease.release());
+    });
+
+    it('should name the identity to the proxy, the stealth and the engine reads, and prefix its page ids', async () => {
+      // Arrange
+      const asked: string[] = [];
+      const { launcher, attached } = await identityLauncher({
+        proxy: async identity => {
+          asked.push(`proxy:${identity}`);
+          return undefined;
+        },
+        stealth: async (_proxy, identity) => {
+          asked.push(`stealth:${identity}`);
+          return undefined;
+        },
+      });
+
+      // Act
+      opened.push(await launcher.launch({ width: 800, height: 600 }, 'work'));
+      opened.push(await launcher.launch({ width: 800, height: 600 }));
+
+      // Assert — the default identity's page ids are what they always were; another's carry its name.
+      should(asked).deepEqual(['proxy:work', 'stealth:work', 'proxy:agent', 'stealth:agent']);
+      should(attached).deepEqual([{ pagePrefix: 'work-' }, {}]);
+    });
+
+    it('should draw a non-default identity on a display of its own and close it with its Chrome, leaving the shared one alone', async () => {
+      // Arrange
+      const shared = xvfb(':10');
+      const own = xvfb(':11');
+      const { launcher } = await identityLauncher({
+        mode: async () => 'window',
+        platform: 'linux',
+        display: shared,
+        identityDisplay: () => own,
+      });
+
+      // Act
+      const work = await launcher.launch({ width: 800, height: 600 }, 'work');
+      const home = await launcher.launch({ width: 800, height: 600 });
+      await work.close();
+      await home.close();
+
+      // Assert — the identity's X server was taken for it and went with its Chrome; the shared one was used and never closed.
+      should(own).match({ taken: 1, closed: 1 });
+      should(shared).match({ taken: 1, closed: 0 });
+    });
   });
 });

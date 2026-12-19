@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -94,7 +94,7 @@ async function host(
     everyDirectory: true,
     plugins,
     gate: new StandInAdmission(standingFor),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     ...(extra.config === undefined ? {} : { config: extra.config }),
   });
   if (records.length === 0) return first;
@@ -127,7 +127,7 @@ describe('the fleet read', () => {
     const h = await host([record('lead')]);
     const first = await h.request('GET', '/v1/ferrets');
     const etag = first.headers.get('etag') as string;
-    h.clock.advance?.(60_000);
+    await h.clock.advance?.(60_000);
     const second = await h.request('GET', '/v1/ferrets', { headers: { 'if-none-match': etag } });
     expect(second.status).toBe(304);
     expect(second.body).toBe('');
@@ -180,6 +180,41 @@ describe('reading a ferret’s files', () => {
     expect(secret.status).toBe(501);
     const person = await h.request('GET', '/v1/ferrets/other/fs/file', { query: { path: 'notes.md' } });
     expect(person.status).toBe(501);
+  });
+});
+
+describe('reading a ferret’s media bytes (fs/media)', () => {
+  test('S47 an agent is refused another ferret’s media folder before anything is opened', async () => {
+    const h = await host([record('lead'), record('stranger')]);
+    const refused = await h.request('GET', '/v1/ferrets/stranger/fs/media', {
+      ...as('lead'),
+      query: { name: 'clip.mp4' },
+      headers: { ...as('lead').headers, range: 'bytes=0-9' },
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.json<{ code: string }>().code).toBe('not_own_session');
+  });
+
+  test('S47 a helper cannot reach its lead’s media, and a lead reaches its own through the pinned walk only', async () => {
+    const h = await host([record('lead'), record('helper', 'lead')]);
+    const up = await h.request('GET', '/v1/ferrets/lead/fs/media', { ...as('helper'), query: { name: 'clip.mp4' } });
+    expect(up.status).toBe(403);
+    // The test host's pinner refuses, as a platform with no descriptor walk does: never an ordinary folder read.
+    const own = await h.request('GET', '/v1/ferrets/helper/fs/media', { ...as('lead'), query: { name: 'clip.mp4' } });
+    expect(own.status).toBe(501);
+    expect(own.body).not.toContain('clip');
+  });
+
+  test('a name that is a path, or a type that is not media, is refused at the route, for a person too', async () => {
+    const h = await host([record('lead')]);
+    for (const name of ['../clip.mp4', 'sub/clip.mp4', '/etc/passwd', '..']) {
+      const refused = await h.request('GET', '/v1/ferrets/lead/fs/media', { query: { name } });
+      expect(refused.status).toBe(400);
+      expect(refused.json<{ code: string }>().code).toBe('invalid_path');
+    }
+    const page = await h.request('GET', '/v1/ferrets/lead/fs/media', { query: { name: 'index.html' } });
+    expect(page.status).toBe(415);
+    expect(page.json<{ code: string }>().code).toBe('unsupported_type');
   });
 });
 
@@ -449,6 +484,7 @@ describe('today’s start fields, the title, and the stop and resume words', () 
         harnessFlags: ['--verbose'],
       },
       title: 'Fix the login',
+      titleSource: 'owner',
     });
     // ferret.json is unchanged: who a ferret is, nothing more.
     expect(JSON.parse(h.state('ferrets').raw(FerretFiles, id) as string).model).toBeUndefined();

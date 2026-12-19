@@ -7,6 +7,7 @@ import type { PeerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { SlashCommand } from '@ferretry/app';
 import type { SystemBlockInfo } from './system-blocks.ts';
+import type { AppRef } from '@ferretry/plugin-acp/contract';
 import type { ToolResultData, ToolUseData } from './tool-extract.ts';
 
 /**
@@ -24,6 +25,10 @@ export interface ToolCall {
   /** ISO instant the call started; drives the running tool's elapsed label. */
   readonly ts?: string;
   readonly orphanResult?: boolean;
+  /** The MCP App this call's result named (`[fy-app …]`, `wire-app-marker.ts`): mounted under the row when apps are shown. */
+  readonly app?: AppRef;
+  /** The ACP call id a Ferretry harness named this call by (`[fy-call …]`): what an app pairs with. */
+  readonly callId?: string;
 }
 
 /**
@@ -80,6 +85,11 @@ export interface TranscriptEntry {
   readonly images?: readonly TranscriptImageMarker[];
   /** A failure the reader must see. A notice without it is daemon bookkeeping and is never shown. */
   readonly alert?: boolean;
+  /**
+   * The row id of the growing reply draft this message replaced (`draft:<id>`, `reply-draft.ts`). Set on the message that
+   * covered a draft, so Voice reads the draft and this message as ONE reply and speaks nothing twice.
+   */
+  readonly speechId?: string;
 }
 
 /**

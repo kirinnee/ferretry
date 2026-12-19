@@ -1,4 +1,4 @@
-import type { ChildEnvironment, FerretId, SecretResolver } from '@ferretry/kernel/contract';
+import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { implementDaemon, type Needer, neederMayReach, perNeeder } from '@ferretry/kernel/manifest';
@@ -15,7 +15,6 @@ import {
   CredentialPlacementSchema,
   type OutboundHttpRequest,
   OutboundHttpRequestSchema,
-  HoldsChanged,
   RedactionSources,
   ProfileSecrets,
   SecretsChanged,
@@ -33,13 +32,10 @@ import { KernelSealedDocuments } from './adapters/secrets/kernel-sealed-document
 import { kernelSealedFiles } from './adapters/secrets/kernel-sealed-files.ts';
 import { KernelSecretChildRunner } from './adapters/secrets/kernel-secret-child-runner.ts';
 import { FileSecretDocumentStore } from './adapters/secrets/file-secret-document-store.ts';
-import { WebCryptoCloneCrypto } from './adapters/secrets/webcrypto-clone-crypto.ts';
+import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import { FileSecretKey, WebCryptoSecretCipher } from './adapters/secrets/webcrypto-secret-cipher.ts';
-import { quarantineOverOutputGuard } from './adapters/inputs/output-guard.ts';
 import { buildInputs } from './inputs.ts';
 import type { AccountId, TwoFactorId } from './lib/inputs/borrowed.ts';
-import { INPUT_ASK_SOURCE } from './adapters/inputs/asks.ts';
-import type { AgendaId } from './lib/inputs/wire.ts';
 import { EphemeralAwareRedactor } from './lib/inputs/ephemeral-redactor.ts';
 import { EphemeralValues } from './lib/inputs/ephemeral-values.ts';
 import { InputRequestError } from './lib/inputs/errors.ts';
@@ -67,9 +63,10 @@ import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
 import { DeclaredMaskSource } from './lib/secrets/mask-source.ts';
 import { combinedValues, SecretRedactor } from './lib/secrets/redaction.ts';
+import { savedRedaction } from './lib/secrets/saved-redaction.ts';
 import { UnknownSecretError } from './lib/secrets/types.ts';
 import { SecretUseError, SecretUseService } from './lib/secrets/use.ts';
-import { allowedDestination } from '../contract/index.ts';
+import { allowedDestination, optionalSecretReferenceOf, secretReferencesIn } from '../contract/index.ts';
 import { SecretDirectory, SecretVault } from './lib/secrets/vault.ts';
 
 /**
@@ -99,6 +96,7 @@ const PHONE_APPROVAL_RAISERS: readonly string[] = ['browsers', 'terminals'];
  *
  * The routes are handed `SecretDirectory` and the services, never a `SecretVault` (S6).
  */
+
 export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
@@ -113,20 +111,23 @@ export default implementDaemon(manifest, {
 
     const inputClock = { now: () => kernel.clock.nowMs() };
     const values = new EphemeralValues(inputClock);
-    const quarantine = quarantineOverOutputGuard(inputClock, holds, event =>
-      kernel.events.publish(HoldsChanged, event),
-    );
-    // As today: close every surface before exposing readers, until durable holds have been replayed (I82).
-    quarantine.lock();
     // Declaration metadata names even a failed or stopped provider, so only an undeclared source masks nothing; a
     // declared one that is not live is unavailable and refuses (S19).
     const contributedMasks = new DeclaredMaskSource(() => {
       if (ctx.hooks.declaredProvider(RedactionSources, 'source') === undefined) return 'absent';
       return ctx.hooks.provider(RedactionSources, 'source');
     });
+    // The vault is matched by digest (one matcher per vault version); only the contributed values are opened per read.
     const maskSources = combinedValues(vault, contributedMasks);
+    const durableMasks = combinedValues(vault, { values: async () => await contributedMasks.durableValues() });
     const masks = new EphemeralAwareRedactor(new SecretRedactor(maskSources), values);
-    const redaction = new VaultRedaction(maskSources, scrub => masks.scope(scrub));
+    // An index of masked text is made under every DURABLE value: the vault's secrets AND the logins' passwords and seeds Accounts contributes,
+    // named by one identity over both stores' sealed entries. Typed values and unsaved memory-only stages are masked in the live answer below.
+    const redaction = new VaultRedaction(
+      maskSources,
+      scrub => masks.scope(scrub),
+      savedRedaction(durableMasks, { vault, contributed: contributedMasks }),
+    );
     const redact = async (text: string): Promise<string> => await masks.redact(text);
     const secretStore = directory;
     // Ferrets already needs Vault: lifecycle events carry status without a reverse needs edge (I108).
@@ -136,7 +137,7 @@ export default implementDaemon(manifest, {
       const state = ferretStates.get(ferret);
       return state === 'stopped' || state === 'gone';
     };
-    const inputs = buildInputs(ctx, { values, quarantine, redact, secretStore, ferretEnded });
+    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded });
     // The operator's `secretEnvironment` recipes are `config/vault.yaml` (`VaultConfigFile`), read on every use so an
     // edit lands without a restart; the one adapter is both the recipe source and the listing's references, so the two
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered
@@ -200,23 +201,30 @@ export default implementDaemon(manifest, {
       }
     };
 
-    /**
-     * `${secret:NAME}` in a ferret child's environment (S62–S64): every name resolved, or the launch refused. A
-     * variable whose whole value is `${secret?:NAME}` is set when held and left out when not (`launchEnvironment`).
-     *
-     * The handle records the plugin it was minted for (`requester`: the needer this port was built for) and whether its
-     * `PATH` as asked named a secret, so `searchPathOf` (Q7) answers only the kernel's readers for that plugin and
-     * never a secret-derived PATH. A call with no requester mints a handle no plugin may search.
-     */
+    // Resolve every required reference or refuse; omit absent whole-value `${secret?:NAME}` references (S62–S64).
+    // The handle binds requester and whether PATH named a secret; Q7 permits only that plugin's non-secret PATH.
+    // A handle minted without a requester cannot be searched by a plugin.
     const mintChildEnvironment = async (
       env: Readonly<Record<string, string>>,
       requester: string | undefined,
-    ): Promise<Result<ChildEnvironment, { readonly unknown: readonly SecretName[] }>> => {
+      refuseSubscriptionLogin?: boolean,
+    ): ReturnType<VaultApi['childEnvironment']> => {
       // ONE reading of the caller's object: the PATH judged for a secret reference is the PATH that is resolved.
       const asked: Readonly<Record<string, string>> = Object.freeze({ ...env });
       const values = await vault.values();
       const resolved = launchEnvironment(asked, values);
       if (!resolved.ok) return err({ unknown: resolved.unknown });
+      // Classify only inside the sealed Vault -> child path, regardless of variable or provider.
+      if (refuseSubscriptionLogin === true) {
+        const referenced = Object.values(asked).flatMap(raw => {
+          const optional = optionalSecretReferenceOf(raw);
+          return optional === undefined ? secretReferencesIn(raw) : [optional];
+        });
+        // Classify each referenced value BEFORE template context can hide its token boundary. Unused secrets do not count.
+        const material = [...referenced.map(name => values.get(name)), ...Object.values(resolved.value)];
+        if (material.some(value => value !== undefined && /\bsk-ant-o(?:at|rt)\d+-/u.test(value)))
+          return err({ unknown: [], code: 'subscription_login' });
+      }
       return ok(
         environments.mint(resolved.value, {
           ...(requester === undefined ? {} : { requester }),
@@ -227,14 +235,11 @@ export default implementDaemon(manifest, {
     const childEnvironment = async (
       _ferret: FerretId,
       env: Readonly<Record<string, string>>,
-    ): Promise<Result<ChildEnvironment, { readonly unknown: readonly SecretName[] }>> =>
-      await mintChildEnvironment(env, undefined);
+      refuseSubscriptionLogin?: boolean,
+    ): ReturnType<VaultApi['childEnvironment']> => await mintChildEnvironment(env, undefined, refuseSubscriptionLogin);
 
-    /**
-     * The kernel's own `${secret:NAME}` lookup (`kernel.secrets`): the value for a NAME, as today's consumers took it
-     * (`(await secretVault.values()).get(name)`). A store that cannot be opened raises, which the kernel answers as
-     * `unknown`. Held by the kernel alone: no route, tool or other plugin is handed it.
-     */
+    // Kernel-only `${secret:NAME}` lookup: an unreadable store raises, answered as `unknown`.
+    // No route, tool or other plugin receives this resolver.
     const secretResolver: SecretResolver = {
       resolve: async name => (await vault.values()).get(name as SecretName),
     };
@@ -288,6 +293,8 @@ export default implementDaemon(manifest, {
       },
       // A person took a page over (Browsers): a paste still waiting for the owner into it is refused now (secure-clip-1 fix1, P2-5).
       pageTakenOver: async (ferret, keys) => await inputs.service.pageTakenOver(ferret, keys),
+      // Which identity's page is on which host, told by Browsers: handed to the saved-logins provider (Accounts), if one is bound.
+      pageNoticed: async report => await inputs.noticed(report),
       scriptedOn: host => {
         inputs.scripts.scriptedOn(host);
         inputs.grants.scriptedOn?.(host);
@@ -438,8 +445,8 @@ export default implementDaemon(manifest, {
      */
     const apiFor = (needer: Needer): VaultApi => {
       // Every needer's handles name it as their requester (`searchPathOf`), the core ones included.
-      const ownChildEnvironment: VaultApi['childEnvironment'] = async (_ferret, env) =>
-        await mintChildEnvironment(env, needer.id);
+      const ownChildEnvironment: VaultApi['childEnvironment'] = async (_ferret, env, refuseSubscriptionLogin) =>
+        await mintChildEnvironment(env, needer.id, refuseSubscriptionLogin);
       if (isCoreNeeder(needer)) return { ...full, childEnvironment: ownChildEnvironment };
       // The phone approval's reach is by name: the service that looks (Accounts) and the tools that raise (Browsers, Terminals).
       // Every other needer is handed none of it, so a plugin cannot read a page's number or the prompt of
@@ -452,6 +459,7 @@ export default implementDaemon(manifest, {
         captureCommand,
         maskCopy,
         pageTakenOver,
+        pageNoticed,
         inputOpen,
         putNew,
         ...rest
@@ -460,7 +468,7 @@ export default implementDaemon(manifest, {
         ...rest,
         ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
-        ...(needer.id === 'browsers' ? { pageTakenOver } : {}),
+        ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
         ...(needer.id === PHONE_APPROVAL_LOOKER ? { pushNumber, observeTerminal, tainted, inputOpen } : {}),
         ...(PHONE_APPROVAL_RAISERS.includes(needer.id) ? { raisePhoneApproval } : {}),
         // LIST reach: the secrets this needer may use or mints itself. WRITE reach is narrower: only the names it MINTS, so a
@@ -471,6 +479,12 @@ export default implementDaemon(manifest, {
             ? (await full.names()).filter(secret => mayTouchSecret(needer, secret.name))
             : await full.names(),
         has: async name => mayTouchSecret(needer, String(name)) && (await full.has(name)),
+        ...(needer.id === 'relocate'
+          ? {
+              hasForRuntime: async (runtime: string, name: SecretName) =>
+                (await profileReferences(runtime)).has(name) && (await full.has(name)),
+            }
+          : {}),
         put: async (name, value) => {
           const secret = String(name);
           if (!isMintedSecret(needer, secret)) throw new UndeclaredSecretError(needer, secret, 'write');
@@ -513,6 +527,11 @@ export default implementDaemon(manifest, {
           return removed;
         },
         fetchMinted: async (name, asked, placement) => await fetchMinted(needer, name, asked, placement),
+        // The ONE getter: only for the plugin that declares `permissions.revealMinted` (the kernel's boot lets only MCP and the ChatGPT sign-in declare it), and only for a value the
+        // mint ledger says it wrote itself (`openOwnMint`, the same word `fetchMinted` takes).
+        ...(needer.permissions.revealMinted === true
+          ? { mintedValue: async (name: SecretName) => (await openOwnMint(needer.id, name))?.value }
+          : {}),
         // Every narrowed call reads what the caller passed ONCE, into plain data of its own, checks that copy and uses
         // only that copy: a getter on the caller's object cannot show a declared value to the check and another to the use.
         run: async (asked, ferret) => {
@@ -538,11 +557,11 @@ export default implementDaemon(manifest, {
             placed?.data,
           );
         },
-        childEnvironment: async (ferret, asked) => {
+        childEnvironment: async (ferret, asked, refuseSubscriptionLogin) => {
           const env = SecretUseRequestSchema.shape.env.parse({ ...asked });
           const refused = secretsNamedBy({ secrets: [], env }).filter(name => !mayUseSecret(needer, name));
           if (refused.length > 0) return err({ unknown: refused });
-          return await ownChildEnvironment(ferret, env);
+          return await ownChildEnvironment(ferret, env, refuseSubscriptionLogin);
         },
         ...(needer.permissions.profileSecrets === true
           ? {
@@ -578,20 +597,15 @@ export default implementDaemon(manifest, {
         sealedDocuments: new KernelSealedDocuments(key, kernel.clock),
         secretResolver,
       },
-      hooks: { 'ask.sources:input': inputs.askSource },
       subscribers: {
         'ferrets.changed': async ({ ferret, state, gone }) => {
           if (gone === true) ferretStates.set(ferret, 'gone');
           else if (state !== undefined) ferretStates.set(ferret, state);
           if (await ferretEnded(ferret as FerretId)) await inputs.service.sessionEnded(ferret);
         },
-        'asks.changed': async ({ ferret, askId, state }) => {
-          if (state !== 'closed') return;
-          const ask = await ctx.needs.asks.get({ ferret, id: askId });
-          if (ask?.source !== INPUT_ASK_SOURCE || ask.state !== 'closed' || ask.ferret === undefined) return;
-          // As today, only the request's current pending card is ended; our own final-card close is a no-op.
-          await inputs.service.cardDismissed(ask.ferret, askId as string as AgendaId);
-        },
+        // The owner's dismissal of an input card ends its request: a wake-up only, the truth is the answers feed.
+        'asks.v2.changed': async () => await inputs.drainAnswers(),
+        'asks.v2.answered': async () => await inputs.drainAnswers(),
       },
     };
   },

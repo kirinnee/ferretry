@@ -11,7 +11,7 @@ import type { StepUpClient } from '../../../../app/lib/step-up-client.ts';
 import type { PairingArrival, PairingSeed } from '../../../../app/lib/pairing.ts';
 import { toBase64Url } from '../../../../app/shell-grants.ts';
 import { daemonConnection } from '../../../../app/shell-pairing.ts';
-import { inlinePasskeyOffered } from '../../../../app/lib/inline-passkey-offer.ts';
+import { inlinePasskeyOffered, provideInlineUnlock } from '../../../../app/lib/inline-passkey-offer.ts';
 import { interact, mount, must } from '../../../support/app/dom.ts';
 
 const SEED: PairingSeed = { daemonUrl: 'https://daemon.example.test', daemonId: 'daemon-a', code: 'single-use' };
@@ -92,7 +92,7 @@ const pairedScreen = async (
           })}
     />,
   );
-  const pair = [...screen.container.querySelectorAll('button')].find(b => b.textContent?.includes('Pair this device'));
+  const pair = [...screen.container.querySelectorAll('button')].find(b => b.textContent === 'Connect');
   await interact(() => must(pair ?? null, 'the pair button').click());
   await interact(async () => await Promise.resolve());
   return screen;
@@ -103,9 +103,14 @@ describe('the first-passkey offer on the pairing-success screen', () => {
     const { client, paths } = machine(OPEN);
     const screen = await pairedScreen(client);
     try {
-      expect(screen.container.textContent).toContain('Connected');
+      // No Connected page: the offer is its own page, and the success is a toast on the page after it.
+      expect(screen.container.querySelector('h1')?.textContent).toBe('Add a passkey');
       const offer = must(screen.container.querySelector('[data-first-passkey-offer]'), 'the offer');
-      expect(offer.textContent).toContain('7 minutes left');
+      // WHY, and what happens after the quick window; no bare countdown.
+      expect(offer.textContent).toContain('approve risky actions with your fingerprint or face');
+      expect(offer.textContent).toContain('about 7 minutes');
+      expect(offer.textContent).toContain('later in Settings');
+      expect(offer.textContent).not.toContain('minutes left');
 
       await interact(() =>
         (must(screen.container.querySelector('[data-first-passkey-add]'), 'the button') as HTMLElement).click(),
@@ -121,6 +126,8 @@ describe('the first-passkey offer on the pairing-success screen', () => {
   });
 
   it('A555 r7 should hold its machine while the button shows, so no unasked prompt pops over it, and let go once added', async () => {
+    // Another test file may have left an unlock provider behind: this card is proved with none to wait for.
+    const withdraw = provideInlineUnlock({ needed: async () => false, run: async () => undefined });
     const { client } = machine(OPEN);
     const screen = await pairedScreen(client);
     try {
@@ -129,11 +136,14 @@ describe('the first-passkey offer on the pairing-success screen', () => {
       await interact(() =>
         (must(screen.container.querySelector('[data-first-passkey-add]'), 'the button') as HTMLElement).click(),
       );
-      await interact(async () => await Promise.resolve());
+      // The ceremony resolves over a few microtask turns: wait for the card to say so, never for a count of them.
+      for (let turn = 0; turn < 50 && screen.container.querySelector('[data-first-passkey-added]') === null; turn += 1)
+        await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
       expect(screen.container.querySelector('[data-first-passkey-added]')).not.toBeNull();
       expect(inlinePasskeyOffered('daemon-a')).toBe(false);
     } finally {
       await screen.unmount();
+      withdraw();
     }
     expect(inlinePasskeyOffered('daemon-a')).toBe(false);
   });
@@ -189,8 +199,8 @@ describe('the first-passkey offer on the pairing-success screen', () => {
   });
 });
 
-describe('the passkey offer as a page (A565 shot 01 spacing)', () => {
-  it('draws one row of auto-width buttons, each at least 44 px tall with real padding, "Not now" beside the add button', async () => {
+describe('the passkey offer as a page in the step frame', () => {
+  it('has "Not now" as the footer\'s one quiet action and the add button in the body, in no inner card', async () => {
     const { client } = machine(OPEN);
     let moved = 0;
     const screen = await mount(
@@ -205,27 +215,96 @@ describe('the passkey offer as a page (A565 shot 01 spacing)', () => {
       await interact(async () => await Promise.resolve());
       const offer = must(screen.container.querySelector('[data-first-passkey-offer]'), 'the offer');
       const add = must(offer.querySelector('[data-first-passkey-add]'), 'the add button') as HTMLElement;
-      const notNow = must(offer.querySelector('[data-paired-continue]'), '"Not now" beside it') as HTMLElement;
+      const notNow = must(
+        screen.container.querySelector('[data-step-quiet]'),
+        '"Not now" in the footer',
+      ) as HTMLElement;
 
-      expect(notNow.parentElement).toBe(add.parentElement);
       expect(notNow.textContent).toBe('Not now');
-      // A real secondary button (bordered), never the borderless ghost that reads as bare text.
-      expect(notNow.getAttribute('data-variant')).toBeNull();
-      expect(notNow.classList.contains('kt-btn')).toBe(true);
-      for (const button of [add, notNow]) {
-        expect(button.className).toContain('min-h-[44px]');
-        expect(button.className).toContain('px-6');
-        expect(button.className).toContain('py-3');
-        expect(button.className).not.toContain('w-full');
-      }
-      expect(offer.className).toContain('px-6');
-      expect(offer.className).toContain('py-5');
-      // One "Not now" only: the quiet one that stands alone is gone while the offer shows.
-      expect(screen.container.querySelectorAll('[data-paired-continue]')).toHaveLength(1);
+      expect(screen.container.querySelector('[data-step-footer]')?.contains(notNow)).toBe(true);
+      expect(offer.contains(notNow)).toBe(false);
+      expect(add.className).not.toContain('w-full');
+      // No inner card (r11 O10 fix): the offer carries no border, fill or padding of its own.
+      for (const card of ['border', 'bg-surface-2', 'px-6', 'py-5', 'rounded-panel'])
+        expect(offer.className).not.toContain(card);
+      // The footer's own primary stays out of the way while the offer's button is the act.
+      expect(screen.container.querySelector('[data-step-next]')).toBeNull();
 
       await interact(() => notNow.click());
       expect(moved).toBe(1);
     } finally {
+      await screen.unmount();
+    }
+  });
+});
+
+describe('the unlock that follows "Passkey added" (S-11)', () => {
+  const pressAdd = async (screen: Awaited<ReturnType<typeof pairedScreen>>) => {
+    await interact(() =>
+      (must(screen.container.querySelector('[data-first-passkey-add]'), 'the button') as HTMLElement).click(),
+    );
+    await interact(async () => await Promise.resolve());
+  };
+
+  it('S-11 should say the unlock is the next step on the same card, keep holding the machine, and unlock from its own button', async () => {
+    const ran: string[] = [];
+    const withdraw = provideInlineUnlock({
+      needed: async () => true,
+      run: async daemon => {
+        ran.push(daemon.daemonId);
+        return undefined;
+      },
+    });
+    const screen = await pairedScreen(machine(OPEN).client);
+    try {
+      await pressAdd(screen);
+      await interact(async () => await Promise.resolve());
+      expect(screen.container.textContent).toContain('Passkey added. Touch it once more to unlock this device.');
+      // Held: the unlock gate raises no second modal over this card.
+      expect(inlinePasskeyOffered('daemon-a')).toBe(true);
+      await interact(() =>
+        (must(screen.container.querySelector('[data-passkey-unlock]'), 'the Unlock button') as HTMLElement).click(),
+      );
+      await interact(async () => await Promise.resolve());
+      expect(ran).toEqual(['daemon-a']);
+      expect(screen.container.querySelector('[data-passkey-unlocked]')).not.toBeNull();
+      expect(inlinePasskeyOffered('daemon-a')).toBe(false);
+    } finally {
+      withdraw();
+      await screen.unmount();
+    }
+  });
+
+  it('S-11 should show the failure sentence and keep the Unlock button when the unlock did not finish', async () => {
+    const withdraw = provideInlineUnlock({ needed: async () => true, run: async () => 'The passkey did not finish.' });
+    const screen = await pairedScreen(machine(OPEN).client);
+    try {
+      await pressAdd(screen);
+      await interact(async () => await Promise.resolve());
+      await interact(() =>
+        (must(screen.container.querySelector('[data-passkey-unlock]'), 'the Unlock button') as HTMLElement).click(),
+      );
+      await interact(async () => await Promise.resolve());
+      expect(screen.container.textContent).toContain('The passkey did not finish.');
+      expect(screen.container.querySelector('[data-passkey-unlock]')).not.toBeNull();
+      expect(inlinePasskeyOffered('daemon-a')).toBe(true);
+    } finally {
+      withdraw();
+      await screen.unmount();
+    }
+  });
+
+  it('S-11 should draw the plain line and let go of the machine when it does not unlock on opening', async () => {
+    const withdraw = provideInlineUnlock({ needed: async () => false, run: async () => undefined });
+    const screen = await pairedScreen(machine(OPEN).client);
+    try {
+      await pressAdd(screen);
+      await interact(async () => await Promise.resolve());
+      expect(screen.container.textContent).toContain('Passkey added. This device can confirm changes on this machine.');
+      expect(screen.container.querySelector('[data-passkey-unlock]')).toBeNull();
+      expect(inlinePasskeyOffered('daemon-a')).toBe(false);
+    } finally {
+      withdraw();
       await screen.unmount();
     }
   });

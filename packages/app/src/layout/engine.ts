@@ -25,6 +25,11 @@ export interface PanelRef {
   readonly id: string;
   readonly slot: string;
   readonly order: number;
+  /**
+   * A panel of a plugin whose client half was FETCHED from this daemon: drawn as a sealed frame (`loading/panels.tsx`), not as
+   * a compiled view. Never set by the layout engine; it comes only from the daemon's own verified plugin list.
+   */
+  readonly walled?: true;
 }
 
 export interface Views {
@@ -45,7 +50,7 @@ export function viewsOf(surfaces: readonly SurfaceEntry[]): Views {
         plugin: entry.id,
         id: screen.id,
         path: screen.path,
-        label: screen.nav?.label ?? entry.title,
+        label: screen.nav?.label ?? screen.title ?? entry.title,
         ...(screen.nav?.icon === undefined ? {} : { icon: screen.nav.icon }),
         ...(screen.nav === undefined ? {} : { navOrder: screen.nav.order }),
         ...(screen.chrome === undefined ? {} : { chrome: screen.chrome }),
@@ -88,6 +93,7 @@ export interface FramePlan {
   readonly nav: {
     readonly side: ResolvedLayout['nav']['side'];
     readonly style: ResolvedLayout['nav']['style'];
+    readonly labels: ResolvedLayout['nav']['labels'];
     readonly entries: readonly NavEntry[];
   };
   readonly top: readonly string[];
@@ -100,6 +106,8 @@ export interface FramePlan {
   readonly density: ResolvedLayout['density'];
   /** The panels a slot shows, in order. */
   panels(slot: string): readonly PanelRef[];
+  /** What the layout NAMES for this slot (panel ids, in its order), or `undefined` when it names none: a named slot shows exactly its list. */
+  named(slot: string): readonly string[] | undefined;
 }
 
 /** The shell item the catalog offers: Settings is a place every layout may keep, hide or move. */
@@ -194,10 +202,11 @@ export function planFrame(layout: ResolvedLayout, views: Views): FramePlan {
   }
   return {
     layoutId: layout.id,
-    nav: { side: layout.nav.side, style: layout.nav.style, entries },
+    nav: { side: layout.nav.side, style: layout.nav.style, labels: layout.nav.labels, entries },
     top: layout.top,
     side: { show: layout.side.show, holds: side, at: layout.side.at ?? 'right' },
     density: layout.density,
     panels: slot => chosen.get(slot) ?? views.panels.get(slot) ?? [],
+    named: slot => layout.panels[slot],
   };
 }

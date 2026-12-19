@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   type BROWSER_PROXY_SCHEMES,
   BrowserActorKindSchema,
+  BrowserIdentityKeySchema,
   BROWSER_MAX_PAGE_ID_LENGTH,
   BrowserPageStateSchema,
   BrowserProfileKindSchema,
@@ -173,11 +174,13 @@ export const BrowserPageSummarySchema = z.object({
   /**
    * An INCOGNITO page: its own throwaway browser context — its own cookies and storage, nothing shared
    * with the machine's agent profile or with any other page — discarded when it closes or its session
-   * ends. Absent means the page uses the shared agent profile.
+   * ends. Explicit false attests the shared agent profile; absent means the context is unknown.
    */
-  incognito: z.literal(true).optional(),
+  incognito: z.boolean().optional(),
   /** The page that opened this one, when it is a popup. */
   openerId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH).optional(),
+  /** The browser identity whose Chrome holds the page (its own profile, sign-ins and proxy). Told by the daemon; absent only on a status that predates identities. */
+  identity: BrowserIdentityKeySchema.optional(),
   /** The page appears to be asking the person to prove they are human. Absent when nothing was seen. */
   challenge: BrowserChallengeSchema.optional(),
   /**
@@ -442,6 +445,27 @@ export const BrowserActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('human-activity'), kind: z.enum(['pointer', 'keyboard', 'paste']) }),
 ]);
 export type BrowserAction = z.infer<typeof BrowserActionSchema>;
+
+/**
+ * THE ONE VIEWER A SCREEN IS. The DAEMON mints a random id when a display stream attaches and tells the stream it is
+ * (`BrowserStreamHelloSchema`, a text frame sent as it opens); the screen then sends it as this query parameter on its
+ * status reads and toolbar acts, so the page it shows is its own: switching tabs in one pane moves no other pane. The id
+ * is only ever the daemon's to give and is bound to the caller whose stream it is, so another caller presenting it is
+ * refused like an id nobody holds. It lives exactly as long as its stream; a call that sends none is the session's own
+ * view (`fy browser`, a screen whose stream is not up yet).
+ */
+export const BROWSER_VIEWER_QUERY = 'viewer';
+export const BROWSER_MAX_VIEWER_ID_LENGTH = 64;
+/** Letters, digits, `-` and `_` only: the id is a key in the daemon's memory and never a path or a command. */
+export const BrowserViewerIdSchema = z
+  .string()
+  .min(1)
+  .max(BROWSER_MAX_VIEWER_ID_LENGTH)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+
+/** The one text frame the daemon sends down a display stream: who this stream is, for the calls that name its screen. */
+export const BrowserStreamHelloSchema = z.object({ viewer: BrowserViewerIdSchema }).strict();
+export type BrowserStreamHello = z.infer<typeof BrowserStreamHelloSchema>;
 
 const BrowserResultPageSchema = BrowserPageSnapshotSchema.safeExtend({
   actedPageId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH).optional(),

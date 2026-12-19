@@ -8,6 +8,9 @@
  * there to answer an UNATTENDED agent: Claude's `--disallowed-tools=AskUserQuestion` (withheld from every ferret,
  * owner !A527) and Codex's `--no-alt-screen`.
  *
+ * It also refuses `pkill` and `killall` in every agent runtime (E176), in each harness's own settings
+ * and not by a hook: Claude's `permissions.deny` in the overlay below, Codex's forbidden prefix rules in its `rules/` folder.
+ *
  * It also puts the Ferretry tools in every agent runtime — the `fy mcp serve` MCP server, through which
  * an agent drives terminals and browser pages by name — and a short instruction saying they exist and
  * how names work (`--mcp-config` and `--append-system-prompt` for Claude; `mcp_servers.ferretry` and
@@ -22,11 +25,11 @@
  *
  * - Every agent launch names its permission mode EXPLICITLY. Claude 2.1.296 made `auto` its default,
  *   so leaving the flag off would hand the choice to whichever version is installed.
- * - Codex's trust override is the TOML inline table `-c projects={"<cwd>"={trust_level="trusted"}}`.
- *   The design's dotted spelling makes the quotes part of the key and does not work. The table
- *   MERGES with `config.toml`'s own `projects`, so it names the launch folder alone — which also
- *   keeps a launch in a subdirectory of a Git repository from the prompt whose yes trusts the whole
- *   repository. From 0.160 Codex no longer asks about a folder with NO project marker and instead
+ * - Codex's trust override is the TOML inline table `-c projects={"<cwd>"={trust_level="trusted"},"<parent>"={trust_level="untrusted"},…}`
+ *   (the Codex plugin's `codexProjectTrustOverride`). The design's dotted spelling makes the quotes part of the key and does
+ *   not work. The table MERGES with `config.toml`'s own `projects`: it trusts the launch folder, which keeps a launch in a
+ *   subdirectory of a Git repository from the prompt whose yes trusts the whole repository, and marks every folder above it
+ *   untrusted so a host-imported trust of the repository's top loads no project file but the launch folder's own. From 0.160 Codex no longer asks about a folder with NO project marker and instead
  *   starts it on workspace-write with granular approvals; the explicit `approval_policy` and
  *   `sandbox_mode` below (and the trust entry, either alone) keep that default off, so an agent starts
  *   in the mode the machine chose on 0.145 and 0.163 alike (`tests/contract/codex-launch.test.ts`).
@@ -75,9 +78,18 @@ import {
   sameSettingsValue,
   settingsKey,
 } from './layering.ts';
-import { FERRETRY_MCP_ARGS, FERRETRY_MCP_SERVER } from '../../../contract/tools-server.ts';
-import type { AgentPermissions } from './schema.ts';
+import type { KitAgentPermissions, RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
+import { FERRETRY_MCP_SERVER, tomlString } from '../../../contract/tools-server.ts';
+import { unsupportedHarnessSentence } from '../../../contract/harness-words.ts';
+import { harnessKeyOfKind, kindOf } from '../harness-kind.ts';
 import { AGENDA_ENV, HYPERMEDIA_ENV, PACK_ENV, PASSIVE_LEARNING_ENV, SESSION_MODE_ENV } from './pane-contract.ts';
+
+/** The permission mode a fixed layer is built for: the harness's own file says it, never the machine. */
+export type AgentPermissions = KitAgentPermissions;
+
+/** The mode a harness's own config file says now (`permissionMode`), `skip` when its kit says none. One reading for every launch fact. */
+export const permissionModeOf = (kit: Pick<RuntimesHarnessKit, 'permissionMode'> | undefined): AgentPermissions =>
+  kit?.permissionMode?.() ?? 'skip';
 
 /** What one fixed-layer entry is for, as the read-only lock shows it. */
 type FixedEntryPurpose =
@@ -118,13 +130,16 @@ export interface FixedLayer {
    * it and passes `--settings <file>` after {@link FixedLayer.args}.
    */
   readonly claudeSettingsOverlay?: SettingsObject;
+  /** Codex only: the text of the home's {@link CODEX_KILL_RULES_FILE}, a rules file the harness reads itself (E176). */
+  readonly codexRules?: string;
   /** Claude only: the keys re-asserted into the config directory's `.claude.json` before launch. */
   readonly claudeJson?: SettingsObject;
 }
 
 /** Why an agent runtime cannot be launched as asked. */
 interface FixedLayerRefusal {
-  readonly kind: 'claude-auto-mode-unsupported';
+  /** `harness-unsupported` when a harness's plugin gives no layer; otherwise the plugin's own word (Claude: `claude-auto-mode-unsupported`). */
+  readonly kind: string;
   readonly message: string;
 }
 
@@ -132,29 +147,22 @@ export type FixedLayerResult =
   | { readonly ok: true; readonly layer: FixedLayer }
   | { readonly ok: false; readonly refusal: FixedLayerRefusal };
 
-export type FixedLayerInput =
-  | {
-      readonly harness: 'claude';
-      readonly agentPermissions: AgentPermissions;
-      /** The folder the agent is launched in. */
-      readonly cwd: string;
-      /** Whether the installed Claude accepts `--permission-mode auto` (O4). */
-      readonly acceptsAutoPermissionMode: boolean;
-      /** The `fy` executable the tools server runs as. */
-      readonly fyCommand: string;
-    }
-  | {
-      readonly harness: 'codex';
-      readonly agentPermissions: AgentPermissions;
-      readonly cwd: string;
-      readonly fyCommand: string;
-    };
+export interface FixedLayerInput {
+  readonly harness: HarnessKind;
+  readonly agentPermissions: AgentPermissions;
+  /** The folder the agent is launched in. */
+  readonly cwd: string;
+  /** The `fy` executable the tools server runs as. */
+  readonly fyCommand: string;
+  /** Whether the installed harness accepts `--permission-mode auto` (O4); only a harness that asks reads it. */
+  readonly acceptsAutoPermissionMode?: boolean;
+}
 
-/** Claude's spelling of each Agent permissions choice (§3.6). */
-const CLAUDE_PERMISSION_MODES: Readonly<Record<AgentPermissions, string>> = {
-  auto: 'auto',
-  skip: 'bypassPermissions',
-};
+/** The Codex home file the kill-deny rules (Codex's plugin writes their text, `rules` of its fixed layer) are written to (beside `default.rules`, which Codex keeps for itself). */
+export const CODEX_KILL_RULES_FILE = 'rules/ferretry.rules';
+
+/** A TOML basic string, as a `-c` override spells one (the one spelling, in the contract); Runtimes' wrapper and the person's own instruction use it too. */
+export { tomlString };
 
 /**
  * The one-time screens Claude records as SEEN in a config directory's `.claude.json`, each a dialog
@@ -178,31 +186,6 @@ export const CLAUDE_PROMPTS_SEEN = {
 } as const;
 
 /**
- * Codex's `[notice]` keys that hide a one-shot prompt, read off codex-cli 0.156.1's `Notice` table.
- * Every one is a boolean "hide it"; `fast_default_opt_out` and `model_migrations` are choices rather
- * than hides, so they are left alone.
- */
-export const CODEX_HIDDEN_NOTICES: readonly string[] = [
-  'hide_full_access_warning',
-  'hide_world_writable_warning',
-  'hide_rate_limit_model_nudge',
-  'hide_gpt5_1_migration_prompt',
-  'hide_gpt-5.1-codex-max_migration_prompt',
-];
-
-/** The `-c notice={…}` inline table hiding every {@link CODEX_HIDDEN_NOTICES}. */
-export const codexNoticeOverride = (): string =>
-  `notice={${CODEX_HIDDEN_NOTICES.map(key => `${/^[A-Za-z0-9_-]+$/.test(key) ? key : tomlString(key)}=true`).join(',')}}`;
-
-/** Codex's spelling of each Agent permissions choice (§3.6). */
-const CODEX_PERMISSIONS: Readonly<
-  Record<AgentPermissions, { readonly approvalPolicy: string; readonly sandboxMode: string }>
-> = {
-  auto: { approvalPolicy: 'on-request', sandboxMode: 'workspace-write' },
-  skip: { approvalPolicy: 'never', sandboxMode: 'danger-full-access' },
-};
-
-/**
  * Owner !A527 (was O3): the tool that asks a question is withheld from EVERY agent ferret, an interactive one
  * included, so none stops on a form only the pane shows; it asks through the agenda. The wrapper
  * (`../wrappers.ts`) applies the flag at exec time.
@@ -216,34 +199,10 @@ export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
  */
 export const CODEX_QUESTIONS_OFF_OVERRIDE = 'features.default_mode_request_user_input=false';
 
-/** Claude's "start Remote Control in every session" preference. */
-const CLAUDE_REMOTE_CONTROL_KEY = 'remoteControlAtStartup';
-
 /** The launch variable naming a ferret's mode (`interactive` or `auto`); written by the daemon at creation. */
 export { SESSION_MODE_ENV };
 
 export const CODEX_NO_ALT_SCREEN_FLAG = '--no-alt-screen';
-
-const CARRIED_FLAGS: ReadonlySet<string> = new Set([CLAUDE_NO_QUESTIONS_FLAG, CODEX_NO_ALT_SCREEN_FLAG]);
-
-/**
- * The variables the tools server needs from the agent's environment: where the daemon is, and the
- * agent session's own credential — the one thing that tells the daemon which session is calling, and
- * the whole of the server's authority. NOT `FY_TOKEN`: the host's admin token is no part of it. Codex
- * hands a stdio server only a short default list, so these are named for it; Claude hands it the whole
- * environment, so its entry blanks `FY_TOKEN` instead.
- *
- * The credential travels under both its names: `FY_SESSION_TOKEN` is the documented one the server
- * presents as its bearer, and `FY_SESSION_BOARD_CAPABILITY` is kept for one release so a server from
- * before the rename still finds it.
- */
-export const FERRETRY_MCP_ENV_VARS: readonly string[] = [
-  'FY_HOME',
-  'FY_URL',
-  'FY_SESSION_ID',
-  'FY_SESSION_TOKEN',
-  'FY_SESSION_BOARD_CAPABILITY',
-];
 
 /**
  * THE PER-FERRET SECTIONS of the appended system prompt: hypermedia ({@link HYPERMEDIA_ENV}), Pack mode
@@ -274,35 +233,34 @@ export { PASSIVE_LEARNING_ENV };
  * (see {@link PASSIVE_LEARNING_ENV}). A ferret switched while running learns it at its next launch;
  * nothing is sent to it.
  *
- * The markup it teaches is the `fy-render` fence (docs/fy-render.md), and docs/hypermedia.md is the
- * contract that quotes this text verbatim.
+ * The markup it teaches is Markdown with rich parts (docs/hypermedia.md), and the `fy-render` fence for pictures and
+ * media (docs/fy-render.md); docs/hypermedia.md is the contract that quotes this text verbatim.
  */
 export { HYPERMEDIA_ENV };
 
 /**
- * The hypermedia teaching. Short on purpose — it is in every prompt, so only mermaid, svg and html are taught
- * whole; chart keeps one line and every other type is one `render guide <type>` away. Its second line is the
- * owner's explainer rule (2026-11-04: "for explainers, make sure its ADHD Firendly (make sure you say that) and user hypermeida to
- * walk user through things", "give example to illustrate your points etc"). docs/hypermedia.md quotes it.
+ * The hypermedia teaching. Short on purpose — it is in every prompt (at most 20 lines), so it names the part fences, the
+ * `fy-render` fence with its types and the reference sigils once, and every spec is one `render guide <part>` away;
+ * the check an agent can run before sending is `render check`. It teaches ONLY what the app draws today: the Durian parts
+ * H4 landed (terminal, filetree, editor, tierlist, alignment, mermaid, animation 2D and 3D, tabs, accordion) and the
+ * fy-render types. Durian's `chart` fence and the `codewalk` are held as code, so they are NOT taught: a chart is the
+ * fy-render chart (`tests/unit/app/hypermedia/teaching-examples.test.tsx` in the conversation plugin fails a teaching the
+ * app does not draw). Its second line is the owner's explainer rule (2026-11-04: "for explainers,
+ * make sure its ADHD Firendly (make sure you say that) and user hypermeida to walk user through things", "give example
+ * to illustrate your points etc"). docs/hypermedia.md quotes it, and its `## Guide for agents` section is what
+ * `render guide` prints.
  */
 export const HYPERMEDIA_INSTRUCTION = (fy: string): string =>
   [
-    'Hypermedia: to teach, explain or compare anything not simple (a flow, a design, a change), show it, not just say it. Inline: never publish a page or link unless asked.',
+    'Hypermedia: to teach, explain or compare anything not simple, show it, not just say it. Inline: never publish a page or link unless asked.',
     'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point. Make it interactive: a visual the reader changes (sliders, toggles) that redraws live, no steppers; gentle motion (prefers-reduced-motion).',
-    'A fence whose info string is exactly fy-render: `type: <type>`, `alt: <one line>`, `---`, then the payload.',
+    'Write Markdown. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid, ```animation (`3d` after it: 3D); `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); :::tabs and :::accordion; `:::human` is for people, `:::llm` after a part for another agent.',
     '- mermaid: flowchart TB, sequenceDiagram, …: top-down, short labels; auto-themed: no %%{init}%% or colours.',
-    '- svg: one self-contained <svg> (CSS animation ok); no script, foreignObject or links.',
-    '- html: a fragment, inline CSS and <script> (isolated); no network; transparent, theme-token colours.',
-    `- chart: JSON/YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; full spec: \`${fy} render guide chart\`.`,
-    `- task, board (live tasks), map, image, video, audio, pdf: \`${fy} render guide <type>\`.`,
-    '```fy-render',
-    'type: mermaid',
-    'alt: Request flow',
-    '---',
-    'flowchart TB',
-    '  Phone --> Relay --> Daemon',
-    '```',
-    'Renders in chat, agenda tabs, tasks; never in repo files, docs, commits, PRs.',
+    '- Charts, svg, interactive html, maps, media, live tasks: a fence whose info string is exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.',
+    '- chart (fy-render only; a part named chart is shown as code): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.',
+    'References are plain text, never links: `:agent @file &F12 ^A3 /skill $skill %terminal:dev %browser:app`.',
+    `Every spec: \`${fy} render guide <part>\`. Before sending, run \`${fy} render check <file|->\`: prints \`line N: …\` per problem; exit 1 on error.`,
+    "Draws in chat and the ferret's Queue panel; agenda, tasks, Board, PRs, All queues show code; never in files, docs, commits.",
   ].join('\n');
 
 /**
@@ -352,48 +310,24 @@ export const FERRET_SECTIONS = (fy: string): readonly FerretSection[] => [
 
 /** The built-in instruction: the tools exist, and how names work. Short on purpose — it is in every prompt. */
 export const AGENT_TOOLS_INSTRUCTION =
-  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code) and the surface unreadable ~2 min after. The input flags any risk; still ask. Use plain for a username, email, y/N, code for a 2FA/email code: you see both. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never solve captchas, create passkeys, spoof a browser or identity, or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, rebase your own branch onto the latest base (`git fetch && git rebase origin/<base>`) and push with `--force-with-lease`; never rewrite main, a release or integration branch, or a branch another PR stacks on: merge the base into those.";
+  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code). The input flags any risk; still ask. Use plain for a username, email, y/N, code for a 2FA/email code: you see both. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never create passkeys or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, rebase your own branch onto the latest base (`git fetch && git rebase origin/<base>`) and push with `--force-with-lease`; never rewrite main, a release or integration branch, or a branch another PR stacks on: merge the base into those.";
 
-/** Claude's `--mcp-config` document for the tools server: a JSON string, so no file has to exist. */
-export const claudeToolsConfig = (fyCommand: string): SettingsObject => ({
-  mcpServers: {
-    [FERRETRY_MCP_SERVER]: {
-      type: 'stdio',
-      command: fyCommand,
-      args: [...FERRETRY_MCP_ARGS],
-      // Claude passes a stdio server the agent's whole environment; the admin token must not be in it.
-      env: {
-        FY_TOKEN: '',
-      },
-    },
-  },
-});
+/**
+ * The launch variable the Browsers plugin writes from its ONE stealth switch (`1` stealth is on in effect, `0` it is not).
+ * It picks the words of the `browser` section: one switch drives both what the browser does and what the pane is told.
+ */
+export const BROWSER_STEALTH_ENV = 'FY_BROWSER_STEALTH';
 
-/** Codex's `mcp_servers.ferretry` table for the tools server. */
-export const codexToolsServer = (fyCommand: string): SettingsObject => ({
-  command: fyCommand,
-  args: [...FERRETRY_MCP_ARGS],
-  env_vars: [...FERRETRY_MCP_ENV_VARS],
-});
-
-/** A TOML array of basic strings, for a `-c` override. */
-const tomlArray = (values: readonly string[]): string => `[${values.map(tomlString).join(',')}]`;
-
-/** A TOML basic string: what a `-c` override needs to carry any folder path. */
-export function tomlString(value: string): string {
-  const escaped = [...value]
-    .map(character => {
-      if (character === '\\') return '\\\\';
-      if (character === '"') return '\\"';
-      const code = character.codePointAt(0) as number;
-      return code < 0x20 || code === 0x7f ? `\\u${code.toString(16).padStart(4, '0')}` : character;
-    })
-    .join('');
-  return `"${escaped}"`;
-}
-
-/** The measured Codex trust override for one folder: a TOML inline table, never a dotted key. */
-export const codexTrustOverride = (cwd: string): string => `projects={${tomlString(cwd)}={trust_level="trusted"}}`;
+/**
+ * The `browser` section, said to every ferret (never left out): the words a launch gets while stealth is off (`off`, the
+ * rule as it always read: also what a wrapper run by hand, or a variable that is not `1`, says) and while it is on (`on`:
+ * the browser clears checks and captchas itself, so the ferret must not). "Never create passkeys" and "never spend
+ * money unattended" are not here: they stay in the always-on tools section.
+ */
+export const BROWSER_INSTRUCTION = {
+  off: 'Never solve captchas, spoof a browser or identity.',
+  on: "On the owner's identities the browser passes bot checks and solves token checks (Turnstile, reCAPTCHA, hCaptcha) itself. You may try a simple picture puzzle shown in the page yourself; never use outside tools or services to solve or bypass a check, and never change the browser's identity. If a check stays, ask the owner (browser_ask_owner).",
+} as const;
 
 const entry = (
   purpose: FixedEntryPurpose,
@@ -401,9 +335,6 @@ const entry = (
   path: readonly string[],
   value: unknown,
 ): FixedEntry => ({ purpose, target, path, key: target === 'launch' ? path.join(' ') : settingsKey(path), value });
-
-const AUTO_MODE_REFUSAL =
-  "Claude Code on this machine does not accept Auto mode (--permission-mode auto), so Ferretry won't launch this agent runtime. Update Claude Code, or switch this machine's Agent permissions to Skip all permission checks.";
 
 /**
  * Changing Ferretry's own settings — the short form of the "Set up Ferretry" skill. The whole skill is
@@ -423,16 +354,17 @@ export { AGENDA_ENV };
 /**
  * The Agenda mode teaching. Short on purpose — it is in every prompt that turns it on. It teaches the model first
  * (what an agenda is, the three-part test, search-check-open, the states, the tabs as the live document rewritten
- * whole on every update with the chat as its log, tabs holding any kind of content, splitting, chat discussion),
- * then the commands that open, answer, rest, log, split and merge one (docs/pack-mode.md records their budget). It
+ * whole on every update with the chat as its log, tabs holding any kind of content, chat discussion),
+ * then the commands that open, read, change, answer and close one (`add`, `show` and `show --yaml`, `patch`, `answer`, `ls`, `done`: the verbs 5.0 has;
+ * docs/pack-mode.md records their budget). It
  * teaches no item type: the tabs hold any kind of content (the owner, 2026-11-04: "now agenda doesn't have a "main"
  * type any more"), so the stage chain is the daemon's and `--stage`'s help, not the prompt's.
  */
 export const AGENDA_INSTRUCTION = (fy: string): string =>
   [
-    `Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (\`${fy} search\`): none fits→open, else closest. \`split\` misfits, \`merge\` items that share.`,
+    `Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (\`${fy} search\`): none fits→open, else closest. \`ls\`, \`show <id>\` read them.`,
     `Open: \`${fy} agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"\`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (\`--term X=meaning\`); short points, answer first, no headings. ${AGENDA_SHAPE_LINE} \`--blocking\`=stuck, \`--will-block\`=later, \`--by <time>\`.`,
-    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`answer <id> "…"\` returns it. \`rest <id> --why …\`=working. Every update: \`show <id> --yaml\` whole, rewrite all that's stale (premise, context, ask, options, kind, still-open, each tab), then \`patch <id> --file f\`; chat points there. Tabs hold any kind (to-dos, steps, explainers), one each, serial stays one, kept there. Only you mark it \`done\` when nothing's left. Chat: \`log <id> --reply|--rest\` logs their words verbatim; link it; unsure→closest, say so.`,
+    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`answer <id> "…"\` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: \`show <id> --yaml > f\`, edit, \`patch <id> --file f\` (stale→show). Merge: \`done <from> --reason "merged into ^A<to>"\`, \`patch <to> --file\`. Owner's words VERBATIM in tab \`Conversation\`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→\`History\`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark \`done\` when nothing's left.`,
     'Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.',
   ].join('\n');
 
@@ -445,13 +377,13 @@ export const AGENDA_INSTRUCTION = (fy: string): string =>
 export const SUB_FERRET_ENV = 'FY_SUB_FERRET';
 
 /**
- * What a sub-ferret is told in place of the notify, board and agenda rules. Two lines on purpose. The one card edit a
- * sub-ferret may make is its card's `status` (the owner: "sub-ferrets and ferrets should update them!").
+ * What a sub-ferret is told in place of the notify and agenda rules: how it reports to its lead. Its task lines (the one
+ * task edit it may make, the owner: "sub-ferrets and ferrets should update them!") are Board's own helper instruction
+ * (`plugins/board/instructions/board-helper.md`), so they are given only while Board is on.
  */
 export const SUB_FERRET_INSTRUCTION = (fy: string): string =>
   [
     `Sub-ferret: you were started by a lead ferret. Never raise agenda items or notify the owner; message your lead (\`${fy} send <lead-callsign> "<message>"\`) only for a result, a blocker or a decision it must make. Label every send: \`--kind blocker\` (stuck until answered; at once), \`--kind action\` (default; to do; batched a minute), \`--kind fyi\` (rarely; no action; at the receiver's turn end). Only a password, code or approval the daemon asks for reaches the owner from you.`,
-    `With a task: each step, \`${fy} task show <id> --yaml\`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then \`${fy} task patch <id> --file f\`; \`${fy} task note\` adds history. Link your PR \`${fy} task link <id> --pr <url>\` (or \`--branch\`); it moves itself (start, PR, merge, \`${fy} signal done\`). Lead's task? \`${fy} task claim <id>\`, don't ask. No task? Make none.`,
   ].join('\n');
 
 /**
@@ -507,6 +439,8 @@ export function instructionDigest(text: string): string {
 export function launchInstructions(fy: string, env: Readonly<Record<string, string>>): SessionLaunchInstructions {
   const mode = env[SESSION_MODE_ENV] === 'interactive' ? 'interactive' : 'auto';
   const subFerret = env[SUB_FERRET_ENV] === '1';
+  // Never left out: only its words follow the switch (a variable that is not `1` says the `off` words).
+  const browser = env[BROWSER_STEALTH_ENV] === '1' ? BROWSER_INSTRUCTION.on : BROWSER_INSTRUCTION.off;
   return {
     sections: [
       ...ALWAYS_ON_SECTIONS(fy, subFerret).map(section => ({
@@ -514,6 +448,7 @@ export function launchInstructions(fy: string, env: Readonly<Record<string, stri
         chars: section.text.length,
         digest: instructionDigest(section.text),
       })),
+      { id: 'browser' as const, chars: browser.length, digest: instructionDigest(browser) },
       ...FERRET_SECTIONS(fy)
         .filter(section => env[section.env] === '1' && !(subFerret && section.unlessEnv === SUB_FERRET_ENV))
         .map(section => {
@@ -533,97 +468,68 @@ export { TOOLS_SERVER_INSTRUCTIONS } from './pane-contract.ts';
 /** The binary's name, as an instruction names it: the last segment of the command a wrapper runs. */
 export const binaryName = (fyCommand: string): string => fyCommand.split('/').pop() || fyCommand;
 
-/** The fixed layer for an agent runtime of `input.harness`, or the reason it cannot launch (O4). */
-export function fixedLayerFor(input: FixedLayerInput): FixedLayerResult {
-  const { agentPermissions, cwd, fyCommand } = input;
-  const instruction = AGENT_BASE_INSTRUCTION(binaryName(fyCommand));
-  if (input.harness === 'claude') {
-    if (agentPermissions === 'auto' && !input.acceptsAutoPermissionMode) {
-      return { ok: false, refusal: { kind: 'claude-auto-mode-unsupported', message: AUTO_MODE_REFUSAL } };
-    }
-    const mode = CLAUDE_PERMISSION_MODES[agentPermissions];
-    const skip = agentPermissions === 'skip';
-    const entries = [
-      entry('permission-mode', 'settings', ['permissions', 'defaultMode'], mode),
-      ...(skip ? [entry('skip-prompt', 'settings', ['skipDangerousModePermissionPrompt'], true)] : []),
-      entry('trust', 'claude-json', ['projects', cwd, 'hasTrustDialogAccepted'], true),
-      entry('onboarding', 'claude-json', ['hasCompletedOnboarding'], true),
-      entry('remote-control', 'settings', [CLAUDE_REMOTE_CONTROL_KEY], false),
-      ...Object.entries(CLAUDE_PROMPTS_SEEN).map(([key, value]) =>
-        entry('one-time-prompts', 'claude-json', [key], value),
-      ),
-      ...(skip ? [] : [entry('skip-prompt', 'settings', ['skipAutoPermissionPrompt'], true)]),
-      entry('no-questions', 'launch', [CLAUDE_NO_QUESTIONS_FLAG], true),
-      entry('tools', 'launch', ['--mcp-config'], claudeToolsConfig(fyCommand)),
-      entry('instructions', 'launch', ['--append-system-prompt'], instruction),
-    ];
+/**
+ * The fixed layer for an agent runtime of `input.harness`, or the reason it cannot launch (O4). `kits` is what each
+ * harness's own plugin hands Runtimes: a harness's layer is its plugin's, so a runtime whose plugin gives no layer is
+ * refused by name and never handed another harness's answer. Runtimes adds only the words every agent is told.
+ */
+export function fixedLayerFor(
+  input: FixedLayerInput,
+  kits: ReadonlyMap<HarnessKind, RuntimesHarnessKit> | undefined,
+): FixedLayerResult {
+  const harness = kindOf(input.harness);
+  const kit = kits?.get(harness);
+  if (kit?.fixedLayer === undefined)
     return {
-      ok: true,
-      layer: {
-        harness: 'claude',
-        agentPermissions,
-        entries,
-        // Both in their `=` spelling: `--mcp-config` takes several values, and a bare one would swallow
-        // the arguments after it — the prompt included.
-        args: [
-          '--permission-mode',
-          mode,
-          CLAUDE_NO_QUESTIONS_FLAG,
-          `--mcp-config=${JSON.stringify(claudeToolsConfig(fyCommand))}`,
-          `--append-system-prompt=${instruction}`,
-        ],
-        // The mode is named HERE too: the overlay is the flag settings source, and a mode named by one
-        // is what keeps the auto-default dialog away (see the header).
-        claudeSettingsOverlay: {
-          permissions: { defaultMode: mode },
-          [CLAUDE_REMOTE_CONTROL_KEY]: false,
-          ...(skip ? { skipDangerousModePermissionPrompt: true } : { skipAutoPermissionPrompt: true }),
-        },
-        claudeJson: {
-          hasCompletedOnboarding: true,
-          ...CLAUDE_PROMPTS_SEEN,
-          projects: { [cwd]: { hasTrustDialogAccepted: true } },
-        },
-      },
+      ok: false,
+      refusal: { kind: 'harness-unsupported', message: unsupportedHarnessSentence(harnessKeyOfKind(harness)) },
     };
-  }
-  const { approvalPolicy, sandboxMode } = CODEX_PERMISSIONS[agentPermissions];
-  return {
-    ok: true,
-    layer: {
-      harness: 'codex',
-      agentPermissions,
-      entries: [
-        entry('permission-mode', 'settings', ['approval_policy'], approvalPolicy),
-        entry('permission-mode', 'settings', ['sandbox_mode'], sandboxMode),
-        entry('trust', 'settings', ['projects', cwd, 'trust_level'], 'trusted'),
-        entry('no-alt-screen', 'launch', [CODEX_NO_ALT_SCREEN_FLAG], true),
-        ...CODEX_HIDDEN_NOTICES.map(key => entry('one-time-prompts', 'settings', ['notice', key], true)),
-        entry('tools', 'settings', ['mcp_servers', FERRETRY_MCP_SERVER], codexToolsServer(fyCommand)),
-        entry('instructions', 'settings', ['developer_instructions'], instruction),
-      ],
-      args: [
-        '-c',
-        `approval_policy=${tomlString(approvalPolicy)}`,
-        '-c',
-        `sandbox_mode=${tomlString(sandboxMode)}`,
-        '-c',
-        codexTrustOverride(cwd),
-        CODEX_NO_ALT_SCREEN_FLAG,
-        '-c',
-        codexNoticeOverride(),
-        '-c',
-        `mcp_servers.${FERRETRY_MCP_SERVER}.command=${tomlString(fyCommand)}`,
-        '-c',
-        `mcp_servers.${FERRETRY_MCP_SERVER}.args=${tomlArray(FERRETRY_MCP_ARGS)}`,
-        '-c',
-        `mcp_servers.${FERRETRY_MCP_SERVER}.env_vars=${tomlArray(FERRETRY_MCP_ENV_VARS)}`,
-        '-c',
-        `developer_instructions=${tomlString(instruction)}`,
-      ],
-    },
+  const { agentPermissions, cwd, fyCommand } = input;
+  const result = kit.fixedLayer({
+    agentPermissions,
+    cwd,
+    fyCommand,
+    acceptsAutoPermissionMode: input.acceptsAutoPermissionMode ?? false,
+    instruction: AGENT_BASE_INSTRUCTION(binaryName(fyCommand)),
+  });
+  if (!result.ok) return result;
+  const { layer } = result;
+  const made: FixedLayer = {
+    harness,
+    agentPermissions,
+    entries: layer.entries.map(fixed => entry(fixed.purpose, fixed.target, fixed.path, fixed.value)),
+    args: layer.args,
+    ...(layer.settingsOverlay === undefined ? {} : { claudeSettingsOverlay: layer.settingsOverlay }),
+    ...(layer.rules === undefined ? {} : { codexRules: layer.rules }),
+    ...(layer.configJson === undefined ? {} : { claudeJson: layer.configJson }),
   };
+  FLAG_RULES.set(made, {
+    superseded: layer.supersededFlags,
+    carried: new Set(layer.carriedFlags ?? []),
+    fixedConfigKeys: new Set(layer.fixedConfigKeys ?? []),
+  });
+  return { ok: true, layer: made };
 }
+
+/**
+ * What a layer says about the flags of a profile, from its plugin's kit (the layer its `fixedLayer` returns carries them, so a kit cannot give
+ * a layer without them): the permission flags it replaces, the bare flags it passes itself, the `-c` keys it decides.
+ */
+interface FlagRules {
+  readonly superseded: Readonly<Record<string, 'bare' | 'value' | 'config'>>;
+  /** Bare flags the layer passes itself. */
+  readonly carried: ReadonlySet<string>;
+  /** The `-c` keys the layer decides. */
+  readonly fixedConfigKeys: ReadonlySet<string>;
+}
+
+const NO_FLAG_RULES: FlagRules = { superseded: {}, carried: new Set(), fixedConfigKeys: new Set() };
+
+/**
+ * The rules by the layer `fixedLayerFor` made. Kept beside the layer and not on it, so the layer stays the plain data it always was
+ * (the wrapper golden pins it whole). A layer nobody made through `fixedLayerFor` replaces no flag of a profile's.
+ */
+const FLAG_RULES = new WeakMap<FixedLayer, FlagRules>();
 
 // ── Applying it ──────────────────────────────────────────────────────────────────────────────────
 
@@ -655,58 +561,26 @@ export interface AgentLaunch {
   readonly overridden: readonly FixedOverride[];
 }
 
-/**
- * The permission flags each harness's fixed layer replaces. `value` flags take the next token as
- * their value unless written `--flag=value`; `config` is Codex's `-c key=value`, superseded only for
- * the keys the fixed layer sets.
- */
-const SUPERSEDED_FLAGS: Readonly<Record<HarnessKind, Readonly<Record<string, 'bare' | 'value' | 'config'>>>> = {
-  claude: {
-    '--permission-mode': 'value',
-    '--dangerously-skip-permissions': 'bare',
-    '--allow-dangerously-skip-permissions': 'bare',
-    // The person's own instruction is APPENDED to, not replaced: see `appendedInstructions`.
-    '--append-system-prompt': 'value',
-  },
-  codex: {
-    '--dangerously-bypass-approvals-and-sandbox': 'bare',
-    '--full-auto': 'bare',
-    '--ask-for-approval': 'value',
-    '-a': 'value',
-    '--sandbox': 'value',
-    '-s': 'value',
-    '--config': 'config',
-    '-c': 'config',
-  },
-};
-
-const CODEX_FIXED_CONFIG_KEYS: ReadonlySet<string> = new Set([
-  'approval_policy',
-  'sandbox_mode',
-  'developer_instructions',
-]);
-
-/** A Codex `-c` key the fixed layer decides: its own, or anything under the tools server's table. */
-const isFixedCodexKey = (key: string): boolean =>
-  CODEX_FIXED_CONFIG_KEYS.has(key) ||
+/** A `-c` key the fixed layer decides: its own (the kit's `fixedConfigKeys`), or anything under the tools server's table. */
+const isFixedConfigKey = (rules: FlagRules, key: string): boolean =>
+  rules.fixedConfigKeys.has(key) ||
   key === `mcp_servers.${FERRETRY_MCP_SERVER}` ||
   key.startsWith(`mcp_servers.${FERRETRY_MCP_SERVER}.`);
 
 /** Split a profile's flags into the ones the launch keeps and the ones the fixed layer replaces. */
 function partitionFlags(
-  harness: HarnessKind,
+  rules: FlagRules,
   flags: readonly FlagContribution[],
   fixedArgs: readonly string[],
 ): { readonly kept: readonly string[]; readonly dropped: readonly FixedOverride[] } {
-  const table = SUPERSEDED_FLAGS[harness];
-  const fixedTokens = new Set(fixedArgs.filter(arg => CARRIED_FLAGS.has(arg)));
+  const fixedTokens = new Set(fixedArgs.filter(arg => rules.carried.has(arg)));
   const kept: string[] = [];
   const dropped: FixedOverride[] = [];
   for (let index = 0; index < flags.length; index++) {
     const { flag, layer } = flags[index] as FlagContribution;
     const equals = flag.indexOf('=');
     const name = equals > 0 ? flag.slice(0, equals) : flag;
-    const shape = table[name];
+    const shape = rules.superseded[name];
     if (shape === undefined) {
       // A flag the fixed layer passes itself would be passed twice, which a strict parser refuses.
       if (!fixedTokens.has(flag)) kept.push(flag);
@@ -719,7 +593,7 @@ function partitionFlags(
     if (shape === 'config') {
       const assignment = inline ? flag.slice(equals + 1) : (next?.flag ?? '');
       const key = assignment.split('=')[0]?.trim() ?? '';
-      if (!isFixedCodexKey(key)) {
+      if (!isFixedConfigKey(rules, key)) {
         kept.push(...tokens);
         if (takesNext) index++;
         continue;
@@ -764,7 +638,7 @@ export function applyFixedLayer(resolved: ResolvedProfile, given: FixedLayer): A
       });
     }
   }
-  const flags = partitionFlags(fixed.harness, resolved.flags, fixed.args);
+  const flags = partitionFlags(FLAG_RULES.get(given) ?? NO_FLAG_RULES, resolved.flags, fixed.args);
   return {
     fixed,
     settings: deepMergeSettings(resolved.settings.value, fixedSettingsDocument(fixed.entries)),
@@ -775,9 +649,10 @@ export function applyFixedLayer(resolved: ResolvedProfile, given: FixedLayer): A
 
 /**
  * The person's own instruction, KEPT: Ferretry's tools instruction is appended after it rather than
- * replacing it. Claude takes one `--append-system-prompt` and Codex one `developer_instructions`, so
- * the two texts become one value, the person's first; and the person's value, now carried inside
- * Ferretry's, is not reported as overridden.
+ * replacing it. A harness takes ONE instruction (Claude's `--append-system-prompt`, Codex's `developer_instructions`), so the
+ * two texts become one value, the person's first; and the person's value, now carried inside Ferretry's, is not reported as
+ * overridden. Where the person's own copy sits is read from the layer's own instruction entry, never from a harness word: a
+ * `launch` entry is a flag, a `settings` entry is a settings key that a `-c key=value` override can also set.
  */
 function appendedInstructions(
   resolved: ResolvedProfile,
@@ -785,19 +660,21 @@ function appendedInstructions(
 ): { readonly fixed: FixedLayer; readonly absorbed: (entry: FixedOverride) => boolean } {
   const own = fixed.entries.find(entry => entry.purpose === 'instructions');
   if (own === undefined) return { fixed, absorbed: () => false };
+  kindOf(fixed.harness); // a harness Runtimes has no behaviour for is refused by name, never folded as one of the two
+  const name = own.path[0] as string;
+  const asFlag = own.target === 'launch';
   const theirs: string[] = [];
   const flagOf = (flag: string): string => flag.split('=')[0] as string;
-  if (fixed.harness === 'claude') {
+  if (asFlag) {
     resolved.flags.forEach((contribution, index) => {
       const { flag } = contribution;
-      if (flag.startsWith('--append-system-prompt=')) theirs.push(flag.slice('--append-system-prompt='.length));
-      else if (flag === '--append-system-prompt' && resolved.flags[index + 1] !== undefined)
+      if (flag.startsWith(`${name}=`)) theirs.push(flag.slice(name.length + 1));
+      else if (flag === name && resolved.flags[index + 1] !== undefined)
         theirs.push((resolved.flags[index + 1] as FlagContribution).flag);
     });
   } else {
     for (const leaf of resolved.settings.leaves)
-      if (leaf.path.length === 1 && leaf.path[0] === 'developer_instructions' && typeof leaf.value === 'string')
-        theirs.push(leaf.value);
+      if (leaf.path.length === 1 && leaf.path[0] === name && typeof leaf.value === 'string') theirs.push(leaf.value);
     resolved.flags.forEach((contribution, index) => {
       const { flag } = contribution;
       const assignment = flag.startsWith('--config=')
@@ -805,31 +682,28 @@ function appendedInstructions(
         : (flag === '-c' || flag === '--config') && resolved.flags[index + 1] !== undefined
           ? (resolved.flags[index + 1] as FlagContribution).flag
           : '';
-      if (assignment.trim().startsWith('developer_instructions='))
+      if (assignment.trim().startsWith(`${name}=`))
         theirs.push(unquoted(assignment.slice(assignment.indexOf('=') + 1)));
     });
   }
   if (theirs.length === 0) return { fixed, absorbed: () => false };
   const combined = [...theirs, own.value as string].join('\n\n');
   const args = fixed.args.map(arg =>
-    arg.startsWith('--append-system-prompt=')
-      ? `--append-system-prompt=${combined}`
-      : arg.startsWith('developer_instructions=')
-        ? `developer_instructions=${tomlString(combined)}`
-        : arg,
+    arg.startsWith(`${name}=`) ? `${name}=${asFlag ? combined : tomlString(combined)}` : arg,
   );
   const entries = fixed.entries.map(entry => (entry === own ? { ...entry, value: combined } : entry));
   return {
     fixed: { ...fixed, args, entries },
     absorbed: entry =>
       entry.kind === 'flag'
-        ? flagOf(entry.tokens[0] as string) === '--append-system-prompt' ||
-          entry.tokens.some(token =>
-            token
-              .replace(/^--config=/u, '')
-              .trim()
-              .startsWith('developer_instructions='),
-          )
+        ? asFlag
+          ? flagOf(entry.tokens[0] as string) === name
+          : entry.tokens.some(token =>
+              token
+                .replace(/^--config=/u, '')
+                .trim()
+                .startsWith(`${name}=`),
+            )
         : entry.fixed.purpose === 'instructions',
   };
 }
@@ -843,4 +717,22 @@ function unquoted(value: string): string {
   } catch {
     return trimmed.slice(1, -1);
   }
+}
+
+/** What {@link fixedLayerOf} is asked for: the launch facts every harness's fixed layer is built from. */
+export interface FixedLayerRequest {
+  readonly agentPermissions: AgentPermissions;
+  readonly cwd: string;
+  readonly fyCommand: string;
+  /** Whether the installed Claude accepts `--permission-mode auto`; the one fact only Claude's layer reads. */
+  readonly acceptsAutoPermissionMode: boolean;
+}
+
+/**
+ * The fixed layer for the harness `harness` (a stored word or a plugin key), or the reason it cannot launch. `kit` is the
+ * harness's own plugin's hand to Runtimes; Claude's layer is its, Codex's is still decided here (E-276 PR 3).
+ */
+export function fixedLayerOf(harness: string, request: FixedLayerRequest, kit?: RuntimesHarnessKit): FixedLayerResult {
+  const kind = kindOf(harness);
+  return fixedLayerFor({ ...request, harness: kind }, new Map(kit === undefined ? [] : [[kind, kit]]));
 }

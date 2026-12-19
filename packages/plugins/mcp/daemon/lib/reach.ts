@@ -59,6 +59,8 @@ export class SignInReach implements McpDiscoveryRecorder {
   private servers: ReadonlySet<string> = new Set();
   private recorded: ReadonlySet<string> = new Set();
   /** The hosts each live flow discovered, per FLOW, each with that flow's own expiry. */
+  /** Addresses a person typed that are being looked at right now, with how many looks hold each. */
+  private readonly probing = new Map<string, number>();
   private readonly discovering = new Map<string, { readonly hosts: Set<string>; readonly expiresAt: number }>();
 
   constructor(private readonly clock: { now(): number }) {}
@@ -69,7 +71,22 @@ export class SignInReach implements McpDiscoveryRecorder {
     const live = [...this.discovering.values()]
       .filter(entry => entry.expiresAt > now)
       .flatMap(entry => [...entry.hosts]);
-    return [...new Set([...this.servers, ...this.recorded, ...live])];
+    return [...new Set([...this.servers, ...this.recorded, ...live, ...this.probing.keys()])];
+  }
+
+  /** Answers the host of `url` until the returned call is made (once): the one look at an address not listed yet. */
+  permit(url: string): () => void {
+    const host = hostOf(url);
+    if (host === undefined) return () => undefined;
+    this.probing.set(host, (this.probing.get(host) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.probing.get(host) ?? 1) - 1;
+      if (left <= 0) this.probing.delete(host);
+      else this.probing.set(host, left);
+    };
   }
 
   discovered(flowId: string, url: string, expiresAt: number): void {

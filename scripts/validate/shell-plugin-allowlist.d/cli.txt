@@ -1,0 +1,36 @@
+# The cli shell's couplings to a plugin that exist today (scripts/validate/shell-plugin-ratchet.ts). It only SHRINKS:
+# a new coupling is refused, and a removed one must delete its line here. One line per coupling: <kind> <file> <detail>.
+# Cuts that empty it: docs/standards/three-layer-architecture/index.md#shells-reach-plugins-only-through-generated-registries
+
+dep packages/cli/package.json @ferretry/plugin-board
+dep packages/cli/package.json @ferretry/plugin-chatgpt-signin
+dep packages/cli/package.json @ferretry/plugin-ferretry-harness
+dep packages/cli/package.json @ferretry/plugin-runtimes
+dep packages/cli/package.json @ferretry/plugin-updates
+import packages/cli/bin/acp.ts @ferretry/plugin-ferretry-harness/agent
+import packages/cli/bin/acp.ts @ferretry/plugin-ferretry-harness/contract
+import packages/cli/src/adapters/update/install-facts.ts @ferretry/plugin-updates/contract
+import packages/cli/src/adapters/update/latest-release.ts @ferretry/plugin-updates/contract
+import packages/cli/src/adapters/update/machine.ts @ferretry/plugin-updates/contract
+import packages/cli/src/adapters/update/package-managers.ts @ferretry/plugin-updates/contract
+import packages/cli/src/adapters/update/standalone-release.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/commands/daemon.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/commands/machine.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/commands/update.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/entry/acp-renewal.ts @ferretry/plugin-chatgpt-signin/contract
+import packages/cli/src/lib/machine/change.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/machine/clone-command.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/machine/clone-update.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/machine/flags.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/machine/gateway.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/machine/ports.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/machine/render.ts @ferretry/plugin-runtimes/contract
+import packages/cli/src/lib/update/ports.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/update/profile-switch.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/update/release-files.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/update/status.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/update/updater.ts @ferretry/plugin-updates/contract
+import packages/cli/src/lib/verbs.ts @ferretry/plugin-runtimes/contract
+state packages/cli/src/adapters/statusline/index.ts logins
+state packages/cli/src/lib/daemon/layout.ts terminals
+state packages/cli/src/lib/home.ts gate

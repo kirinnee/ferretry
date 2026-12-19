@@ -1,0 +1,5 @@
+# Descriptor-parity changes for packages/plugins/feed. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/feed	added	new in 5.0 (model-feed slice 1): the signed model feed this machine holds (the model ids each provider is seen to serve), whether it is fresh, and the sentence the last read left; fleet use, writes nothing
+route	POST /v1/feed/refresh	added	new in 5.0 (model-feed slice 1): reads the signed feed again now, coalesced with the hourly read, and answers what it found; fleet use, a public file is read and a verified copy kept, nothing the person set changes

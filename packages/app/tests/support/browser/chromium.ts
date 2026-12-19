@@ -67,7 +67,17 @@ const launch = async (): Promise<Browser> => {
   // The one client connection every Browser, Page and Frame in this process speaks through; see
   // late-protocol-events.ts for why a page closing mid-event must not become an unhandled error.
   ignoreLateProtocolEvents((chromium as unknown as { _connection: ClientConnection })._connection);
-  return await chromium.launch({ executablePath, headless: true });
+  // FY_BROWSER_LOOPBACK_ONLY=1 (the bad-network rig sets it): every address but loopback goes to a dead local proxy, so the
+  // browser itself (its update, safe-browsing and push channels included) reaches nothing outside this machine.
+  const loopbackOnly =
+    process.env.FY_BROWSER_LOOPBACK_ONLY === '1'
+      ? ['--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1;localhost']
+      : [];
+  const browser = await chromium.launch({ executablePath, headless: true, args: loopbackOnly });
+  // ONE line per test process naming the build every visual number came from: an unpinned Chrome moves them
+  // (style-pairs: 15.67 on the box's Chrome 154, 14.855 on the CI runner's).
+  console.error(`🌐 Chromium ${browser.version()} (${executablePath})`);
+  return browser;
 };
 
 /**

@@ -81,6 +81,19 @@ function told(
 }
 
 describe('Admission.recorded: today’s audited-route rules, after the handler', () => {
+  test('an audited public route records an anonymous remote door arrival', () => {
+    for (const door of ['own', 'tunnel'] as const) {
+      const call = told('POST', '/oauth/token', { standing: {} });
+      const draft = recordedCallDraft({
+        ...call,
+        request: {
+          ...call.request,
+          arrival: door === 'own' ? { kind: 'door', door, plugin: 'connector' as never } : { kind: 'door', door },
+        },
+      });
+      expect(draft).toMatchObject({ actor: { kind: 'anonymous' }, detail: { arrival: 'door', door } });
+    }
+  });
   test('a refused step-up is recorded as step-up.failed, a good one as step-up.succeeded (refusedEvent)', () => {
     expect(recordedCallDraft(told('POST', '/v1/step-up'))?.event).toBe(AUDIT_KINDS['step-up.succeeded']);
     const refused = recordedCallDraft(told('POST', '/v1/step-up', { status: 403, standing: device('phone') }));
@@ -146,6 +159,22 @@ describe('Admission.recorded: today’s audited-route rules, after the handler',
     );
     expect(draft?.detail).toEqual({ used: 'GITHUB,NPM', status: 200 });
     expect(JSON.stringify(draft)).not.toContain('hunter2');
+  });
+
+  test('the ChatGPT token route records the ferret and the variable NAME as chatgpt-token, never the token', () => {
+    const draft = recordedCallDraft(
+      told('POST', '/v1/ferrets/:ferretId/chatgpt/token', {
+        params: { ferretId: 'F7' },
+        body: { variable: 'OPENAI_API_KEY', token: 'eyJcanary', expiresAt: '2026-12-09T00:00:00Z' },
+      }),
+    );
+    expect(draft).toMatchObject({
+      event: AUDIT_KINDS['secrets.used'],
+      subject: 'F7',
+      detail: { action: 'chatgpt-token' },
+    });
+    expect(JSON.stringify(draft)).toContain('OPENAI_API_KEY');
+    expect(JSON.stringify(draft)).not.toContain('eyJcanary');
   });
 
   test('a refusal’s code is kept only where the rule asks for it (refusalCode)', () => {

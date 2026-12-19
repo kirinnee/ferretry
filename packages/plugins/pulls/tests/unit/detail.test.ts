@@ -188,11 +188,11 @@ describe('GET /v1/pulls/:project/:repo/:number', () => {
   test('a repository linked to its own account uses it, not the project’s first', async () => {
     const github = new FakeGithub();
     seed(github);
-    github.knownAccounts.add('gha_9' as never);
+    github.knownAccounts.add('github-9' as never);
     const host = await boot(
       github,
       project({
-        accounts: ['gha_9'],
+        accounts: ['github-9'],
         repos: [{ path: '.', remote: 'https://github.com/Octo/Demo.git', account: FAKE_ACCOUNT }],
       }),
     );

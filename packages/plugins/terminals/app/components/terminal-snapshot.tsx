@@ -12,10 +12,11 @@
  *  - the header states the tmux session plus a "cached · updated <n>s ago"
  *    hint, so freshness is never a guess.
  *
- * ON A PHONE (the drawer layout) two more things hold. The pane FITS ITS WIDTH by default — the text
+ * ON EVERY SCREEN two more things hold. The pane FITS ITS WIDTH by default when that keeps the text at 10px or more — the text
  * is sized so the widest captured line fits (`fitFontPx`), instead of being cut at the right edge
- * behind a sideways scroll — with a Fit / Scroll toggle in the header for the reader who wants 12px
- * and a scrollbar. And the header is one short row: the terminal glyph and a "live" dot, its words
+ * behind a sideways scroll; a narrower pane opens in Scroll at full size — with a Fit / Scroll toggle in the header for the reader who wants 12px
+ * and a scrollbar (a host that asks for `wrapLines`, the Console, gets a third way: the lines WRAP at the pane's edge, which is the
+ * default there when fitting would be unreadable, so no word is ever cut off at the right). And the header is one short row: the terminal glyph and a "live" dot, its words
  * kept for screen readers and the tooltip.
  *
  * What changed for Ferretry: the read is bound to one paired daemon. The
@@ -24,17 +25,22 @@
  */
 
 import { Terminal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useStickToBottom } from '@ferretry/app';
-import { JumpToLatest, useLayoutMode, useLinkBehaviour } from '@ferretry/app/ui';
+import { JumpToLatest, useLinkBehaviour } from '@ferretry/app/ui';
 import { type DaemonConnection, type DaemonSessionScope, daemonSessionKey } from '../shell.ts';
 import { splitLinkedRuns } from '../lib/terminal-links.ts';
 import {
   describeSnapshotError,
+  type Ink,
   fitFontPx,
+  fitIsReadable,
   formatSnapshotAge,
   formatSnapshotClock,
+  dimPieces,
   paneColumns,
+  readInk,
+  trimBlankTail,
 } from './terminal-snapshot-model.ts';
 
 /** The `<pre>`'s horizontal padding (`px-3`), which the fitted text does not get to use. */
@@ -62,7 +68,12 @@ export interface TerminalSnapshotViewProps {
   fontFamily?: string;
   /** The reader is a live capture rather than the stored frame, so the header says "live", not "cached". */
   live?: boolean;
+  /** Offer Wrap (long lines break at the pane's edge) and open in it where Fit would shrink the text: for a narrow side pane. */
+  wrapLines?: boolean;
 }
+
+/** How the pane's text meets its edge. */
+type PaneMode = 'fit' | 'wrap' | 'scroll';
 
 export const TerminalSnapshotView = ({
   daemon,
@@ -73,10 +84,13 @@ export const TerminalSnapshotView = ({
   refreshKey = 0,
   fontFamily,
   live = false,
+  wrapLines = false,
 }: TerminalSnapshotViewProps) => {
   const [text, setText] = useState('');
-  // `stale` only ever turns true after a successful snapshot, so the initial
-  // load cannot flash a "stale" chip before the first poll lands.
+  // Where the capture's dim (SGR 2) runs sit in `text`: Claude Code's suggested prompt is dim, and drawn plain it reads as typed.
+  const [dim, setDim] = useState<Ink['dim']>([]);
+  // `stale` is a failed read; whether it is "stale" or "unreadable" depends on whether a snapshot was ever read
+  // (`lastUpdatedAt`): a failure before the first one has nothing to be stale.
   const [stale, setStale] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
@@ -91,6 +105,7 @@ export const TerminalSnapshotView = ({
   if (renderedKey !== key) {
     setRenderedKey(key);
     setText('');
+    setDim([]);
     setStale(false);
     setErrorMessage(null);
     setLastUpdatedAt(null);
@@ -109,7 +124,9 @@ export const TerminalSnapshotView = ({
     if (typeof document !== 'undefined' && document.hidden) return;
     try {
       const snapshot = await readSnapshot(daemon, scope);
-      setText(snapshot);
+      const ink = readInk(snapshot);
+      setText(trimBlankTail(ink.text));
+      setDim(ink.dim);
       setLastUpdatedAt(now());
       setStale(false);
       setErrorMessage(null);
@@ -117,9 +134,9 @@ export const TerminalSnapshotView = ({
       // Keep the last good content and say so: a momentarily unreachable
       // daemon is not an empty terminal.
       setStale(true);
-      setErrorMessage(describeSnapshotError(error));
+      setErrorMessage(describeSnapshotError(error, live ? 'the Console' : 'this terminal'));
     }
-  }, [daemon, now, readSnapshot, scope]);
+  }, [daemon, live, now, readSnapshot, scope]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -157,13 +174,18 @@ export const TerminalSnapshotView = ({
     return () => clearInterval(timer);
   }, [now]);
 
-  // FIT TO WIDTH: the phone's default, the reader's choice after one tap. The pane's width is measured
+  // FIT TO WIDTH: the default while the fitted text stays readable (>= 10px; a side pane or phone that would shrink it further opens in Scroll at full size), the reader's choice after one tap. The pane's width is measured
   // and re-measured as it resizes (rotation, the keyboard); a browser without ResizeObserver keeps the
   // first measurement.
-  const phone = useLayoutMode() === 'drawer';
-  const [fitChoice, setFitChoice] = useState<boolean | null>(null);
-  const fit = fitChoice ?? phone;
+  const [modeChoice, setModeChoice] = useState<PaneMode | null>(null);
   const [paneWidth, setPaneWidth] = useState(0);
+  const textWidth = paneWidth - PANE_PADDING_X_PX;
+  const fitted = fitIsReadable(paneColumns(text), textWidth);
+  const mode: PaneMode = modeChoice ?? (fitted ? 'fit' : wrapLines ? 'wrap' : 'scroll');
+  const fit = mode === 'fit';
+  const wrap = mode === 'wrap';
+  /** What one tap on the toggle moves to: Fit and Scroll swap; where lines may wrap, Fit goes to Wrap, then Scroll, then Fit. */
+  const nextMode: PaneMode = wrapLines ? (fit ? 'wrap' : wrap ? 'scroll' : 'fit') : fit ? 'scroll' : 'fit';
   useEffect(() => {
     const viewport = viewportRef.current;
     if (viewport === null) return;
@@ -174,7 +196,7 @@ export const TerminalSnapshotView = ({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, [viewportRef]);
-  const fontSize = fit ? fitFontPx(paneColumns(text), paneWidth - PANE_PADDING_X_PX) : undefined;
+  const fontSize = fit ? fitFontPx(paneColumns(text), textWidth) : undefined;
   // Addresses in the capture are real anchors, opened by the one "Open links in" decision. The text
   // is unchanged, so the fit measurement above and the copied selection read exactly what was captured.
   const links = useLinkBehaviour();
@@ -201,13 +223,13 @@ export const TerminalSnapshotView = ({
             tmux: {tmuxSession}
           </span>
         )}
-        <span className="mono ml-auto inline-flex shrink-0 items-center gap-1.5 text-[11px]" role="status">
+        <span className="mono ml-auto inline-flex min-w-0 max-w-full items-center gap-1.5 text-[11px]" role="status">
           {stale ? (
             <span className="text-warn" title={errorMessage ?? 'stale'}>
-              stale
+              {lastUpdatedAt === null ? 'unreadable' : 'stale'}
               <span className="max-md:sr-only">
-                {' '}
-                · last update {age} ago{errorMessage ? ` · ${errorMessage}` : ''}
+                {lastUpdatedAt === null ? '' : ` · last update ${age} ago`}
+                {errorMessage ? ` · ${errorMessage}` : ''}
               </span>
             </span>
           ) : (
@@ -226,17 +248,19 @@ export const TerminalSnapshotView = ({
         <button
           type="button"
           aria-pressed={fit}
-          aria-label="Fit the pane to the screen width"
-          className="mono h-6 rounded-sm border border-border-soft px-2 text-[11px] text-muted hover:text-fg md:hidden"
+          aria-label={wrapLines ? 'How long lines meet the pane edge' : 'Fit the pane to the screen width'}
+          className="mono h-6 rounded-sm border border-border-soft px-2 text-[11px] text-muted hover:text-fg"
           data-terminal-fit=""
-          onClick={() => setFitChoice(!fit)}
+          onClick={() => setModeChoice(nextMode)}
           title={
             fit
-              ? 'Fitted to the screen — tap to scroll sideways at full size'
-              : 'Full size — tap to fit the screen width'
+              ? `Fitted to the screen — tap to ${wrapLines ? 'wrap long lines' : 'scroll sideways at full size'}`
+              : wrap
+                ? 'Long lines wrap — tap to scroll sideways at full size'
+                : 'Full size — tap to fit the screen width'
           }
         >
-          {fit ? 'Fit' : 'Scroll'}
+          {fit ? 'Fit' : wrap ? 'Wrap' : 'Scroll'}
         </button>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -246,17 +270,28 @@ export const TerminalSnapshotView = ({
           className="min-h-0 flex-1 overflow-auto bg-code-bg text-fg-soft"
           data-testid="terminal-snapshot-scroller"
         >
-          <div className="min-w-max" ref={contentRef}>
+          <div className={wrap ? 'min-w-0' : 'min-w-max'} ref={contentRef}>
             <pre
-              className="mono m-0 min-w-max whitespace-pre px-3 py-2 text-[12px] leading-[1.5]"
+              className={`mono m-0 px-3 py-2 text-[12px] leading-[1.5] ${
+                wrap ? 'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]' : 'min-w-max whitespace-pre'
+              }`}
               data-terminal-fit-px={fontSize}
               style={preStyle}
             >
               {text === ''
                 ? '(no snapshot yet)'
-                : runs.map(run =>
-                    run.kind === 'text' ? (
-                      run.text
+                : runs.map(run => {
+                    const pieces = dimPieces(run.text, run.at, dim).map(piece =>
+                      piece.dim ? (
+                        <span className="text-muted" data-terminal-dim="" key={piece.at}>
+                          {piece.text}
+                        </span>
+                      ) : (
+                        piece.text
+                      ),
+                    );
+                    return run.kind === 'text' ? (
+                      <Fragment key={run.at}>{pieces}</Fragment>
                     ) : (
                       <a
                         className="text-accent underline-offset-2 hover:underline focus-visible:underline"
@@ -267,10 +302,10 @@ export const TerminalSnapshotView = ({
                         rel="noopener noreferrer"
                         target="_blank"
                       >
-                        {run.text}
+                        {pieces}
                       </a>
-                    ),
-                  )}
+                    );
+                  })}
             </pre>
             {links.sheet}
           </div>

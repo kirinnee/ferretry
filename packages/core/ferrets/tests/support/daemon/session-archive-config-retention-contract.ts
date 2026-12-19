@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test';
-import { fixture, ended } from './session-archive-commit-contract.ts';
+import { fixture, ended, lineageOf } from './session-archive-commit-contract.ts';
 import { archiveDeadline } from './archive-deadline.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
 import { StorageSessionLifecycleRepository } from '../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
 import { createSessionArchive } from '../../../daemon/adapters/session/archive/session-archive.ts';
 import { createFoundationPaths, createSessionPaths } from './state-paths.ts';
-import { parseArchiveAfter } from '../../../daemon/lib/session/archive/policy.ts';
 
 function deferred() {
   let resolve!: () => void;
@@ -52,8 +51,10 @@ export function sessionArchiveConfigRetentionContract(): void {
       createSessionArchive({
         directory: id => createSessionPaths(createFoundationPaths('/tmp/review-only-no-io' as never), id).directory,
         storage: world.storage,
+        lineage: lineageOf(world.docs, id => world.storage.isArchived(parseSessionId(id))),
+        archived: async ids => ids,
         clock: { nowMs: () => Date.parse('2026-11-06T12:00:00.000Z') },
-        afterMs: parseArchiveAfter(raw),
+        afterMs: raw === undefined ? undefined : Number(raw) * 3_600_000,
         passLimit: 200,
         sources: {
           pinned: async () => new Map(),
@@ -335,14 +336,14 @@ export function sessionArchiveConfigRetentionContract(): void {
     };
     written = world.storage.writeConfig(parseSessionId('kid-1'), { mode: 'auto', parent: 'lead-1' });
     await started.promise;
-    const readState = world.storage.readState.bind(world.storage);
-    let reads = 0;
-    world.storage.readState = async (id, freshness) => {
-      if (id === parseSessionId('lead-1') && ++reads === 3) {
-        finish.resolve();
-        await written;
-      }
-      return await readState(id, freshness);
+    // The commit is queued behind the writer that holds the lineage's root gate; the writer finishes, the gate is released,
+    // and the commit then verifies against the lineage AS IT IS NOW: the new child is live, so the lead stays.
+    const archiveSessions = world.storage.archiveSessions.bind(world.storage);
+    world.storage.archiveSessions = async (ids, verify) => {
+      const commit = archiveSessions(ids, verify);
+      finish.resolve();
+      await written;
+      return await commit;
     };
     await world.archive.subsystem.run?.();
     await written;

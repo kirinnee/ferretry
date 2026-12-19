@@ -67,7 +67,7 @@ const WIDTHS = [
   { width: 1_280, height: 900, phone: false },
   { width: 390, height: 1_840, phone: true },
 ] as const;
-const PALETTES = ['neo', 'studio', 'phosphor'] as const;
+const PALETTES = ['neo', 'studio', 'hacker'] as const;
 const MODES = ['light', 'dark'] as const;
 
 const open = async (width: (typeof WIDTHS)[number], palette: string, mode: string, query = '') => {
@@ -113,7 +113,9 @@ describe('the Neo-brutalism specimen', () => {
               for (const element of document.querySelectorAll<HTMLElement>('[data-specimen] *')) {
                 const style = getComputedStyle(element);
                 const label = `${element.tagName.toLowerCase()}.${element.className}`.slice(0, 60);
-                if (style.borderTopLeftRadius !== '0px' && element.getBoundingClientRect().width > 0)
+                // A visually hidden 1px box (`sr-only`: a segmented control's radios) draws nothing, so its UA radio rounding is no corner.
+                const box = element.getBoundingClientRect();
+                if (style.borderTopLeftRadius !== '0px' && (box.width > 1 || box.height > 1))
                   rounded.push(`${label} ${style.borderTopLeftRadius}`);
                 if (
                   style.boxShadow !== 'none' &&
@@ -158,7 +160,7 @@ describe('the Neo-brutalism specimen', () => {
  * Every control that takes focus draws a hard ring of at least 2px that is at least 3:1 against what is behind it (WCAG 1.4.11),
  * on SEVERAL palettes (not only Neo's own: every style takes every palette), and a press moves the block into its shadow.
  */
-const FOCUS_PALETTES = ['neo', 'studio', 'phosphor', 'contrast', 'wayfinding', 'ledger'] as const;
+const FOCUS_PALETTES = ['neo', 'studio', 'hacker', 'contrast', 'geist', 'vintage'] as const;
 describe('the Neo-brutalism specimen states', () => {
   const FOCUSABLE = [
     '[data-part="btn-outline"]',

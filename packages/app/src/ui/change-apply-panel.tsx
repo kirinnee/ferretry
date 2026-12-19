@@ -7,6 +7,7 @@
  * What the caller may do comes from {@link useChangeAuthority}.
  */
 import { type FormEvent, type ReactNode } from 'react';
+import { ActionRow } from './action-row.tsx';
 import { Button } from './primitives.tsx';
 import { InlineCode } from './inline-code.tsx';
 import { type ChangeAuthority, changeRefusalExplanation } from './change-authority.ts';
@@ -28,7 +29,21 @@ export interface ChangeApplyPanelProps {
   readonly children?: ReactNode;
   /** Extra classes for the submit button: a label long enough to need two lines on a phone wraps. */
   readonly submitClassName?: string;
+  /**
+   * Draw the submit and its sibling (`children`, "Cancel") as the shared answer row: both full width and stacked on a phone,
+   * the sibling at the left end and the submit at the right on a desktop (C59 audit). Off, they sit in a wrapping row.
+   */
+  readonly answerRow?: boolean;
+  /**
+   * Draw no submit button: the page's footer carries the act (onboarding O3, `StepHost.act`). The sentences (step-up, refusal) stay.
+   * The form still answers the Enter key.
+   */
+  readonly hideSubmit?: boolean;
 }
+
+/** The machine's name where a sentence starts with it: only the stand-in "this machine" is a phrase, a real name is left as it is. */
+const startOfSentence = (machineName: string): string =>
+  machineName === 'this machine' ? 'This machine' : machineName;
 
 export function ChangeApplyPanel({
   machineName,
@@ -42,6 +57,8 @@ export function ChangeApplyPanel({
   onSubmit,
   children,
   submitClassName,
+  answerRow = false,
+  hideSubmit = false,
 }: ChangeApplyPanelProps) {
   const ready = authority !== null && authority.kind !== 'refused' && !disabled && !busy;
 
@@ -59,7 +76,7 @@ export function ChangeApplyPanel({
       ) : null}
       {authority?.kind === 'step-up' ? (
         <p className="m-0 text-meta leading-base text-muted" data-change-step-up="">
-          {machineName} will ask you to confirm with your passkey when you save.
+          {startOfSentence(machineName)} will ask you to confirm with your passkey when you save.
         </p>
       ) : null}
       {refusal === null ? null : (
@@ -67,12 +84,27 @@ export function ChangeApplyPanel({
           {refusal}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant={variant} disabled={!ready} className={submitClassName} data-change-submit="">
-          {busy ? busyLabel : submitLabel}
-        </Button>
-        {children}
-      </div>
+      {hideSubmit ? (
+        children === undefined ? null : (
+          <div className="flex flex-wrap gap-2">{children}</div>
+        )
+      ) : answerRow ? (
+        <ActionRow
+          secondary={children}
+          primary={
+            <Button type="submit" variant={variant} disabled={!ready} data-change-submit="">
+              {busy ? busyLabel : submitLabel}
+            </Button>
+          }
+        />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant={variant} disabled={!ready} className={submitClassName} data-change-submit="">
+            {busy ? busyLabel : submitLabel}
+          </Button>
+          {children}
+        </div>
+      )}
     </form>
   );
 }

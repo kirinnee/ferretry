@@ -4,17 +4,16 @@
  *
  * A refusal is read structurally (the shell's `DaemonCallError` carries `status` and `code`) and re-thrown as this
  * half's {@link DaemonResponseError}, so every reader keeps today's one error shape.
- *
- * THE AGENDA CHANNEL. Every agenda read sends `x-fy-agenda-channel: 2` ({@link AGENDA_READ_HEADERS}), so the daemon
- * answers resolved records as headers (`projection: 'header'`) instead of whole. The shell's client carries it
- * because it is on its closed list of headers (`PluginCallHeaders`).
  */
 
-import { AGENDA_CHANNEL_HEADER, AGENDA_CHANNEL_VERSION } from '@ferretry/core-asks/contract';
 import { heldRead, type HeldReadInit, type PluginCallHeaders, type PluginClient } from '@ferretry/kernel/manifest';
 
-/** The slice of the client this half calls through. `conditional` is the shell's, where it offers one (a poll then costs a `304`). */
-export type AgendaCall = Pick<PluginClient, 'call' | 'conditional'>;
+/**
+ * The slice of the client this half calls through. `conditional` is the shell's, where it offers one (a poll then costs a
+ * `304`); `heldStore` and `keeps` are the device's sealed store and which routes may be written to it, where the shell
+ * hands them (a read of a `keep: true` route is then held across a reload).
+ */
+export type AgendaCall = Pick<PluginClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>;
 
 /** A refusal the daemon gave (or a call that never got an answer: status 0). */
 export class DaemonResponseError extends Error {
@@ -30,14 +29,12 @@ export class DaemonResponseError extends Error {
   }
 }
 
-/** Today's name for the same refusal, read by the paged readers. */
-export { DaemonResponseError as FyHttpError };
-
-/** The headers an agenda read sends: the channel that asks for resolved records as headers. */
-export const AGENDA_READ_HEADERS: PluginCallHeaders = { [AGENDA_CHANNEL_HEADER]: AGENDA_CHANNEL_VERSION };
-
-/** A fresh idempotency id for one write: a retry of the same click is answered with the first answer. */
-export const requestIdHeaders = (): PluginCallHeaders => ({ 'x-fy-request-id': crypto.randomUUID() });
+/**
+ * The idempotency id of one write. A write that is only ever sent once (a seen mark, a clear) takes a fresh one. An ANSWER
+ * is minted its id once, when the outbox keeps it (`features/outbox`), and every resend passes that same id: the daemon
+ * answers a repeat from its first result. Minting here per call is what made a Retry a second, different request.
+ */
+export const requestIdHeaders = (id: string = crypto.randomUUID()): PluginCallHeaders => ({ 'x-fy-request-id': id });
 
 interface CallFailure {
   readonly status?: unknown;
@@ -46,7 +43,7 @@ interface CallFailure {
 }
 
 /** Any failure of a call, as this half's refusal. */
-export const responseError = (failure: unknown): DaemonResponseError => {
+const responseError = (failure: unknown): DaemonResponseError => {
   if (failure instanceof DaemonResponseError) return failure;
   const fields = typeof failure === 'object' && failure !== null ? (failure as CallFailure) : {};
   const status = typeof fields.status === 'number' ? fields.status : 0;

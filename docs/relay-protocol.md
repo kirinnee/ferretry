@@ -38,7 +38,12 @@ among them. Which carriers a daemon holds is the daemon's answer rather than the
 that a person may choose a carrier per device and machine — Auto, WebRTC only, tunnel only or relay
 only (§15) — and a later decision the same day made **Relay the default**, with no Auto mode unless it
 is chosen: a device and machine nobody chose for goes through the relay (each rendezvous the daemon
-published, in its own order, then the hosted fallback). Auto stays an explicit option — direct first,
+published, in its own order, then the hosted fallback). **The owner then said, on 2026-12-10, "also we should always go
+tunnel first -- can that work?", and on 2026-12-11 the unchosen default became the tunnel raced against the relay, but
+only for a machine that published a tunnel** (§15): a machine with none keeps the default it had, Relay (then the
+address paired over); the tunnel stays an owner opt-in per machine (the machine's tunnel switch), and the default never
+asks for one. A chosen "Relay only" still walks the relay alone. Auto stays an explicit option a person picks, never a
+default — direct first,
 because direct has fewer hops and fewer observers; then WebRTC; then a tunnel when the daemon published
 one; then the relays. This retires the earlier rule that a conforming product has no carrier
 chooser. What it does not retire: nothing has to be chosen to work, a carrier is still chosen by
@@ -180,10 +185,17 @@ the server; asking for the daemon role against a direct address is an error, not
 
 **The direct carrier, exactly.** `fyd` serves `GET /v1/rendezvous/<its own daemonId>/client` as a
 WebSocket upgrade on its own listener. **One socket is one session**: on upgrade the daemon mints the
-16-byte `sessionId` and sends the client the same `ready` a rendezvous sends (`limits` included), and
-that is the only control frame on the socket — the daemon never sends `challenge`, accepts no
-`claim`, and refuses with `4400` a client that sends any control frame at all. The session's end is
-the socket's close, with the code the session ended with. A wrong `daemonId` is `404`. An upgrade is
+16-byte `sessionId` and sends the client the same `ready` a rendezvous sends (`limits` included).
+The daemon never sends `challenge`, accepts no `claim`, and refuses with `4400` a client that sends
+any control frame at all. After keying, the daemon sends the real terminal code and reason in a sealed
+`session-end` data record, then a generic `closed` control and WebSocket close, both carrying only
+`4440` / `the session concluded`. The client authenticates the sealed verdict; a plain close after
+the verified handshake means only connection loss, including one racing asynchronous handshake
+verification, and cannot become replacement proof on a later carrier leg. A wrong `daemonId` before
+the handshake is answered over the socket, not with an HTTP status a browser
+cannot read: the upgrade is accepted and the socket closed `4404` ("this daemon does not answer for that
+fingerprint"), holding no slot and naming nothing of this daemon's own identity — the words the `404` carried.
+The client reads that as proof of a replaced daemon (§13, "A replaced daemon"). An upgrade is
 ADMITTED before any public-key work is done for it. At most 30 admitted upgrades a minute from one
 peer address (a refused upgrade spends none of them) and at most 2 unproven sockets per remote
 address — the host's own loopback address is exempt, because every tab on it shares one — each answer
@@ -264,7 +276,7 @@ Every control message is a strict shape (an unknown `t` or key is refused, and t
 nothing beyond the messages above is ever **assumed** of a peer. A feature is asked for and echoed:
 
 1. The daemon names the features it speaks in its route's query string:
-   `…/v1/rendezvous/<daemonId>/daemon?features=claim-probe,claim-handover`. A rendezvous that does not
+   `…/v1/rendezvous/<daemonId>/daemon?features=claim-probe,claim-handover,hibernate-v1`. A rendezvous that does not
    know the parameter ignores it — the route is the path, and only the path.
 2. A rendezvous that speaks one echoes it in `claimed`, and adds the key **only** for a daemon that asked:
    `{ "t":"claimed", "protocol":"ferretry-relay/1", "limits":{ … }, "features":["claim-probe"] }`.
@@ -276,7 +288,20 @@ nothing beyond the messages above is ever **assumed** of a peer. A feature is as
 None of this changes `ferretry-relay/1`: an endpoint that never asks sees byte-for-byte the protocol it
 always saw, which is why it is a feature and not a version.
 
-There are two features so far, `claim-probe` and `claim-handover`.
+There are three features so far, `claim-probe`, `claim-handover` and `hibernate-v1`.
+
+**`hibernate-v1`** announces a daemon that lets its rendezvous sleep: it probes the claim only after five
+minutes without a `held`, and a current rendezvous sends `held` unasked on every sweep (below), so it never
+asks at all. It changes no frame. It exists so an operator can **require** it: a Worker whose
+`REQUIRE_DAEMON_CAPS` names it refuses a daemon route that did not announce it, with `4434`, **before**
+anything is reserved or woken — no control request, no Durable Object — so a refused daemon that redials
+costs one stateless Worker request and keeps nothing awake. The setting is **off by default**, takes
+spaces or commas, and counts only names this version knows (an unknown name would otherwise refuse every
+daemon). Clients never announce features and are never refused for it. A daemon refused `4434` does not
+retry on the ordinary schedule — redialling cannot change what its build announces — but asks again once
+an hour, in case the operator turned the requirement off, and says "This Ferretry is too old for the hosted
+relay: update it" in `fy daemon status` and its Connection panel until it connects. A new daemon on a
+Worker that has never heard of the feature just ignores it.
 
 **`claim-probe`**:
 
@@ -290,9 +315,13 @@ cannot: that the rendezvous still names this socket as the daemon. There is no "
 probe from a socket the rendezvous does not name is refused `4410` — the socket is plainly alive, it
 just spoke, so the slot is what was lost — and the daemon claims again on a new socket at once. A probe
 is hop-by-hop: it is never forwarded and never metered (§13).
+The rendezvous also sends `held` **unasked** to a
+daemon that offered `claim-probe`, on every sweep that leaves it holding the slot; it means exactly what
+an answer to a probe means, and a daemon that hears one has no reason to probe (§8). A daemon that
+predates this simply counts it.
 
 **`claim-handover`** lets a daemon take its OWN rendezvous back the moment it knows its socket is gone,
-instead of being refused `4409` until the sweep (§9) evicts a socket the rendezvous never heard close:
+instead of being refused `4409` until a sweep (§9) evicts a socket the rendezvous never heard close:
 
 ```
 relay  → daemon   { "t":"claimed", …, "features":[…,"claim-handover"], "handover": <32 bytes b64url> }
@@ -329,8 +358,26 @@ The **relay** mints the 16-byte `sessionId` and tells the client what it is. A c
 only that identifier; using another session's is a protocol error that ends its session.
 
 Either endpoint may end one session without dropping its socket by sending
-`{ "t":"closed", "code":…, "reason":… }` addressed to that session. That is how a daemon rejects a
-client whose device proof it does not accept.
+`{ "t":"closed", "code":…, "reason":… }` addressed to that session. This is **carrier teardown**, never
+an authenticated daemon verdict. Once §6's handshake has verified, every plain `closed`, `error`, other
+control or socket close — **any code**, including `4403`, `4404`, `4405`, `4426` and `4440` — means only
+**connection lost**. The browser reconnects with its normal backoff; it never enters a refused,
+replaced, update-required or other stop page from that input. A plain `4403` is connection loss at
+**every phase**, including before `ready` or the handshake answer: device refusal now exists only
+inside authenticated ciphertext, so an unsealed `4403` can never discard a pending rotation key.
+Pre-handshake `4404` admission and the direct/tunnel replacement proof below stay unchanged.
+
+**Residual before keying:** a plain `4426` still draws the update-required page, since a daemon
+refusing an unsupported hello cannot establish session keys. A relay can forge that page, but it
+changes **no stored state**: device keys, pending rotation keys, pairing records and remembered
+grants remain intact. Background retries continue with backoff; a later genuine handshake and
+inventory read clear the page automatically. `packages/app/tests/unit/session/plain-close.test.ts`
+proves the stored pairing and grant bytes stay identical across repeated forged refusals, that no
+key mutation runs, and that the genuine reconnect clears the page without a reload or re-pair.
+
+The daemon's actual code and reason travel in the sealed `session-end` record (§7). The carrier
+teardown that follows it always uses `4440`, `the session concluded`. A browser likewise acknowledges
+that record with generic teardown; it never echoes the inner code or reason into the plain carrier.
 
 ### Limits
 
@@ -432,7 +479,7 @@ half of a freshly generated key and proving it holds the private half:
 proof = Ed25519-Sign( new device key, "ferretry-device-pair-v2" ‖ 0x00 ‖ TH ‖ LP(deviceKey) )
 ```
 
-The daemon verifies the proof against the SPKI it stored at pairing, or sends `{"t":"closed",…}`
+The daemon verifies the proof against the SPKI it stored at pairing, or sends a sealed `session-end`
 for the session — unknown device, idle-expired device and bad proof are ONE refusal, `4403`, so the
 answer is not an oracle for which ids exist. None of it appears outside the encrypted channel, so a
 relay sees neither the device id nor the code; this is why the credential travels after keying rather
@@ -466,7 +513,36 @@ traffic on one session.
 
 **On any failure — a bad tag, a sequence that is not the next one, a record for another session —
 the session ends.** There is no recovery path and that is intentional. A carrier that silently loses
-frames would otherwise produce a session that looks healthy and is missing data.
+frames would otherwise produce a session that looks healthy and is missing data. The browser treats
+an unauthenticated, replayed or misaddressed record as connection loss, never as a daemon stop verdict.
+
+### Authenticated session termination
+
+The daemon ends a keyed session with this strict UTF-8 JSON record, inside an ordinary `data` frame:
+
+```json
+{ "t": "session-end", "protocol": "ferretry-relay/2", "code": 4403, "reason": "unknown device credential" }
+```
+
+`code` is an integer from 1000 through 4999; `reason` is a string of at most 200 characters. The record
+is daemon-to-client only and applies in **every mode**, including after keying but before credential
+acceptance. It uses the current daemon-to-client key, session id, sequence, nonce and associated data
+exactly as any other record. No separate counter or replay exception exists. Another session's record,
+a duplicate, a changed header or a changed ciphertext fails the normal session checks.
+
+The daemon discards unsent application records, releases the session's resources, then seals this one
+final record at the next **unspent** send sequence, serialized behind any seal already in flight.
+Discarded ciphertext is never handed to the carrier. A carrier pulls the final frame before it can pull
+the generic `4440` end. The final record needs remaining send credit, like every other record. If
+credit is exhausted, sealing fails, sequence space is exhausted, or the carrier drops the record,
+the browser has no authenticated verdict and reports connection loss. Shutdown drains these final
+records before stopping carriers and listeners. No payload or session data is migrated or deleted.
+
+The browser processes previously delivered frames in order and waits for their decryption **in every
+mode** before applying a subsequent socket close. A valid `session-end` supplies the daemon's code and
+reason: `4403` is device refusal, `4441` is lease expiry, and `4500` with `the daemon is going away` is
+shutdown. A previously latched pairing, join or stream outcome remains final; later teardown cannot
+overwrite it. A plain close without an authenticated outcome stays connection loss.
 
 ---
 
@@ -481,7 +557,9 @@ protocol defines; any other text message is a protocol error.
 They are text so that Cloudflare's WebSocket auto-responder can answer them without waking the
 Durable Object. A heartbeat that woke the object every thirty seconds would defeat hibernation, and
 an idle rendezvous would stop being free. A socket with no evidence of life for
-`heartbeatSeconds × 1.5` is evicted (`4408`) — _no evidence_ means evicted, not means fine.
+`heartbeatSeconds × 1.5` is evicted (`4408`) — _no evidence_ means evicted, not means fine — by the
+rendezvous's next sweep, which runs before every arrival and otherwise every `RENDEZVOUS_SWEEP_SECONDS`
+(240 s; §9, "An idle rendezvous sleeps").
 
 #### Endpoint keepalive (non-normative)
 
@@ -489,15 +567,29 @@ an idle rendezvous would stop being free. A socket with no evidence of life for
 often. Both the daemon and the browser send `fy-ping` every **5 seconds** and treat a socket that has
 delivered nothing — no pong, no frame — within **5 seconds** of a ping as dead, so a flow the path has
 reset is found in at most 10 seconds: they close it with
-`4408` and dial again. Two reasons. Mobile carriers and NAT devices can forget an idle mapping in well under
+`4408` and dial again. (The browser lengthens that wait on a link it has measured as slow — see "A slow
+link is not a dead one" below — and the daemon's wait is unchanged.) Two reasons. Mobile carriers and NAT devices can forget an idle mapping in well under
 a minute, and a mapping that is forgotten never sends a close, so an endpoint waiting for the
 rendezvous's own `× 1.5` eviction would sit on a dead socket for most of a minute. And because the
 auto-responder answers `fy-ping` without waking the Durable Object, the faster cadence costs the
-rendezvous nothing. The daemon's `claim-probe` question (§5) is a separate, slower cadence — every **20 seconds** — because it does wake the object. A browser also runs an immediate check — one ping, a **4-second** deadline — on
+rendezvous nothing. The daemon's `claim-probe` question (§5) is a separate, much slower cadence — at most one every **5 minutes**, and none while the rendezvous keeps saying `held` — because it does wake the object. A browser also runs an immediate check — one ping, a **4-second** deadline — on
 every held session when the page comes back to the foreground, the device comes back online, or the
 network type changes, so a phone that wakes with a dead socket learns so in seconds. None of this
 changes the wire: a peer that pings only every thirty seconds is still conforming, and the
 rendezvous's eviction rule is unchanged.
+
+**A slow link is not a dead one.** Five seconds of silence is long on a good link and short on a phone at a
+2-second round trip, where one lost segment costs several round trips of retransmit. The browser therefore
+measures the round trip of every matched pong on an accepted session (ping to pong, one measurement) and waits
+**max(5 s, 4 × the median of its last five round trips + 2 s)**, never more than **20 s**; before it has
+measured one, it assumes the last round trip it saw to that machine, and with none it waits 5 s. A dead socket
+is therefore still found within one interval plus 20 s, whatever the samples say. Its first dial to a direct
+address likewise waits for the session to be accepted for **max(4 s, 5 × that machine's last round trip)**,
+never more than **15 s**; with no history and no relay to fall back on, a dial that ran out its own deadline is tried a second time at 15 s (a refusal
+is never asked again). A
+rendezvous or listener that answers a new session `4429` (the pre-credential bound of §14) is dialled again on
+the same carrier, after a jittered wait of about 0.5, 1, 2 and 4 seconds, up to four times, before the
+refusal is final. None of this changes the wire: it is how long this endpoint chooses to wait.
 
 **A deadline that fired late measured the browser, not the carrier.** A phone that hides an installed
 app freezes the page or throttles its timers to about once a minute, and on the way back every overdue
@@ -518,6 +610,43 @@ browser says, and how long the next session took to open — and shown with a Co
 Machine › Performance, so "it keeps reconnecting" arrives with evidence. Nothing in that record is a
 credential or an address, and it is never sent anywhere.
 
+#### What a relay ping measures
+
+A direct, tunnel or WebRTC `fy-pong` is the daemon's own answer, so its round trip is phone → daemon → phone. A
+relay's is not: the auto-responder answers at the edge, in front of the Durable Object, so a device's own figure is the
+time to **Cloudflare's edge and back**. It never crosses the object's leg to the daemon.
+
+**The sum.** The daemon pings each rendezvous it dials on its own relay socket (§8) and times each `fy-ping` against
+its `fy-pong`. The auto-responder answers at the object's location, so that round trip IS the object ↔ daemon leg. The
+daemon keeps the newest and a rolling median of the last 20 per relay, and `GET /v1/carriers` carries them as
+`relayLegs: [{ url, nowMs, medianMs }]` — one entry per relay with a fresh answer, **named by the address that relay is
+published under**, numbers and that address only — beside the published carriers.
+
+**When the sample arrives.** Only inside a `GET /v1/carriers` this device **already makes for other reasons**: the stored
+carrier set's refresh (on mount, when the daemon says its carriers changed, and when the event feed comes back live) and
+the Connection panel's own read when it opens. Showing the figures **never asks** for one: no request, dial or fallback is
+started to get it, because a binary frame wakes the Durable Object and an ordinary read can open another carrier's
+session. The device keeps what the last such read said, and trusts it for **60 s**; past that, or before any read has
+delivered one, the figures are the labelled edge figures below.
+
+**The matching rule.** The sum is made only from measurements on the same path: this device's relay `fy-pong` samples
+are tagged with the relay they were taken on, the relay figure is the newest and the median of **those alone** (a Direct,
+Tunnel, WebRTC or other relay's pongs are never pooled in), and the daemon's entry is used only if its `url` is that same
+relay. Any other case — no entry for this relay, an older daemon, a sample older than 60 s — falls back to the label.
+"Ping now" and "Ping median" are then the phone's link to Cloudflare plus the machine's link to Cloudflare, said once under
+the figures as "measured separately". Two measurements added is honest because each is a real round trip on the leg it
+names and the legs are in series; it is not one packet's journey.
+
+**What the sum cannot see.** The Durable Object's own processing time (a frame handled in memory, a fraction of a
+millisecond), and any difference between the two legs' moments: the daemon's figure is as old as the last read that
+delivered it (up to 60 s), so a leg that changed since is read stale. The daemon withdraws its figure after three ping
+intervals without an answer; the missed-ping share is unaffected and still counts every real `fy-pong` the device sent.
+
+**When the daemon says nothing** — an older daemon, no relay socket carrying yet, no fresh answer, or no sample delivered
+yet — the device keeps the figure it can honestly name: "Ping now (to Cloudflare)" and "Ping median (to Cloudflare)", with
+the note that it is not all the way to the machine. In that case a relay's ping is not comparable with the other
+carriers'; with the sum it is.
+
 #### What `fy-pong` cannot prove
 
 `fy-pong` is answered by the runtime holding the socket, not by the rendezvous: the auto-responder
@@ -525,11 +654,19 @@ consults neither the stored state nor the object's code. So it proves the **sock
 nothing about the **claim**. On 2026-10-19 the hosted rendezvous stopped naming a daemon's socket as
 the holder while the runtime kept that socket open; the daemon's pings kept passing for sixteen
 minutes, and every phone was told `4404` until the daemon was restarted. A daemon whose rendezvous
-offered `claim-probe` (§5) therefore sends one `probe` with each keepalive ping and expects `held`
-within the same 10-second deadline. A socket that answers `fy-pong` but not `probe` is dropped with
-`4408` and the daemon claims again; a `4410` is the rendezvous saying the same thing first. The probe
-does wake the Durable Object, which the rendezvous's own 30-second sweep (§9) already does while a
-daemon holds the slot, so the marginal cost is small.
+offered `claim-probe` (§5) therefore makes sure it hears `held` at least every **5 minutes**
+(`RELAY_CLAIM_PROBE_INTERVAL_MS`): a current rendezvous sends `held` unasked to such a daemon on every sweep it
+survives (every 4 minutes, §9), and when none has arrived for that long — an older rendezvous, or one
+that stopped sweeping — the daemon sends one `probe` with its next keepalive ping and expects `held`
+within a 10-second deadline. A socket that answers `fy-pong` but not `probe` is dropped with
+`4408` and the daemon claims again; a `4410` is the rendezvous saying the same thing first. A probe
+**does** wake the Durable Object — it is a binary frame, and the auto-responder answers only `fy-ping` —
+which is why it is not sent with every ping: sent every twenty seconds, with the rendezvous's own sweep,
+it woke every idle rendezvous often enough that it never hibernated (§12). The unasked `held` rides a wake
+the sweep already pays for, so against a current rendezvous the daemon never probes at all; and five
+minutes is a fair bound against an older one because the rendezvous no longer needs the probe to find a
+lost claim: it reconciles before every handler (§9) and restores the claim from the socket's own marker,
+so the probe is the backstop for a rendezvous nothing arrives at.
 
 ### Credit
 
@@ -555,8 +692,9 @@ by anyone's good behaviour.
 ## 9. Rendezvous behaviour, stated exactly
 
 **One daemon. The incumbent wins.** While an authenticated daemon holds a rendezvous, a second
-claim is refused (`4409`). A daemon whose network dropped is therefore locked out until the sweep
-evicts its dead socket — at most `heartbeatSeconds × 1.5`. This is a deliberate trade: the other
+claim is refused (`4409`). A daemon whose network dropped is therefore locked out until a sweep
+evicts its dead socket — at most `heartbeatSeconds × 1.5`, because the rendezvous sweeps before it judges
+every arrival, so the redial that finds the old socket silent for that long evicts it itself. This is a deliberate trade: the other
 resolution, letting the newest socket win, hands the rendezvous to whoever connected most recently.
 
 **The one exception: a handover.** A claim from a socket that asked for `claim-handover` (§5) which
@@ -590,6 +728,32 @@ another's session.
 
 **No daemon, no session.** A client arriving at a rendezvous no daemon holds is closed with `4404`
 rather than parked. There is nothing to wait for that the client cannot retry.
+
+**An idle rendezvous sleeps.** On Cloudflare a Durable Object holding only hibernatable sockets is
+evicted from memory after a few seconds with nothing to do, and is billed wall-clock duration only while
+it is awake. Its sockets stay open, and `fy-ping` is answered by the edge without waking it (§8). So the
+rendezvous is careful about the three things that DO wake it, because any one of them at a heartbeat's
+cadence keeps it awake — and billed — around the clock:
+
+- **Its own alarm.** The sweep runs **before every arrival** (so whoever is arriving is judged against
+  sockets that are really alive), at an unclaimed socket's claim deadline, and otherwise every
+  `RENDEZVOUS_SWEEP_SECONDS` (**240 s**) while anything is live — never every `heartbeatSeconds`, as it
+  once did. What that slower cadence delays is housekeeping nobody is waiting on: a dead socket that
+  blocks nobody, the kill switch for a socket carrying nothing (one carrying traffic meets it at its next
+  meter report, §13), and the hosted reservation renewal, which fits two and a half times in its lease.
+  A pending alarm only ever moves **sooner**: an arrival that would push it later leaves it, so a phone
+  arriving more often than the sweep interval cannot starve the renewal past the lease.
+  An **orphan** — no socket and no live state, once the sweep that found it stale has run — does not wake
+  again: its alarm returns before asking the control object and arms nothing, so a daemon that connected once
+  does not cost a wake every sweep for ever.
+- **The daemon's probe.** None while the sweep keeps telling it `held`; at most one every five minutes
+  otherwise, never one per keepalive (§8).
+- **Traffic.** Every relayed frame wakes it, which is what it is for. That is why the tunnel carrier (§15)
+  is the better home for a session's bytes when the machine has one, and why the hosted meter is told about traffic in batches at
+  most every five seconds rather than once per round trip (§13).
+
+Until 2026-12 the sweep ran every 30 s and the daemon probed every 20 s; together they woke an
+idle rendezvous about four times a minute, so no connected daemon's rendezvous ever hibernated.
 
 **The sockets are the truth; the stored state is corrected against them.** A rendezvous keeps its
 state in storage and its sockets in the runtime, and a reset, a lost close event or a defect can make
@@ -652,6 +816,10 @@ shared one, and the daemon was refused `4429` for as long as the clients kept tr
 
 ### Close codes
 
+After keying, daemon verdicts in this table are carried by sealed `session-end`, not by a plain close.
+Plain relay codes still describe pre-handshake admission and carrier failures; none authenticates a
+post-handshake daemon decision.
+
 | Code   | Meaning                                                                                         |
 | ------ | ----------------------------------------------------------------------------------------------- |
 | `4400` | protocol error: unparseable, or right message in the wrong state                                |
@@ -671,6 +839,7 @@ shared one, and the daemon was refused `4429` for as long as the clients kept tr
 | `4431` | the hosted relay is disabled by its runtime kill switch                                         |
 | `4432` | a per-daemon or global hosted connection ceiling was reached                                    |
 | `4433` | a per-daemon or global hosted bandwidth ceiling was reached                                     |
+| `4434` | the relay requires a feature (`REQUIRE_DAEMON_CAPS`) this daemon does not announce: update it   |
 | `4440` | the session concluded; code and public reason are constant, while the outcome was sealed first  |
 | `4441` | the access lease ended (§14): open a new session — this is never a revocation                   |
 | `4500` | the rendezvous itself failed                                                                    |
@@ -697,7 +866,7 @@ worse than disclosing it.
 - **How many clients** are connected to a daemon, and when each arrived and left.
 - **That a first pairing happened, and — from one record's size — how it ended**, when the exchange
   crosses a relay (§14): a pre-auth session opened for fingerprint X at time T from IP Y and ended
-  seconds later. Success and refusal each send exactly one sealed record and then the same close, so
+  seconds later. Success and refusal each send one sealed outcome and one sealed `session-end`, then the same close, so
   the exchange is uniform in **frame count** and in close code. It is **not** uniform in **size**,
   and this document used to claim the outcome could not be inferred at all. It can. There is no
   padding (above), so a record's length is its plaintext's length: a `paired` record embeds the
@@ -798,10 +967,15 @@ the answers. It does **not** prove that Cloudflare behaves as those fakes do. In
 
 - **Hibernation is designed for, not measured here.** The adapter uses the hibernation API
   (`acceptWebSocket`, socket attachments, storage-backed state, and an auto-responder for the
-  heartbeat) so that nothing routine wakes the object, and it keeps no session state in instance
-  fields that could not survive an eviction. Whether an idle rendezvous actually bills nothing is a
-  claim only a real deployment can settle. Check your account's metrics after a day of idling — that
-  is the honest verification, and it has not been performed here.
+  heartbeat) and it keeps no session state in instance fields that could not survive an eviction. What
+  the suite does prove is the other half: what this code itself wakes the object with — an alarm at the
+  claim deadline and then every four minutes (which also answers the daemon's probe before it is asked),
+  and nothing else while no frame moves (§9, "An idle rendezvous sleeps"). Until 2026-12 it woke every idle
+  rendezvous about four times a minute (a 30 s alarm and a probe every 20 s), and the hosted bill showed
+  it: roughly 8.3 million GB-s of Durable Object duration in a month, which is about twenty-five objects
+  awake around the clock. Whether an idle rendezvous now bills nothing is still a claim only a real
+  deployment can settle: compare the account's Durable Objects duration (GB-s) and request counts for a
+  day before and after a deploy.
 - **Eviction is simulated, not run.** The suite evicts a rendezvous by building a fresh object over
   the same storage and the same attached sockets — what Cloudflare documents an eviction to leave — and
   proves a phone is served afterwards, including when the stored state had lost the claim. It cannot
@@ -845,8 +1019,9 @@ the control Durable Object; they do not build, release or deploy the app or Work
 initialises an untouched control object to the Worker's real `workers.dev` origin, but preserves any
 existing address or disabled state, so a later deploy cannot undo an emergency stop.
 
-New sockets see the switch before a per-daemon object is allocated. Live sockets re-check it on the
-existing 30-second rendezvous sweep and receive `4431` before close. A control object that is absent,
+New sockets see the switch before a per-daemon object is allocated. Live sockets meet it at their
+rendezvous's next meter report (at most five seconds behind its traffic) or its next sweep (at most four
+minutes on an idle one, §9), whichever is first, and receive `4431` before close. A control object that is absent,
 unreadable, malformed or internally inconsistent fails closed with an explicit relay error; damaged
 state is never reinterpreted as an unused account.
 
@@ -975,14 +1150,15 @@ every dial for the rest of the day — about fourteen thousand, across daemon re
 
 - **The rendezvous's socket list is the evidence.** The runtime lists every socket a rendezvous
   accepted, hibernating ones included, and drops the ones it lost; each socket carries its reservation
-  in its attachment. On its heartbeat sweep, at most once every **60 seconds**, a hosted rendezvous
-  reports the reservations its live sockets carry (`/internal/reconcile`). The control object stamps
+  in its attachment. On its sweep — every **4 minutes** on an idle rendezvous (§9), and never more than
+  once every **60 seconds** — a hosted rendezvous reports the reservations its live sockets carry
+  (`/internal/reconcile`). The control object stamps
   those `confirmedAt` — a **renewal** — and reclaims at once any of that daemon's reservations no socket
   carries, except one younger than the **30-second handoff grace**: the Worker reserves before the
   rendezvous accepts, so a fresh reservation may not be in any report yet. A lost report costs a
   renewal, never a slot.
 - **An unrenewed reservation expires.** A reservation whose last renewal (or, before any, its opening)
-  is **10 minutes** old is reclaimed without anyone's word. That is ten renewal intervals and five
+  is **10 minutes** old is reclaimed without anyone's word. That is two and a half idle sweeps and five
   control-outage graces, so neither a missed report nor a tolerated outage can expire a reservation a
   live socket holds, and it covers the case with nobody left to report: the rendezvous lost every
   socket and has no alarm, or the stateless Worker died between admission and handoff — the residual
@@ -1037,10 +1213,11 @@ storage — the next operator write persists whatever it is sent — and because
 inspection all read through that rule, a daemon refused `4433` under a superseded ceiling is admitted
 on its first dial after the deploy. The one thing an operator cannot express is a limits document
 identical to a superseded default set; changing any one value is enough. A connection ceiling is checked before routing. **A byte ceiling is
-checked within one meter round trip of the bytes that crossed it, never on a frame's path.** A
+checked within one meter interval of the bytes that crossed it, never on a frame's path.** A
 rendezvous forwards a frame first and then counts it; it keeps at most one report to the control
-object in flight, and every frame it forwards while that report travels goes into the next one, as
-one batch of `events` and `bytes`. The bytes a report names were relayed, so they are counted even
+object in flight, starts no two reports less than **5 seconds** apart (`HOSTED_METER_INTERVAL_MS`), and
+every frame it forwards in between goes into the next one, as one batch of `events` and `bytes`. A
+batch still waiting when traffic stops is flushed by the rendezvous's alarm at its due time, and a batch the control object could not take is asked for again by an alarm 30 seconds on (`HOSTED_METER_RETRY_MS`), so hibernation does not lose it. The bytes a report names were relayed, so they are counted even
 when they cross a ceiling — the refusal stops what follows, not what already crossed. A refusal sends
 a typed `error` control frame to every socket the rendezvous holds and then closes them with `4432`
 or `4433`, including the reason (and, for bandwidth, a reset timestamp in the control-plane
@@ -1058,7 +1235,7 @@ hosted-only refusal (`4431`–`4433`) also labels its carrier "Hosted relay" eve
 not discovered the hosted address. **An unreachable control object is not a refusal.** A missing or unusable answer to a
 meter report or to the periodic inspection is asked for once more, and then live sockets keep
 carrying for up to 120 seconds from the first failure: the unreported bytes are folded into the next
-report, the heartbeat sweep keeps running, and the next frame or sweep asks again. Before this, one
+report, the sweep keeps running, and the next frame or sweep asks again. Before this, one
 lost answer from the single global control object closed every socket on the rendezvous — the
 daemon and every client — with no ceiling crossed. An outage that outlasts the window is `4500` and a
 refusal, so nothing degrades into an unmetered path for longer than that window; a definitive answer
@@ -1071,11 +1248,14 @@ frame for a transactional round trip to it — the original design — put that 
 serially, because a rendezvous handles its frames in order: a rendezvous in Tokyo with the meter in
 North America paid a Pacific round trip per frame, a page load's hundred-odd frames took seconds, and a
 terminal redrawing ten times a second produced frames faster than the queue could drain them. Batching
-makes the meter cost one round trip per round trip instead. The price is a bounded overshoot: a
-ceiling can be exceeded by what one rendezvous forwards during one meter round trip — a fraction of a
-second of its traffic — before the refusal lands. The ceilings are cost guards, not
+made the meter cost one round trip per round trip; spacing the batches makes it cost at most one
+control request per five seconds per busy rendezvous — before that, a page polling its daemon kept a
+report in flight continuously, and those reports were most of the hosted relay's request bill. The
+price is a bounded overshoot: a ceiling can be exceeded by what one rendezvous forwards in about five
+seconds before the refusal lands. The ceilings are cost guards, not
 security boundaries, and the overshoot is counted, so the bill is never understated. A rendezvous
-evicted while a report is in flight loses at most that one batch of counts.
+evicted while a report is in flight, or while a batch waits for its flush, loses at most that one batch
+of counts.
 
 ### How long per-daemon rows are kept
 
@@ -1153,7 +1333,10 @@ frames is when the screen changed, and their size is how much of it changed. The
 is true of a remote-browser view, whose frame sizes also track how much of the page is changing. The operator meter persists the
 counts, sizes and timing fields described above. Neither party can observe frame payloads, device
 tokens, pairing codes, session content, stream content, commands, output, daemon names or device
-names. The same X25519/Ed25519/AES-256-GCM channel described in §§2, 6 and 7 terminates only at the
+names. A **voice stream** (`/v1/voice/stream`, [voice.md](voice.md)) is one more stream session: the relay sees that it was opened, when,
+how long, and a constant record size and cadence both ways — 1,344 bytes up every 40 ms, 1,024 down every 200 ms, with silence
+and muted time sent as zero samples — so the stream itself does not show when anyone speaks, pauses or presses End. It can still
+see roughly when a turn was SENT, because the ordinary event stream moves exactly as when typing. Never any audio or word. The same X25519/Ed25519/AES-256-GCM channel described in §§2, 6 and 7 terminates only at the
 daemon and browser. The relay is incapable of decrypting content, including when a cap is hit.
 
 ### The carrier set a daemon publishes
@@ -1364,6 +1547,27 @@ chosen by trying it, not by a health check.**
    request re-probes. When a remembered winner's transport later fails, that choice is forgotten and
    the next request starts the walk again from the top.
 
+#### A replaced daemon
+
+A machine reinstalled or replaced AT the address a device paired over answers that address with a different
+identity, and the old fingerprint then reaches nobody. A walk that cannot tell this from a machine that is
+asleep retries it forever, so one case is proved and every other stays an outage:
+
+- **The proof** is a `direct` or `tunnel` leg that OPENED and was closed `4404` **before a verified handshake**
+  by the daemon behind it (above).
+  A relay's `4404` ("no daemon holds this rendezvous"), a socket that never opened, a timeout and every other
+  close prove nothing: an asleep or restarting machine says the same, so they keep the backoff and never offer
+  to pair again.
+- **What follows** is the walk ending the session with an INTERNAL replacement verdict (reported locally as
+  `4405`, outside the wire close-code table), and the reconnect loop stopping after that one failure. The
+  shell reads the internal verdict as its own end state, not as a carrier outage and not as `4403` (this browser was removed): one
+  page says the machine was reinstalled or replaced and offers to pair again. Nothing is deleted.
+  A peer's close or control message carrying `4405` cannot populate that verdict and keeps the backoff.
+- **What it cannot prove:** a pairing that only ever reaches the machine through the hosted relay has no direct or
+  tunnel answer to read, so it stays on the backoff. The `4404` is sent to any unauthenticated caller, exactly as
+  the `404` was, and a host on the path can forge it — the cost is a stopped retry and an offer to pair again, never
+  access.
+
 Direct before relay is the protocol's rule. **Within a kind, the daemon's order is the operator's
 preference**, which is the right authority, and a client that re-sorted it would be substituting its
 own. There is **no latency race and no scoring**: a race makes the winner nondeterministic, and a
@@ -1434,7 +1638,7 @@ indistinguishable, from the owner's side, from pairing being broken. The daemon 
 document, from the same path, and dials whatever it names. Both ends import the same default origin
 from `@ferretry/relay`, so Nix, GoReleaser, local Bun builds and forks agree unless somebody explicitly
 overrides them. Those escape hatches are independent: `FY_RELAY_DIRECTORY_ORIGIN` is read at runtime
-by the daemon and at build time by the PWA's `vite.config.ts`, so setting only one can point the two
+by the daemon (once, by the kernel host, which hands it to Connections as `kernel.relayDirectory`) and at build time by the PWA's `vite.config.ts`, so setting only one can point the two
 ends at different directories. It is an ORIGIN, never a carrier: no relay address is compiled into
 either end.
 
@@ -1557,7 +1761,11 @@ outstanding:
    address: it identifies the directory, never a daemon, person, or carrier. This temporary default
    is Ferretry's personal `workers.dev` subdomain and forks use it too; moving to a product domain
    changes one source constant. `FY_RELAY_DIRECTORY_ORIGIN` overrides it at daemon runtime and at PWA
-   build time in `vite.config.ts`; an explicit daemon relay block still wins before discovery. Setting
+   build time in `vite.config.ts`: unset or blank is the hosted default, `off` asks NO directory and no tunnel service
+   (the daemon is direct-only and says so; every test tier and CI step sets it, and `offline-guard.ts` fails any
+   test that reaches the hosted relay anyway), and any other value is the directory origin. An explicit daemon
+   relay block still wins before discovery. The kernel only lets Connections reach the hosts its manifest declares,
+   so a stub origin (`http://127.0.0.1:9`) is refused rather than dialled. Setting
    only one override can make the two ends disagree, which has the fail-closed and metadata costs
    stated above. `scripts/validate/relay-config.sh` pins both shared-default imports, while the focused
    PWA build-contract guard covers the Vite override in CI.
@@ -1710,7 +1918,7 @@ failed to understand.
 
 The record at sequence `1` is the client's credential, and it is a **strict union of three** today —
 `auth`, `stream`, `pair` — and of **five** once catalogs phase 2b serves `join` and `member` (Member
-sessions). Each
+sessions), plus the host machine's `link` (§18). Each
 one commits the session to a mode, the mode is decided by that record's own shape rather than by any
 later negotiation, and each mode's terminal state is unreachable from the others:
 
@@ -1721,6 +1929,10 @@ later negotiation, and each mode's terminal state is unreachable from the others
 | `pair`            | a **pairing session** | one redemption attempt, one sealed outcome, then the session closes                      |
 | `join`            | a **join session**    | one share-code redemption, one sealed outcome, then the session closes (Member sessions) |
 | `member`          | a **member session**  | requests on the member route table only (Member sessions)                                |
+| `link`            | a **host link**       | one process bus as sealed `bytes` records (§18)                                          |
+
+A carrier race (§15) commits at the first inbound frame (`ready`) on one socket — before this side has sent `hs1`, let alone
+the credential — so a socket that lost the race has carried nothing of any session.
 
 Any other message at sequence `1` ends the session with `4400`. So does any message a mode does not
 list: a `req` on a stream session, a second credential record anywhere, a `data` record on a request
@@ -1798,9 +2010,10 @@ same `4403`. The daemon accepts by answering, inside the channel:
 key is due for replacement (see "Replacing the device key" below). A daemon that sends none asks for no
 rotation, which is what an older one means.
 
-The proof and the acceptance travel inside the encrypted channel; the refusal is a close, and a close
-code is in the clear, so a relay sees `4403` (and later `4441`) and learns WHEN a session was refused
-— never which device, and never why. An unknown device id is verified against a fixed dummy key, so
+The proof, acceptance and refusal all travel inside the encrypted channel. Refusal and lease expiry
+are sealed `session-end` records (§7); the relay sees generic `4440` teardown, never their inner code
+or reason. Record lengths and timing remain visible, so this is not a promise to hide traffic shape.
+An unknown device id is verified against a fixed dummy key, so
 it costs what a known one does. The daemon resolves the claim against its **device** grants only: a host
 admin token is not resolvable here, deliberately — it is a host-local secret, and a daemon that
 honoured it over the internet would turn a leaked file into remote authority. Every request the
@@ -1955,6 +2168,24 @@ answers every match oldest first with that same offset and a scrubbed snippet; t
 to a match's offset and scrolls to the row that holds it. A search is asked once per query and is not
 conditional.
 
+**New records are read forward from a byte, and every page says where its whole records end.** A `log-page`
+is `{ v: 2, ferret, log, start, end, file, offsets }`. `end` is the byte just after the last WHOLE record the read
+went through: a record the harness is still writing (no line feed yet) is never served and `end` stops before it,
+so `end` is a record boundary (after a record larger than 64 MiB, which is never served, it can land inside that record; the
+next read realigns and the fragment is not a record). `GET …/log-page?from=<end>&file=<token>` with **no `before`** is the forward
+read: every whole record from `from` to the end of the file, with the same rendering, the same masking (one Vault
+read per page) and the same route guard as every other page. Reading again from the `end` it answered neither
+serves a record twice nor skips one, however the file grew in between; nothing appended is an empty `log` with
+`start = end = from`. It is bounded by `limit` (200, at most 2,000) like any page: when more records than that
+arrived, the newest `limit` are served and `start` is greater than `from`, which is how the page says "I did not
+begin at your cursor" — the chat then reads `[from, start)` with the backward pages above. `409 log_cursor_stale`
+answers a `file` that is no longer the session's transcript and a `from` past the end of the file (a cursor from
+another file's time); the chat drops what it holds and reads the tail again. A forward read is a query, so it is
+not conditional; the tail's `304` is unchanged. `v: 2` added `end` as a required field and kept no `v: 1`
+spelling: a tab from before the release fails to parse a page and takes the version-skew Reload. The record
+vocabulary of `log` is open — a client draws a line it does not know as text, never fails on it — so a later
+partial-record kind needs no change to this page.
+
 **An image of a transcript is addressed, not embedded.** `/logs` prints `[fy-image <handle> <type>]`
 where an image was, and `GET /v1/ferrets/:ferretId/transcript-images/:handle` answers one image as JSON
 (`{ image: { handle, mediaType, byteLength }, base64 }`). The handle names a record by its offset and
@@ -1977,6 +2208,15 @@ them are a `304` on the second. It is deliberately NOT derived from a version co
 list reads each running session's transcript tail, so no version is cheaper than the body, and a tag
 that skipped the build could answer `304` for a list that had moved. What a large, changing list costs
 on the wire is what the next paragraph removes.
+
+**A served file** (`content-transfer-encoding: base64url` alone). A route that serves a file — today
+`GET /v1/ferrets/:ferretId/fs/media` ([grants.md](grants.md#media-bytes)) — answers with raw bytes, and a `res` body is a
+string, so the bytes travel as unpadded base64url in `body` under `content-transfer-encoding: base64url` and **no**
+`content-encoding`: that absence is how the app tells a file from a gzip answer, which has both. The app reads
+the bytes back (`answerBody`) and the caller gets a `Uint8Array`; a body that is not valid base64url rejects, never
+reads as text. The envelope and the 32 MiB bound on the body as it travels are unchanged, and a route that serves
+a file bounds its own pieces well under it (4 MiB, so about 5.4 MiB on the wire). A plain HTTP caller gets the raw
+bytes. The names are `TUNNEL_*` as below.
 
 **A compressed answer** (`gzip`). Only a caller that sends `accept-encoding: gzip` in a `req`'s `headers`
 may be answered with the gzip bytes of the body the route would have sent, as unpadded base64url in
@@ -2027,11 +2267,17 @@ The rules, each of which is a reason it can be trusted:
   the day someone adds a route and forgets it, so the default is off and the set that is on is the
   short, audited one: `GET /v1/ferrets` (the fleet list: names, states, context counters and the
   hashes of launch-instruction sections, which authorise nothing), `GET /v1/board` (the board list:
-  work-item titles, states and the people's own work text) and `GET /v1/board/ids` (the task ids alone). Every other route — passkeys, secrets, the
+  work-item titles, states and the people's own work text), `GET /v1/board/ids` (the task ids alone) and the three agenda
+  reads — `GET /v1/ferrets/:ferretId/agenda` (a ferret's board), `GET /v1/agenda/open` (every ferret's open asks, paged) and
+  `GET /v1/machine/agenda` (the daemon's own notices): ask words a ferret, the daemon or the owner wrote, and each ask's
+  status. An `input` ask's subject and reason in these three are one fixed sentence, because the ask's own words name
+  the secret a paste replaces and how long it is; the full words stay on the one-item read, which is never compressed,
+  and the input form. Opaque ids, the owner's own answer and reply words and the digest of a held configuration change
+  are in these bodies and are accepted, each with its reason, in [agenda-answer-size.md](security/agenda-answer-size.md). Every other route — passkeys, secrets, the
   security settings, pairing codes and devices, fleet credentials and MCP authorisation, the tunnel,
   push subscriptions, the browser sign-in window and state, file, diff and attachment bytes, session
   transcripts, messages, logs and any input request — answers plain, and so does any route added
-  later. The route flag is `compress: true`; `tests/unit/runtime/mounts/surface.test.ts` pins the exact
+  later. The route flag is `compress: true`; `scripts/gen/tests/compress-optin.test.ts` pins the exact
   set, so enlarging it is a visible change that has to say what its body can hold. Every credential this
   daemon mints is also the answer to a `POST`, which is never compressed whatever the route says. A
   terminal or event stream is never compressed either: see below.
@@ -2118,6 +2364,16 @@ answers `413`), and an answer over it is the daemon's `502` with code `answer_to
 truncated body, because a client that rendered half a session list would show a fleet that does not
 exist. The daemon reassembles at most four request bodies per session at once. There is no
 `oversize` record any more.
+
+**A daemon sizes each part of an answer to its own link.** A browser hears a WebSocket message only
+when the whole record has arrived, and closes a socket that has heard nothing for a few seconds, so a
+64 KiB record on a 64 kbps, lossy path can never be heard and the read is asked again for ever. The
+daemon therefore cuts an answer's parts one at a time, when each is about to leave: 4 KiB until the
+session has a measurement, then as many bytes as the session's own delivery rate — the bytes of the
+oldest frames a credit returned, over the time since they left — crosses in about a second, never over
+the record ceiling. Nothing about this is on the wire: every client already reassembles parts of any
+size, and the credit window is still counted in frames. The parts always join into the answer as it
+was first spelled; a part whose bytes the answer would no longer produce ends the session (§7.3).
 
 **A client's own queue never ends its session.** Everything waiting to leave a client is that
 client's own: a surface that fires its reads in one tick queues them all before the first is even
@@ -2243,7 +2499,9 @@ one it was handed. Binary travels as unpadded base64url, like every other binary
 protocol. What a stream means by its frames is the route's own contract, directionality included:
 the event stream is server-to-client and refuses client data itself, the terminal stream carries
 bytes both ways and a JSON resize control from the client, and the browser stream carries frame
-bytes from the daemon and one JSON input event per text record from the client.
+bytes from the daemon, plus one JSON text record, sent as the stream opens, that names the screen the stream is
+(`{"viewer":"<id>"}`, minted by the daemon on attach and bound to the caller that opened the stream), and
+one JSON input event per text record from the client.
 
 The two value shapes carry **different delivery semantics**, and the difference is what makes an
 envelope smaller than the direct socket's frames honest rather than lossy:
@@ -2335,7 +2593,7 @@ for an oversized frame, `1011` for evidence the daemon could not produce, `1013`
 fell behind — a relayed viewer reads the same codes a direct one does, and the code travels inside
 the channel because it is content: a relay that could read close reasons could read why viewers
 leave. The client latches the sealed close first; the `4440` that follows is expected teardown, and
-a `4440` with **no** sealed close having crossed in either direction is a protocol violation
+a plain `4440` with **no** sealed outcome having crossed is connection loss
 reported as one, never reinterpreted as a quiet end. Every conclusion exposes the same unsealed
 pair — code `4440`, reason `the session concluded` — regardless of who ended the stream or why. The
 actual stream code and reason exist only in the sealed `stream-close`; interpolating either into the
@@ -2514,13 +2772,19 @@ the sentence that tells the app to update, never a `401` that reads as a wrong c
   "protocol": "ferretry-relay/2",
   "code": "XXXX-XXXX",
   "deviceName": "Ferretry PWA",
+  "machineName": "Studio box",
   "deviceKey": "<44-byte Ed25519 SPKI b64url>",
   "proof": "<§6's device-pair signature by that key>"
 }
 ```
 
 `code` and `deviceName` carry the pairing API's values, bounds and meaning; their formats belong to
-that API, not to this protocol. `deviceKey` is the public half of a key the browser generated for
+that API, not to this protocol. `machineName` is optional: what the person called the machine on the
+pair screen. It is not part of the proof and it is acted on only AFTER the code was accepted — never
+on a refusal — and only by a daemon whose `host.yaml` has no `name` yet and for a name its own
+machine-name rule takes; the daemon then keeps it and answers it as `daemonName`, so the answer and
+every passkey made next carry it. A daemon that already has a name, or refuses this one, ignores it and
+answers its own. `deviceKey` is the public half of a key the browser generated for
 this daemon and cannot export, and `proof` shows it holds the private half for THIS session. A proof
 that does not verify is treated exactly as a wrong code — it spends one attempt and is answered with
 the same `pair-refused` — so the proof adds no oracle of its own. On `paired` the daemon stores the
@@ -2534,8 +2798,8 @@ exactly one sealed outcome:
 { "t": "pair-refused", "protocol": "ferretry-relay/2", "reason": "pairing_refused" }
 ```
 
-and then ends the session with `4440`. One attempt per session, success or failure; there is no
-second record, no retry on the same channel, and **no edge from a pairing session to serving**. A
+and then sends `session-end` and tears down with `4440`. One attempt per session, success or failure; there is no
+second pairing attempt, no retry on the same channel, and **no edge from a pairing session to serving**. A
 device that paired reconnects as an ordinary request session, proving the key it just registered.
 
 - **`paired.response` is the redemption response of the pairing API, verbatim** — validated by the
@@ -2545,8 +2809,8 @@ device that paired reconnects as an ordinary request session, proving the key it
   sealed record is what a relay-paired device navigates by, so an envelope that lost it would mint a
   device that can reach its daemon by nothing at all, with no error anywhere.
 - **The client latches the outcome before the close.** The `4440` after `paired` is expected
-  teardown, not a failure that overwrites a pairing that succeeded; a `4440` with no sealed outcome
-  before it is a protocol violation. Same rule as a stream's close, same reason.
+  teardown, not a failure that overwrites a pairing that succeeded; a plain `4440` with no sealed outcome
+  before it is connection loss. Same rule as a stream's close, same reason.
 - **Refusal is uniform on purpose.** One machine reason, `pairing_refused`, for every cause — no
   active code, a wrong code, an expired one, a spent budget, a body the schema refused, a proof that
   did not verify. A pre-auth surface the whole internet can reach must not be
@@ -2554,7 +2818,7 @@ device that paired reconnects as an ordinary request session, proving the key it
   session early when no code is active. It accepts, keys the channel, runs the same constant-time
   comparison against a dummy code, and refuses identically. An observer —
   relay operator included — cannot distinguish "no code exists" from "wrong guess", and success and
-  refusal have the **same frame count**: one sealed record, then the same close.
+  refusal have the **same frame count**: one sealed outcome, one sealed `session-end`, then the same close.
 - **Uniform is not indistinguishable, and the difference is stated rather than glossed.** The frame
   count, the close code and the refusal's own wording are uniform; the record **size** is not, and
   §3 pads nothing. `paired` embeds a whole redemption response and `pair-refused` embeds one machine
@@ -2659,7 +2923,7 @@ stopped new codes from existing — with nothing minted there is nothing to rede
 
 **What a relay operator sees of a pairing** is §10's list, with the parts specific to this exchange
 restated once: a pre-auth session for fingerprint X at time T from IP Y, a handshake, one sealed
-record each way, a `4440` close — never the code, the key or the device name, and never the outcome
+credential, one sealed outcome, one sealed `session-end`, a `4440` close — never the code, the key or the device name, and never the outcome
 as anything it can read, but the sealed answer's SIZE infers the outcome and this document says so
 rather than claiming the exchange is outcome-blind. "Fingerprint X
 gained its first device at T, from Y" is a new operator-visible event that used to happen invisibly
@@ -2724,7 +2988,7 @@ labels is used by anything above, and none of the above is accepted by a link st
 }
 ```
 
-The publisher answers with exactly one sealed outcome and then `4440`, as a pairing session does:
+The publisher answers with exactly one sealed outcome, then `session-end` and `4440`, as a pairing session does:
 
 ```json
 { "t": "joined", "protocol": "ferretry-relay/2", "response": { "memberId": "mbr_…", "keyId": "mk_…", "label": "Alice", "daemonId": "fy_daemon_…", "daemonName": "kirin-box", "catalogCount": 1, "carriers": [], "passkeyWindowEndsAt": "…", "memberUnlockDays": 30 }, "pad": "   …" }
@@ -2829,7 +3093,7 @@ options = Ed25519(member key, "ferretry-member-join-options-v1" ‖ 0x00 ‖ TH 
 
 `origin` is the page's origin, which must be one this machine serves; the passkeys offered are the ones made there.
 The signature proves this session holds `memberKey`, so a stranger cannot make the daemon issue a challenge for a key
-it does not hold. The answer is one sealed, padded outcome (the same `MEMBER_JOIN_OUTCOME_BYTES`), then `4440`:
+it does not hold. The answer is one sealed, padded outcome (the same `MEMBER_JOIN_OUTCOME_BYTES`), then `session-end` and `4440`:
 
 ```json
 { "t": "join-open", "protocol": "ferretry-relay/2", "why": "first-browser", "pad": "   …" }
@@ -2873,8 +3137,8 @@ it does not hold. The answer is one sealed, padded outcome (the same `MEMBER_JOI
 - The publisher verifies the proof against the member key it filed at join. Unknown key, revoked key,
   idle-expired key and bad proof are **one** refusal, `4403`, as for a device. (Phase 5 adds a sealed
   `member-revoked` answered only to a holder whose proof verifies; until then a revoked key gets `4403`.)
-- **`4403` is a cleartext close a relay can forge, so a browser never deletes a member key on it.** It
-  marks the key refused, says so, and keeps it — exactly as a paired device keeps its key on `4403` —
+- **Only a sealed `session-end` with `4403` marks a member key refused.** A plain `4403` is connection loss.
+  The browser marks the key refused, says so, and keeps it — exactly as a paired device keeps its key on a sealed `4403` —
   until the person chooses to join again or to forget it, or a SEALED `member-revoked` arrives (phase 5).
   Joining again with a new code makes a NEW key; the refused one is never discarded silently.
 - **As built.** An unknown id is verified against a dummy key, so a bad id costs what a known one does. The
@@ -3017,17 +3281,17 @@ and §7's records, and nothing a carrier operator holds can read, alter or inser
 
 **A connection preference is per device and per machine**, chosen in the PWA's Settings › This
 device and in the Connection status popover, and stored in that browser keyed by the daemon's
-fingerprint. **Relay is the default**: a machine with no stored choice is walked as Relay, and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
+fingerprint. **The default is Relay, and where the machine published a tunnel it is the tunnel raced against the relay** (decision: the owner's 2026-12-10 words, "also we should always go tunnel first -- can that work?"): a machine with no stored choice and no published tunnel is walked the relay and then the address paired over, as before; one with a tunnel is walked tunnel first with the relay dialled alongside after a short head start, then the address paired over. The tunnel stays an owner opt-in per machine (the default never asks for one), and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
 publishes the carriers it holds (§13), and the preference decides only which of them this browser
 walks, and in what order.
 
-| Preference      | Walk                                        | Notes                                                                                                                                                                                                                                                                                  |
-| --------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Auto**        | direct → WebRTC → tunnel → relay            | Chosen, never the default. Direct stays first because it has the fewest parties; WebRTC is the first remote carrier. A tunnel is tried only when the daemon published one. A WebRTC attempt costs about 0.4 s when it works and is bounded by its ICE deadline when it does not (§16). |
-| **WebRTC only** | WebRTC                                      | The relay (or direct) session is still used to **introduce** the two ends — signalling only, never the session's bytes.                                                                                                                                                                |
-| **Tunnel only** | tunnel                                      | Dials the tunnel this device kept; when there is none, or it does not carry, asks the daemon where it is (below). Says "not set up by the operator" when the hosted service advertises `available: false`, and "this machine has no tunnel yet" when the daemon still names none.      |
-| **Relay only**  | relay (published, then the hosted fallback) | Chosen, and strict: never anything else, even when the relay cannot be reached.                                                                                                                                                                                                        |
-| **Default**     | relay, then the address paired over         | What a machine that nobody chose for is on. It walks the relay first, every session; when the relay carries nothing, the **direct address this device paired over** does (below).                                                                                                      |
+| Preference      | Walk                                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Auto**        | direct → WebRTC → race(tunnel, relay)             | Chosen, never the default. Direct stays first because it has the fewest parties; WebRTC is the first remote carrier. A tunnel is tried only when the daemon published one. A WebRTC attempt costs about 0.4 s when it works and is bounded by its ICE deadline when it does not (§16).                                                                                                                                                                                                       |
+| **WebRTC only** | WebRTC                                            | The relay (or direct) session is still used to **introduce** the two ends — signalling only, never the session's bytes.                                                                                                                                                                                                                                                                                                                                                                      |
+| **Tunnel only** | tunnel                                            | Dials the tunnel this device kept; when there is none, or it does not carry, asks the daemon where it is (below). Says "not set up by the operator" when the hosted service advertises `available: false`, and "this machine has no tunnel yet" when the daemon still names none.                                                                                                                                                                                                            |
+| **Relay only**  | relay (published, then the hosted fallback)       | Chosen, and strict: never anything else, even when the relay cannot be reached.                                                                                                                                                                                                                                                                                                                                                                                                              |
+| **Default**     | race(tunnel, relay), then the address paired over | What a machine that nobody chose for is on. It tries the tunnel first, only when the daemon published one (it is never asked for one), and dials the relay alongside it after a head start (**the race**, below); when neither carries, the **direct address this device paired over** does (below). Why the tunnel first: it was as fast as the relay on a poor link and faster on a good one when measured; why the race: a tunnel that stalls must not cost a connect its whole deadline. |
 
 The walk's rules from §13 are unchanged inside each preference: the carrier is chosen by **trying**
 it, only a transport failure from a replay-safe request advances, a winner is remembered for the
@@ -3035,17 +3299,73 @@ life of the connection, and a surface always names the live carrier and why the 
 over. A preference that leaves nothing to try is a stated failure — "Tunnel only — this machine has no
 tunnel yet" — never a silent fall back to a carrier the person excluded.
 
-**The default falls back to the address this device paired over.** Relay is the owner's default and
-asks nothing, but a device that paired over a direct address and then cannot reach a relay — none
-discovered, or one that does not answer — would otherwise be blocked for good, with the machine's own
-Connection setting hidden behind the block. So an **unchosen** Relay tries the relay first and, when it
-carries nothing, dials the address recorded at pairing (the link's address; nothing discovered, published
+**How long a leg gets to be accepted.** A tunnel is a remote carrier reached through Cloudflare, like the relay, so it is
+not given the direct address's 4 s LAN floor: a tunnel leg gets the direct cap (15 s) with no history, and a relay leg gets
+the full heartbeat grace. Measured on a poor phone link (800 ms, 256 kbps, 3 % loss), the 4 s floor ended every first
+tunnel dial and no session was ever accepted (0 of 10 opens); at 15 s the tunnel opens as fast as the relay (10 of 10, 17.2 s
+against 16.8 s). The price is that a tunnel that accepts the connection and then goes silent costs up to 15 s before the walk
+moves on to the next carrier (a tunnel that refuses or errors costs nothing) — unless a relay is raced against it, which
+is what the default and Auto do (next).
+
+**The race.** Where a published tunnel is followed by a relay in the walk (the default, and Auto), the two are dialled
+together, the tunnel first:
+
+1. The tunnel is dialled at once, with its own 15 s acceptance deadline.
+2. The relay is dialled after a **head start** of 4 × the machine's last round trip, at least 250 ms and at most 2 s
+   (1 s when none is known; RFC 8305 §5's recommended delay and upper limit) — or **at once** when the tunnel fails first.
+3. The first socket to deliver the carrier's first frame (the daemon's `ready`) binds the session; a refusal frame or
+   a `4429` is that leg losing the race; if nothing else wins, the `4429` leg is dialled again on its own, with the same
+   busy retries as a walk with no race. The other socket is closed (`1000`, "another carrier answered first").
+4. Nothing is sent on either socket before that frame (§14), so **the loser carried no byte of the session** — no
+   handshake, no credential, no request: its cost is an empty WebSocket (or the relay's `open` and `closed`).
+5. If the winner then fails before the daemon accepts the session (a wrong fingerprint; a tunnel that said `ready` and
+   went silent), the walk dials the leg the race closed or never dialled next — a half-dead tunnel never skips the relay.
+6. If both fail, the walk goes on: the paired address (default) or exhausted (Auto).
+
+A healthy tunnel answers inside the head start, so the relay is never dialled. A stalled one costs a connect the head
+start (0.25–2 s) instead of its 15 s deadline.
+
+**One race per machine per page; the winner is sticky.** The first race on a page decides for that machine, and the
+winner carries every later walk for it — every panel, every new session, every reconnect — **alone**, with no new race, so
+one carrier is on screen. A walk that starts while the first race is running waits for its answer rather than racing for itself. It goes on
+the moment the race is decided, and also the moment the walk running it ends undecided (the shell closed the session
+mid-race, a republish withdrew its socket, a refusal ended it), so a lost race never stalls the walks behind it. A race
+that nobody answers at all is given up on after a cap that exceeds one race attempt (the longest head start, 2 s, then the
+relay leg's own 45 s deadline, plus one more head start of slack: 49 s), so a slow but live relay is normally waited on
+without a second race. A lead walking a second relay or retrying a 4429 busy refusal can outlast the cap, so a waiter may
+rarely race again. The winner is forgotten, and the next walk races
+again, only when:
+
+- it **fails**: it cannot open, or it fails before the daemon accepts the session (the walk then dials the other
+  carrier alone, which becomes the new winner), or a session on it is cut and a redial of the same carrier fails; or
+- the **preference changes** or the **pairing is cleared** (a republish that no longer names the winner forgets it
+  too); or
+- the **page reloads** (nothing is stored: the winner lives as long as the page).
+
+A clean close — the page leaving, a session concluding, a session cut and redialled on the same carrier — is **not** a
+failure and never starts a race. The loser is dialled again only after the winner fails. Auto applies the same rule to
+its race; a winner Auto found is dialled first, before direct and WebRTC are tried again.
+
+"Tunnel only", "Relay only", "WebRTC only" and pairing are unchanged: there is nothing to race. The Connection panel names
+the carrier in use and why: "Connected over Cloudflare tunnel — it answered first when this page opened.", "Connected
+over a relay because Cloudflare tunnel was slower (no answer within 1.2 s; a relay answered first)", or, after a
+failure, "Connected over a relay — Cloudflare tunnel stopped answering at 5:12 PM, so this page switched." (the time is
+this device's local time). A leg that lost the race was **slower**, not failed, and counts as no outage and no drop; a
+leg that really failed says its own reason. The race never dials the relay more often than "Relay only" does (at most
+once per page while the winner stands), and counts against the rendezvous's admission cap the same way. Nothing here
+changes what any carrier may do, pairing, or the daemon: a loser still carried no byte of any session (item 4).
+
+**The default falls back to the address this device paired over.** The default (the tunnel raced against the relay) is the owner's
+choice and asks nothing, but a device that paired over a direct address and then can reach neither a tunnel nor a
+relay — none published or discovered, or none that answers — would otherwise be blocked for good, with the machine's own
+Connection setting hidden behind the block. So an **unchosen** default tries the tunnel (when published), then the relay, and, when
+they carry nothing, dials the address recorded at pairing (the link's address; nothing discovered, published
 later or guessed). Only a record carrying the **positive mark** that this device paired over that address
 (`pairedOver: 'direct'`, written by the pairing that actually crossed it) has one. A record without the mark —
 every record made before it existed (relayed or not) and a pairing that crossed a relay — holds the link's
 address but no proof this device ever reached it, so it gets no fallback: it behaves as Relay only always did, with
 the relay Why line and the Connection link, and gains the mark only by pairing again. The stored preference has one
-reading — an absent entry is the default, Relay, unchosen — with no old-format branch. The session is the ordinary authenticated one — same proof, same
+reading — an absent entry is the default, tunnel then relay, unchosen — with no old-format branch. The session is the ordinary authenticated one — same proof, same
 device key, governed exactly as a relayed arrival. Every surface that names the live carrier says it
 is direct **because the relay failed** ("Couldn’t reach it through the relay, using the direct
 connection."), and says it for as long as **any** live session of that machine — a request lane, the bulk
@@ -3183,8 +3503,12 @@ Cloudflare Tunnel: Edit, Zone › DNS: Edit and Zone › Zone: Read on that zone
    provision, new or renewal, reads it with `GET /accounts/{account}/cfd_tunnel/{id}/token` and hands
    it straight to the daemon, so the control object holds no credential a storage read could leak.
 2. `PUT /accounts/{account}/cfd_tunnel/{id}/configurations` with the ingress `tunnelIngress` builds:
-   the one rule `hostname: <label>.<zone>`, `path: ^/v1/rendezvous/<daemonId>/client$`,
-   `service: http://127.0.0.1:<originPort>`, then `http_status:404` for everything else.
+   the session rule `hostname: <label>.<zone>`, `path: ^/v1/rendezvous/<daemonId>/client$`,
+   `service: http://127.0.0.1:<originPort>`; then the connector rule — the same hostname and service with
+   `path: TUNNEL_CONNECTOR_PATH_PATTERN`, the nine fixed paths of the daemon's Claude connector (`/mcp`,
+   `/oauth/{register,authorize,authorize/wait,token,revoke}`, `/.well-known/oauth-protected-resource[/mcp]`,
+   `/.well-known/oauth-authorization-server`); then `http_status:404` for everything else. The daemon's tunnel
+   listener answers `404` to the connector paths unless the owner switched the connector on.
 3. `POST /zones/{zone}/dns_records` `{ type: "CNAME", proxied: true, name: <label>.<zone>, content: <id>.cfargotunnel.com }`.
 
 The hostname is **one random label** under the account's zone — never derived from the fingerprint,
@@ -3299,7 +3623,10 @@ partial one. The operator runbook is
   daemon's own host, so an arrival through it comes from a loopback peer. The tunnel therefore never
   points at the daemon's API listener: the daemon binds a **second** listener on `127.0.0.1`, on an
   ephemeral port (the `originPort` it provisions with), that serves **only**
-  `GET /v1/rendezvous/<its daemonId>/client` and answers `404` to everything else, and that stamps every
+  `GET /v1/rendezvous/<its daemonId>/client` — plus, while the owner has the Claude connector switched on and
+  it has no address of its own, the connector's nine fixed public paths (the kernel's public door,
+  [grants.md](grants.md) "Public connector arrivals": credential-less, never a `/v1` route, `404` otherwise) — and
+  answers `404` to everything else, and that stamps every
   arrival `loopback: false` and not privileged — the relay rule (§14, "What this tunnel does not
   carry"), for the same reason. The per-peer bounds of §4 key a tunnel arrival by its
   `CF-Connecting-IP` — an IPv4 address whole, an IPv6 address by its **/64**, because one subscriber is
@@ -3368,6 +3695,21 @@ partial one. The operator runbook is
   when the connector is down or the tunnel was released, in the order direct → tunnel → relays. The
   published set's union **skips kinds a reader does not know** rather than refusing the set
   (`KNOWN_CARRIER_KINDS`), so this is the last carrier kind whose addition is a breaking change.
+  **A switched-off relay is published too:** when no relay is dialled because the relay is off (an operator block with
+  `enabled: false`, or Ferretry's hosted relay disabled) the set carries `{ "kind": "relay-off" }`, which is not an
+  address and is never dialled. A device that reads it does not try the hosted relay it discovered for itself and says
+  no relay failed; a set that names no relay and no `relay-off` (an older daemon, or discovery that merely failed) keeps
+  today's hosted fallback.
+  **`relay-off` carries an optional `reason`**, because "off" is not one thing: `owner-off` (the operator wrote
+  `enabled: false` on a relay entry: nothing failed, so a device shows no relay warning), `operator-disabled` (Ferretry
+  switched its own hosted relay off: the device keeps its relay warning and adds that Ferretry's relay is off right
+  now) and `discovery-failed` (an enabled discovery entry could not read the directory while another relay entry is
+  switched off: the warning stays, with a sentence saying the directory could not be read). **Only `owner-off` hides a
+  warning.** A `relay-off` with no `reason` (an older daemon, or a configuration the daemon could not read), or one
+  whose reason a reader does not know, reads as none and keeps the warning — a reader fails toward honesty. The field is
+  a daemon's self-report, like `source` on a relay entry. A device also never lets an older `GET /v1/carriers` answer
+  replace a newer one for the same pairing: each request is numbered when it begins, and an answer older than one already
+  taken is dropped, so a slow `owner-off` cannot hide the warning a later answer set.
   **The published set is no longer constant for the life of the process.** §13's rule that pairing
   redemption and `GET /v1/carriers` give one answer is kept by ONE OWNER
   (`packages/daemon/src/lib/runtime/published-carriers.ts`) that both read, and every change replaces
@@ -3522,9 +3864,9 @@ never learns the daemon fingerprint, the session, or anything inside it.
 - **The daemon plays the direct carrier's part:** on a new channel it mints the session identifier,
   sends `ready` with the same `limits`, and refuses a client control frame with `4400`. `fy-ping` and
   `fy-pong` are text messages on the channel, at the §8 keepalive cadence.
-- **A close carries its code in a frame.** A data channel closes without a code, so before the daemon
-  closes one it sends the session's `closed` control frame (§5), which carries the code and reason a
-  WebSocket close would have. A channel that closes with no `closed` before it is a transport failure,
+- **A close carries its verdict inside the session.** A data channel closes without a code, so before the daemon
+  closes one it sends the sealed `session-end` (§7), followed by a generic `closed` control (§5). The sealed record carries the code and reason a
+  WebSocket close would have. A channel that closes with no authenticated verdict before it is a transport failure,
   never a quiet end.
 
 ### Authority: a WebRTC arrival is remote, always
@@ -3686,7 +4028,7 @@ rendezvous.
   process, the daemon's real carrier and direct session against the protocol's own client half — a
   proven device's request crosses the channel and reaches the route table as `loopback: false`,
   `webrtc-peer:…`, though both peers are on one machine; the heartbeat crosses as text; and a refused
-  device proof reaches the client as `closed` `4403` before the channel closes.
+  device proof reaches the client as sealed `session-end` `4403` before generic teardown and channel close.
 - **Built — the browser carrier.** `packages/pwa/src/lib/webrtc-carrier.ts` (`WebRtcDialer`: the dial,
   bounded gathering, the deadline and the sentence it fails with, renegotiation on a dead path or a new
   network, the signaller that posts through an introducer), wired as the router's `CarrierDialers.webrtc`
@@ -3878,3 +4220,138 @@ link-store:check` and `link-store:deploy`, and the manual workflow.
   should expect the lower bound.
 - **GAP — over-refusal, not over-admission.** A lost rollback or release holds quota until `notAfter`,
   and the global fetch cap can overshoot by requests in flight. Neither lets an expired link serve.
+
+---
+
+## 18. Host link
+
+A **host link** carries the process bus (`docs/process-bus.md`) between the daemon and a hosted process that the daemon did **not**
+launch: a Tail host on another machine, or the local one, which links over loopback the same way. It is a session mode of §14, so
+everything below the credential is §6 and §7 unchanged: the same handshake against a pinned fingerprint, one AES-256-GCM key per
+direction, the strict next-sequence rule, the credit window of §8, the lease of §14. Nothing in the rendezvous changes, and a relay
+carries a link exactly as it carries any other session.
+
+### Why it is a mode and not a stream
+
+A stream session (§14) carries a daemon route a **person's device** opened, and its credential is a device key. A link is opened by
+a **machine**, and the key that proves it is a host key. Putting that key on the device route table would let a host reach what a
+device reaches, so a link has its own credential record, its own proof label and its own table: the daemon's `link` session mode,
+and nothing else.
+
+### The credential record
+
+The record at sequence `1` is one more member of the strict union (§14, "One session, one job"):
+
+| sequence-1 record | the session is  | what follows                                                                    |
+| ----------------- | --------------- | ------------------------------------------------------------------------------- |
+| `link`            | a **host link** | one sealed acceptance, then bus frames as `data` `bytes` records, until it ends |
+
+```json
+{
+  "t": "link",
+  "protocol": "ferretry-relay/2",
+  "linkId": "host-a",
+  "appSession": "<16 bytes b64url>",
+  "proof": "<64-byte Ed25519 signature b64url>"
+}
+```
+
+`linkId` is the id the host key was registered under (1 to 64 of `A-Z a-z 0-9 _ . -`). `proof` is the host key's signature, as §6's
+device proof is, over its own label and this session's transcript hash `TH`:
+
+```text
+link  = "ferretry-host-link-auth-v1"  ‖ 0x00 ‖ TH ‖ LP("link") ‖ LP(linkId) ‖ LP(appSession)
+renew = "ferretry-host-link-renew-v1" ‖ 0x00 ‖ TH ‖ LP(nonce)
+```
+
+Each field enters as its base64url text, as in §6. One label per act, so a link proof can never be read as a device, member or pairing
+proof, or the reverse; `TH` binds the session, so a captured proof verifies for no other.
+
+An unknown `linkId`, a revoked or expired host, a mode that is off, a daemon with no link service, a link service that declines and a
+proof that does not verify are **one refusal**: the session ends with `4403` sealed inside the channel and the carrier closes `4440`, as any
+ended session does, so a caller cannot tell them apart.
+An accepted link is answered, inside the channel:
+
+```json
+{ "t": "link-opened", "protocol": "ferretry-relay/2", "accessExpiresAt": "<ISO-8601 instant>" }
+```
+
+Which host keys the daemon holds is not this section's: it is the `link` mode's, which the daemon's gate provides (the Tail host
+identity). This section is the wire both ends parse with.
+
+### What a link carries
+
+After `link-opened`, both directions speak `data` records with `bytes` only. A `text` record, a request, a second credential or a
+`stream-close` ends the session with `4400`.
+
+The bytes are the **bus's own frames**, length-prefixed exactly as the bus's stream, pipe and socket transports write them (a 4-byte
+big-endian length, then the JSON frame). A frame is therefore cut across as many `data` records as it needs, whatever the cut, and a
+record's raw byte budget is the derived number of §14 ("Data", roughly 48 KiB), never a constant to hard-code. The reader reads the
+length first and a frame over the bus's cap (1 MiB) closes the bus `too-large` **before** one byte of it is allocated. A frame is never
+split by the bus into a second frame, and a record is never larger than the bus frame it carries part of.
+
+The bus's hello, welcome, beats, drain and crash budget run over the link unchanged. A hello is refused when its build hash is not this
+daemon's: a host on another build is told to update that machine, never negotiated with (`docs/process-bus.md`, rule 1).
+
+### Flow control and what "full" means
+
+A link has no flow control of its own. The session's credit window (§8) bounds what is in flight; behind it the daemon holds at most 256
+KiB of sealed bytes for a peer that is slow to take them, and the host holds at most four full records. Past either, a write takes **nothing**
+and the bus transport holds the frame and sends it again when it is woken: nothing blocks and nothing queues without a bound (bus rule 3). A
+peer that never reads therefore ends in the bus's own `overflow` close, not in memory.
+
+### Lease and renewal
+
+The lease is §14's: fifteen minutes, extended by the daemon's `renew` challenge, which the host answers with the same key under the
+`renew` label above. Every renewal asks the `link` mode again, so a host revoked since the link opened cannot renew, and a revocation ends the
+session at once (`4403`). The twelve-hour cap on one session applies: the link ends `4441` and the host reconnects.
+
+### Reconnecting
+
+The host owns reconnection. Each attempt owns its cancellation signal and deadline; timeout or stop cancels it, and a non-cooperative dial
+that returns a carrier later is closed before a handshake. Old attempts cannot clear a restarted walk's deadline.
+It walks the carriers in order, **direct first, then the relay**, gives each ten seconds to dial, handshake and be
+accepted, and after a failed walk waits 0.5 s, doubling to 30 s, before the next. A link that opens resets the wait.
+
+Each connection is a **new session and a new bus** with the **same hello**: same identity, same epoch. The epoch is the process's, not the
+connection's, so a stream the daemon follows resumes from the last version it holds (`docs/process-bus.md`, "Streams"), a request replayed with
+its first id is answered from the daemon's ledger, and nothing is lost or repeated by the drop itself. A session never resumes: a bad tag, a gap
+or a replayed record ends it (§7), and the answer to every end is a new session.
+
+### Request ids across the link
+
+Several hosts reach one engine, and each picks its own ids. The bus keys its answer memory, its caps and the store's `requests` row by
+(caller, principal, id), so two hosts that both ask with id `1` must never share a key. The **forwarder** is the one place that guarantees it:
+
+Every outward exchange is stamped with the crossing's **trusted link identity**, including replies and stream items:
+
+| direction             | request and cancel id          | stream id                      |
+| --------------------- | ------------------------------ | ------------------------------ |
+| inner → shared engine | `<name>/<id>`                  | `<name>/<stream>`              |
+| shared engine → inner | match this name, then strip it | match this name, then strip it |
+
+The engine also addresses requests and streams it originates with that namespace. A forwarder ignores exchanges addressed to another
+link, so a shared transport can deliver them to every forwarder without cross-delivery or closing an unrelated link. Outward replies and
+stream items receive the configured name just like requests: a peer-supplied prefix becomes part of its raw id and cannot impersonate a
+different link. Events keep their existing broadcast behaviour; hello, beat and drain belong to one bus and never cross.
+
+The name is 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen), chosen from the proven link identity by the caller
+that constructs the crossing, never from an exchange frame. The first slash ends it; raw ids may contain any characters, including slashes.
+The bus parser keeps the complete raw budgets of **128 characters for request ids and 64 for stream ids**, plus one bounded namespace;
+the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. That stable spelling also survives reconnect for answer-ledger replay.
+
+### What a relay can see
+
+The same as for any session (§10): who talks to whom, when, how often and how big. A link is a long one, so its size and rhythm are a little
+more legible than a request session's; nothing about a frame's content, kind or method is.
+
+### What is built, and what is not
+
+- **Built** — the `link` record and its proofs, the daemon's session mode (`link-opened`, lease, renewal, revocation, buffer bound), a Bun
+  session client over the kernel's own wire, the host's reconnecting link and the direct carrier, the byte link and the forwarder.
+- **GAP — no relay dial.** The walk takes any carrier a caller supplies and tries them in order, and the direct carrier exists; a relay carrier
+  for a host (claim-less client side of §5) is not written, so today a link reaches the daemon only where the direct address does.
+- **GAP — who a host is.** The daemon's `link` mode answers for no key until the gate provides one: pairing a host, its principal, its audit
+  rows and the key's storage at rest are the Tail host identity's, not this section's.
+- **GAP — nothing mounts it yet.** No process opens a link and the daemon wires no link service at boot; hosted processes and the Tail host
+  are what do.

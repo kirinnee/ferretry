@@ -4,12 +4,17 @@ import * as api from '../../../app/features/accounts/accounts-api.ts';
 import { SignInRuleSuggestionHost } from '../../../app/features/secure-copy/sign-in-rule-suggestion-host.tsx';
 import { TaskPlanHost } from '../../../app/features/secure-copy/task-plan-host.tsx';
 import { PhoneApprovalHost } from '../../../app/features/sign-in-approval/phone-approval-host.tsx';
+import { RecipeProposalHost } from '../../../app/features/sign-in-approval/recipe-proposal-host.tsx';
 import { TwoFactorSeedHost } from '../../../app/features/two-factor/two-factor-seed-host.tsx';
 import { grantRefusalNotice } from '../../../app/shell.tsx';
 import half from '../../../app/index.ts';
 import { alwaysUsePanel, inputCodesPanel, signInApprovalCard } from '../../../app/surfaces.tsx';
 import manifest from '../../../manifest.ts';
 import { RULE_ID } from '../../support/app/sign-in-rule-fixtures.ts';
+import { signInApprovalKey } from '../../../contract/index.ts';
+
+/** The raise key an ask of this ref was raised under: what the Agenda hands the renderer to name the card. */
+const keyOf = (ref: unknown): string => signInApprovalKey(ref as never) ?? 'accounts.unknown-kind:x';
 
 /** A client that records the route key and init of every call, answering what the caller's schema reads. */
 function recording(answer: unknown) {
@@ -78,7 +83,7 @@ describe('the app half', () => {
     const Renderer = ({ value }: { value: unknown }) => signInApprovalCard(client, value, undefined);
     const seed = Renderer({
       value: {
-        ref: { kind: 'two-factor-seed', stage: STAGE },
+        raiseKey: keyOf({ kind: 'two-factor-seed', stage: STAGE }),
         subject: 'Save automatic codes?',
         why: 'w',
         ferret: 'sess-1',
@@ -95,7 +100,7 @@ describe('the app half', () => {
     const Renderer = ({ value }: { value: unknown }) => signInApprovalCard(client, value, undefined);
     const PLAN = 'a'.repeat(32);
     const drawn = (ref: unknown, ferret = 'sess-1') =>
-      Renderer({ value: { ref, ferret, ferretName: 'judson', subject: 's', why: 'w' } }) as {
+      Renderer({ value: { raiseKey: keyOf(ref), ferret, ferretName: 'judson', subject: 's', why: 'w' } }) as {
         type: unknown;
         props: Record<string, unknown>;
       };
@@ -110,26 +115,28 @@ describe('the app half', () => {
     const phone = drawn({ kind: 'phone-approval', id: `pa_${'0'.repeat(23)}1` });
     should(phone.type).equal(PhoneApprovalHost);
     should(phone.props).match({ approvalId: `pa_${'0'.repeat(23)}1`, ferret: 'sess-1' });
+    const recipe = drawn({ kind: 'recipe-proposal', signIn: 'si_0000000000000001', proposal: 'rp_0123456789abcdef' });
+    should(recipe.type).equal(RecipeProposalHost);
+    should(recipe.props).match({ signIn: 'si_0000000000000001', proposal: 'rp_0123456789abcdef' });
   });
 
-  it('should draw a ref it cannot read a card for, a suspended rule and a recipe proposal as the daemon’s words and where to act', () => {
+  it('should draw a ref it cannot read a card for, and a suspended rule as the daemon’s words and where to act', () => {
     const { client } = recording({});
     const Renderer = ({ value }: { value: unknown }) => signInApprovalCard(client, value, undefined);
     const plain = (ref: unknown, ferret = 'sess-1') =>
-      Renderer({ value: { ref, ferret, ferretName: 'judson', subject: 'Approve a rule?', why: 'because' } }) as {
+      Renderer({
+        value: { raiseKey: keyOf(ref), ferret, ferretName: 'judson', subject: 'Approve a rule?', why: 'because' },
+      }) as {
         type: unknown;
         props: { children: unknown[] };
       };
     should(plain({ kind: 'sign-in-rule' }).type).equal('section');
     // An ask that names no ferret is not an ask (Asks' contract requires one): nothing is drawn from a guess.
     should(
-      Renderer({ value: { ref: { kind: 'task-plan', planId: 'a'.repeat(32) }, subject: 's', why: 'w' } }),
+      Renderer({ value: { raiseKey: keyOf({ kind: 'task-plan', planId: 'a'.repeat(32) }), subject: 's', why: 'w' } }),
     ).be.null();
     const text = (node: unknown): string => JSON.stringify(node);
     should(text(plain({ kind: 'rule-suspended', rule: RULE_ID }))).containEql('Standing sign-in rules');
-    should(
-      text(plain({ kind: 'recipe-proposal', signIn: 'si_0000000000000001', proposal: 'rp_0123456789abcdef' })),
-    ).containEql('Settings › Accounts');
   });
 
   it('should fill every panel the manifest declares, including the two on the Vault’s input card', () => {

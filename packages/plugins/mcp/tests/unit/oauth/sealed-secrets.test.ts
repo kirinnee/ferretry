@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
@@ -169,17 +170,25 @@ describe('MCP sign-in secrets: the use path', () => {
     const own = mcpState(state.createMemoryHostFs());
     const half = daemon.build?.({
       manifest,
-      needs: { ferrets: new FakeFerrets(), vault: new FakeVault(), sealed },
+      needs: { asks: new StubAsksV2(), ferrets: new FakeFerrets(), vault: new FakeVault(), sealed },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
+        conversation: { current: () => undefined },
+        logins: { current: () => undefined },
         codex: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => undefined },
       },
       hooks: {} as never,
-      kernel: { state: own, config: { collection: () => new Map() } } as unknown as DaemonContext<
-        typeof manifest
-      >['kernel'],
+      kernel: {
+        jobs: { add: () => undefined },
+        state: own,
+        // U7: the launch's headersHelper names the product's client binary, read when the half is built.
+        identity: { binaries: { client: 'fy' } },
+        lifecycle: { onStop: () => undefined },
+        config: { collection: () => new Map() },
+      } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);
 
     expect(sealed.opened.map(entry => entry.document)).toEqual([MCP_OAUTH_SECRETS]);
@@ -188,5 +197,9 @@ describe('MCP sign-in secrets: the use path', () => {
     expect(sealed.reads).toEqual([]);
     expect(Object.keys(half?.provides?.mcp ?? {}).sort()).toEqual(['check', 'connections', 'inventory']);
     expect(Object.keys(half?.routes ?? {}).some(key => /secret|sealed/u.test(key))).toBe(false);
+    // The one named exception (docs/secrets.md): a running ferret's own renewed token, over its self-only route.
+    expect(Object.keys(half?.routes ?? {}).filter(key => /token/u.test(key))).toEqual([
+      'POST /v1/ferrets/:ferretId/mcp/token',
+    ]);
   });
 });

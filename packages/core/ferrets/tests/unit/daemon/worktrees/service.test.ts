@@ -1,10 +1,12 @@
 import { describe, it } from 'bun:test';
 import type { ManagedWorktreeView, WorktreeRemovalRequest } from '../../../../contract/index.ts';
 import should from 'should';
+import { verifyWorktreeOccupancy } from '../../../../daemon/lib/worktrees/occupancy.ts';
 import {
   type CheckManagedWorktreeRemovalInput,
   type CreatedManagedWorktree,
   type CreateManagedWorktreeInput,
+  ferretOccupancy,
   isWorktreeSessionActive,
   type ManagedWorktree,
   type ManagedWorktreeInspection,
@@ -12,6 +14,7 @@ import {
   type ManagedWorktreeIntent,
   type ManagedWorktreeOperations,
   type ManagedWorktreePresence,
+  type RecordRemovalIdentity,
   type ManagedWorktreeRegistryState,
   ManagedWorktreeService,
   managedWorktreeRemovalContext,
@@ -49,6 +52,38 @@ const session = (overrides: Partial<WorktreeSessionFact> = {}): WorktreeSessionF
   ...overrides,
 });
 
+describe('occupancy at the destructive boundary', () => {
+  const context = (overrides: Partial<Parameters<typeof managedWorktreeRemovalContext>[0]> = {}) =>
+    managedWorktreeRemovalContext({
+      managed: record(),
+      managedRoot: MANAGED_ROOT,
+      sessions: [],
+      terminalRoots: [],
+      ...overrides,
+    });
+
+  it('should allow unchanged empty occupancy, including a caller with fixed evidence', async () => {
+    await verifyWorktreeOccupancy(context(), async () => context());
+    await verifyWorktreeOccupancy(context(), undefined);
+  });
+
+  it.each([
+    { label: 'late terminal', change: { terminalRoots: ['/managed/repo/feat-one/src'] } },
+    { label: 'late other ferret', change: { sessions: [session({ id: 'other', cwd: '/managed/repo/feat-one' })] } },
+    { label: 'owner resumed', change: { sessions: [session()] } },
+    {
+      label: 'idle ferret (alive, not working)',
+      change: { sessions: [session({ id: 'resting', cwd: '/managed/repo/feat-one', activity: 'idle' })] },
+    },
+    { label: 'terminal endpoint became unreadable', change: { terminalRoots: undefined } },
+    { label: 'session directory became unreadable', change: { sessions: undefined } },
+  ])('should refuse when $label appears after the Git preflight and pin', async ({ change }) => {
+    await should(verifyWorktreeOccupancy(context(), async () => context(change))).be.rejectedWith(
+      WorktreeRemovalRefusal,
+    );
+  });
+});
+
 const inspection = (overrides: Partial<ManagedWorktreeInspection> = {}): ManagedWorktreeInspection => ({
   live: { detached: false, head: 'b'.repeat(40), branch: 'feat/one', undetermined: [] },
   decision: { removable: true, path: '/managed/repo/feat-one', branch: 'feat/one', blockers: [] },
@@ -74,6 +109,7 @@ class RecordingOperations implements ManagedWorktreeOperations {
       readonly existsFails?: Error;
       readonly afterPlanned?: (input: CreateManagedWorktreeInput) => Promise<void>;
       readonly beforeRemove?: (input: RemoveManagedWorktreeInput) => Promise<void>;
+      readonly beforePresence?: (entry: ManagedWorktree, record?: RecordRemovalIdentity) => Promise<void>;
     } = {},
   ) {}
 
@@ -125,8 +161,9 @@ class RecordingOperations implements ManagedWorktreeOperations {
     return this.answers.adoption ?? { kind: 'absent' };
   }
 
-  async presence(entry: ManagedWorktree): Promise<ManagedWorktreePresence> {
+  async presence(entry: ManagedWorktree, record?: RecordRemovalIdentity): Promise<ManagedWorktreePresence> {
     this.probed.push(entry.path);
+    await this.answers.beforePresence?.(entry, record);
     if (this.answers.existsFails) throw this.answers.existsFails;
     return this.answers.presence ?? { kind: 'absent' };
   }
@@ -160,8 +197,10 @@ function build(
     readonly sessions?: readonly WorktreeSessionFact[];
     readonly sessionEvidence?: () => Promise<readonly WorktreeSessionFact[] | undefined>;
     readonly terminalRoots?: readonly string[];
+    readonly withRemoval?: <T>(path: string, remove: () => Promise<T>) => Promise<T>;
     readonly managedRoot?: string | undefined;
     readonly ids?: readonly string[];
+    readonly adoptExisting?: ConstructorParameters<typeof ManagedWorktreeService>[7];
   } = {},
 ) {
   const registry = new MemoryRegistry({ worktrees: options.entries ?? [], intents: options.intents ?? [] });
@@ -171,16 +210,240 @@ function build(
     registry,
     operations,
     { sessions: options.sessionEvidence ?? (async () => options.sessions ?? []) },
-    { roots: async () => options.terminalRoots ?? [] },
+    {
+      roots: async () => options.terminalRoots ?? [],
+      ...(options.withRemoval === undefined ? {} : { withRemoval: options.withRemoval }),
+    },
     { nowIso: () => '2026-08-04T09:00:00.000Z' },
     { next: () => minted.shift() ?? 'exhausted' },
     'managedRoot' in options ? options.managedRoot : MANAGED_ROOT,
+    options.adoptExisting,
   );
   return { subject, registry, operations };
 }
 
 const thrown = async (operation: Promise<unknown>): Promise<unknown> =>
   await operation.then(() => undefined).catch((error: unknown) => error);
+
+describe('unresolved identity journals', () => {
+  for (const recovering of [false, true]) {
+    it(`should durably retain checkoutRemoved when ${recovering ? 'restart' : 'failure reconciliation'} cannot finish metadata cleanup`, async () => {
+      const identity = { checkout: '1:11', gitDirectory: '1:12', commonDirectory: '1:13' };
+      const completed = { ...identity, checkoutRemoved: true as const };
+      const operations = new RecordingOperations({
+        beforeRemove: async input => {
+          await input.recordRemovalIdentity?.(identity);
+        },
+        removalFails: new Error('metadata cleanup interrupted'),
+        beforePresence: async (entry, persist) => {
+          should(entry.removalIdentity).eql(identity);
+          should(persist).be.a.Function();
+          await persist!(completed);
+          should(registry.state.worktrees[0]?.removalIdentity).eql(completed);
+        },
+        presence: { kind: 'unverified', reason: 'metadata cleanup interrupted' },
+      });
+      const { subject, registry } = build({
+        entries: [
+          recovering ? record({ removalStartedAt: '2026-08-04T01:00:00.000Z', removalIdentity: identity }) : record(),
+        ],
+        operations,
+      });
+      if (recovering) await subject.records();
+      else {
+        const error = await thrown(
+          subject.remove({ path: record().path, overrides: [], deleteBranch: false, confirmations: [] }),
+        );
+        should((error as Error).message).equal('metadata cleanup interrupted');
+      }
+      should(registry.state.worktrees[0]?.removalIdentity).eql(completed);
+      should(registry.state.worktrees[0]?.removalStartedAt).be.a.String();
+      should(registry.state.worktrees[0]?.removedAt).be.undefined();
+    });
+  }
+
+  it('should refuse a fresh removal without rewriting an unresolved journal', async () => {
+    const entry = record({
+      removalStartedAt: '2026-08-04T01:00:00.000Z',
+      removalIdentity: { checkout: '1:11', gitDirectory: '1:12', commonDirectory: '1:13' },
+    });
+    const { subject, registry, operations } = build({
+      entries: [entry],
+      operations: new RecordingOperations({ presence: { kind: 'unverified', reason: 'foreign quarantine' } }),
+    });
+    should(
+      await thrown(subject.remove({ path: entry.path, overrides: [], deleteBranch: false, confirmations: [] })),
+    ).match({ code: 'unsafe_remove' });
+    should(operations.removals).eql([]);
+    should(registry.history).eql([]);
+    should(registry.state.worktrees[0]).eql(entry);
+  });
+
+  it('should refuse an unresolved ownership intent before returning an owned adopted row', async () => {
+    const entry = record({ origin: 'adopted' });
+    const { createdAt, ...rest } = entry;
+    const { subject, registry } = build({
+      entries: [entry],
+      intents: [{ ...rest, declaredAt: createdAt }],
+      operations: new RecordingOperations({
+        adoption: { kind: 'unverified', reason: 'unresolved intent' },
+        presence: { kind: 'owned' },
+      }),
+    });
+    should(await thrown(subject.adopt(entry.path))).match({ code: 'destination_exists' });
+    should(registry.history).eql([]);
+    should(registry.state.intents).have.length(1);
+  });
+});
+
+describe('reviewed worktree consent inside the lifecycle', () => {
+  const identity = {
+    recordId: record().ownershipToken,
+    branchRef: 'refs/heads/feat/one',
+    checkout: '1:2',
+    head: 'b'.repeat(40),
+  };
+  const request: WorktreeRemovalRequest = {
+    path: record().path,
+    expectedHead: identity.head,
+    expectedIdentity: identity,
+    overrides: [],
+    deleteBranch: true,
+    confirmations: [],
+  };
+
+  it.each([{ recordId: 'a-new-row' }, { branchRef: 'refs/heads/unrelated' }, { head: 'c'.repeat(40) }])(
+    'should refuse mismatched reviewed identity %j before recording removal intent',
+    async change => {
+      const w = build({ entries: [record()] });
+      await should(w.subject.remove({ ...request, expectedIdentity: { ...identity, ...change } })).be.rejectedWith(
+        WorktreeRemovalRefusal,
+      );
+      should(w.operations.removals).have.length(0);
+      should(w.registry.history).have.length(0);
+    },
+  );
+
+  it('should forward the matching reviewed identity and head to the destructive boundary', async () => {
+    const w = build({ entries: [record()] });
+    await w.subject.remove(request);
+    should(w.operations.removals[0]?.expectedIdentity).deepEqual(identity);
+    should(w.operations.removals[0]?.expectedHead).equal(identity.head);
+  });
+});
+
+describe('in-place adoption lifecycle', () => {
+  const adopted = () =>
+    record({
+      origin: 'adopted',
+      path: '/existing/checkout',
+      sourceCwd: '/existing/checkout',
+      relativeCwd: '',
+      branchPreexisted: true,
+      ownerSessionId: undefined,
+    });
+  const identity = { checkout: '1:11', gitDirectory: '1:12', commonDirectory: '1:13' };
+
+  it('should persist authorization before the marker operation, then file origin and the live owner', async () => {
+    const entry = adopted();
+    const { subject, registry } = build({
+      sessions: [session({ id: 'live-owner', cwd: `${entry.path}/src` })],
+      adoptExisting: async (folder, token, planned) => {
+        should(folder).equal(entry.path);
+        should(token).equal('id-one-0000');
+        await planned({ ...entry, ownershipToken: token }, identity);
+        should(registry.state.worktrees).eql([]);
+        should(registry.state.intents[0]).match({
+          origin: 'adopted',
+          gitDir: entry.gitDir,
+          adoptionIdentity: identity,
+          ownershipToken: token,
+          declaredAt: entry.createdAt,
+        });
+        return { ...entry, ownershipToken: token };
+      },
+    });
+    const response = await subject.adopt(entry.path);
+    should(response).match({
+      cwd: entry.path,
+      worktree: { origin: 'adopted', ownerSessionId: 'live-owner', ownerActive: true },
+    });
+    should(registry.state.intents).eql([]);
+    should(registry.state.worktrees[0]).match({
+      origin: 'adopted',
+      ownerSessionId: 'live-owner',
+      branchPreexisted: true,
+    });
+    should((await subject.records())[0]).match({ origin: 'adopted', path: entry.path });
+  });
+
+  it('should adopt with no proven owner while keeping unreadable occupancy as removal evidence', async () => {
+    const entry = adopted();
+    const { subject, operations } = build({
+      sessionEvidence: async () => undefined,
+      adoptExisting: async (_folder, _token, planned) => {
+        await planned(entry, identity);
+        return entry;
+      },
+    });
+    const response = await subject.adopt(entry.path);
+    should(response.worktree.ownerSessionId).be.undefined();
+    should(operations.examined[0]?.undeterminedEvidence?.join(' ')).match(/session directory could not be read/);
+  });
+
+  it('should retry an owned adopted row without minting or overwriting its marker', async () => {
+    const entry = adopted();
+    const operations = new RecordingOperations({ presence: { kind: 'owned' } });
+    const { subject, registry } = build({
+      entries: [entry],
+      operations,
+      adoptExisting: async () => {
+        throw new Error('must never overwrite an existing marker');
+      },
+    });
+    should((await subject.adopt(entry.path)).worktree).match({ origin: 'adopted', path: entry.path });
+    should(registry.history).eql([]);
+    should(operations.probed).eql([entry.path]);
+  });
+
+  it('should refuse existing management, mismatched ownership and unresolved adoption intents', async () => {
+    const entry = adopted();
+    for (const entries of [[record({ path: entry.path })], [entry]]) {
+      const { subject } = build({
+        entries,
+        operations: new RecordingOperations({ presence: { kind: 'unverified', reason: 'foreign marker' } }),
+      });
+      should(await thrown(subject.adopt(entry.path))).match({ code: 'destination_exists' });
+    }
+    const { gitDir: _git, createdAt, ...rest } = entry;
+    const { subject } = build({
+      intents: [{ ...rest, declaredAt: createdAt, adoptionIdentity: identity }],
+      operations: new RecordingOperations({ adoption: { kind: 'unverified', reason: 'foreign marker' } }),
+    });
+    should(await thrown(subject.adopt(entry.path))).match({ code: 'destination_exists' });
+    should((await subject.list()).worktrees[0]).match({ origin: 'adopted', unresolved: /never finished/ });
+    should((await subject.records())[0]).match({ origin: 'adopted', unresolved: /never finished/ });
+  });
+
+  it('should refuse an unavailable adoption capability without changing the registry', async () => {
+    const { subject, registry } = build();
+    should(await thrown(subject.adopt('/existing/checkout'))).match({ code: 'no_managed_root' });
+    should(registry.history).eql([]);
+  });
+
+  it('should leave the identity-pinned intent for recovery if the marker operation crashes', async () => {
+    const entry = adopted();
+    const { subject, registry } = build({
+      adoptExisting: async (_folder, _token, planned) => {
+        await planned(entry, identity);
+        throw new Error('crashed after marker');
+      },
+    });
+    await should(subject.adopt(entry.path)).be.rejectedWith(/crashed after marker/);
+    should(registry.state.worktrees).eql([]);
+    should(registry.state.intents[0]).match({ path: entry.path, origin: 'adopted', adoptionIdentity: identity });
+  });
+});
 
 /** A deterministic boundary: the test observes entry, then decides when the operation may continue. */
 function deferredBoundary(): {
@@ -221,6 +484,8 @@ describe('whether a session may still be holding a checkout', () => {
     should(isWorktreeSessionActive(session({ status: 'running' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'waiting' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'completed' }))).be.true();
+    // A ferret that is alive but not mid-turn still holds the checkout: `activity` only changes the words, never this.
+    should(isWorktreeSessionActive(session({ status: 'running', activity: 'idle' }))).be.true();
     should(
       isWorktreeSessionActive(session({ status: 'completed', finishedAt: '2026-08-04T01:00:00.000Z' })),
     ).be.false();
@@ -576,6 +841,24 @@ describe('the managed-worktree surface', () => {
     should(operations.creations[0]?.ownerSessionId).be.undefined();
     should(operations.creations[0]?.ownershipToken).equal('minted-token-1');
     should(actual.worktree.ownerSessionId).be.undefined();
+  });
+
+  it('should hand the requested group to the adapter, and none when none was asked for', async () => {
+    // Arrange
+    const { subject, operations } = build();
+
+    // Act
+    await subject.create({
+      sourcePath: '/work/ferretry',
+      branch: 'feat/one',
+      base: { kind: 'auto' },
+      group: 'alpha-1a2b3c4d',
+    });
+    await subject.create({ sourcePath: '/work/ferretry', branch: 'feat/two', base: { kind: 'auto' } });
+
+    // Assert
+    should(operations.creations[0]?.group).equal('alpha-1a2b3c4d');
+    should(operations.creations[1]).not.have.property('group');
   });
 
   it('should refuse to fork at all on a daemon that hosts no managed checkouts', async () => {
@@ -1084,5 +1367,63 @@ describe("the registry's durable facts (Ferrets' managedWorktrees(), for MCP's k
     should(actual[0]).match({ path: '/managed/repo/half', commonDirectory: '/work/ferretry/.git' });
     should(actual[0]?.unresolved).match(/never finished/u);
     should(actual[0]?.removedAt).be.undefined();
+  });
+});
+
+describe('the terminal contributor exclusion bracket', () => {
+  it('should hold exclusion through the destructive operation and release it after settling', async () => {
+    let held = false;
+    const operations = new RecordingOperations({
+      beforeRemove: async () => {
+        should(held).equal(true);
+      },
+    });
+    const { subject } = build({
+      entries: [record()],
+      operations,
+      withRemoval: async (path, remove) => {
+        should(path).equal(record().path);
+        held = true;
+        try {
+          return await remove();
+        } finally {
+          held = false;
+        }
+      },
+    });
+    await subject.remove({ path: record().path, overrides: [], deleteBranch: false, confirmations: [] });
+    should(held).equal(false);
+    should(operations.removals).have.length(1);
+  });
+});
+
+describe('how a checkout says who stands in it', () => {
+  it('should name the worst proven state first, and call a ferret idle only when every one is proven idle', () => {
+    // Act + Assert
+    should(ferretOccupancy([])).be.undefined();
+    should(ferretOccupancy(['idle', 'starting', 'working'])).equal('a ferret is working in this checkout');
+    should(ferretOccupancy(['idle', 'starting'])).equal('a ferret is starting in this checkout');
+    should(ferretOccupancy(['idle', 'unknown'])).equal('a live ferret is in this checkout');
+    should(ferretOccupancy(['idle', undefined])).equal('a live ferret is in this checkout');
+    should(ferretOccupancy(['idle', 'idle'])).equal('an idle ferret is still in this checkout');
+  });
+});
+
+describe('a project folder that moved (Projects tells Ferrets)', () => {
+  it('should keep every checkout of the moved repository on record, under its new common directory', async () => {
+    // Arrange
+    const { subject, registry } = build({ entries: [record()] });
+
+    // Act
+    await subject.relocate('/work/ferretry', '/moved/ferretry');
+
+    // Assert — the record still proves its checkout (token, branch) and the listing reads it under the new repository
+    should(registry.state.worktrees[0]).match({
+      path: '/managed/repo/feat-one',
+      commonDir: '/moved/ferretry/.git',
+      repositoryRoot: '/moved/ferretry',
+      ownershipToken: 'ownership-token-0001',
+    });
+    should((await subject.records())[0]?.commonDirectory).equal('/moved/ferretry/.git');
   });
 });

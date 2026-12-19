@@ -102,7 +102,9 @@ describe('attention writing lint: an isolated card', () => {
     const actual = lintAgendaWriting(untitled);
 
     should(actual).have.length(1);
-    should(actual[0]).match(/^no title: .*--title "<what this is about>".*under 40 characters.*notification heading/u);
+    should(actual[0]).match(
+      /^no title: .*patch <id> --file.*"<what this is about>".*under 40 characters.*notification heading/u,
+    );
   });
 
   it('should warn about a title too long for a lock screen', () => {
@@ -201,8 +203,10 @@ describe('attention writing lint: premise and isolation', () => {
     const actual = lintAgendaWriting(bare);
 
     should(actual).have.length(1);
-    should(actual[0]).match(/^a reader opening this cold cannot tell what is going on — add --premise points/u);
-    should(actual[0]).match(/agenda edit <id> --premise/u);
+    should(actual[0]).match(
+      /^a reader opening this cold cannot tell what is going on — add premise points.*patch <id> --file/u,
+    );
+    should(actual[0]).match(/`context`/u);
   });
 
   it('should warn for each kind of decision: permission, choice, yes/no, open question and questions', () => {
@@ -371,7 +375,7 @@ describe('attention writing lint: a long body that may be several kinds of conte
 
     should(actual).have.length(1);
     should(actual[0]).match(
-      /^the body has 3 sections in \d+ characters: .*--tab-file "Name=file".*continuous report.*one tab$/u,
+      /^the body has 3 sections in \d+ characters: .*`tabs`.*patch <id> --file.*continuous report.*one tab$/u,
     );
   });
 

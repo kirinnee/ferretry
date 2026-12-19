@@ -1,3 +1,4 @@
+import { Button } from '@ferretry/app/ui';
 import { DaemonCallError } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { Check, ListChecks } from 'lucide-react';
@@ -506,14 +507,15 @@ export function QuestionForm({
               Back
             </button>
             {step === review ? (
-              <button
+              <Button
+                busy={submitting}
                 className="fy-question-submit"
                 disabled={!complete || locked}
                 onClick={() => void submit()}
                 type="button"
               >
                 {submitting ? 'Submitting…' : 'Submit answers'}
-              </button>
+              </Button>
             ) : (
               <button disabled={!answered(answers, step) || locked} onClick={() => goTo(step + 1)} type="button">
                 {step === count - 1 ? 'Review' : 'Next'}
@@ -521,14 +523,15 @@ export function QuestionForm({
             )}
           </nav>
         ) : (
-          <button
+          <Button
+            busy={submitting}
             className="fy-question-submit"
             disabled={!complete || locked}
             onClick={() => void submit()}
             type="button"
           >
             {submitting ? 'Submitting…' : 'Submit answer'}
-          </button>
+          </Button>
         )}
         {alreadyAnswered === null ? null : (
           <p data-question-answered="" role="status">
@@ -541,9 +544,15 @@ export function QuestionForm({
             {/* A paused form resumes from the terminal's own state: the daemon re-reads every tab and submits
               only once its review lists these answers, so sending them again cannot answer twice. */}
             {error?.resumable === true ? (
-              <button className="fy-question-resume" disabled={locked} onClick={() => void submit()} type="button">
+              <Button
+                busy={submitting}
+                className="fy-question-resume"
+                disabled={locked}
+                onClick={() => void submit()}
+                type="button"
+              >
                 Resume
-              </button>
+              </Button>
             ) : null}
             {error?.console === true && onOpenConsole !== undefined ? (
               <button className="fy-question-console" onClick={onOpenConsole} type="button">

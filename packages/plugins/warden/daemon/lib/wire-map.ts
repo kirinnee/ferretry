@@ -36,6 +36,7 @@ export function ferretStateOf(status: Internal.SessionStatus): FerretState {
     case 'awaiting_question':
     case 'awaiting_user':
     case 'interrupted':
+    case 'login_ended':
     case 'waiting':
       return 'idle';
     case 'completed':

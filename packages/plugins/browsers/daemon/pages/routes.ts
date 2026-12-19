@@ -4,6 +4,7 @@ import {
   type CallContext,
   type KernelPorts,
   jsonResponse,
+  queryValue,
   type Redaction,
   type RouteHandler,
   type SocketAccept,
@@ -12,8 +13,9 @@ import {
 } from '@ferretry/kernel/contract';
 import { ferretOf, isFerretCall, isHumanAdminActor } from '@ferretry/core-gate/contract';
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
-import { BrowserLoginActionSchema } from '../../contract/index.ts';
+import { BrowserIdentityKeySchema, BrowserLoginActionSchema, DEFAULT_BROWSER_IDENTITY } from '../../contract/index.ts';
 import { mapStrings } from '../address-rule.ts';
+import { maskedPageText } from '../masked-text.ts';
 import { hostOfOrigin } from '../sealed/page-guards.ts';
 import { isWebUrl, WEB_URL_ONLY } from '../../contract/wire/limits.ts';
 import {
@@ -30,11 +32,20 @@ import { acted, maskedSnapshot, maskedStatus, opOfAction, targetOfAction, writeA
 import { parseBody } from './body.ts';
 import { ferretAnswer, ferretStatus } from './agent-view.ts';
 import { type ProtectionWindows, pairingScreenGuard } from './pairing-screen-guard.ts';
-import { type BrowserActGuard, type BrowserPageGuard, BrowserSessionError, type BrowserSubsystem } from './service.ts';
+import {
+  type BrowserActGuard,
+  type BrowserPageGuard,
+  BrowserSessionError,
+  type BrowserSubsystem,
+  MAX_VIEWERS_PER_SESSION,
+} from './service.ts';
+import type { ViewerRef } from '../stream/viewer-contracts.ts';
 import {
   type BrowserAction,
   type BrowserActionResult,
   BrowserActionSchema,
+  BrowserViewerIdSchema,
+  BROWSER_VIEWER_QUERY,
   type BrowserStatus,
 } from '../../contract/wire/browser.ts';
 
@@ -58,6 +69,40 @@ interface BrowserViewer {
   readonly agent: boolean;
   readonly mayType: boolean;
   readonly ferret?: string;
+  /** Who the stream belongs to, as Gate authenticated it (see {@link callerOf}): the only caller that may name its screen. */
+  readonly caller: string;
+}
+
+/**
+ * WHO a call is, as the credential Gate admitted it proves: the owner's admin token, a ferret's own, or one paired device
+ * (all its panes and sessions). Never read from a header, a query or a body, and never the `actor` string (attribution
+ * only: a header moves it). A viewer id is only ever good for the caller whose stream it was minted for.
+ */
+function callerOf(call: Pick<CallContext, 'credential'>): string {
+  const credential = call.credential;
+  if (credential === undefined) return 'none';
+  switch (credential.tokenClass) {
+    case 'device':
+      return `device:${credential.principal.holder}`;
+    case 'ferret':
+      return `ferret:${credential.ferret}`;
+    default:
+      return credential.tokenClass;
+  }
+}
+
+/**
+ * The screen a call names, as its own caller holds it, or undefined when it names none; a malformed id is refused, never
+ * guessed at. A FERRET's call names no screen whatever its query says: it is on its own page, and ignoring the override
+ * (not refusing it) keeps its acts where the page tools put them.
+ */
+function viewerOf(call: CallContext): ViewerRef | undefined {
+  if (isFerretCall(call)) return undefined;
+  const sent = call.request.query.get(BROWSER_VIEWER_QUERY)?.[0];
+  if (sent === undefined) return undefined;
+  const parsed = BrowserViewerIdSchema.safeParse(sent);
+  if (!parsed.success) throw new ApiError(400, 'the viewer id in the query is not usable', 'bad_request');
+  return { id: parsed.data, caller: callerOf(call) };
 }
 
 /** Opens one viewer stream on a socket. */
@@ -186,14 +231,24 @@ async function answer(work: () => Promise<BrowserLoginStatus>): Promise<ApiRespo
 
 /** Carries out the one intent the body names. */
 async function loginAct(window: BrowserLoginLifecycle, call: CallContext): Promise<ApiResponse> {
+  const identity = loginIdentity(call);
   const action = await parseBody(call.request, BrowserLoginActionSchema);
   return await answer(async () => {
     if (action.action === 'start')
-      return await window.start(action.minutes === undefined ? {} : { minutes: action.minutes });
+      return await window.start({ identity, ...(action.minutes === undefined ? {} : { minutes: action.minutes }) });
     if (action.action === 'stop')
-      return await window.stop(action.primed === undefined ? {} : { primed: action.primed });
-    return await window.confirm();
+      return await window.stop({ identity, ...(action.primed === undefined ? {} : { primed: action.primed }) });
+    return await window.confirm(identity);
   });
+}
+
+/** Which identity's sign-in window a call is about: `?identity=`, the built-in one when absent, a 400 for anything that is no identity key. */
+function loginIdentity(call: CallContext): string {
+  const named = queryValue(call.request, 'identity');
+  if (named === undefined) return DEFAULT_BROWSER_IDENTITY;
+  if (!BrowserIdentityKeySchema.safeParse(named).success)
+    throw new ApiError(400, `there is no browser identity named ${named}`, 'invalid_browser_login_request');
+  return named;
 }
 
 /** What a refusal says when its own message could not be masked: the status and code stay, the words do not. */
@@ -285,7 +340,7 @@ async function browserStatus(
   if (caller !== undefined) await guard.check(caller, sessionId, undefined);
   const agent = gate !== undefined && isFerretCall(call);
   const since = agent ? gate.stamp() : undefined;
-  const all = await browser.status(sessionId).catch(browserFailure);
+  const all = await browser.status(sessionId, viewerOf(call)).catch(browserFailure);
   // A ferret is shown its own pages and nothing of a person's; then what a sealed value covers is withheld from that.
   const raw = caller === undefined ? all : ferretStatus(all, await guard.owned(caller, sessionId, all.pages));
   const status = isFerretCall(call) ? await withholdStatus(gate, browser, sessionId, raw) : raw;
@@ -351,7 +406,8 @@ async function browserAction(
     caller !== undefined && readsPageAction(action as Readonly<Record<string, unknown>>)
       ? pairingScreenGuard(pairingScreenRefusal, protection)
       : undefined;
-  const before = await browser.status(sessionId).catch(browserFailure);
+  const viewer = viewerOf(call);
+  const before = await browser.status(sessionId, viewer).catch(browserFailure);
   const target = targetOfAction(sessionId, action, before);
   const op = opOfAction(action);
   // A ferret's own credential on this route is an AGENT: it meets the same sealed gate the tools do, before the act and again
@@ -400,6 +456,7 @@ async function browserAction(
     ...(touched === undefined ? {} : { pinned: touched }),
     ...(queueGuard === undefined ? {} : { guard: queueGuard }),
     ...(caller === undefined ? {} : { openedBy: { by: 'agent' as const, sessionId: caller } }),
+    ...(viewer === undefined ? {} : { viewer }),
   };
   /** What the caller may be shown of an answer: a person all of it, a ferret its own pages. */
   const view = async (answer: BrowserActionResult): Promise<BrowserActionResult> =>
@@ -439,15 +496,25 @@ async function browserAction(
         const result = await act();
         const text = 'result' in result && 'text' in result.result ? result.result.text : '';
         const shownStatus = await answerStatus(result.status);
-        return await kernel.redaction.read(scope => ({
-          kind: 'content' as const,
-          data: {
-            status: maskedStatus(scope, shownStatus),
-            ...('result' in result
-              ? { result: { ...maskedSnapshot(scope, result.result), text: scope.text(text) } }
-              : {}),
-          } as never,
-        }));
+        return await kernel.redaction.read(async scope => {
+          // The page's words (up to 200,000 characters) are masked by the sliced door; the snapshot's short fields by the sync one.
+          const fields = 'result' in result ? { ...result.result } : undefined;
+          if (fields !== undefined && 'text' in fields) delete (fields as { text?: string }).text;
+          return {
+            kind: 'content' as const,
+            data: {
+              status: maskedStatus(scope, shownStatus),
+              ...('result' in result
+                ? {
+                    result: {
+                      ...maskedSnapshot(scope, fields as typeof result.result),
+                      text: await maskedPageText(scope, text),
+                    },
+                  }
+                : {}),
+            } as never,
+          };
+        });
       }),
     );
     return leaves(jsonResponse(content.data as BrowserActionResult));
@@ -458,21 +525,32 @@ async function browserAction(
       await kernel.act(target, 'picture', async () => {
         const result = await act();
         const shownStatus = await answerStatus(result.status);
+        // The picture's bytes (base64, up to 24 MiB) are not text and are not masked; every other field of the answer is.
+        const answered = 'result' in result ? { ...result.result } : undefined;
+        const shot = answered !== undefined && 'screenshotBase64' in answered ? answered.screenshotBase64 : '';
+        if (answered !== undefined && 'screenshotBase64' in answered)
+          delete (answered as { screenshotBase64?: string }).screenshotBase64;
         answerBody = await kernel.redaction.read(
           scope =>
             ({
               status: maskedStatus(scope, shownStatus),
-              ...('result' in result ? { result: maskedSnapshot(scope, result.result) } : {}),
+              ...(answered === undefined
+                ? {}
+                : {
+                    result: {
+                      ...maskedSnapshot(scope, answered as NonNullable<typeof answered>),
+                      ...(shot === '' ? {} : { screenshotBase64: shot }),
+                    },
+                  }),
             }) as BrowserActionResult,
         );
-        const shot = 'result' in result && 'screenshotBase64' in result.result ? result.result.screenshotBase64 : '';
         return { kind: 'picture' as const, mime: 'image/png' as const, bytes: Buffer.from(shot, 'base64') };
       }),
     );
     return leaves(jsonResponse(answerBody));
   }
   await writeAct(kernel.act, target, op, async () => await act());
-  const afterAll = await browser.status(sessionId).catch(browserFailure);
+  const afterAll = await browser.status(sessionId, viewer).catch(browserFailure);
   const after =
     caller === undefined ? afterAll : ferretStatus(afterAll, await guard.owned(caller, sessionId, afterAll.pages));
   const shownAfter = await answerStatus(after);
@@ -491,7 +569,7 @@ export function pageRoutes(
 ) {
   const guard = (handler: RouteHandler): RouteHandler => guarded(kernel.redaction, handler);
   return {
-    'GET /v1/browser/login': guard(async () => await answer(async () => await window.status())),
+    'GET /v1/browser/login': guard(async call => await answer(async () => await window.status(loginIdentity(call)))),
     'POST /v1/browser/login': guard(async call => await loginAct(window, call)),
     'GET /v1/ferrets/:ferretId/browser': guard(
       async call => await browserStatus(kernel, browser, ferretGuard, gate, call),
@@ -515,8 +593,18 @@ export function streamSocket(
     const status = await browser.status(id).catch(browserFailure);
     const mayType = viewerMayType(call);
     const ferret = ferretOf(call);
-    // A person's viewer — the owner's own, a paired device's — always opens, whole.
-    if (ferret === undefined) return async downstream => await stream(id, downstream, { agent: false, mayType });
+    // A person's viewer — the owner's own, a paired device's — opens, whole, while the session has room for one: a full
+    // session says so here, before the socket, and the service refuses the same again where the screen is attached.
+    if (ferret === undefined) {
+      if (status.state === 'running' && status.viewers >= MAX_VIEWERS_PER_SESSION)
+        throw new ApiError(
+          409,
+          `this ferret's browser already has ${MAX_VIEWERS_PER_SESSION} screens watching it; close one to open another`,
+          'capacity',
+        );
+      const caller = callerOf(call);
+      return async downstream => await stream(id, downstream, { agent: false, mayType, caller });
+    }
     // A ferret's credential here is an AGENT. Its stream is refused while a sealed value lives (the frames are pictures,
     // which cannot be masked), and on a page that is not its own, that somebody holds or that the one rule (the page
     // tools') does not allow — each BEFORE the socket opens.

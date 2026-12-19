@@ -1,0 +1,112 @@
+{
+  "A": {
+    "chatOpen": {
+      "kind": "ms",
+      "values": [
+        11145.085339000001, 47319.009949, 16201.773178999982, 11422.063972000004, 14553.556559999997, 11634.58770600002,
+        51112.277281000046, 9977.088106000097, 12974.080319000059, 14786.379919999978, 18134.730684000067,
+        9993.188870999962, 14875.753543000086, 10453.256954000099, 15339.720352999982
+      ],
+      "failures": []
+    },
+    "blackoutScreen": {
+      "kind": "text",
+      "values": [
+        "button \"Send\"; box empty; status lines: Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Files still browse normally, but git change markers are unavailable: The connect",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Some words typed here could not be merged with your other device's.Restore themD | Reading the queues…"
+      ],
+      "failures": []
+    },
+    "blackoutShown": {
+      "kind": "ms",
+      "values": [
+        26.40000009536743, 20.40000009536743, 23.699999809265137, 25.800000190734863, 30.300000190734863, 37, 24,
+        24.800000190734863, 35.59999990463257, 25.800000190734863, 23.90000009536743, 22.299999713897705,
+        35.19999980926514, 23.299999713897705, 28
+      ],
+      "failures": []
+    },
+    "blackoutFirstLabel": {
+      "kind": "ms",
+      "values": [
+        26.40000009536743, 20.40000009536743, 23.699999809265137, 25.800000190734863, 30.300000190734863, 37, 24,
+        24.800000190734863, 35.59999990463257, 25.800000190734863, 23.90000009536743, 22.299999713897705,
+        35.19999980926514, 23.299999713897705, 28
+      ],
+      "failures": []
+    },
+    "blackoutLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Read",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered"
+      ],
+      "failures": []
+    },
+    "blackoutSettle": {
+      "kind": "ms",
+      "values": [
+        -29723.39998490463, -29743.835076904637, -29730.814942190744, -29726.628381809278, -29730.233305809263,
+        -29700.873066, -29720.312000000034, -29723.652473809314, -29715.54695509537, -29650.641619809205,
+        -29736.753146904637, -29737.825472286087, -29693.34403619077, -29652.19256428606, -29726.778086000006
+      ],
+      "failures": []
+    },
+    "blackoutDelivered": {
+      "kind": "ms",
+      "values": [
+        11944.500015190744, 11481.564923190715, 45201.38505761852, 59490.37161819072, 30574.966694000002,
+        10063.926934190735, 13841.187999999966, 13213.747526286053, 22403.753044618526, 23572.758380286163,
+        23584.946853381465, 8345.174527713913, 13891.255963713862, 11386.307435713941, 39927.92191380914
+      ],
+      "failures": []
+    },
+    "blackoutDaemon": {
+      "kind": "text",
+      "values": [
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×"
+      ],
+      "failures": []
+    }
+  }
+}

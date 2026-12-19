@@ -16,9 +16,6 @@ import {
   type ResolvedMode,
   resolveThemeMode,
   type TextScale,
-  THEME_FAMILIES,
-  type ThemeFamily,
-  type ThemeFamilyId,
   type ThemeMode,
   type ThemePreference,
   type ThemePreferenceStore,
@@ -76,14 +73,14 @@ export interface DeviceTheme {
   readonly preference: ThemePreference;
   /** The mode actually in force — never `system`. */
   readonly resolved: ResolvedMode;
-  readonly families: readonly ThemeFamily[];
   /** The styles and palettes the pickers offer (`theme/catalog.ts`), and the setters for each axis. */
   readonly styles: readonly StyleEntry[];
   readonly palettes: readonly PaletteEntry[];
   readonly setStyle: (style: StyleId) => void;
   readonly setPalette: (palette: PaletteId) => void;
   readonly setMode: (mode: ThemeMode) => void;
-  readonly setFamily: (family: ThemeFamilyId) => void;
+  /** "Don't change my colours when I change style": on, picking a style leaves the palette alone. */
+  readonly setKeepPalette: (keep: boolean) => void;
   readonly setTextScale: (scale: TextScale) => void;
 }
 
@@ -102,21 +99,24 @@ export function useDeviceTheme(): DeviceTheme | null {
   return {
     preference,
     resolved: resolveThemeMode(preference.mode, device.systemDark),
-    families: THEME_FAMILIES,
     styles: STYLES,
     palettes: PALETTES,
     setStyle: style => void store.setStyle(style),
     setPalette: palette => void store.setPalette(palette),
     setMode: mode => void store.setMode(mode),
-    setFamily: family => void store.setFamily(family),
+    setKeepPalette: keep => void store.setKeepPalette(keep),
     setTextScale: scale => void store.setTextScale(scale),
   };
 }
 
-/** One paired machine as a device view sees it: which one and what it is called — never where it is or how it connects. */
+/**
+ * One paired machine as a device view sees it: which one, what it is called and WHEN it was paired (epoch ms: a view that
+ * welcomes a fresh pairing needs it, because the pairing page ends in a document load) — never where it is or how it connects.
+ */
 export interface DevicePairedMachine {
   readonly daemon: string;
   readonly title: string;
+  readonly pairedAt: number;
 }
 
 /** The paired machines and the selected id, narrowed to what a device view needs to tell "connecting" from "not paired". */
@@ -130,7 +130,9 @@ const NO_PAIRED: DevicePaired = Object.freeze({ daemons: Object.freeze([]), sele
 const project = (snapshot: DaemonListSnapshot): DevicePaired =>
   Object.freeze({
     daemons: Object.freeze(
-      snapshot.daemons.map(paired => Object.freeze({ daemon: paired.daemon, title: daemonTitle(paired) })),
+      snapshot.daemons.map(paired =>
+        Object.freeze({ daemon: paired.daemon, title: daemonTitle(paired), pairedAt: paired.pairedAt }),
+      ),
     ),
     selected: snapshot.selected,
   });

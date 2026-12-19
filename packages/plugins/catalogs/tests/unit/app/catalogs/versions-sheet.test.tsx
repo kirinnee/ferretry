@@ -7,6 +7,7 @@ import { memberView } from '../support/catalog-sharing.ts';
 import { catalogChanges, CATALOG, ITEM, ownedCatalog, sharedItem } from '../support/catalog-views.ts';
 import { click, settle } from '../support/dom-form.ts';
 import { mount } from '@ferretry/app/testing';
+import { deferred } from '../support/shared-screens.ts';
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -232,6 +233,23 @@ describe('make current, retire, bring back', () => {
     expect(q('[data-versions-note]')?.textContent).toBe('Version 2 is current now.');
     expect(q('[data-version="2"][data-version-current]')).not.toBeNull();
     expect(changed).toEqual(['changed']);
+    await view.unmount();
+  });
+
+  it('spins on the confirm while it saves, sends once, and stops on a refusal with its reason', async () => {
+    const gate = deferred<unknown>();
+    gate.promise.catch(() => undefined);
+    const { fake, view } = await open({ ...base(), [`PATCH ${ITEM_PATH}/versions/2`]: () => gate.promise });
+    await tap('[data-version-retire="2"]');
+    await click(q('[data-version-confirm-yes]'));
+    await click(q('[data-version-confirm-yes]'));
+    expect(q('[data-version-confirm-yes]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-version-confirm-yes]')?.textContent).toContain('Saving…');
+    expect(fake.calls.filter(call => call.method === 'PATCH')).toHaveLength(1);
+    gate.reject(new DaemonCallError(500, 'x', 'boom'));
+    await settle();
+    expect(q('[aria-busy="true"]')).toBeNull();
+    expect(q('[data-catalog-failure]')).not.toBeNull();
     await view.unmount();
   });
 

@@ -51,7 +51,7 @@ export interface PhoneLane {
 export const phoneLanes = (group: BoardGroupOf, hideClosed: boolean): readonly PhoneLane[] => {
   const lanes = group.lanes
     .filter(lane => !(hideClosed && lane.category === 'closed'))
-    .map(lane => ({ id: lane.id, name: lane.name, count: lane.cards.length }));
+    .map(lane => ({ id: lane.id, name: lane.name, count: lane.total }));
   return group.unplaced.length === 0
     ? lanes
     : [...lanes, { id: UNPLACED_LANE, name: 'Unplaced', count: group.unplaced.length }];

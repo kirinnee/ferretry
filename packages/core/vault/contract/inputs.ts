@@ -5,7 +5,7 @@ import { INPUT_MAX_FIELDS, InputFieldIdSchema, InputTargetSchema } from './targe
 
 /**
  * Input requests (today's `protocol/src/lib/input-request.ts`): a card asking the owner to type a value into a target.
- * The card is an ask of source `input` (Vault takes `ask.sources:input`); the value goes straight to the target through
+ * The card is an ask of kind `input` (raise key `vault.input:<request>`); the value goes straight to the target through
  * the `input.targets` adapter and is never stored, logged or returned. The limits are today's.
  */
 
@@ -14,7 +14,10 @@ export const INPUT_DEFAULT_EXPIRY_SECONDS = 600;
 export const INPUT_MAX_EXPIRY_SECONDS = 3_600;
 export const INPUT_DEFAULT_REDACTION_SECONDS = 600;
 export const INPUT_MAX_REDACTION_SECONDS = 3_600;
+/** The ceiling of a card's lock seconds and the unsubmitted-password clear window. It is not a read barrier: nothing is quarantined after an answer. */
 export const INPUT_QUARANTINE_SECONDS = 120;
+/** Submitted browser grant-field cleanup deadline; terminal/unsubmitted windows stay independent. */
+export const INPUT_BROWSER_HOLD_SECONDS = 5;
 export const INPUT_SHORT_LOCK_SECONDS = 10;
 export const INPUT_MAX_PENDING_PER_FERRET = 3;
 export const INPUT_MAX_RAISES_PER_HOUR = 20;
@@ -58,6 +61,7 @@ export const INPUT_REASONS = [
   'target_gone',
   'insecure_origin',
   'interrupted',
+  'outcome_unknown',
   'owner_declined',
   'agent_cancelled',
   'check_failures',
@@ -140,36 +144,6 @@ export const InputRaiseSchema = z
   });
 export type InputRaise = z.infer<typeof InputRaiseSchema>;
 
-/** The `ask.sources:input` ref: which request an ask is the card of. Validated by Asks with this schema. */
-export const InputAskRefSchema = z.strictObject({ request: InputRequestIdSchema });
-export type InputAskRef = z.infer<typeof InputAskRefSchema>;
-
-/** One line of `state/vault/holds.jsonl`: evidence of a hold, never a value (today's quarantine events). */
-export const HoldEvidenceSchema = z.strictObject({
-  format: z.literal(1),
-  /** Durable ownership: holds survive a missing or damaged mutable request record. */
-  ferret: z.string().min(1).max(128),
-  hold: z.string().min(1).max(128),
-  names: z.array(z.string().min(1).max(128)).min(1).max(32),
-  unresolved: z.boolean().optional(),
-  at: InstantSchema,
-  target: z.strictObject({ kind: z.string().min(1).max(32), key: z.string().min(1).max(128) }),
-  event: z.enum(['began', 'ended', 'revealed']),
-  request: InputRequestIdSchema.optional(),
-  until: InstantSchema.optional(),
-  reason: InputHoldReasonSchema.optional(),
-});
-export type HoldEvidence = z.infer<typeof HoldEvidenceSchema>;
-
-export const HoldsFile = defineState({
-  name: 'holds',
-  path: 'holds.jsonl',
-  store: 'jsonl',
-  format: 1,
-  schema: HoldEvidenceSchema,
-  mode: 0o600,
-});
-
 /** `state/vault/input-requests/<id>.json`: the request without any value (values are RAM only). */
 export const InputRequestRecordSchema = z.strictObject({
   format: z.literal(1),
@@ -213,4 +187,19 @@ export const ScriptRecordFile = defineState({
   // A file that cannot be read is read as "a script ran everywhere just now": no standing rule fills until it is repaired.
   onDamaged: { narrower: 'reads as a page script on every place just now, so no standing sign-in rule fills' },
   mode: 0o600,
+});
+
+/**
+ * Where Vault has read the owner's answers to its own input cards (the cursor of `asks.answers`): ONE record for the
+ * machine. Without it an owner's dismissal that landed while Vault was off would be lost; with it each answer is read once,
+ * by its `answerId`, across restarts. Holds a position only: never a value, never an answer's words.
+ */
+export const InputAnswersCursorSchema = z.strictObject({ format: z.literal(1), cursor: z.string().min(1) });
+
+export const InputAnswersCursorFile = defineState({
+  name: 'input-answers-cursor',
+  path: 'input-answers-cursor.json',
+  store: 'json',
+  format: 1,
+  schema: InputAnswersCursorSchema,
 });

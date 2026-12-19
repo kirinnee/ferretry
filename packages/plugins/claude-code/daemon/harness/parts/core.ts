@@ -1,4 +1,4 @@
-import type { Harness } from '@ferretry/core-ferrets/contract';
+import type { Harness, RunnerReplyPane } from '@ferretry/core-ferrets/contract';
 import type {
   FencedPath,
   FerretId,
@@ -30,6 +30,11 @@ export interface ClaudeHarnessDeps {
   readonly probe: Probe;
   readonly update: HarnessUpdateSubsystem & { settled(): Promise<void> };
   readonly panes: PaneDirectory;
+  /**
+   * ONE masked capture of the ferret's pane for a pane draft (`docs/reply-streaming.md`), through Ferrets' harness seam so
+   * the runner's own read guards apply; `undefined` when the ferret has no live pane to read. Absent: no draft is offered.
+   */
+  readonly replyPane?: (ferret: FerretId) => Promise<RunnerReplyPane | undefined>;
   readonly permission: PermissionAnswerService;
   readonly dialog: DialogAnswerService;
   /**
@@ -37,12 +42,23 @@ export interface ClaudeHarnessDeps {
    * reach its home, as v4's profile resolution gave `adaptProfile` only the resolved profile's. No runtime selects none.
    */
   readonly selected: (runtime: string | undefined) => Promise<SelectedComponents>;
+  /**
+   * Whether this host has `/proc` (a Linux kernel fact): a Claude 1-year token launch hands the token over an fd Claude opens as
+   * `/proc/self/fd/N`, so on a host without it the launch is refused BEFORE the runner starts and the token never leaves the
+   * Vault (security review 2, LOW 1). Absent means "not known to have it": a token launch is refused.
+   */
+  readonly hasProc?: () => Promise<boolean>;
   /** A fresh conversation id: Claude takes `--session-id`, so the daemon assigns it. */
   readonly newConversationId: () => string;
   /** The user's documented Claude history home; only its projects subtree is read. */
   readonly historyHome: () => Promise<string>;
   /** The `fy` the Ferretry tools server runs as when a ferret gets the channel (default `fy`, found on the ferret's PATH). */
   readonly fyCommand?: string;
+  /**
+   * Where a link really leads (its fully resolved path), or `undefined` when it leads nowhere. The kernel's roots refuse to
+   * follow a link, so this is the one question about a home's `projects` link they cannot answer. Default: `readlink -f` through the spawn port.
+   */
+  readonly resolveLink?: (path: string) => Promise<string | undefined>;
   /** Says one plain sentence in the daemon log (a pooling that was skipped, a file kept aside); absent: nothing is said. */
   readonly warn?: (message: string) => void;
 }

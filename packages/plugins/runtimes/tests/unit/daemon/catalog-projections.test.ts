@@ -27,6 +27,7 @@ import { type AccountModel, type AccountModelDocument, parseAccountModel } from 
 import type { MachineAuthority } from '../../../contract/index.ts';
 import { shownWords, shownWordsEtag } from '../../../daemon/lib/service/command-line.ts';
 import { builtInModelCatalogs, builtInPresets } from '../lib/fixtures/built-ins.ts';
+import { REAL_KITS, realKitsAt } from '../../support/real-kits.ts';
 
 const DIGEST = `sha256:${'0'.repeat(64)}`;
 const AUTHORITY: MachineAuthority = { mayApply: true, applyRefusal: 'granted' };
@@ -39,12 +40,13 @@ const FACTS: CatalogFacts = {
   runningSessions: 2,
   userHome: '/home/person',
   acceptsAutoPermissionMode: true,
+  kits: REAL_KITS,
 };
 
 /** A document with every kind of component, a stack of profiles and runtimes on different logins. */
 const documentOf = (patch: Partial<AccountModelDocument> = {}): AccountModelDocument => ({
   version: 1,
-  machine: { defaultRuntime: 'claude-default', browserProxy: { url: 'http://proxy.example.invalid:8080' } },
+  machine: { defaultRuntime: 'claude-default' },
   credentials: {
     'claude-a': { harness: 'claude', store: 'ferretry', label: 'Work' },
     'claude-b': { harness: 'claude', store: 'ferretry' },
@@ -102,9 +104,9 @@ const documentOf = (patch: Partial<AccountModelDocument> = {}): AccountModelDocu
     mixed: { layers: ['settings/cl-settings', 'modelSets/codex-set'] },
   },
   runtimes: {
-    'claude-default': { credential: 'claude-a', profile: 'plain', agent: true },
-    second: { credential: 'claude-b', profile: 'derived', agent: false },
-    'codex-run': { credential: 'codex-a', profile: 'codex-only', agent: true },
+    'claude-default': { credential: 'claude-a', profile: 'plain' },
+    second: { credential: 'claude-b', profile: 'derived' },
+    'codex-run': { credential: 'codex-a', profile: 'codex-only' },
   },
   ...patch,
 });
@@ -192,14 +194,16 @@ describe('machineView', () => {
       runningSessions: 2,
       authority: AUTHORITY,
     });
-    should(actual.browserProxy).match({ url: 'http://proxy.example.invalid:8080' });
+    // What the browser, the agenda and the usage feed do is each owner's file (browsers.yaml, agenda.yaml, usage.yaml): the view holds none of it.
+    for (const key of ['browserMode', 'browserProxy', 'agendaMode', 'publicUsageFeed'])
+      should(actual).not.have.property(key);
     should(actual.tools).eql([
       { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/bin/claude' },
       { harness: 'codex', label: 'Codex', installed: false },
     ]);
   });
 
-  it('should say an empty machine is not set up, with no proxy and the last auto-resume it was given', () => {
+  it('should say an empty machine is not set up, with the last auto-resume it was given', () => {
     // Arrange
     const empty = modelOf({ machine: {}, credentials: {}, runtimes: {}, profiles: {}, components: {} });
     const lastAutoResume = { at: instantFromEpochMs(NOW), resumed: 1, skipped: 0 } as never;
@@ -210,7 +214,6 @@ describe('machineView', () => {
     // Assert
     should(actual.setUp).be.false();
     should(actual.defaultRuntime).be.null();
-    should(actual.browserProxy).be.null();
     should(actual.runtimeCount).equal(0);
     should(actual.lastAutoResume).equal(lastAutoResume);
   });
@@ -374,6 +377,16 @@ describe('componentCatalog', () => {
       ],
     });
     should(component('settings/cx-settings', facts).content).be.undefined();
+  });
+
+  it('masks unnamed 40/64-hex credentials in settings while component text keeps Git ids', () => {
+    for (const fake of ['4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e', '0123456789abcdef'.repeat(4)]) {
+      should(
+        component('settings/cl-settings', {
+          settingsBodies: { 'cl-settings': { arbitrary: fake } },
+        }).content,
+      ).eql({ form: 'entries', entries: [{ key: 'arbitrary', hidden: true }] });
+    }
   });
 
   it('should carry instructions and hooks as text and no content for the other kinds', () => {
@@ -623,7 +636,7 @@ describe('runtimeCatalog', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        twin: { credential: 'claude-a', profile: 'plain', agent: false },
+        twin: { credential: 'claude-a', profile: 'plain' },
       },
     });
 
@@ -639,12 +652,23 @@ describe('runtimeCatalog', () => {
       harness: 'claude-code',
       credential: { id: 'claude-a', store: 'ferretry', label: 'Work' },
       profile: 'plain',
-      agent: true,
       sameAs: ['twin'],
       modelSet: { source: 'harness-default' },
     });
     should(runtime('second').credential).eql({ id: 'claude-b', store: 'ferretry' });
     should(runtime('second').sameAs).eql([]);
+  });
+
+  it('should say on the wire which runtime names the owner typed (E-296)', () => {
+    const model = modelOf({
+      runtimes: {
+        'claude-default': { credential: 'claude-a', profile: 'plain' },
+        'claude-work': { credential: 'claude-b', profile: 'plain', namedByOwner: true },
+      },
+    });
+
+    should(runtime('claude-work', {}, model).namedByOwner).equal(true);
+    should(runtime('claude-default', {}, model).namedByOwner).be.undefined();
   });
 
   it('should use the id a publish gave a runtime, and the files the last apply left alone', () => {
@@ -672,12 +696,16 @@ describe('runtimeCatalog', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        'claude-empty': { credential: 'claude-b', profile: 'empty', agent: false },
+        'claude-empty': { credential: 'claude-b', profile: 'empty' },
       },
     });
 
+    const withModels: Partial<CatalogFacts> = {
+      modelCatalogs: { catalogs: builtInModelCatalogs(), presets: builtInPresets() },
+    };
+
     // Assert
-    should(runtime('claude-default').launch).eql({ available: true });
+    should(runtime('claude-default', withModels).launch).eql({ available: true });
     should(runtime('codex-run').launch).eql({ available: false, reason: 'Install Codex to launch' });
     should(runtime('claude-default', { credentialStatus: { 'claude-a': 'needs_sign_in' } }).launch).eql({
       available: false,
@@ -689,12 +717,21 @@ describe('runtimeCatalog', () => {
     });
   });
 
-  it('should refuse an agent runtime when the installed Claude does not accept Auto mode', () => {
-    // Arrange
-    const model = modelOf({ machine: { agentPermissions: 'auto', defaultRuntime: 'claude-default' } });
+  it('should refuse, with the reason, a runtime that holds no model, as the launch inventory does', () => {
+    // Without a catalog and with no model set, nothing names a model: the picker must not offer a launch the manifest
+    // publishes as unavailable.
+    const refused = runtime('claude-default');
 
-    // Act
-    const refused = runtime('claude-default', { acceptsAutoPermissionMode: false }, model);
+    should(refused.launch).eql({ available: false, reason: 'No model list for Claude Code yet' });
+    should(runtime('claude-default', { modelCatalogs: { catalogs: {}, presets: [] } }).launch).eql(refused.launch);
+  });
+
+  it('should refuse a runtime when the installed Claude does not accept Auto mode', () => {
+    // Arrange
+    const model = modelOf({ machine: { defaultRuntime: 'claude-default' } });
+
+    // Act — each harness's own file says `permissionMode: auto`
+    const refused = runtime('claude-default', { acceptsAutoPermissionMode: false, kits: realKitsAt('auto') }, model);
 
     // Assert
     should(refused.launch.available).be.false();
@@ -702,14 +739,27 @@ describe('runtimeCatalog', () => {
       .be.a.String()
       .and.not.empty();
     should(refused.fixedLayer).be.undefined();
-    should(runtime('second', { acceptsAutoPermissionMode: false }, model).launch).eql({ available: true });
   });
 
-  it('should show an agent runtime’s fixed layer by purpose, once per thing switched off', () => {
+  it('should show the permission mode the harness files say, never a machine setting', () => {
+    // Arrange
+    const model = modelOf({ machine: { defaultRuntime: 'claude-default' } });
+
+    // Assert — a kit that says nothing is skip, like a file that says nothing
+    should(runtime('claude-default', { kits: realKitsAt('auto') }, model).fixedLayer?.agentPermissions).equal('auto');
+    should(runtime('claude-default', { kits: realKitsAt('skip') }, model).fixedLayer?.agentPermissions).equal('skip');
+    should(runtime('claude-default', {}, model).fixedLayer?.agentPermissions).equal('skip');
+  });
+
+  it('should show a runtime’s fixed layer by purpose, once per thing switched off', () => {
     // Act
-    const skipping = modelOf({ machine: { agentPermissions: 'skip', defaultRuntime: 'claude-default' } });
-    const claude = runtime('claude-default', {}, skipping).fixedLayer;
-    const codex = runtime('codex-run', { tools: { claude: '/c', codex: '/x' } }, skipping).fixedLayer;
+    const skipping = modelOf({ machine: { defaultRuntime: 'claude-default' } });
+    const claude = runtime('claude-default', { kits: realKitsAt('skip') }, skipping).fixedLayer;
+    const codex = runtime(
+      'codex-run',
+      { tools: { claude: '/c', codex: '/x' }, kits: realKitsAt('skip') },
+      skipping,
+    ).fixedLayer;
 
     // Assert
     should(claude?.agentPermissions).equal('skip');
@@ -724,14 +774,13 @@ describe('runtimeCatalog', () => {
     should(claude?.entries.filter(entry => entry.key === 'one-time prompts (nudges, upsells, notices)')).have.length(1);
     should(claude?.entries.some(entry => entry.key === 'permissions.defaultMode')).be.true();
     should(codex?.entries.some(entry => entry.key === 'approval_policy')).be.true();
-    should(runtime('second').fixedLayer).be.undefined();
   });
 
   it('should report what the profile sets that the fixed layer overrides', () => {
     // Arrange — a settings value and a flag the fixed layer takes over
     const model = modelOf({
       profiles: { ...documentOf().profiles, tuned: { layers: ['settings/cl-settings'] } },
-      runtimes: { 'claude-default': { credential: 'claude-a', profile: 'tuned', agent: true } },
+      runtimes: { 'claude-default': { credential: 'claude-a', profile: 'tuned' } },
       components: {
         ...documentOf().components,
         settings: {
@@ -775,8 +824,8 @@ describe('runtimeCatalog', () => {
         cx: { layers: ['settings/cx-settings'] },
       },
       runtimes: {
-        'claude-default': { credential: 'claude-a', profile: 'tuned', agent: true },
-        'codex-run': { credential: 'codex-a', profile: 'cx', agent: true },
+        'claude-default': { credential: 'claude-a', profile: 'tuned' },
+        'codex-run': { credential: 'codex-a', profile: 'cx' },
       },
       components: {
         ...documentOf().components,
@@ -824,7 +873,7 @@ describe('runtimeCatalog', () => {
     const own = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        'claude-default': { credential: 'claude-a', profile: 'plain', agent: true, disabled: { reason: 'resting' } },
+        'claude-default': { credential: 'claude-a', profile: 'plain', disabled: { reason: 'resting' } },
       },
     });
     const login = modelOf({
@@ -858,7 +907,6 @@ describe('runtimeCatalog', () => {
         'claude-default': {
           credential: 'claude-a',
           profile: 'plain',
-          agent: true,
           disabled: { until: '2026-11-01T00:00:00Z' },
         },
       },
@@ -876,7 +924,7 @@ describe('runtimeCatalog', () => {
     const model = modelOf();
     const broken = {
       ...model,
-      runtimes: { ...model.runtimes, orphan: { credential: 'gone', profile: 'plain', agent: false } },
+      runtimes: { ...model.runtimes, orphan: { credential: 'gone', profile: 'plain' } },
     } as unknown as AccountModel;
 
     // Assert
@@ -901,8 +949,8 @@ describe('runtimeCatalog', () => {
       profiles: { ...documentOf().profiles, sets: { layers: ['modelSets/claude-set'] } },
       runtimes: {
         ...documentOf().runtimes,
-        glm: { credential: 'zai', profile: 'sets', agent: false },
-        'plain-set': { credential: 'claude-b', profile: 'sets', agent: false },
+        glm: { credential: 'zai', profile: 'sets' },
+        'plain-set': { credential: 'claude-b', profile: 'sets' },
       },
     });
     const sources = { catalogs: builtInModelCatalogs(), presets: builtInPresets() };
@@ -935,7 +983,7 @@ describe('runtimeCatalog', () => {
         ...documentOf().credentials,
         hand: { harness: 'claude', store: 'environment', env: { ANTHROPIC_BASE_URL: 'https://x.example.invalid' } },
       },
-      runtimes: { ...documentOf().runtimes, byhand: { credential: 'hand', profile: 'plain', agent: false } },
+      runtimes: { ...documentOf().runtimes, byhand: { credential: 'hand', profile: 'plain' } },
     });
 
     // Assert
@@ -967,7 +1015,7 @@ describe('runtimeCatalog', () => {
           env: { OLLAMA_HOST: 'http://localhost:11434' },
         },
       },
-      runtimes: { ...documentOf().runtimes, local: { credential: 'ollama', profile: 'plain', agent: false } },
+      runtimes: { ...documentOf().runtimes, local: { credential: 'ollama', profile: 'plain' } },
     });
     const sources = { catalogs: builtInModelCatalogs(), presets: builtInPresets(), local: { ollama: local } };
 
@@ -1115,7 +1163,7 @@ describe('stacks nothing applies to', () => {
     const broken = {
       ...model,
       profiles: { ...model.profiles, ghost: { layers: ['profile/missing'] } },
-      runtimes: { ...model.runtimes, haunted: { credential: 'claude-a', profile: 'ghost', agent: true } },
+      runtimes: { ...model.runtimes, haunted: { credential: 'claude-a', profile: 'ghost' } },
     } as unknown as AccountModel;
 
     // Act

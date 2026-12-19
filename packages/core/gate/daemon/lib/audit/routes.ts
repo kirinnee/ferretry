@@ -74,6 +74,14 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   },
   {
     method: 'PATCH',
+    path: '/v1/pair/devices/:deviceId/unlock',
+    event: 'grants.changed',
+    subject: 'deviceId',
+    subjectIsDevice: true,
+    detail: { scope: 'device-unlock' },
+  },
+  {
+    method: 'PATCH',
     path: '/v1/security',
     event: 'security.changed',
     fixedSubject: 'security-settings',
@@ -237,6 +245,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     detail: { mode: 'composer' },
   },
   { method: 'POST', path: '/v1/secrets/use', event: 'secrets.used', responseNames: 'used' },
+  // An app's tool call the person approved in the consent sheet (ferretry-harness): the ferret is the subject and the TOOL's name
+  // (echoed in the answer) is the only other fact — never the arguments or the result.
+  {
+    method: 'POST',
+    path: '/v1/ferrets/:ferretId/apps/:sha256/call',
+    event: 'ferretry-harness.app-called',
+    subject: 'ferretId',
+    responseNames: 'tool',
+  },
   // A login Test spends that login's key once on the operator's account; the login is the subject.
   {
     method: 'POST',
@@ -244,6 +261,24 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'secrets.used',
     subject: 'loginId',
     detail: { action: 'login-test' },
+  },
+  // A running ferret's renewed MCP sign-in token (docs/secrets.md › The one exception): the ferret and the variable's NAME.
+  {
+    method: 'POST',
+    path: '/v1/ferrets/:ferretId/mcp/token',
+    event: 'secrets.used',
+    subject: 'ferretId',
+    responseNames: 'variable',
+    detail: { action: 'mcp-token' },
+  },
+  // A running ferret's renewed ChatGPT access token (docs/chatgpt-sign-in.md): the ferret and the variable's NAME, never the token.
+  {
+    method: 'POST',
+    path: '/v1/ferrets/:ferretId/chatgpt/token',
+    event: 'secrets.used',
+    subject: 'ferretId',
+    responseNames: 'variable',
+    detail: { action: 'chatgpt-token' },
   },
   {
     method: 'POST',
@@ -257,6 +292,8 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     path: '/v1/secrets/:name',
     event: 'secrets.changed',
     subject: 'name',
+    // The Security log shows a record's detail, not its subject: the name is also here, as a put's is.
+    responseNames: 'name',
     detail: { action: 'delete' },
   },
   // Accounts and sign-ins (docs/secrets.md) are the same store: every change is kept, by handle or sign-in id only.
@@ -395,6 +432,14 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   },
   // Copying secrets to another machine: both ends name the SAME import id as the subject, so the source's
   // record and the target's can be matched up by eye. Names only — the bundle is never read here.
+  // Opening an import is a change too (a one-time key now waits for a bundle): the import id, never a key or a value.
+  {
+    method: 'POST',
+    path: '/v1/secrets/imports',
+    event: 'secrets.changed',
+    detail: { action: 'import-open' },
+    responseFields: { import: ['importId'] },
+  },
   {
     method: 'POST',
     path: '/v1/secrets/exports/:importId',

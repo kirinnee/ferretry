@@ -1,7 +1,10 @@
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { AsksPort } from '@ferretry/core-asks/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
+import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
+import { AUDIT_KINDS, cap } from '@ferretry/core-gate/contract';
 import { AUDIT_SKIP, GUARD_NONE, HousekeepingFile, TidyConfigDef, TidyPort, USE } from './contract/index.ts';
 
 /**
@@ -22,12 +25,37 @@ export default definePlugin({
   core: false,
   kinds: ['command', 'view'],
 
-  needs: { ferrets: FerretsPort, asks: AsksPort },
-  uses: { board: BoardPort },
+  needs: { ferrets: FerretsPort, asks: AsksPortV2 },
+  uses: { board: BoardPort, projects: ProjectsPort, pulls: PullsPort },
   provides: { tidy: TidyPort },
 
   actions: {
     routes: [
+      // The same disk-mapping read as U3: a project's checkouts can be outside its registered folder.
+      route('GET /v1/tidy/worktrees/:project', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('filesystem', 'configure'),
+        noStore: true,
+        audit: AUDIT_SKIP.read,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/tidy/worktrees/:project/remove', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('filesystem', 'configure'),
+        noStore: true,
+        audit: { record: AUDIT_KINDS['worktree.removed'] },
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/tidy/worktrees/:project/clean-merged', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('filesystem', 'configure'),
+        noStore: true,
+        audit: { record: AUDIT_KINDS['worktree.removed'] },
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/gc', {
         minimum: 'operator',
         caller: 'any',
@@ -41,6 +69,15 @@ export default definePlugin({
         noStore: true,
         audit: AUDIT_SKIP.sweep,
         guard: GUARD_NONE,
+      }),
+      route('POST /v1/tidy/close', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: AUDIT_SKIP.close,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'closing an ask that is already closed changes nothing (the ask engine records one close)',
       }),
       route('POST /v1/tidy/plan', {
         minimum: 'operator',

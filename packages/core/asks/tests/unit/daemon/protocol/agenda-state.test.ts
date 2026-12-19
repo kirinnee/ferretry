@@ -1,8 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { AgendaActionRequestSchema, AgendaItemSchema } from '../../../../daemon/lib/protocol/agenda.ts';
-import { agendaStage, agendaStageOfKind } from '../../../../daemon/lib/protocol/agenda-stage.ts';
-import { agendaState } from '../../../../daemon/lib/protocol/agenda-state.ts';
+import { AgendaActionRequestSchema, AgendaItemSchema } from '../../../../contract/snapshot/agenda.ts';
+import { agendaStage, agendaStageOfKind } from '../../../../contract/snapshot/agenda-stage.ts';
+import { agendaState } from '../../../../contract/snapshot/agenda-state.ts';
 
 const T1 = '2026-11-03T09:00:00.000Z';
 const T2 = '2026-11-03T10:00:00.000Z';

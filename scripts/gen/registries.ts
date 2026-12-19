@@ -10,6 +10,7 @@
  *   packages/cli/src/generated/slim.ts              what `fy mcp serve` loads instead of the registry (tool door facts + serve half)
  *   packages/app/src/generated/surfaces.ts          app halves + contract hashes
  *   packages/app/src/generated/plugin-styles.css    every app half's `app/styles.css`, imported once by the shell
+ *   packages/app/src/generated/theme-packs.{ts,css} every style, palette and font pack folder under app/src/theme/packs
  *   generated/hooks.md                              offers, takers and their order
  *   generated/contract-hashes.json                  canonical + effective hash per package (the release compare)
  *
@@ -45,7 +46,9 @@ import {
   surfaceOf,
 } from './lib/hashes.ts';
 import { type ImportEdge, importsOf, scannedImportsOf } from './lib/imports.ts';
+import { clientHalfHash } from './lib/client-hashes.ts';
 import { readPendingApps } from './lib/pending-apps.ts';
+import { THEME_PACKS_CSS, THEME_PACKS_TS, themePackFiles } from './lib/theme-packs.ts';
 import {
   HALVES,
   type LoadedSubsystem,
@@ -66,6 +69,8 @@ export const GENERATED = {
   slim: 'packages/cli/src/generated/slim.ts',
   surfaces: 'packages/app/src/generated/surfaces.ts',
   pluginStyles: 'packages/app/src/generated/plugin-styles.css',
+  themePacks: THEME_PACKS_TS,
+  themePackCss: THEME_PACKS_CSS,
   hooks: 'generated/hooks.md',
   hashes: 'generated/contract-hashes.json',
 } as const;
@@ -189,6 +194,20 @@ function halfRegistry(
     '/** Canonical and effective contract hash per package, and the member-surface hash where it has member routes (§9.6). */',
     `export const contractHashes: Readonly<Record<string, { readonly canonical: string; readonly effective: string; readonly member?: string }>> = ${hashesLiteral(model, startOrder(model))};`,
     '',
+    ...(half === 'daemon' ? [clientHalfHashesLiteral(model), ''] : []),
+  ].join('\n');
+}
+
+/** The hash of every plugin's client half as this release compiled it (the daemon lists it in its signed plugin list). */
+function clientHalfHashesLiteral(model: Model): string {
+  const lines = startOrder(model).flatMap(id => {
+    const pkg = model.ws.byId(id);
+    const hash = pkg === undefined ? undefined : clientHalfHash(pkg);
+    return hash === undefined ? [] : [`  ${JSON.stringify(id)}: ${JSON.stringify(hash)},`];
+  });
+  return [
+    "/** SHA-256 of each plugin's client half (`app/**`) as this release compiled it, by plugin id. */",
+    `export const clientHalfHashes: Readonly<Record<string, string>> = {\n${lines.join('\n')}\n};`,
   ].join('\n');
 }
 
@@ -348,7 +367,7 @@ function surfacesRegistry(model: Model): string {
     const appName = ident('app', id);
     if (app !== undefined) imports.push(`import ${appName} from '${importPath(out, app)}';`);
     entries.push(
-      `    { id: ${JSON.stringify(id)}, title: ${manifest}.title, core: ${manifest}.core, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, consumes: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())}, manifest: ${manifest}${app === undefined ? '' : `, app: ${appName}`} },`,
+      `    { id: ${JSON.stringify(id)}, title: ${manifest}.title, core: ${manifest}.core, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, consumes: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())}, manifest: ${manifest}${app === undefined ? '' : `, app: ${appName}, clientHash: ${JSON.stringify(clientHalfHash(pkg))}`} },`,
     );
   }
   const version =
@@ -852,6 +871,7 @@ export function generateGlobal(model: Model): ReadonlyMap<string, string> {
     ...slimFiles(model),
     [GENERATED.surfaces, surfacesRegistry(model)],
     [GENERATED.pluginStyles, pluginStyles(model)],
+    ...themePackFiles(model.ws.root),
     [GENERATED.hooks, hooksMarkdown(model)],
     [GENERATED.hashes, hashesJson(model)],
   ]);

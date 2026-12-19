@@ -1,10 +1,7 @@
 /**
- * The browser entry for the machine-setup steps this plugin contributes: the REAL "Start fresh / Copy from another machine"
- * step bodies, and the Export settings screen, over ONE FAKE machine that answers from memory. No daemon, no network.
+ * The browser entry for the machine-setup screens this plugin contributes: the Export settings screen and the Copy review, over ONE FAKE machine that answers from memory. No daemon, no network.
  * Every name below is made up.
  *
- *   ?view=start         Start from…: a fresh setup chosen
- *   ?view=start-clone   Start from…: a copy chosen (no other machine paired: the note that says so)
  *   ?view=export        Export settings, after it ran: the zip's listing, with one file left out
  *   ?view=copy-first    Copy settings from a (fake) paired machine: a first copy's review, every command and script in full
  *   ?view=copy-update   The same, as a repeat copy: a changed command, a both-changed item and key, a login to pick
@@ -12,15 +9,12 @@
  *   ?theme=<family>-<mode>
  */
 
-import type { PanelProps, SettingsProps } from '@ferretry/kernel/manifest';
-import { createElement, type FunctionComponent } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { DaemonReach } from '@ferretry/app';
 import { CopySettings } from '../../../../app/features/fleet/setup/copy-settings.tsx';
 import { ExportSettings } from '../../../../app/features/fleet/setup/export-settings.tsx';
 import { useAccountChanges } from '../../../../app/features/fleet/shell/apply-change-panel.tsx';
 import { BUNDLE, FIRST, FOLLOWUP, UPDATE } from './copy-flow-data.ts';
-import { createStartStep } from '../../../../app/views/setup-transfer.tsx';
 import {
   type Call,
   CHANGE_ID,
@@ -32,7 +26,7 @@ import {
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
-const view = params.get('view') ?? 'start';
+const view = params.get('view') ?? 'export';
 
 const client = scripted({
   ...READS(),
@@ -108,19 +102,13 @@ function CopyScene() {
 
 function Scene() {
   if (view.startsWith('copy-')) return <CopyScene />;
-  if (view === 'export')
-    return (
-      <ExportSettings
-        client={client}
-        machineName="studio-mac"
-        save={() => undefined}
-        now={() => new Date('2026-11-14T09:00:00Z')}
-      />
-    );
-  const step = createStartStep(client);
-  return createElement(
-    step as unknown as FunctionComponent<SettingsProps & PanelProps>,
-    {} as SettingsProps & PanelProps,
+  return (
+    <ExportSettings
+      client={client}
+      machineName="studio-mac"
+      save={() => undefined}
+      now={() => new Date('2026-11-14T09:00:00Z')}
+    />
   );
 }
 

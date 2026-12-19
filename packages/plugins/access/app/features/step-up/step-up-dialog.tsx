@@ -7,14 +7,15 @@
  * for is exactly the prompt a person must learn to refuse, and Safari would refuse it anyway.
  *
  * What a confirmation buys is stated once, here: the window this machine is set to, for this open copy of
- * the app, ended by closing the page. It holds no value — the daemon remembers the step-up, the browser
+ * the app, ended by closing the page — or, for an act that takes its own passkey once, that one act. It holds no value — the daemon remembers the step-up, the browser
  * keeps nothing.
  *
  * NOT A BOTTOM SHEET, for the reason the shell gives elsewhere: a dismiss swipe that is not portalled
  * collides with the shell's own gesture. A centred dialog with a scrim has nothing to collide with.
  */
 
-import { browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
+import { Button } from '@ferretry/app';
+import { ActionRow, browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import { Fingerprint, ShieldCheck } from 'lucide-react';
 import { useId, useRef, useSyncExternalStore } from 'react';
 import { useDialogFocus } from '../../shell-grants.ts';
@@ -46,6 +47,13 @@ export const STEP_UP_SCOPE_NOTE =
 /** What a confirmation bound to one staged thing buys: that thing, once. */
 export const STEP_UP_BOUND_SCOPE_NOTE =
   'This one confirmation covers exactly what is listed here, once. Nothing else, and not a later change.';
+
+/**
+ * What a confirmation stamped for one act buys (an import's `loosen-config`, adding a device): that act, once. The
+ * daemon spends the proof on it, so a second import asks again; promising the window here was the O12 S4 lie.
+ */
+export const STEP_UP_ONCE_SCOPE_NOTE =
+  'This confirms this one change. The next change like it asks for your passkey again.';
 
 /** What a confirmation does when a bound request shares its prompt with others: it is stamped for none of them, and buys the ordinary window. */
 export const sharedBoundNote = (scope: string): string =>
@@ -113,7 +121,9 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
       ? STEP_UP_BOUND_SCOPE_NOTE
       : prompt.shared === true && stepUp
         ? sharedBoundNote(prompt.scope ?? STEP_UP_SCOPE_NOTE)
-        : (prompt.scope ?? copy.scope);
+        : prompt.once === true && stepUp
+          ? STEP_UP_ONCE_SCOPE_NOTE
+          : (prompt.scope ?? copy.scope);
   // A confirmation bound to a staged thing lists what it approves, one line each (a task plan brings the daemon's own
   // words).
   // A standing sign-in rule brings its words as STRUCTURE (`prompt.words`): its rows and its red block are separate
@@ -164,6 +174,7 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
               </span>{' '}
               yet, and it can add one now: Face ID, a fingerprint or this device&rsquo;s PIN.{' '}
               {copy.kind === 'unlock' ? 'Then it unlocks.' : 'Then it confirms.'}
+              {copy.kind === 'unlock' || acts === '' ? null : <span data-step-up-why=""> It is needed to {acts}.</span>}
             </>
           ) : ownerCommand !== undefined ? (
             <>
@@ -225,7 +236,7 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
             </dl>
             {structured.warnings.length > 0 ? (
               <div
-                className="mt-2 flex flex-col gap-1 rounded-control border border-err-border bg-err-bg px-2 py-1.5 text-meta leading-base text-err"
+                className="mt-2 flex flex-col gap-1 rounded-panel border border-err-border bg-err-bg px-panel py-1.5 text-meta leading-base text-err"
                 data-step-up-warnings=""
                 role="note"
               >
@@ -274,34 +285,29 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
             {prompt.failure}
           </p>
         )}
-        {/* Stacked on a phone, side by side from `sm:` up — a caps label in a half-width button clips. */}
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-          <button
-            type="button"
-            className="kt-btn min-h-[44px] flex-1 justify-center"
-            data-variant="primary"
-            data-step-up-confirm=""
-            {...(setup ? { 'data-step-up-first-passkey': '' } : {})}
-            disabled={prompt.busy}
-            onClick={() => void gate.confirm()}
-          >
-            <Fingerprint size={15} aria-hidden="true" />
-            {prompt.busy
-              ? 'Waiting for your passkey…'
-              : setup || ownerCommand !== undefined
-                ? FIRST_PASSKEY_CONFIRM
-                : copy.confirm}
-          </button>
-          <button
-            type="button"
-            className="kt-btn min-h-[44px] flex-1 justify-center"
-            data-variant="ghost"
-            disabled={prompt.busy}
-            onClick={dismiss}
-          >
-            Cancel
-          </button>
-        </div>
+        {/* The shared answer row: content-sized, never the full width of the sheet (C-6), the way on first on a phone. */}
+        <ActionRow
+          className="mt-3"
+          primary={
+            <Button
+              type="button"
+              variant="primary"
+              data-step-up-confirm=""
+              {...(setup ? { 'data-step-up-first-passkey': '' } : {})}
+              busy={prompt.busy}
+              busyLabel="Waiting for your passkey…"
+              icon={<Fingerprint size={15} aria-hidden="true" />}
+              onClick={() => void gate.confirm()}
+            >
+              {setup || ownerCommand !== undefined ? FIRST_PASSKEY_CONFIRM : copy.confirm}
+            </Button>
+          }
+          secondary={
+            <Button type="button" disabled={prompt.busy} onClick={dismiss}>
+              Cancel
+            </Button>
+          }
+        />
       </div>
     </div>
   );

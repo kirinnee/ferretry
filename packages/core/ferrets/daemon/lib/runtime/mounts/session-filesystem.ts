@@ -1,7 +1,9 @@
+import { isUtf8 } from 'node:buffer';
 import {
   ApiError,
   type ApiResponse,
   type CallContext,
+  headerValue,
   jsonResponse,
   queryValue,
   type Redaction,
@@ -9,8 +11,20 @@ import {
   type RouteHandler,
   textResponse,
 } from '@ferretry/kernel/contract';
+import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
+import {
+  bareMediaName,
+  MAX_MEDIA_BYTES,
+  MEDIA_CHUNK_BYTES,
+  mediaAnswer,
+  type MediaRange,
+  mediaRangeAnswer,
+  mediaTypeOf,
+  parseMediaRange,
+} from '../../../../contract/media-bytes.ts';
 import { SESSION_FILE_INDEX_VERSION, type SessionFileIndexResponse } from '../../protocol/session-search.ts';
 import {
+  type ByteWindow,
   FsError,
   MAX_FILE_BYTES,
   type FsDiffView,
@@ -23,6 +37,8 @@ import {
   type SessionReadFence,
 } from '../../session/filesystem/index.ts';
 import { FS_ERROR_STATUS } from '../../ferrets/folder-listing.ts';
+import { type MediaVerdict, MediaScanCache } from './media-scan-cache.ts';
+import { looksBinary } from '../../session/filesystem/path-policy.ts';
 
 type RouteContext = CallContext;
 
@@ -162,33 +178,40 @@ async function diff(filesystem: SessionFilesystem, deps: FileBrowserDeps, contex
   }
   // The vault opens HERE and only here: every refusal above was decided without it, and a vault that cannot open
   // serves no diff at all (it fails closed).
-  return await deps.redaction.read(scope => diffResponse(view, scope, fence !== undefined));
+  return await deps.redaction.read(async scope => await diffResponse(view, scope, fence !== undefined));
 }
 
 /** The one place diff text leaves the daemon: masked through the read's scope. */
-function diffResponse(view: FsDiffView, scope: RedactionScope, agent: boolean): ApiResponse {
-  const { text: masked, covered } = redactedDiff(view.diff, scope);
+async function diffResponse(view: FsDiffView, scope: RedactionScope, agent: boolean): Promise<ApiResponse> {
+  const { text: masked, covered } = await redactedDiff(view.diff, scope);
   // The refusal rests on what the scope reported, never on whether the masked text differs from the original.
   if (agent && covered) throw holdsSecret(view.path);
   // An agent is also refused a file that holds a value, as fs/file does: a diff can show only part of a value, so the
   // two sides the service already read (HEAD and working) are asked too. A person's diff is masked, never refused.
-  if (agent && sidesHoldValue(view, scope)) throw holdsSecret(view.path);
+  if (agent && (await sidesHoldValue(view, scope))) throw holdsSecret(view.path);
   return textResponse(masked);
 }
 
-function sidesHoldValue(view: FsDiffView, scope: RedactionScope): boolean {
+async function sidesHoldValue(view: FsDiffView, scope: RedactionScope): Promise<boolean> {
   const { head, working } = view.sides ?? {};
   return (
-    (head !== undefined && fileHoldsValue(head, scope)) || (working !== undefined && fileHoldsValue(working, scope))
+    (head !== undefined && (await fileHoldsValue(head, scope))) ||
+    (working !== undefined && (await fileHoldsValue(working, scope)))
   );
 }
 
 /**
  * An agent is never handed a file that holds a vault value, masked or not: a masked copy looks like ordinary content
  * and an agent could write it back over the real file. ONE sentence for any count of values; it names the path only.
+ * `everyone` is for a route that refuses the file to a person too (`fs/media`: masking bytes would hand back something
+ * that is not the file), where saying "an agent" would tell the person it was meant for someone else.
  */
-function holdsSecret(path: string): ApiError {
-  return new ApiError(403, `${path} holds a private value, so it is not served to an agent.`, 'holds_secret');
+function holdsSecret(path: string, everyone = false): ApiError {
+  return new ApiError(
+    403,
+    `${path} holds a private value, so it is not served${everyone ? '' : ' to an agent'}.`,
+    'holds_secret',
+  );
 }
 
 /**
@@ -226,13 +249,16 @@ async function file(
   // A flag-only view (denied, ignored, too large, binary) carries no bytes: it is served without the vault.
   if (view.content === undefined && view.base64 === undefined) return jsonResponse(view);
   // The vault opens HERE and only here (after every gate); a vault that cannot open serves no bytes (fail closed).
-  return await deps.redaction.read(scope => fileResponse(view, scope, fence !== undefined));
+  return await deps.redaction.read(async scope => await fileResponse(view, scope, fence !== undefined));
 }
 
 /** The one place file bytes leave the daemon: text masked through the read's scope, character for character. */
-function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): ApiResponse {
-  const text = view.content === undefined ? undefined : redactedFile(view.content, scope);
-  const bytes = view.base64 === undefined ? undefined : redactedFileBase64(view.base64, scope);
+async function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): Promise<ApiResponse> {
+  const text = view.content === undefined ? undefined : await redactedFile(view.content, scope);
+  const raw = view.base64 === undefined ? undefined : Buffer.from(view.base64, 'base64');
+  const media = raw !== undefined && (mediaTypeOf(view.path) !== undefined || looksBinary(raw) || !isUtf8(raw));
+  const bytes = view.base64 === undefined ? undefined : await redactedFileBase64(view.base64, scope, media);
+  if (text?.withheld === true || bytes?.withheld === true) throw holdsSecret(view.path, true);
   const content = text?.text;
   const base64 = bytes?.base64;
   // The refusal rests on what the scope REPORTED, never on how the masked text compares to the original.
@@ -244,6 +270,136 @@ function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): 
     ...(base64 === undefined ? {} : { base64 }),
     ...(redacted ? { redacted: true } : {}),
   });
+}
+
+/**
+ * ONE FILE OF THE FERRET'S MEDIA FOLDER, AS RAW BYTES, IN PIECES (`docs/fy-render.md` rule 11, `docs/grants.md`).
+ *
+ * The read is `fs/file?scope=media`'s — the media folder's own pinned walk, the same gates, the same agent fence, the
+ * same `filesystem` _use_ grant — with a cap of {@link MAX_MEDIA_BYTES} instead of one mebibyte and the bytes sent as
+ * they are instead of base64 in JSON. What is stricter than the JSON read: the request names a BARE FILE NAME (`name`,
+ * never a path), a name the type allowlist does not know is refused (`415`), and a file holding a vault value is
+ * refused to everyone (`403 holds_secret`) because masking bytes would hand back something that is not the file.
+ *
+ * `Range` is RFC 9110 for one range: `206` with `Content-Range`, `416` with `Content-Range: bytes *\/size` for a start
+ * past the end, an open or oversized range clamped to one piece. No `Range` at all is a `200` only for a file that fits
+ * one piece; a larger one is `413 range_required`, never a body one session cannot carry.
+ */
+// read-scoped: none — gates and file reads only; the bytes leave through mediaAnswer, after the secrets verdict below
+async function media(
+  _workingTree: SessionFilesystem,
+  deps: FileBrowserDeps,
+  context: RouteContext,
+  scans: MediaScanCache,
+): Promise<ApiResponse> {
+  const { id, cwd, fence } = await deps.reach(context);
+  const name = bareMediaName(queryValue(context.request, 'name'));
+  if (name === undefined) throw new ApiError(400, 'query parameter "name" must be one bare file name', 'invalid_path');
+  const type = mediaTypeOf(name);
+  if (type === undefined) throw new ApiError(415, `${name} is not a file type this route serves`, 'unsupported_type');
+  if (deps.media === undefined) throw new ApiError(404, 'this daemon keeps no session media folder', 'not_found');
+  const rangeHeader = headerValue(context.request, 'range');
+  // What the span chooser decided, for the answer built after the read: the range asked, the file's size, and whether
+  // this request owes the whole-file scan (nobody has a verdict yet) and so reads every byte.
+  let asked: { readonly range: MediaRange; readonly size: number } | undefined;
+  let owed: ((verdict: MediaVerdict | undefined) => void) | undefined;
+  let held = false;
+  // The key the verdict (kept or owed) is about: the descriptor's stat at open, before the range was read.
+  let keyed: string | undefined;
+  let view: Awaited<ReturnType<SessionFilesystem['readFile']>>;
+  try {
+    view = await deps.media(id).readFile(cwd, name, {
+      raw: true,
+      maxBytes: MAX_MEDIA_BYTES,
+      // Asked once every gate has passed and before a byte is read, with the identity of the very file about to be read.
+      span: async file => {
+        const range = parseMediaRange(rangeHeader, file.size);
+        asked = { range, size: file.size };
+        // The vault opens HERE for the first time (after every gate); one that cannot open serves no bytes (fail closed).
+        const fingerprint = await deps.redaction.read(scope => scope.fingerprint?.());
+        // A redactor that cannot say what it masks cannot say a verdict still holds: read and scan every time.
+        if (fingerprint === undefined) return undefined;
+        const key = MediaScanCache.keyOf(file);
+        keyed = key;
+        for (;;) {
+          const claim = scans.claim(key, fingerprint);
+          if (claim.kind === 'verdict') {
+            if (claim.secret) throw holdsSecret(name, true);
+            held = true;
+            return windowOf(range, file.size, name);
+          }
+          if (claim.kind === 'wait') {
+            await claim.until;
+            continue;
+          }
+          owed = claim.settle;
+          return undefined;
+        }
+      },
+      // Asked with the SAME descriptor's stat once the bytes are read. The key was taken at open and the range is read
+      // later (the vault opens in between, and a waiter sits through another request's whole scan), so a write that
+      // landed in that gap is invisible to the key alone. ctime is set by the kernel and a write moves it, so the
+      // bytes in hand are served only if the file still has the stat the verdict is about. Otherwise the verdict is
+      // dropped and nothing is served (the next request scans the file as it is now).
+      afterRead: file => {
+        if (keyed === undefined || MediaScanCache.keyOf(file) === keyed) return;
+        scans.drop(keyed);
+        throw new ApiError(409, 'the file changed while it was being read, so ask again', 'changed');
+      },
+      ...(fence === undefined ? {} : { fence }),
+    });
+  } catch (error) {
+    owed?.(undefined);
+    return refuse(error);
+  }
+  try {
+    if (view.denied === true || view.ignored === true)
+      throw new ApiError(
+        403,
+        `${name} is not served by the repository secrets policy`,
+        view.denied === true ? 'denied' : 'ignored',
+        undefined,
+        view.rule === undefined ? undefined : { rule: view.rule },
+      );
+    if (view.tooLarge === true)
+      throw new ApiError(413, `${name} is over the ${MAX_MEDIA_BYTES}-byte limit this route serves`, 'too_large');
+    const bytes = view.bytes;
+    if (bytes === undefined) throw new ApiError(404, `no file ${name}`, 'not_found');
+    if (held && asked !== undefined) {
+      // A verdict was already held: these are the range's bytes alone, and they answer as the whole file would have.
+      assertPiece(asked, bytes);
+      return mediaRangeAnswer(asked.range, asked.size, bytes, type, name);
+    }
+    // Every byte of the file is here and no verdict covers it: scan it ONCE, keep what was found, then answer.
+    return await deps.redaction.read(async scope => {
+      const secret = await fileHoldsValue(bytes, scope, MIN_SECRET_VALUE_LENGTH);
+      const fingerprint = scope.fingerprint?.();
+      owed?.(fingerprint === undefined ? undefined : { secret, fingerprint });
+      owed = undefined;
+      if (secret) throw holdsSecret(name, true);
+      return mediaAnswer(bytes, type, rangeHeader, name);
+    });
+  } finally {
+    // A request that leaves without a verdict (a refusal, a throw) hands the scan back so a waiter takes it over.
+    owed?.(undefined);
+  }
+}
+
+/** The span of the file a range needs, and `undefined` when it needs all of it (a small file asked for whole). */
+function windowOf(range: MediaRange, size: number, name: string): ByteWindow | undefined {
+  if (range.kind === 'part') return { start: range.start, length: range.end - range.start + 1 };
+  if (range.kind === 'unsatisfiable') return { start: 0, length: 0 };
+  if (size > MEDIA_CHUNK_BYTES)
+    throw new ApiError(413, `${name} is read in ranges of at most ${MEDIA_CHUNK_BYTES} bytes`, 'range_required');
+  return undefined;
+}
+
+/** The piece read is the length the range named: a file cut short under the read is refused, never served short. */
+function assertPiece(asked: { readonly range: MediaRange; readonly size: number }, bytes: Uint8Array): void {
+  const { range, size } = asked;
+  const expected = range.kind === 'part' ? range.end - range.start + 1 : range.kind === 'unsatisfiable' ? 0 : size;
+  if (bytes.byteLength !== expected)
+    throw new ApiError(409, 'the file changed while it was being read, so ask again', 'changed');
 }
 
 /**
@@ -284,6 +440,7 @@ export interface FileBrowserDeps {
 /** The four route keys, as `manifest.ts` declares them (today's `/v1/sessions/:sessionId/fs…`, renamed). */
 const FILE_BROWSER_ROUTE_KEYS = [
   'GET /v1/ferrets/:ferretId/fs/file',
+  'GET /v1/ferrets/:ferretId/fs/media',
   'GET /v1/ferrets/:ferretId/fs/index',
   'GET /v1/ferrets/:ferretId/fs/changes',
   'GET /v1/ferrets/:ferretId/fs/diff',
@@ -305,6 +462,8 @@ function notBuilt(): never {
  * gitignore policy and agent home fence. RootHandle.stat/readText cannot prove these checks.
  */
 export function sessionFilesystemRoutes(deps: FileBrowserDeps): { readonly [K in FileBrowserRouteKey]: RouteHandler } {
+  // One verdict memory for this mount: a media file is scanned for vault values once, not once per piece it is served in.
+  const scans = new MediaScanCache();
   const bound =
     (handler: (filesystem: SessionFilesystem, deps: FileBrowserDeps, context: RouteContext) => Promise<ApiResponse>) =>
     async (context: RouteContext): Promise<ApiResponse> => {
@@ -317,6 +476,9 @@ export function sessionFilesystemRoutes(deps: FileBrowserDeps): { readonly [K in
     };
   return {
     'GET /v1/ferrets/:ferretId/fs/file': bound(file),
+    'GET /v1/ferrets/:ferretId/fs/media': bound((filesystem, bounded, context) =>
+      media(filesystem, bounded, context, scans),
+    ),
     'GET /v1/ferrets/:ferretId/fs/index': bound(index),
     'GET /v1/ferrets/:ferretId/fs/changes': bound(changes),
     'GET /v1/ferrets/:ferretId/fs/diff': bound(diff),

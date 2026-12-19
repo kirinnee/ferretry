@@ -11,21 +11,17 @@ import {
   ENHANCEMENT_SOURCES_EXPLANATION,
   ENHANCEMENT_TOGGLE_EXPLANATION,
   GROQ_ENHANCEMENT_EXPLANATION,
-  LIVE_WORDS_EXPLANATION,
   LOCAL_ENHANCEMENT_HISTORY_DISCLOSURE,
-  LOGIN_CLEANUP_UNAVAILABLE,
   providerChoicePatch,
   SPEEDUP_KEY_HINT,
   USER_CONTEXT_EXPLANATION,
 } from '../../../../../app/features/settings/dictation-settings.tsx';
-import {
-  BROWSER_ACTIVE_NOTE,
-  PARAKEET_ACTIVE_NOTE,
-} from '../../../../../app/features/settings/voice-engine-choice.tsx';
+import { BROWSER_ACTIVE_NOTE } from '../../../../../app/features/settings/voice-engine-choice.tsx';
 import { defaultEngineNote } from '../../../../../app/features/settings/engine-section.tsx';
 import { ON_DEVICE_MODELS } from '../../../../../app/lib/stt/model-catalog.ts';
 import {
   DEFAULT_STT_SETTINGS,
+  ENHANCEMENT_PROVIDERS,
   type SttSettings,
   type SttSettingsPatch,
 } from '../../../../../app/lib/stt/stt-settings.ts';
@@ -77,6 +73,18 @@ const engineSection = (container: HTMLElement): HTMLElement =>
 const radio = (container: HTMLElement, value: string): HTMLInputElement =>
   must(container.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`), `the ${value} radio`);
 
+/** A select box is a combobox button; its list is drawn in the document body. Opens it and presses the option with these words. */
+const pick = async (box: HTMLElement, label: string): Promise<void> => {
+  await interact(() => box.click());
+  const option = must(
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      candidate => candidate.querySelector('[data-label]')?.textContent === label,
+    ) ?? null,
+    `the option "${label}"`,
+  );
+  await interact(() => option.click());
+};
+
 describe('<DictationSettings> after dictating', () => {
   const afterSection = (container: HTMLElement): HTMLElement =>
     must(container.querySelector('[data-after-dictating]'), 'the after-dictating section');
@@ -123,19 +131,15 @@ describe('<DictationSettings> after dictating', () => {
 describe('<DictationSettings>', () => {
   it('offers every catalog model and browser voice side by side, the browser one labelled with where its audio goes', async () => {
     const view = await mount(<DictationSettings {...settingsProps({ deviceClass: 'computer' })} />);
-    // The list is short on purpose; every engine is one press away.
-    expect(view.container.querySelectorAll('.fy-engine-card').length).toBeLessThan(ON_DEVICE_MODELS.length);
-    await interact(() =>
-      must(view.container.querySelector<HTMLButtonElement>('[data-engine-show-all]'), 'show every engine').click(),
-    );
+    // Exactly three engines: Parakeet 110M, Parakeet 0.6B · live and the browser's own.
+    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(ON_DEVICE_MODELS.length + 1);
     const section = engineSection(view.container);
     for (const model of ON_DEVICE_MODELS) {
       expect(section.querySelector(`[data-engine="${model.id}"]`)).not.toBeNull();
-      expect(radio(view.container, model.id).checked).toBe(false);
+      expect(radio(view.container, model.id).checked).toBe(model.id === 'parakeet-tdt-110m');
     }
     expect(section.querySelector('[data-engine="browser"]')?.textContent).toContain('Not on device');
-    // Nobody has chosen yet: no radio is set, and the screen names what this device dictates with meanwhile.
-    expect(radio(view.container, 'parakeet').checked).toBe(false);
+    // Nobody has chosen yet: Parakeet 110M reads as selected, and the screen names what this device dictates with meanwhile.
     expect(radio(view.container, 'browser').checked).toBe(false);
     expect(section.textContent).toContain(defaultEngineNote('computer'));
     await view.unmount();
@@ -159,7 +163,9 @@ describe('<DictationSettings>', () => {
   it('reads Parakeet from the app store, and says so when there is none', async () => {
     // Outside a store (this suite) the on-device engine is honestly unavailable, never a crash.
     const view = await mount(<DictationSettings {...settingsProps()} />);
-    expect(engineSection(view.container).textContent).toContain('Parakeet is not available in this copy of Ferretry.');
+    expect(engineSection(view.container).textContent).toContain(
+      'Parakeet 110M is not available in this copy of Ferretry.',
+    );
     await view.unmount();
   });
 
@@ -167,7 +173,7 @@ describe('<DictationSettings>', () => {
     const patches: SttSettingsPatch[] = [];
     const view = await mount(<DictationSettings {...settingsProps({ update: patch => patches.push(patch) })} />);
     // A card that cannot work here (Parakeet, outside a store) cannot be chosen (r10 O15): its radio is disabled.
-    expect(radio(view.container, 'parakeet').disabled).toBe(true);
+    expect(radio(view.container, 'parakeet-tdt-110m').disabled).toBe(true);
     await interact(() => radio(view.container, 'browser').click());
     expect(patches).toEqual([{ engine: 'browser' }]);
     await view.unmount();
@@ -181,9 +187,9 @@ describe('<DictationSettings>', () => {
     expect(view.container.textContent).toContain(BROWSER_ACTIVE_NOTE);
 
     await view.render(
-      <DictationSettings {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet' } })} />,
+      <DictationSettings {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet-tdt-110m' } })} />,
     );
-    expect(view.container.textContent).toContain(PARAKEET_ACTIVE_NOTE);
+    expect(view.container.textContent).toContain('Parakeet 110M is active: audio never leaves this device.');
     await view.unmount();
   });
 
@@ -267,39 +273,11 @@ describe('<DictationSettings>', () => {
     await view.unmount();
   });
 
-  it('offers Live words (experimental) only while Parakeet is the engine, off by default, through the one update port', async () => {
-    const patches: SttSettingsPatch[] = [];
+  it('offers no Live words switch: the one engine that needed it is gone', async () => {
     const view = await mount(
-      <DictationSettings
-        {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'browser' }, voice: null })}
-      />,
+      <DictationSettings {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet-tdt-110m' } })} />,
     );
-    expect(view.container.querySelector('section[aria-label="Live words (experimental)"]')).toBeNull();
-    await view.render(
-      <DictationSettings
-        {...settingsProps({
-          settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet' },
-          voice: null,
-          update: patch => patches.push(patch),
-        })}
-      />,
-    );
-    const live = switchNamed(view.container, 'Live words (experimental)');
-    expect(live.getAttribute('aria-checked')).toBe('false');
-    await reveal(view.container);
-    expect(view.container.textContent).toContain(LIVE_WORDS_EXPLANATION);
-    expect(LIVE_WORDS_EXPLANATION).toContain('Off by default');
-    await interact(() => live.click());
-    expect(patches).toEqual([{ liveWordsOptIn: true }]);
-    await view.render(
-      <DictationSettings
-        {...settingsProps({
-          settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet', liveWordsOptIn: true },
-          voice: null,
-        })}
-      />,
-    );
-    expect(switchNamed(view.container, 'Live words (experimental)').getAttribute('aria-checked')).toBe('true');
+    expect(view.container.textContent).not.toContain('Live words (experimental)');
     await view.unmount();
   });
 
@@ -321,15 +299,12 @@ describe('<DictationSettings>', () => {
     expect(view.container.textContent).toContain('WORDS ONLY.');
     expect(view.container.querySelector('#stt-enhancement-model')).toBeNull();
 
-    const select = must(view.container.querySelector<HTMLSelectElement>('#stt-enhancement-provider'), 'the provider');
-    await interact(() => {
-      select.value = 'groq';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const select = must(view.container.querySelector<HTMLElement>('#stt-enhancement-provider'), 'the provider');
+    await pick(select, 'Groq clean-up');
     // Choosing a hosted provider only STAGES it: nothing is written until Apply.
     expect(patches).toEqual([]);
     expect(view.container.textContent).toContain('Not saved yet');
-    expect(select.value).toBe('groq');
+    expect(select.textContent).toBe('Groq clean-up');
     await interact(() =>
       must(view.container.querySelector<HTMLButtonElement>('[data-provider-staged] button'), 'Apply').click(),
     );
@@ -365,17 +340,14 @@ describe('<DictationSettings>', () => {
   it('writes nothing for a hosted provider until Apply, and Cancel drops it', async () => {
     const patches: SttSettingsPatch[] = [];
     const view = await mount(<DictationSettings {...settingsProps({ update: patch => patches.push(patch) })} />);
-    const select = must(view.container.querySelector<HTMLSelectElement>('#stt-enhancement-provider'), 'the provider');
-    await interact(() => {
-      select.value = 'cerebras';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const select = must(view.container.querySelector<HTMLElement>('#stt-enhancement-provider'), 'the provider');
+    await pick(select, 'Cerebras clean-up');
     expect(patches).toEqual([]);
     const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('[data-provider-staged] button')];
     await interact(() => must(buttons.find(b => b.textContent === 'Cancel') ?? null, 'Cancel').click());
     expect(patches).toEqual([]);
     expect(view.container.querySelector('[data-provider-staged]')).toBeNull();
-    expect(select.value).toBe('local');
+    expect(select.textContent).toBe('On-device word correction');
     await view.unmount();
   });
 
@@ -385,11 +357,8 @@ describe('<DictationSettings>', () => {
     const view = await mount(
       <DictationSettings {...settingsProps({ settings: groq, update: patch => patches.push(patch) })} />,
     );
-    const select = must(view.container.querySelector<HTMLSelectElement>('#stt-enhancement-provider'), 'the provider');
-    await interact(() => {
-      select.value = 'local';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const select = must(view.container.querySelector<HTMLElement>('#stt-enhancement-provider'), 'the provider');
+    await pick(select, 'On-device word correction');
     expect(patches).toEqual([{ enhancementProvider: 'local' }]);
     await view.unmount();
   });
@@ -412,11 +381,16 @@ describe('<DictationSettings>', () => {
     await view.unmount();
   });
 
-  it('shows using a login as a choice that cannot be picked yet', async () => {
+  it('offers only the providers that work: no "one of your logins" choice until it can be picked', async () => {
     const view = await mount(<DictationSettings {...settingsProps()} />);
-    const login = must(view.container.querySelector<HTMLOptionElement>('option[value="login"]'), 'the login option');
-    expect(login.disabled).toBe(true);
-    expect(login.textContent).toBe(LOGIN_CLEANUP_UNAVAILABLE);
+    const box = must(view.container.querySelector<HTMLElement>('#stt-enhancement-provider'), 'the provider');
+    await interact(() => box.click());
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map(
+      option => option.querySelector('[data-label]')?.textContent,
+    );
+    expect(labels).toEqual(ENHANCEMENT_PROVIDERS.map(entry => entry.label));
+    expect(document.querySelector('[role="option"][aria-disabled="true"]')).toBeNull();
+    expect(document.body.textContent ?? '').not.toContain('not available yet');
     await view.unmount();
   });
 

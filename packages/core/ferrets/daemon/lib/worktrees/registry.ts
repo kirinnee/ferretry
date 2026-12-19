@@ -1,6 +1,8 @@
+import path from 'node:path';
 import { type ManagedWorktreeDocument, ManagedWorktreeDocumentSchema } from '../../../contract/state.ts';
 import { WorktreeError } from './errors.ts';
-import type { ManagedWorktree, ManagedWorktreeIntent } from './types.ts';
+import { isWithinDirectory } from './policy.ts';
+import type { ManagedWorktree, ManagedWorktreeIntent, WorktreeRemovalIdentity } from './types.ts';
 
 /**
  * The durable record of every checkout this daemon created, and of every one it was part-way through.
@@ -30,7 +32,7 @@ import type { ManagedWorktree, ManagedWorktreeIntent } from './types.ts';
  * `state/ferrets/worktrees.json` (§9.2, the contract's `WorktreesFile`, which owns the schema). Its `format: 1` is
  * stamped and checked by the kernel's state port, so the document here is the body only.
  */
-export { type ManagedWorktreeDocument } from '../../../contract/state.ts';
+export type { ManagedWorktreeDocument } from '../../../contract/state.ts';
 
 /** Everything the registry holds: finished records, and creations Git was asked for. */
 export interface ManagedWorktreeRegistryState {
@@ -65,6 +67,23 @@ export function parseManagedWorktreeRegistry(value: unknown): ManagedWorktreeReg
   return { worktrees: parsed.data.worktrees, intents: parsed.data.intents };
 }
 
+/**
+ * How long a removed checkout's tombstone is kept. The tombstone only changes the sentence a second removal gets
+ * ("already removed at <time>" instead of "no managed worktree"; both are `unknown_worktree`) and puts removed rows
+ * last in the list. It reserves no path: every create and adopt looks at live rows only. So 7 days is enough, and a
+ * dropped one is dropped in the removal or creation write that next touches the registry.
+ */
+const WORKTREE_TOMBSTONE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The rows minus the tombstones older than 7 days at `now`. Live rows and interrupted removals are never dropped. */
+function withoutExpiredTombstones(worktrees: readonly ManagedWorktree[], now: string): readonly ManagedWorktree[] {
+  // Canonical ISO instants order as text: no date parse per row on a registry this write walks anyway.
+  const at = Date.parse(now);
+  if (Number.isNaN(at)) return worktrees;
+  const cutoff = new Date(at - WORKTREE_TOMBSTONE_KEEP_MS).toISOString();
+  return worktrees.filter(entry => entry.removedAt === undefined || entry.removedAt >= cutoff);
+}
+
 /** The state after a creation is DECLARED — written before Git is asked to make anything. */
 export function withManagedWorktreeIntent(
   state: ManagedWorktreeRegistryState,
@@ -92,7 +111,10 @@ export function withManagedWorktree(
   entry: ManagedWorktree,
 ): ManagedWorktreeRegistryState {
   return {
-    worktrees: [...state.worktrees.filter(existing => existing.path !== entry.path), entry],
+    worktrees: [
+      ...withoutExpiredTombstones(state.worktrees, entry.createdAt).filter(existing => existing.path !== entry.path),
+      entry,
+    ],
     intents: state.intents.filter(intent => intent.path !== entry.path),
   };
 }
@@ -102,10 +124,15 @@ export function withRemovalStarted(
   state: ManagedWorktreeRegistryState,
   path: string,
   startedAt: string,
+  identity?: WorktreeRemovalIdentity,
 ): ManagedWorktreeRegistryState {
   return {
     ...state,
-    worktrees: state.worktrees.map(entry => (entry.path === path ? { ...entry, removalStartedAt: startedAt } : entry)),
+    worktrees: state.worktrees.map(entry =>
+      entry.path === path
+        ? { ...entry, removalStartedAt: startedAt, ...(identity === undefined ? {} : { removalIdentity: identity }) }
+        : entry,
+    ),
   };
 }
 
@@ -121,7 +148,7 @@ export function withRemovalAbandoned(state: ManagedWorktreeRegistryState, path: 
     ...state,
     worktrees: state.worktrees.map(entry => {
       if (entry.path !== path) return entry;
-      const { removalStartedAt: _started, ...rest } = entry;
+      const { removalStartedAt: _started, removalIdentity: _identity, ...rest } = entry;
       return rest;
     }),
   };
@@ -143,7 +170,52 @@ export function withRemovedManagedWorktree(
 ): ManagedWorktreeRegistryState {
   return {
     ...state,
-    worktrees: state.worktrees.map(entry => (entry.path === path ? { ...entry, removedAt } : entry)),
+    worktrees: withoutExpiredTombstones(
+      state.worktrees.map(entry => (entry.path === path ? { ...entry, removedAt } : entry)),
+      removedAt,
+    ),
+  };
+}
+
+/** `target` carried from under `from` to the same place under `to`; a path not under `from` is returned as it was. */
+function carried(target: string, from: string, to: string): string {
+  return isWithinDirectory(from, target)
+    ? path.join(to, path.relative(path.resolve(from), path.resolve(target)))
+    : target;
+}
+
+/**
+ * Every record and unfinished creation whose folders sit under `from`, moved to the same place under `to`: the
+ * repository's common directory, its checkout root, a checkout's own Git directory, where the fork was taken from, an
+ * in-folder checkout and a move's destination. Nothing outside `from` changes, and the identity facts (ownership token,
+ * incarnation) are untouched, so a record keeps proving the checkout it proved before the folder moved.
+ */
+export function withFolderMoved(
+  state: ManagedWorktreeRegistryState,
+  from: string,
+  to: string,
+): ManagedWorktreeRegistryState {
+  const at = (target: string): string => carried(target, from, to);
+  return {
+    worktrees: state.worktrees.map(entry => ({
+      ...entry,
+      path: at(entry.path),
+      repositoryRoot: at(entry.repositoryRoot),
+      commonDir: at(entry.commonDir),
+      gitDir: at(entry.gitDir),
+      sourceCwd: at(entry.sourceCwd),
+      ...(entry.pendingMove === undefined
+        ? {}
+        : { pendingMove: { ...entry.pendingMove, destination: at(entry.pendingMove.destination) } }),
+    })),
+    intents: state.intents.map(intent => ({
+      ...intent,
+      path: at(intent.path),
+      repositoryRoot: at(intent.repositoryRoot),
+      commonDir: at(intent.commonDir),
+      sourceCwd: at(intent.sourceCwd),
+      ...(intent.gitDir === undefined ? {} : { gitDir: at(intent.gitDir) }),
+    })),
   };
 }
 

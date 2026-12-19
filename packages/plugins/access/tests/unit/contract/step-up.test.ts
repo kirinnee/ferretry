@@ -130,6 +130,11 @@ const stepUpCases: SchemaCase[] = [
       alsoAddedLater: 1,
     },
   },
+  {
+    name: 'browser failure report',
+    schema: stepUp.PasskeyFailureReportSchema,
+    value: { ceremony: 'unlock', reason: 'cancelled' },
+  },
   { name: 'window request', schema: stepUp.PasskeyWindowRequestSchema, value: { deviceId: DEVICE_ID } },
   {
     name: 'stored proof',
@@ -285,6 +290,8 @@ describe('the passkey step-up wire', () => {
       'approve-sign-in-rule',
       'approve-paste-rule',
       'allow-profile-targets',
+      'approve-plugin',
+      'approve-account-default',
     ]);
     // Every other act is one the machine itself is never asked to prove; these, every caller is.
     should(Object.values(stepUp.STEP_UP_ACTS).filter(act => !stepUp.stepUpSkippableAtMachine(act))).deepEqual([
@@ -293,10 +300,24 @@ describe('the passkey step-up wire', () => {
       'approve-task-plan',
       'approve-sign-in-rule',
       'approve-paste-rule',
+      'approve-plugin',
+      'approve-account-default',
     ]);
     should(
       stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'add-2fa-key', subject: stage }).success,
     ).be.true();
+    // A plugin approval is bound to the plugin and the hash read, nothing staged; a bare hash or another act's stage is not it.
+    should(
+      stepUp.StepUpOptionsRequestSchema.safeParse({
+        origin: ORIGIN,
+        act: 'approve-plugin',
+        subject: `standup@${'a'.repeat(64)}`,
+      }).success,
+    ).be.true();
+    should(
+      stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'approve-plugin', subject: stage }).success,
+    ).be.false();
+    should(stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'approve-plugin' }).success).be.false();
     assertRejects([
       {
         name: 'adding a 2FA key with no stage',
@@ -380,7 +401,7 @@ describe('the passkey step-up wire', () => {
       {
         name: "a plan's stage on an act the machine may skip",
         schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'loosen-config', subject: planStage },
+        value: { origin: ORIGIN, act: 'add-device', subject: planStage },
       },
       {
         name: "a plan's stage with no act",
@@ -439,7 +460,7 @@ describe('the passkey step-up wire', () => {
       {
         name: "a rule's stage on an act the machine may skip",
         schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'loosen-config', subject: ruleStage },
+        value: { origin: ORIGIN, act: 'add-device', subject: ruleStage },
       },
       {
         name: "a rule's stage with no act",

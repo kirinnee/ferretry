@@ -16,8 +16,9 @@ import {
   isNewFerretAccountSlotProps,
 } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useCallback, useRef } from 'react';
-import { type ChosenRuntime, RuntimeButtons } from '../components/runtime-buttons.tsx';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ChosenRuntime, RuntimeSelect } from '../components/runtime-select.tsx';
+import { useLiveModelList, type LiveModelListState } from '../hooks/use-live-model-list.ts';
 import { useUsageRows } from '../hooks/use-usage-rows.ts';
 import {
   checkAccountPickerHealth,
@@ -38,7 +39,10 @@ const pickerStore = (client: LiveRuntimesClient): AccountPickerStore =>
   });
 
 /** What the page needs to know about the runtime picked: Ferrets' words, not this half's option record. */
-export const chosenFerretAccount = (chosen: ChosenRuntime | null): ChosenFerretAccount | null => {
+export const chosenFerretAccount = (
+  chosen: ChosenRuntime | null,
+  live?: LiveModelListState,
+): ChosenFerretAccount | null => {
   if (chosen === null) return null;
   const { account } = chosen;
   return {
@@ -46,6 +50,7 @@ export const chosenFerretAccount = (chosen: ChosenRuntime | null): ChosenFerretA
     displayName: account.displayName,
     kind: account.kind,
     defaultModel: account.defaultModel,
+    ...(account.requiresModel === true ? { requiresModel: true as const } : {}),
     models: account.models.map(model => ({
       id: model.id,
       available: model.available,
@@ -61,7 +66,22 @@ export const chosenFerretAccount = (chosen: ChosenRuntime | null): ChosenFerretA
             customIds: account.modelCatalog.customIds,
           },
         }),
+    ...(live === undefined ? {} : { live }),
   };
+};
+
+/** Whether two proposals say the same thing: same content, and the same Refresh door (`run` is stable per login). */
+const sameProposal = (a: ChosenFerretAccount | null, b: ChosenFerretAccount | null): boolean => {
+  if (a === null || b === null) return a === b;
+  const { live: liveA, ...restA } = a;
+  const { live: liveB, ...restB } = b;
+  if (JSON.stringify(restA) !== JSON.stringify(restB)) return false;
+  if (liveA === undefined || liveB === undefined) return liveA === liveB;
+  return (
+    JSON.stringify(liveA.list) === JSON.stringify(liveB.list) &&
+    liveA.refresh?.run === liveB.refresh?.run &&
+    liveA.refresh?.busy === liveB.refresh?.busy
+  );
 };
 
 interface FieldProps {
@@ -75,27 +95,48 @@ function AccountField({ client, store, slot }: FieldProps): ReactNode {
   const { rows, error } = useUsageRows(client);
   const move = isMoveAccountSlotProps(slot) ? slot : null;
   const preferred = 'preferred' in slot ? slot.preferred : undefined;
-  // RuntimeButtons proposes the choice from an effect keyed on this callback. A page keeps the proposal in state and draws the
+  // RuntimeSelect proposes the choice from an effect keyed on this callback. A page keeps the proposal in state and draws the
   // slot again with fresh props, so a callback rebuilt on every render made the effect re-propose on every render: each
   // proposal (a new object) re-rendered the page, which rebuilt the callback ... React error #185 on the move screen. The
   // callback is therefore stable and reads the page's latest one from a ref.
   const proposed = useRef(slot.onChosen);
   proposed.current = slot.onChosen;
-  const onChosen = useCallback((chosen: ChosenRuntime | null) => proposed.current(chosenFerretAccount(chosen)), []);
+  // The live model list follows the runtime chosen: the page is told the choice again when the list arrives or changes.
+  const [chosen, setChosen] = useState<ChosenRuntime | null>(null);
+  const live = useLiveModelList(
+    client,
+    chosen?.account.modelCatalog === undefined || chosen.account.modelCatalog.discovery === true
+      ? undefined
+      : chosen.account.credentialId,
+  );
+  const onChosen = useCallback((next: ChosenRuntime | null) => setChosen(next), []);
+  // Told only when what the page would learn differs from what it was last told: a proposal that is merely a new object
+  // with the same content must not draw the page again, because the page keeps it in state.
+  const lastTold = useRef<ChosenFerretAccount | null | undefined>(undefined);
+  useEffect(() => {
+    const next = chosenFerretAccount(chosen, live);
+    if (lastTold.current !== undefined && sameProposal(lastTold.current, next)) return;
+    lastTold.current = next;
+    proposed.current(next);
+  }, [chosen, live]);
   // Stable for the same reason; `onOffered` is optional, so what the page hands over is read at call time.
   const told = useRef(slot.onOffered);
   told.current = slot.onOffered;
   const onOffered = useCallback((wrappers: readonly string[] | null) => told.current?.(wrappers), []);
+  const settled = useRef(slot.onSettled);
+  settled.current = slot.onSettled;
+  const onSettled = useCallback(() => settled.current?.(), []);
   return (
-    <RuntimeButtons
+    <RuntimeSelect
       client={{ subscribe: client.subscribe ?? noSubscribe }}
       fallbackId={slot.fallbackId}
-      fallbackPlaceholder={slot.fallbackPlaceholder}
       labelId={slot.labelId}
+      fallbackPlaceholder={slot.fallbackPlaceholder}
       noAccounts={slot.noAccounts as ReactNode}
       now={now}
       onChosen={onChosen}
       onOffered={onOffered}
+      onSettled={onSettled}
       onValueChange={slot.onValueChange}
       store={store}
       usage={rows}
@@ -103,6 +144,7 @@ function AccountField({ client, store, slot }: FieldProps): ReactNode {
       value={slot.value}
       {...(preferred === undefined ? {} : { preferred })}
       {...(move === null ? {} : { harness: move.harness, offerHealthCheck: true })}
+      {...(move === null && slot.harness !== undefined ? { harness: slot.harness } : {})}
     />
   );
 }

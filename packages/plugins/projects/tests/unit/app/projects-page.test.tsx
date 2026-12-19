@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import {
+  deviceViewHarness,
+  fakeReachRow,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  settleUntil,
+} from '@ferretry/app/testing';
+import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import type { FerretRow } from '../../../app/lib/ferrets.ts';
 import { projectsStoreFor } from '../../../app/views/context.ts';
@@ -11,6 +20,51 @@ const LIST = 'GET /v1/projects';
 const REGISTER = 'POST /v1/projects';
 const FERRETS = 'GET /v1/ferrets';
 const FOLDERS = 'GET /v1/projects/folders';
+const SUGGESTIONS = 'GET /v1/projects/suggestions';
+const DISMISS = 'POST /v1/projects/suggestions/dismiss';
+const SCAN = 'POST /v1/projects/suggestions/scan';
+
+/** What the daemon answers for its suggested folders: a folder of four repositories and a single repository. */
+const suggested = (over: Record<string, unknown> = {}) => ({
+  suggestions: [
+    {
+      path: '/home/k/Workspace/nitroso',
+      name: 'nitroso',
+      kind: 'folder',
+      repoCount: 4,
+      tier: 'git',
+      repoNames: ['a', 'b', 'c', 'd'],
+      ferretsRan: false,
+    },
+    {
+      path: '/home/k/solo',
+      name: 'solo',
+      kind: 'repo',
+      tier: 'remote',
+      remote: 'github.com/o/solo',
+      repoCount: 1,
+      repoNames: ['solo'],
+      ferretsRan: false,
+    },
+  ],
+  dismissed: [],
+  folded: [],
+  scanning: false,
+  scannedAt: '2026-12-14T09:00:00.000Z',
+  ...over,
+});
+
+/** A folder ferrets ran in that nothing else said anything about: the daemon answers it as a plain folder. */
+const used = (path: string) => ({
+  path,
+  name: path.slice(path.lastIndexOf('/') + 1),
+  kind: 'recent',
+  tier: 'plain',
+  repoCount: 0,
+  repoNames: [],
+  ferretsRan: true,
+  lastActivity: '2026-12-14T09:00:00.000Z',
+});
 
 /** The explorer's listing of a folder (empty), as the daemon answers it: the page's "Add project" is the Create flow. */
 const folderListing = (path: string) => ({
@@ -63,6 +117,30 @@ const registerByHand = async (mounted: Mounted, _path: string): Promise<void> =>
 const registry = (rows: readonly ProjectInfo[], ferrets: readonly FerretRow[] = []) =>
   scripted({ [LIST]: rows, [FERRETS]: ferrets });
 
+describe('ProjectsPage: a project whose folder is gone', () => {
+  const FOLDER = 'GET /v1/projects/:id/folder';
+  const GONE = ProjectInfoSchema.parse({ ...ANSWERED, id: '33333333-3333-4333-8333-333333333333', name: 'gone' });
+
+  it('says "Folder not found" on that project’s row only, and not for a read that failed', async () => {
+    const client = scripted({
+      [LIST]: [PROJECT, ANSWERED, GONE],
+      [FERRETS]: [],
+      [FOLDER]: (call: Call) => {
+        if (call.params?.id === GONE.id) return { present: false };
+        if (call.params?.id === PROJECT.id) return { present: true };
+        return refusal(500, 'the daemon could not read it');
+      },
+    });
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-folder-missing]') !== null, 'the missing mark');
+    const marked = [...mounted.container.querySelectorAll('[data-project-folder-missing]')].map(mark =>
+      mark.closest('[data-project-card]')?.getAttribute('data-project-card'),
+    );
+    expect(marked).toEqual(['gone']);
+    await mounted.unmount();
+  });
+});
+
 describe('ProjectsPage', () => {
   it('opens the add form at once when the address asks for it (?add=1), and keeps it closed otherwise', async () => {
     // The DOM is installed by the first mount; the address is set before the page under test draws.
@@ -86,8 +164,15 @@ describe('ProjectsPage', () => {
 
     expect(mounted.container.textContent).toContain('Loading registered projects…');
     expect(mounted.container.querySelector('[data-loading="page"]')).not.toBeNull();
+    // The suggested folders sit below the registry: none is drawn while the registry loads, or its late answer would move them.
+    expect(mounted.container.querySelector('[data-project-suggestions-state], [data-project-suggestions]')).toBeNull();
 
     release([]);
+    await settled(
+      mounted,
+      c => c.querySelector('[data-project-suggestions-state], [data-project-suggestions]') !== null,
+      'the suggested folders, once the registry is read',
+    );
     await settle();
     await mounted.unmount();
   });
@@ -117,8 +202,11 @@ describe('ProjectsPage', () => {
     await settled(mounted, c => c.querySelector('h3') !== null, 'the registered row');
 
     expect(must(mounted.container.querySelector('h3'), 'the row heading').textContent).toBe('ferretry');
-    expect(mounted.container.textContent).toContain('/work/ferretry');
-    expect(mounted.container.textContent).toContain('existing folder');
+    // A card: the path is its tooltip, not a line of text.
+    expect(must(mounted.container.querySelector('[data-project-card]'), 'the card').getAttribute('title')).toBe(
+      '/work/ferretry',
+    );
+    expect(mounted.container.textContent).not.toContain('/work/ferretry');
     expect(must(mounted.container.querySelector('h3 a'), 'the row link').getAttribute('href')).toBe(
       `/d/workstation/projects/${PROJECT.id}`,
     );
@@ -135,25 +223,186 @@ describe('ProjectsPage', () => {
     await mounted.unmount();
   });
 
-  it('shows an unregistered ferret folder as a discovery and enrols nothing on its own', async () => {
+  it('lists a folder ferrets used only when the daemon says so, and enrols nothing on its own', async () => {
     const calls: Call[] = [];
     const client = scripted(
       {
         [LIST]: [PROJECT],
-        [FERRETS]: [
-          ferret('f-1', '/home/k/scratch'),
-          // Nested under a registered root: folded away by the SAME rule every project lookup uses.
-          ferret('f-2', '/work/ferretry/packages/app'),
-        ],
+        // The page adds no row from the ferret list: a scratch folder here is the daemon's to judge, and it left it out.
+        [FERRETS]: [ferret('f-1', '/home/k/scratch'), ferret('f-2', '/tmp/claude-1000/x/scratchpad')],
+        [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch')] }),
       },
       calls,
     );
     const mounted = await mount(page(client));
-    await settled(mounted, c => c.querySelector('[data-project-discovery]') !== null, 'a discovery');
+    await settled(mounted, c => c.querySelector('[data-project-suggestion]') !== null, 'a discovery');
 
-    const rows = [...mounted.container.querySelectorAll('[data-project-discovery]')];
-    expect(rows.map(row => row.getAttribute('data-project-discovery'))).toEqual(['/home/k/scratch']);
+    const rows = [...mounted.container.querySelectorAll('[data-project-suggestion]')];
+    expect(rows.map(row => row.getAttribute('data-project-suggestion'))).toEqual(['/home/k/scratch']);
     expect(calls.some(call => call.route === REGISTER)).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('lists the daemon’s suggested folders as ONE list ranked by tier, and registers nothing on its own', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: [PROJECT],
+        [FERRETS]: [],
+        [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch'), ...suggested().suggestions] }),
+      },
+      calls,
+    );
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 3, 'the one list');
+
+    // A repo with a remote first, then one without, then a plain folder, whatever order the daemon listed them in.
+    expect(
+      [...mounted.container.querySelectorAll('[data-project-suggestion]')].map(row =>
+        row.getAttribute('data-project-suggestion'),
+      ),
+    ).toEqual(['/home/k/solo', '/home/k/Workspace/nitroso', '/home/k/scratch']);
+    expect(mounted.container.textContent).toContain('Git repo · github.com/o/solo');
+    expect(mounted.container.textContent).toContain('Plain folder');
+    expect(mounted.container.textContent).toContain('4 repos: a, b, c, d');
+    expect(calls.some(call => call.route === REGISTER)).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('"Make a project" is one tap: it sends one confirmed-discovery for that folder', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: [PROJECT],
+        [FERRETS]: [],
+        [SUGGESTIONS]: suggested(),
+        [REGISTER]: ANSWERED,
+      },
+      calls,
+    );
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-suggestion]') !== null, 'the list');
+    await press(
+      must(
+        mounted.container.querySelector(
+          '[data-project-suggestion="/home/k/Workspace/nitroso"] [data-variant="primary"]',
+        ),
+        'Make a project',
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-project-registered]') !== null, 'the notice');
+    expect(calls.filter(call => call.route === REGISTER).map(call => call.body)).toEqual([
+      { kind: 'confirmed-discovery', path: '/home/k/Workspace/nitroso' },
+    ]);
+    // The page read the suggestions again after the write, so what became a project can drop out.
+    expect(calls.filter(call => call.route === SUGGESTIONS).length).toBeGreaterThanOrEqual(2);
+    await mounted.unmount();
+  });
+
+  it('"Not now" is remembered by the daemon and the row goes away; nothing is registered', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: [PROJECT],
+        [FERRETS]: [],
+        [SUGGESTIONS]: suggested(),
+        [DISMISS]: (call: Call) =>
+          suggested({
+            suggestions: suggested().suggestions.filter(row => row.path !== (call.body as { path: string }).path),
+            dismissed: [(call.body as { path: string }).path],
+          }),
+      },
+      calls,
+    );
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 2, 'the list');
+    const notNow = [...mounted.container.querySelectorAll('[data-project-suggestion="/home/k/solo"] button')].find(
+      button => button.textContent?.trim() === 'Not now',
+    );
+    await press(must(notNow, 'Not now'));
+    await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 1, 'the row to go');
+
+    expect(calls.filter(call => call.route === DISMISS).map(call => call.body)).toEqual([{ path: '/home/k/solo' }]);
+    expect(calls.some(call => call.route === REGISTER)).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('a ferret folder that was put off is not offered, though the ferret list still shows it', async () => {
+    const client = scripted({
+      [LIST]: [PROJECT],
+      [FERRETS]: [ferret('f-1', '/home/k/scratch')],
+      [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch')], dismissed: ['/home/k/scratch'] }),
+    });
+    const mounted = await mount(page(client));
+    await settle();
+    await settle();
+    expect(mounted.container.querySelector('[data-project-suggestion]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a "Not now" the daemon took holds for a recent row even when the daemon leaves the path out of its answer (finding 3)', async () => {
+    const client = scripted({
+      [LIST]: [PROJECT],
+      [FERRETS]: [],
+      // The daemon remembers the dismissal but, the checkout being gone, does not say its path.
+      [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/removed'), used('/home/k/kept')] }),
+      [DISMISS]: () => suggested({ suggestions: [used('/home/k/removed'), used('/home/k/kept')], dismissed: [] }),
+    });
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 2, 'the two recents');
+    const notNow = [...mounted.container.querySelectorAll('[data-project-suggestion="/home/k/removed"] button')].find(
+      button => button.textContent?.trim() === 'Not now',
+    );
+    await press(must(notNow, 'Not now'));
+    await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 1, 'the row to go');
+    expect(mounted.container.querySelector('[data-project-suggestion="/home/k/removed"]')).toBeNull();
+    expect(mounted.container.querySelector('[data-project-suggestion="/home/k/kept"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a refused "Not now" leaves the row where it was', async () => {
+    const client = scripted({
+      [LIST]: [PROJECT],
+      [FERRETS]: [],
+      [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/stay')] }),
+      [DISMISS]: () => refusal(500, 'the daemon is busy'),
+    });
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-suggestion="/home/k/stay"]') !== null, 'the row');
+    await press(
+      must(
+        [...mounted.container.querySelectorAll('[data-project-suggestion="/home/k/stay"] button')].find(
+          button => button.textContent?.trim() === 'Not now',
+        ),
+        'Not now',
+      ),
+    );
+    await settle();
+    await settle();
+    expect(mounted.container.querySelector('[data-project-suggestion="/home/k/stay"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('Look again asks the daemon to scan, and says it is looking while it does', async () => {
+    const calls: Call[] = [];
+    let scanned = false;
+    const client = scripted(
+      {
+        [LIST]: [PROJECT],
+        [FERRETS]: [],
+        [SUGGESTIONS]: () => suggested({ scanning: scanned }),
+        [SCAN]: () => {
+          scanned = true;
+          return suggested({ scanning: true });
+        },
+      },
+      calls,
+    );
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-suggestion]') !== null, 'the list');
+    await press(must(mounted.container.querySelector('[aria-label="Look for folders again"]'), 'Look again'));
+    await settled(mounted, c => (c.textContent ?? '').includes('Looking…'), 'the looking state');
+    expect(calls.filter(call => call.route === SCAN)).toHaveLength(1);
     await mounted.unmount();
   });
 
@@ -166,17 +415,18 @@ describe('ProjectsPage', () => {
           reads += 1;
           return reads > 1 ? [PROJECT, ANSWERED] : [PROJECT];
         },
-        [FERRETS]: [ferret('f-1', '/home/k/scratch')],
+        [FERRETS]: [],
+        [SUGGESTIONS]: () => suggested({ suggestions: reads > 1 ? [] : [used('/home/k/scratch')] }),
         [REGISTER]: ANSWERED,
       },
       calls,
     );
 
     const mounted = await mount(page(client));
-    await settled(mounted, c => c.querySelector('[data-project-discovery] button') !== null, 'the confirm button');
-    await press(must(mounted.container.querySelector('[data-project-discovery] button'), 'the confirm button'));
+    await settled(mounted, c => c.querySelector('[data-project-suggestion] button') !== null, 'the confirm button');
+    await press(must(mounted.container.querySelector('[data-project-suggestion] button'), 'the confirm button'));
     await settled(mounted, c => c.querySelector('[data-project-registered]') !== null, 'the notice');
-    await settled(mounted, c => c.querySelector('[data-project-discovery]') === null, 'the discovery to fold away');
+    await settled(mounted, c => c.querySelector('[data-project-suggestion]') === null, 'the discovery to fold away');
 
     expect(calls.filter(call => call.route === REGISTER).map(call => call.body)).toEqual([
       { kind: 'confirmed-discovery', path: '/home/k/scratch' },
@@ -186,6 +436,31 @@ describe('ProjectsPage', () => {
     expect(must(mounted.container.querySelector('[data-project-registered]'), 'the notice').textContent).toContain(
       'Registered — scratch',
     );
+    await mounted.unmount();
+  });
+
+  it('opens the setup steps at Repos once a discovery is confirmed (B5-19 S11), and not for a folder already held', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: [PROJECT],
+        [FERRETS]: [],
+        [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch')] }),
+        [REGISTER]: ANSWERED,
+        'POST /v1/projects/:id/repos/scan': new Error('not scripted for this test'),
+      },
+      calls,
+    );
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-suggestion] button') !== null, 'the confirm button');
+    expect(mounted.container.querySelector('[data-create-project]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-suggestion] button'), 'the confirm button'));
+    await settled(mounted, c => c.querySelector('[data-create-project="repos"]') !== null, 'the steps at Repos');
+    // The project already exists: the steps joined at Repos, never at Where, and no second registration was sent.
+    expect(mounted.container.querySelector('[data-create-project="where"]')).toBeNull();
+    expect(calls.filter(call => call.route === REGISTER)).toHaveLength(1);
+    await press(must(mounted.container.querySelector('[data-create-close]'), 'Close'));
+    expect(mounted.container.querySelector('[data-create-project]')).toBeNull();
     await mounted.unmount();
   });
 
@@ -313,32 +588,140 @@ describe('ProjectsPage', () => {
     await mounted.unmount();
   });
 
-  it('states that discoveries are unknown while the ferret list is unread', async () => {
-    let release: (rows: readonly FerretRow[]) => void = () => undefined;
-    const pending = new Promise<readonly FerretRow[]>(resolve => {
+  it('states that suggestions are unknown while the daemon has not answered', async () => {
+    let release: (answer: unknown) => void = () => undefined;
+    const pending = new Promise<unknown>(resolve => {
       release = resolve;
     });
-    const mounted = await mount(page(scripted({ [LIST]: [], [FERRETS]: () => pending })));
+    const mounted = await mount(page(scripted({ [LIST]: [], [FERRETS]: [], [SUGGESTIONS]: () => pending })));
     await settle();
 
-    expect(mounted.container.querySelector('[data-project-discoveries-state="unread"]')).not.toBeNull();
-    release([]);
+    expect(mounted.container.querySelector('[data-project-suggestions-state="unread"]')).not.toBeNull();
+    release(suggested({ suggestions: [] }));
     await settled(
       mounted,
-      c => c.querySelector('[data-project-discoveries-state="none"]') !== null,
-      'the settled discoveries',
+      c => c.querySelector('[data-project-suggestions-state="unread"]') === null,
+      'the settled suggestions',
     );
+    // Read and empty is said as empty, with the way to look again (never drawn as nothing at all).
+    expect(mounted.container.querySelector('[data-project-suggestions-state="empty"]')).not.toBeNull();
     await mounted.unmount();
   });
 
-  it('names the reason when the ferret list itself could not be read', async () => {
-    const mounted = await mount(page(scripted({ [LIST]: [], [FERRETS]: new Error('daemon is offline') })));
+  it('names the reason when the suggestions could not be read', async () => {
+    const mounted = await mount(
+      page(scripted({ [LIST]: [], [FERRETS]: [], [SUGGESTIONS]: new Error('daemon is offline') })),
+    );
     await settled(
       mounted,
       c =>
-        (c.querySelector('[data-project-discoveries-state="unread"]')?.textContent ?? '').includes('daemon is offline'),
+        (c.querySelector('[data-project-suggestions-state="unread"]')?.textContent ?? '').includes('daemon is offline'),
       'the named reason',
     );
+    await mounted.unmount();
+  });
+});
+
+describe('ProjectsPage across machines', () => {
+  const shared = (id: string, name: string, remote: string, archivedAt?: string): ProjectInfo =>
+    ProjectInfoSchema.parse({
+      ...(archivedAt === undefined ? {} : { archivedAt }),
+      id,
+      name,
+      path: `/work/${name}`,
+      source: 'existing-folder',
+      createdAt: '2026-08-01T10:00:00.000Z',
+      repos: [{ path: '.', remote }],
+    });
+  const HERE_ID = '00000000-0000-4000-8000-0000000000a1';
+  const THERE_ID = '00000000-0000-4000-8000-0000000000b2';
+  const FAR_ID = '00000000-0000-4000-8000-0000000000c3';
+
+  it('draws the same project on two machines as one row with a chip each, and a project only the box holds with its chip', async () => {
+    const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
+    const here = scripted({
+      [LIST]: [shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso')],
+      [FERRETS]: [],
+    });
+    const there = scripted({
+      [LIST]: [
+        shared(THERE_ID, 'nitroso', 'https://github.com/O/nitroso.git'),
+        shared(FAR_ID, 'far', 'https://github.com/o/far'),
+      ],
+    });
+    harness.setRows([
+      fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
+      fakeReachRow({ daemon: 'box', client: there as never }),
+    ]);
+    const mounted = await mount(<harness.Harness place="daemon">{page(here, 'workstation')}</harness.Harness>);
+    await settled(mounted, c => c.querySelectorAll('[data-project-card]').length === 2, 'two rows, not three');
+
+    const cards = [...mounted.container.querySelectorAll('[data-project-card]')];
+    expect(cards.map(card => card.getAttribute('data-project-card'))).toEqual(['nitroso', 'far']);
+    const chipsOf = (card: Element) =>
+      [...card.querySelectorAll('[data-machine-chip]')].map(chip => [
+        chip.getAttribute('data-machine-chip'),
+        chip.getAttribute('href'),
+      ]);
+    expect(chipsOf(cards[0] as Element)).toEqual([
+      ['laptop', `/d/workstation/projects/${HERE_ID}`],
+      ['box', `/d/box/projects/${THERE_ID}`],
+    ]);
+    // A project only the box holds opens on the box.
+    expect(chipsOf(cards[1] as Element)).toEqual([['box', `/d/box/projects/${FAR_ID}`]]);
+    expect(
+      [...(cards[1] as Element).querySelectorAll('a')].map(link => link.getAttribute('href')).filter(Boolean),
+    ).toContain(`/d/box/projects/${FAR_ID}`);
+    expect(mounted.container.textContent).toContain('Registered2');
+    await mounted.unmount();
+  });
+
+  const ARCHIVED_AT = '2026-09-01T10:00:00.000Z';
+  const rowsOf = (mounted: { container: HTMLElement }) =>
+    [...mounted.container.querySelectorAll('[data-project-card]')].map(card => card.getAttribute('data-project-card'));
+
+  it('hides a row whose copy on this machine is archived, and offers it under Archived even when the box still has it in use', async () => {
+    const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
+    const here = scripted({
+      [LIST]: [
+        shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso', ARCHIVED_AT),
+        shared(FAR_ID, 'live', 'https://github.com/o/live'),
+      ],
+      [FERRETS]: [],
+    });
+    const there = scripted({ [LIST]: [shared(THERE_ID, 'nitroso', 'https://github.com/o/nitroso')] });
+    harness.setRows([
+      fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
+      fakeReachRow({ daemon: 'box', client: there as never }),
+    ]);
+    const mounted = await mount(<harness.Harness place="daemon">{page(here, 'workstation')}</harness.Harness>);
+    await settled(mounted, c => c.querySelector('[data-project-card="live"]') !== null, 'the live row');
+    expect(rowsOf(mounted)).toEqual(['live']);
+    const filter = must(mounted.container.querySelector('[data-projects-filter-archived]'), 'the Archived filter');
+    await interact(() => filter.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await settled(mounted, c => c.querySelector('[data-project-card="nitroso"]') !== null, 'the archived row');
+    expect(rowsOf(mounted)).toEqual(['nitroso']);
+    await mounted.unmount();
+  });
+
+  it('keeps a row when only the other machine archived its copy, and greys that chip with "archived"', async () => {
+    const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
+    const here = scripted({
+      [LIST]: [shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso')],
+      [FERRETS]: [],
+    });
+    const there = scripted({ [LIST]: [shared(THERE_ID, 'nitroso', 'https://github.com/o/nitroso', ARCHIVED_AT)] });
+    harness.setRows([
+      fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
+      fakeReachRow({ daemon: 'box', client: there as never }),
+    ]);
+    const mounted = await mount(<harness.Harness place="daemon">{page(here, 'workstation')}</harness.Harness>);
+    await settled(mounted, c => c.querySelector('[data-machine-chip="box"]') !== null, 'the box chip');
+    expect(rowsOf(mounted)).toEqual(['nitroso']);
+    const chip = must(mounted.container.querySelector('[data-machine-chip="box"]'), 'the box chip');
+    expect(chip.getAttribute('data-archived')).toBe('true');
+    expect(chip.textContent).toBe('box · archived');
+    expect(mounted.container.querySelector('[data-projects-filter]')).toBeNull();
     await mounted.unmount();
   });
 });

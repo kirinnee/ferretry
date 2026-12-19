@@ -16,6 +16,43 @@ import { sourceFiles } from '../gen/lib/workspace.ts';
 const BYPASS = new Set(['fetch', 'WebSocket', 'EventSource', 'XMLHttpRequest']);
 const ROUTE_KEY = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \//;
 
+/** What one client file does that this check judges: its bypasses of the generated client and its literal route calls. */
+interface ClientUses {
+  readonly bypasses: readonly { readonly line: number; readonly name: string }[];
+  readonly calls: readonly { readonly line: number; readonly key: string }[];
+}
+
+function clientUses(file: string): ClientUses {
+  const parsed = parseFile(file);
+  const bypasses: { line: number; name: string }[] = [];
+  const calls: { line: number; key: string }[] = [];
+  walk(parsed.program, (node, parents) => {
+    if (node.type === 'Identifier' && BYPASS.has(node.name as string)) {
+      const parent = parents[parents.length - 1];
+      const isProperty =
+        parent !== undefined &&
+        ((parent.type === 'MemberExpression' && parent.property === node && parent.computed !== true) ||
+          (parent.type === 'Property' && parent.key === node && parent.computed !== true));
+      const isType = parents.some(p => typeof p.type === 'string' && p.type.startsWith('TS'));
+      if (!isProperty && !isType) bypasses.push({ line: parsed.line(node.start), name: node.name as string });
+    }
+    if (node.type === 'CallExpression') {
+      const callee = node.callee as { type: string };
+      const path = callee.type === 'MemberExpression' ? memberPath(callee as never) : undefined;
+      const args = node.arguments as readonly { type: string; value?: unknown }[];
+      const first = args[0];
+      if (
+        path?.[path.length - 1] === 'call' &&
+        first?.type === 'Literal' &&
+        typeof first.value === 'string' &&
+        ROUTE_KEY.test(first.value)
+      )
+        calls.push({ line: parsed.line(node.start), key: first.value });
+    }
+  });
+  return { bypasses, calls };
+}
+
 export const check: Check = {
   name: 'contract-consumes',
   summary: 'client halves consume only what their manifest declares, through the generated client',
@@ -54,49 +91,31 @@ export const check: Check = {
       for (const file of sourceFiles(s.pkg, { tests: false })) {
         const area = areaOf(s.pkg, file);
         if (area !== 'app' && area !== 'cli') continue;
-        const parsed = parseFile(file);
         const rel = file.slice(model.ws.root.length + 1);
-        walk(parsed.program, (node, parents) => {
-          if (node.type === 'Identifier' && BYPASS.has(node.name as string)) {
-            const parent = parents[parents.length - 1];
-            const isProperty =
-              parent !== undefined &&
-              ((parent.type === 'MemberExpression' && parent.property === node && parent.computed !== true) ||
-                (parent.type === 'Property' && parent.key === node && parent.computed !== true));
-            const isType = parents.some(p => typeof p.type === 'string' && p.type.startsWith('TS'));
-            if (!isProperty && !isType)
-              findings.push({
-                check,
-                where: `${rel}:${parsed.line(node.start)}`,
-                message: `${node.name as string} bypasses the generated client`,
-              });
-          }
-          if (node.type === 'CallExpression') {
-            const callee = node.callee as { type: string };
-            const path = callee.type === 'MemberExpression' ? memberPath(callee as never) : undefined;
-            const args = node.arguments as readonly { type: string; value?: unknown }[];
-            const first = args[0];
-            if (
-              path?.[path.length - 1] === 'call' &&
-              first?.type === 'Literal' &&
-              typeof first.value === 'string' &&
-              ROUTE_KEY.test(first.value)
-            ) {
-              const owner = routeOwner.get(first.value);
-              if (owner === undefined || !allowed.has(owner))
-                findings.push({
-                  check,
-                  where: `${rel}:${parsed.line(node.start)}`,
-                  message:
-                    owner === undefined
-                      ? `calls ${first.value}, which no package declares`
-                      : `calls ${first.value} of ${owner}, which the manifest does not declare consuming`,
-                });
-            }
-          }
-        });
+        // What a file does is a function of its bytes alone (cacheable); whether a call is allowed depends on the
+        // manifests, so each call is judged fresh below, every run.
+        const uses = ctx.cache.get('contract-consumes', file, '', () => clientUses(file));
+        for (const bypass of uses.bypasses)
+          findings.push({
+            check,
+            where: `${rel}:${bypass.line}`,
+            message: `${bypass.name} bypasses the generated client`,
+          });
+        for (const call of uses.calls) {
+          const owner = routeOwner.get(call.key);
+          if (owner === undefined || !allowed.has(owner))
+            findings.push({
+              check,
+              where: `${rel}:${call.line}`,
+              message:
+                owner === undefined
+                  ? `calls ${call.key}, which no package declares`
+                  : `calls ${call.key} of ${owner}, which the manifest does not declare consuming`,
+            });
+        }
       }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

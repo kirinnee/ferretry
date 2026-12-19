@@ -13,6 +13,7 @@ import { FerretsService, type FerretsPorts } from '../../../daemon/lib/ferrets/s
 import { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../daemon/lib/tokens/tokens.ts';
 import { LastSnapshotCapture } from '../../../daemon/lib/session/snapshot/index.ts';
+import { NO_ASKS } from '../no-asks.ts';
 
 export const SECRET = 'sk-fixture-stop-0123456789';
 
@@ -87,7 +88,7 @@ export function fixture() {
       await capture.capture(ferret, pane, handle);
     },
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   const service = new FerretsService(registry, new FerretTokenDirectory(), ports);
   const live = async (status: string): Promise<RunnerHandle> => {

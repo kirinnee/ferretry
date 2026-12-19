@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
+import { windowOf } from '@ferretry/core-ferrets/contract';
 import { checkedBuiltInModelCatalogs, checkedBuiltInPresets } from '../../../daemon/lib/built-ins.ts';
 import { PRESET_ENV_NAMES } from '../../../contract/preset-env-names.ts';
 import manifest from '../../../manifest.ts';
@@ -74,5 +75,50 @@ describe('this build’s catalogs, parsed when built-ins.json is written', () =>
 
     // Act / Assert
     should(builtInsFresh(file)).be.true();
+  });
+});
+
+describe('the newest models this machine can use', () => {
+  const catalogs = checkedBuiltInModelCatalogs();
+  const ids = (catalog: string, half: 'claude' | 'codex') =>
+    (catalogs[catalog]?.[half]?.models ?? []).map(model => model.id);
+
+  it('should list GLM-5.4, Fable 5.2 and GPT-6.2 Sol, and keep the older ones', () => {
+    should(ids('zai', 'claude')).containDeep(['glm-5.4', 'glm-5.3', 'glm-5.3-flash']);
+    should(ids('anthropic', 'claude')).containDeep([
+      'claude-fable-5-2',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+    ]);
+    should(ids('openai', 'codex')).containDeep(['gpt-6.2-sol', 'gpt-6.1-sol']);
+  });
+
+  it('should not list a Codex model above the window Codex reports: gpt-6.x-sol is 500,000, 475,000 usable', () => {
+    const sols = (catalogs.openai?.codex?.models ?? []).filter(model => /^gpt-6\.[12]-sol$/u.test(model.id));
+    should(sols.map(model => model.id).sort()).eql(['gpt-6.1-sol', 'gpt-6.2-sol']);
+    for (const model of sols) {
+      should(model.context).equal(500_000);
+      should(windowOf({ harness: 'codex', ...(model.context === undefined ? {} : { listed: model.context }) })).eql({
+        full: 500_000,
+        usable: 475_000,
+        source: 'list',
+      });
+    }
+  });
+
+  it('should default to the newest stable model, and every default and tier slot names a model in its own list', () => {
+    const defaultOf = (catalog: string, half: 'claude' | 'codex') =>
+      catalogs[catalog]?.[half]?.models.filter(model => model.default).map(model => model.id);
+    should(defaultOf('zai', 'claude')).eql(['glm-5.4']);
+    should(defaultOf('openai', 'codex')).eql(['gpt-6.2-sol']);
+    should(catalogs.zai?.claude?.tiers).containEql({ opus: 'glm-5.4', sonnet: 'glm-5.4', haiku: 'glm-5.3-flash' });
+    for (const [id, catalog] of Object.entries(catalogs)) {
+      for (const half of ['claude', 'codex'] as const) {
+        const known = ids(id, half).map(model => model.replace(/\[1m\]$/, ''));
+        const slots = half === 'claude' ? Object.values(catalog.claude?.tiers ?? {}) : [];
+        for (const slot of slots) should(known).containEql(String(slot).replace(/\[1m\]$/, ''));
+      }
+    }
   });
 });

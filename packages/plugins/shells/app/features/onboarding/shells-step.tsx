@@ -3,14 +3,19 @@
  * nothing to ask, so the page skips itself (`not-needed`) before anything is drawn. Without nix it says what ferrets use
  * instead and where to get it. The shell owns the frame (title, progress, Back / Next, Later), so the page draws none of
  * them and never calls `next()`: nothing here is a decision, and a deferral is the shell's to record. A failed check
- * proves nothing about nix, so it says "Couldn't check" and offers a retry.
+ * proves nothing about nix, so it says "Couldn't check" and offers a retry. A page that is shown has nothing set up behind it, so
+ * it says it is unfinished (`remember({ unfinished: true })`, read by the closing page, which then leaves Shells for later
+ * instead of ticking it); a page that skips itself (nix is there) says it is not.
  */
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { StepDemo } from '@ferretry/app';
 import { Button } from '../../ui.ts';
 import { shellsClient } from '../../lib/shells-client.ts';
+import { ShellsDemo } from './shells-step-demo.tsx';
 import { type NixCheck, shellsStepView } from './shells-step-model.ts';
+import './shells-step.css';
 
 interface ShellsStepProps {
   readonly step: StepHost;
@@ -39,21 +44,32 @@ export function ShellsStep({ step, check }: ShellsStepProps) {
   const view = found === undefined ? undefined : shellsStepView(found);
   const decision = view === undefined ? undefined : view.kind;
   useEffect(() => {
-    if (decision === 'hide') step.skip('not-needed');
-    else if (decision === 'show') step.ready();
+    if (decision === 'hide') {
+      step.remember({ unfinished: false });
+      step.skip('not-needed');
+    } else if (decision === 'show') {
+      step.remember({ unfinished: true });
+      step.ready();
+    }
   }, [decision, step]);
   if (view === undefined || view.kind === 'hide') return null;
   return (
-    <div data-testid="shells-step" data-outcome={view.outcome} className="grid gap-2 text-ui">
-      <p className="m-0">{view.line}</p>
-      {view.consequence === '' ? null : <p className="m-0">{view.consequence}</p>}
-      <p className="m-0 text-muted">{view.remedy}</p>
+    <div data-testid="shells-step" data-outcome={view.outcome} className="fy-shells-step">
+      <p>{view.line}</p>
+      {view.consequence === '' ? null : <p>{view.consequence}</p>}
+      <p className="fy-shells-step-muted">{view.remedy}</p>
       {view.outcome === 'unreadable' ? (
-        <div>
+        <div className="fy-shells-step-retry">
           <Button size="sm" disabled={looking} onClick={retry} data-shells-step-retry="">
             Check again
           </Button>
         </div>
+      ) : null}
+      {/* A failed check proves nothing about nix, so it has no picture claiming what ferrets use. */}
+      {view.outcome === 'missing' ? (
+        <StepDemo>
+          <ShellsDemo />
+        </StepDemo>
       ) : null}
     </div>
   );

@@ -59,6 +59,25 @@ export const HEARTBEAT_SECONDS = 30 as const;
 export const HEARTBEAT_GRACE_SECONDS = 45 as const;
 
 /**
+ * How often a live rendezvous wakes ITSELF to sweep, when nothing else wakes it.
+ *
+ * NOT the heartbeat. The heartbeat is answered by the edge and never wakes the object; this is the
+ * object's own alarm. It used to be `HEARTBEAT_SECONDS`, which woke every idle rendezvous twice a
+ * minute, every minute, for as long as a daemon held it — and an object woken that often never
+ * hibernates, so an idle rendezvous was billed wall-clock duration around the clock (§12). Nothing the
+ * sweep does needs that cadence any more:
+ *
+ * - a dead socket that blocks someone is evicted when that someone ARRIVES — every arrival sweeps
+ *   first (`worker.ts`), so a daemon redialling past its own dead socket is not locked out for longer
+ *   than the grace window, exactly as before;
+ * - an unclaimed daemon socket's deadline gets an alarm of its own, at the deadline;
+ * - what is left is housekeeping — a dead socket nobody is waiting behind, the hosted kill switch for
+ *   a socket that carries nothing, and the hosted reservation lease (10 minutes, renewed here) — and a
+ *   few minutes is plenty for all of it.
+ */
+export const RENDEZVOUS_SWEEP_SECONDS = 240 as const;
+
+/**
  * The heartbeat, and the one exception to "everything on this wire is a binary frame".
  *
  * These two are text, matched byte for byte, because that is what Cloudflare's WebSocket
@@ -128,8 +147,13 @@ export const RELAY_FEATURES_PARAM = 'features' as const;
  * until the sweep evicts the dead socket — up to the heartbeat grace window. With it, `claimed` carries a
  * `handover` token, and a verified claim that names it in `replaces` supersedes the socket it was issued
  * to. The token travels only over the holder's own TLS socket, so a second copy of the key never holds it.
+ *
+ * `hibernate-v1`: this daemon never wakes an idle rendezvous on its own account: it probes the claim only after
+ * minutes without the `held` a current rendezvous sends unasked, so the rendezvous can sleep. It exists so an operator
+ * can REQUIRE it (`REQUIRE_DAEMON_CAPS`, §5): an older daemon probes every twenty seconds and keeps its rendezvous
+ * awake — and billed — around the clock. It changes no frame; a rendezvous that has never heard of it ignores the name.
  */
-export const RELAY_FEATURES = ['claim-probe', 'claim-handover'] as const;
+export const RELAY_FEATURES = ['claim-probe', 'claim-handover', 'hibernate-v1'] as const;
 export type RelayFeature = (typeof RELAY_FEATURES)[number];
 
 /** Random bytes in a `claim-handover` token: unguessable, and only ever sent over the holder's own socket. */
@@ -180,6 +204,8 @@ export const SESSION_CLOSE_CODES = {
   hostedCapacity: 4432,
   /** A per-daemon or account-wide hosted bandwidth ceiling was reached. */
   hostedBandwidth: 4433,
+  /** The relay requires a capability this daemon does not announce (`REQUIRE_DAEMON_CAPS`): it is too old to be served. */
+  upgradeRequired: 4434,
   /** The rendezvous itself failed. */
   relayInternal: 4500,
 } as const;

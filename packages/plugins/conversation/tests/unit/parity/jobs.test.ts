@@ -5,7 +5,7 @@
  */
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { WorkerHandle } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
@@ -26,14 +26,14 @@ const F1 = ferretId('f1');
 async function conversation() {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: F1 });
-  const asks = new FakeAsks();
+  const asks = new StubAsksV2();
   let listed = 0;
-  const open = asks.open.bind(asks);
-  asks.open = async (...args: Parameters<typeof open>) => {
-    // The question reconcile (pb-question-answer) lists only ITS source's asks, on its own schedule; the work search
+  const find = asks.find.bind(asks);
+  asks.find = async (...args: Parameters<typeof find>) => {
+    // The question reconcile and the prompt cards look asks up by key or in `me`, on their own schedule; the work search
     // lists them all, and that listing is what this row's warm is seen by.
-    if (args[0]?.source === undefined) listed += 1;
-    return await open(...args);
+    if (args[0].key === undefined && args[0].in === undefined) listed += 1;
+    return await find(...args);
   };
   const state = memoryStatePort(CONVERSATION_STATE);
   const implementation = {

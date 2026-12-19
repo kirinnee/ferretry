@@ -7,6 +7,7 @@ import type { CarrierListenerPort } from './carrier-listener.ts';
 import type { Clock } from './clock.ts';
 import type { ConfigFilesWriter, ConfigPort } from './config.ts';
 import type { ContractPort } from './contract.ts';
+import type { DelegatePort } from './delegate.ts';
 import type { EventsPort } from './events.ts';
 import type { FetchPort } from './fetch.ts';
 import type { FileEventsPort } from './file-events.ts';
@@ -18,7 +19,11 @@ import type { LifecyclePort } from './lifecycle.ts';
 import type { Log } from './log.ts';
 import type { LoopPort } from './loop.ts';
 import type { PathsPort } from './paths.ts';
+import type { PluginsPort } from './plugins.ts';
 import type { ProcessesPort } from './processes.ts';
+import type { PublicDoorPort } from './public-door.ts';
+import type { RelayDirectoryChoice } from './relay-directory.ts';
+import type { RetentionPort } from './retention.ts';
 import type { RootsPort } from './roots.ts';
 import type { ScratchPort } from './scratch.ts';
 import type { SelfCountersPort } from './self-counters.ts';
@@ -35,6 +40,8 @@ import type { WorkersPort } from './workers.ts';
  * `Date.now`, `setTimeout`, `node:fs`, `process.env`, `fetch` or `Bun.spawn` directly (`banned-globals`, §7.7).
  */
 export interface KernelPorts {
+  /** Allow-listed in-process calls through the real dispatcher and Gate, stamped remote. */
+  readonly delegate: DelegatePort;
   readonly clock: Clock;
   readonly log: Log;
   readonly state: StatePort;
@@ -42,6 +49,8 @@ export interface KernelPorts {
   readonly roots: RootsPort;
   readonly events: EventsPort;
   readonly jobs: JobsPort;
+  /** Offers this plugin's `Archivable` to retention, one per kind; it records the offer and runs nothing (CORE-20a). */
+  readonly retention: RetentionPort;
   readonly workers: WorkersPort;
   readonly spawn: SpawnPort;
   /** Fresh private (0700) folders for staging files a child reads (today's diff scratch), removed on close. */
@@ -55,6 +64,8 @@ export interface KernelPorts {
    * takes that carrier's hook and declares the route.
    */
   readonly carrierListener: CarrierListenerPort;
+  /** Credential-less remote HTTP, only for the allow-listed plugin declaring `permissions.publicDoor`. */
+  readonly publicDoor: PublicDoorPort;
   /** Where this daemon's own local listener really bound, once it has: read at the moment of use, never at build. */
   readonly bind: BindPort;
   /** Who this daemon is, read-only: its id and name, never its key. */
@@ -79,6 +90,11 @@ export interface KernelPorts {
    * (R247). Read-only; Access's idle expiry counts in `idleDayMs`.
    */
   readonly timings: DaemonTimings;
+  /**
+   * Which relay directory this daemon discovers from: the host read `FY_RELAY_DIRECTORY_ORIGIN` once at boot, so no
+   * plugin reads the environment and `off` really keeps the daemon off the hosted service (Connections).
+   */
+  readonly relayDirectory: RelayDirectoryChoice;
   /** How blocked this daemon's event loop has been, read-only and open to every plugin ({@link LoopPort}). */
   readonly loop: LoopPort;
   /** This plugin's OWN secrets, for its own daemon-side use: declared, named by its own config, known to the Vault. */
@@ -94,6 +110,8 @@ export interface KernelPorts {
   readonly ids: IdsPort;
   readonly redaction: Redaction;
   readonly snapshot: SnapshotPort;
+  /** The plugins this build carries (id, version, on, client-half hash), read-only: what Plugin Host lists. */
+  readonly plugins: PluginsPort;
   readonly lifecycle: LifecyclePort;
   /** This plugin's OWN effective contract hash, and no other package's (§9.6). */
   readonly contract: ContractPort;

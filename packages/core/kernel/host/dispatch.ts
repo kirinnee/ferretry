@@ -9,8 +9,9 @@ import type {
   PublishedApiResponse,
   RouteParameters,
 } from '../contract/http.ts';
-import { errorResponse } from '../contract/http.ts';
+import { ApiError, errorResponse } from '../contract/http.ts';
 import type { PluginId } from '../contract/ids.ts';
+import { PUBLIC_DOOR_PLUGINS } from '../contract/ports/public-door.ts';
 import type {
   CallContext,
   MemberRouteDescriptor,
@@ -24,6 +25,7 @@ import type { SocketAccept, SocketDescriptor, SocketUpgradeDecision } from '../c
 import { SOCKET_CLOSES } from '../contract/socket.ts';
 import { DEFAULT_ACTOR, runInCall } from './call-scope.ts';
 import {
+  type FailureNote,
   failureResponse,
   isPublishedResponse,
   methodNotAllowedResponse,
@@ -37,6 +39,11 @@ import {
 } from './responses.ts';
 import type { RefusalNote } from './refusal-log.ts';
 import { orderRoutesBySpecificity, Router } from './router.ts';
+import { PublicRouter } from './public-router.ts';
+import { callerOf, ONCE_CODES } from '../contract/once.ts';
+import type { ExactlyOnce } from './receipts/exactly-once.ts';
+import type { SliceLog } from './pacer.ts';
+import { timedRoute, type WorkFeed } from './work-feed.ts';
 
 /** How one plugin is serving right now. Read on every call, so a failure or damage after mount is honoured. */
 export type Serving =
@@ -81,6 +88,20 @@ export interface DispatchBindings {
    * the main table). The host turns it into one `warn` line; a throw here never changes the answer.
    */
   readonly refused?: (note: RefusalNote) => void;
+  /**
+   * Told of every handler throw that became a 5xx, so the daemon log says why (a bare 500 told the caller nothing and
+   * the log nothing either). The host turns it into one `error` line; a throw here never changes the answer.
+   */
+  readonly failed?: (note: FailureNote) => void;
+  /** Hears each served route, by template, with its wall time ({@link WorkFeed}); absent: nothing is measured. */
+  readonly work?: WorkFeed;
+  /**
+   * The receipts of `idempotent` routes (CORE-6b). Absent, a call to such a route is refused `503` before its handler
+   * runs: a repeat could not be told from a second request.
+   */
+  readonly receipts?: ExactlyOnce;
+  /** Times each handler's synchronous prologue, so a slice over 100 ms is logged with its route; absent: untimed. */
+  readonly slices?: SliceLog;
 }
 
 /**
@@ -97,9 +118,13 @@ const UNROUTED: Omit<ScopedRoute, 'method' | 'path'> = Object.freeze({
 const ADMISSION_UNAVAILABLE = (): PlainApiResponse =>
   errorResponse(503, 'The daemon cannot check who is calling right now, so it refuses.', 'admission_unavailable');
 
-/** A route `minimum: 'none'` without a warden remedy is the only thing served while admission is missing (§7.1). */
+/**
+ * A route `minimum: 'none'` without a warden remedy is the only thing served while admission is missing (§7.1). A route
+ * declaring a `principal` is never one of them: only Gate can tell a worker from anyone else, so without it the call
+ * fails closed (`minimum: 'none'` does not make a worker route public).
+ */
 const servableWithoutAdmission = (descriptor: ScopedRoute): boolean =>
-  descriptor.minimum === 'none' && descriptor.wardenRemedy === undefined;
+  descriptor.minimum === 'none' && descriptor.wardenRemedy === undefined && descriptor.principal === undefined;
 
 /** The withheld answer `late` chooses when a hold began after the body was built (§7.3). */
 const withheld = (): PlainApiResponse => errorResponse(409, WITHHELD_SENTENCE, 'withheld');
@@ -114,6 +139,27 @@ function noteRefusal(
 ): void {
   try {
     bindings.refused?.({ table, method: request.method, route, request, response });
+  } catch {
+    // The log is the host's; the answer stands.
+  }
+}
+
+/** Says one handler failure to the host's log, if it listens. A typed refusal below 500 is not a failure. Never throws. */
+function noteFailure(
+  bindings: DispatchBindings,
+  table: FailureNote['table'],
+  descriptor: { readonly method: string; readonly path: string; readonly guard?: unknown },
+  error: unknown,
+): void {
+  if (error instanceof ApiError && error.status < 500) return;
+  try {
+    bindings.failed?.({
+      table,
+      method: descriptor.method,
+      route: descriptor.path,
+      error,
+      secretGuarded: descriptor.guard === 'secrets',
+    });
   } catch {
     // The log is the host's; the answer stands.
   }
@@ -135,7 +181,7 @@ function admit(
   };
   const admission = bindings.admission();
   if (admission === undefined) {
-    return servableWithoutAdmission(descriptor)
+    return request.arrival.kind !== 'delegated' && servableWithoutAdmission(descriptor)
       ? { outcome: 'admitted', standing: {}, actor: DEFAULT_ACTOR }
       : refuse(ADMISSION_UNAVAILABLE());
   }
@@ -164,6 +210,11 @@ export function notServing(owner: Owner): PlainApiResponse | undefined {
   }
 }
 
+/** The handler's synchronous part, timed under its route when the host keeps a slice log. */
+function prologue<T>(bindings: DispatchBindings, route: RouteDescriptor | MemberRouteDescriptor, call: () => T): T {
+  return bindings.slices === undefined ? call() : bindings.slices.route(`${route.method} ${route.path}`, call);
+}
+
 /**
  * Runs one admitted handler and attaches the final check (§7.3). For a `guard: 'secrets'` route the stamp is taken
  * before the body is built, and the `late` the dispatcher attaches only CHOOSES, synchronously, between the
@@ -171,6 +222,7 @@ export function notServing(owner: Owner): PlainApiResponse | undefined {
  */
 async function run(
   bindings: DispatchBindings,
+  table: 'route' | 'member',
   descriptor: RouteDescriptor | MemberRouteDescriptor,
   build: () => Promise<ApiResponse>,
   owner?: Owner,
@@ -179,6 +231,12 @@ async function run(
 ): Promise<ApiResponse> {
   const policy = <R extends ApiResponse>(response: R): R =>
     withVersion(descriptor.noStore === true ? noStore(response) : response, bindings.version);
+  const unavailable = (): PlainApiResponse | undefined => {
+    const refusal = owner === undefined ? undefined : notServing(owner);
+    return refusal !== undefined && table === 'route' && 'door' in descriptor && descriptor.door === 'public'
+      ? unknownRouteResponse(descriptor.method, descriptor.path)
+      : refusal;
+  };
   const guarded = descriptor.guard === 'secrets';
   const guard = guarded ? bindings.outputGuard() : undefined;
   let stamp: ReturnType<OutputGuard['stamp']> | undefined;
@@ -194,6 +252,7 @@ async function run(
   try {
     built = await build();
   } catch (error) {
+    noteFailure(bindings, table, descriptor, error);
     built = failureResponse(error);
   }
   // Never a guarded answer: its body is chosen by the final check.
@@ -212,7 +271,7 @@ async function run(
   let cached: { readonly source: PublishedApiResponse; readonly answer: PublishedApiResponse } | undefined;
   let prepared: PublishedApiResponse | undefined;
   const last = (): PlainApiResponse | PublishedApiResponse => {
-    const refusal = owner === undefined ? undefined : notServing(owner);
+    const refusal = unavailable();
     if (refusal !== undefined) return policy(refusal);
     if (!showable()) return policy(withheld());
     if (spell === undefined) {
@@ -221,13 +280,14 @@ async function run(
     }
     try {
       const next = spell();
-      const unavailable = owner === undefined ? undefined : notServing(owner);
-      if (unavailable !== undefined) return policy(unavailable);
+      const stopped = unavailable();
+      if (stopped !== undefined) return policy(stopped);
       if (!showable()) return policy(withheld());
       if (!isPublishedResponse(next)) return policy(next);
       if (cached?.source !== next) cached = { source: next, answer: publishResponse(policy(next)) };
       return cached.answer;
     } catch (error) {
+      noteFailure(bindings, table, descriptor, error);
       return policy(showable() ? failureResponse(error) : withheld());
     }
   };
@@ -241,6 +301,9 @@ async function run(
  */
 export class Dispatcher {
   private readonly routes: Router<MountedRoute>;
+  private readonly publicRoutes: PublicRouter<MountedRoute>;
+  private readonly apiRoutes: Router<MountedRoute>;
+  private readonly ownDoors: ReadonlyMap<string, PublicRouter<MountedRoute>>;
   private readonly sockets: Router<MountedSocket>;
   private readonly members: Router<MountedMemberRoute>;
   private readonly streams = new Set<() => void>();
@@ -254,6 +317,18 @@ export class Dispatcher {
     },
   ) {
     this.routes = new Router(orderRoutesBySpecificity(tables.routes));
+    this.apiRoutes = new Router(this.routes.routes.filter(route => route.door === undefined));
+    this.publicRoutes = new PublicRouter(
+      this.routes.routes.filter(
+        route => route.door === 'public' && (PUBLIC_DOOR_PLUGINS as readonly string[]).includes(route.owner.plugin),
+      ),
+    );
+    this.ownDoors = new Map(
+      PUBLIC_DOOR_PLUGINS.map(plugin => [
+        plugin,
+        new PublicRouter(this.publicRoutes.routes.filter(route => route.owner.plugin === plugin)),
+      ]),
+    );
     this.sockets = new Router(orderRoutesBySpecificity(tables.sockets));
     this.members = new Router(orderRoutesBySpecificity(tables.memberRoutes));
   }
@@ -262,11 +337,45 @@ export class Dispatcher {
     return this.routes.routes;
   }
 
-  async dispatch(incoming: ApiRequest): Promise<ApiResponse> {
+  async dispatch(
+    incoming: ApiRequest,
+    delegation?: { readonly allowed: ReadonlySet<string>; readonly refused: (key: string) => void },
+  ): Promise<ApiResponse> {
+    const { work } = this.bindings;
+    return work === undefined
+      ? await this.serve(incoming, delegation)
+      : await timedRoute(work, incoming, request => this.serve(request, delegation));
+  }
+
+  private async serve(
+    incoming: ApiRequest,
+    delegation?: { readonly allowed: ReadonlySet<string>; readonly refused: (key: string) => void },
+  ): Promise<ApiResponse> {
     const request = this.stamped(incoming);
-    if (request.principal?.kind === 'member') return await this.dispatchMember(request);
-    const found = this.routes.lookup(request.method, request.path);
+    const door = request.arrival.kind === 'door';
+    if (!door && request.principal?.kind === 'member') return await this.dispatchMember(request);
+    const routes =
+      request.arrival.kind === 'door'
+        ? request.arrival.door === 'own'
+          ? this.ownDoors.get(request.arrival.plugin)
+          : this.publicRoutes
+        : this.apiRoutes;
+    const found = routes?.lookup(request.method, request.path) ?? { kind: 'not-found' as const };
+    if (request.arrival.kind === 'delegated') {
+      const key =
+        found.kind === 'matched' ? `${found.route.method} ${found.route.path}` : `${request.method} [unrouted]`;
+      if (found.kind !== 'matched' || delegation?.allowed.has(key) !== true) {
+        try {
+          delegation?.refused(key);
+        } catch {
+          /* The refusal stands if its log fails. */
+        }
+        return errorResponse(500, 'This plugin may not delegate that route.', 'delegate_refused');
+      }
+    }
     if (found.kind !== 'matched') {
+      // Public and API tables do not reveal each other's paths or methods. Unknown public paths also bypass Gate.
+      if (door) return withVersion(unknownRouteResponse(request.method, request.path), this.bindings.version);
       const decision = admit(
         this.bindings,
         'route',
@@ -283,23 +392,34 @@ export class Dispatcher {
         this.bindings.version,
       );
     }
-    request.onRoute?.(found.route.path);
+    request.onRoute?.(`${found.route.method} ${found.route.path}`);
+    if (door && (notServing(found.route.owner) !== undefined || found.route.handle === undefined))
+      return withVersion(unknownRouteResponse(request.method, request.path), this.bindings.version);
     const decision = admit(this.bindings, 'route', found.route, request, found.params);
     if (decision.outcome === 'refused') return withVersion(decision.response, this.bindings.version);
     const refusal = notServing(found.route.owner);
     const handle = found.route.handle;
     if (refusal !== undefined || handle === undefined)
-      return withVersion(refusal ?? skeletonResponse(found.route.owner.title), this.bindings.version);
+      return withVersion(
+        door
+          ? unknownRouteResponse(request.method, request.path)
+          : (refusal ?? skeletonResponse(found.route.owner.title)),
+        this.bindings.version,
+      );
     const call = { request, params: found.params, ...decision.standing } as CallContext;
     let executed = false;
+    // The receipt sits OUTSIDE the slice timing: a replay, a refusal or a waiter never reaches `effect`, so it runs no
+    // handler and logs no slice; only the first call is timed as a route slice.
+    const effect = (given: CallContext): Promise<ApiResponse> => {
+      executed = true;
+      return prologue(this.bindings, found.route, () => handle(given));
+    };
     const response = await runInCall({ actor: decision.actor, standing: decision.standing }, () =>
       run(
         this.bindings,
+        'route',
         found.route,
-        () => {
-          executed = true;
-          return handle(call);
-        },
+        () => this.once(found.route, call, decision.standing, effect),
         found.route.owner,
         // Decided once, after the handler (and any 304 it chose), before the final check publishes it: only an
         // opted-in route's plain 200 JSON GET.
@@ -325,6 +445,37 @@ export class Dispatcher {
         response,
       });
     return response;
+  }
+
+  /**
+   * The handler of one admitted call, under the route's receipt when the route is `idempotent` (CORE-6b): a call that
+   * carries a request id runs at most once per (caller, route, id), and a repeat is answered from its receipt. `effect`
+   * is the ONLY thing that runs the handler, so a replay or a refusal never counts as an executed (audited) call.
+   */
+  private async once(
+    route: MountedRoute,
+    call: CallContext,
+    standing: object,
+    effect: (call: CallContext) => Promise<ApiResponse>,
+  ): Promise<ApiResponse> {
+    const idempotent = route.idempotent;
+    if (idempotent === undefined) return await effect(call);
+    const receipts = this.bindings.receipts;
+    if (receipts === undefined)
+      return errorResponse(
+        503,
+        'this daemon cannot keep a receipt right now, so it makes no change',
+        ONCE_CODES.unavailable,
+      );
+    return await receipts.serve(
+      {
+        request: call.request,
+        route: `${route.method} ${route.path}`,
+        caller: callerOf(standing, call.request),
+        idempotent,
+      },
+      (request, once) => effect({ ...call, request, ...(once === undefined ? {} : { once }) }),
+    );
   }
 
   /** Tells Gate about one audited call after its handler settled (`Admission.recorded`); never changes the answer. */
@@ -363,6 +514,7 @@ export class Dispatcher {
   private async dispatchMember(incoming: ApiRequest): Promise<ApiResponse> {
     const request = this.stamped(incoming);
     const found = this.members.lookup(request.method, request.path);
+    if (found.kind === 'matched') request.onRoute?.(`${found.route.method} ${found.route.path}`);
     const admission = this.bindings.admission();
     if (found.kind !== 'matched' || admission === undefined) {
       const response =
@@ -391,10 +543,12 @@ export class Dispatcher {
     const response = await runInCall({ actor: decision.actor }, () =>
       run(
         this.bindings,
+        'member',
         found.route,
         () => {
+          // A member route is never `idempotent` (MemberRouteDescriptor has no such field), so it needs no receipt.
           executed = true;
-          return handle(call);
+          return prologue(this.bindings, found.route, () => handle(call));
         },
         found.route.owner,
       ),
@@ -426,6 +580,7 @@ export class Dispatcher {
 
   /** The socket upgrade: the same admission, asked before `accept`. `unclaimed` lets the caller serve plain HTTP. */
   async upgrade(request: ApiRequest): Promise<SocketUpgradeDecision> {
+    if (request.arrival.kind === 'door') return { outcome: 'unclaimed' };
     const found = this.sockets.lookup(request.method, request.path);
     if (found.kind !== 'matched') return { outcome: 'unclaimed' };
     const decision = admit(this.bindings, 'socket', found.route, request, found.params);
@@ -505,6 +660,7 @@ export class Dispatcher {
         },
       };
     } catch (error) {
+      noteFailure(this.bindings, 'socket', found.route, error);
       const response = failureResponse(error);
       this.recorded({
         table: 'socket',

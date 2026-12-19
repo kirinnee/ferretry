@@ -157,6 +157,20 @@
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
 }
+.fy-ws-page-badge[data-tone='identity'] {
+  min-width: 0;
+  max-width: 8em;
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.fy-ws-page-badge[data-tone='identity'] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fy-ws-page-badge[data-tone='held'] {
   border-color: var(--accent-border);
   background: var(--accent-soft);
@@ -276,12 +290,15 @@
   .fy-browser-bar [data-browser-bar-part='page'] {
     max-width: 5rem;
   }
+  /* The chip's word is never cut: its box is as wide as the longest word it speaks (ch grows with the text size), so
+     it neither clips "Working" at a larger text size nor widens and wraps the bar when the word changes. */
   .fy-browser-bar [data-browser-bar-part='chip'] {
-    max-width: 6.5rem;
     margin-inline-end: auto;
   }
   .fy-browser-bar [data-browser-bar-part='chip'] button {
-    max-width: 100%;
+    min-width: 11ch;
+    max-width: none;
+    justify-content: center;
   }
   .fy-browser-bar [data-browser-bar-part='forward'] {
     display: none;
@@ -291,4 +308,19 @@
   .fy-browser-bar [data-browser-bar-part='menu'] button {
     min-width: 32px;
   }
+}
+
+/* A page the agent opened where the owner was not looking: a dot and two words on the ferret's row. */
+.fy-browser-opened-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: var(--text-2xs);
+}
+.fy-browser-opened-mark__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }

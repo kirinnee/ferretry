@@ -30,15 +30,16 @@ export const FERRETRY_MCP_ARGS: readonly string[] = ['mcp', 'serve'];
 export const CLAUDE_CHANNELS_FLAG = `--dangerously-load-development-channels=server:${FERRETRY_MCP_SERVER}`;
 
 /**
- * The tools server as Claude's `--mcp-config` names it for a ferret launched with the channel: `FY_TOKEN` emptied (Claude
- * passes a stdio server the agent's whole environment; the admin token must not be in it) and the launch marker set, which
- * is what lets `fy mcp serve` pump the channel only on a launch whose argv carries {@link CLAUDE_CHANNELS_FLAG}.
+ * The tools server as Claude's `--mcp-config` names it, for EVERY ferret: `FY_TOKEN` emptied (Claude passes a stdio server
+ * the agent's whole environment; the admin token must not be in it). With the channel the launch marker is also set, which is
+ * what lets `fy mcp serve` pump the channel only on a launch whose argv carries {@link CLAUDE_CHANNELS_FLAG}; without it
+ * the server carries tools alone. One server either way, never two.
  */
-export const channelToolsServer = (fyCommand: string): Readonly<Record<string, unknown>> => ({
+export const toolsServer = (fyCommand: string, channel: boolean): Readonly<Record<string, unknown>> => ({
   type: 'stdio',
   command: fyCommand,
   args: [...FERRETRY_MCP_ARGS],
-  env: { FY_TOKEN: '', [CHANNEL_LAUNCH_ENV]: '1' },
+  env: { FY_TOKEN: '', ...(channel ? { [CHANNEL_LAUNCH_ENV]: '1' } : {}) },
 });
 
 /**
@@ -52,3 +53,35 @@ export const CHANNEL_AGENT_INSTRUCTION =
 /** Whether a Claude launch is given the channel: the explicit setting wins; otherwise only a `claude_max` login gets it. */
 export const claudeChannelsFor = (explicit: boolean | undefined, organizationType: string | undefined): boolean =>
   explicit ?? organizationType === 'claude_max';
+
+/**
+ * The variables the tools server needs from the agent's environment: where the daemon is, and the
+ * agent session's own credential — the one thing that tells the daemon which session is calling, and
+ * the whole of the server's authority. NOT `FY_TOKEN`: the host's admin token is no part of it. Codex
+ * hands a stdio server only a short default list, so these are named for it; Claude hands it the whole
+ * environment, so its entry blanks `FY_TOKEN` instead.
+ *
+ * The credential travels under both its names: `FY_SESSION_TOKEN` is the documented one the server
+ * presents as its bearer, and `FY_SESSION_BOARD_CAPABILITY` is kept for one release so a server from
+ * before the rename still finds it.
+ */
+export const FERRETRY_MCP_ENV_VARS: readonly string[] = [
+  'FY_HOME',
+  'FY_URL',
+  'FY_SESSION_ID',
+  'FY_SESSION_TOKEN',
+  'FY_SESSION_BOARD_CAPABILITY',
+];
+
+/** A TOML basic string: what a `-c` override needs to carry any folder path or instruction text. */
+export function tomlString(value: string): string {
+  const escaped = [...value]
+    .map(character => {
+      if (character === '\\') return '\\\\';
+      if (character === '"') return '\\"';
+      const code = character.codePointAt(0) as number;
+      return code < 0x20 || code === 0x7f ? `\\u${code.toString(16).padStart(4, '0')}` : character;
+    })
+    .join('');
+  return `"${escaped}"`;
+}

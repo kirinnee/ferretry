@@ -23,6 +23,8 @@ export interface TerminalRecord extends TerminalSize {
    * is what the Vault sees in a card's facts (`paneProof.paneId`). Absent where tmux did not say.
    */
   readonly paneId?: string;
+  /** The name of the program in the pane's foreground, as listed (the shell itself when nothing runs); absent where tmux did not say. */
+  readonly foreground?: string;
 }
 
 export interface TerminalSession {
@@ -52,6 +54,8 @@ export type TerminalCloseTrigger = 'boot' | 'sweep' | 'owner';
 
 export interface TerminalRuntimePort {
   list(): Promise<readonly TerminalRecord[]>;
+  /** Canonical CURRENT cwd of every live pane. Any unreadable endpoint or cwd throws. */
+  roots(): Promise<readonly string[]>;
   create(input: {
     readonly ownerId: string;
     readonly id: string;

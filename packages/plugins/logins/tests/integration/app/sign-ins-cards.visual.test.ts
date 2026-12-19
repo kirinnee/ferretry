@@ -55,10 +55,124 @@ afterAll(async () => {
 });
 
 const VIEWPORTS = [
-  { name: '1280', width: 1_280, height: 900, phone: false },
+  { name: '1440', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+
+describe('the Logins list: a long login name never runs under the switch', () => {
+  for (const viewport of VIEWPORTS) {
+    for (const theme of THEMES) {
+      it(`keeps the name clear of the switch and Open (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&long=1`);
+          await tab.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
+          await tab.waitForTimeout(200);
+          expect(await tab.locator('[data-login-card-wrap]').count()).toBe(5);
+          // The name's text, measured line by line, never meets the card's controls (switch, On and Open).
+          const overlaps = await tab.evaluate(() =>
+            Array.from(document.querySelectorAll('[data-login-card-wrap]')).flatMap(card => {
+              const controls = card.querySelector('[data-login-card-controls]')?.getBoundingClientRect();
+              const name = card.querySelector('[data-login-name]');
+              if (controls === undefined || name === null) return ['missing'];
+              const range = document.createRange();
+              range.selectNodeContents(name);
+              return Array.from(range.getClientRects())
+                .filter(
+                  rect =>
+                    rect.width > 0 &&
+                    rect.left < controls.right &&
+                    rect.right > controls.left &&
+                    rect.top < controls.bottom &&
+                    rect.bottom > controls.top,
+                )
+                .map(() => card.getAttribute('data-login-card-wrap') ?? '');
+            }),
+          );
+          expect(overlaps).toEqual([]);
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-long-names.png`) });
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  }
+});
+
+describe('L277: a login name reads in the body font and breaks only at a word break', () => {
+  for (const viewport of VIEWPORTS) {
+    for (const theme of THEMES) {
+      it(`names are not monospace and no line breaks inside a word (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&long=1`);
+          await tab.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
+          await tab.waitForTimeout(200);
+          const facts = await tab.evaluate(() => {
+            const body = getComputedStyle(document.body).fontFamily;
+            return Array.from(document.querySelectorAll('[data-login-card-wrap]')).map(card => {
+              const name = card.querySelector('[data-login-name]') as HTMLElement;
+              // The text split into the lines it is drawn on (a character's top says which line it sits on).
+              const lines: string[] = [];
+              let lastTop = Number.NaN;
+              const range = document.createRange();
+              const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+              for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+                const text = node as Text;
+                for (let i = 0; i < text.length; i++) {
+                  range.setStart(text, i);
+                  range.setEnd(text, i + 1);
+                  const rect = range.getClientRects()[0];
+                  if (rect === undefined) continue;
+                  const top = Math.round(rect.top);
+                  if (top !== lastTop) lines.push('');
+                  lastTop = top;
+                  lines[lines.length - 1] = (lines[lines.length - 1] ?? '') + (text.data[i] ?? '');
+                }
+              }
+              // A break is at a word when the line it ends follows a space, a hyphen, an @ or a dot.
+              const mid = lines.slice(0, -1).filter(line => !/[\s\-@.]$/u.test(line));
+              return {
+                id: card.getAttribute('data-login-card-wrap') ?? '',
+                family: getComputedStyle(name).fontFamily,
+                body,
+                lines,
+                mid,
+              };
+            });
+          });
+          for (const fact of facts) expect(fact.family, fact.id).toBe(fact.body);
+          expect(facts.flatMap(fact => fact.mid.map(line => `${fact.id}: ${line}`))).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  }
+});
 
 describe('the Logins list: each card has its switch and its Remove', () => {
   for (const viewport of VIEWPORTS) {
@@ -106,6 +220,55 @@ describe('the Logins list: each card has its switch and its Remove', () => {
           await tab.waitForTimeout(200);
           expect(await tab.locator('[data-login-remove]').textContent()).toContain('saved sign-in stays');
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-remove.png`) });
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  }
+});
+
+describe('the Logins list names every login in words, never by its stored id (Q8a)', () => {
+  for (const viewport of VIEWPORTS) {
+    for (const theme of THEMES) {
+      it(`shows plain names and keeps ids off the cards (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&names=1`);
+          await tab.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
+          await tab.waitForTimeout(200);
+          const cards = await tab.locator('[data-login-card-wrap]').allInnerTexts();
+          expect(cards).toHaveLength(3);
+          expect(cards[0]).toContain('Claude · Anthropic API key (qa-fake-key)');
+          expect(cards[1]).toContain('Claude · signed in on this machine (qaclaude)');
+          expect(cards[2]).toContain('Codex · signed in on this machine');
+          // No card says a stored id, and a label is part of the name, not a separate tag.
+          for (const card of cards)
+            for (const slug of ['claude-qa-fake-key', 'claude-code-login', 'codex-login'])
+              expect(card).not.toContain(slug);
+          expect(await tab.locator('[data-login-label-badge]').count()).toBe(0);
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-names-list.png`) });
+          await tab.locator('[data-login-row="claude-qa-fake-key"]').click();
+          await tab.locator('[data-login-page]').waitFor({ state: 'visible' });
+          await tab.waitForTimeout(200);
+          expect(await tab.locator('[data-login-page] h3').textContent()).toBe(
+            'Claude · Anthropic API key (qa-fake-key)',
+          );
+          expect(await tab.locator('[data-login-id]').textContent()).toBe('id claude-qa-fake-key');
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-names-page.png`) });
         } finally {
           await context.close();
         }

@@ -9,8 +9,16 @@ import type { FerretId } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
 import type { HarnessHistorySource } from '../../contract/history.ts';
 import type { FerretState, FerretSummary, HarnessKey, PackId } from '../../contract/ids.ts';
-import type { ConversationImport, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
+import type { ConversationImport, HarnessFacts, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
 import type { LaunchOrigin } from '../../contract/launch-origin.ts';
+import type { RelocatedFile, RelocationSource } from '../../contract/ports/reads.port.ts';
+import type {
+  RepoWorktreeListResponse,
+  RemovedWorktree,
+  WorktreeRemovalDecision,
+  GuardedWorktreeRemovalRequest,
+  ProjectWorktreeRemovalRequest,
+} from '../../contract/worktrees.ts';
 import type {
   AutoResumeReport,
   FerretAddress,
@@ -23,12 +31,15 @@ import type {
   FerretRuntimeRename,
   FerretsApi,
   FerretTurns,
+  FerretWorkBranch,
   ManagedWorktreeSummary,
   MoveFailure,
   MoveOptions,
   ResumeOptions,
+  ForksApi,
   RuntimeControlApi,
   Sitrep,
+  StartCall,
   StartFailure,
   StartRequest,
 } from '../../contract/port.ts';
@@ -43,10 +54,15 @@ interface FerretsApiAtBase {
     readonly state?: FerretState;
     readonly parent?: FerretId;
     readonly pack?: PackId;
+    readonly live?: true;
   }): Promise<readonly FerretSummary[]>;
+  rosterComplete?(): Promise<boolean>;
   mayTouch(caller: FerretId, target: FerretId): boolean;
   children(ferret: FerretId): readonly FerretId[];
   harnesses(): readonly HarnessKey[];
+  harnessFacts(key: HarnessKey): HarnessFacts | undefined;
+  harnessRuntime?: FerretsApi['harnessRuntime'];
+  harnessInstall?: FerretsApi['harnessInstall'];
   importConversation?(
     harness: HarnessKey,
     input: ConversationImport,
@@ -54,7 +70,11 @@ interface FerretsApiAtBase {
   historySources?(): Promise<
     readonly { readonly harness: HarnessKey; readonly sources: readonly HarnessHistorySource[] }[]
   >;
-  start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
+  start(request: StartRequest, origin: LaunchOrigin, call?: StartCall): Promise<Result<FerretId, StartFailure>>;
+  reserve(
+    requestId: string,
+    digest: string,
+  ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
   resume(
     ferret: FerretId,
@@ -68,6 +88,12 @@ interface FerretsApiAtBase {
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   summary(ferret: FerretId): Promise<string | undefined>;
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
+  relocateWorktrees?(from: string, to: string): Promise<void>;
+  workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
+  repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
+  checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
+  removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
+  removeProjectWorktree?(request: ProjectWorktreeRemovalRequest): Promise<RemovedWorktree>;
   systemCallsign?(prefix: 'warden' | 'learning' | 'pack'): Promise<string>;
   agentControl(ferret: FerretId): Promise<AgentControl>;
   lastAutoResume?(): Promise<AutoResumeReport | null>;
@@ -84,14 +110,24 @@ interface FerretsApiAtBase {
     options: MoveOptions,
     caller?: FerretId,
   ): Promise<Result<FerretSummary, MoveFailure>>;
+  adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
   compactAt?(ferret: FerretId, caller?: FerretId): Promise<CompactAt | undefined>;
   setCompactAt?(ferret: FerretId, value: CompactAt | undefined, caller?: FerretId): Promise<void>;
   paneLimits?(): Promise<readonly FerretPaneLimit[]>;
   runtimeRecords?(): Promise<readonly FerretRuntimeRecord[]>;
   repointRuntime?(rename: FerretRuntimeRename): Promise<number>;
   markStalled?(ferret: FerretId, stalled: boolean): Promise<boolean>;
+  markLoginEnded?(loginId: string, signIn: number, reason: string): Promise<void>;
+  markLoginRestored?(loginId: string, signIn: number): Promise<void>;
   exclusive?<T>(ferret: FerretId, work: () => Promise<T>): Promise<T>;
   runtimeControl?: RuntimeControlApi['runtimeControl'];
+  relocationSource?(ferret: FerretId): Promise<RelocationSource | undefined>;
+  relocationRestore?(ferret: FerretId, files: readonly RelocatedFile[]): Promise<void>;
+  relocationProtect?(
+    ferret: FerretId,
+    to: { readonly daemonId: string; readonly ferretId: string; readonly machine: string },
+  ): Promise<void>;
+  forks?: ForksApi['forks'];
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

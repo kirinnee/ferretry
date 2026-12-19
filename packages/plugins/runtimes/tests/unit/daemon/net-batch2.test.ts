@@ -17,6 +17,7 @@ import {
   runtimeCatalog,
 } from '../../../daemon/lib/service/catalog.ts';
 import { resolvedEntries } from '../../../daemon/lib/service/resolved-view.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
 
 const V = 'Zk3pQ9vXw2LmN7rT';
 const W = 'Hy8cBt4Fg6SdJ1uE';
@@ -28,6 +29,7 @@ const FACTS: CatalogFacts = {
   runningSessions: 0,
   userHome: '/home/person',
   acceptsAutoPermissionMode: true,
+  kits: REAL_KITS,
 };
 const model = (components: Record<string, unknown>, profiles: Record<string, unknown> = {}, extra = {}) =>
   parseAccountModel({ version: 1, components, profiles, ...extra });
@@ -166,7 +168,7 @@ describe('(C) a fixed-layer overridden setting row does not show a value the wri
       credentials: { 'claude-a': { harness: 'claude', store: 'ferretry' } },
       components: { settings: { s: { harness: 'claude', file: 'components/settings/s.json' } } },
       profiles: { tuned: { layers: ['settings/s'] } },
-      runtimes: { 'claude-default': { credential: 'claude-a', profile: 'tuned', agent: true } },
+      runtimes: { 'claude-default': { credential: 'claude-a', profile: 'tuned' } },
     });
     return (
       runtimeCatalog(parsed, { ...FACTS, settingsBodies: { s: body } }).runtimes.find(r => r.name === 'claude-default')

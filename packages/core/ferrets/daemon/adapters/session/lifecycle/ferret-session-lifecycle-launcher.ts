@@ -21,8 +21,10 @@ export interface FerretLaunchPorts {
   refusal(ferret: FerretId): Promise<string | undefined>;
   /** The runner handle the registry holds for the ferret's live pane, if it holds one. */
   handleOf(ferret: FerretId): RunnerHandle | undefined;
+  /** The persisted registered harness key, never inferred from a process or screen. */
+  harnessOf?(ferret: FerretId): string | undefined;
   /** The runner that owns the pane; `undefined` while its plugin is off. */
-  runner(): Runner | undefined;
+  runner(ferret: FerretId): Runner | undefined;
   sleep(ms: number): Promise<void>;
   nowMs(): number;
 }
@@ -39,7 +41,7 @@ export class FerretSessionLifecycleLauncher implements SessionLifecycleLauncher 
 
   async alive(record: SessionLifecycleRecord): Promise<boolean> {
     const handle = this.ports.handleOf(this.ferret(record));
-    const runner = this.ports.runner();
+    const runner = this.ports.runner(this.ferret(record));
     if (handle === undefined || runner === undefined) return false;
     return await runner.alive(handle, this.ferret(record));
   }
@@ -58,7 +60,12 @@ export class FerretSessionLifecycleLauncher implements SessionLifecycleLauncher 
   /** The pane's own process, from the runner's adoption of the live handle (which restarts and types nothing). */
   async panePid(record: SessionLifecycleRecord): Promise<number | undefined> {
     const handle = this.ports.handleOf(this.ferret(record));
-    const attached = handle === undefined ? undefined : await this.ports.runner()?.attach(handle);
+    const attached =
+      handle === undefined
+        ? undefined
+        : await this.ports
+            .runner(this.ferret(record))
+            ?.attach(handle, this.ports.harnessOf?.(this.ferret(record)), undefined, this.ferret(record));
     return attached?.ok === true ? attached.value.pid : undefined;
   }
 
@@ -109,7 +116,7 @@ export class FerretSessionLifecycleLauncher implements SessionLifecycleLauncher 
 
   private pane(record: SessionLifecycleRecord): { readonly handle: RunnerHandle; readonly runner: Runner } {
     const handle = this.ports.handleOf(this.ferret(record));
-    const runner = this.ports.runner();
+    const runner = this.ports.runner(this.ferret(record));
     if (handle === undefined) throw new Error(`session ${record.config.id} has no terminal to use`);
     if (runner === undefined) throw new Error('no runner plugin is on');
     return { handle, runner };

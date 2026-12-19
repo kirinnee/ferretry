@@ -1,3 +1,4 @@
+import type { PageLifetime } from '../pages/lifetime.ts';
 import type {
   ClearJob,
   ClearOutcome,
@@ -21,10 +22,12 @@ import type { ElementTarget } from './lib/element.ts';
  * that page's own queue (`BrowserSubsystem.inputOnPage`). It refuses a page that is not the session's.
  */
 export interface PageInputHost {
+  /** Asked inside the queue as the final await before inputType, for every card and grant fill. */
+  isTakenOver(ferret: FerretId, pageId: string): Promise<boolean>;
   inputOnPage<T>(
     ferret: FerretId,
     key: string,
-    work: (fields: BrowserInputFieldsPort, pageId: string) => Promise<T>,
+    work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T>;
 }
 
@@ -84,10 +87,15 @@ export class PageInputTarget implements InputTargetAdapter {
       pointers.push({ id: field.id, target: field.element });
     }
     try {
-      return await this.host.inputOnPage(ferret, target.key, async (port, pageId) => {
+      return await this.host.inputOnPage(ferret, target.key, async (port, pageId, lifetime) => {
         const seen = await port.inputObserve(pageId, pointers);
         if (!seen.ok || seen.facts.pageId !== pageId) return { ok: false, reason: 'target_gone' };
-        return { ok: true, facts: seen.facts, names: [pageId] };
+        if (lifetime !== undefined && !lifetime.live) return { ok: false, reason: 'target_gone' };
+        return {
+          ok: true,
+          facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
+          names: [pageId],
+        };
       });
     } catch {
       return { ok: false, reason: 'target_gone' };
@@ -96,7 +104,8 @@ export class PageInputTarget implements InputTargetAdapter {
 
   /**
    * The fields the card showed, found again in the page as it is now (`inputRefind`), in the page's own queue. A
-   * page that is now another page, or a field that is not there or not one, is `target_gone`.
+   * page that is now another page, or a field that is not there, is `target_gone`. Several look-alikes come back as
+   * the facts of ONE candidate flagged `ambiguous`: the Vault shows it on a redrawn card and never types into it.
    */
   async refind(
     ferret: FerretId,
@@ -112,11 +121,20 @@ export class PageInputTarget implements InputTargetAdapter {
       pointers.push({ id: field.id, target: field.element });
     }
     try {
-      return await this.host.inputOnPage(ferret, target.key, async (port, pageId) => {
-        if (pageId !== expected.pageId) return { ok: false, reason: 'target_gone' };
+      return await this.host.inputOnPage(ferret, target.key, async (port, pageId, lifetime) => {
+        if (
+          pageId !== expected.pageId ||
+          (expected.pageLifetime !== undefined && expected.pageLifetime !== lifetime?.id)
+        )
+          return { ok: false, reason: 'target_gone' };
         const seen = await port.inputRefind(pageId, expected, pointers);
         if (!seen.ok || seen.facts.pageId !== pageId) return { ok: false, reason: 'target_gone' };
-        return { ok: true, facts: seen.facts, names: [pageId] };
+        return {
+          ok: true,
+          facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
+          names: [pageId],
+          ...(seen.ambiguous === true ? { ambiguous: true } : {}),
+        };
       });
     } catch {
       return { ok: false, reason: 'target_gone' };
@@ -138,8 +156,12 @@ export class PageInputTarget implements InputTargetAdapter {
     if (!(await this.browsersOn(ferret))) return 'target_gone';
     let began = false;
     try {
-      return await this.host.inputOnPage(ferret, target.key, async (port, pageId) => {
-        if (pageId !== expected.pageId) return 'target_changed';
+      return await this.host.inputOnPage(ferret, target.key, async (port, pageId, lifetime) => {
+        if (
+          pageId !== expected.pageId ||
+          (expected.pageLifetime !== undefined && expected.pageLifetime !== lifetime?.id)
+        )
+          return 'target_changed';
         // A grant fill that waited in this queue goes ahead only if its line is still held now.
         if (options?.proceed?.() === false) return 'target_changed';
         if (options?.armClear === 'try') {
@@ -182,8 +204,13 @@ export class PageInputTarget implements InputTargetAdapter {
         // protection and the write (which follow it with nothing awaited between): a person who took the page over, or a copy that
         // was discarded, expired or captured again, while the write waited (or while the page was observed) types nothing.
         if (options?.refuse !== undefined && (await options.refuse()) !== undefined) return 'guard_refused';
+        // Grant fills and ordinary cards have no secure-copy refusal callback. They obey the same takeover boundary.
+        if (options?.refuse === undefined && (await this.host.isTakenOver(ferret, pageId)) !== false)
+          return 'target_changed';
         if (options?.protect !== undefined && where?.host !== undefined)
           options.protect({ origins: [where.host, ...(where.frameHosts ?? [])].map(host => `https://${host}`) });
+        // Eligibility may have ended during the final awaited refusal/takeover read. Dispatch only on a fresh yes.
+        if (options?.proceed?.() === false) return 'target_changed';
         began = true;
         return await port.inputType(pageId, expected, values, submit);
       });

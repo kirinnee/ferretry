@@ -1,15 +1,17 @@
 import { FERRETS_LIST_SCOPE_HOOK, type FerretsListScope } from '@ferretry/core-ferrets/contract';
-import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
-import { daemonHomeHref, daemonOfClient, deviceControls, provideToShell } from '@ferretry/app';
+import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
+import { daemonHomeHref, forSubject, daemonOfClient, deviceControls, provideToShell } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { projectsCommands } from './command-bar.ts';
 import type { ProjectsClient } from './lib/client.ts';
 import { lazyComponent } from './lazy.ts';
 import { createListScope, ferretListRoutes } from './lib/list-scope.ts';
+import { readManagedCheckouts } from './features/worktrees/worktrees-api.ts';
 import { browserScopeNavigation } from './lib/project-scope.ts';
 import { workProjectNamesList } from './lib/work-project-names.ts';
 import { projectsStoreFor } from './views/context.ts';
+import { projectNavShortcuts } from './features/project-switch/nav-shortcuts.ts';
 
 /** Conversation's hook (`CONVERSATION_WORK_PROJECT_NAMES_HOOK`), given by name: the name and the shape are the whole agreement. */
 const WORK_PROJECT_NAMES_HOOK = 'conversation.work-project-names';
@@ -31,6 +33,7 @@ const listScopeOf = (client: ProjectsClient): FerretsListScope => {
     },
     routes: ferretListRoutes(daemonHomeHref),
     navigation: browserScopeNavigation(),
+    worktrees: () => readManagedCheckouts(client),
   });
   listScopes.set(client, made);
   return made;
@@ -44,11 +47,41 @@ const loadScreens = (): Promise<Record<string, unknown>> => import(`./views/${'s
 
 type ScreenFactory = (client: ProjectsClient) => AppComponent<ScreenProps>;
 
-const screen = (factory: 'createProjectsScreen' | 'createProjectScreen', client: ProjectsClient) =>
-  lazyComponent<ScreenProps>(async () => ((await loadScreens())[factory] as ScreenFactory)(client));
+const screen = (
+  factory: 'createProjectsScreen' | 'createProjectScreen' | 'createProjectSettingsScreen',
+  client: ProjectsClient,
+) => lazyComponent<ScreenProps>(async () => ((await loadScreens())[factory] as ScreenFactory)(client));
+
+/** The registered-projects picker for New ferret: its module loads when that page first draws the slot. */
+const loadPanels = (): Promise<Record<string, unknown>> => import(`./views/${'new-ferret-projects'}.tsx`);
+
+const newFerretProjectsPanel = (client: ProjectsClient): AppComponent<PanelProps> =>
+  lazyComponent<PanelProps>(async () =>
+    ((await loadPanels()).createNewFerretProjectsPanel as (client: ProjectsClient) => AppComponent<PanelProps>)(client),
+  );
+
+/** The setup flow's last page ("Your first ferret"): its module loads when the flow first draws it. */
+const firstFerretStepPanel = (client: ProjectsClient): AppComponent<PanelProps> =>
+  lazyComponent<PanelProps>(async () =>
+    (
+      ((await import(`./views/${'first-ferret-step'}.tsx`)) as Record<string, unknown>).createFirstFerretStep as (
+        client: ProjectsClient,
+      ) => AppComponent<PanelProps>
+    )(client),
+  );
+
+/** The setup flow's "Connect GitHub" page, right after it: its module loads when the flow first draws it. */
+const githubStepPanel = (client: ProjectsClient): AppComponent<PanelProps> =>
+  lazyComponent<PanelProps>(async () =>
+    (
+      ((await import(`./views/${'github-step'}.tsx`)) as Record<string, unknown>).createGithubStep as (
+        client: ProjectsClient,
+      ) => AppComponent<PanelProps>
+    )(client),
+  );
 
 /**
- * Projects' app half: the `projects` screen (the registry, the add form, the discoveries) and the `project` screen (one
+ * Projects' app half: the `projects` screen (the registry, the add form, the suggested folders) and the `project` screen (one
  * project's provenance, board switch, ferrets and files). The lane editor draws Board's data and is Board's.
  */
 export default provideToShell(
@@ -57,11 +90,18 @@ export default provideToShell(
       screens: {
         projects: screen('createProjectsScreen', client),
         project: screen('createProjectScreen', client),
+        'project-settings': screen('createProjectSettingsScreen', client),
+      },
+      panels: {
+        'new-ferret-projects': newFerretProjectsPanel(client),
+        'onboarding-step': forSubject('projects.first-ferret', firstFerretStepPanel(client)),
+        'github-step': forSubject('projects.github', githubStepPanel(client)),
       },
     }),
   }),
   {
     commands: projectsCommands,
+    navShortcuts: ({ client, daemon }) => projectNavShortcuts(projectsStoreFor(client), daemon, client),
     // Conversation's work search names a card's project: the one list of project names, read once per daemon.
     hooks: {
       [WORK_PROJECT_NAMES_HOOK]: ({ client }) => workProjectNamesList(client),

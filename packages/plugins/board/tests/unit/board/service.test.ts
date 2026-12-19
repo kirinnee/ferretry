@@ -604,7 +604,7 @@ describe('dependencies', () => {
 
     // Assert
     should(error.code).equal('cycle');
-    should(error.message).containEql('&F1 → &F2 → &F1');
+    should(error.message).containEql('&F1 -> &F2 -> &F1');
   });
 
   it.each([
@@ -1487,7 +1487,7 @@ describe('refiling a card', () => {
     const leaf = boardTask({ id: 'F11', owner: 'lead', assignee: 'child', parent: { id: 'F10' } });
     const { ports, service } = serviceWith([parent, leaf]);
     const surface = new AlertSurface({
-      snapshot: async () => await service.snapshot(),
+      around: async id => await service.snapshotAround(id),
       note: async (id, text) => {
         await service.act(id, action({ action: 'note', text }), daemon);
       },
@@ -1828,7 +1828,7 @@ describe('reading the board', () => {
     should(around.map(each => each.id).sort()).eql(['F1', 'F2']);
   });
 
-  it('should hand the sweep every card, closed and dropped included, with every lane set, in one roster read', async () => {
+  it('should hand the sweep the open cards only, with every lane set, in one roster read', async () => {
     // Arrange
     const sessions = new FakeSessions();
     const activity = new LivenessActivityDeriver({ sessions, clock: { now: () => NOW } });
@@ -1838,11 +1838,64 @@ describe('reading the board', () => {
     const unidentified = await serviceWith(board(), { machineId: () => undefined }).service.sweepBoard();
 
     // Assert
-    should(swept.views.map(view => view.id)).eql(['F1', 'F2', 'F3', 'F4', 'F5']);
+    should(swept.views.map(view => view.id)).eql(['F1', 'F3', 'F4']);
     should([...swept.laneSets.keys()].sort()).eql([PROJECT, OTHER_PROJECT].sort());
     should(swept.views[0]).match({ activity: 'idle', lastTouchedAt: NOW, touchedBy: 'lead' });
     should(sessions.reads).equal(1);
-    should(unidentified.views).have.length(5);
+    should(unidentified.views).have.length(3);
+  });
+
+  it('should derive a closed card for the sweep only when one ferret is asked for or an open card waits on it', async () => {
+    // Arrange
+    const tasks = [
+      boardTask({ id: 'F1', laneId: 'implement', dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] }),
+      boardTask({ id: 'F2', laneId: 'closed' }),
+      boardTask({ id: 'F3', laneId: 'closed', owner: 'stranger' }),
+    ];
+
+    // Act
+    const open = await serviceWith(tasks).service.sweepBoard();
+    const strangers = await serviceWith(tasks).service.sweepBoard(undefined, { ferret: 'stranger' });
+
+    // Assert
+    should(open.views.map(view => view.id)).eql(['F1', 'F2']);
+    should(strangers.views.map(view => view.id)).eql(['F3']);
+  });
+
+  /**
+   * The board-scale finding (8,400 tasks, 1,000 open): every 60 s sweep derived a view, read the asks and walked the
+   * activity of ALL of them. At 8,400 / 1,000 open the base spent ~8.4x the work of this one on the same sweep.
+   */
+  it('should read the asks and the activity of the open cards, not of every card the machine ever had', async () => {
+    // Arrange
+    const closed = Array.from({ length: 3000 }, (_, each) =>
+      boardTask({ id: `F${String(each + 100)}`, laneId: 'closed' }),
+    );
+    const open = Array.from({ length: 20 }, (_, each) =>
+      boardTask({ id: `F${String(each + 1)}`, laneId: 'implement' }),
+    );
+    const asked: number[] = [];
+    const asks = {
+      asksFor: async (cards: readonly Task[]) => {
+        asked.push(cards.length);
+        return new Map();
+      },
+    };
+    const derived: number[] = [];
+    const activity = {
+      derive: async (inputs: Parameters<LivenessActivityDeriver['derive']>[0]) => {
+        derived.push(inputs.cards.length);
+        return new Map();
+      },
+    };
+
+    // Act
+    const swept = await serviceWith([...closed, ...open], { asks, activity }).service.sweepBoard();
+
+    // Assert
+    should(swept.views).have.length(20);
+    should(asked).eql([20]);
+    should(derived).eql([20]);
   });
 
   describe('the orphaned cards, one snapshot', () => {
@@ -1916,6 +1969,8 @@ describe('what follows a write', () => {
     await service.act('F1', action({ action: 'note', text: 'hi' }), lead);
     await service.act('F1', action({ action: 'move', to: 'implement', reason: 'not good' }), owner);
     await service.act('F1', action({ action: 'move', to: 'closed' }), owner);
+    // The older reopen message is another write's: it is retried behind this act's own, in the background.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
 
     // Assert
     should(stored(ports).laneId).equal('closed');
@@ -1923,9 +1978,11 @@ describe('what follows a write', () => {
       'could not focus lead on &F1: config is read-only',
       'could not publish board.changed for &F1: journal closed',
       'could not publish board.changed for &F1: journal closed',
-      'could not deliver the reopen of &F1: nobody to tell',
+      // The messages ride the outbox: a delivery that fails is reported and tried again by the next drain.
+      'could not deliver board-reopen-F1-3: nobody to tell',
       'could not publish board.changed for &F1: journal closed',
-      'could not tell the ferret &F1 is done: nobody to tell',
+      'could not deliver board-done-F1-4: nobody to tell',
+      'could not deliver board-reopen-F1-3: nobody to tell',
     ]);
   });
 
@@ -2488,7 +2545,7 @@ describe('creating a card for a thread (--thread)', () => {
   it('links nothing when the create fails, so no thread points at a card that was never made', async () => {
     linked.length = 0;
     const store = new MemoryBoardStore();
-    store.write = async () => {
+    store.create = async () => {
       throw new Error('the board is unwritable');
     };
     const { service } = serviceWith([], {

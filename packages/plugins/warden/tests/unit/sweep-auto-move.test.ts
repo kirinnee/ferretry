@@ -1,9 +1,12 @@
+import { recordWardenAction } from '../../daemon/lib/record-action.ts';
+import type { AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
 import { WardenAutoMoveService, type WardenFleetSession } from '../../daemon/lib/index.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
 import type { WardenRuntimeState } from '../../daemon/lib/index.ts';
+import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
 import { at, enabled, harness, NOW, session } from './sweep-harness.ts';
 
 const moving = (changes: Partial<WardenConfig['autoMove']> = {}): WardenConfig =>
@@ -32,20 +35,37 @@ function mover(
     readonly facts?: () => void;
     readonly ledger?: { value: unknown };
     readonly resumed?: string[];
+    /** Every approval the Warden asks the owner for. */
+    readonly proposed?: MoveProposal[];
   } = {},
 ) {
   const stored = guard.ledger ?? { value: undefined };
+  const approvals: MoveProposal[] = [];
   return new WardenAutoMoveService({
+    approvals: async (id, from) => {
+      const proposal = approvals.find(proposal => proposal.sessionId === id && proposal.from === from);
+      return {
+        open: proposal === undefined ? 0 : 1,
+        rejected: false,
+        ...(proposal === undefined
+          ? {}
+          : { approval: { askId: 'A1', at: new Date(NOW).toISOString(), from, trigger: proposal.trigger } }),
+      };
+    },
     facts: async () => {
       guard.facts?.();
       return facts(fleet);
     },
     ownerHold: async () => await guard.hold?.(),
     blockingJobs: async () => [],
-    askToStopJobs: async () => undefined,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       moved.push({ sessionId, agent: request.agent });
+    },
+    propose: async proposal => {
+      approvals.push(proposal);
+      guard.proposed?.push(proposal);
+      return 'raised';
     },
     resume: async sessionId => {
       guard.resumed?.push(sessionId);
@@ -64,33 +84,90 @@ function mover(
 }
 
 describe('moving a ferret that hit a limit, in the sweep', () => {
-  it('should move a rate-limited ferret, list it under Recent actions as automatic and count it as moved', async () => {
+  it('should PROPOSE the move of a rate-limited ferret, list it under Recent actions as held, and move nothing', async () => {
     // Arrange
     const moved: { sessionId: string; agent: string }[] = [];
-    const subject = harness({ config: moving(), fleet: [limited()], autoMove: mover(moved) });
+    const proposed: MoveProposal[] = [];
+    const subject = harness({
+      config: moving(),
+      fleet: [limited()],
+      unobservedAutoMove: mover(moved, undefined, { proposed }),
+    });
 
     // Act
     await subject.service.run({ force: false });
     const status = await subject.service.status();
 
     // Assert
-    should(moved).deepEqual([{ sessionId: 's1', agent: 'claude-b-wrapper' }]);
+    should(moved).deepEqual([]);
+    should(proposed.map(proposal => [proposal.sessionId, proposal.from, proposal.to])).deepEqual([
+      ['s1', 'claude-a-wrapper', 'claude-b-wrapper'],
+    ]);
     should(subject.state().actions?.[0]).match({
       action: 'failover',
-      outcome: 'done',
+      outcome: 'held',
       actor: 'auto',
-      agent: 'claude-b-wrapper',
       fromAgent: 'claude-a-wrapper',
     });
-    should(status.actionTotals?.find(entry => entry.action === 'failover' && entry.outcome === 'done')).containEql({
-      auto: 1,
+    should(status.actionTotals?.find(entry => entry.action === 'failover' && entry.outcome === 'done')).be.undefined();
+  });
+
+  it('should preserve a committed explanation when a later ferret fails its ledger write', async () => {
+    let memory: AutoMoveMemory = { sessions: {} };
+    let subject: ReturnType<typeof harness>;
+    const autoMove = new WardenAutoMoveService({
+      approvals: async (id, from) => ({
+        open: 0,
+        rejected: true,
+        approval: { askId: 'A-' + id, from, trigger: 'verdict', at: at(-60), rejectedAt: at(-60), rejected: true },
+      }),
+      facts: async () => facts(),
+      agentOf: async () => 'claude-a-wrapper',
+      ownerHold: async () => undefined,
+      blockingJobs: async () => [],
+      stopJobs: async () => ({ stopped: [], survivors: [] }),
+      move: async () => {
+        throw new Error('a veto must never move');
+      },
+      resume: async () => {},
+      propose: async () => {
+        throw new Error('a veto must never re-ask');
+      },
+      notifyOwner: async () => {},
+      emit: async () => {},
+      journal: { record: () => {} },
+      ledger: {
+        read: async () => memory,
+        write: async (next, actions = []) => {
+          if (actions.some(action => action.sessionId === 's2')) throw new Error('later ledger write failed');
+          memory = next;
+          let stored = subject.state();
+          for (const action of actions) stored = recordWardenAction(stored, action);
+          subject.setState(stored);
+        },
+      },
     });
+    subject = harness({
+      config: { ...moving(), layers: { jev: false, llm: false } },
+      fleet: [limited('s1'), limited('s2')],
+      unobservedAutoMove: autoMove,
+    });
+    await subject.service.run({ force: false });
+    const explanations = subject.state().actions?.filter(action => action.detail.includes('your No'));
+    should(explanations).have.length(1);
+    should(explanations?.[0]?.sessionId).equal('s1');
+    should(memory.sessions.s1?.vetoTold).be.a.String();
+    should(memory.sessions.s2?.vetoTold).be.undefined();
   });
 
   it('should move nothing while the setting is off', async () => {
     // Arrange
     const moved: { sessionId: string; agent: string }[] = [];
-    const subject = harness({ config: moving({ enabled: false }), fleet: [limited()], autoMove: mover(moved) });
+    const subject = harness({
+      config: moving({ enabled: false }),
+      fleet: [limited()],
+      unobservedAutoMove: mover(moved),
+    });
 
     // Act
     await subject.service.run({ force: false });
@@ -100,16 +177,20 @@ describe('moving a ferret that hit a limit, in the sweep', () => {
     should(subject.state().actions ?? []).deepEqual([]);
   });
 
-  it('should move a rate-limited ferret when warden.yaml says nothing about moving: it is on by default', async () => {
+  it('should propose a rate-limited ferret’s move when warden.yaml says nothing about moving: it is on by default', async () => {
     // Arrange
-    const moved: { sessionId: string; agent: string }[] = [];
-    const subject = harness({ config: enabled(), fleet: [limited()], autoMove: mover(moved) });
+    const proposed: MoveProposal[] = [];
+    const subject = harness({
+      config: enabled(),
+      fleet: [limited()],
+      unobservedAutoMove: mover([], undefined, { proposed }),
+    });
 
     // Act
     await subject.service.run({ force: false });
 
     // Assert
-    should(moved).deepEqual([{ sessionId: 's1', agent: 'claude-b-wrapper' }]);
+    should(proposed.map(proposal => proposal.to)).deepEqual(['claude-b-wrapper']);
   });
 
   describe('a ferret with nowhere to go, once its limit has reset, with Jev and investigations off', () => {
@@ -130,7 +211,7 @@ describe('moving a ferret that hit a limit, in the sweep', () => {
       const subject = harness({
         config: noJev(),
         fleet: [reset()],
-        autoMove: mover([], alone, { resumed }),
+        unobservedAutoMove: mover([], alone, { resumed }),
       });
 
       // Act
@@ -150,9 +231,13 @@ describe('moving a ferret that hit a limit, in the sweep', () => {
       const resumed = harness({
         config: moving(),
         fleet: [reset()],
-        autoMove: mover([], alone, { resumed: [] }),
+        unobservedAutoMove: mover([], alone, { resumed: [] }),
       });
-      const left = harness({ config: moving({ enabled: false }), fleet: [reset()], autoMove: mover([], alone) });
+      const left = harness({
+        config: moving({ enabled: false }),
+        fleet: [reset()],
+        unobservedAutoMove: mover([], alone),
+      });
 
       // Act
       await resumed.service.run({ force: false });
@@ -169,7 +254,7 @@ describe('moving a ferret that hit a limit, in the sweep', () => {
       const subject = harness({
         config: noJev({ enabled: false }),
         fleet: [reset()],
-        autoMove: mover([], alone, { resumed }),
+        unobservedAutoMove: mover([], alone, { resumed }),
       });
 
       // Act
@@ -181,29 +266,41 @@ describe('moving a ferret that hit a limit, in the sweep', () => {
     });
   });
 
-  it('should move a ferret past its hard budget when asked to, and only when budgets are a trigger', async () => {
+  it('should propose moving a ferret past its hard budget when asked to, and only when budgets are a trigger', async () => {
     // Arrange
-    const moved: { sessionId: string; agent: string }[] = [];
+    const proposedOn: MoveProposal[] = [];
+    const proposedOff: MoveProposal[] = [];
     const running = { ...limited(), state: { status: 'running' as const } };
-    const on = harness({ config: moving(), fleet: [running], autoMove: mover(moved) });
-    const off = harness({ config: moving({ when: ['rate_limited'] }), fleet: [running], autoMove: mover(moved) });
+    const on = harness({
+      config: moving(),
+      fleet: [running],
+      unobservedAutoMove: mover([], undefined, { proposed: proposedOn }),
+    });
+    const off = harness({
+      config: moving({ when: ['rate_limited'] }),
+      fleet: [running],
+      unobservedAutoMove: mover([], undefined, { proposed: proposedOff }),
+    });
 
     // Act
     const yes = await on.service.relocate('s1', 'budget_exceeded');
     const no = await off.service.relocate('s1', 'budget_exceeded');
 
-    // Assert
-    should(yes).be.true();
+    // Assert: nothing left the login, so the budget stop goes on as it was going to.
+    should(yes).be.false();
     should(no).be.false();
-    should(moved).deepEqual([{ sessionId: 's1', agent: 'claude-b-wrapper' }]);
-    should(on.state().actions?.[0]).match({ action: 'failover', outcome: 'done', actor: 'auto' });
+    should(proposedOn.map(proposal => [proposal.trigger, proposal.to])).deepEqual([
+      ['budget_exceeded', 'claude-b-wrapper'],
+    ]);
+    should(proposedOff).deepEqual([]);
+    should(on.state().actions?.[0]).match({ action: 'failover', outcome: 'held', actor: 'auto' });
   });
 
   it('should never move a warden through the budget path', async () => {
     // Arrange
     const moved: { sessionId: string; agent: string }[] = [];
     const warden = { ...limited(), config: { ...limited().config, label: 'fleet-warden' } };
-    const subject = harness({ config: moving(), fleet: [warden], autoMove: mover(moved) });
+    const subject = harness({ config: moving(), fleet: [warden], unobservedAutoMove: mover(moved) });
 
     // Act
     const result = await subject.service.relocate('s1', 'budget_exceeded');
@@ -228,7 +325,7 @@ describe('moving in the sweep when the mover fails', () => {
 
   it('should journal a mover that threw and still finish the sweep', async () => {
     // Arrange
-    const subject = harness({ config: moving(), fleet: [limited()], autoMove: broken() });
+    const subject = harness({ config: moving(), fleet: [limited()], unobservedAutoMove: broken() });
 
     // Act
     await subject.service.run({ force: false });
@@ -249,9 +346,9 @@ describe('moving in the sweep when the mover fails', () => {
       actor: 'auto' as const,
       detail: 'Not moved.',
     };
-    const thrown = harness({ config: moving(), fleet: [limited()], autoMove: broken() });
-    const quiet = harness({ config: moving(), fleet: [limited()], autoMove: broken({}) });
-    const holding = harness({ config: moving(), fleet: [limited()], autoMove: broken({ action: held }) });
+    const thrown = harness({ config: moving(), fleet: [limited()], unobservedAutoMove: broken() });
+    const quiet = harness({ config: moving(), fleet: [limited()], unobservedAutoMove: broken({}) });
+    const holding = harness({ config: moving(), fleet: [limited()], unobservedAutoMove: broken({ action: held }) });
 
     // Act
     const threw = await thrown.service.relocate('s1', 'budget_exceeded');
@@ -290,7 +387,7 @@ describe('moving in the sweep alongside a budget stop', () => {
       },
       relocate: async () => ({ away: true, action: action('s2', 'Moved by the budget stop.') }),
     } as unknown as WardenAutoMoveService;
-    subject = harness({ config: moving(), fleet: [limited('s1'), limited('s2')], autoMove: mover });
+    subject = harness({ config: moving(), fleet: [limited('s1'), limited('s2')], unobservedAutoMove: mover });
 
     // Act
     await subject.service.run({ force: false });
@@ -342,33 +439,50 @@ describe('a MOVE verdict, in the sweep', () => {
       fleet: [stuck()],
       reports: reports(login),
       state: verdict(),
-      autoMove: mover([], fleet),
+      unobservedAutoMove: mover([], fleet),
     });
     await subject.service.run({ force: false });
     return subject;
   };
 
-  it('should move to the login the verdict named when it is ready', async () => {
+  it('should PROPOSE the login the verdict named when it is ready, and run no move', async () => {
+    // Arrange
+    const proposed: MoveProposal[] = [];
+    const subject = harness({
+      config: verdictsOnly(),
+      fleet: [stuck()],
+      reports: reports('claude-b-wrapper'),
+      state: verdict(),
+      unobservedAutoMove: mover([], undefined, { proposed }),
+    });
+
     // Act
-    const subject = await run('claude-b-wrapper');
+    await subject.service.run({ force: false });
 
     // Assert
-    should(subject.remedies).deepEqual([{ action: 'failover', sessionId: 's1', detail: 'claude-b-wrapper' }]);
-    should(subject.state().actions?.[0]).match({ action: 'failover', outcome: 'done', agent: 'claude-b-wrapper' });
+    should(subject.remedies).deepEqual([]);
+    should(proposed.map(proposal => [proposal.trigger, proposal.to])).deepEqual([['verdict', 'claude-b-wrapper']]);
+    should(subject.state().actions?.[0]).match({ action: 'failover', outcome: 'held', agent: 'claude-b-wrapper' });
   });
 
-  it('should move to the best ready login instead when the named one is out of quota, and say so', async () => {
+  it('should propose the best ready login instead when the named one is out of quota, and say so', async () => {
+    // Arrange
+    const proposed: MoveProposal[] = [];
+    const subject = harness({
+      config: verdictsOnly(),
+      fleet: [stuck()],
+      reports: reports('claude-b-wrapper'),
+      state: verdict(),
+      unobservedAutoMove: mover([], three, { proposed }),
+    });
+
     // Act
-    const subject = await run('claude-b-wrapper', three);
+    await subject.service.run({ force: false });
 
     // Assert
-    should(subject.remedies).deepEqual([{ action: 'failover', sessionId: 's1', detail: 'claude-c-wrapper' }]);
-    should(subject.state().actions?.[0]).match({
-      action: 'failover',
-      outcome: 'done',
-      agent: 'claude-c-wrapper',
-      detail: /claude-b-wrapper was turned down \(.*\), so it went to claude-c instead\./,
-    });
+    should(subject.remedies).deepEqual([]);
+    should(proposed.map(proposal => proposal.to)).deepEqual(['claude-c-wrapper']);
+    should(subject.state().actions?.[0]).match({ action: 'failover', outcome: 'held', agent: 'claude-c-wrapper' });
   });
 
   it('should refuse the move, with every reason, when no login can take the ferret', async () => {
@@ -391,29 +505,6 @@ describe('a MOVE verdict, in the sweep', () => {
     });
   });
 
-  it('should name the login it was routed to, and why, when that move is refused', async () => {
-    // Arrange
-    const subject = harness({
-      config: verdictsOnly(),
-      fleet: [stuck()],
-      reports: reports('claude-b-wrapper'),
-      state: verdict(),
-      autoMove: mover([], three),
-      remedyFails: 'failover',
-    });
-
-    // Act
-    await subject.service.run({ force: false });
-
-    // Assert
-    should(subject.state().actions?.[0]).match({
-      action: 'failover',
-      outcome: 'failed',
-      agent: 'claude-c-wrapper',
-      detail: /\(claude-c-wrapper\) did not take: failover refused\. claude-b-wrapper was turned down/,
-    });
-  });
-
   describe('and what the owner has open', () => {
     const verdictOn = (autoMove: WardenAutoMoveService) =>
       harness({
@@ -421,7 +512,7 @@ describe('a MOVE verdict, in the sweep', () => {
         fleet: [stuck()],
         reports: reports('claude-b-wrapper'),
         state: verdict(),
-        autoMove,
+        unobservedAutoMove: autoMove,
       });
 
     it('should not move a ferret the owner has something open on, and say why', async () => {
@@ -468,29 +559,10 @@ describe('a MOVE verdict, in the sweep', () => {
       });
     });
 
-    it('should not move a ferret a card was opened on while the logins were being read', async () => {
-      // Arrange: no hold when the verdict is first checked; one by the time the facts have been read.
-      let open = false;
-      const subject = verdictOn(
-        mover([], undefined, {
-          facts: () => {
-            open = true;
-          },
-          hold: () => (open ? 'a card opened' : undefined),
-        }),
-      );
-
-      // Act
-      await subject.service.run({ force: false });
-
-      // Assert
-      should(subject.remedies).deepEqual([]);
-      should(subject.state().actions?.[0]).match({ outcome: 'failed', detail: /not moved: a card opened/ });
-    });
-
-    it('should count every verdict move toward the hourly cap, so contrary verdicts cannot bounce a ferret', async () => {
+    it('should ask once for the same verdict move, however many sweeps repeat the verdict', async () => {
       // Arrange: one service and one ledger across two sweeps, each with its own MOVE verdict for the same ferret.
-      const service = mover([], undefined, { ledger: { value: undefined } });
+      const proposed: MoveProposal[] = [];
+      const service = mover([], undefined, { ledger: { value: undefined }, proposed });
       const first = verdictOn(service);
       const second = verdictOn(service);
 
@@ -498,10 +570,14 @@ describe('a MOVE verdict, in the sweep', () => {
       await first.service.run({ force: false });
       await second.service.run({ force: false });
 
-      // Assert: the default allows one move an hour.
-      should(first.remedies).deepEqual([{ action: 'failover', sessionId: 's1', detail: 'claude-b-wrapper' }]);
+      // Assert: ONE approval; the second verdict is a failed act that says the owner was already asked.
+      should(proposed).have.length(1);
+      should(first.remedies).deepEqual([]);
       should(second.remedies).deepEqual([]);
-      should(second.state().actions?.[0]).match({ outcome: 'failed', detail: /already moved once in the last hour/ });
+      should(second.state().actions?.[0]).match({
+        outcome: 'failed',
+        detail: /you were already asked about moving it off claude-a-wrapper/,
+      });
     });
   });
 
@@ -513,7 +589,7 @@ describe('a MOVE verdict, in the sweep', () => {
       fleet: [{ ...nameless, config: { ...nameless.config, agent: undefined, harness: undefined } }],
       reports: reports('claude-b-wrapper'),
       state: verdict(),
-      autoMove: mover([]),
+      unobservedAutoMove: mover([]),
     });
 
     // Act
@@ -530,7 +606,7 @@ describe('a MOVE verdict, in the sweep', () => {
     const subject = harness({
       config: verdictsOnly(),
       fleet: [{ ...flagged, config: { ...flagged.config, agent: 'claude-a-wrapper', harness: 'claude' } }],
-      autoMove: mover([], three),
+      unobservedAutoMove: mover([], three),
     });
 
     // Act

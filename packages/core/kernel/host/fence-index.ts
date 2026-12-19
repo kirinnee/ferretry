@@ -94,11 +94,12 @@ export const identityKey = (identity: { readonly device: bigint; readonly inode:
   `${identity.device}:${identity.inode}`;
 
 /** One private place of the home: where it was found, and the key of what is there. */
-interface IndexedPlace {
+export interface IndexedPlace {
   readonly path: string;
   readonly key: string;
   readonly device: bigint;
   readonly inode: bigint;
+  readonly birthNs?: bigint;
 }
 
 /**
@@ -129,9 +130,18 @@ export interface PrivateSnapshot {
   readonly truncated: readonly string[];
   /** The same trees with their device: what the guard refuses wholesale, because it cannot prove an entry there is public. */
   readonly closed: readonly ClosedTree[];
+  /** The devices whose folders an overlay renumbers (`fence-overlay.ts`): a walk through a folder on one is refused, never a file. */
+  readonly unpinnable?: ReadonlySet<bigint>;
   /** Each place that reached its budget, with its limit and how many places were indexed: what is announced. */
   readonly budgets: readonly PlaceBudget[];
+  readonly departed?: ReadonlyMap<string, IndexedPlace>;
+  readonly departedClosed?: ReadonlySet<bigint>;
 }
+
+/** Successful index observations; filesystem timestamp uncertainty still requires a new look on every open. */
+const OBSERVED = new WeakMap<PrivateSnapshot, bigint>();
+export const newerThanSnapshot = (snapshot: PrivateSnapshot, identity: FileIdentity): boolean =>
+  racyAt(identity, OBSERVED.get(snapshot) ?? 0n);
 
 /** What a private place is declared as, relative to the home: a path, with at most one `*` meaning "each member". */
 export interface IndexInput {
@@ -213,13 +223,16 @@ const resting = (record: FolderRecord, now: bigint): boolean => record.restFrom 
 
 /** Whether two answers are the same file: nothing there either time, or the same device, inode and kind. */
 const sameFile = (a: FileIdentity | undefined, b: FileIdentity | undefined): boolean =>
-  a === undefined || b === undefined ? a === b : a.device === b.device && a.inode === b.inode && a.kind === b.kind;
+  a === undefined || b === undefined
+    ? a === b
+    : a.device === b.device && a.inode === b.inode && a.kind === b.kind && a.birthNs === b.birthNs;
 
 const placeOf = (path: string, identity: FileIdentity): IndexedPlace => ({
   path,
   key: identityKey(identity),
   device: identity.device,
   inode: identity.inode,
+  ...(identity.birthNs === undefined ? {} : { birthNs: identity.birthNs }),
 });
 
 interface Budget {
@@ -275,6 +288,7 @@ async function build(
   memory: Memory,
   wall: () => bigint,
   previous: PrivateSnapshot | undefined,
+  unpinnable?: () => Promise<ReadonlySet<bigint>>,
 ): Promise<PrivateSnapshot> {
   const coldNs = BigInt(Math.floor(bounds.coldAfterMs ?? COLD_AFTER_MS)) * 1_000_000n;
   const batchAt = wall();
@@ -469,13 +483,20 @@ async function build(
   // What this scan did not visit is no longer watched; a failed scan (a throw above) keeps what it learned.
   for (const folder of memory.records.keys()) if (!visited.has(folder)) memory.records.delete(folder);
   memory.dirty = false;
+  // The devices whose FOLDERS keep no inode number (fence-overlay.ts): kept apart from `closed` (a budget closure judges the
+  // leaf only), so the doors judge every folder of a walk by them. No budget is spent and nothing is truncated.
+  const unpinned = (await unpinnable?.()) ?? new Set<bigint>();
   const same =
     previous !== undefined &&
     previous.places.length === places.length &&
-    previous.places.every((place, at) => place.path === places[at]?.path && place.key === places[at]?.key) &&
+    previous.places.every(
+      (place, at) =>
+        place.path === places[at]?.path && place.key === places[at]?.key && place.birthNs === places[at]?.birthNs,
+    ) &&
     previous.truncated.join('\0') === truncated.join('\0') &&
     previous.closed.every((tree, at) => sameDevices(tree.devices, closed[at]?.devices)) &&
     previous.closed.length === closed.length &&
+    sameDevices(previous.unpinnable ?? new Set<bigint>(), unpinned) &&
     previous.budgets.every((one, at) => one.indexed === budgets[at]?.indexed && one.limit === budgets[at]?.limit);
   // A snapshot that came out the same is the same one: what is built from it is not built again.
   if (same) return previous;
@@ -486,6 +507,7 @@ async function build(
     },
     truncated,
     closed,
+    unpinnable: unpinned,
     budgets,
   };
 }
@@ -525,6 +547,17 @@ export interface IndexOptions {
   readonly bounds?: IndexBounds;
   /** The wall clock in nanoseconds, to tell a change that is too recent to trust from one that is not. */
   readonly wall?: () => bigint;
+  /** The devices whose folders cannot be pinned by identity (`fence-overlay.ts`): judged on every folder of a walk, asked once per scan. */
+  readonly unpinnable?: () => Promise<ReadonlySet<bigint>>;
+  readonly departed?: {
+    hold(
+      places: readonly IndexedPlace[],
+      declarations: readonly string[],
+    ): Promise<{
+      readonly departed: ReadonlyMap<string, IndexedPlace>;
+      readonly closed: ReadonlySet<bigint>;
+    }>;
+  };
 }
 
 /** What is truncated, as one comparable text: the places and their limits. */
@@ -558,7 +591,29 @@ export function privateIndexOf(fs: HostFs, real: string, input: IndexInput, opti
   const refresh = async (): Promise<PrivateSnapshot> => {
     if (kept !== undefined && now() - lookedAt < recheckMs) return kept;
     const started = now();
-    kept = await build(fs, real, input, bounds, memory, wall, kept);
+    const observed = wall();
+    const built = await build(fs, real, input, bounds, memory, wall, kept, options.unpinnable);
+    if (built !== kept && options.departed !== undefined) {
+      try {
+        const history = await options.departed.hold(built.places, input.private);
+        kept = {
+          ...built,
+          departed: history.departed,
+          departedClosed: history.closed,
+          budgets:
+            history.closed.size === 0
+              ? built.budgets
+              : [
+                  ...built.budgets,
+                  { path: join(real, 'state/kernel/fence-departed.json'), limit: 65_536, indexed: 65_536 },
+                ],
+        };
+      } catch (error) {
+        memory.dirty = true;
+        throw error;
+      }
+    } else kept = built;
+    OBSERVED.set(kept, observed);
     lookedAt = started;
     // Once per transition: a truncation that persists is not announced again; a place that fits again is.
     const text = budgetsText(kept.budgets);

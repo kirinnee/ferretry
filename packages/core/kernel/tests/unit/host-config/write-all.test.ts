@@ -75,6 +75,28 @@ const TIGHTEN: readonly ConfigWriteAllDocument[] = [
 ];
 
 describe('writeAll: all or none', () => {
+  test('NN2 an optional secret reference holds the whole set and grants no name', async () => {
+    const h = harness();
+    await h.start();
+    const before = new Map(h.base.snapshot());
+    const outcome = await h.port.writeAll([
+      { def: updatesDef, edit: 'limit: 3\n' },
+      { def: loginsDef, name: 'a', edit: { patch: { model: '${secret?:SYNTHETIC_OTHER}' } } },
+    ]);
+    expect(outcome.kind).toBe('held');
+    expect(outcome).toMatchObject({
+      held: [
+        {
+          path: 'logins/a.yaml',
+          sentences: ['names the secret SYNTHETIC_OTHER, which only the owner may add to a configuration'],
+        },
+      ],
+    });
+    expect(h.asked).toEqual([]);
+    expect(new Map(h.base.snapshot())).toEqual(before);
+    expect([...h.files.secretReferences('p')]).not.toContain('SYNTHETIC_OTHER');
+  });
+
   test('a set that checks is written whole: every file in effect, every record moved, no intent record left', async () => {
     const h = harness();
     await h.start();

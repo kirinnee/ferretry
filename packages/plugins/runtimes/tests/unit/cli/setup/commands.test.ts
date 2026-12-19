@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { renderHarnessScan, renderScan } from '../../../../cli/lib/setup/commands.ts';
+import manifest from '../../../../manifest.ts';
 import { authorityOf, fakeWorld, machine, runVerb, scan } from '../fleet/account-fakes.ts';
 
 const bothInstalled = () =>
@@ -39,7 +40,7 @@ describe('renderHarnessScan', () => {
       .and.match(/4 setting\(s\), 1 hook\(s\)/);
     should(text)
       .match(/MCP servers: github/)
-      .and.match(/Skills: pr-review/);
+      .and.match(/Skills: 1 found \(an import would take: pr-review\)/);
     should(text).match(/never copied as text: env\.ANTHROPIC_API_KEY/);
     should(text)
       .match(/Command not found on this machine: uvx/)
@@ -51,11 +52,51 @@ describe('renderHarnessScan', () => {
   });
 });
 
+describe('renderHarnessScan skills line', () => {
+  const base = scan().harnesses[0] as never as Parameters<typeof renderHarnessScan>[0];
+  const refusal = (item: string) =>
+    `Skill "${item}" at /home/x/.claude/skills/${item} could not be read (a link: it leads to nothing).`;
+
+  it('should count the skills that were refused, and never say a found skill was synced', () => {
+    const text = renderHarnessScan({ ...base, skills: ['plain'], problems: [refusal('a'), refusal('b')] });
+    should(text).match(/Skills: 1 found \(an import would take: plain\); 2 refused \(see the Problem lines below\)/);
+  });
+
+  it('should say none found when every skill was refused, and just none when there are none', () => {
+    should(renderHarnessScan({ ...base, skills: [], problems: [refusal('a')] })).match(/Skills: none found; 1 refused/);
+    should(renderHarnessScan({ ...base, skills: [], problems: [] })).match(/Skills: none$/mu);
+  });
+});
+
+describe('runtime scan', () => {
+  it('should name the machine install verb of this binary beside the command for a missing tool', async () => {
+    const world = fakeWorld({ interactive: false });
+    await runVerb(world, 'runtime scan', []);
+    should(world.out.text('report')).match(/, or: fz machine install codex\b/);
+  });
+});
+
+describe('runtime add and link help', () => {
+  const helpOf = (name: string): string => {
+    const found = manifest.actions.cli.find(candidate => candidate.verb === name);
+    if (found === undefined) throw new Error(`no verb ${name}`);
+    return JSON.stringify([found.summary, found.args, found.options]);
+  };
+
+  it('should name no harness: the tools come from runtime scan, not from this text', () => {
+    for (const name of ['runtime add', 'runtime link']) {
+      should(helpOf(name)).not.match(/claude|codex/iu);
+    }
+  });
+});
+
 describe('renderScan', () => {
   it('should show each tool found, the one that is missing, and the runtime an import would make', () => {
-    const text = renderScan(scan());
+    const text = renderScan(scan(), 'fz');
     should(text).match(/^Claude Code\n {2}Your login: signed in as you@example\.com/);
-    should(text).match(/Codex is not installed; install it with: npm i -g @openai\/codex/);
+    should(text).match(
+      /Codex is not installed; install it with: npm i -g @openai\/codex, or: fz machine install codex/,
+    );
     should(text).match(/An import would create:\n {2}claude-default {2}\(Claude Code, profile default\)/);
     should(text).not.match(/not possible/);
   });
@@ -78,8 +119,52 @@ describe('renderScan', () => {
         harnesses: [],
         runtimes: [],
       }),
+      'fz',
     );
     should(text).equal('Codex is not installed; No package manager was found. Install it by hand with: npm i -g x');
+  });
+
+  it('should end a reason that has no full stop before it hands over the manual command', () => {
+    const text = renderScan(
+      scan({
+        tools: [
+          {
+            harness: 'codex',
+            label: 'Codex',
+            installed: false,
+            install: { kind: 'no-package-manager', reason: 'install npm first', manualCommand: 'codex' },
+          },
+        ],
+        harnesses: [],
+        runtimes: [],
+      }),
+      'fz',
+    );
+    should(text).equal('Codex is not installed; install npm first. Install it by hand with: codex');
+  });
+
+  it('should say a tool with no known install step once, with no command to type', () => {
+    const text = renderScan(
+      scan({
+        tools: [
+          {
+            harness: 'antigravity',
+            label: 'Antigravity',
+            installed: false,
+            install: {
+              kind: 'no-package-manager',
+              reason: 'Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.',
+            },
+          },
+        ],
+        harnesses: [],
+        runtimes: [],
+      }),
+      'fz',
+    );
+    should(text).equal(
+      'Antigravity is not installed. Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.',
+    );
   });
 
   it('should say what changed since the last import, what is a duplicate, and why an import is not possible', () => {
@@ -90,6 +175,7 @@ describe('renderScan', () => {
         notes: [{ harness: 'claude-code', text: 'CLAUDE.md and AGENTS.md match.' }],
         importing: { available: false, reason: 'Account changes are switched off.' },
       }),
+      'fz',
     );
     should(text)
       .match(/mine already uses that Claude Code login and profile, so no new runtime would be added\./)
@@ -127,6 +213,21 @@ describe('runtime link', () => {
       include: ['codex'],
       names: { codex: 'codex-smoke' },
     });
+  });
+
+  it('should take --only skills into the change, and refuse any other part', async () => {
+    const present = () => ({ gateway: { scan: () => ({ ...bothInstalled(), format: 'present' as const }) } });
+    const world = fakeWorld({ interactive: false, ...present() });
+    await runVerb(world, 'runtime link', ['claude'], { only: 'skills' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'setup.import',
+      include: ['claude-code'],
+      only: 'skills',
+    });
+    const refused = fakeWorld({ interactive: false, ...present() });
+    await should(runVerb(refused, 'runtime link', ['claude'], { only: 'settings' })).be.rejectedWith(
+      /--only takes `skills`/,
+    );
   });
 
   it('should name the sign-in that a login which is not signed in still needs', async () => {

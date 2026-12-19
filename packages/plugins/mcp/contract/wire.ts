@@ -11,8 +11,10 @@
  * (`claude` → `claude-code`, the plugin id), the env grammar and the secure-URL rule of the fleet's component schema.
  */
 import { z } from 'zod';
-import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
+import { RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
+import { McpApproveTrustSchema, McpTrustScopeSchema } from './trust-wire.ts';
+import { McpWrapperStatusSchema } from './wrapper.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -59,7 +61,18 @@ export type McpOAuthFlow = z.infer<typeof McpOAuthFlowSchema>;
 export const McpOAuthStateSchema = z.enum(['signed-in', 'expired', 'needs-sign-in']);
 export type McpOAuthState = z.infer<typeof McpOAuthStateSchema>;
 
-/** No field here can carry a token in either direction (S174). `secrets` lists NAMES only. */
+/** Where a sign-in's server is declared, for the Sign-ins list: `name` is the repo for `repo`. */
+export const McpOAuthOriginSchema = z.strictObject({
+  kind: z.enum(['global', 'personal', 'repo']),
+  name: z.string().min(1).max(256).optional(),
+});
+export type McpOAuthOrigin = z.infer<typeof McpOAuthOriginSchema>;
+
+/**
+ * No field here can carry a token in either direction (S174). `secrets` lists NAMES only. `renewable` is whether a
+ * renewal can run without a browser (the Refresh button); `lastRenewError` is why the last renewal failed, in a few
+ * fixed words (never a provider's text), and is gone once one succeeds.
+ */
 export const McpOAuthConnectionSchema = z.strictObject({
   component: z.string().min(1).max(256),
   state: McpOAuthStateSchema,
@@ -67,8 +80,12 @@ export const McpOAuthConnectionSchema = z.strictObject({
   signedInAt: z.iso.datetime({ offset: true }).optional(),
   expiresAt: z.iso.datetime({ offset: true }).optional(),
   renewable: z.boolean(),
+  lastRenewError: z.string().min(1).max(128).optional(),
+  origin: McpOAuthOriginSchema,
   scope: z.string().max(2048).optional(),
   secrets: z.array(SecretNameSchema).readonly(),
+  /** The server's wrapper (the process that holds its token), once one has been started: running, or parked with the reason. */
+  wrapper: McpWrapperStatusSchema.optional(),
 });
 export type McpOAuthConnection = z.infer<typeof McpOAuthConnectionSchema>;
 
@@ -82,6 +99,13 @@ export const McpOAuthCompletionSchema = z.strictObject({
   connection: McpOAuthConnectionSchema,
 });
 export type McpOAuthCompletion = z.infer<typeof McpOAuthCompletionSchema>;
+
+/** What a press of Refresh did: `renewed` a token, `failed` (the connection says why), or `skipped` (it ended meanwhile). */
+export const McpOAuthRefreshOutcomeSchema = z.enum(['renewed', 'failed', 'skipped']);
+export type McpOAuthRefreshOutcome = z.infer<typeof McpOAuthRefreshOutcomeSchema>;
+
+export const McpOAuthRefreshedSchema = McpOAuthCompletionSchema.extend({ outcome: McpOAuthRefreshOutcomeSchema });
+export type McpOAuthRefreshed = z.infer<typeof McpOAuthRefreshedSchema>;
 
 export const McpOAuthSignedOutSchema = z.strictObject({
   component: z.string().min(1).max(256),
@@ -113,6 +137,8 @@ export type McpApproval = z.infer<typeof McpApprovalSchema>;
 export const McpRuntimeUseSchema = z.strictObject({
   runtime: z.string().min(1),
   approval: McpApprovalSchema.optional(),
+  /** `pending` only because the folder was never trusted: the server IS approved in the project's settings. */
+  awaitingTrust: z.literal(true).optional(),
 });
 export type McpRuntimeUse = z.infer<typeof McpRuntimeUseSchema>;
 
@@ -124,12 +150,30 @@ export const McpSignInTargetSchema = z.strictObject({
 });
 export type McpSignInTarget = z.infer<typeof McpSignInTargetSchema>;
 
+/**
+ * Where a catalog server comes from (REG-W1, docs/mcp-scopes.md › The merged catalog): `global` (this machine, every ferret),
+ * `personal` (this machine, carried by a profile) or `repo` (a file committed in one repository of the ferret's project,
+ * named by `repo`). Shown on every row as `global`, `personal` or `repo: <name>`.
+ */
+export const McpOriginSchema = z.strictObject({
+  layer: z.enum(['global', 'personal', 'repo']),
+  repo: z.string().min(1).max(256).optional(),
+});
+export type McpOrigin = z.infer<typeof McpOriginSchema>;
+
+/** What each of the two on/off switches says for one row: `undefined` when nobody set it (then the server is on). */
+export const McpSwitchesSchema = z.strictObject({
+  ferret: z.boolean().optional(),
+  project: z.boolean().optional(),
+});
+export type McpSwitches = z.infer<typeof McpSwitchesSchema>;
+
 /** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is an address without its query, or a program without its arguments. */
 export const McpInventoryServerSchema = z.strictObject({
   id: z.string().min(1).max(128),
   name: z.string().min(1).max(256),
   scope: McpScopeSchema,
-  harness: HarnessKeySchema,
+  harness: RecordedHarnessKeySchema,
   transport: McpTransportSchema,
   target: z.string().max(2048),
   source: z.string().max(4096).optional(),
@@ -138,6 +182,14 @@ export const McpInventoryServerSchema = z.strictObject({
   shadowedBy: McpScopeSchema.optional(),
   signIn: McpSignInTargetSchema.optional(),
   connection: McpOAuthConnectionSchema.optional(),
+  /** A catalog row only: where the server comes from. */
+  origin: McpOriginSchema.optional(),
+  /** A catalog row only: why the ferret does not get it ("hidden by repo: infra", "same server as personal: aws"). */
+  hidden: z.string().min(1).max(512).optional(),
+  /** A catalog row only: whether the ferret gets it (off by a switch, hidden or not yet approved: false). */
+  enabled: z.boolean().optional(),
+  /** A catalog row only: the on/off switches, so a screen can offer the opposite. */
+  switches: McpSwitchesSchema.optional(),
 });
 export type McpInventoryServer = z.infer<typeof McpInventoryServerSchema>;
 
@@ -190,6 +242,10 @@ export const SESSION_MCP_PROJECT_FILE = '.mcp.json';
 
 export const SessionMcpScopeSchema = z.enum(['project', 'login']);
 export type SessionMcpScope = z.infer<typeof SessionMcpScopeSchema>;
+
+/** What a machine add says when the address could not be looked at: it is added as typed, and the sign-in stays a choice. */
+export const MCP_UNREACHABLE_NOTE =
+  'Ferretry could not reach this address to see whether it signs in, so it is added as typed. If it needs a sign-in, use Sign in on its row.';
 
 export const SessionMcpNameSchema = z
   .string()
@@ -261,6 +317,22 @@ export const SessionMcpPreviewSchema = z.discriminatedUnion('scope', [
 ]);
 export type SessionMcpPreview = z.infer<typeof SessionMcpPreviewSchema>;
 
+/**
+ * A MACHINE add (`POST /v1/mcp/servers`): no ferret, no scope word in the path's body. Its own pair of schemas, not a
+ * member of the per-ferret unions above, because the per-ferret form still reads those as two scopes.
+ */
+export const SessionMcpMachinePreviewSchema = z.strictObject({
+  scope: z.literal('machine'),
+  replaces: z.boolean(),
+  /** Every ferret this daemon knows: each picks the server up the next time it starts. */
+  ferrets: z.number().int().nonnegative(),
+  /** The address answered like a server that needs a sign-in (a 401 or a WWW-Authenticate challenge), or the person said so. */
+  oauth: z.boolean(),
+  /** Present when the one look at the address got no answer: the server is added as typed, and this says so (never silently). */
+  note: z.string().min(1).optional(),
+});
+export type SessionMcpMachinePreview = z.infer<typeof SessionMcpMachinePreviewSchema>;
+
 export const SessionMcpAddedSchema = z.discriminatedUnion('scope', [
   z.strictObject({
     scope: z.literal('project'),
@@ -276,6 +348,16 @@ export const SessionMcpAddedSchema = z.discriminatedUnion('scope', [
   }),
 ]);
 export type SessionMcpAdded = z.infer<typeof SessionMcpAddedSchema>;
+
+export const SessionMcpMachineAddedSchema = z.strictObject({
+  scope: z.literal('machine'),
+  name: SessionMcpNameSchema,
+  /** The server signs in through Ferretry: sign in next (the sign-in routes); no ferret carries it before then. */
+  oauth: z.boolean(),
+  /** Present when the address could not be looked at, so it was added as typed (same sentence as the preview). */
+  note: z.string().min(1).optional(),
+});
+export type SessionMcpMachineAdded = z.infer<typeof SessionMcpMachineAddedSchema>;
 
 export const SessionMcpProjectServerSchema = z.strictObject({
   name: z.string().min(1),
@@ -295,6 +377,84 @@ export const SessionMcpListingSchema = z.strictObject({
   projectUnavailable: z.string().min(1).optional(),
 });
 export type SessionMcpListing = z.infer<typeof SessionMcpListingSchema>;
+
+// ─── on/off per project and per ferret (REG-W1) ─────────────────────────────────────────────────────────────────
+
+/** `POST /v1/ferrets/:ferretId/mcp/servers/switch`: a row's id, which switch, and its new value (`null` clears it). */
+export const McpSwitchRequestSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  scope: z.enum(['ferret', 'project']),
+  on: z.boolean().nullable(),
+});
+export type McpSwitchRequest = z.infer<typeof McpSwitchRequestSchema>;
+
+export const McpSwitchedSchema = z.strictObject({
+  name: z.string().min(1).max(256),
+  switches: McpSwitchesSchema,
+  enabled: z.boolean(),
+});
+export type McpSwitched = z.infer<typeof McpSwitchedSchema>;
+
+// ─── approving one repo server (owner !A676, generalised to every harness by REG-W1) ─────────────────────────────── ──────────────────────────────────────────────────────────────────
+
+/** Which server: its inventory id, as a check names it (the daemon derives the project folder, never the client). */
+export const McpApprovePreviewRequestSchema = z.strictObject({ id: z.string().min(1).max(128) });
+export type McpApprovePreviewRequest = z.infer<typeof McpApprovePreviewRequestSchema>;
+
+/**
+ * What approving would let run: the program and its arguments, or the address WITHOUT its query, and the NAMES of the
+ * variables and headers it carries (never a value, bar the loader variables). `digest` is a SHA-256 of the WHOLE `.mcp.json`
+ * entry, values included (never shown): the approval carries it back and is refused when the entry reads differently now.
+ */
+export const McpApprovePreviewSchema = z.strictObject({
+  name: z.string().min(1).max(256),
+  transport: McpTransportSchema,
+  command: z.string().max(4096).optional(),
+  args: z.array(z.string().max(4096)).max(256).readonly().optional(),
+  url: z.string().max(2048).optional(),
+  urlHasQuery: z.boolean().optional(),
+  envNames: z.array(z.string().max(256)).max(256).readonly(),
+  headerNames: z.array(z.string().max(256)).max(256).readonly(),
+  /** The environment variables the entry reads (`${NAME}` in a header or value, a bearer variable): names only, so a person sees what it could pick up. */
+  variableNames: z.array(z.string().max(256)).max(256).readonly(),
+  /** An http or sse entry's `headersHelper`: a shell command Claude Code runs, shown in full. */
+  headersHelper: z.string().max(4096).optional(),
+  /** The variables that change how a program loads (PATH, NODE_OPTIONS, LD_*…): their VALUES, because a value there runs code. */
+  loaderEnv: z
+    .array(z.strictObject({ name: z.string().max(256), value: z.string().max(4096) }))
+    .max(256)
+    .readonly(),
+  /** One sentence the confirm step shows when the Vault's masking changed part of what runs. */
+  warning: z.string().max(512).optional(),
+  /** The project folder the approval is for. */
+  root: z.string().min(1),
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  /** Which repository this is and which scopes of trust the tap offers (docs/mcp-scopes.md › Trust scopes). */
+  trust: McpApproveTrustSchema,
+});
+export type McpApprovePreview = z.infer<typeof McpApprovePreviewSchema>;
+
+export const McpApproveRequestSchema = McpApprovePreviewRequestSchema.extend({
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  /** How wide the approval is. Left out, the approval goes into the scope that already covers this repository (refused when none does). */
+  scope: McpTrustScopeSchema.optional(),
+  /** Whether the approved digest is good in the scope's other branches, worktrees and clones. Left out: on. */
+  rides: z.boolean().optional(),
+});
+export type McpApproveRequest = z.infer<typeof McpApproveRequestSchema>;
+
+/** The answer after the write: where the server stands now (`awaitingTrust`: approved, but Claude still asks to trust the folder). */
+export const McpApprovedSchema = z.strictObject({
+  name: z.string().min(1).max(256),
+  approval: McpApprovalSchema,
+  awaitingTrust: z.boolean(),
+  changed: z.boolean(),
+  /** The scope the approval went into. */
+  scope: McpTrustScopeSchema,
+  /** The organization scope only: adding an organization to the allowlist waits for the owner's confirm, so nothing runs yet. */
+  orgHeld: z.boolean().optional(),
+});
+export type McpApproved = z.infer<typeof McpApprovedSchema>;
 
 // ─── config: config/mcp/<name>.yaml (today's McpComponentSchema) ─────────────────────────────────────────────────
 
@@ -381,8 +541,10 @@ export const McpItemSchema = z
     env: McpEnvSchema.optional(),
     url: z.url().optional(),
     auth: z.literal('oauth').optional(),
+    /** On for EVERY runtime of this machine at launch, whatever its profile stack names (a profile cannot subtract it). */
+    everywhere: z.literal(true).optional(),
     oauth: McpOAuthClientSchema.optional(),
-    harness: HarnessKeySchema.optional(),
+    harness: RecordedHarnessKeySchema.optional(),
     clonedFrom: NonEmptyString.optional(),
     clonedFromDaemon: NonEmptyString.optional(),
     clonedFromKey: NonEmptyString.optional(),

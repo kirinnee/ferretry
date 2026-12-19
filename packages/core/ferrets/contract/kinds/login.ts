@@ -56,6 +56,8 @@ export interface LoginKind {
    * spends a single-use token, and the harness renews its own file in place.
    */
   credential?(login: string, harness: HarnessKey): Promise<LoginCredentialAnswer>;
+  /** A harness hinted this login may have ended (a `login-ended` dialog): Logins reads its file soon (single-flight, 30 s floor). Only that read decides; the hint never does. */
+  hintEnded?(login: string): void;
 }
 
 /**

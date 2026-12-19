@@ -1,11 +1,63 @@
 import { describe, expect, it } from 'bun:test';
 import { StrictMode } from 'react';
 
-import { PairScanner } from '../../../../app/features/pairing/pair-scanner.tsx';
+import { ChoiceCards, type ChoiceOption } from '@ferretry/app';
+import { type PairScannerOptions, usePairScanner } from '../../../../app/features/pairing/pair-scanner.tsx';
 import { DevicePermissionsContext } from '../../../../app/hooks/use-device-permissions.ts';
 import { NO_QR_IN_IMAGE, QrImageError } from '../../../../app/features/pairing/qr-image.ts';
 import { type QrPreview, type QrScanHost, ScanError } from '../../../../app/lib/pair-scan.ts';
 import { interact, mount, must } from '../../../support/app/dom.ts';
+
+/**
+ * The hook behind the page's footer, drawn the way the page's three ways used to be: a test harness over the REAL hook
+ * (the page itself draws its buttons in the step frame's footer, which is covered by `pairing-screen.test.tsx`).
+ */
+function PairScanner({
+  pasteOpen,
+  onPaste,
+  ...options
+}: PairScannerOptions & { readonly pasteOpen: boolean; readonly onPaste: () => void }) {
+  const scanner = usePairScanner(options);
+  const ways: readonly ChoiceOption[] = [
+    { id: 'scan', title: 'Scan QR code', disabled: !scanner.canScan },
+    { id: 'upload', title: scanner.reading ? 'Reading…' : 'Upload a QR image', disabled: scanner.reading },
+    { id: 'paste', title: 'Paste a link' },
+  ];
+  return (
+    <div>
+      {scanner.view}
+      {scanner.scanning ? (
+        <button type="button" onClick={scanner.stop}>
+          Stop scanning
+        </button>
+      ) : (
+        // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: a test harness reading a click that raises no change
+        <div
+          data-pair-ways=""
+          onClick={event => {
+            // A re-choice of the chosen card raises no change, so it is read from the click.
+            if (event.target instanceof Element && event.target.closest('[data-choice="paste"]') !== null)
+              scanner.cancelRead();
+          }}
+        >
+          <ChoiceCards
+            label="Ways to read the pairing code"
+            value={pasteOpen ? 'paste' : null}
+            options={ways}
+            onChange={id => {
+              if (id === 'scan') scanner.start();
+              else if (id === 'upload') scanner.pickImage();
+              else {
+                scanner.cancelRead();
+                onPaste();
+              }
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
 const never: QrScanHost = { supported: true, scan: async () => await new Promise<string>(() => {}) };
 

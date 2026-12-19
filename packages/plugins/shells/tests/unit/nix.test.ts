@@ -115,3 +115,24 @@ test('prefetch cannot replace invalid metadata hashes or invent a missing revisi
     expect(calls).toHaveLength(1);
   }
 });
+
+describe('nix run by the path the locator found', () => {
+  test('every call runs that absolute path, asked again each time (a nix installed later is used at once)', async () => {
+    const calls: string[] = [];
+    const spawn = {
+      run: async (program: string) => {
+        calls.push(program);
+        return out(program === 'nix' ? '' : 'nix (Nix) 2.24.1\n', program === 'nix' ? 1 : 0);
+      },
+    } as unknown as SpawnPort;
+    let found = 'nix';
+    const tool = nixTool(spawn, async () => found);
+
+    expect((await tool.facts()).present).toBe(false);
+    found = '/nix/var/nix/profiles/default/bin/nix';
+    expect(await tool.facts()).toEqual({ present: true, version: '2.24.1', path: found });
+    await tool.devEnv(['print-dev-env']);
+
+    expect(calls).toEqual(['nix', found, found]);
+  });
+});

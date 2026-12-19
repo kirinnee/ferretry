@@ -1,9 +1,10 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { StrictMode } from 'react';
 
 import { PairingScreen } from '../../../../app/features/pairing/pairing-screen.tsx';
 import { DeviceKeyUnsupportedError, UNSUPPORTED_DEVICE_KEY_SENTENCE } from '../../../../app/lib/device-keys.ts';
-import type { QrScanHost } from '../../../../app/lib/pair-scan.ts';
+import { type QrScanHost, ScanError } from '../../../../app/lib/pair-scan.ts';
+import { dismissPairedToast, takePairedToast } from '../../../../app/lib/paired-toast.ts';
 import type { PairingArrival, PairingSeed } from '../../../../app/lib/pairing.ts';
 import { daemonConnection, RelayPairingRefusedError } from '../../../../app/shell-pairing.ts';
 import { interact, mount, must } from '../../../support/app/dom.ts';
@@ -28,6 +29,12 @@ const records = [
   { ...gamma, pairedAt: 1, lastSelectedAt: 0 },
 ] as const;
 
+// Each test starts with no toast left over from the one before.
+beforeEach(() => {
+  dismissPairedToast();
+  globalThis.sessionStorage?.clear();
+});
+
 const LINK =
   'https://pwa.example.test/pair#v1;url=https%3A%2F%2Fdaemon.example.test;code=7F3K-Q2ND;fp=fy_daemon_ddddddddddddddddddddddddddddddddddddddddddd';
 const SEED: PairingSeed = { daemonUrl: 'https://daemon.example.test', daemonId: 'daemon-a', code: 'single-use' };
@@ -43,16 +50,8 @@ const buttonNamed = (container: HTMLElement, text: string): HTMLButtonElement =>
     `a button labelled ${text}`,
   );
 
-/** One of the three ways, by its title: the card (a label over a native radio) the person presses. */
-const wayNamed = (container: HTMLElement, text: string): HTMLLabelElement =>
-  must(
-    [...container.querySelectorAll<HTMLLabelElement>('[data-pair-ways] label')].find(candidate =>
-      candidate.textContent?.includes(text),
-    ) ?? null,
-    `a way titled ${text}`,
-  );
-
-const wayOff = (way: HTMLElement): boolean => must(way.querySelector('input'), 'the way radio').disabled;
+/** The camera/picture way on a computer: the quiet action beside Continue. */
+const scanWay = (container: HTMLElement): HTMLButtonElement => buttonNamed(container, 'Scan or upload a QR');
 
 const typeLink = async (container: HTMLElement, value: string): Promise<void> => {
   const input = must(
@@ -75,6 +74,7 @@ const screenWith = async (overrides: Partial<Parameters<typeof PairingScreen>[0]
       connections={[]}
       selectedDaemonId={null}
       scanHost={idleHost}
+      device="desktop"
       onPair={async () => {}}
       onRemove={() => {}}
       onSelect={() => {}}
@@ -82,42 +82,128 @@ const screenWith = async (overrides: Partial<Parameters<typeof PairingScreen>[0]
     />,
   );
 
-describe('PairingScreen cold open', () => {
-  it('offers one action and no empty-state card', async () => {
+describe('PairingScreen cold open (a computer)', () => {
+  it('is one Connect page: the link field, Continue as the one primary, and no empty-state card', async () => {
     const screen = await screenWith();
 
-    expect(screen.container.textContent).toContain('Connect a daemon');
-    expect(wayNamed(screen.container, 'Scan QR code')).toBeDefined();
+    expect(screen.container.textContent).toContain('Connect to your computer');
     // The card that used to say "0" and then explain that it was 0.
     expect(screen.container.textContent).not.toContain('Paired daemons');
-    expect(screen.container.textContent).not.toContain('No daemons are paired yet');
     expect(screen.container.querySelector('ul[aria-label="Paired daemons"]')).toBeNull();
-    // Paste is present but quiet: a link to reveal, not the hero control.
-    expect(screen.container.querySelector('input[aria-label="Pairing link"]')).toBeNull();
-    expect(screen.container.textContent).toContain('Paste a link');
-    await screen.unmount();
-  });
-
-  it('keeps the security explanation available but out of the way', async () => {
-    const screen = await screenWith();
-
-    const details = must(screen.container.querySelector('details'), 'the disclosure');
-    expect(details.hasAttribute('open')).toBe(false);
-    expect(details.textContent).toContain('How this works');
-    expect(details.textContent).toContain('no daemon address and no credentials');
-    await screen.unmount();
-  });
-
-  it('reveals the paste field on request, and permanently when there is no camera', async () => {
-    const screen = await screenWith();
-    await interact(() => wayNamed(screen.container, 'Paste a link').click());
+    // A computer pastes: the field is there from the start, with Continue disabled and the reason said.
     expect(screen.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
+    const next = buttonNamed(screen.container, 'Continue');
+    expect(next.disabled).toBe(true);
+    expect(screen.container.querySelector('[data-pair-hint]')?.textContent).toContain('Paste the pairing link');
+    // Exactly one primary on the page.
+    expect(screen.container.querySelectorAll('[data-step-next]')).toHaveLength(1);
+    expect(screen.container.querySelector('[data-step-later], [data-step-back]')).toBeNull();
+    await screen.unmount();
+  });
+
+  it('keeps the install command in one disclosure, closed by default', async () => {
+    const screen = await screenWith();
+
+    const details = must(screen.container.querySelector('details[data-pair-install]'), 'the install disclosure');
+    expect(details.hasAttribute('open')).toBe(false);
+    expect(details.querySelector('summary')?.textContent).toBe("Ferretry isn't on that computer yet");
+    expect(details.textContent).toContain('fy daemon start');
+    expect(details.textContent).toContain('fy pair');
+    // The old chooser, the install stage and the open-from-terminal stage are gone.
+    expect(screen.container.textContent).not.toContain('fy pair --open');
+    expect(screen.container.querySelector('[data-onboarding], [data-pair-ways]')).toBeNull();
+    await screen.unmount();
+  });
+
+  it('turns Continue on once a link is typed, and starts the camera from the quiet action', async () => {
+    const screen = await screenWith();
+    await typeLink(screen.container, LINK);
+    expect(buttonNamed(screen.container, 'Continue').disabled).toBe(false);
     await screen.unmount();
 
+    const scanning = await screenWith({ scanHost: idleHost });
+    await interact(() => scanWay(scanning.container).click());
+    // The camera is running: the viewfinder is on, the field and the primary step aside, the way out is Stop scanning.
+    expect(scanning.container.querySelector('[aria-label="Camera viewfinder"]')?.className).not.toContain('hidden');
+    expect(scanning.container.querySelector('input[aria-label="Pairing link"]')).toBeNull();
+    expect(scanning.container.querySelector('[data-step-next]')).toBeNull();
+    expect(buttonNamed(scanning.container, 'Stop scanning')).toBeDefined();
+    await scanning.unmount();
+  });
+
+  it('works with no camera: the field stays and the picture upload is the quiet action', async () => {
     const noCamera = await screenWith({ scanHost: null });
     expect(noCamera.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
-    expect(wayOff(wayNamed(noCamera.container, 'Scan QR code'))).toBe(true);
+    expect(buttonNamed(noCamera.container, 'Upload a QR image')).toBeDefined();
+    expect(noCamera.container.querySelector('[data-camera-unavailable]')).not.toBeNull();
     await noCamera.unmount();
+  });
+});
+
+describe('PairingScreen cold open (a phone)', () => {
+  it('opens the camera by itself, with Paste a link instead as the quiet way', async () => {
+    let started = 0;
+    const host: QrScanHost = {
+      supported: true,
+      scan: async () => {
+        started += 1;
+        return await new Promise<string>(() => {});
+      },
+    };
+    const screen = await screenWith({ device: 'mobile', scanHost: host });
+
+    expect(started).toBe(1);
+    expect(screen.container.querySelector('[aria-label="Camera viewfinder"]')?.className).not.toContain('hidden');
+    // The page IS the viewfinder: no primary while it runs, the field is not up, the quiet way is the paste.
+    expect(screen.container.querySelector('[data-step-next]')).toBeNull();
+    expect(screen.container.querySelector('input[aria-label="Pairing link"]')).toBeNull();
+    await interact(() => buttonNamed(screen.container, 'Paste a link instead').click());
+    expect(screen.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
+    expect(buttonNamed(screen.container, 'Continue').disabled).toBe(true);
+    await screen.unmount();
+  });
+
+  it('does not open the camera by itself on a phone that already has a machine (Your daemons, reached by choice)', async () => {
+    let started = 0;
+    const host: QrScanHost = {
+      supported: true,
+      scan: async () => {
+        started += 1;
+        return await new Promise<string>(() => {});
+      },
+    };
+    const screen = await screenWith({
+      device: 'mobile',
+      scanHost: host,
+      connections: records,
+      selectedDaemonId: alpha.daemonId,
+    });
+    expect(started).toBe(0);
+    await screen.unmount();
+  });
+
+  it('makes Scan QR code the primary when the camera is not running, and falls back quietly when refused', async () => {
+    const refused: QrScanHost = {
+      supported: true,
+      scan: async () => {
+        throw new ScanError('permission-denied', 'Camera access was refused.');
+      },
+    };
+    const screen = await screenWith({ device: 'mobile', scanHost: refused });
+    await interact(async () => await Promise.resolve());
+
+    // Refused: the field is up with its reason, Continue is the primary, and the camera is one quiet tap away again.
+    expect(screen.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
+    expect(buttonNamed(screen.container, 'Continue').disabled).toBe(true);
+    expect(buttonNamed(screen.container, 'Scan a QR code')).toBeDefined();
+    await screen.unmount();
+  });
+
+  it('with no camera at all, a phone pastes', async () => {
+    const screen = await screenWith({ device: 'mobile', scanHost: null });
+    expect(screen.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
+    expect(buttonNamed(screen.container, 'Continue')).toBeDefined();
+    await screen.unmount();
   });
 });
 
@@ -142,14 +228,47 @@ describe('PairingScreen with daemons already paired', () => {
     expect(screen.container.textContent?.split('https://gamma.example.test')).toHaveLength(2);
     expect(screen.container.textContent).not.toContain('alpha-secret');
     expect(screen.container.textContent).not.toContain('beta-secret');
-    expect(wayNamed(screen.container, 'Scan QR code')).toBeDefined();
+    expect(scanWay(screen.container)).toBeDefined();
 
     const chosen = must(screen.container.querySelector('button[aria-current="true"]'), 'the selected daemon');
     const forget = must(screen.container.querySelector('button[aria-label="Forget beta-host"]'), 'the forget control');
     await interact(() => (chosen as HTMLButtonElement).click());
     await interact(() => (forget as HTMLButtonElement).click());
     expect(selected).toEqual(['alpha']);
+    // One press only asks: nothing is forgotten until the confirm step's own Forget is pressed.
+    expect(removed).toEqual([]);
+    await interact(() =>
+      buttonNamed(must(screen.container.querySelector('fieldset'), 'the confirm step'), 'Forget').click(),
+    );
     expect(removed).toEqual(['beta']);
+    await screen.unmount();
+  });
+
+  it('asks before forgetting a machine: it names the machine, focuses Cancel, and Cancel keeps it', async () => {
+    const removed: string[] = [];
+    const screen = await screenWith({
+      connections: records,
+      selectedDaemonId: alpha.daemonId,
+      onRemove: id => removed.push(id),
+    });
+    expect(screen.container.querySelector('fieldset')).toBeNull();
+
+    await interact(() =>
+      must(
+        screen.container.querySelector<HTMLButtonElement>('button[aria-label="Forget beta-host"]'),
+        'forget',
+      ).click(),
+    );
+    const strip = must(screen.container.querySelector('fieldset'), 'the confirm step');
+    expect(strip.getAttribute('aria-label')).toBe('Forget beta-host?');
+    expect(strip.textContent).toContain('beta-host');
+    expect(document.activeElement).toBe(buttonNamed(strip, 'Cancel'));
+    expect(removed).toEqual([]);
+
+    await interact(() => buttonNamed(strip, 'Cancel').click());
+    expect(screen.container.querySelector('fieldset')).toBeNull();
+    expect(removed).toEqual([]);
+    expect(screen.container.textContent).toContain('beta-host');
     await screen.unmount();
   });
 });
@@ -159,13 +278,13 @@ describe('PairingScreen arrival', () => {
     let taken = 0;
     const screen = await screenWith({ arrival: PREFILLED, onArrivalTaken: () => (taken += 1) });
 
-    expect(screen.container.textContent).toContain('Pair this device?');
-    expect(screen.container.textContent).toContain('Its name shows once paired.');
+    expect(screen.container.textContent).toContain('Connect this device?');
+    expect(screen.container.textContent).toContain('Pairing directly with daemon.example.test.');
     expect(screen.container.textContent).toContain('daemon.example.test');
     expect(screen.container.textContent).toContain('daemon-a');
     // The one-time code is never rendered, and the address bar is emptied of it.
     expect(screen.container.textContent).not.toContain('single-use');
-    expect(screen.container.querySelector('input:not([data-pair-machine-name])')).toBeNull();
+    expect(screen.container.querySelector('input')).toBeNull();
     expect(taken).toBe(1);
     await screen.unmount();
   });
@@ -203,11 +322,12 @@ describe('PairingScreen exchange', () => {
       },
     });
 
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
 
     expect(exchanged).toEqual([SEED]);
-    expect(screen.container.textContent).toContain('Connected');
-    expect(screen.container.textContent).toContain('daemon.example.test');
+    // THERE IS NO CONNECTED PAGE: a toast is left for the page that follows, and the host is told to move on.
+    expect(screen.container.querySelector('h1')).toBeNull();
+    expect(takePairedToast()).toBe('daemon.example.test');
     await screen.unmount();
   });
 
@@ -218,15 +338,15 @@ describe('PairingScreen exchange', () => {
       onPair: async () => await new Promise<void>(resolve => (finish = resolve)),
     });
 
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
     expect(screen.container.textContent).toContain('Exchanging the one-time code with this daemon…');
-    expect(buttonNamed(screen.container, 'Pairing…').disabled).toBe(true);
+    expect(buttonNamed(screen.container, 'Connecting…').disabled).toBe(true);
 
     await interact(async () => {
       finish();
       await Promise.resolve();
     });
-    expect(screen.container.textContent).toContain('Connected');
+    expect(screen.container.querySelector('h1')).toBeNull();
     await screen.unmount();
   });
 
@@ -244,7 +364,7 @@ describe('PairingScreen exchange', () => {
       },
     });
 
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
 
     expect(screen.container.querySelector('[data-pairing-failure="refusal"]')).not.toBeNull();
     expect(screen.container.textContent).toContain('Pairing codes are single-use and short-lived.');
@@ -263,7 +383,7 @@ describe('PairingScreen exchange', () => {
       onStatedFailure: stated => told.push(stated),
     });
 
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
 
     expect(
       must(screen.container.querySelector('[data-pairing-failure="stated"]'), 'the stated failure').textContent,
@@ -290,7 +410,7 @@ describe('PairingScreen exchange', () => {
       },
     });
 
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
 
     const failure = must(screen.container.querySelector('[data-pairing-failure="transport"]'), 'the failure');
     expect([...failure.querySelectorAll('p')].map(line => line.textContent)).toEqual([
@@ -313,7 +433,7 @@ describe('PairingScreen exchange', () => {
       },
     });
 
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
 
     expect(screen.container.textContent).toContain('Pairing failed');
     expect(screen.container.textContent).toContain('Failed to fetch');
@@ -321,10 +441,10 @@ describe('PairingScreen exchange', () => {
     // telling this reader to mint another would send them to redo the step that was working.
     expect(screen.container.querySelector('[data-pairing-failure="transport"]')).not.toBeNull();
     expect(screen.container.textContent).toContain('its code is probably still good');
-    expect(screen.container.textContent).not.toContain('Connected');
+    expect(screen.container.querySelector('h1')?.textContent).toBe('Pairing failed');
 
     await interact(() => buttonNamed(screen.container, 'Start over').click());
-    expect(screen.container.textContent).toContain('Connect a daemon');
+    expect(screen.container.textContent).toContain('Connect to your computer');
     await screen.unmount();
   });
 
@@ -337,7 +457,7 @@ describe('PairingScreen exchange', () => {
       },
     });
 
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
     expect(screen.container.textContent).toContain('Could not pair with that daemon.');
 
     await interact(() => buttonNamed(screen.container, 'Back to my daemons').click());
@@ -354,10 +474,10 @@ describe('PairingScreen exchange', () => {
       },
     });
 
-    await interact(() => buttonNamed(screen.container, 'Not now').click());
+    await interact(() => buttonNamed(screen.container, 'Cancel').click());
 
     expect(calls).toBe(0);
-    expect(screen.container.textContent).toContain('Connect a daemon');
+    expect(screen.container.textContent).toContain('Connect to your computer');
     await screen.unmount();
   });
 });
@@ -366,9 +486,9 @@ describe('PairingScreen scanned and pasted links', () => {
   it('confirms a scanned pairing link before exchanging it', async () => {
     const screen = await screenWith({ scanHost: scanningHost(LINK) });
 
-    await interact(() => wayNamed(screen.container, 'Scan QR code').click());
+    await interact(() => scanWay(screen.container).click());
 
-    expect(screen.container.textContent).toContain('Pair this device?');
+    expect(screen.container.textContent).toContain('Connect this device?');
     expect(screen.container.textContent).toContain('daemon.example.test');
     await screen.unmount();
   });
@@ -376,7 +496,7 @@ describe('PairingScreen scanned and pasted links', () => {
   it('refuses a QR code that is not a pairing link', async () => {
     const screen = await screenWith({ scanHost: scanningHost('https://example.com/some-other-qr') });
 
-    await interact(() => wayNamed(screen.container, 'Scan QR code').click());
+    await interact(() => scanWay(screen.container).click());
 
     expect(screen.container.textContent).toContain('That is not a Ferretry pairing link.');
     await screen.unmount();
@@ -390,7 +510,6 @@ describe('PairingScreen scanned and pasted links', () => {
       },
     });
 
-    await interact(() => wayNamed(screen.container, 'Paste a link').click());
     await typeLink(screen.container, 'not a link');
     await submitForm(screen.container);
 
@@ -410,62 +529,12 @@ describe('PairingScreen scanned and pasted links', () => {
     expect(input.value).toBe(LINK);
     await submitForm(screen.container);
 
-    expect(screen.container.textContent).toContain('Pair this device?');
-    await interact(() => buttonNamed(screen.container, 'Not now').click());
+    expect(screen.container.textContent).toContain('Connect this device?');
+    await interact(() => buttonNamed(screen.container, 'Cancel').click());
     expect(
       (must(screen.container.querySelector('input[aria-label="Pairing link"]'), 'the paste field') as HTMLInputElement)
         .value,
     ).toBe('');
-    await screen.unmount();
-  });
-});
-
-describe('the embedded presentation', () => {
-  it('drops the page chrome the host already owns, and keeps the whole flow', async () => {
-    const screen = await screenWith({ embedded: true, scanHost: null });
-
-    // No second landmark, no second `<h1>`, no repeated brand or instruction:
-    // the setup stepper has already said all of it.
-    expect(screen.container.querySelector('main')).toBeNull();
-    expect(screen.container.querySelector('h1')).toBeNull();
-    expect(screen.container.textContent).not.toContain('Connect a daemon');
-    expect(screen.container.textContent).not.toContain('Run fy pair on your computer');
-    const frame = must(screen.container.querySelector('section'), 'the embedded frame');
-    expect(frame.getAttribute('aria-label')).toBe('Pair this device');
-
-    // The arc itself is untouched: paste, parse, confirm.
-    await typeLink(screen.container, LINK);
-    await submitForm(screen.container);
-    expect(screen.container.textContent).toContain('Pair this device?');
-    // Nested titles step down rather than competing with the host's stage heading.
-    expect(screen.container.querySelector('h2')).toBeNull();
-    expect(must(screen.container.querySelector('h3'), 'the confirmation title').textContent).toBe('Pair this device?');
-    await screen.unmount();
-  });
-
-  it('keeps the standalone screen exactly as it was', async () => {
-    const screen = await screenWith({ scanHost: null });
-
-    expect(screen.container.querySelector('main')).not.toBeNull();
-    expect(must(screen.container.querySelector('h1'), 'the page title').textContent).toBe('Connect a daemon');
-    expect(screen.container.querySelector('[data-pairing-setup]')).toBeNull();
-    await screen.unmount();
-  });
-
-  it('offers the setup guide only where a host asked for the link', async () => {
-    let opened = 0;
-    const screen = await screenWith({
-      connections: records,
-      selectedDaemonId: alpha.daemonId,
-      onOpenSetup: () => {
-        opened += 1;
-      },
-    });
-
-    const link = must(screen.container.querySelector<HTMLButtonElement>('[data-pairing-setup]'), 'the setup link');
-    expect(link.className).toContain('min-h-[44px]');
-    await interact(() => link.click());
-    expect(opened).toBe(1);
     await screen.unmount();
   });
 });
@@ -495,62 +564,28 @@ describe('PairingScreen naming this device', () => {
 
     // Act
     await setField(screen.container, '  Kitchen iPad  ');
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
 
     // Assert — trimmed, and the code goes with it.
     expect(sent).toEqual([[SEED, 'Kitchen iPad']]);
     await screen.unmount();
   });
 
-  it('sends the machine name typed on the confirm screen with the pair, and none when it is left empty', async () => {
-    const sent: (string | undefined)[] = [];
+  it('asks no machine name: the confirm page has no name field and the exchange gets the seed and the device name only', async () => {
+    const calls: unknown[][] = [];
     const screen = await screenWith({
       arrival: PREFILLED,
-      onPair: async (_seed, _name, machine) => {
-        sent.push(machine);
+      onPair: async (...args: unknown[]) => {
+        calls.push(args);
       },
     });
-    const field = must(
-      screen.container.querySelector('input[data-pair-machine-name]'),
-      'the machine field',
-    ) as HTMLInputElement;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, '  Studio box ');
-    await interact(() => field.dispatchEvent(new Event('input', { bubbles: true })));
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
-    expect(sent).toEqual(['Studio box']);
-    await screen.unmount();
 
-    const quiet = await screenWith({
-      arrival: PREFILLED,
-      onPair: async (_seed, _name, machine) => {
-        sent.push(machine);
-      },
-    });
-    await interact(() => buttonNamed(quiet.container, 'Pair this device').click());
-    expect(sent).toEqual(['Studio box', undefined]);
-    await quiet.unmount();
-  });
-
-  it('says why a machine name with an invisible character cannot be used, inline, and does not pair', async () => {
-    const sent: (string | undefined)[] = [];
-    const screen = await screenWith({
-      arrival: PREFILLED,
-      onPair: async (_seed, _name, machine) => {
-        sent.push(machine);
-      },
-    });
-    const field = must(
-      screen.container.querySelector('input[data-pair-machine-name]'),
-      'the machine field',
-    ) as HTMLInputElement;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, 'Studio\u200Bbox');
-    await interact(() => field.dispatchEvent(new Event('input', { bubbles: true })));
-    expect(screen.container.querySelector('[data-pair-machine-name-problem]')?.textContent).toContain('invisible');
-    const confirm = buttonNamed(screen.container, 'Pair this device');
-    expect(confirm.disabled).toBe(true);
-    await interact(() => confirm.click());
-    expect(sent).toEqual([]);
-    expect(screen.container.querySelector('input[data-pair-machine-name]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-pair-machine-name]')).toBeNull();
+    expect(screen.container.textContent).not.toContain('Name this machine');
+    expect(screen.container.querySelectorAll('input')).toHaveLength(0);
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toHaveLength(2);
     await screen.unmount();
   });
 
@@ -565,7 +600,7 @@ describe('PairingScreen naming this device', () => {
     });
 
     await setField(screen.container, '   ');
-    const confirm = buttonNamed(screen.container, 'Pair this device');
+    const confirm = buttonNamed(screen.container, 'Connect');
     await interact(() => confirm.click());
 
     expect(confirm.disabled).toBe(true);
@@ -597,7 +632,7 @@ describe('PairingScreen pasted link', () => {
     expect(input.getAttribute('value')).toBeNull();
     expect(screen.container.innerHTML).not.toContain('7F3K-Q2ND');
     // Typing is still what turns the button on.
-    expect(buttonNamed(screen.container, 'Use this link').disabled).toBe(false);
+    expect(buttonNamed(screen.container, 'Continue').disabled).toBe(false);
     await screen.unmount();
   });
 
@@ -617,7 +652,7 @@ describe('PairingScreen pasted link', () => {
     await submitForm(screen.container);
     expect(input.value).toBe('');
     expect(screen.container.innerHTML).not.toContain('7F3K-Q2ND');
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
     expect(seen).toHaveLength(1);
     expect(seen[0]?.code).toBe('7F3K-Q2ND');
     await screen.unmount();
@@ -646,14 +681,13 @@ describe('PairingScreen uploaded QR image', () => {
     });
 
     await chooseImage(screen.container);
-    await interact(() => wayNamed(screen.container, 'Paste a link').click());
     await typeLink(screen.container, FAKE_PASTED_LINK);
     await submitForm(screen.container);
     expect(screen.container.textContent).toContain('pasted.example.test');
 
     await interact(() => finish(FAKE_UPLOAD_LINK));
 
-    expect(screen.container.textContent).toContain('Pair this device?');
+    expect(screen.container.textContent).toContain('Connect this device?');
     expect(screen.container.textContent).toContain('pasted.example.test');
     expect(screen.container.textContent).not.toContain('uploaded.example.test');
     await screen.unmount();
@@ -666,16 +700,13 @@ describe('PairingScreen uploaded QR image', () => {
         scanHost,
         readImage: async () => await new Promise<string>(resolve => (finish = resolve)),
       });
-      // With a camera the field is opened first; without one it is open from the start.
-      if (scanHost !== null) await interact(() => wayNamed(screen.container, 'Paste a link').click());
       expect(screen.container.querySelector('input[aria-label="Pairing link"]')).not.toBeNull();
 
       await chooseImage(screen.container);
-      await interact(() => wayNamed(screen.container, 'Paste a link').click());
       await typeLink(screen.container, FAKE_PASTED_LINK);
       await interact(() => finish(FAKE_UPLOAD_LINK));
 
-      expect(screen.container.textContent).not.toContain('Pair this device?');
+      expect(screen.container.textContent).not.toContain('Connect this device?');
       const field = must(screen.container.querySelector('input[aria-label="Pairing link"]'), 'the paste field');
       expect((field as HTMLInputElement).value).toBe(FAKE_PASTED_LINK);
       await screen.unmount();
@@ -693,7 +724,7 @@ describe('PairingScreen uploaded QR image', () => {
     await typeLink(screen.container, FAKE_PASTED_LINK);
     await interact(() => finish(FAKE_UPLOAD_LINK));
 
-    expect(screen.container.textContent).not.toContain('Pair this device?');
+    expect(screen.container.textContent).not.toContain('Connect this device?');
     expect(
       (must(screen.container.querySelector('input[aria-label="Pairing link"]'), 'the field') as HTMLInputElement).value,
     ).toBe(FAKE_PASTED_LINK);
@@ -705,7 +736,7 @@ describe('PairingScreen uploaded QR image', () => {
 
     await chooseImage(screen.container);
 
-    expect(screen.container.textContent).toContain('Pair this device?');
+    expect(screen.container.textContent).toContain('Connect this device?');
     expect(screen.container.textContent).toContain('uploaded.example.test');
     await screen.unmount();
   });
@@ -732,7 +763,6 @@ describe('PairingScreen uploaded QR image', () => {
     expect(must(screen.container.querySelector('[data-pair-upload-problem]'), 'the problem').textContent).toBe(
       'That image could not be read.',
     );
-    expect(wayOff(wayNamed(screen.container, 'Upload a QR image'))).toBe(false);
     await screen.unmount();
   });
 
@@ -746,7 +776,7 @@ describe('PairingScreen uploaded QR image', () => {
       await uploaded.unmount();
 
       const scanned = await screenWith({ scanHost: scanningHost(FAKE_UPLOAD_LINK) });
-      await interact(() => wayNamed(scanned.container, 'Scan QR code').click());
+      await interact(() => scanWay(scanned.container).click());
       await scanned.unmount();
 
       const pasted = await screenWith({ scanHost: null });
@@ -771,26 +801,36 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
   };
   const loopbackArrival: PairingArrival = { kind: 'seed', seed: LOOPBACK_SEED };
 
-  it('confirms with "through the relay" and no address, and keeps the fingerprint behind Details', async () => {
+  it('confirms with no carrier claimed and no address, and keeps the fingerprint behind Details', async () => {
     const screen = await screenWith({ arrival: loopbackArrival, sameMachine: false });
 
-    expect(screen.container.textContent).toContain('through the relay');
+    // Another device is not "this computer": the line names the target and claims no carrier before one is measured.
+    const line = must(screen.container.querySelector('[data-daemon-path]'), 'the machine line');
+    expect(line.textContent).toBe('Connecting to the machine. Details');
+    expect(screen.container.textContent).not.toContain('this computer');
     expect(screen.container.textContent).not.toContain('127.0.0.1');
     expect(screen.container.textContent).not.toContain('7617');
-    const details = must(screen.container.querySelector('details[data-pair-details]'), 'the Details toggle');
-    expect(details.hasAttribute('open')).toBe(false);
-    expect(details.querySelector('summary')?.textContent).toBe('Details');
-    expect(details.textContent).toContain(LOOPBACK_SEED.daemonId);
-    await interact(() => (details as HTMLDetailsElement).setAttribute('open', ''));
-    expect(details.hasAttribute('open')).toBe(true);
+    // ONE line, and a small "Details" link on its end: the fingerprint is in the page but hidden until the link is pressed.
+    const details = must(screen.container.querySelector('[data-pair-details]'), 'the Details block');
+    const fingerprint = must(details.querySelector<HTMLElement>('[data-pair-fingerprint]'), 'the fingerprint');
+    const toggle = must(details.querySelector('button'), 'the Details link');
+    expect(toggle.textContent).toBe('Details');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(fingerprint.hidden).toBe(true);
+    expect(fingerprint.textContent).toContain(LOOPBACK_SEED.daemonId);
+    await interact(() => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(fingerprint.hidden).toBe(false);
     await screen.unmount();
   });
 
   it("says it is direct, with the address, when the page runs on the daemon's own machine", async () => {
     const screen = await screenWith({ arrival: loopbackArrival, sameMachine: true });
 
-    expect(screen.container.textContent).toContain('127.0.0.1:7617');
-    expect(screen.container.textContent).toContain('direct');
+    // On the daemon's own machine the line is the direct one, with its address: never the relay wording.
+    const line = must(screen.container.querySelector('[data-daemon-path]'), 'the machine line');
+    expect(line.textContent).toBe('Pairing directly with 127.0.0.1:7617. Details');
+    expect(screen.container.textContent).not.toContain('Connecting to the machine');
     expect(screen.container.textContent).not.toContain('through the relay');
     await screen.unmount();
   });
@@ -801,11 +841,66 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
       sameMachine: false,
       onPair: async () => ({ machine: 'studio', via: 'relay' }),
     });
-    await interact(() => buttonNamed(screen.container, 'Pair this device').click());
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
 
-    expect(screen.container.textContent).toContain('Paired with studio, through the relay.');
+    // The machine is named in the toast the next page draws, never an address; the carrier is the host's detail.
+    expect(takePairedToast()).toBe('studio');
     expect(screen.container.textContent).not.toContain('127.0.0.1');
     await screen.unmount();
+  });
+
+  describe('the browser may not keep the pairing', () => {
+    const NOTE = 'This browser will not remember this connection: its site data is turned off here.';
+    const pairedWith = async (warning: (() => Promise<boolean>) | undefined) => {
+      const screen = await screenWith({
+        arrival: loopbackArrival,
+        sameMachine: false,
+        onPair: async () => ({
+          machine: 'studio',
+          via: 'relay',
+          ...(warning === undefined ? {} : { storageWarning: warning() }),
+        }),
+      });
+      await interact(() => buttonNamed(screen.container, 'Connect').click());
+      await interact(async () => await new Promise(resolve => setTimeout(resolve, 0)));
+      return screen;
+    };
+
+    it('says so once on the paired screen when storage is unavailable, in a status region that was mounted empty', async () => {
+      const screen = await pairedWith(async () => true);
+      const note = must(screen.container.querySelector('[data-storage-note]'), 'the storage note');
+      expect(note.textContent).toBe(NOTE);
+      expect(note.getAttribute('role')).toBe('status');
+      expect(screen.container.querySelectorAll('[data-storage-note]')).toHaveLength(1);
+      await screen.unmount();
+    });
+
+    it('says nothing when storage works', async () => {
+      const screen = await pairedWith(async () => false);
+      expect(must(screen.container.querySelector('[data-storage-note]'), 'the empty region').textContent).toBe('');
+      expect(screen.container.textContent).not.toContain(NOTE);
+      await screen.unmount();
+    });
+
+    it('says nothing when the host reports nothing, or the answer rejects', async () => {
+      for (const warning of [
+        undefined,
+        async (): Promise<boolean> => {
+          throw new Error('denied');
+        },
+      ]) {
+        const screen = await pairedWith(warning);
+        expect(screen.container.querySelector('[data-storage-note]')?.textContent ?? '').toBe('');
+        await screen.unmount();
+      }
+    });
+
+    it('never holds the paired screen back for the browser’s answer', async () => {
+      const screen = await pairedWith(() => new Promise<boolean>(() => {}));
+      expect(takePairedToast()).toBe('studio');
+      expect(screen.container.querySelector('[data-storage-note]')?.textContent ?? '').toBe('');
+      await screen.unmount();
+    });
   });
 
   it('lists a loopback daemon by its name alone: no address and no path word', async () => {

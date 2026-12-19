@@ -10,6 +10,7 @@ import type { Environment } from './credential.ts';
 import type { CommandRegistry } from './registry.ts';
 import type { StatuslinePorts } from './commands/statusline.ts';
 import type { DaemonController, DaemonControlReads } from './daemon/controller.ts';
+import type { RunningUnit } from './daemon/running-unit.ts';
 import type { IDaemonPrompt } from './update/machine.ts';
 import type { DaemonUpdateOptions } from './update/updater.ts';
 import type { IDaemonUpdateViewPort } from './update/ports.ts';
@@ -44,8 +45,11 @@ export interface PluginHost {
   readonly clock: NonNullable<CliContext<Manifest>['clock']>;
   /** Waits, and ends early (rejecting with the signal's reason) when the signal aborts. */
   sleep(delay: Duration, signal?: AbortSignal): Promise<void>;
-  /** As today's `readRecipe`: UTF-8 text from a path relative to the working directory; `-` reads standard input. No size cap. */
-  readText(path: string): Promise<string>;
+  /**
+   * As today's `readRecipe`: UTF-8 text from a path relative to the working directory; `-` reads standard input. No size
+   * cap unless `limitBytes` is given: then at most that many bytes are read and the rest is never taken.
+   */
+  readText(path: string, limitBytes?: number): Promise<string>;
   /** The raw bytes of a path by the same rules as `readText` (relative to the working directory, `-` is standard input, no size cap). */
   readBytes(path: string): Promise<Uint8Array>;
   /** As today's `existsSync(resolve(cwd, path))`: a directory or an unreadable file exists; `-` is a file name. */
@@ -63,6 +67,8 @@ export interface CliWorld {
   readonly io: TerminalIo;
   readonly environment: Environment;
   readonly identity: Identity;
+  /** The state home this `fy` resolved (`FY_HOME`): what a verb that must work with no daemon answers from. */
+  readonly home: string;
   readonly registry: CommandRegistry;
   probe(): Promise<Probe>;
   /** Opens the connection on first use; starts the daemon first when none answers and this is a person's shell. */
@@ -83,6 +89,13 @@ export interface CliWorld {
   readonly promptHidden?: (question: string) => Promise<string | undefined>;
   /** A local file's text; throws when it cannot be read. */
   readText?(path: string): Promise<string>;
+  /** A regular file's text, never reached through a link; `undefined` when it is not one or cannot be read. */
+  readRegularText?(path: string): Promise<string | undefined>;
+  /**
+   * The systemd user unit the RUNNING daemon lives in, read-only from its pid (Linux): what a person restarts when
+   * `daemon restart` cannot use its own unit. `undefined` off Linux, with no unit, or when nothing can be read.
+   */
+  runningUnit?(): Promise<RunningUnit | undefined>;
   /** `fy statusline`'s two effects: the passive usage file and the person's own command. Absent: nothing is recorded. */
   readonly statusline?: StatuslinePorts;
   /** The shell's local update transaction. Never depends on an enabled plugin. */

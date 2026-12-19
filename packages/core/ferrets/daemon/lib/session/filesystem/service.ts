@@ -1,27 +1,28 @@
+import { isUtf8 } from 'node:buffer';
 import { isAbsolute, relative, sep } from 'node:path';
+import { isSecretPath, type SecretPathBase } from '@ferretry/std';
+import { checkTreeIndexBounds, indexPinnedTree, type TreeIndexBounds } from '../../../../contract/tree-index.ts';
+import type { SessionFileIndex } from '../../protocol/session-search.ts';
 import {
-  type SessionFileIndex,
-  type SessionFileIndexCoverage,
-  type SessionFileIndexEntry,
-  SessionFileIndexEntrySchema,
-  type SessionFileIndexSkip,
-  type SessionFileIndexSkipReason,
-  SessionFileIndexSkipReasonSchema,
-} from '../../protocol/session-search.ts';
-import { deniedSegment, gateCandidates, isDeniedPath, looksBinary, normalizeRelativePath } from './path-policy.ts';
+  deniedSegment,
+  gateCandidates,
+  isDeniedPath,
+  looksBinary,
+  normalizeRelativePath,
+  rootIsDenied,
+} from './path-policy.ts';
 import type {
   AfterValidationHook,
   ComponentIdentity,
-  PinnedFileKind,
   PinnedMetadata,
   PinnedOpenOptions,
   PinnedRoot,
   PinnedTarget,
+  ReadTarget,
   SessionChangesView,
   SessionGit,
   SessionRootPinner,
-  SpawnBudget,
-  WorkBudget,
+  SpanChooser,
 } from './ports.ts';
 import {
   type FsDiffView,
@@ -31,29 +32,15 @@ import {
   type FsListing,
   MAX_DIFF_SIDE_BYTES,
   MAX_FILE_BYTES,
-  MAX_INDEX_CANDIDATES,
-  MAX_INDEX_DIRECTORIES,
-  MAX_INDEX_FILES,
-  MAX_INDEX_LIST_BYTES,
-  MAX_INDEX_WALL_MS,
   MAX_LISTING_ENTRIES,
   type ResolvedTarget,
 } from './types.ts';
 
 /**
- * How much of a tree one index read may look at, and for how long.
- *
- * Tests narrow these; a route narrows nothing and supplies only the caller's `signal`, so the shipped
- * surface always runs under the full defaults.
+ * How much of a tree one index read may look at, and for how long: the shared {@link TreeIndexBounds} plus the
+ * state-home fence an agent caller reads behind (the shared index is told only whether to fence, not whose fence).
  */
-export interface IndexBounds {
-  readonly maxFiles?: number;
-  readonly maxCandidates?: number;
-  readonly maxDirectories?: number;
-  /** Wall-clock budget for the WHOLE read. Defaults to {@link MAX_INDEX_WALL_MS}. */
-  readonly budgetMs?: number;
-  /** The caller's cancellation. A client that hung up is work nobody will read. */
-  readonly signal?: AbortSignal;
+export interface IndexBounds extends Omit<TreeIndexBounds, 'fenced'> {
   /** The state-home fence an agent caller reads behind; see {@link FencedRead}. */
   readonly fence?: SessionReadFence;
 }
@@ -140,148 +127,11 @@ function hardLinkRefusal(
   );
 }
 
-/**
- * A deadline and a caller's cancellation, asked as one question.
- *
- * Both mean the same thing to every loop below — stop starting things — so they are one predicate
- * rather than two checks that could disagree about which one fired. The clock is read through the
- * injected reader so a test can expire a budget deterministically instead of sleeping.
- */
-class IndexBudget implements SpawnBudget {
-  private readonly deadlineMs: number;
-
-  constructor(
-    private readonly nowMs: () => number,
-    budgetMs: number,
-    private readonly signal: AbortSignal | undefined,
-  ) {
-    this.deadlineMs = nowMs() + budgetMs;
-  }
-
-  expired(): boolean {
-    return this.signal?.aborted === true || this.nowMs() >= this.deadlineMs;
-  }
-
-  /**
-   * What is left for a child this call is about to start — zero exactly when {@link expired} is true.
-   *
-   * A caller who has hung up has no time left, not merely a deadline that has not arrived yet. Saying
-   * otherwise would let an implementation that bounds a spawn by this number alone start one for nobody,
-   * which is the whole failure the checks around it exist to prevent.
-   */
-  remainingMs(): number {
-    if (this.signal?.aborted === true) return 0;
-    return Math.max(0, this.deadlineMs - this.nowMs());
-  }
-}
-
-/**
- * How many tracked names one probe call proves before the event loop is handed back.
- *
- * The probe is synchronous where the platform is (macOS), so this is the longest any index can hold the
- * loop: a few hundred metadata calls, rather than one turn for the whole tree — which on a host whose
- * endpoint security intercepts every call was a ten-second stall of every timer in the daemon.
- */
-const INDEX_PROBE_BATCH = 256;
-
-/**
- * Roots a filename search never enters, even when they are not ignored.
- *
- * This is intentionally INDEX policy rather than the filesystem denylist: a person may explicitly open
- * an ordinary source-map under `dist`, while putting every generated artifact into a global search makes
- * that search slower and noisier. Secret-like basenames still go through {@link isDeniedPath}; Git's own
- * ignore rules are applied before this list by `git ls-files --exclude-standard`.
- */
-const INDEX_EXCLUDED_DIRECTORIES = new Set([
-  '.cache',
-  '.git',
-  '.gradle',
-  '.hg',
-  '.next',
-  '.svn',
-  '.terraform',
-  '.venv',
-  '__pycache__',
-  'build',
-  'coverage',
-  'dist',
-  'generated',
-  'node_modules',
-  'out',
-  'target',
-  'vendor',
-  'venv',
-]);
-
-/** Is any component an explicitly noisy index root? */
-function isIndexExcludedPath(rel: string): boolean {
-  return rel.split('/').some(segment => INDEX_EXCLUDED_DIRECTORIES.has(segment.toLowerCase()));
-}
-
-/** Locale-independent byte-order spelling for deterministic traversal and response order. */
-function comparePath(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
-/** Test-only narrowed bounds still have to be real bounds. */
-function indexLimit(value: number | undefined, fallback: number, label: string): number {
-  const limit = value ?? fallback;
-  if (!Number.isSafeInteger(limit) || limit < 0 || limit > fallback) {
-    throw new RangeError(`${label} must be a non-negative safe integer no larger than ${fallback}`);
-  }
-  return limit;
-}
-
-/** What one index read left out, counted while it happens and turned into rows only at the end. */
-type SkipTally = Map<SessionFileIndexSkipReason, number>;
-
-/** Records `amount` more omissions for one reason. A zero is not an omission and never becomes a row. */
-function tally(skips: SkipTally, reason: SessionFileIndexSkipReason, amount: number): void {
-  if (amount <= 0) return;
-  skips.set(reason, (skips.get(reason) ?? 0) + amount);
-}
-
-/** The tally as the total record the wire carries. */
-function skipRecord(skips: SkipTally): SessionFileIndexSkip[] {
-  return SessionFileIndexSkipReasonSchema.options.flatMap(reason => {
-    const count = skips.get(reason);
-    return count === undefined ? [] : [{ reason, count }];
-  });
-}
-
-/** Only a bound biting or a subtree we could not read means the walk itself did not finish. */
-function coverageOf(skips: SkipTally): SessionFileIndexCoverage {
-  return skips.has('unreadable') || skips.has('truncated') ? 'partial' : 'complete';
-}
-
-/** Sort the fully inspected rows before applying the response bound, and record every omitted row. */
-function boundedIndexFiles(
-  files: readonly SessionFileIndexEntry[],
-  maxFiles: number,
-  skips: SkipTally,
-): SessionFileIndexEntry[] {
-  const sorted = [...files].sort((left, right) => comparePath(left.path, right.path));
-  tally(skips, 'truncated', sorted.length - maxFiles);
-  return sorted.slice(0, maxFiles);
-}
-
-/**
- * One indexed row, or `undefined` for a path no read route would accept anyway.
- *
- * Everything that reaches an index is re-validated by the SAME syntactic gate the read routes apply, so
- * an index can never offer a row that answers 400 when a reader opens it. A filename holding a control
- * character or a backslash is legal on disk and is exactly such a row.
- */
-function indexEntry(rel: string): SessionFileIndexEntry | undefined {
-  let normalized: string;
-  try {
-    normalized = normalizeRelativePath(rel);
-  } catch {
-    return undefined;
-  }
-  const name = normalized.split('/').at(-1) ?? '';
-  const parsed = SessionFileIndexEntrySchema.safeParse({ path: normalized, name });
-  return parsed.success ? parsed.data : undefined;
+/** What a caller may ask of the delivery of a working-tree read, beyond the gates every read passes. */
+interface Delivery {
+  readonly raw?: boolean;
+  readonly span?: SpanChooser;
+  readonly afterRead?: (file: ReadTarget) => void;
 }
 
 /**
@@ -311,7 +161,17 @@ export class SessionFilesystem {
      * construction site name a clock to get the same answer would be ceremony that hides which one it is.
      */
     private readonly nowMs: () => number = () => Date.now(),
+    /**
+     * The person's home folder (`kernel.paths.home()`). The harness homes `.claude*` and `.codex*` are secret only
+     * directly in it, so a repository's own `.claude/` is served; without one no name is home-anchored.
+     */
+    private readonly home?: string,
   ) {}
+
+  /** Where this pinned root's relative names start, so the shared secret rule can tell the home folder from a project. */
+  private baseOf(pinned: PinnedRoot): SecretPathBase | undefined {
+    return this.home === undefined ? undefined : { root: pinned.rootReal, home: this.home };
+  }
 
   /**
    * Pins `cwd`, behind the fence when there is one: a root inside the state home is refused here, before
@@ -320,9 +180,13 @@ export class SessionFilesystem {
   private async pin(cwd: string, fence: SessionReadFence | undefined): Promise<PinnedRoot> {
     // Caller-scoped, as today: the kernel fences every walk beneath the root for an agent, and none for a person.
     const pinned = await this.pinner.pin(cwd, { fence: fence === undefined ? 'none' : 'agent' });
-    if (fence === undefined) return pinned;
-    // The root by name and by identity too: a folder bound to the home has a name outside it.
     try {
+      // The per-request gates judge paths RELATIVE to the root, so a root that is itself a key store (`~/.ssh`, `.git`,
+      // a folder named `.env`) would make every name beneath it innocent. The shared secret-name rule is therefore
+      // applied to the root's own pinned real path, for a person and an agent alike, before anything under it is asked.
+      if (rootIsDenied(pinned.rootReal)) throw new FsError('denied', 'session cwd is not served');
+      if (fence === undefined) return pinned;
+      // The root by name and by identity too: a folder bound to the home has a name outside it.
       const refusal = await fenceRefusal(fence, pinned, '');
       if (refusal !== undefined) throw refusal;
     } catch (error) {
@@ -391,246 +255,29 @@ export class SessionFilesystem {
    * denylist runs here anyway, because a name like `deploy/prod.pem` is itself worth withholding.
    */
   async index(cwd: string, bounds: IndexBounds = {}): Promise<SessionFileIndex> {
-    const maxFiles = indexLimit(bounds.maxFiles, MAX_INDEX_FILES, 'index file limit');
-    const maxCandidates = indexLimit(bounds.maxCandidates, MAX_INDEX_CANDIDATES, 'index candidate limit');
-    const maxDirectories = indexLimit(bounds.maxDirectories, MAX_INDEX_DIRECTORIES, 'index directory limit');
-    const budgetMs = indexLimit(bounds.budgetMs, MAX_INDEX_WALL_MS, 'index time budget');
-    const budget = new IndexBudget(this.nowMs, budgetMs, bounds.signal);
-    const pinned = await this.pin(cwd, bounds.fence);
+    const { fence, ...limits } = bounds;
+    // A bound that is not a real one is refused before the pin, as it always was: nothing is held or asked for it.
+    checkTreeIndexBounds(limits);
+    const pinned = await this.pin(cwd, fence);
     try {
-      const skips: SkipTally = new Map();
-      // A caller who has already gone away gets the shape of an answer and none of the work. The pin is
-      // still taken, because `root` is a fact about the session that only the pin can state, and it is
-      // one open-and-close rather than a tree walk. Nothing beneath it is asked anything.
-      if (budget.expired()) {
-        tally(skips, 'truncated', 1);
-        return { root: pinned.rootReal, files: [], coverage: coverageOf(skips), skipped: skipRecord(skips) };
-      }
-      // Deliberately NOT caught: a worktree whose ignore rules cannot be established must not fall back
-      // to the walk, because that walk would enumerate exactly the directories the ignore gate closes.
-      // Given the remaining budget because this asks Git too, and a bound that only covered the reads
-      // AFTER it would be a bound on the cheaper half of the call.
-      const repo = await this.git.repoInfo(pinned.policyCwd, budget);
-      // Asked again before anything else starts. An abort that landed while Git was answering must not
-      // be the reason a NEW child is spawned; what it cannot do is reach into one already running.
-      if (budget.expired()) {
-        tally(skips, 'truncated', 1);
-        return { root: pinned.rootReal, files: [], coverage: coverageOf(skips), skipped: skipRecord(skips) };
-      }
-      const files = repo.repo
-        ? await this.indexTracked(pinned, maxFiles, maxCandidates, skips, budget)
-        : await this.indexWalk(pinned, maxFiles, maxCandidates, maxDirectories, skips, budget, bounds.fence);
-      return { root: pinned.rootReal, files, coverage: coverageOf(skips), skipped: skipRecord(skips) };
+      // The algorithm is the shared tree index (`contract/tree-index.ts`); what this adds is the pin, whose fence
+      // depends on whose read this is, and the two Git questions answered by the session's own `SessionGit`.
+      return await indexPinnedTree(
+        pinned,
+        {
+          git: {
+            isInsideWorkTree: async (directory, budget) => (await this.git.repoInfo(directory, budget)).repo,
+            listFiles: (directory, maxBytes, budget) => this.git.listFiles(directory, maxBytes, budget),
+          },
+          policy: { normalize: normalizeRelativePath, isDenied: rel => isDeniedPath(rel, this.baseOf(pinned)) },
+          nowMs: this.nowMs,
+          ...(this.home === undefined ? {} : { home: this.home }),
+        },
+        { ...limits, fenced: fence !== undefined },
+      );
     } finally {
       await pinned.close();
     }
-  }
-
-  /**
-   * A Git worktree's index: one command, then the denylist over what it named.
-   *
-   * A failure to ask Git is recorded as `unreadable` rather than raised. The caller asked "what can I
-   * search here", and the honest answer to a broken interrogation is an empty PARTIAL index — a 403
-   * would be the client's cue to render "no files", which is the defect this whole method replaces.
-   */
-  private async indexTracked(
-    pinned: PinnedRoot,
-    maxFiles: number,
-    maxCandidates: number,
-    skips: SkipTally,
-    budget: SpawnBudget,
-  ): Promise<SessionFileIndexEntry[]> {
-    let listed: Awaited<ReturnType<SessionGit['listFiles']>>;
-    try {
-      // Git gets what is left of the whole call, not a timeout of its own: a child allowed to run for
-      // longer than the answer is worth would spend the budget the walk after it still has to fit in.
-      listed = await this.git.listFiles(pinned.policyCwd, MAX_INDEX_LIST_BYTES, budget);
-    } catch {
-      tally(skips, 'unreadable', 1);
-      return [];
-    }
-
-    const candidates = [...new Set(listed.paths)].sort(comparePath);
-    const files: SessionFileIndexEntry[] = [];
-    let denied = 0;
-    let excluded = 0;
-    let unsupported = 0;
-    let overflow = listed.truncated ? 1 : 0;
-    if (candidates.length > maxCandidates) overflow += candidates.length - maxCandidates;
-    const considered = candidates.slice(0, maxCandidates);
-    // `git ls-files --cached` can name a deleted file and either half can be a symlink. The pinned walk
-    // is therefore the final authority, never Git's pathname — asked through ONE probe, so the
-    // directories it walks are walked once for every file beneath them rather than once per file.
-    const probe = pinned.probe();
-    try {
-      let position = 0;
-      while (position < considered.length) {
-        // `maxFiles` belongs here rather than only in the response bound: the candidates are already in
-        // the comparator's order, so once that many rows are accepted every remaining one sorts after all
-        // of them and would be sliced off after being proved for nothing.
-        if (files.length >= maxFiles) {
-          overflow += considered.length - position;
-          break;
-        }
-        // The cheap refusals are pure and cost nothing to ask, so they are settled while the batch is
-        // gathered. A batch never asks for more than the response still has room for.
-        const batch: SessionFileIndexEntry[] = [];
-        const room = Math.min(INDEX_PROBE_BATCH, maxFiles - files.length);
-        while (position < considered.length && batch.length < room) {
-          const path = considered[position] ?? '';
-          position += 1;
-          if (isIndexExcludedPath(path)) {
-            excluded += 1;
-            continue;
-          }
-          if (isDeniedPath(path)) {
-            denied += 1;
-            continue;
-          }
-          const entry = indexEntry(path);
-          // The gates are asked again of the name the walk will prove, because normalising is what could
-          // turn an innocent spelling into a gated one.
-          if (entry === undefined || isIndexExcludedPath(entry.path) || isDeniedPath(entry.path)) unsupported += 1;
-          else batch.push(entry);
-        }
-        if (batch.length === 0) continue;
-        let kinds: readonly PinnedFileKind[];
-        try {
-          kinds = await probe.classify(
-            batch.map(entry => entry.path),
-            budget,
-          );
-        } catch {
-          // A probe that cannot answer at all proved none of these names; it says nothing about the next.
-          tally(skips, 'unreadable', batch.length);
-          continue;
-        }
-        for (const [index, kind] of kinds.entries()) {
-          const entry = batch[index];
-          if (entry === undefined) continue;
-          if (kind === 'file') files.push(entry);
-          else if (kind === 'unsupported') unsupported += 1;
-          else tally(skips, 'unreadable', 1);
-        }
-        // A short answer is a spent budget. What it never reached and everything after it were not looked
-        // at, which is the same position for a reader and so the same word.
-        if (kinds.length < batch.length) {
-          overflow += batch.length - kinds.length + (considered.length - position);
-          break;
-        }
-      }
-    } finally {
-      await probe.close();
-    }
-    tally(skips, 'denied', denied);
-    tally(skips, 'excluded', excluded);
-    tally(skips, 'unsupported', unsupported);
-    tally(skips, 'truncated', overflow);
-    return boundedIndexFiles(files, maxFiles, skips);
-  }
-
-  /**
-   * A non-repository tree's index: a bounded breadth-first walk through the PIN.
-   *
-   * Every directory is opened from the pinned root by the same component-by-component walk the listing
-   * uses, so nothing here escapes the session folder and no interior symlink is followed. A directory
-   * that cannot be opened or enumerated costs its own subtree and NOTHING else — that isolation is the
-   * whole reason this is a walk with a tally rather than one `Promise.all` that rejects.
-   */
-  private async indexWalk(
-    pinned: PinnedRoot,
-    maxFiles: number,
-    maxCandidates: number,
-    maxDirectories: number,
-    skips: SkipTally,
-    budget: WorkBudget,
-    fence?: SessionReadFence,
-  ): Promise<SessionFileIndexEntry[]> {
-    const files: SessionFileIndexEntry[] = [];
-    const queue: string[] = [''];
-    let inspected = 0;
-    let visited = 0;
-    let denied = 0;
-    let excluded = 0;
-    let unsupported = 0;
-    let unreadable = 0;
-    let overflow = 0;
-
-    walk: while (true) {
-      const rel = queue.shift();
-      if (rel === undefined) break;
-      if (visited >= maxDirectories || budget.expired()) {
-        // This directory plus everything still queued behind it. A floor, not a total: what those
-        // directories hold is exactly what was not looked at. A spent budget stops here for the same
-        // reason a spent directory count does, and says so in the same word.
-        overflow += 1 + queue.length;
-        break;
-      }
-      visited += 1;
-
-      let target: PinnedTarget;
-      try {
-        target = await pinned.open(rel, { wantDirectory: true });
-      } catch {
-        unreadable += 1;
-        continue;
-      }
-      try {
-        const listing = await target.list(MAX_LISTING_ENTRIES, budget);
-        if (listing.truncated) overflow += 1;
-        const children = [...listing.entries].sort((left, right) => comparePath(left.name, right.name));
-        const childRelOf = (name: string): string => (rel === '' ? name : `${rel}/${name}`);
-        const fencedChildren = await fencedNames(
-          fence,
-          pinned,
-          children.map(child => childRelOf(child.name)),
-        );
-        for (const child of children) {
-          if (inspected >= maxCandidates || budget.expired()) {
-            // A floor: the current entry exists, and the queue proves more work may remain.
-            overflow += 1;
-            break walk;
-          }
-          inspected += 1;
-          const childRel = childRelOf(child.name);
-          if (isIndexExcludedPath(childRel)) {
-            excluded += 1;
-            continue;
-          }
-          if (isDeniedPath(childRel) || fencedChildren.has(childRel)) {
-            denied += 1;
-            continue;
-          }
-          // A symlink is never served by this viewer at any depth, so indexing one would offer a row
-          // that cannot be opened; an escaping one would also name a path outside the session folder.
-          if (child.escapes || child.type === 'symlink') {
-            unsupported += 1;
-            continue;
-          }
-          if (child.type === 'dir') {
-            queue.push(childRel);
-            continue;
-          }
-          const entry = indexEntry(childRel);
-          if (entry === undefined) {
-            unsupported += 1;
-            continue;
-          }
-          files.push(entry);
-        }
-      } catch {
-        unreadable += 1;
-      } finally {
-        await target.close();
-      }
-    }
-
-    tally(skips, 'denied', denied);
-    tally(skips, 'excluded', excluded);
-    tally(skips, 'unsupported', unsupported);
-    tally(skips, 'unreadable', unreadable);
-    tally(skips, 'truncated', overflow);
-    return boundedIndexFiles(files, maxFiles, skips);
   }
 
   /**
@@ -687,6 +334,15 @@ export class SessionFilesystem {
       /** Return the bounded, policy-gated bytes as base64 rather than decoding them as text. */
       readonly base64?: boolean;
       readonly maxBytes?: number;
+      /** Return the gated bytes as they are, on the view's `bytes`, with no base64 or text coat. */
+      readonly raw?: boolean;
+      /** Asked after every gate and before the read: which span of the file to read (none: all of it). */
+      readonly span?: SpanChooser;
+      /**
+       * Asked with the descriptor's own `fstat` AFTER the span was read, and it may refuse by throwing. A caller that
+       * keyed a verdict on the open-time stat uses it to prove the bytes it just read are still that object's.
+       */
+      readonly afterRead?: (file: ReadTarget) => void;
       /** @internal Test-only barrier; see {@link AfterValidationHook}. */
       readonly afterValidation?: AfterValidationHook;
       readonly fence?: SessionReadFence;
@@ -702,7 +358,11 @@ export class SessionFilesystem {
       if (fenced !== undefined) throw fenced;
       return options.rev === 'head'
         ? await this.readHead(pinned, rel, maxBytes, options.base64)
-        : await this.readWorking(pinned, rel, maxBytes, options.afterValidation, options.base64, options.fence);
+        : await this.readWorking(pinned, rel, maxBytes, options.afterValidation, options.base64, options.fence, {
+            ...(options.raw === true ? { raw: true } : {}),
+            ...(options.span === undefined ? {} : { span: options.span }),
+            ...(options.afterRead === undefined ? {} : { afterRead: options.afterRead }),
+          });
     } finally {
       await pinned.close();
     }
@@ -859,8 +519,14 @@ export class SessionFilesystem {
     if (!blob) throw new FsError('not_found', `not in HEAD: ${rel}`);
     if (!blob.bytes) return { path: rel, size: blob.size, tooLarge: true, rev: 'head' };
     if (base64) return { path: rel, size: blob.size, base64: Buffer.from(blob.bytes).toString('base64'), rev: 'head' };
-    if (looksBinary(blob.bytes)) return { path: rel, size: blob.size, binary: true, rev: 'head' };
-    return { path: rel, size: blob.size, content: new TextDecoder().decode(blob.bytes), rev: 'head' };
+    if (looksBinary(blob.bytes) || !isUtf8(blob.bytes))
+      return { path: rel, size: blob.size, binary: true, rev: 'head' };
+    return {
+      path: rel,
+      size: blob.size,
+      content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(blob.bytes),
+      rev: 'head',
+    };
   }
 
   private async readWorking(
@@ -870,6 +536,7 @@ export class SessionFilesystem {
     afterValidation: AfterValidationHook | undefined,
     base64 = false,
     fence?: SessionReadFence,
+    delivery: Delivery = {},
   ): Promise<FsFileView> {
     // Evaluate policy before the walk and again after it. Retaining both verdicts is what prevents a
     // rename or replacement from evaluating the gate on one tree while the pinned descriptor supplies
@@ -896,11 +563,19 @@ export class SessionFilesystem {
       const view: FsFileView = { path: rel, size: metadata.size, mtime: metadata.mtime };
       if (metadata.size > maxBytes) return { ...view, tooLarge: true };
 
-      const bytes = await opened.read(maxBytes);
+      // Every refusal has run. What is left is how much to read: the caller may take one span of a large file.
+      const identity = opened.identities.at(-1);
+      const span =
+        delivery.span === undefined || identity === undefined
+          ? undefined
+          : await delivery.span({ identity, size: metadata.size, mtime: metadata.mtime });
+      const bytes = await opened.read(maxBytes, span);
+      if (delivery.afterRead !== undefined) delivery.afterRead(await opened.restat());
       if (bytes === undefined) return { ...view, tooLarge: true };
+      if (delivery.raw === true) return { ...view, bytes };
       if (base64) return { ...view, base64: Buffer.from(bytes).toString('base64') };
-      if (looksBinary(bytes)) return { ...view, binary: true };
-      return { ...view, content: new TextDecoder().decode(bytes) };
+      if (looksBinary(bytes) || !isUtf8(bytes)) return { ...view, binary: true };
+      return { ...view, content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
     } finally {
       await opened.close();
     }
@@ -924,7 +599,8 @@ export class SessionFilesystem {
     const target = await pinned.open(rel, { wantDirectory: true });
     try {
       const canonicalDir = target.canonical;
-      if (isDeniedPath(rel) || isDeniedPath(canonicalDir)) throw new FsError('denied', `path is not served: ${rel}`);
+      if (isDeniedPath(rel, this.baseOf(pinned)) || isDeniedPath(canonicalDir, this.baseOf(pinned)))
+        throw new FsError('denied', `path is not served: ${rel}`);
       if (target.metadata.type !== 'dir') throw new FsError('not_a_directory', `not a directory: ${rel || '.'}`);
 
       // Validated and pinned, not yet enumerated — the listing's equivalent of the file barrier.
@@ -968,13 +644,19 @@ export class SessionFilesystem {
     for (const child of listing.entries) {
       const childRel = childRelOf(child.name);
       const candidates = gateCandidates(childRel, child.target);
+      // A secret name (a key, a sign-in, a shell history, the harness homes) is not LISTED at all: no row, no badge, no
+      // name. Same on the `@` menu that reads this listing and on the projects Files list. A link is judged on what it
+      // points at too. Other denials (`.git`, the state-home fence) keep their badge.
+      if (candidates.some(candidate => isSecretPath(candidate, this.baseOf(pinned)))) continue;
       const entry: FsEntry = {
         name: child.name,
         type: child.type,
         ...(child.size === undefined ? {} : { size: child.size }),
         ...(child.mtime === undefined ? {} : { mtime: child.mtime }),
         ...(child.escapes ? { escapes: true } : {}),
-        ...(candidates.some(candidate => isDeniedPath(candidate)) || fenced.has(childRel) ? { denied: true } : {}),
+        ...(candidates.some(candidate => isDeniedPath(candidate, this.baseOf(pinned))) || fenced.has(childRel)
+          ? { denied: true }
+          : {}),
       };
       // A denied entry is still classified: the badges are about serving bytes, not about what may be
       // said of a path. An escaping symlink is excluded because its in-root name tells Git nothing.
@@ -1019,7 +701,9 @@ export class SessionFilesystem {
    */
   private async refusalFor(pinned: PinnedRoot, rel: string, canonical?: string): Promise<FsFileView | undefined> {
     const candidates = gateCandidates(rel, canonical);
-    const denied = candidates.map(candidate => deniedSegment(candidate)).find(segment => segment !== undefined);
+    const denied = candidates
+      .map(candidate => deniedSegment(candidate, this.baseOf(pinned)))
+      .find(segment => segment !== undefined);
     if (denied !== undefined) {
       return {
         path: rel,

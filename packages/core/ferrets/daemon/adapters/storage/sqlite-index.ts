@@ -15,7 +15,7 @@ import type { EventPointer, IndexedSession, JournalFingerprint, RebuildPlan } fr
  */
 
 const SESSION_COLUMNS = `id, status, created_at, updated_at, last_sequence, journal_line,
-  journal_device, journal_inode, journal_size, journal_mtime_ms, journal_version`;
+  journal_device, journal_inode, journal_size, journal_mtime_ms, journal_version, journal_end`;
 
 const TABLES = [
   `CREATE TABLE IF NOT EXISTS sessions (
@@ -30,6 +30,7 @@ const TABLES = [
       journal_size INTEGER CHECK (journal_size IS NULL OR journal_size >= 0),
       journal_mtime_ms INTEGER,
       journal_version TEXT,
+      journal_end INTEGER CHECK (journal_end IS NULL OR journal_end >= 0),
       CHECK (journal_version IS NULL OR journal_device IS NOT NULL),
       CHECK ((journal_device IS NULL AND journal_inode IS NULL AND journal_size IS NULL AND journal_mtime_ms IS NULL)
           OR (journal_device IS NOT NULL AND journal_inode IS NOT NULL AND journal_size IS NOT NULL AND journal_mtime_ms IS NOT NULL))
@@ -53,6 +54,7 @@ const TABLES = [
 interface SessionRow {
   readonly id: string;
   readonly status: string | null;
+  readonly journal_end: number | null;
   readonly created_at: string | null;
   readonly updated_at: string | null;
   readonly last_sequence: number;
@@ -108,6 +110,7 @@ function sessionFromRow(row: SessionRow): IndexedSession {
     journalLine: row.journal_line,
     journal: journalFromRow(row),
     journalVersion: row.journal_version ?? undefined,
+    ...(row.journal_end === null ? {} : { journalEnd: row.journal_end }),
   };
 }
 
@@ -124,7 +127,7 @@ function eventFromRow(row: EventRow): EventPointer {
 
 function upsertSession(database: SqliteHandle, session: IndexedSession): void {
   database.run(
-    `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          status = excluded.status,
          created_at = excluded.created_at,
@@ -135,7 +138,8 @@ function upsertSession(database: SqliteHandle, session: IndexedSession): void {
          journal_inode = excluded.journal_inode,
          journal_size = excluded.journal_size,
          journal_mtime_ms = excluded.journal_mtime_ms,
-         journal_version = excluded.journal_version`,
+         journal_version = excluded.journal_version,
+         journal_end = excluded.journal_end`,
     [
       session.id,
       session.status ?? null,
@@ -148,6 +152,7 @@ function upsertSession(database: SqliteHandle, session: IndexedSession): void {
       session.journal?.size ?? null,
       session.journal?.modifiedAtMs ?? null,
       session.journalVersion ?? null,
+      session.journalEnd ?? null,
     ],
   );
 }

@@ -18,8 +18,12 @@
  * - {@link FleetCredentialsService.observeAll} rides the EXISTING usage pass. It is the passive
  *   reading, then — only when that is older than the pass interval — the one free usage read. Never a
  *   refresh, never a harness launch.
- * - {@link FleetCredentialsService.check} is the ONLY thing that may refresh a Codex credential, and
- *   only because a person pressed Check now.
+ * - A Codex credential is refreshed through three doors, all under the one per-credential lock so two never spend its
+ *   single-use refresh token: a person's Check now ({@link FleetCredentialsService.check}); a Ferret start that finds it
+ *   due (`checkForLaunch`, attended); and the login health job (`logins.health`), which renews an IDLE login only —
+ *   `store: ferretry`, no live ferret on it, no launch lease held, `last_refresh` older than 6 days, at most two at a
+ *   time machine-wide — and starts it without waiting for it. Nothing else refreshes, and Ferretry never calls a provider's
+ *   token endpoint itself: the harness's own command does.
  * - A sign-in or a sign-out launches the harness, and only on an explicit request.
  *
  * ## One document
@@ -58,9 +62,10 @@ import {
   storeInspectionWords,
   usableCredentialReading,
 } from '../shared/store-inspection.ts';
-import { credentialHarnesses } from '../shared/halves.ts';
+import { credentialHarnesses, credentialHarnessKeys } from '../shared/halves.ts';
+import { ferretryHarnessKeys } from '../provider-plan/index.ts';
 import type { FleetUsageWindow } from './usage.ts';
-import { type HarnessKind, harnessKey } from '../shared/harness.ts';
+import { type HarnessKind, harnessKey, isHarness, isKind } from '../shared/harness.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { ProviderPreset } from '../presets/schema.ts';
 import {
@@ -145,6 +150,11 @@ export interface FleetCredentialCatalogDeps {
   inspect(resolution: StoredCredentialResolution): Promise<CredentialStoreInspection>;
   /** Creates a directory a sign-in writes into (0700). */
   ensureDirectory(path: string): Promise<void>;
+  /**
+   * Runs one harness child whose home is the login folder `folder`, sweeping the harness's caches out of it before and after
+   * (never while another child is still running there). Absent: the child just runs.
+   */
+  aroundChild?<T>(folder: string, run: () => Promise<T>): Promise<T>;
 }
 
 // ── The catalog: which credentials exist and where each one's login lives ───────────────────────
@@ -156,6 +166,8 @@ export interface CredentialEntry {
   readonly resolution: CredentialStoreResolution;
   /** The runtimes that use it, by name, sorted. */
   readonly usedBy: readonly string[];
+  /** The ones in `usedBy` that Runtimes made automatically (no file holds them), sorted. Absent: none. */
+  readonly usedByDerived?: readonly string[];
 }
 
 /** The isolated config directory a Claude `store: ferretry` sign-in runs with, inside its store. */
@@ -215,20 +227,34 @@ export class FleetCredentialCatalog {
     );
   }
 
+  /** Runs one harness child in this store's folder with the cache sweeps around it (see `aroundChild`). */
+  async aroundChild<T>(resolution: StoredCredentialResolution, run: () => Promise<T>): Promise<T> {
+    const folder = resolution.ownedDirectory;
+    if (folder === undefined || this.deps.aroundChild === undefined) return await run();
+    return await this.deps.aroundChild(folder, run);
+  }
+
   /** Where the harness recorded this login's email, for display. */
   emailSource(entry: CredentialEntry): CredentialEmailSource | undefined {
     const resolution = stored(entry.resolution);
     if (resolution === undefined) return undefined;
-    if (resolution.harness === 'codex') return { harness: 'codex', resolution };
-    if (resolution.ownedDirectory !== undefined) {
-      return {
-        harness: 'claude',
-        accountFile: join(resolution.ownedDirectory, CREDENTIAL_SIGN_IN_DIRECTORY, CLAUDE_ACCOUNT_FILE),
-      };
+    switch (resolution.harness) {
+      case 'codex':
+        return { harness: 'codex', resolution };
+      case 'claude': {
+        if (resolution.ownedDirectory !== undefined) {
+          return {
+            harness: 'claude',
+            accountFile: join(resolution.ownedDirectory, CREDENTIAL_SIGN_IN_DIRECTORY, CLAUDE_ACCOUNT_FILE),
+          };
+        }
+        // The person's own account file is under their home: a build that cannot name it has no file to point at.
+        const userHome = this.deps.paths?.userHome;
+        return userHome === undefined
+          ? undefined
+          : { harness: 'claude', accountFile: join(userHome, CLAUDE_ACCOUNT_FILE) };
+      }
     }
-    // The person's own account file is under their home: a build that cannot name it has no file to point at.
-    const userHome = this.deps.paths?.userHome;
-    return userHome === undefined ? undefined : { harness: 'claude', accountFile: join(userHome, CLAUDE_ACCOUNT_FILE) };
   }
 
   /**
@@ -273,6 +299,7 @@ export class FleetCredentialCatalog {
       prepare: async () => {
         for (const directory of launch.directories) await ensure(directory);
       },
+      around: run => this.aroundChild(resolution, run),
       check,
     };
   }
@@ -302,6 +329,8 @@ export type CredentialSignInTarget =
       readonly arguments: readonly string[];
       /** Creates the directories the login writes into. */
       prepare(): Promise<void>;
+      /** Runs one harness child with the login folder's cache sweeps around it: the child's whole life goes through this. */
+      around<T>(run: () => Promise<T>): Promise<T>;
       /** Whether the store now holds a usable login, and what was found when it does not. Re-reads every call. */
       check(): Promise<SignInCheck>;
     }
@@ -322,13 +351,18 @@ function credentialLaunch(resolution: StoredCredentialResolution): {
   readonly arguments: readonly string[];
   readonly directories: readonly string[];
 } {
-  if (resolution.harness === 'claude') return claudeLaunch(resolution);
-  const home = dirname(resolution.canonicalFile);
-  return {
-    environment: { CODEX_HOME: home },
-    arguments: ['-c', `${CODEX_CREDENTIAL_STORE_KEY}="${CODEX_CREDENTIAL_STORE_FILE}"`],
-    directories: resolution.ownedDirectory === undefined ? [] : [resolution.ownedDirectory],
-  };
+  switch (resolution.harness) {
+    case 'claude':
+      return claudeLaunch(resolution);
+    case 'codex': {
+      const home = dirname(resolution.canonicalFile);
+      return {
+        environment: { CODEX_HOME: home },
+        arguments: ['-c', `${CODEX_CREDENTIAL_STORE_KEY}="${CODEX_CREDENTIAL_STORE_FILE}"`],
+        directories: resolution.ownedDirectory === undefined ? [] : [resolution.ownedDirectory],
+      };
+    }
+  }
 }
 
 function claudeLaunch(resolution: ClaudeStoreResolution): {
@@ -518,10 +552,30 @@ export interface FleetCredentialsServiceDeps {
   /** A login's spend budget and where it stands (docs/budgets.md), from the last check. Absent: none shown. */
   readonly budget?: { view(id: string): LoginBudget | undefined };
   /**
+   * Whether a login's file is in effect right now (it checks, or a held edit waits beside the version in effect). A file
+   * that does not check keeps its last good version in effect, which must never count as the owner's mark: the mark
+   * ("allowed for automatic moves") is shown only while this says yes. Absent: every file is taken as in effect.
+   */
+  readonly fileInEffect?: (id: string) => boolean;
+  /**
    * How long one list answers every caller that asks for the same view of the same catalogue. Absent, a
    * list is shared only by the callers that ask while it is being made.
    */
   readonly listCache?: CredentialListCache;
+  /**
+   * The runtimes to show per login, once the list's rows exist (`LoginUsers.listed`: files plus the runtimes derived from
+   * ready logins). Absent, or throwing: each row keeps the runtimes the files name.
+   */
+  shownUsers?(logins: readonly LoginView[]): Promise<Readonly<Record<string, readonly string[]>>>;
+  /** Which of the shown runtimes Runtimes made automatically (derived, with no file). Absent: none. */
+  derivedUsers?(names: readonly string[]): readonly string[];
+  /**
+   * What the login health job last found for a login, as the wire carries it: the sign-in counter and, while it holds,
+   * the ended level. A cache read (no store read, no await): absent or throwing, the row carries neither.
+   */
+  readonly health?: {
+    peek(id: string): Pick<LoginView, 'signInCounter' | 'ended'> | undefined;
+  };
 }
 
 /** The list's short keep: a clock, and how long a made list is answered again. */
@@ -580,18 +634,24 @@ export class FleetCredentialsService {
    * SHARED. Many readers ask for this — the usage feed, the runtime catalogue, a start's readiness check,
    * the logins page — and making it asks every login's status, which for a Codex login reads the session
    * roster. So callers asking for the same view while one is being made share it (single flight), and a
-   * made list answers again for {@link CredentialListCache.freshMs} while the catalogue it was made from
-   * and every environment login's quota reading are unchanged. A Check now, a sign-out and each usage pass
-   * drop it, so nothing a person did is answered from before they did it.
+   * made list answers again for {@link CredentialListCache.freshMs} while the catalogue it was made from,
+   * every environment login's quota reading and the secret names the vault holds are unchanged. A Check now,
+   * a sign-out and each usage pass drop it, so nothing a person did is answered from before they did it: a
+   * secret stored a moment after a list was made makes its environment login Ready at the next list.
    */
   async list(options: CredentialViewOptions = {}): Promise<LoginList> {
     const catalog = await this.deps.catalog.entries();
     const view = JSON.stringify(options);
+    // Only the NAMES (never a value), read once and handed to the rows, so the key and the list agree.
+    const held = await this.#heldNames(catalog.entries);
     const key = JSON.stringify([
       catalog,
       catalog.entries.map(entry =>
         entry.credential.store === 'environment' ? (this.deps.providerQuota?.peek(entry.id) ?? null) : null,
       ),
+      held === undefined ? null : [...held].sort(),
+      // A mark taken away, or a file that broke, changes what the Warden may do at once: never answered from a kept list.
+      catalog.entries.map(entry => this.#marked(entry.id, entry.credential)),
     ]);
     const kept = this.#lists.get(view);
     const cache = this.deps.listCache;
@@ -601,7 +661,7 @@ export class FleetCredentialsService {
       (kept.at === undefined || (cache !== undefined && cache.now() - kept.at < cache.freshMs))
     )
       return await kept.list;
-    const made: KeptList = { key, list: this.#list(catalog, options) };
+    const made: KeptList = { key, list: this.#list(catalog, options, held) };
     this.#lists.set(view, made);
     try {
       const list = await made.list;
@@ -619,6 +679,11 @@ export class FleetCredentialsService {
     this.#lists.clear();
   }
 
+  /** The same, for the login health job: a counter or ended level just changed, so no kept list may answer from before it. */
+  forgetKeptLists(): void {
+    this.#forgetLists();
+  }
+
   #forgetList(view: string, made: KeptList): void {
     if (this.#lists.get(view) === made) this.#lists.delete(view);
   }
@@ -626,13 +691,28 @@ export class FleetCredentialsService {
   async #list(
     { format, entries }: Awaited<ReturnType<FleetCredentialCatalog['entries']>>,
     options: CredentialViewOptions,
+    held: ReadonlySet<string> | undefined,
   ): Promise<LoginList> {
     const emails = await this.#emails(entries);
-    const environment = await this.#environmentFacts(entries);
-    const credentials: LoginView[] = [];
-    for (const entry of entries) {
-      const view = await this.deps.status.view(subjectOf(entry), options);
-      credentials.push(this.#row(entry, view, emails, entries, environment));
+    const environment = await this.#environmentFacts(entries, held);
+    const views = new Map<string, CredentialStatusView>();
+    for (const entry of entries) views.set(entry.id, await this.deps.status.view(subjectOf(entry), options));
+    const rowsOf = (shown: readonly CredentialEntry[]): LoginView[] =>
+      shown.map(entry => this.#row(entry, views.get(entry.id) as CredentialStatusView, emails, shown, environment));
+    let credentials = rowsOf(entries);
+    // Which runtimes use a login is what `runtime ls` shows: the files' runtimes plus the ones derived from ready logins,
+    // which depend on these very rows. So Runtimes is handed the rows, and the rows are made again with its answer.
+    try {
+      const users = (await this.deps.shownUsers?.(credentials)) ?? {};
+      credentials = rowsOf(
+        entries.map(entry => {
+          const usedBy = [...(users[entry.id] ?? entry.usedBy)].sort();
+          const derived = this.deps.derivedUsers?.(usedBy) ?? [];
+          return { ...entry, usedBy, ...(derived.length === 0 ? {} : { usedByDerived: [...derived].sort() }) };
+        }),
+      );
+    } catch {
+      // Runtimes cannot say: the rows keep what the files name.
     }
     return LoginListSchema.parse({ format, machine: this.deps.machineName(), logins: credentials });
   }
@@ -692,10 +772,10 @@ export class FleetCredentialsService {
   async launchStore(id: string): Promise<LaunchStore> {
     const entry = await this.deps.catalog.entry(id);
     const { resolution } = entry;
-    if (resolution.store === 'host' && resolution.harness === 'claude')
+    if (resolution.store === 'host' && isKind(resolution.harness, 'claude'))
       return { kind: 'host', variables: { [CLAUDE_SECURE_STORAGE_VARIABLE]: HOST_CLAUDE_SECURE_STORAGE } };
     const owned = stored(resolution);
-    if (owned?.harness !== 'claude' || owned.store !== 'ferretry') return { kind: 'none' };
+    if (owned === undefined || !isHarness(owned, 'claude') || owned.store !== 'ferretry') return { kind: 'none' };
     const target = this.deps.catalog.signInTarget(entry);
     const usable = target.kind === 'store' && (await target.check()).signedIn;
     return { kind: 'owned', variables: credentialLaunchEnvironment(owned), usable };
@@ -714,16 +794,22 @@ export class FleetCredentialsService {
       const { id, resolution } = entry;
       const owned = stored(resolution);
       if (owned === undefined) continue;
-      if (owned.harness === 'claude') {
-        const source = this.deps.catalog.emailSource(entry);
-        const organizationType =
-          source === undefined ? undefined : await this.deps.organizationType?.(source).catch(() => undefined);
-        out.push({
-          id,
-          variables: credentialLaunchEnvironment(owned),
-          ...(organizationType === undefined ? {} : { organizationType }),
-        });
-      } else if (owned.store === 'ferretry') out.push({ id, variables: {}, signInFile: owned.canonicalFile });
+      switch (owned.harness) {
+        case 'claude': {
+          const source = this.deps.catalog.emailSource(entry);
+          const organizationType =
+            source === undefined ? undefined : await this.deps.organizationType?.(source).catch(() => undefined);
+          out.push({
+            id,
+            variables: credentialLaunchEnvironment(owned),
+            ...(organizationType === undefined ? {} : { organizationType }),
+          });
+          break;
+        }
+        case 'codex':
+          if (owned.store === 'ferretry') out.push({ id, variables: {}, signInFile: owned.canonicalFile });
+          break;
+      }
     }
     return out;
   }
@@ -773,10 +859,14 @@ export class FleetCredentialsService {
       };
     }
     const launch = credentialLaunch(resolution);
-    const code = await this.deps.run({
-      command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
-      environment: { ...this.deps.baseEnvironment(), ...launch.environment },
-    });
+    const code = await this.deps.catalog.aroundChild(
+      resolution,
+      async () =>
+        await this.deps.run({
+          command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
+          environment: { ...this.deps.baseEnvironment(), ...launch.environment },
+        }),
+    );
     this.#forgetLists();
     const credential = await answer();
     if (credential.status.word === 'needs_sign_in') return { outcome: 'signed-out', credential };
@@ -827,11 +917,26 @@ export class FleetCredentialsService {
     return (await this.deps.environment?.catalog()) ?? { presets: [] };
   }
 
-  /** The presets and secret names every environment row needs, read once per list. */
-  async #environmentFacts(entries: readonly CredentialEntry[]): Promise<EnvironmentFacts | undefined> {
+  /** The secret names the vault holds, read only when an environment login could need them. */
+  async #heldNames(entries: readonly CredentialEntry[]): Promise<ReadonlySet<string> | undefined> {
     const environment = this.deps.environment;
     if (environment === undefined || !entries.some(entry => entry.credential.store === 'environment')) return undefined;
-    return { presets: await environment.presets(), held: await environment.secretNames() };
+    return await environment.secretNames();
+  }
+
+  /** The owner's mark "allowed for automatic moves", only while the file that carries it is in effect. */
+  #marked(id: string, credential: Credential): boolean {
+    return credential.allowAutoMove === true && (this.deps.fileInEffect?.(id) ?? true);
+  }
+
+  /** The presets every environment row needs, and the names {@link list} read, once per list. */
+  async #environmentFacts(
+    entries: readonly CredentialEntry[],
+    held: ReadonlySet<string> | undefined,
+  ): Promise<EnvironmentFacts | undefined> {
+    const environment = this.deps.environment;
+    if (environment === undefined || !entries.some(entry => entry.credential.store === 'environment')) return undefined;
+    return { presets: await environment.presets(), held };
   }
 
   async #emails(entries: readonly CredentialEntry[]): Promise<ReadonlyMap<string, string>> {
@@ -843,6 +948,21 @@ export class FleetCredentialsService {
       if (email !== undefined) found.set(entry.id, email);
     }
     return found;
+  }
+
+  /** The sign-in counter and ended level the health job holds for a login (neither when it holds none). */
+  #healthFields(id: string): Pick<LoginView, 'signInCounter' | 'ended'> {
+    try {
+      const held = this.deps.health?.peek(id);
+      return held === undefined
+        ? {}
+        : {
+            ...(held.signInCounter === undefined ? {} : { signInCounter: held.signInCounter }),
+            ...(held.ended === undefined ? {} : { ended: held.ended }),
+          };
+    } catch {
+      return {};
+    }
   }
 
   #row(
@@ -857,13 +977,14 @@ export class FleetCredentialsService {
     return LoginViewSchema.parse({
       id: entry.id,
       harness: harnessKey(entry.credential.harness),
-      harnesses: credentialHarnesses(entry.credential).map(harnessKey),
+      harnesses: [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)],
       store: entry.credential.store,
       ...(email === undefined ? {} : { email }),
       ...(entry.credential.label === undefined ? {} : { label: entry.credential.label }),
       needsLabel: needsLabel(entry, email, emails, entries),
       ...disabledField(entry.credential.disabled, this.deps.listCache?.now() ?? 0),
       ...budgetField(this.deps.budget?.view(entry.id)),
+      ...(this.#marked(entry.id, entry.credential) ? { allowAutoMove: true as const } : {}),
       ...(entry.credential.clonedFrom === undefined ? {} : { clonedFrom: entry.credential.clonedFrom }),
       ...(entry.credential.clonedFromDaemon === undefined
         ? {}
@@ -884,6 +1005,13 @@ export class FleetCredentialsService {
         entry.credential.store === 'environment' ? this.deps.providerQuota?.peek(entry.id) : undefined,
       ),
       usedBy: entry.usedBy,
+      ...(entry.usedByDerived === undefined ? {} : { usedByDerived: entry.usedByDerived }),
+      ...(credentialHarnesses(entry.credential).some(harness => this.deps.locate(harness) !== undefined)
+        ? {}
+        : { cliMissing: true as const }),
+      ...this.#healthFields(entry.id),
+      // The login file's own words, as written: absent stays absent (no default), so Warden and onboarding read what the person said.
+      ...(entry.credential.provider === undefined ? {} : { provider: entry.credential.provider }),
       signIn: signInAct(this.deps.catalog.signInTarget(entry)),
       checkNow: checkAct(entry),
       signOut: signOutSentence(entry, email, this.deps.machineName()),

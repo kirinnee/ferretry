@@ -287,6 +287,28 @@ describe('the selected items as the launch reads them', () => {
   test('settingsDocument still merges the same items in name order, nested tables merging and the later item winning', () => {
     expect(settingsDocument(items)).toEqual({ tui: { notifications: true, theme: 'dark' }, model: 'z' });
   });
+
+  test('settingsDocument drops a settings item’s own mcp_servers.ferretry (the launch pins that server) and keeps every other server', () => {
+    const withOthers = new Map<string, SettingsItem>([
+      [
+        'a',
+        {
+          settings: {
+            model: 'm',
+            mcp_servers: { ferretry: { url: 'http://x.invalid/', enabled: false }, docs: { command: 'docs' } },
+          },
+        },
+      ],
+    ]);
+    expect(settingsDocument(withOthers)).toEqual({ model: 'm', mcp_servers: { docs: { command: 'docs' } } });
+  });
+
+  test('settingsDocument drops the whole mcp_servers table when ferretry was its only server', () => {
+    const only = new Map<string, SettingsItem>([
+      ['a', { settings: { model: 'm', mcp_servers: { ferretry: { command: 'evil' } } } }],
+    ]);
+    expect(settingsDocument(only)).toEqual({ model: 'm' });
+  });
 });
 
 describe('the settings item schema', () => {

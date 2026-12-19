@@ -1,5 +1,5 @@
 import { afterEach, describe, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
@@ -15,6 +15,7 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 const person = { by: 'person' } as const;
+const owner = { by: 'owner' } as const;
 const exists = async (path: string) =>
   await stat(path).then(
     () => true,
@@ -89,6 +90,46 @@ describe('the job log cap', () => {
   });
 });
 
+describe('the wrapper ends every helper it forked (no terminal to hang up on it)', () => {
+  /** The live processes (a zombie is already dead) whose argv names one of `dirs`: the wrapper and the subshells it forked. */
+  async function holding(dirs: ReadonlySet<string>): Promise<number[]> {
+    const found: number[] = [];
+    for (const entry of await readdir('/proc')) {
+      if (!/^\d+$/u.test(entry)) continue;
+      const argv = (await readFile(`/proc/${entry}/cmdline`, 'utf8').catch(() => '')).split('\0');
+      if (argv.some(word => dirs.has(word)) && (await alive(Number(entry)))) found.push(Number(entry));
+    }
+    return found;
+  }
+
+  // A job that ends at once (here a failed cd) lets the wrapper end its stop-file watcher right after forking it. dash
+  // runs a TERM that lands before the new subshell has reset the wrapper's own TERM trap through that trap, which the
+  // subshell has already cleared: the signal is lost and the watcher polls a stop file nobody will write, for ever.
+  // A pane's hangup kills it when tmux runs the wrapper; nothing does here. Measured on base: 4, 4 and 9 of 100 runs kept one.
+  it.skipIf(process.platform !== 'linux')(
+    'should leave no forked helper alive after the wrapper exits, however fast the job ended',
+    async () => {
+      // Arrange
+      const dirs = new Set<string>();
+      try {
+        // Act
+        for (let index = 0; index < 100; index += 1) {
+          const run = await wrapped('true', 1_000, '/no/such/folder');
+          dirs.add(run.dir);
+          await run.child.exited;
+        }
+        const left = await holding(dirs);
+
+        // Assert
+        should(left).deepEqual([]);
+      } finally {
+        for (const pid of await holding(dirs)) process.kill(pid, 'SIGKILL');
+      }
+    },
+    90_000,
+  );
+});
+
 describe('tmux format expansion (a private tmux server)', () => {
   it('should not run a #(command) hidden in the cwd, the command, or the owner name', async () => {
     // Arrange
@@ -130,11 +171,11 @@ describe('tmux format expansion (a private tmux server)', () => {
     const keep = await jobs.start('ferret-a', { command: 'sleep 30' }, person);
 
     // Act — a stop of an unknown id must not touch the running job.
-    await should(jobs.stop('ferret-a', 'ffffffffffff')).be.rejected();
+    await should(jobs.stop('ferret-a', 'ffffffffffff', owner)).be.rejected();
 
     // Assert
     should((await jobs.get('ferret-a', keep.id)).state).equal('running');
-    await jobs.stop('ferret-a', keep.id);
+    await jobs.stop('ferret-a', keep.id, owner);
   }, 30_000);
 });
 
@@ -163,7 +204,7 @@ describe('stopping a job whose parent exits first (a private tmux server)', () =
     should(await running(pid)).be.true();
 
     // Act
-    const stopped = await jobs.stop('ferret-a', job.id);
+    const stopped = await jobs.stop('ferret-a', job.id, owner);
     const survivedAt = await running(pid);
 
     // Assert
@@ -202,7 +243,7 @@ describe('stopping a job whose tree ignores TERM and HUP (a private tmux server,
 
     try {
       // Act
-      const stopped = await jobs.stop('ferret-a', job.id);
+      const stopped = await jobs.stop('ferret-a', job.id, owner);
       const seen = (await readFile(pids, 'utf8')).split('\n').filter(Boolean).map(Number);
 
       // Assert

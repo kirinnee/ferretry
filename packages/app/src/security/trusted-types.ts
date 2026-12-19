@@ -18,10 +18,11 @@
  *   `>` is left: that is the whole shape highlight.js emits, because it escapes the source it
  *   tokenizes. Anything else is refused by the policy itself, and {@link trustedHighlight} escapes
  *   such a string first, so a broken highlighter shows its markup as text rather than running it.
- * - `fy-worker` makes the script URL of the app's own workers, and only two exist: the signed service
+ * - `fy-worker` makes the script URL of the app's own workers, and only three kinds exist: the signed service
  *   worker every registration names (`sw.verified.js`, with a machine label for a push registration),
- *   and the on-device speech worker the build emits beside the app (`/assets/parakeet-worker-<hash>.js`,
- *   or its dev-server address). A registration and a `new Worker` are script sinks to the browser, so
+ *   the on-device speech workers the build emits beside the app (`/assets/sherpa-worker-<hash>.js`,
+ *   or its dev-server `/@fs` address), and Conversation's Durian worker (`/assets/durian-worker-<hash>.js`, or its dev-server `/@fs` address, which reads
+ *   a message off the main thread so a slow parse can be stopped). A registration and a `new Worker` are script sinks to the browser, so
  *   without a policy neither could start at all.
  * - `fy-fragment` exists for ONE caller, the `fy-render` html fragment sanitizer
  *   (`components/fy-render-fragment.tsx`), and it is handed to DOMPurify as its parsing policy and
@@ -71,18 +72,43 @@ const WORKER_SCRIPT = new RegExp(
 );
 
 /**
- * The speech workers (`src/worker/parakeet-worker.ts`, `sherpa-worker.ts`, `vosk-worker.ts`,
- * `whisper-worker.ts`): Vite's content-hashed build output, or the address its dev server serves the
- * same module at. Nothing else under `/assets/` is a worker.
+ * The speech workers (Voice's `app/worker/sherpa-worker.ts`, `google-worker.ts` and `opus-worker.ts`) as a release build emits them: Vite's content-hashed output. Nothing else under `/assets/` is a worker.
  */
-const SPEECH_WORKER_SCRIPT =
-  /^(?:\/assets\/(?:parakeet|sherpa|vosk|whisper)-worker-[A-Za-z0-9_-]+\.js|\/src\/worker\/(?:parakeet|sherpa|vosk|whisper)-worker\.ts\?worker_file&type=module)$/u;
+const SPEECH_WORKER_SCRIPT = /^\/assets\/(?:sherpa|google|opus)-worker-[A-Za-z0-9_-]+\.js$/u;
+
+/**
+ * The address Vite's DEV server serves the same modules at. A plugin's folder is outside the app's root, so the dev
+ * server names it by absolute path under `/@fs`: any checkout location is allowed, but only through plain path segments
+ * (a `.worktrees` folder is fine; `.`, `..`, an empty segment or an escape is not) and only to those three files of
+ * Voice's worker folder. This is a development allowance only: it is read behind `import.meta.env.DEV`, which Vite
+ * replaces with `false` in a production build, so a release neither carries this pattern nor accepts such a URL.
+ */
+const DEV_SPEECH_WORKER_SCRIPT =
+  /^\/@fs(?:\/(?!\.{1,2}(?:\/|$))(?:[A-Za-z0-9._ -]|%20)+)+\/packages\/plugins\/voice\/app\/worker\/(?:sherpa|google|opus)-worker\.ts\?worker_file&type=module$/u;
 
 /** Whether a URL is one of the app's own SPEECH worker scripts (not the service worker). */
-export const isSpeechWorkerScriptUrl = (url: string): boolean => SPEECH_WORKER_SCRIPT.test(url);
+export const isSpeechWorkerScriptUrl = (url: string): boolean =>
+  SPEECH_WORKER_SCRIPT.test(url) || (!!import.meta.env.DEV && DEV_SPEECH_WORKER_SCRIPT.test(url));
 
-/** Whether a URL is one of the app's own worker scripts: the service worker or the speech worker. */
-export const isWorkerScriptUrl = (url: string): boolean => WORKER_SCRIPT.test(url) || SPEECH_WORKER_SCRIPT.test(url);
+/**
+ * Conversation's Durian worker (`plugins/conversation/app/hypermedia/durian-worker.ts`, r12 H11): the ONE chunk the build
+ * emits under this name, content-hashed (`/assets/durian-worker-<hash>.js`). Nothing else under `/assets/` is a worker,
+ * and the pattern names no directory, query or prefix, so it widens the policy by exactly that file.
+ */
+const DURIAN_WORKER_SCRIPT = /^\/assets\/durian-worker-[A-Za-z0-9_-]+\.js$/u;
+
+/**
+ * Vite's exact worker URL for THIS checkout. Conversation's build plugin substitutes its own `?worker&url` import in
+ * development only. A different checkout's URL is refused, even if it names the same file. Vite removes this DEV branch
+ * in production, so the release policy still accepts only the content-hashed chunk above.
+ * Whether a URL is the Durian worker's script: the chunk the build emits, or (in development only) the dev server's address.
+ */
+export const isDurianWorkerScriptUrl = (url: string): boolean =>
+  DURIAN_WORKER_SCRIPT.test(url) || (!!import.meta.env.DEV && url === import.meta.env.FY_DURIAN_DEV_WORKER_URL);
+
+/** Whether a URL is one of the app's own worker scripts: the service worker, a speech worker or the Durian worker. */
+export const isWorkerScriptUrl = (url: string): boolean =>
+  WORKER_SCRIPT.test(url) || isSpeechWorkerScriptUrl(url) || isDurianWorkerScriptUrl(url);
 
 export interface TrustedTypes {
   /** Highlighter output as a value `innerHTML` accepts; anything not highlighter-shaped is escaped first. */

@@ -3,6 +3,7 @@
  * longest run of leading words (`card move` beats `card`). Pure.
  */
 import type { VerbArgDecl, VerbDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
+import { harnessWords, supportedHarnessKeys } from '@ferretry/plugin-runtimes/contract';
 import type { CommandRegistry, RegistryEntry } from './registry.ts';
 
 /** One verb line the shell owns, with what its `--help` lists. */
@@ -19,22 +20,37 @@ const JSON_OPTION = { flag: '--json', help: 'print the answer as JSON' } as cons
 const DRY_RUN = { flag: '--dry-run', help: 'show what would change and change nothing' } as const;
 const YES = { flag: '-y, --yes', help: 'skip the question and go ahead' } as const;
 const PLUGIN_ID: VerbArgDecl = { name: 'id', help: 'the plugin id (see `plugin list`)' };
+const NO_RESTART = {
+  flag: '--no-restart',
+  help: 'only write config/plugins.yaml; the daemon picks it up at its next restart',
+} as const;
+
+/**
+ * The words that name an installable tool, read from what this `fy` was built with: Runtimes' own harnesses (by the
+ * command word a person types, `claude`) and every plugin of kind `harness`. The daemon's scan is the truth at run time.
+ */
+const harnessToolWords = (registry: CommandRegistry): readonly string[] => [
+  ...new Set([
+    ...supportedHarnessKeys().map(key => harnessWords(key)?.commandWord ?? key),
+    ...registry.plugins.filter(plugin => plugin.manifest.kinds.includes('harness')).map(plugin => plugin.id),
+  ]),
+];
 
 /** The shell owns exactly these verb lines (§1.4). A plugin may add others under the same first word. */
-const SHELL_VERB_LINES: readonly ShellVerbLine[] = [
+const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => [
   { verb: 'plugin list', summary: 'every plugin: on or off, version, what it adds and what needs it', args: [] },
   { verb: 'plugin show', summary: 'one plugin in words: actions, screens, hooks, permissions', args: [PLUGIN_ID] },
   {
     verb: 'plugin on',
     summary: 'turn a plugin on',
     args: [PLUGIN_ID],
-    options: [{ flag: '--with-needs', help: 'also turn on the plugins it needs that are off' }],
+    options: [{ flag: '--with-needs', help: 'also turn on the plugins it needs that are off' }, NO_RESTART],
   },
   {
     verb: 'plugin off',
     summary: 'turn a plugin off (names what depends on it first)',
     args: [PLUGIN_ID],
-    options: [{ flag: '--with-dependents', help: 'also turn off the running plugins that need it' }],
+    options: [{ flag: '--with-dependents', help: 'also turn off the running plugins that need it' }, NO_RESTART],
   },
   {
     verb: 'plugin add',
@@ -51,6 +67,20 @@ const SHELL_VERB_LINES: readonly ShellVerbLine[] = [
     verb: 'words',
     summary: 'print a word, its owner and the words it replaced',
     args: [{ name: 'word', help: 'the word to look up; all of them when left out', optional: true }],
+  },
+  {
+    verb: 'purge',
+    summary: 'delete what is archived (a dry run until you add --yes)',
+    args: [],
+    options: [
+      { flag: '--kind <kind>', help: 'only this kind of thing: ferret, task, ask (all kinds when left out)' },
+      {
+        flag: '--older-than <age>',
+        help: 'only what is at least this old, like 30d or 72h (default: everything archived)',
+      },
+      { flag: '-y, --yes', help: 'really delete (without it, only list what would be deleted)' },
+      JSON_OPTION,
+    ],
   },
   { verb: 'doctor', summary: 'check this fy against the daemon, plugin by plugin', args: [] },
   {
@@ -131,6 +161,12 @@ const SHELL_VERB_LINES: readonly ShellVerbLine[] = [
     options: [{ flag: '--clear', help: 'use the host name again' }],
   },
   {
+    verb: 'daemon simple',
+    summary: 'simple mode: turn every plugin off but the core and the chat set (on, off, or leave out to see)',
+    args: [{ name: 'state', help: 'on or off; leave out to see the current state', optional: true }],
+    options: [NO_RESTART],
+  },
+  {
     verb: 'daemon reset',
     summary: 'stop the daemon and remove ALL of its persistent data on this host',
     args: [],
@@ -176,11 +212,11 @@ const SHELL_VERB_LINES: readonly ShellVerbLine[] = [
     args: [
       {
         name: 'setting',
-        help: 'agent-permissions, default-runtime, agent-control, auto-resume or agenda-mode',
+        help: 'default-runtime, agent-control, auto-resume or agenda-mode',
       },
       {
         name: 'value',
-        help: 'auto|skip; <runtime>|automatic; terminals|browsers|files|settings|scripts on|off; on|off',
+        help: '<runtime>|automatic; terminals|browsers|files|settings|scripts on|off; on|off',
         variadic: true,
       },
     ],
@@ -188,8 +224,14 @@ const SHELL_VERB_LINES: readonly ShellVerbLine[] = [
   },
   {
     verb: 'machine install',
-    summary: 'install Claude Code or Codex on this machine (shows the command first)',
-    args: [{ name: 'tool', help: 'claude, codex or both', variadic: true }],
+    summary: 'install a coding tool on this machine (shows the command first)',
+    args: [
+      {
+        name: 'tool',
+        help: `${harnessToolWords(registry).join(', ')}, or all (every missing tool but the opt-in ones)`,
+        variadic: true,
+      },
+    ],
     options: [DRY_RUN, YES, JSON_OPTION],
   },
   {
@@ -258,10 +300,18 @@ const SHELL_ALIAS_LINES = [
   { verb: 'daemon tunnel', alias: 'tunnel' },
   { verb: 'daemon update', alias: 'update' },
   { verb: 'daemon import', alias: 'runtime link' },
+  // A list spelled the other way: `project list` and `profile ls` are the verbs, and each runs silently as the other.
+  { verb: 'project ls', alias: 'project list', hidden: true, quiet: true },
+  { verb: 'profile list', alias: 'profile ls', hidden: true, quiet: true },
   // The Board's old noun: typed from habit, from an old transcript or from an agent's old instructions. It runs
   // `task` and says so on stderr; it is not listed in `--help`.
   { verb: 'card', alias: 'task', hidden: true },
-] as const satisfies readonly { readonly verb: string; readonly alias: string; readonly hidden?: true }[];
+] as const satisfies readonly {
+  readonly verb: string;
+  readonly alias: string;
+  readonly hidden?: true;
+  readonly quiet?: true;
+}[];
 
 export interface VerbEntry {
   /** The words a person types, in order. */
@@ -279,6 +329,8 @@ export interface VerbEntry {
   readonly alias?: string;
   /** Left out of `--help`: an old spelling that still runs, and says what replaced it on stderr. */
   readonly hidden?: true;
+  /** A hidden alias that runs without the "is now" line on stderr: a second spelling, not a renamed one. */
+  readonly quiet?: true;
   /** Declared the default of its group: the bare group runs it. */
   readonly default?: true;
 }
@@ -316,7 +368,7 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
     if (known !== undefined) conflicts.push({ line: entry.line, owner: entry.owner, keptFrom: known.owner });
     else held.set(key, entry);
   };
-  for (const shell of SHELL_VERB_LINES)
+  for (const shell of shellVerbLines(registry))
     add({
       words: verbWords(shell.verb),
       line: shell.verb,
@@ -342,6 +394,7 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
       ],
       alias: old.alias,
       ...('hidden' in old ? { hidden: true as const } : {}),
+      ...('quiet' in old ? { quiet: true as const } : {}),
     });
   for (const plugin of registry.plugins)
     for (const decl of declaredVerbs(plugin)) {

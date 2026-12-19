@@ -9,14 +9,14 @@
  * daemon already masked, and an input request is raised through the Vault, not here.
  */
 
-import { useFullscreen, usePanelIntent } from '@ferretry/app';
+import { useFullscreen, usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
-import { useCallback, useId, useMemo } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
 import { browserPageForKey, useSessionBrowser } from './use-session-browser.ts';
-import { type BrowserDaemon, browserSessionScope } from '../../lib/scope.ts';
+import { type BrowserDaemon, browserSessionScope, browserViewerSlot } from '../../lib/scope.ts';
 import { BrowserSurfaceList, browserPageLabel } from './browser-surface-list.tsx';
 import { remoteBrowserPage } from './remote-browser-chrome.tsx';
 import { type UnifiedBrowserDependencies, UnifiedBrowserSurface } from './unified-browser-surface.tsx';
@@ -33,22 +33,53 @@ export interface BrowserPanelProps {
    * "Open browser login window" button and draws the status banner; without it, neither.
    */
   readonly loginStore?: DaemonBrowserLoginStore;
-  /** What the host just asked of this panel: "new-page" opens a page (the phone's "+ New browser"). */
+  /** What the host just asked of this panel: "new-page" opens a page (the phone's "+ New browser"); "show-page" selects `target`. */
   readonly intent?: PanelIntent;
 }
 
 /** The panel for one ferret. Without a ferret there is no browser to show. */
 export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, intent }: BrowserPanelProps) {
   const login = useBrowserLogin(daemon, loginStore);
-  const scope = useMemo(() => browserSessionScope(daemon, sessionId), [daemon, sessionId]);
+  // This panel is ONE viewer: its display stream is told its id by the daemon, so another pane or device on the same ferret
+  // shows its own page.
+  const [viewer] = useState(browserViewerSlot);
+  const scope = useMemo(() => browserSessionScope(daemon, sessionId, viewer), [daemon, sessionId, viewer]);
   const titleId = useId();
   const pages = useSessionBrowser(scope, daemon);
   const control = useBrowserControl(scope, daemon);
   const fullscreen = useFullscreen<HTMLDivElement>();
+  const owner = useWorkspaceInstances();
+  const [focused, setFocused] = useState<{ readonly request: number; readonly pageId: string }>();
+  // The agent opened a page and the workspace brought this panel on screen: the surface goes to the real browser and selects
+  // that page for this viewer. Read from the intent itself, so a panel that mounts WITH the request (the column was never
+  // opened) still acts on it.
+  const intentPage = useMemo(
+    () =>
+      intent?.action === 'show-page' && intent.target !== undefined
+        ? { request: intent.id, pageId: intent.target }
+        : undefined,
+    [intent],
+  );
+  // Selecting an instance must enter the live browser, including from the preview reader's home.
+  const showPage = focused !== undefined && focused.request > (intentPage?.request ?? -1) ? focused : intentPage;
   const status = pages.status;
-  const activeId = remoteBrowserPage(status)?.activePageId;
+  const activeId = showPage?.pageId ?? remoteBrowserPage(status)?.activePageId;
   const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
   const key = page === undefined ? undefined : (page.name ?? page.id);
+  const workspace = useWorkspaceInstanceList(
+    'browsers.browser',
+    (status?.pages ?? [])
+      .filter(candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId)
+      .map(candidate => ({ id: candidate.id, label: browserPageLabel(candidate) })),
+    {
+      select: pageId => setFocused({ request: owner?.nextRequest() ?? 0, pageId }),
+      close: async id => {
+        const result = await pages.act({ action: 'close-page', pageId: id });
+        if (result === null) throw new Error('Could not close the browser page. Try again.');
+      },
+    },
+    status !== null,
+  );
 
   const newPage = useCallback((): void => void pages.act({ action: 'new-page' }), [pages]);
   usePanelIntent(intent, 'new-page', newPage);
@@ -77,19 +108,21 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
             onHandBack: () => key !== undefined && control.handBack(key),
             onDismissAsk: () => key !== undefined && control.dismissAsk(key),
           },
-          pages: (
-            <BrowserSurfaceList
-              driverFor={candidate => control.driverFor(candidate.name ?? candidate.id)}
-              onClosePage={candidate => void pages.act({ action: 'close-page', pageId: candidate.id })}
-              onNewPage={newPage}
-              onOpenPage={candidate => pages.activatePage(candidate.id)}
-              status={status}
-              takenOver={candidate => control.takenOver(candidate.name ?? candidate.id)}
-              {...(page === undefined ? {} : { selectedPageId: page.id })}
-            />
-          ),
+          pages:
+            workspace !== null ? null : (
+              <BrowserSurfaceList
+                driverFor={candidate => control.driverFor(candidate.name ?? candidate.id)}
+                onClosePage={candidate => void pages.act({ action: 'close-page', pageId: candidate.id })}
+                onNewPage={newPage}
+                onOpenPage={candidate => pages.activatePage(candidate.id)}
+                status={status}
+                takenOver={candidate => control.takenOver(candidate.name ?? candidate.id)}
+                {...(page === undefined ? {} : { selectedPageId: page.id })}
+              />
+            ),
         }}
         {...(dependencies === undefined ? {} : { dependencies })}
+        {...(showPage === undefined ? {} : { showPage })}
         loginStatus={login.status}
         {...(login.open === undefined ? {} : { onOpenLoginWindow: login.open })}
         {...(login.close === undefined ? {} : { onCloseLoginWindow: login.close })}

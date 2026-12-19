@@ -1,0 +1,12 @@
+# path<TAB>reason: the file holds ports only as strings or records a fake answers to; nothing in it binds or dials that port.
+packages/cli/tests/integration/agent-tools/session-credential-gateway.test.ts	URL string; the fetcher is injected and the test asserts nothing was sent
+packages/cli/tests/integration/daemon/adapters.test.ts	string fixture; probe, spawn and fetcher are all faked
+packages/cli/tests/integration/daemon/home-port.test.ts	DEFAULT_PORT is only asserted against: the daemon runs on a port the OS chose (FY_PORT=0)
+packages/cli/tests/integration/daemon/http-transport.test.ts	URL strings; fetcher and feedSocket are injected fakes
+packages/cli/tests/integration/world.test.ts	URL strings and a run record; the fetcher is an injected fake network
+packages/cli/tests/sit/cli.sit.test.ts	FY_URL string for a non-loopback host that is refused before any connection
+packages/core/kernel/tests/integration/host/listener.test.ts	pure recordedBindAddress string mapping; nothing listens
+packages/core/kernel/tests/integration/host/secure-copy-isolation.test.ts	a regex asserting the ports are NOT named
+packages/plugins/acp/tests/integration/security.test.ts	argv the argv guard must refuse; the process is never started
+packages/plugins/browsers/tests/integration/worker/control/login-window.test.ts	a fake x11vnc port record; freePort is a fake
+packages/plugins/logins/tests/integration/harness-login/port-holders.test.ts	fake port-holder records for the sign-in port (1455); nothing binds

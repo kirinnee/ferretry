@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.327
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /…/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/scratchpad/rig/work
+
+
+⚠ Both claude.ai and ANTHROPIC_API_KEY set · auth may not work as expected
+  · to use claude.ai: Unset ANTHROPIC_API_KEY, or turn off "Use custom API key" in /config.
+  · to use ANTHROPIC_API_KEY: claude /logout to sign out of claude.ai.
+
+❯ run it
+
+● Let me look around first.
+
+  Waiting · 7s
+  ⎿  $ cd /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/scratc
+     hpad/rig/work/aaaa_long_directory_name/bbbb_another_long_directory_name/cccc_and_more && sleep 25 && echo
+     done (8s)
+     (ctrl+b ctrl+b (twice) to run in background)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✽ Cascading… (8s · ↓ 68 tokens)
+  ⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set and takes pre…
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt

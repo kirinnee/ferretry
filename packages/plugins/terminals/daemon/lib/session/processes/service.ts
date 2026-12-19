@@ -34,6 +34,32 @@ import {
 /** How many recent conversation events are searched for what the harness recorded about its commands. */
 const PROCESS_TRANSCRIPT_TAIL = 400;
 
+/**
+ * The most characters of a recorded command result that are read and masked (D: 1 MiB, the size the file and diff
+ * readers mask in one go). A longer result keeps its TAIL, from a line boundary, so the end a person reads (the exit
+ * line, the last output) stays and no half line is shown.
+ */
+export const RESULT_TEXT_MAX = 1024 * 1024;
+
+/**
+ * The most characters of one command line or label that are masked (D: 64 KiB; the wire shows at most
+ * {@link SESSION_PROCESS_COMMAND_MAX}, cut AFTER masking, so a value straddling this limit lies far beyond what is shown).
+ */
+const COMMAND_SCRUB_MAX = 64 * 1024;
+
+/**
+ * The last {@link RESULT_TEXT_MAX} characters of a result, from a line boundary when it was cut: the partial first line is
+ * DROPPED (a cut through a secret would leave its tail unmasked, and the matcher cannot know it was one). A result whose
+ * tail holds no line break at all yields nothing.
+ */
+export function tailOfResult(text: string): string {
+  if (text.length <= RESULT_TEXT_MAX) return text;
+  const from = text.length - RESULT_TEXT_MAX;
+  if (text.charAt(from - 1) === '\n') return text.slice(from);
+  const newline = text.indexOf('\n', from);
+  return newline < 0 ? '' : text.slice(newline + 1);
+}
+
 export type SessionProcessFailure = 'not_found' | 'changed' | 'not_stoppable';
 
 export class SessionProcessError extends Error {
@@ -136,7 +162,9 @@ export class SessionProcessService {
     if (result !== undefined) {
       // A recorded result never changes, so it is scrubbed WHOLE and its offsets count the scrubbed text:
       // a follower's `after` then slices text no secret can straddle.
-      const bytes = new TextEncoder().encode(await this.deps.redactor.batch(scrub => scrub.text(result.text)));
+      const bytes = new TextEncoder().encode(
+        await this.deps.redactor.batch(async scrub => await scrub.text(tailOfResult(result.text))),
+      );
       const window = readWindow(bytes.byteLength, after, SESSION_PROCESS_OUTPUT_READ_MAX);
       const lead = leadingContinuationBytes(bytes.subarray(window.from, window.to), window.skipped);
       return {
@@ -336,26 +364,31 @@ export class SessionProcessService {
   }
 
   private async redactOutput(output: SessionProcessOutput): Promise<SessionProcessOutput> {
-    return await this.deps.redactor.batch(scrub => ({ ...output, text: scrub.text(output.text) }));
+    return await this.deps.redactor.batch(async scrub => ({ ...output, text: await scrub.text(output.text) }));
   }
 
   private async redactList(list: SessionProcessList): Promise<SessionProcessList> {
-    return await this.deps.redactor.batch(scrub => ({
-      ...list,
-      processes: list.processes.map(item => {
-        const command = truncateCommand(scrub.text(item.command), SESSION_PROCESS_COMMAND_MAX);
+    return await this.deps.redactor.batch(async scrub => {
+      const processes: SessionProcess[] = [];
+      for (const item of list.processes) {
+        const command = truncateCommand(
+          await scrub.text(item.command.slice(0, COMMAND_SCRUB_MAX)),
+          SESSION_PROCESS_COMMAND_MAX,
+        );
         const label =
           item.label === undefined
             ? undefined
-            : truncateCommand(scrub.text(item.label), SESSION_PROCESS_COMMAND_MAX).text;
-        return {
+            : truncateCommand(await scrub.text(item.label.slice(0, COMMAND_SCRUB_MAX)), SESSION_PROCESS_COMMAND_MAX)
+                .text;
+        processes.push({
           ...item,
           command: command.text,
-          commandTruncated: item.commandTruncated || command.truncated,
+          commandTruncated: item.commandTruncated || command.truncated || item.command.length > COMMAND_SCRUB_MAX,
           ...(label === undefined ? {} : { label }),
-        };
-      }),
-    }));
+        });
+      }
+      return { ...list, processes };
+    });
   }
 }
 

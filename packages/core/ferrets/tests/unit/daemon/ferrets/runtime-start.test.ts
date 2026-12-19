@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
-import { PERSON_ORIGIN, RUNTIME_START_DEADLINE_MS, type RuntimeStartResolution } from '../../../../contract/index.ts';
+import {
+  PERSON_ORIGIN,
+  RUNTIME_START_DEADLINE_MS,
+  type RuntimeModelCatalog,
+  type RuntimeStartResolution,
+} from '../../../../contract/index.ts';
 import {
   emptyChildEnvironment,
   FakeHarness,
@@ -9,9 +14,11 @@ import {
   ferretId,
   T0,
 } from '../../../../contract/testing/index.ts';
+import { startModelRefusal } from '../../../../daemon/lib/ferrets/model-refusal.ts';
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A start that NAMES a runtime launches with that runtime's harness and login. Ferrets asks Runtimes (`runtime.start`)
@@ -29,7 +36,7 @@ const startedId = (started: Awaited<ReturnType<FerretsService['start']>>) => {
 const OFF = 'off';
 const CAPPED = 'capped';
 
-type Resolve = (runtime: string) => Promise<RuntimeStartResolution>;
+type Resolve = (runtime: string, harness?: string, mode?: 'auto' | 'interactive') => Promise<RuntimeStartResolution>;
 
 const rt: Resolve = async runtime =>
   runtime === 'rt'
@@ -66,11 +73,12 @@ function fixture(
   runtimeStart: Resolve | undefined = rt,
   after?: (delayMs: number, fire: () => void) => () => void,
   defaultRuntime?: () => Promise<string | undefined>,
+  runtimeCatalog?: (runtime: string) => Promise<RuntimeModelCatalog | undefined>,
 ) {
   const registry = new FerretRegistry([]);
   const harness = new FakeHarness('claude-code');
   const loginsAsked: string[] = [];
-  const decided: { runtime?: string; login?: string; harness: string }[] = [];
+  const decided: { runtime?: string; login?: string; harness: string; model?: string }[] = [];
   let next = 0;
   const ports: FerretsPorts = {
     now: () => T0,
@@ -91,6 +99,7 @@ function fixture(
         harness: input.harness,
         ...(input.runtime === undefined ? {} : { runtime: input.runtime }),
         ...(input.login === undefined ? {} : { login: input.login }),
+        ...(input.model === undefined ? {} : { model: input.model }),
       });
       // Usage's `start.decide`: a login over its budget is paused, whoever asks and on whatever path.
       return input.login === CAPPED
@@ -114,9 +123,12 @@ function fixture(
     },
     ...(runtimeStart === undefined ? {} : { runtimeStart }),
     ...(defaultRuntime === undefined ? {} : { defaultRuntime }),
+    ...(runtimeCatalog === undefined
+      ? {}
+      : { modelRefusal: startModelRefusal(runtimeCatalog, async answer => await answer) }),
     ...(after === undefined ? {} : { after }),
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return {
     registry,
@@ -129,6 +141,43 @@ function fixture(
 }
 
 describe('a start by runtime launches with the runtime’s login', () => {
+  test('E-245: an unreadable harness Auto capability refuses auto and leaves interactive admission unaffected', async () => {
+    const f = fixture(rt);
+    Object.assign(f.harness, {
+      autoLaunchRefusal: async () => {
+        throw new Error('capability unreadable');
+      },
+    });
+    const auto = await f.service.start({ folder: '/work', by: 'owner', runtime: 'rt' }, PERSON_ORIGIN);
+    expect(auto.ok).toBe(false);
+    expect(f.harness.launched).toEqual([]);
+    expect(f.registry.list()).toEqual([]);
+    startedId(
+      await f.service.start(
+        { folder: '/work', by: 'owner', runtime: 'rt', options: { mode: 'interactive' } },
+        PERSON_ORIGIN,
+      ),
+    );
+  });
+  test('E-245: the launch’s own mode reaches the runtime answer, on a start and on the restart check (absent is auto)', async () => {
+    const modes: (string | undefined)[] = [];
+    const f = fixture(async (runtime, _harness, mode) => {
+      modes.push(mode);
+      return rt(runtime);
+    });
+
+    const interactive = startedId(
+      await f.service.start(
+        { folder: '/work', by: 'owner', runtime: 'rt', options: { mode: 'interactive' } },
+        PERSON_ORIGIN,
+      ),
+    );
+    startedId(await f.service.start({ folder: '/work', by: 'owner', runtime: 'rt' }, PERSON_ORIGIN));
+    await f.service.startable(interactive);
+
+    expect(modes).toEqual(['interactive', 'auto', 'interactive']);
+  });
+
   test('a start that chooses nothing is a start on the machine default runtime: recorded with it, through the same login gate', async () => {
     const f = fixture(rt, undefined, async () => 'rt');
 
@@ -152,6 +201,57 @@ describe('a start by runtime launches with the runtime’s login', () => {
 
     expect(started.ok).toBe(false);
     expect(started.ok ? '' : started.error.reason).toContain('needs sign in');
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
+  });
+
+  test('C-51: a start on the default runtime records the model that runtime selects, and a caller’s own model still wins', async () => {
+    const modelled: Resolve = async () => ({
+      ok: true,
+      harness: 'claude-code',
+      login: 'oauth',
+      model: 'selected-model',
+    });
+    const bare = fixture(modelled, undefined, async () => 'rt');
+    const explicit = fixture(modelled, undefined, async () => 'rt');
+
+    startedId(await bare.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN));
+    startedId(
+      await explicit.service.start({ folder: '/work', by: 'owner', options: { model: 'asked-model' } }, PERSON_ORIGIN),
+    );
+
+    expect(bare.decided[0]?.model).toBe('selected-model');
+    expect(explicit.decided[0]?.model).toBe('asked-model');
+  });
+
+  test('C-62: a default-runtime lookup that fails refuses the start in one plain sentence, never a start on whatever harness is first', async () => {
+    const f = fixture(rt, undefined, async () => {
+      throw new Error('runtimes is restarting');
+    });
+
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(false);
+    expect(started.ok ? '' : started.error.reason).toBe(
+      'the machine’s default runtime could not be looked up, so the ferret was not started',
+    );
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
+  });
+
+  test('C-62: a default-runtime lookup that never settles is refused at the deadline, writing and launching nothing', async () => {
+    const clock = drivenClock();
+    const f = fixture(rt, clock.after, async () => await new Promise<string | undefined>(() => {}));
+
+    const starting = f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    clock.advance(RUNTIME_START_DEADLINE_MS);
+
+    const started = await starting;
+    expect(started.ok).toBe(false);
+    expect(started.ok ? '' : started.error.reason).toBe(
+      'the machine’s default runtime could not be looked up in time; try again',
+    );
     expect(f.registry.list()).toEqual([]);
     expect(f.harness.launched).toEqual([]);
   });
@@ -180,6 +280,28 @@ describe('a start by runtime launches with the runtime’s login', () => {
     expect(f.decided).toEqual([{ harness: 'claude-code', runtime: 'rt', login: 'oauth' }]);
     // The launch asked the login port for the runtime's login: it is not launched signed out.
     expect(f.loginsAsked).toEqual(['oauth']);
+  });
+
+  test('a runtime whose harness signs in on the machine answers no login: the record holds none and no login is read for the launch', async () => {
+    const f = fixture(async runtime =>
+      runtime === 'agy'
+        ? { ok: true, harness: 'claude-code' }
+        : { ok: false, sentence: `no runtime ${runtime} exists` },
+    );
+
+    const started = await f.service.start({ folder: '/work', runtime: 'agy', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(true);
+    const record = f.registry.get(startedId(started));
+    expect(record?.runtime).toBe('agy');
+    expect(record?.login).toBeUndefined();
+    expect(f.loginsAsked).toEqual([]);
+    // Naming a login beside such a runtime is refused: it signs in with none.
+    const named = await f.service.start(
+      { folder: '/work', runtime: 'agy', login: 'oauth', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+    expect(named.ok).toBe(false);
   });
 
   test('the runtime is the account: its own login and its own harness may be named beside it, and they start', async () => {
@@ -303,6 +425,54 @@ describe('a start by runtime launches with the runtime’s login', () => {
 
     expect(resumed.ok).toBe(false);
     expect(resumed.ok ? '' : resumed.error.reason).toMatch(/runtime rt runs the codex harness, not claude-code/u);
+  });
+
+  test('a resume of a ferret on a DERIVED runtime whose name now answers on another login is refused, never moved onto it', async () => {
+    // The ferret started on the derived runtime `work-exppc`, which was login `work-exppc`'s. That login is removed; the
+    // `work` login now derives the same name (an explicit runtime `work` sits on a third login, so it takes the suffixed one).
+    let login = 'work-exppc';
+    const f = fixture(async () => ({ ok: true, harness: 'claude-code', login, derived: true }));
+    const id = startedId(await f.service.start({ folder: '/work', runtime: 'work-exppc', by: 'owner' }, PERSON_ORIGIN));
+    await f.service.stop(id, 'now');
+    login = 'work';
+    const launches = f.harness.launched.length;
+    f.loginsAsked.length = 0;
+    f.decided.length = 0;
+
+    const resumed = await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
+
+    expect(resumed.ok).toBe(false);
+    expect(resumed.ok ? '' : resumed.error.reason).toBe(
+      'the login work-exppc this ferret used was removed or renamed; pick a runtime to continue',
+    );
+    expect(f.harness.launched).toHaveLength(launches);
+    expect(f.decided).toEqual([]);
+    expect(f.registry.get(id)?.login).toBe('work-exppc');
+    expect(f.registry.get(id)?.state).toBe('stopped');
+  });
+
+  test('a resume of a ferret on a derived runtime that still answers on its login is unchanged', async () => {
+    const f = fixture(async () => ({ ok: true, harness: 'claude-code', login: 'work', derived: true }));
+    const id = startedId(await f.service.start({ folder: '/work', runtime: 'work', by: 'owner' }, PERSON_ORIGIN));
+    await f.service.stop(id, 'now');
+
+    const resumed = await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
+
+    expect(resumed.ok).toBe(true);
+    expect(f.registry.get(id)?.login).toBe('work');
+  });
+
+  test('a resume of a ferret on an explicit runtime file moved to another login still follows the file', async () => {
+    let login = 'old';
+    const f = fixture(async () => ({ ok: true, harness: 'claude-code', login }));
+    const id = startedId(await f.service.start({ folder: '/work', runtime: 'rt', by: 'owner' }, PERSON_ORIGIN));
+    await f.service.stop(id, 'now');
+    login = 'new';
+
+    const resumed = await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
+
+    expect(resumed.ok).toBe(true);
+    expect(f.registry.get(id)?.login).toBe('new');
   });
 
   test('a resume of a record with no runtime is unchanged: its own stored login, no question asked', async () => {
@@ -644,5 +814,78 @@ describe('startable: whether a running ferret could start again now, touching no
     expect(f.harness.launched).toHaveLength(1);
     const missing = await f.service.startable('nobody' as never);
     expect(missing.ok).toBe(false);
+  });
+});
+
+/** A model chosen for one provider is never launched on another's login (`glm-5.3` on `claude-minimax`). */
+describe('a start whose model the runtime does not serve is refused', () => {
+  const minimax = {
+    harness: 'claude-code',
+    source: 'wrapper-inventory',
+    catalog: { id: 'minimax', label: 'MiniMax', customIds: false },
+    choices: [
+      { value: 'MiniMax-M4', label: 'MiniMax M4', isDefault: true },
+      { value: 'MiniMax-M3', label: 'MiniMax M3' },
+      { value: 'MiniMax-M3.1-Flash-Preview[1m]', label: 'MiniMax M3.1 Flash' },
+    ],
+  } as RuntimeModelCatalog;
+  const withModel = (model: string) => ({ folder: '/work', by: 'owner' as const, runtime: 'rt', options: { model } });
+
+  test('a model of another provider is refused with the plain sentence; nothing is written or launched', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    const started = await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN);
+    expect(started.ok ? '' : started.error.code).toBe('unservable_model');
+    expect(started.ok ? '' : started.error.reason).toBe(
+      'runtime rt does not serve glm-5.3. It serves: MiniMax-M4, MiniMax-M3, MiniMax-M3.1-Flash-Preview[1m]. Pick one of those, or leave the model out to use its default.',
+    );
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
+    expect(f.decided).toEqual([]);
+  });
+
+  test('a model the runtime serves starts', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    startedId(await f.service.start(withModel('MiniMax-M3'), PERSON_ORIGIN));
+    expect(f.decided.map(entry => entry.model)).toEqual(['MiniMax-M3']);
+  });
+
+  test('a listed model without its [1m] selector starts', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    startedId(await f.service.start(withModel('MiniMax-M3.1-Flash-Preview'), PERSON_ORIGIN));
+  });
+
+  test('a runtime that takes any typed id refuses nothing', async () => {
+    const custom = { ...minimax, catalog: { id: 'c', label: 'C', customIds: true } } as RuntimeModelCatalog;
+    const f = fixture(rt, undefined, undefined, async () => custom);
+    startedId(await f.service.start(withModel('anything-at-all'), PERSON_ORIGIN));
+  });
+
+  test('a runtime that cannot say what it serves starts as it always did', async () => {
+    const silent = fixture(rt, undefined, undefined, async () => undefined);
+    startedId(await silent.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
+    const thrown = fixture(rt, undefined, undefined, async () => {
+      throw new Error('catalog unreadable');
+    });
+    startedId(await thrown.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
+  });
+
+  test('a start that names no model is never judged', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    startedId(await f.service.start({ folder: '/work', by: 'owner', runtime: 'rt' }, PERSON_ORIGIN));
+  });
+
+  test('a runtime with no login catalogue starts with any named model', async () => {
+    const f = fixture(rt, undefined, undefined, async () => ({ ...minimax, catalog: undefined, choices: [] }));
+    startedId(await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
+  });
+
+  test('a runtime with no login catalogue starts a model outside its profile-model suggestions', async () => {
+    const suggested = {
+      ...minimax,
+      catalog: undefined,
+      choices: [{ value: 'MiniMax-M3', label: 'MiniMax M3', isDefault: true }],
+    };
+    const f = fixture(rt, undefined, undefined, async () => suggested as RuntimeModelCatalog);
+    startedId(await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
   });
 });

@@ -16,6 +16,7 @@ import {
   plural,
   PROJECT_INSTRUCTIONS_STAY,
   SECRET_KEPT,
+  VAULT_LINE,
   VAULT_VS_ENVIRONMENT,
 } from './mapping-words.ts';
 
@@ -41,7 +42,7 @@ function Row({
       <label
         htmlFor={id}
         data-found-row={name}
-        className="kt-panel flex min-h-[44px] min-w-0 cursor-pointer items-start gap-3 p-panel hover:border-accent has-[input:not(:checked)]:opacity-70 has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-focus"
+        className="kt-panel flex min-h-[44px] min-w-0 cursor-pointer items-start gap-3 p-panel hover:border-accent has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-focus"
       >
         <input
           id={id}
@@ -214,7 +215,13 @@ export function FoundList({
                         </span>
                       ))}
                     </span>
-                    <span className="text-cell text-fg">{`Secret-looking keys are ${SECRET_KEPT}. ${VAULT_VS_ENVIRONMENT}`}</span>
+                    <span
+                      className="text-cell text-fg"
+                      data-found-vault=""
+                      title={`Secret-looking keys are ${SECRET_KEPT}. ${VAULT_VS_ENVIRONMENT}`}
+                    >
+                      {VAULT_LINE}
+                    </span>
                   </span>
                 )}
               </Row>

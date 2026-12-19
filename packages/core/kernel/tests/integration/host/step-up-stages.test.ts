@@ -5,7 +5,7 @@
  * subject on the challenge, `stage_not_found` for another device (the per-device acts) and for an unknown stage.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { DEFAULT_CAPABILITY_GRANTS } from '../../../../gate/contract/index.ts';
 import { deviceStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeSealedDocuments, FakeVault } from '../../../../vault/contract/testing/index.ts';
@@ -45,7 +45,7 @@ async function world(): Promise<TestHost> {
     fakes: {
       vault: new FakeVault(),
       sealed: new FakeSealedDocuments(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2(),
       gate: { audit: async () => undefined, policy: () => undefined },
     },
   });

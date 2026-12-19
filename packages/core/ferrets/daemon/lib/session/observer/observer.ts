@@ -27,6 +27,12 @@
 import type { TurnObservation } from '../peers/turn.ts';
 import type { LivenessSample } from '../peers/warden.ts';
 import { type LivenessLook, livenessSampleOf, type TextDigest } from './liveness.ts';
+import {
+  type ObservedFacts,
+  observedModelStatePatch,
+  projectObservedModel,
+  type RuntimePatch,
+} from './observed-runtime.ts';
 import { type QuestionLook, type QuestionPatch, type QuestionStepPolicy, stepQuestion } from './question.ts';
 import { stepTurn, type TurnFacts, type TurnLook, type TurnStateChange } from './turn.ts';
 
@@ -38,7 +44,7 @@ import { stepTurn, type TurnFacts, type TurnLook, type TurnStateChange } from '.
  */
 export interface ObserverState {
   /** The session's durable fields, as the main thread last told them. */
-  readonly facts?: TurnFacts | undefined;
+  readonly facts?: (TurnFacts & ObservedFacts) | undefined;
   /** The previous turn observation, for the two-frame confirmation `settleTurnState` asks for. */
   readonly turn?: TurnObservation | undefined;
 }
@@ -49,14 +55,14 @@ export const INITIAL_OBSERVER_STATE: ObserverState = Object.freeze({});
 /** The main thread wrote the session's document: here are the fields the observer decides from. */
 export interface ObserverFactsInput {
   readonly kind: 'facts';
-  readonly facts: TurnFacts;
+  readonly facts: TurnFacts & ObservedFacts;
 }
 
 /** One look at a session. Each part present is decided; a part absent is left alone this step. */
 export interface ObserverLookInput {
   readonly kind: 'look';
   /** The facts the look was taken against, when the host read them with it. */
-  readonly facts?: TurnFacts | undefined;
+  readonly facts?: (TurnFacts & ObservedFacts) | undefined;
   readonly question?: QuestionLook | undefined;
   /** The turn part runs when present; `look` is `undefined` for a session that is not live. */
   readonly turn?: { readonly look: TurnLook | undefined } | undefined;
@@ -72,7 +78,7 @@ export interface TurnPatch {
 }
 
 /** A change for the ONE writer. Plain data: it crosses a thread boundary as it is. */
-export type ObserverPatch = QuestionPatch | TurnPatch;
+export type ObserverPatch = QuestionPatch | RuntimePatch | TurnPatch;
 
 export interface ObserverStep {
   readonly state: ObserverState;
@@ -95,6 +101,14 @@ export class SessionObserver {
     const patches: ObserverPatch[] = [];
     const question = input.question === undefined ? undefined : stepQuestion(input.question, this.questions);
     if (question !== undefined) patches.push(question);
+    // The model the harness SAID it served, read off the turn part's transcript tail (the question part, which
+    // used to carry this, is not mounted). Only when the tail says something the document does not already hold.
+    const tail = input.turn?.look?.transcript;
+    if (tail !== undefined) {
+      const observed = projectObservedModel(tail);
+      if (Object.keys(observedModelStatePatch(facts ?? {}, observed)).length > 0)
+        patches.push({ kind: 'runtime', observed });
+    }
     let turn = state.turn;
     if (input.turn !== undefined && facts !== undefined) {
       const step = stepTurn(facts, state.turn, input.turn.look);

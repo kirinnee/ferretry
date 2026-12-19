@@ -5,7 +5,6 @@
  * no address and no credential: nothing in this half reaches a daemon but through its client.
  */
 
-import type { AgendaId } from '@ferretry/core-asks/contract';
 import { type DaemonFerretScope, daemonFerretScope } from '@ferretry/app';
 
 export type DaemonId = string & { readonly daemonId: unique symbol };
@@ -41,14 +40,14 @@ export interface DaemonSessionScope {
   readonly daemonId: DaemonId;
   readonly sessionId: string;
   /** The draft slot inside the ferret: the ask whose own composer this is. Absent is the ferret's chat. */
-  readonly item?: AgendaId;
+  readonly item?: string;
 }
 
 /** Creates the required `(daemonId, ferretId)` identity for UI state; `item` names an ask's own draft slot. */
 export const daemonSessionScope = (
   daemon: Pick<DaemonConnection, 'daemonId'>,
   sessionId: string,
-  item?: AgendaId,
+  item?: string,
 ): DaemonSessionScope => ({
   daemonId: daemon.daemonId,
   sessionId: requireNonEmpty(sessionId, 'sessionId'),

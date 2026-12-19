@@ -5,6 +5,13 @@
  *
  *   /d/ws/ferrets/zoe       a ferret's page     /d/ws/agenda   /d/ws/board   /d/ws/projects   /d/ws/insights
  *   /d/ws/settings[/<plugin>/<tab>]            /settings (this device)      /pair (the pairing page)
+ *   ?holdRuntimes=<ms>      GET /v1/runtimes answers that many ms late (a machine that is slow to say what can run)
+ *   ?noRuntimes=1           GET /v1/runtimes lists none (a machine with no login yet: New ferret offers "Add a login")
+ *   ?holdProjects=<ms>      GET /v1/projects answers that many ms late (a machine that is slow to say what is registered)
+ *   ?holdFerrets=<ms>       GET /v1/ferrets answers that many ms late (a machine whose ferret list is slow: the drawer's list is reading)
+ *   ?project=1              the ferret page's ferret is filed under the registered project (Info › Project)
+ *   ?busy=<ferret>          that ferret's turn is running (its composer is the busy one: Interrupt & send)
+ *   ?title=<text>           the ferret page's ferret carries that task name (the header's name panel)
  *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?longProject=1 (one project named by a single long word)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).
@@ -33,8 +40,25 @@ const surfaces = generated.surfaces;
 const unanswered: string[] = [];
 (window as unknown as { __fakeRequests: string[] }).__fakeRequests = unanswered;
 
-const transport = new FakeTransport((request: TransportRequest): TransportAnswer => {
+/** The routes a `?hold…=<ms>` parameter answers late, with how late. */
+const held: Readonly<Record<string, number>> = {
+  '/v1/runtimes': Number(params.get('holdRuntimes') ?? 0),
+  '/v1/projects': Number(params.get('holdProjects') ?? 0),
+  '/v1/ferrets': Number(params.get('holdFerrets') ?? 0),
+};
+
+const transport = new FakeTransport((request: TransportRequest): TransportAnswer | Promise<TransportAnswer> => {
   if (request.path === '/v1/plugins') return json(inventoryOf(surfaces));
+  if (params.get('noRuntimes') === '1' && request.method === 'GET' && request.path === '/v1/runtimes')
+    return json({ format: 'present', runtimes: [] });
+  // `?holdRuntimes=<ms>` / `?holdProjects=<ms>`: a read arrives late, so a page that waits for it is on screen while it does.
+  if ((held[request.path] ?? 0) > 0 && request.method === 'GET')
+    return new Promise(resolve =>
+      window.setTimeout(
+        () => resolve(answerFor(request) ?? json({ code: 'not_found', error: 'no answer' }, 404)),
+        held[request.path],
+      ),
+    );
   // `?unlock=1`: the machine asks for a passkey on opening, so the app's real unlock prompt is on screen.
   if (params.get('unlock') === '1' && request.path !== '/v1/health' && !request.path.startsWith('/v1/access'))
     return json({ code: 'unlock_required', error: 'this machine asks for a passkey' }, 401);
@@ -55,18 +79,26 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
         askedAt: new Date(Date.UTC(2026, 10, 17, 19, 55)).toISOString(),
       },
     });
+  // `?busy=<ferret>`: that ferret is mid-turn, so its composer is the busy one.
+  if (request.method === 'GET' && request.path === `/v1/ferrets/${params.get('busy') ?? ''}/prompt`)
+    return json({ turnState: 'working', turnStateAt: new Date().toISOString() });
   const answer = answerFor(request);
   // `?model=<id>&effort=<word>&fast=1` re-words the ferret's model readout, so a phone can be shown the longest one.
+  // `?title=<text>` re-titles the ferret the same way, so the header can be shown a given task name.
   if (answer !== undefined && /^\/v1\/ferrets\/[^/]+$/u.test(request.path) && typeof answer.body === 'object') {
     const model = params.get('model');
     const effort = params.get('effort');
+    const title = params.get('title');
     return {
       ...answer,
       body: {
         ...(answer.body as object),
+        ...(title === null ? {} : { title }),
         ...(model === null ? {} : { model }),
         ...(effort === null ? {} : { effort }),
         ...(params.get('fast') === '1' ? { fast: true } : {}),
+        // `?project=1` files the ferret under the board's one registered project (the id the fake board and registry hand out).
+        ...(params.get('project') === '1' ? { projectId: '9f3c2a54-7b1e-4d6a-9c11-2f8e77d3b901' } : {}),
       },
     };
   }

@@ -25,14 +25,15 @@ import { type ApiRequest, type ApiResponse, finalised, headersFrom, queryFrom } 
 import { BodyTooLargeError } from '../../../contract/body.ts';
 import type { CarrierKey } from '../../../contract/ids.ts';
 import type { SessionPrincipal } from '../../../contract/session.ts';
-import { fromBase64Url, toBase64Url, utf8Bytes, utf8Text } from './binary.ts';
+import { base64UrlLength, fromBase64Url, toBase64Url, utf8Bytes, utf8Text } from './binary.ts';
 import { MAX_PLAINTEXT_BYTES, type SessionCloseCode, SESSION_PROTOCOL_ID } from './constants.ts';
+import { LinkRecordSchema } from './link.ts';
 import { MemberAuthRecordSchema, MemberJoinOptionsRecordSchema, MemberJoinRecordSchema } from './member.ts';
 import { AppSessionSchema, DeviceProofSchema } from './proofs.ts';
 import {
   DEVICE_ID_PATTERN,
   MAX_TUNNEL_BODY_BYTES,
-  partitionTunnelBody,
+  tunnelPartEnd,
   type RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE,
   type RELAY_SESSION_CONCLUDED_CLOSE_CODE,
   relayDataByteBudget,
@@ -216,6 +217,9 @@ export const ClientRecordSchema = z.union([
       // code, never as a parse failure a guesser could tell apart.
       code: z.string().min(1).max(64),
       deviceName: z.string().min(1).max(256),
+      // What the person called this machine on the pair screen. Optional, and only bounded here: the host applies its own
+      // name rule and keeps it only when the machine has no name of the owner's yet.
+      machineName: z.string().min(1).max(256).optional(),
       deviceKey: z.string().min(1).max(128),
       proof: z.string().min(1).max(128),
     }),
@@ -224,6 +228,8 @@ export const ClientRecordSchema = z.union([
     MemberJoinRecordSchema,
     MemberJoinOptionsRecordSchema,
     MemberAuthRecordSchema,
+    // A host link: one session that carries one process bus. The credential is a HOST key's (docs/relay-protocol.md §18).
+    LinkRecordSchema,
     z.strictObject({
       t: z.literal('req'),
       id: RequestIdSchema,
@@ -267,9 +273,17 @@ export type ClientPairRecord = Extract<ClientRecord, { t: 'pair' }>;
 export type ClientJoinRecord = Extract<ClientRecord, { t: 'join' }>;
 export type ClientJoinOptionsRecord = Extract<ClientRecord, { t: 'join-options' }>;
 export type ClientMemberRecord = Extract<ClientRecord, { t: 'member' }>;
+export type ClientLinkRecord = Extract<ClientRecord, { t: 'link' }>;
 export type ClientDataRecord = Extract<ClientRecord, { t: 'data' }>;
 
 export type DaemonRecord =
+  /** The daemon's terminal verdict, authenticated and sequenced like every other record. */
+  | {
+      readonly t: 'session-end';
+      readonly protocol: typeof SESSION_PROTOCOL_ID;
+      readonly code: number;
+      readonly reason: string;
+    }
   /**
    * A member join's outcome, already padded to its fixed size (`padJoinOutcome`), sealed as the plaintext it is.
    * Carried as text rather than a shape so nobody can send an unpadded one by building the object.
@@ -328,6 +342,12 @@ export type DaemonRecord =
       readonly t: 'pair-refused';
       readonly protocol: typeof SESSION_PROTOCOL_ID;
       readonly reason: 'pairing_refused';
+    }
+  /** The host link was accepted: one process bus follows, in `data` records (docs/relay-protocol.md §18). */
+  | {
+      readonly t: 'link-opened';
+      readonly protocol: typeof SESSION_PROTOCOL_ID;
+      readonly accessExpiresAt: string;
     }
   | {
       readonly t: 'stream-opened';
@@ -406,6 +426,7 @@ const CLIENT_RECORD_KINDS: ReadonlySet<string> = new Set([
   'join',
   'join-options',
   'member',
+  'link',
   'req',
   'req-more',
   'renewed',
@@ -429,6 +450,7 @@ const LOGGABLE_FIELDS: ReadonlySet<string> = new Set([
   'passkey',
   'origin',
   'keyId',
+  'linkId',
   'id',
   'method',
   'path',
@@ -536,9 +558,17 @@ export function sessionApiRequest(
   origin: CarriedOrigin,
   /** The carrying session's transcript hash, which a step-up or a key rotation is bound to. */
   transcriptHash?: Uint8Array,
+  /**
+   * Aborted when the session carrying this request ends (the peer left, the lease ended, the session was closed) or when
+   * this request settles (`CarriedRequests.settled`): the request's own lifecycle, which a handler that queues or runs
+   * long work reads (`ApiRequest.signal`). A session has no per-request cancel record, so the session's end is the only
+   * way a carried caller can leave; the settle ends only this request, never the session.
+   */
+  signal?: AbortSignal,
 ): ApiRequest {
   const body = source.body ?? '';
   return {
+    ...(signal === undefined ? {} : { signal }),
     method: source.method,
     path: source.path,
     query: queryFrom(source.query ?? []),
@@ -595,22 +625,40 @@ export function streamDataFrame(data: ClientDataRecord): string | Uint8Array | n
 const RES_MORE_ENVELOPE = encodeDaemonRecord({ t: 'res-more', id: MAX_REQUEST_ID, body: '', more: true });
 
 /**
- * The answer to one request, as the records that carry it.
+ * An answer spelled for the wire but not yet cut into records. What a record carries depends on how big the
+ * session lets one be at the moment it is cut (see {@link cutAnswer}); what it says does not, so the spelling
+ * is done once and each cut reads from it.
+ */
+export type SpelledAnswer =
+  | { readonly kind: 'refused'; readonly record: DaemonRecord }
+  | {
+      readonly kind: 'body';
+      readonly whole: DaemonRecord & { readonly t: 'res' };
+      readonly body: string;
+      /** The `res` record's size with an empty body and `more`, i.e. what its first part has to fit beside. */
+      readonly headBytes: number;
+    };
+
+/** One record's bytes, for a caller that must know whether an answer fits before it commits to a size. */
+export const recordBytes = (record: DaemonRecord): number => encodeDaemonRecord(record).byteLength;
+
+/**
+ * The answer to one request, spelled once: its status, headers and wire body, or the `502` that stands in for
+ * a body past {@link MAX_TUNNEL_BODY_BYTES} — never a truncated body a client would parse and believe.
  *
- * One record when the answer fits one; otherwise the `res` carries the status, headers and the first
- * part with `more`, and `res-more` records carry the rest in order. This replaces the old `oversize`
- * refusal: the direct carrier now runs through this tunnel too, and a LAN that used to answer a large
- * session list uncapped must not start refusing it. Past {@link MAX_TUNNEL_BODY_BYTES} the answer is a
- * `502` naming the size — never a truncated body a client would parse and believe.
+ * An answer that is a served file (`response.bytes`) travels without `content-encoding`: its bytes in
+ * unpadded base64url under `content-transfer-encoding: base64url` alone, so the size rules apply to the base64url text.
  *
  * An answer the dispatcher compressed (`response.gzip`) travels as its gzip bytes in unpadded base64url
- * under `content-encoding: gzip` and `content-transfer-encoding: base64url`, so the size rules above
- * apply to what is actually sent. The compression happened before this, and the channel seals what it is
- * handed: compress-then-encrypt. The envelope is unchanged — see {@link TUNNEL_GZIP_ENCODING}.
+ * under `content-encoding: gzip` and `content-transfer-encoding: base64url`, so the size rules apply to what is
+ * actually sent. The compression happened before this, and the channel seals what it is handed:
+ * compress-then-encrypt. The envelope is unchanged — see {@link TUNNEL_GZIP_ENCODING}.
  */
-export function responseRecords(id: number, answer: ApiResponse): readonly DaemonRecord[] {
+export function spellAnswer(id: number, answer: ApiResponse): SpelledAnswer {
   const response = finalised(answer);
   const compressed = response.gzip !== undefined;
+  // A binary body (a served file) is the other user of the base64url transfer, with no `content-encoding`.
+  const binary = !compressed && response.bytes !== undefined;
   const headers = {
     ...Object.fromEntries(response.headers),
     ...(compressed
@@ -618,15 +666,18 @@ export function responseRecords(id: number, answer: ApiResponse): readonly Daemo
           [TUNNEL_CONTENT_ENCODING_HEADER]: TUNNEL_GZIP_ENCODING,
           [TUNNEL_TRANSFER_ENCODING_HEADER]: TUNNEL_BASE64URL_TRANSFER,
         }
-      : {}),
+      : binary
+        ? { [TUNNEL_TRANSFER_ENCODING_HEADER]: TUNNEL_BASE64URL_TRANSFER }
+        : {}),
   };
-  const wireBody = response.gzip === undefined ? response.body : toBase64Url(response.gzip);
-  const whole: DaemonRecord = { t: 'res', id, status: response.status, headers, body: wireBody };
-  if (encodeDaemonRecord(whole).byteLength <= MAX_PLAINTEXT_BYTES) return [whole];
-  const bodyBytes = utf8Bytes(wireBody).byteLength;
+  // The refusal is decided from the SPELLED size, which a byte length fixes (ceil(bytes * 4 / 3)), so a file too big
+  // to carry is turned away before a character of it is encoded.
+  const raw = compressed ? response.gzip : binary ? response.bytes : undefined;
+  const bodyBytes = raw === undefined ? utf8Bytes(response.body).byteLength : base64UrlLength(raw.byteLength);
   if (bodyBytes > MAX_TUNNEL_BODY_BYTES)
-    return [
-      {
+    return {
+      kind: 'refused',
+      record: {
         t: 'res',
         id,
         status: 502,
@@ -638,12 +689,60 @@ export function responseRecords(id: number, answer: ApiResponse): readonly Daemo
           },
         }),
       },
-    ];
-  const head = encodeDaemonRecord({ ...whole, body: '', more: true }).byteLength;
-  const budget = MAX_PLAINTEXT_BYTES - Math.max(head, RES_MORE_ENVELOPE.byteLength);
-  const parts = partitionTunnelBody(wireBody, budget);
-  return parts.map((body, index): DaemonRecord => {
-    const more = index < parts.length - 1 ? ({ more: true } as const) : {};
-    return index === 0 ? { ...whole, body, ...more } : { t: 'res-more', id, body, ...more };
-  });
+    };
+  const wireBody = raw === undefined ? response.body : toBase64Url(raw);
+  const whole = { t: 'res', id, status: response.status, headers, body: wireBody } as const;
+  return { kind: 'body', whole, body: wireBody, headBytes: recordBytes({ ...whole, body: '', more: true }) };
+}
+
+/** Whether the whole answer is one record of at most `limitBytes`. */
+export function answerFits(spelled: SpelledAnswer, limitBytes: number): boolean {
+  return recordBytes(spelled.kind === 'refused' ? spelled.record : spelled.whole) <= limitBytes;
+}
+
+/**
+ * Where the part that starts at `from` ends when a record may be `limitBytes` long: the end of the body when
+ * the rest fits, else the largest cut that leaves room for its envelope. A `res` head (status and headers)
+ * that is itself over the limit is cut with `head + 64` so the budget never falls under what one escaped
+ * character pair needs.
+ */
+export function partEnd(spelled: SpelledAnswer, from: number, limitBytes: number): number {
+  if (spelled.kind === 'refused') return 0;
+  const envelope = from === 0 ? spelled.headBytes : RES_MORE_ENVELOPE.byteLength;
+  if (from === 0 && recordBytes(spelled.whole) <= limitBytes) return spelled.body.length;
+  return tunnelPartEnd(spelled.body, from, Math.max(limitBytes, envelope + 64) - envelope);
+}
+
+/** The record that carries `body.slice(from, to)`: the `res` for the first part, a `res-more` for each later one. */
+export function cutAnswer(spelled: SpelledAnswer, from: number, to: number): DaemonRecord {
+  if (spelled.kind === 'refused') return spelled.record;
+  const more = to < spelled.body.length ? ({ more: true } as const) : {};
+  const body = spelled.body.slice(from, to);
+  return from === 0 ? { ...spelled.whole, body, ...more } : { t: 'res-more', id: spelled.whole.id, body, ...more };
+}
+
+/**
+ * The answer to one request, as the records that carry it, every part cut to one fixed size.
+ *
+ * One record when the answer fits one; otherwise the `res` carries the status, headers and the first
+ * part with `more`, and `res-more` records carry the rest in order. This replaces the old `oversize`
+ * refusal: the direct carrier now runs through this tunnel too, and a LAN that used to answer a large
+ * session list uncapped must not start refusing it. Past {@link MAX_TUNNEL_BODY_BYTES} the answer is a
+ * `502` naming the size. The session layer does not use this: it cuts each part when the part is about to
+ * go, at the size its own link has proved (`answerCursor`).
+ */
+export function responseRecords(
+  id: number,
+  answer: ApiResponse,
+  limitBytes: number = MAX_PLAINTEXT_BYTES,
+): readonly DaemonRecord[] {
+  const spelled = spellAnswer(id, answer);
+  const records: DaemonRecord[] = [];
+  let from = 0;
+  do {
+    const to = partEnd(spelled, from, limitBytes);
+    records.push(cutAnswer(spelled, from, to));
+    from = to;
+  } while (spelled.kind === 'body' && from < spelled.body.length);
+  return records;
 }

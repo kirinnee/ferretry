@@ -1,31 +1,31 @@
 /**
- * THE FACTS AGENDA'S `!A3`, `:agent` AND `@file` PROOFS READ (`lib/agenda-references.ts`), for one machine: its fleet (the
- * half's own store, kept live by Ferrets' changes), its client, and Ferrets' `ferrets.file-open` narrowed — a missing hook,
- * a second provider or a value of another shape is no opener. A ferret's own page adds that ferret (`ferret`); the
- * machine-wide Inbox adds none, so it proves only `:agent`.
+ * THE FACTS AGENDA'S `:agent` AND `@file` PROOFS READ (`lib/agenda-references.ts`), for one machine: its ferret names (the
+ * half's own list, read after the first screen), its client, and Ferrets' `ferrets.file-open` narrowed — a missing hook, a
+ * second provider or a value of another shape is no opener. A ferret's own ask adds that ferret (`ferret`); the machine-wide
+ * Agenda adds none, so it proves only `:agent`.
  */
 
 import { FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN, isFerretsFileOpen } from '@ferretry/core-ferrets/contract';
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { type AgendaFerretReferences, type AgendaReferenceFacts, referenceFleetKey } from '../lib/agenda-references.ts';
+import { type AgendaFerretReferences, type AgendaReferenceFacts, referenceNamesKey } from '../lib/agenda-references.ts';
+import type { FerretName } from '../lib/ferret-names.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import type { FerretView } from '../lib/ferret-view.ts';
 import { useAppHook } from '../shell.ts';
 
 /**
- * The fleet, with the identity it had until a fact the proof reads changes (`referenceFleetKey`). The sessions snapshot
- * changes identity on every fleet update, so facts built on it would rebuild every reader's surface on a working <->
- * idle tick, and each reader would re-run its proof.
+ * The names, with the identity they had until a fact the proof reads changes (`referenceNamesKey`). The names change
+ * identity on every list read, so facts built on them would rebuild every reader's surface on a working <-> idle tick, and
+ * each reader would re-run its proof.
  */
-const useStableFleet = (
-  fleet: readonly FerretView[] | null | undefined,
+const useStableNames = (
+  names: ReadonlyMap<string, FerretName>,
   ferretId: string | undefined,
-): readonly FerretView[] | null | undefined => {
-  const key = referenceFleetKey(fleet, ferretId);
-  const [held, setHeld] = useState({ key, fleet });
-  if (held.key === key) return held.fleet;
-  setHeld({ key, fleet });
-  return fleet;
+): ReadonlyMap<string, FerretName> => {
+  const key = referenceNamesKey(names, ferretId);
+  const [held, setHeld] = useState({ key, names });
+  if (held.key === key) return held.names;
+  setHeld({ key, names });
+  return names;
 };
 
 export const useAgendaReferenceFacts = (
@@ -34,8 +34,8 @@ export const useAgendaReferenceFacts = (
   ferret?: AgendaFerretReferences,
 ): AgendaReferenceFacts => {
   const daemonId = runtime.connection.daemonId;
-  const fleet = useStableFleet(
-    useSyncExternalStore(runtime.ferrets.subscribe, runtime.ferrets.getSnapshot).daemons.get(daemonId)?.sessions,
+  const names = useStableNames(
+    useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot),
     ferret?.id,
   );
   const provided = useAppHook(daemonId, FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN);
@@ -43,12 +43,12 @@ export const useAgendaReferenceFacts = (
   return useMemo(
     () => ({
       daemonId,
-      fleet: fleet ?? null,
+      names,
       client: runtime.client,
       fileOpen,
       onNavigate,
       ...(ferret === undefined ? {} : { ferret }),
     }),
-    [daemonId, fleet, runtime.client, fileOpen, onNavigate, ferret],
+    [daemonId, names, runtime.client, fileOpen, onNavigate, ferret],
   );
 };

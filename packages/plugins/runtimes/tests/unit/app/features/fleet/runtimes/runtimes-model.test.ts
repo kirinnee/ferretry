@@ -100,6 +100,21 @@ describe('sameLoginAndProfile', () => {
 });
 
 describe('profileFit', () => {
+  it('does not treat a legacy model pin as proof that it fits a registered native runtime', () => {
+    const pinned = profile({
+      name: 'pinned',
+      layers: ['modelSets/claude'],
+      scope: { kind: 'scoped', scope: 'generic' },
+    });
+    expect(profileFit(pinned, 'opencode', true).fits).toBe(false);
+    expect(profileFit(profile({ name: 'plain', layers: [] }), 'opencode', true).fits).toBe(true);
+    expect(
+      profileFit(pinned, 'opencode', true, { model: 'claude-opus-5-5', choices: [{ id: 'mistral/codestral' }] }).fits,
+    ).toBe(false);
+    expect(
+      profileFit(pinned, 'opencode', true, { model: 'mistral/codestral', choices: [{ id: 'mistral/codestral' }] }).fits,
+    ).toBe(true);
+  });
   it('P7: refuses a profile for the other tool, and a mixed one in its own sentence', () => {
     expect(profileFit(profile({ name: 'C', scope: { kind: 'scoped', scope: 'codex' } }), 'claude-code')).toEqual({
       fits: false,
@@ -196,7 +211,7 @@ describe('runsHarness', () => {
 
   it('runs a one-CLI login’s CLI, whatever was chosen', () => {
     expect(runsHarness(['codex'], 'claude-code', generic)).toBe('codex');
-    expect(runsHarness([], null)).toBe('claude-code');
+    expect(runsHarness([], null)).toBeUndefined();
   });
 
   it('runs a dual login’s chosen CLI, else its profile’s scope, else its first', () => {
@@ -254,7 +269,9 @@ describe('launchLabel', () => {
   });
 
   it('says Launch with the name, or why it cannot', () => {
-    expect(launchLabel(runtimeNamed('claude-default'), 'studio-mac', true)).toBe('Launch claude-default');
+    expect(launchLabel(runtimeNamed('claude-default'), 'studio-mac', true)).toBe(
+      'Launch Claude · signed in on this machine (personal)',
+    );
     expect(
       launchLabel(
         runtime({ name: 'claude-default', launch: { available: false, reason: 'Sign in first.' } }),
@@ -272,10 +289,37 @@ describe('models', () => {
     expect(runtimeDefaultModel(modelSetOf({ default: undefined }))).toBe('No model available');
   });
 
+  it('names the models by their catalog label, and by the id when the catalog does not list it (O12 S2)', () => {
+    const choice = (id: string, label: string) => ({ id, label, efforts: [], available: true });
+    const withCatalog = {
+      ...modelSetOf({
+        models: [
+          { id: 'claude-opus-5-5', available: true },
+          { id: 'custom-x', available: true },
+        ],
+        declaredDefault: 'claude-opus-5-5',
+        default: 'claude-opus-5-5',
+      }),
+      models: {
+        catalog: {
+          id: 'anthropic',
+          label: 'Anthropic',
+          origin: 'built-in',
+          customIds: false,
+          docs: 'https://example.test',
+        },
+        choices: [choice('claude-opus-5-5', 'Opus 5.5')],
+        default: 'claude-opus-5-5',
+      },
+    } as RuntimeView;
+    expect(runtimeDefaultModel(withCatalog)).toBe('Opus 5.5');
+    expect(modelRows(withCatalog).map(row => row.name)).toEqual(['Opus 5.5', 'custom-x']);
+  });
+
   it('lists the rows with what this login cannot use, and the default marked', () => {
     expect(modelRows(runtimeNamed('codex-default'))).toEqual([
-      { id: 'GPT-6', available: true, isDefault: true },
-      { id: 'Opus 5.5', available: false, isDefault: false },
+      { id: 'GPT-6', name: 'GPT-6', available: true, isDefault: true },
+      { id: 'Opus 5.5', name: 'Opus 5.5', available: false, isDefault: false },
     ]);
     expect(modelRows(runtimeNamed('claude-review'))).toEqual([]);
   });

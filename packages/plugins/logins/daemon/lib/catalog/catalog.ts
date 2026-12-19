@@ -21,20 +21,27 @@ import azureOpenai from '../../data/models/azure-openai.yaml' with { type: 'text
 import bedrockMantle from '../../data/models/bedrock-mantle.yaml' with { type: 'text' };
 import deepseek from '../../data/models/deepseek.yaml' with { type: 'text' };
 import gateway from '../../data/models/gateway.yaml' with { type: 'text' };
+import githubCopilot from '../../data/models/github-copilot.yaml' with { type: 'text' };
+import kiro from '../../data/models/kiro.yaml' with { type: 'text' };
+import googleGemini from '../../data/models/google-gemini.yaml' with { type: 'text' };
 import googleVertex from '../../data/models/google-vertex.yaml' with { type: 'text' };
 import kimi from '../../data/models/kimi.yaml' with { type: 'text' };
 import microsoftFoundry from '../../data/models/microsoft-foundry.yaml' with { type: 'text' };
 import minimax from '../../data/models/minimax.yaml' with { type: 'text' };
+import mistral from '../../data/models/mistral.yaml' with { type: 'text' };
+import mistralCodex from '../../data/models/mistral-codex.yaml' with { type: 'text' };
 import ollama from '../../data/models/ollama.yaml' with { type: 'text' };
 import openai from '../../data/models/openai.yaml' with { type: 'text' };
 import openrouter from '../../data/models/openrouter.yaml' with { type: 'text' };
 import qwen from '../../data/models/qwen.yaml' with { type: 'text' };
 import vercelAiGateway from '../../data/models/vercel-ai-gateway.yaml' with { type: 'text' };
+import xai from '../../data/models/xai.yaml' with { type: 'text' };
 import zai from '../../data/models/zai.yaml' with { type: 'text' };
 import type { LocalModels } from '../../../contract/index.ts';
+import type { ModelDiscovery } from '../../../contract/index.ts';
 import type { Credential } from '../shared/credential.ts';
 import { readConfigText } from '@ferretry/std/yaml';
-import type { HarnessKind } from '../shared/harness.ts';
+import { type HarnessKind, supportedKinds } from '../shared/harness.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 import { type CatalogHalf, type ModelCatalog, type ModelCatalogFile, ModelCatalogFileSchema } from './schema.ts';
 
@@ -56,6 +63,12 @@ export const BUILT_IN_MODEL_CATALOG_TEXTS: Readonly<Record<string, string>> = Ob
   gateway,
   'azure-openai': azureOpenai,
   ollama,
+  'mistral-codex': mistralCodex,
+  'google-gemini': googleGemini,
+  'github-copilot': githubCopilot,
+  kiro,
+  xai,
+  mistral,
 });
 
 /** The catalog a SIGN-IN login reads: its CLI's maker. */
@@ -107,7 +120,7 @@ export function builtInModelCatalogs(): Readonly<Record<string, ModelCatalog>> {
  */
 function withBuiltInPrices(published: ModelCatalog, builtIn: ModelCatalog | undefined): ModelCatalog {
   if (builtIn === undefined) return published;
-  const fill = (half: 'claude' | 'codex'): { readonly claude?: CatalogHalf; readonly codex?: CatalogHalf } => {
+  const fill = (half: HarnessKind): Partial<Record<HarnessKind, CatalogHalf>> => {
     const listed = published[half];
     if (listed === undefined) return {};
     const models = listed.models.map(model => {
@@ -117,7 +130,7 @@ function withBuiltInPrices(published: ModelCatalog, builtIn: ModelCatalog | unde
     });
     return { [half]: { ...listed, models } };
   };
-  return { ...published, ...fill('claude'), ...fill('codex') };
+  return Object.assign({ ...published }, ...supportedKinds().map(fill));
 }
 
 /** The catalogs a machine reads: each id from the most owned source that has it (module doc). */
@@ -158,6 +171,7 @@ export function loginModelCatalogId(
 
 /** What a machine knows about catalogs when it decides a runtime's models. */
 export interface ModelCatalogSources {
+  readonly discovery?: ModelDiscovery;
   readonly catalogs: Readonly<Record<string, ModelCatalog>>;
   readonly presets: readonly ProviderPreset[];
   /** What the last read of each local server found, by the `detect` kind a catalog names. */

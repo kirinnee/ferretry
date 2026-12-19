@@ -23,6 +23,8 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'device.paired': 'A device was paired',
   'device.revoked': 'A device was removed',
   'device.expired': 'A device’s access expired',
+  'worker.registered': 'A worker machine was registered',
+  'worker.revoked': 'A worker machine was removed',
   'device.key-rotated': 'A device’s key was replaced',
   'pairing.code-minted': 'A pairing code was made',
   'pairing.code-revoked': 'A pairing code was withdrawn',
@@ -30,6 +32,7 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'session.opened': 'An agent session was started',
   'step-up.succeeded': 'Passkey confirmation passed',
   'step-up.failed': 'Passkey confirmation failed',
+  'step-up.skipped': 'A test build skipped the passkey',
   'passkey.registered': 'A passkey was added',
   'terminal.opened': 'A terminal was opened',
   'terminal.closed': 'A finished ferret’s terminals were closed',
@@ -88,7 +91,18 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'phone-approval.settled': 'A sign-in to approve on your phone ended',
 };
 
-const eventWords = (event: string): string => (EVENT_WORDS as Readonly<Record<string, string>>)[event] ?? event;
+/** What a plugin's own kinds are called to a person (the Claude connector's: `packages/plugins/connector`). */
+const PLUGIN_EVENT_WORDS: Readonly<Record<string, string>> = {
+  'connector.client-registered': 'A Claude connector client registered',
+  'connector.grant-approved': 'A Claude connector sign-in was approved',
+  'connector.grant-denied': 'A Claude connector sign-in was turned down',
+  'connector.grant-revoked': 'A Claude connector grant was ended',
+  'connector.refresh-reused': 'A used Claude connector refresh token was presented again, so its grant was ended',
+  'connector.tool': 'A Claude connector tool was called',
+};
+
+const eventWords = (event: string): string =>
+  (EVENT_WORDS as Readonly<Record<string, string>>)[event] ?? PLUGIN_EVENT_WORDS[event] ?? event;
 
 const pad = (value: number): string => String(value).padStart(2, '0');
 
@@ -101,6 +115,7 @@ function localTime(at: string): string {
 /** Who did it, in words. A device's name is untrusted text: quoted, marked as a device, with a short id. */
 export function describeActor(actor: AuditActor): string {
   if (actor.kind === 'host') return 'this computer';
+  if (actor.kind === 'connector') return 'a remote MCP connector';
   if (actor.kind === 'warden') return 'a supervising agent';
   if (actor.kind === 'anonymous') return 'someone who is not paired';
   const id = actor.deviceId === undefined ? '' : ` (${auditShortId(actor.deviceId)})`;

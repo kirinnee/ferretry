@@ -14,10 +14,13 @@ import {
   type BoardProjectId,
   type Task,
   categoryOf,
+  factsOf,
   formatTaskRef,
   type LaneCategory,
   type PrLink,
   UNFILED_PROJECT_ID,
+  workLaneCategory,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { LaneSets } from '../board/index.ts';
 
@@ -40,6 +43,16 @@ export const PROJECT_REMOTES_TTL_MS = 10 * 60_000;
 /** Branches no task's work is on: a session sitting on one of them names no PR. */
 export const SHARED_BRANCHES: ReadonlySet<string> = new Set(['main', 'master', 'trunk', 'develop', 'HEAD']);
 
+/** A GitHub issue's address: what `ask.source` is on a card the person made from an issue. */
+const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/u;
+
+/**
+ * Whether the person made this card from a GitHub issue. Such a card is only HELD by whichever ferret the board gave it
+ * to (Board needs a ferret to own a card), so that ferret's checked-out branch and `gh pr create` URLs are not this
+ * card's work: the watcher's "that session's one card" rule neither counts nor links it.
+ */
+export const isIssueCard = (task: Task): boolean => ISSUE_URL.test(task.ask.source);
+
 /** A delay moved by up to {@link WATCH_JITTER} either way; `random` is in [0, 1). */
 export const jittered = (ms: number, random: number): number => Math.round(ms * (1 + (random * 2 - 1) * WATCH_JITTER));
 
@@ -47,8 +60,13 @@ export const jittered = (ms: number, random: number): number => Math.round(ms * 
 export const pollDelay = (open: boolean, random: number): number =>
   jittered(open ? POLL_OPEN_MS : POLL_IDLE_MS, random);
 
-/** A task's lane category, or `null` when its board has no lanes or no such lane. */
+/**
+ * A task's lane category, or `null` when its board has no lanes or no such lane. A Work task stands in a Work lane (derived
+ * from its stage, whatever lanes its project has), so its category is that lane's: the watcher reads a Work task as it is.
+ */
 export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | null => {
+  const work = workLaneOfTask(task);
+  if (work !== undefined) return workLaneCategory(work);
   const laneSet = laneSets.get(task.projectId);
   if (laneSet === undefined) return null;
   const category = categoryOf(laneSet, task.laneId);
@@ -59,9 +77,25 @@ export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | nul
 export const needsPoll = (pr: PrLink): boolean =>
   pr.state === 'unknown' || pr.state === 'open' || (pr.state === 'merged' && pr.releasedIn === null);
 
+/**
+ * Whether the watcher asks GitHub about this PR of this task: what {@link needsPoll} says, and also every merged PR of a Work
+ * `make` task at `work`, whose build waits on the checks turning green even after a release was seen. It is asked until the task
+ * leaves `work`.
+ */
+export const needsPollFor = (task: Task, pr: PrLink): boolean =>
+  needsPoll(pr) || (pr.state === 'merged' && task.work?.kind === 'make' && task.work.stage === 'work');
+
 /** The tasks the watcher may still write: not dropped, and not in a closed lane. */
 export const isWatched = (task: Task, laneSets: LaneSets): boolean =>
   task.dropped === null && taskCategory(task, laneSets) !== 'closed';
+
+/**
+ * Whether nothing GitHub says can change the task any more: it sits in a to-test lane (`verify`) and every PR it links
+ * is final (merged with its release seen, or closed). A `shipped` task is NOT settled: it waits for the running
+ * version to reach its release, which moves it on. The watcher leaves a settled task out of its walk.
+ */
+export const isSettled = (task: Task, laneSets: LaneSets): boolean =>
+  taskCategory(task, laneSets) === 'verify' && !task.links.prs.some(needsPoll);
 
 const LINKABLE: ReadonlySet<LaneCategory | null> = new Set<LaneCategory | null>(['backlog', 'active', 'review']);
 
@@ -79,10 +113,7 @@ export const prKey = (repo: string, number: number): string => `${repoKey(repo)}
  * Whether someone, not the daemon, put the task on the Unfiled board on purpose: its last refile there was
  * theirs. Such a task stays where it was put, so the daemon never refiles it back and forth.
  */
-export const unfiledOnPurpose = (task: Task): boolean => {
-  const refiled = task.history.findLast(event => event.type === 'refiled' && event.toProject === UNFILED_PROJECT_ID);
-  return refiled !== undefined && refiled.actor.kind !== 'daemon';
-};
+export const unfiledOnPurpose = (task: Task): boolean => factsOf(task).unfiledOnPurpose;
 
 /** Whether a task is an Unfiled task the daemon may refile: still open, and not put there on purpose. */
 export const isRefilable = (task: Task, laneSets: LaneSets): boolean =>

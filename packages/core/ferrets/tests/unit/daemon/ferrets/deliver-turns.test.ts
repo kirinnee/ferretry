@@ -1,6 +1,6 @@
 import { PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
-import { lstat, mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
@@ -786,6 +786,20 @@ describe('ruling #45 (a): one look before deliver, so a send to a working ferret
     expect(w.runner.deliveries).toEqual([]);
   });
 
+  test('a working look with a login-ended dialog hint is still busy at once: the hint never slows the send lane', async () => {
+    const w = await world();
+    const id = await started(w);
+    const handle = w.registry.get(id as never)?.handle as RunnerHandle;
+    w.runner.screens.set(handle, { ...WORKING, dialog: { kind: 'login-ended' } });
+    failsIfReadinessEntered(w);
+    const seam = await w.service.harness(id as never);
+
+    expect(await seam!.deliver({ text: 'FIXTURE report to a busy lead' })).toEqual(
+      err({ refused: 'not_ready', why: 'busy' }),
+    );
+    expect(w.runner.deliveries).toEqual([]);
+  });
+
   test('m2 a pane parked on a permission prompt is answered not_ready dialog at once: nothing typed, the readiness wait never entered', async () => {
     const w = await world();
     const id = await started(w);
@@ -973,7 +987,9 @@ describe('ruling #31b: the start writes the session document, and strict ancestr
     };
     // Before the writer: the lead holds only history.jsonl, which the session store indexes.
     const before = await world([record], undefined, false);
-    await before.storage.append(leadId, 'session.stopped', { reason: 'fixture' });
+    // The journal a service ferret keeps is the bare history's (`append` makes no session), then the store indexes it.
+    await before.storage.appendHistory(leadId, 'session.stopped', { reason: 'fixture' });
+    await before.storage.syncSession(leadId);
     expect(before.storage.findSession(leadId)).toBeDefined();
     expect(await before.storage.readConfig(leadId)).toBeUndefined();
     // Today's rule, kept: with an indexed ferret holding no document, a child's stamp cannot be proved.
@@ -1166,6 +1182,72 @@ describe('ruling #45 BG-051 / BG-053: Conversation writes a send’s turn docume
       await expect(turns.writeQueued!(sendId, 'FIXTURE words')).rejects.toThrow('queued-message grammar');
 
     await expect(readdir(`${w.folderOf(id)}/channel`)).rejects.toThrow();
+  });
+
+  test('D-22 FerretTurns.readQueued reads back what writeQueued filed, and nothing for an unfiled or out-of-grammar id', async () => {
+    const w = await world();
+    const id = await started(w);
+    const turns = (await w.service.turns(id as never))!;
+    await turns.writeQueued!('send-mw7a-0008', 'FIXTURE long words\nsecond line');
+
+    expect(await turns.readQueued!('send-mw7a-0008')).toBe('FIXTURE long words\nsecond line');
+    expect(await turns.readQueued!('send-mw7a-0009')).toBeUndefined();
+    for (const sendId of ['../../escape', 'Send-Upper', '']) expect(await turns.readQueued!(sendId)).toBeUndefined();
+  });
+
+  test('MUST 1: a queued leaf link cannot read a sibling session file outside channel', async () => {
+    const w = await world();
+    const id = await started(w, 'FIXTURE private task');
+    const turns = (await w.service.turns(id as never))!;
+    await turns.writeQueued!('safe', 'safe');
+    await symlink(turnFile(w, id, 1), `${w.folderOf(id)}/channel/queued-link.md`);
+    expect(await turns.readQueued!('link')).toBeUndefined();
+  });
+
+  test('MUST 1: queued reads reject a linked channel, cross-session links and path-shaped ids, and retain the 4 MiB bound', async () => {
+    const w = await world();
+    const id = await started(w);
+    const other = await started(w, 'FIXTURE other task');
+    const turns = (await w.service.turns(id as never))!;
+    await turns.writeQueued!('limit', 'x'.repeat(4_194_303));
+    expect((await turns.readQueued!('limit'))?.length).toBe(4_194_303);
+    await turns.writeQueued!('oversize', 'x'.repeat(4_194_304));
+    expect(await turns.readQueued!('oversize')).toBeUndefined();
+    await symlink(turnFile(w, other, 1), `${w.folderOf(id)}/channel/queued-other.md`);
+    expect(await turns.readQueued!('other')).toBeUndefined();
+    for (const sendId of ['..', '../turns/turn-001', 'nested/name', 'queued-../escape', '%2e%2e', 'x\\y'])
+      expect(await turns.readQueued!(sendId)).toBeUndefined();
+    // A channel pointing to a sibling inside THIS session must also be refused.
+    const fresh = await started(w, 'FIXTURE task');
+    await writeFile(`${w.folderOf(fresh)}/turns/queued-link.md`, 'FIXTURE sibling');
+    await symlink(`${w.folderOf(fresh)}/turns`, `${w.folderOf(fresh)}/channel`);
+    expect(await (await w.service.turns(fresh as never))!.readQueued!('link')).toBeUndefined();
+  });
+
+  test('D-30 FerretTurns.attachmentsFolder names this ferret’s own attachments folder, the root deliverFiles writes under', async () => {
+    const w = await world();
+    const id = await started(w);
+    const turns = (await w.service.turns(id as never))!;
+
+    expect(await turns.attachmentsFolder!()).toBe(`${w.folderOf(id)}/attachments`);
+  });
+
+  test('MUST 2: FerretTurns attachment proof refuses a leaf, per-id folder or scope symlink before promotion', async () => {
+    for (const linked of ['leaf', 'id', 'scope'] as const) {
+      const w = await world();
+      const id = await started(w, 'FIXTURE task');
+      const turns = (await w.service.turns(id as never))!;
+      const root = `${w.folderOf(id)}/attachments`;
+      await w.files.port.attach!(id as never, [{ folder: 'att-1', name: 'shot.png', contents: 'FIXTURE image' }]);
+      expect(await turns.attachmentFile!('att-1', 'shot.png')).toBe(`${root}/att-1/shot.png`);
+      const target = linked === 'leaf' ? `${root}/att-1/shot.png` : linked === 'id' ? `${root}/att-1` : root;
+      const outside = linked === 'leaf' ? turnFile(w, id, 1) : `${w.folderOf(id)}/turns`;
+      await rm(target, { recursive: true });
+      await symlink(outside, target);
+      expect(await turns.attachmentFile!('att-1', 'shot.png')).toBeUndefined();
+      for (const invalid of ['.', '..', '%2e%2e', '../att-1', 'nested/name'])
+        expect(await turns.attachmentFile!(invalid, 'shot.png')).toBeUndefined();
+    }
   });
 
   test('BG-051 a daemon whose session files are unbound offers no writer, so a caller types the message as it is', async () => {
@@ -1541,6 +1623,23 @@ describe('mig-harness-home a relaunch whose conversation the harness proves abse
     }
   });
 
+  test('a ferret whose launches die before any conversation begins is started anew at every revive, never resumed', async () => {
+    // The P0 shape: each launch records the id it named (`--session-id`), the pane exits 1 before the harness writes
+    // it, and the warden revives. Every revive must start a NEW conversation, never `--resume` the id nothing wrote.
+    const w = await world();
+    const id = await started(w);
+    await w.service.stop(id as never, 'now');
+    const calls = spied(w, async () => false);
+
+    expect((await revive(w, id)).ok).toBe(true);
+    await w.service.stop(id as never, 'now');
+    expect((await revive(w, id)).ok).toBe(true);
+
+    expect(calls).toEqual(['start', 'start']);
+    expect(CONVERSATION_NOT_FOUND).toContain('ended before anything was said in it');
+    expect(w.history.filter(event => event.type === 'session.conversation_not_found')).toHaveLength(2);
+  });
+
   test('an interactive ferret with no message types nothing, but its history still says the old conversation is gone', async () => {
     const w = await world();
     const id = await started(w, undefined, { options: { mode: 'interactive' } });
@@ -1761,5 +1860,72 @@ describe('codex-resume-id: the conversation a Codex-like launch provably wrote i
     expect(asked).toEqual([]);
     expect(w.registry.get(id as never)?.harnessConversation).toBe(`conv-${id}`);
     expect(w.history.some(event => event.type === 'session.conversation_recorded')).toBe(false);
+  });
+});
+
+describe('FerretHarness.deliverMedia hands a plugin’s made file to the ferret’s own media folder', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+
+  test('each file lands 0600 in the ferret’s own media/ folder (0700), and the names come back as `src: media:` takes them', async () => {
+    const w = await world();
+    const id = await started(w);
+    const harness = (await w.service.harness(id as never))!;
+
+    const names = await harness.deliverMedia!([
+      { name: 'one.jpg', contents: bytes('FIXTURE-ONE') },
+      { name: 'two.png', contents: bytes('FIXTURE-TWO') },
+    ]);
+
+    expect(names).toEqual(['one.jpg', 'two.png']);
+    expect(await readFile(`${w.folderOf(id)}/media/one.jpg`, 'utf8')).toBe('FIXTURE-ONE');
+    expect((await stat(`${w.folderOf(id)}/media/one.jpg`)).mode & 0o777).toBe(0o600);
+    expect((await stat(`${w.folderOf(id)}/media`)).mode & 0o777).toBe(0o700);
+    // it is the media folder, not the attachments one
+    await expect(readdir(`${w.folderOf(id)}/attachments`)).rejects.toThrow();
+  });
+
+  test('a name that is not a bare file name (or a folder, which media does not take) writes NOTHING', async () => {
+    const w = await world();
+    const id = await started(w);
+    const harness = (await w.service.harness(id as never))!;
+
+    for (const file of [
+      { name: '../escape.png' },
+      { name: 'a/b.png' },
+      { name: '..' },
+      { name: '' },
+      { name: 'fine.png', folder: 'sub' },
+    ])
+      await expect(
+        harness.deliverMedia!([
+          { name: 'ok.png', contents: bytes('FIXTURE') },
+          { ...file, contents: bytes('FIXTURE') },
+        ]),
+      ).rejects.toThrow();
+
+    await expect(readdir(`${w.folderOf(id)}/media`)).rejects.toThrow();
+    expect(await readdir(w.folderOf(id))).not.toContain('escape.png');
+  });
+
+  test('a media folder that is a link refuses with nothing written', async () => {
+    const w = await world();
+    const id = await started(w);
+    await mkdir(`${w.folderOf(id)}/turns`, { recursive: true });
+    await symlink(`${w.folderOf(id)}/turns`, `${w.folderOf(id)}/media`);
+    const harness = (await w.service.harness(id as never))!;
+
+    await expect(harness.deliverMedia!([{ name: 'x.png', contents: bytes('FIXTURE') }])).rejects.toThrow();
+    expect(await readdir(`${w.folderOf(id)}/turns`)).not.toContain('x.png');
+  });
+
+  test('a daemon whose session files are unbound offers no media writer', async () => {
+    const w = await world();
+    const id = await started(w);
+    const bare = new FerretsService(w.registry, w.tokens, {
+      ...(w.service as unknown as { ports: FerretsPorts }).ports,
+      session: undefined,
+    });
+
+    expect((await bare.harness(id as never))!.deliverMedia).toBeUndefined();
   });
 });

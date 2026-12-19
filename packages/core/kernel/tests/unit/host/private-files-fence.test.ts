@@ -400,7 +400,7 @@ describe('PF-pin a pinned root judges every component the walk opens against the
 });
 
 describe('PF-harness a harness file beside a harness home refuses a private file by identity', () => {
-  test('PF-harness the named file that is the key by identity is fenced; the entry dropped, it is read', async () => {
+  test('PF-harness a once-private identity stays fenced when its declaration is dropped', async () => {
     const l = await layout();
     await mkdir(`${l.parent}/ext`, { recursive: true });
     const outside = `${l.parent}/ext/.claude.json`;
@@ -415,7 +415,7 @@ describe('PF-harness a harness file beside a harness home refuses a private file
       ).harnessFile(outside);
     expect(await refusal(async () => await harness(PRIVATE).readText())).toBe('refused:fenced');
     expect(await refusal(async () => await harness(PRIVATE).readDurable())).toBe('refused:fenced');
-    expect(await refusal(async () => await harness([]).readText())).toBe('allowed');
+    expect(await refusal(async () => await harness([]).readText())).toBe('refused:fenced');
   });
 });
 

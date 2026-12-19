@@ -13,7 +13,8 @@ describe('transcriptNames for Claude', () => {
       { type: 'custom-title', customTitle: '   ' },
       { type: 'ai-title', aiTitle: 42 },
     );
-    expect(transcriptNames('claude', text)).toEqual({ chosen: 'zoe', generated: 'A summary of it' });
+    // A name is read as written (lines kept): the index masks its secrets, then makes it one line and cuts it.
+    expect(transcriptNames('claude', text)).toEqual({ chosen: 'zoe', generated: 'A  summary\nof it' });
   });
 
   test('skips blank lines, lines that are not JSON, and values that are not records', () => {
@@ -32,7 +33,7 @@ describe('transcriptNames for Codex', () => {
     payload: { type: 'thread_name_updated', thread_name: name },
   });
 
-  test('takes the latest thread name as the owner’s, and ignores every other record', () => {
+  test('takes the latest thread name as a generated one (Codex’s automatic title is the same record), and ignores every other record', () => {
     const text = lines(
       rename('Old name'),
       { type: 'event_msg', payload: { type: 'other', thread_name: 'No' } },
@@ -42,7 +43,7 @@ describe('transcriptNames for Codex', () => {
       rename(''),
       { type: 'ai-title', aiTitle: 'A Claude record is not a Codex one' },
     );
-    expect(transcriptNames('codex', text)).toEqual({ chosen: 'New name' });
+    expect(transcriptNames('codex', text)).toEqual({ generated: 'New name' });
   });
 });
 

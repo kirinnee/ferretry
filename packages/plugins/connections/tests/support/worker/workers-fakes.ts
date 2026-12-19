@@ -77,6 +77,11 @@ class FakeStorage implements RelayStorage {
   async setAlarm(scheduledTime: number): Promise<void> {
     this.alarms.push(scheduledTime);
   }
+
+  /** The newest alarm written: the fake does not model one firing, so the object reports it as it knows it. */
+  async getAlarm(): Promise<number | null> {
+    return this.alarms.at(-1) ?? null;
+  }
 }
 
 export class FakeObjectState implements RelayObjectState {

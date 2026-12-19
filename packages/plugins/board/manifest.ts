@@ -11,9 +11,18 @@ import {
   tool,
   verb,
 } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskAnswered, AsksPort, askReference, AskSources } from '@ferretry/core-asks/contract';
-import { ArchiveKeeps, FerretStarted, FerretsPort, SitrepLines, StartDecide } from '@ferretry/core-ferrets/contract';
+import { AgendaContext, AskAnsweredV2, AsksChangedV2, AsksPortV2, askReference } from '@ferretry/core-asks/contract/v2';
+import {
+  ArchiveKeeps,
+  FerretChanged,
+  FerretStarted,
+  FerretsPort,
+  LaunchParts,
+  SitrepLines,
+  StartDecide,
+} from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { BoardDbFile } from './contract/board-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
   BOARD_SWITCHED_AUDIT,
@@ -24,30 +33,21 @@ import {
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
-  CardAskRefSchema,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
-  CardSchema,
-  CountersFileSchema,
   cap,
-  FocusFileSchema,
   formerPath,
   GithubFileSchema,
   LANES_CHANGED_AUDIT,
+  AnswersFileSchema,
   SweepFileSchema,
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
-const TASKS = defineState({ name: 'cards', path: 'cards/*.json', store: 'json', format: 1, schema: CardSchema });
-const COUNTERS = defineState({
-  name: 'counters',
-  path: 'counters.json',
-  store: 'json',
-  format: 1,
-  schema: CountersFileSchema,
-});
+// The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
+const CARDS = BoardDbFile;
 /** One file per project: its lane set and whether it uses the board. Damaged = the board fails closed. */
 const BOARDS = defineState({
   name: 'boards',
@@ -57,8 +57,14 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
-/** Which task each ferret works on, its delegation anchor and its standing skip (Ferrets keeps none of it). */
-const FOCUS = defineState({ name: 'focus', path: 'focus.json', store: 'json', format: 1, schema: FocusFileSchema });
+/** How far the board has read Asks' answers, and the gate entries already answered (an answer committed while the board was off is owed). */
+const ANSWERS = defineState({
+  name: 'answers',
+  path: 'answers.json',
+  store: 'json',
+  format: 1,
+  schema: AnswersFileSchema,
+});
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 
 const BOARD_CONFIG = defineConfig({
@@ -77,6 +83,7 @@ const fleetConfigure = cap('fleet', 'configure');
 const fleetStart = { ...cap('fleet', 'configure'), promptsAsUse: true } as const;
 const read = { skip: 'a read of tasks and lanes' } as const;
 const taskText = { none: 'tasks are authored text; no pane, page or vault text' } as const;
+const KEYED = 'keyed by the request id in the board store (`requests`): the same id and body answers the first result';
 
 /**
  * Board (§2.3): tasks and lanes for the work you ask for, with each task's progress and its PRs.
@@ -109,7 +116,7 @@ export default definePlugin({
     },
   ],
 
-  needs: { asks: AsksPort, ferrets: FerretsPort },
+  needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): reopen and done delivery, nudges, alerts and the transcript tail. Off: held with a warning.
   uses: { projects: ProjectsPort, conversation: ConversationPort },
   provides: { board: BoardPort },
@@ -157,8 +164,52 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_CREATED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
+      // AT-REST REASON FOR `keep: true` on the three reads the app paints from (this one, `GET /v1/board/find` and
+      // `GET /v1/board/counts`; docs/security/held-board.md). This one answers the tag today; the app does not hold a
+      // copy of it yet. `noStore` said "may carry credentials, working-tree bytes,
+      // or a live feed whose value is freshness". None holds here:
+      //  - what is served is authored task text only (`guard`: no pane, page or vault text): titles, summaries, now /
+      //    done / next, PR links and their state, lanes, who owns a task, an ask's text a task shows, and the newest
+      //    five history entries (notes included, which can quote what a ferret saw: the accepted risk the held roll-up
+      //    already names);
+      //  - freshness is kept honest by the etag, a digest of the exact body: a held page is drawn at once, replaced or
+      //    confirmed (`304`) by the next read, and activity going stale with time changes the body, so it changes the
+      //    tag; every write still reads the task itself, never what is held;
+      //  - the device holds it sealed per machine (AES-GCM, non-extractable key), 512 KiB an entry and 4 MiB a machine,
+      //    wiped on unpair, 4403 and a narrowed standing.
       ...taskRoute('GET /v1/board/tasks/:taskId', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // One page of tasks (a lane of a project, a task's children, a ferret's tasks) or, with `since`, what changed. HELD
+      // (see the reason above) when a page; a delta's query names a moving version, so it is never held by the device.
+      route('GET /v1/board/find', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // (Not compressed: a compressed answer's size depends on its words, and compression opt-in is an audited list, R513 in
+      // scripts/gen/tests/compress-optin.test.ts. A page is at most 50 tasks.)
+      // The header's counts and each lane's count: numbers and the ids of tasks that could not be read. HELD.
+      route('GET /v1/board/counts', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: { none: 'counts and task ids only' },
+      }),
+      // A task's history behind its window: notes and clarifications, newest first, 50 a page. Live only.
+      ...taskRoute('GET /v1/board/tasks/:taskId/history', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
@@ -173,6 +224,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_ACTED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
       ...taskRoute('POST /v1/board/tasks/:taskId/start', {
         minimum: 'operator',
@@ -182,6 +234,26 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_STARTED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // Work (E2): the triage record, and a move to another stage. The same grant, audit and keyed replay as any act on a task.
+      route('POST /v1/board/tasks/:taskId/triage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/stage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
       route('POST /v1/board/skip', {
         minimum: 'operator',
@@ -190,6 +262,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: BOARD_SKIPPED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: 'sets the ferret’s one skip decision: a repeat rewrites the same decision',
       }),
 
       route('GET /v1/board/projects', {
@@ -213,6 +286,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: LANES_CHANGED_AUDIT },
         guard: { none: 'lanes only' },
+        // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
       }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',
@@ -228,6 +303,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: BOARD_SWITCHED_AUDIT },
         guard: { none: 'a boolean' },
+        naturallyIdempotent: 'sets one boolean: the same value twice leaves the same switch',
       }),
     ],
     agentTools: [
@@ -453,6 +529,73 @@ export default definePlugin({
           { flag: '--reason <why>', help: 'why it moved; required for a move back' },
         ],
       }),
+      verb('task triage', {
+        summary: 'write a task’s triage: its kind, size, risk and how clear it is',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '-f, --file <path>',
+            help: 'read the whole triage record from a YAML or JSON file (- reads standard input)',
+          },
+          { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
+          { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
+          { flag: '--risk <level>', help: 'one of low | medium | high; risk outranks size' },
+          {
+            flag: '--tag <tag>',
+            help: 'a risk tag: data | security | money | prod | contract | hard-to-undo | multi-repo (repeatable) (default: [])',
+          },
+          {
+            flag: '--no <question>',
+            help: 'a clarity question answered NO (every other one is yes): doneCheckable | placeKnown | approachKnown | inputsReachable | noBlockingUnknowns | easyToUndo (repeatable) (default: [])',
+          },
+          {
+            flag: '--goal-unclear',
+            help: 'the goal itself is unclear (with a no on doneCheckable or noBlockingUnknowns: vague)',
+          },
+          {
+            flag: '--assume <text>',
+            help: 'an assumption that does not block the work, at most 80 characters (repeatable) (default: [])',
+          },
+          {
+            flag: '--assume-blocking <text>',
+            help: 'an assumption the work cannot go on without, at most 80 characters (repeatable) (default: [])',
+          },
+          {
+            flag: '--discovery <inquiry>',
+            help: 'an inquiry discovery must run: investigation | survey | scoping | evaluation | spike | risk-review (repeatable) (default: [])',
+          },
+          { flag: '--emergency', help: 'prod is down, data is being lost or a secret leaked: mitigate first' },
+          {
+            flag: '--perf <parameter>',
+            help: 'a performance parameter, most important first (repeatable) (default: [])',
+          },
+          { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
+        ],
+      }),
+      verb('task stage', {
+        summary:
+          'move a task to another stage (triage, discovery, spec, plans, work, built, proven, done, parked, stalled)',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'stage', help: 'the stage to move to' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--reason <why>', help: 'why it moved; the history keeps this' },
+          { flag: '--clear', help: 'while in discovery: it ended clear (every blocking assumption settled)' },
+          {
+            flag: '--settle <assumption>',
+            help: 'while in discovery: an assumption settled, by its exact text (repeatable) (default: [])',
+          },
+          {
+            flag: '--discovery-file <path>',
+            help: 'while in discovery: what it found, as YAML or JSON: outcome (clear, inconclusive or fanned-out), settle and add',
+          },
+        ],
+      }),
       verb('task progress', {
         summary: 'write a task’s progress: now, done so far, next',
         args: [{ name: 'id', help: 'the task, like &F21' }],
@@ -497,7 +640,7 @@ export default definePlugin({
         ],
       }),
       verb('task block', {
-        summary: 'block a task on something outside',
+        summary: 'block a task on something outside, or (with --kind) on a kind of wait',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
           { name: 'why', help: 'what it is waiting on', variadic: true },
@@ -505,6 +648,16 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '--kind <kind>',
+            help: 'a block kind: build-after, decision, owner-action, someone-else, or your own',
+          },
+          { flag: '--on <task>', help: 'with --kind: the task it waits on (else it waits on the world)' },
+          {
+            flag: '--freed-by <event>',
+            help: 'what frees it: approved | built | proven | done | released | merged, or your own',
+          },
+          { flag: '--nudge <date>', help: 'when to nudge the lead if it is still open (an ISO instant)' },
         ],
       }),
       verb('task unblock', {
@@ -514,10 +667,12 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--reason <why>', help: 'what changed' },
+          { flag: '--kind <kind>', help: 'clear the open block of this kind' },
+          { flag: '--on <task>', help: 'with --kind: the task it waited on' },
         ],
       }),
       verb('task depend', {
-        summary: 'a task waits on another until it ships or is released',
+        summary: 'a task waits on another until it ships, is released, or another kind of event',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
           { name: 'dependency', help: 'the task it waits on' },
@@ -525,7 +680,11 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--until <when>', help: 'shipped | released (default shipped)' },
+          {
+            flag: '--until <kind>',
+            help: 'shipped (default) | released | a block kind: spec-after, build-after, proven-after, done-after, release-after',
+          },
+          { flag: '--freed-by <event>', help: "what frees it, when the kind's own event is not meant" },
           { flag: '--override <why>', help: 'owner only: let it advance although the dependency is not done' },
         ],
       }),
@@ -763,22 +922,22 @@ export default definePlugin({
   },
 
   data: {
-    state: [TASKS, COUNTERS, BOARDS, SWEEP, FOCUS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
-    subscribes: [AskAnswered],
+    subscribes: [AskAnsweredV2, AsksChangedV2],
   },
 
   hooks: {
     takes: [
-      // The `task` ask source: a task's gate entry is an obligation `{ source: 'card', ref, entry }` Asks holds.
-      { hook: AskSources, key: 'card', schema: CardAskRefSchema },
       { hook: StartDecide, priority: 60 },
       { hook: SitrepLines, priority: 50 },
       // The turn-end checks (D2 #12) and a started ferret's task (Ferrets' additive `ferret.started`).
       { hook: TurnEnded },
       { hook: FerretStarted },
+      // A ferret was archived: its steps leave the board with it (`change: 'archived'`; Ferrets emits it from CORE-21 on).
+      { hook: FerretChanged },
       // Board's tasks are work Conversation's search finds (`search.sources`).
       { hook: SearchSources },
       // The `&` menu of a ferret's composer: its tasks (reference.catalog, lead ruling 2026-11-07). Asked only when Conversation is on.
@@ -787,11 +946,20 @@ export default definePlugin({
       { hook: ArchiveKeeps },
       // Asks' agenda reads a ferret's focus task, the to-test lane and a task's gate ask from here (`agenda.context`).
       { hook: AgendaContext, key: 'board' },
+      // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
+      { hook: LaunchParts },
     ],
     offers: [{ hook: CardMoving, timeoutMs: 200 }],
   },
 
-  instructions: [{ id: 'board', text: 'instructions/board.md', when: { role: 'lead' } }],
+  // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
+  // Board off (the `work` switch) a ferret is told nothing of tasks. The roles are exclusive, so one id serves both.
+  instructions: [
+    { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
+    { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
+  ],
   doctor: ['board-store'],
+  // The cards' database runs on this thread: `fyd --check` starts and stops it.
+  workers: ['board-db'],
   permissions: { roots: [], network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
 });

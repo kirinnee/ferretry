@@ -1,3 +1,6 @@
+import { recordWardenAction } from '../../daemon/lib/record-action.ts';
+import type { WardenAction } from '../../daemon/lib/protocol.ts';
+import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
@@ -6,7 +9,14 @@ import { StateWardenJevCheckLog } from '../../daemon/adapters/jev-checks.ts';
 import { FileWardenArtifacts } from '../../daemon/adapters/artifacts.ts';
 import { StateWardenReportFiles, reportInstantMs } from '../../daemon/adapters/report-files.ts';
 import { WardenReportReader } from '../../daemon/adapters/report-reader.ts';
-import { StateAutoMoveLedger, StateMachineMembers, StateWardenStateStore } from '../../daemon/adapters/state-store.ts';
+import {
+  StateAutoMoveLedger,
+  StateLeadTold,
+  StateLeadAnswerCursor,
+  StateListedNotices,
+  StateMachineMembers,
+  StateWardenStateStore,
+} from '../../daemon/adapters/state-store.ts';
 import { WARDEN_STATE, effectiveWardenConfig } from '../../contract/index.ts';
 import { applyWardenConfigPatch, type WardenConfigPatch } from '../../daemon/lib/index.ts';
 import { wardenConfig, wardenState } from '../support/kernel.ts';
@@ -26,6 +36,86 @@ describe('the sweep memory and the move ledger', () => {
     // Assert
     should(((await store.read()) as { lastSweepAt: string }).lastSweepAt).equal('2026-11-06T09:00:00.000Z');
     should(await ledger.read()).eql({ moves: [] });
+  });
+
+  it('should preserve an atomic move explanation when a sweep writes an older state snapshot', async () => {
+    const state = wardenState();
+    const store = new StateWardenStateStore(state);
+    const ledger = new StateAutoMoveLedger(state);
+    const stale = (await store.read()) as WardenRuntimeState | undefined;
+    const action: WardenAction = {
+      at: '2026-11-06T09:00:00.000Z',
+      sessionId: 'f1',
+      action: 'failover',
+      outcome: 'held',
+      by: 'warden',
+      actor: 'auto',
+      detail: 'Automatic moves stay off because of your No.',
+    };
+    await ledger.write({ sessions: { f1: { moves: [], vetoTold: 'rate_limited|a|reset' } } }, [action]);
+    await store.write({ ...stale, lastSweepAt: '2026-11-06T09:01:00.000Z' });
+    const read = (await store.read()) as WardenRuntimeState;
+    should(read.actions).deepEqual([action]);
+    should(read.daily?.[0]?.asked.auto).equal(1);
+    should(((await ledger.read()) as { sessions: { f1: { vetoTold: string } } }).sessions.f1.vetoTold).equal(
+      'rate_limited|a|reset',
+    );
+  });
+
+  it('should keep the history bound without recounting a row that the newer snapshot already evicted', async () => {
+    const state = wardenState();
+    const store = new StateWardenStateStore(state);
+    const ledger = new StateAutoMoveLedger(state);
+    const old: WardenAction = {
+      at: '2026-11-06T09:00:00.000Z',
+      sessionId: 'old',
+      action: 'failover',
+      outcome: 'held',
+      by: 'warden',
+      actor: 'auto',
+      detail: 'Old hold.',
+    };
+    await ledger.write({ sessions: {} }, [old]);
+    let newer = (await store.read()) as WardenRuntimeState;
+    for (let index = 0; index < 50; index++)
+      newer = recordWardenAction(newer, {
+        ...old,
+        at: new Date(Date.parse(old.at) + (index + 1) * 1000).toISOString(),
+        sessionId: 'f' + index,
+      });
+    await store.write(newer);
+    const read = (await store.read()) as WardenRuntimeState;
+    should(read.actions).have.length(50);
+    should(read.actions?.some(action => action.sessionId === 'old')).be.false();
+    should(read.daily?.[0]?.asked.auto).equal(51);
+  });
+
+  it('should preserve identical owner acts committed after a stale writer read its first occurrence', async () => {
+    const state = wardenState();
+    const store = new StateWardenStateStore(state);
+    const owner: WardenAction = {
+      at: '2026-11-06T09:00:00.000Z',
+      sessionId: 'f1',
+      action: 'nudge',
+      outcome: 'held',
+      by: 'owner',
+      actor: 'owner',
+      detail: 'Nudged it.',
+    };
+    const stale = recordWardenAction({}, owner);
+    state.folder.plant(
+      WARDEN_STATE,
+      JSON.stringify({
+        format: 1,
+        ...stale,
+        actions: [owner, owner],
+        daily: stale.daily?.map(day => ({ ...day, asked: { ...day.asked, owner: 2 } })),
+      }),
+    );
+    await store.write(stale);
+    const read = (await store.read()) as WardenRuntimeState;
+    should(read.actions).have.length(2);
+    should(read.daily?.[0]?.asked.owner).equal(2);
   });
 
   it('should read nothing before the first sweep, and never the format stamp', async () => {
@@ -53,6 +143,88 @@ describe('the sweep memory and the move ledger', () => {
 
     // Assert
     await writing.then(
+      () => should.fail('', '', 'the write should have been refused'),
+      (error: Error) => should(error.name).equal('WardenStateDamaged'),
+    );
+  });
+});
+
+describe('what each lead was told', () => {
+  it('should persist the pending outbox in the same action write after the first report write fails', async () => {
+    for (const action of ['sweep', 'move']) {
+      const state = wardenState();
+      const update = state.update.bind(state);
+      let fail = true;
+      state.update = async (...args) => {
+        if (fail) {
+          fail = false;
+          throw new Error('first state write failed');
+        }
+        return await update(...args);
+      };
+      const told = new StateLeadTold(state);
+      const memory = { incident: { at: '2026-12-18T18:00:00Z', to: 'unsent', pending: true } } as const;
+      await told.write(memory).catch(() => undefined);
+      if (action === 'move') await new StateAutoMoveLedger(state, told).write({ sessions: {} });
+      else await new StateWardenStateStore(state, told).write({ lastSweepAt: '2026-12-18T18:00:00Z' } as never);
+      should(await new StateLeadTold(state).read()).eql(memory);
+    }
+  });
+
+  it('should keep the committed-answer cursor beside every other writer, and fail closed on damage', async () => {
+    const state = wardenState();
+    const cursor = new StateLeadAnswerCursor(state);
+    should(await cursor.read()).be.undefined();
+    await cursor.write('cursor');
+    await new StateWardenStateStore(state).write({} as never);
+    await new StateAutoMoveLedger(state).write({ sessions: {} });
+    should(await new StateLeadAnswerCursor(state).read()).equal('cursor');
+    should(await new StateWardenStateStore(state).read()).not.have.property('leadAnswersCursor');
+    state.folder.plant(WARDEN_STATE, '{not json');
+    await cursor.read().then(
+      () => should.fail('', '', 'damage must throw'),
+      error => should(error.name).equal('WardenStateDamaged'),
+    );
+    await cursor.write('x').then(
+      () => should.fail('', '', 'damage must throw'),
+      error => should(error.name).equal('WardenStateDamaged'),
+    );
+  });
+  it('should be kept beside the sweep memory and the ledger, each keeping what the others wrote', async () => {
+    // Arrange
+    const state = wardenState();
+    const told = new StateLeadTold(state);
+    const store = new StateWardenStateStore(state);
+    const ledger = new StateAutoMoveLedger(state);
+    const memory = { 'wren:died:wren@1': { at: '2026-11-06T09:00:00.000Z', to: 'lead', lead: 'boss' } } as const;
+
+    // Act: every writer in turn.
+    should(await told.read()).be.undefined();
+    await told.write(memory);
+    await store.write({ lastSweepAt: '2026-11-06T09:10:00.000Z' } as never);
+    await ledger.write({ moves: [] } as never);
+    await store.write({ lastSweepAt: '2026-11-06T09:20:00.000Z' } as never);
+
+    // Assert
+    should(await told.read()).eql(memory);
+    const sweep = (await store.read()) as Record<string, unknown>;
+    should(sweep.lastSweepAt).equal('2026-11-06T09:20:00.000Z');
+    should(sweep).not.have.property('leadTold');
+    should(await ledger.read()).eql({ moves: [] });
+  });
+
+  it('should never read a damaged file as nothing told, and never write over it', async () => {
+    // Arrange
+    const state = wardenState();
+    state.folder.plant(WARDEN_STATE, '{not json');
+    const told = new StateLeadTold(state);
+
+    // Act, Assert
+    await told.read().then(
+      () => should.fail('', '', 'the read should have been refused'),
+      (error: Error) => should(error.name).equal('WardenStateDamaged'),
+    );
+    await told.write({}).then(
       () => should.fail('', '', 'the write should have been refused'),
       (error: Error) => should(error.name).equal('WardenStateDamaged'),
     );
@@ -232,5 +404,24 @@ describe('warden.yaml through the kernel config write port', () => {
       () => should.fail('', '', 'should have been refused'),
       (error: unknown) => should((error as Error).message).containEql('caps.jevDaily'),
     );
+  });
+});
+
+describe('C-109 the members a machine notice last raised', () => {
+  it('C-109 are kept beside the sweep memory, the move ledger and the lists, and forgotten with their notice', async () => {
+    const state = wardenState();
+    const listed = new StateListedNotices(state);
+    const store = new StateWardenStateStore(state);
+    const input = new StateMachineMembers(state, 'warden:input-stuck');
+
+    await listed.write('warden:input-stuck', ['ryu', 'nelly']);
+    await store.write({ lastSweepAt: '2026-11-06T09:10:00.000Z' } as never);
+    await input.write({ nelly: ['nelly', 'a line', '2026-11-06T09:00:00.000Z'] });
+
+    should([...(await listed.read('warden:input-stuck'))]).eql(['nelly', 'ryu']);
+    should(await store.read()).not.have.property('listedNotices');
+    should(await input.read()).have.property('nelly');
+    await listed.forget('warden:input-stuck');
+    should((await listed.read('warden:input-stuck')).size).equal(0);
   });
 });

@@ -5,11 +5,11 @@
  * - Ferrets (`FerretsApi`): lineage (`FerretParents`), a ferret's liveness (`FerretLivenessSource`), the task a ferret
  *   is on (`FerretFocus`), the board a ferret works on (`LaneSetSource.projectOf`), telling a ferret (`ReopenNotifier`,
  *   `DoneNotifier`, `BoardNudgeSender`).
- * - Asks (`AsksApi`): the `task` source's obligations (`TaskObligations`, in `gate-items.ts`), the open asks that name a
+ * - Asks (`AsksApiV2`): the gates' asks (`TaskObligations`, in `gate-items.ts`), the open asks that name a
  *   task (`TaskAskLinkSource`), a yes/no the owner answered (`BoardOptIn.answered`), the threads a task may carry out
  *   (`BoardThreads`).
  * - Projects (`ProjectsApi`, optional `uses`): a project's name and folder; absent, only the Unfiled board exists.
- * - Board's own state (`kernel.state`): the tasks (`BoardStore`), the sweep memory, each board's switch and lane set.
+ * - Board's own state (`kernel.state`, and the cards in `board.sqlite` on a worker): the tasks (`BoardStore`), the sweep memory, each board's switch and lane set.
  */
 import type {
   AskRef,
@@ -22,9 +22,11 @@ import type {
   Task,
   TaskActivity,
   TaskActor,
+  TaskEvent,
   TaskId,
   TaskKind,
   TaskRef,
+  LaneCategory,
   LaneSet,
 } from '../../../contract/index.ts';
 import type { BoardIndex, LaneSets } from './graph.ts';
@@ -33,31 +35,222 @@ import type { BoardIndex, LaneSets } from './graph.ts';
 // Storage
 // ---------------------------------------------------------------------------------------------------
 
-/** Every task the store could read, and the ones it could not. */
+/**
+ * Every task a scan could read, and the ones it could not. A task's `history` here is a WINDOW (its structural events
+ * and its newest few, never the pile of notes): the full history is the card's child page ({@link BoardStore.cardEvents}).
+ */
 export interface BoardSnapshot {
   readonly cards: readonly Task[];
-  /** Task files that did not parse: excluded from every read, never overwritten, always reported. */
+  /** Cards that did not parse or whose history could not be read: excluded from every read, never overwritten, always reported. */
   readonly quarantined: readonly BoardQuarantinedTask[];
 }
 
-/** What one task write decided: the task to store (`null` stores nothing) and what to hand back. */
+/**
+ * A side effect written in the SAME mutation as the change that caused it (PLAN §4). `effectId` is the downstream
+ * idempotency key (the receiver dedupes on it); `payload` is small JSON naming what to do, never the card.
+ */
+export interface BoardEffect {
+  readonly effectId: string;
+  readonly kind: string;
+  readonly payload: unknown;
+}
+
+/** An effect a drainer holds the lease on: hand `token` back to complete or release it. */
+export interface LeasedBoardEffect extends BoardEffect {
+  readonly token: number;
+}
+
+/** What one task write decided: the task to store (`null` stores nothing), what to hand back and the effects it causes. */
 export interface BoardWrite<T> {
   readonly task: Task | null;
   readonly result: T;
+  /** Written in the same mutation as the task; delivered after it, by the outbox drain. */
+  readonly effects?: readonly BoardEffect[];
+  /**
+   * New tasks stored in the SAME mutation as `task`, one for each id the write reserved (`WriteOptions.creates`): they
+   * commit with it or not at all, so a refused write leaves none of them behind.
+   */
+  readonly created?: readonly Task[];
+  /** What a replay of this request answers (small JSON, stored with the request row): the route a triage gave, say. */
+  readonly answer?: unknown;
 }
 
 /**
- * The cards: one document per card, written atomically, serialized per task.
+ * Whether a write refuses a task on an ARCHIVED board (read-only). `refuse`: a person, a ferret or a daemon reaction to one writes
+ * it, so an archived board is left alone. `maintain`: the daemon keeps the board consistent (the clash settler, a relocation, a
+ * return to the lead), and an archived project's task is still written so that another project's write never answers about it.
+ */
+type ArchivedWrite = 'refuse' | 'maintain';
+
+/** What a task write may also do: reserve ids for tasks the same write creates, and say how an archived board is treated. */
+export interface WriteOptions {
+  /** How a task of an archived board is treated; absent, `refuse`. The store does not read it: the service judges it inside the write. */
+  readonly archived?: ArchivedWrite;
+  /** The kinds of the tasks this write creates, in order: their ids are handed to `decide` and the counters move with the write. */
+  readonly creates?: readonly TaskKind[];
+}
+
+/**
+ * Which cards a scan reads: every card (a light window of each card's history), or only the open ones (not closed,
+ * dropped or archived; the full window).
+ */
+export type BoardScope = 'all' | 'open';
+
+/**
+ * A write's request: who asked, the id they sent and a digest of what they asked. The same caller, id and digest
+ * answers the first write's stored answer and writes nothing (`decide` is not run again); the same id with another
+ * digest is refused. The stored answer is small — the card id and the version it reached — never the card.
+ */
+export interface WriteStamp {
+  readonly caller: string;
+  readonly requestId: string;
+  readonly digest: string;
+  /** Called instead of `decide` when the stored answer is returned, so the caller can skip what follows a write. */
+  readonly onReplay?: () => void;
+}
+
+/** What a create answered: the id it made, and the result of making it (absent on a replay, which made nothing). */
+export interface BoardCreated<T> {
+  readonly id: TaskId;
+  readonly replayed: boolean;
+  readonly result: T | undefined;
+}
+
+/** One page of a card's history, newest first; `before` is the cursor of the page after it (`null` on the last). */
+export interface BoardEventsPage {
+  readonly events: readonly TaskEvent[];
+  readonly before: number | null;
+}
+
+/** Where the next lane page starts: the last row's sort key. Opaque to callers. */
+export interface LanePageCursor {
+  readonly ordKey: number;
+  readonly updatedAt: string;
+  readonly idk: string;
+}
+
+/** One lane column of one project: the lane index's key (`category` leads it). */
+export interface LaneRef {
+  readonly project: BoardProjectId;
+  readonly category: LaneCategory;
+  readonly lane: string;
+  /** Which of the lane's tasks: the public ones (default) or the private ones a person asked to see. */
+  readonly visibility?: 'public' | 'private';
+}
+
+/** A page of tasks and where the next one starts (`null` on the last page). */
+export interface TaskPage<Cursor> {
+  readonly cards: readonly Task[];
+  readonly next: Cursor | null;
+}
+
+/** What the change feed says: the cards written after `since`, newest write per card, and whether the cursor is too old. */
+export interface BoardChanges {
+  readonly changed: readonly TaskId[];
+  /** Cards that left the board (archived): the client drops them. */
+  readonly gone: readonly TaskId[];
+  readonly reset: boolean;
+  /** The counter now. */
+  readonly version: number;
+  /** More changes than `limit` were waiting: the caller treats it as a reset. */
+  readonly more: boolean;
+}
+
+/** What `closedCount` counts: closed cards (not dropped, not archived) the board query scopes. */
+export interface ClosedCountScope {
+  readonly project?: BoardProjectId;
+  readonly ferret?: string;
+  readonly kind?: TaskKind;
+  readonly visibility?: 'public' | 'private';
+}
+
+/**
+ * The cards, in `board.sqlite` on a worker. Nothing is held in memory: every read is one indexed query (or a paged
+ * scan whose pages are dropped as it goes), and boot reads no card.
  *
- * A quarantined id is refused by {@link write} with `BoardUnavailableError`, so damage is preserved as
- * evidence and never replaced by a task rebuilt from nothing.
+ * - **A card's history is never read whole.** A task read carries a window: its structural events (moves, links,
+ *   dependencies, claims…) and its newest few, capped by bytes; the notes and clarifications behind them are the child
+ *   page ({@link cardEvents}), 256 KiB at most per page. A card that cannot be read within the caps is quarantined for
+ *   that read, never thrown for the whole board.
+ * - {@link get} / {@link many}: point reads. {@link neighbourhood}: a card with the ancestors, live descendants,
+ *   dependencies and dependents its view derives from.
+ * - {@link read}: a scan paged on an index (the whole-board derivations; `'open'` where only open cards matter).
+ * - {@link create} / {@link write}: ONE mutation per task write: the guarded card row, the new history rows, the
+ *   change mark, the effects and the request row. A stale version is `version-conflict` and nothing is written.
+ * - The outbox ({@link claimEffects}, {@link completeEffect}, {@link releaseEffect}): effects written with a change,
+ *   leased to a drainer, completed or released; the effect id is the downstream key.
  */
 export interface BoardStore {
-  read(): Promise<BoardSnapshot>;
-  /** The next id for a kind from the machine-wide counter. Never reused, even after a damaged counter. */
+  read(scope?: BoardScope): Promise<BoardSnapshot>;
+  /** One card; `tail` is how many of its newest events to read besides its structural ones (default 5). */
+  get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined>;
+  many(ids: readonly TaskId[]): Promise<readonly Task[]>;
+  /** The live (not dropped) children of these cards, closed ones included: what a parent's roll-up counts. */
+  childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]>;
+  /** The id a stamp already answered a create or a write with; `undefined` when it never did (nothing is written). */
+  answered(stamp: WriteStamp): Promise<TaskId | undefined>;
+  /** What the write under this stamp stored as its answer (`BoardWrite.answer`); `undefined` when the stamp never answered. */
+  replayed(stamp: WriteStamp): Promise<{ readonly answer: unknown } | undefined>;
+  /** The card (with its newest `tail` events, default 5) and the cards its view derives from. */
+  neighbourhood(id: TaskId, options?: { readonly tail?: number }): Promise<readonly Task[]>;
+  /** A card's history, newest first, `before` a `seq` when given: the child page behind a view's window. */
+  cardEvents(id: TaskId, page: { readonly before?: number; readonly limit: number }): Promise<BoardEventsPage>;
+  /** How many closed cards the scope holds: the header's "closed hidden", without reading them. */
+  closedCount(scope: ClosedCountScope): Promise<number>;
+  /**
+   * One page of a lane's public, unarchived cards in board order, from the lane index; each card carries the window of
+   * `tail` newest events (default 5). `after` is the cursor of the page before.
+   */
+  lanePage(
+    lane: LaneRef,
+    page: { readonly limit: number; readonly after?: LanePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<LanePageCursor>>;
+  /** A parent's live children (any visibility) by id, from the parent index; `after` is the last id of the page before. */
+  childPage(
+    parent: TaskId,
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+  ): Promise<TaskPage<TaskId>>;
+  /** The cards these ferrets own or hold (any visibility) by id; `after` is the last id of the page before. */
+  ferretPage(
+    ferrets: readonly string[],
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+  ): Promise<TaskPage<TaskId>>;
+  /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
+  laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
+  /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */
+  snoozedCounts(project: BoardProjectId, nowMs: number): Promise<Readonly<Record<string, number>>>;
+  /** How many public, unarchived DROPPED cards the project holds, by the lane each is stored in (each reads as Done). */
+  droppedCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
+  /** The change counter now: a Find reads it before its rows, so a delta from it cannot miss a write. */
+  version(): Promise<number>;
+  /** The cards written (or archived) after `since`; at most `limit` of them, `more` when there were others. */
+  changesSince(since: number, limit: number): Promise<BoardChanges>;
+  /** The next id for a kind from the machine-wide counter. Never reused. */
   allocateId(kind: TaskKind): Promise<TaskId>;
-  /** One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id. */
-  write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>): Promise<T>;
+  /**
+   * A new card: the replay probe first, then the counter, `make(id)` and the insert in ONE mutation, so a retried
+   * create (the same stamp) answers the first one's id and makes no second card and burns no second id.
+   */
+  create<T>(kind: TaskKind, make: (id: TaskId) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<BoardCreated<T>>;
+  /**
+   * One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id. A write that
+   * creates tasks (`options.creates`) is told their ids and stores them in the same mutation.
+   */
+  write<T>(
+    id: TaskId,
+    decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+    options?: WriteOptions,
+  ): Promise<T>;
+  /** Leases up to `limit` effects that are due. */
+  claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
+  /** The effect was delivered: forget it. */
+  completeEffect(effect: LeasedBoardEffect): Promise<void>;
+  /**
+   * The delivery failed: claim it again at `retryAtMs`. `dead` is true the one time this release used up its tries: it
+   * is never claimed again, and the caller says so.
+   */
+  releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }>;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -68,6 +261,8 @@ export interface BoardStore {
 export interface LaneSetSource {
   /** The board a session works on: its `config.projectId`. `UNFILED_PROJECT_ID` when it has none. */
   projectOf(ferret: string): Promise<BoardProjectId>;
+  /** The order a card's pull requests merge in across the project's repos (`owner/name`, first merges first); empty when Projects is off or the board is Unfiled. */
+  repoOrder(projectId: BoardProjectId): Promise<readonly string[]>;
   /** A project's current lane set, or `null` while it has none (a create or refile there is refused). */
   laneSet(projectId: BoardProjectId): Promise<LaneSet | null>;
 }
@@ -166,6 +361,8 @@ export interface TaskAskLinkSource {
 export interface ReopenNotice {
   /** The task as it is after the reopen. */
   readonly task: Task;
+  /** The history event that reopened it, when it is not the task's newest by now: part of the delivery key. */
+  readonly seq?: number;
   readonly from: string;
   readonly to: string;
   readonly reason: string;
@@ -194,6 +391,8 @@ export interface ReopenNotifier {
 /** A task the owner marked done: the task as it is after the move. */
 export interface DoneNotice {
   readonly task: Task;
+  /** The history event that closed it, when it is not the task's newest by now: part of the delivery key. */
+  readonly seq?: number;
   /** Who closed it: the owner's app (a paired device), or the host's admin token, which may be a ferret. */
   readonly by: 'owner' | 'admin-token';
 }
@@ -244,7 +443,7 @@ export interface BoardClock {
 
 /**
  * An ask the owner answered, as the opt-in rule reads it (`opt-in.ts`): who raised it, what it asked, and how it was
- * answered. The adapter builds it from `AsksApi.get` and `AsksApi.answers` on the ferret's own ledger.
+ * answered. The adapter builds it from `AsksApiV2.show` (machine-wide `A12`).
  */
 export interface AnsweredAsk {
   readonly raisedBy: 'ferret' | 'daemon' | 'owner';

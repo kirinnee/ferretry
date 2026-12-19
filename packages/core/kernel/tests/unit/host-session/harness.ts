@@ -124,7 +124,7 @@ class FakePairMode implements SessionMode {
     this.attempts.push(attempt);
     if (!(await attempt.prove())) return 'refused';
     return this.answer === 'paired'
-      ? { outcome: 'paired', fields: { response: { deviceId: 'fy_device_id_new' } } }
+      ? { outcome: 'paired', fields: { response: { deviceId: 'fy_device_id_new', daemonName: 'host-box' } } }
       : 'refused';
   }
 }
@@ -144,7 +144,9 @@ export interface Fixture {
   readonly logged: LogRecord[];
 }
 
-export async function fixture(options: { lease?: AccessLeasePolicy; crypto?: SessionCrypto } = {}): Promise<Fixture> {
+export async function fixture(
+  options: { lease?: AccessLeasePolicy; crypto?: SessionCrypto; nameMachine?: (name: string) => Promise<string> } = {},
+): Promise<Fixture> {
   const identity = await newDaemonIdentity();
   const clock = new FakeClock();
   const device = new FakeDeviceMode();
@@ -188,6 +190,7 @@ export async function fixture(options: { lease?: AccessLeasePolicy; crypto?: Ses
     },
     clock,
     ...(options.lease === undefined ? {} : { lease: options.lease }),
+    ...(options.nameMachine === undefined ? {} : { nameMachine: options.nameMachine }),
     log: scopedLog(record => logged.push(record), 'session'),
   });
   (state as { layer: SessionLayerHost }).layer = layer;
@@ -226,9 +229,14 @@ export class TestClient {
   readonly records: Record<string, unknown>[] = [];
   readonly wire: Uint8Array[] = [];
   end: SessionEnd | undefined;
+  /** Plain teardown, kept separate from the authenticated daemon verdict. */
+  carrierEnd: SessionEnd | undefined;
   channel: ChannelState | undefined;
   transcript: Uint8Array | undefined;
   creditReceived = 0;
+  /** Return credit as a browser does: half a window each time that many records have been consumed. */
+  returnsCredit = false;
+  #consumed = 0;
   handshakeSequence: number | undefined;
   readonly sequences: number[] = [];
 
@@ -351,7 +359,8 @@ export class TestClient {
         const next = this.link.outbound.next();
         if (next === undefined) break;
         if (isSessionEnd(next)) {
-          this.end = next;
+          this.carrierEnd = next;
+          this.end ??= next;
           return;
         }
         pulled = true;
@@ -386,7 +395,20 @@ export class TestClient {
     if (!opened.ok) throw new Error(opened.reason);
     this.channel = opened.state;
     const text = utf8Text(opened.plaintext) ?? '';
-    this.records.push(JSON.parse(text) as Record<string, unknown>);
+    const record = JSON.parse(text) as Record<string, unknown>;
+    if (
+      record.t === 'session-end' &&
+      record.protocol === SESSION_PROTOCOL_ID &&
+      typeof record.code === 'number' &&
+      typeof record.reason === 'string'
+    ) {
+      this.end = { code: record.code, reason: record.reason };
+    } else this.records.push(record);
+    this.#consumed += 1;
+    if (this.returnsCredit && this.#consumed >= 16) {
+      this.#consumed = 0;
+      this.credit(16);
+    }
   }
 
   last(t: string): Record<string, unknown> | undefined {

@@ -325,21 +325,29 @@ export interface PluginFeed {
 
 /** What a plugin hears on a socket route (the app shell's `SocketListeners`). */
 export interface PluginSocketListeners {
+  /** Only a person's explicit press may ask the shell to confirm a refused stream with its passkey. */
+  readonly confirm?: true;
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;
   /** The stream ended; `code` is the close code it ended with (`1008` is a refusal, not a drop), absent if it never opened. */
-  readonly onClose: (reason: string, code?: number) => void;
+  readonly onClose: (
+    reason: string,
+    code?: number,
+    refusal?: { readonly status: number; readonly body: unknown },
+  ) => void;
 }
 
 /**
- * The only headers a half may set on a call (lead decision 7): today's idempotency id for a move or a fork, and the
- * agenda channel (`2`: an agenda list read asks for resolved records as headers). A closed list the shell checks; a
- * channel value other than `2` is dropped. Anything else is the shell's (credentials, the contract hash).
+ * The only headers a half may set on a call (lead decision 7): today's idempotency id for a move or a fork, the
+ * agenda channel (`2`: an agenda list read asks for resolved records as headers), and `range` (one `bytes=a-b` range,
+ * for the one route that serves a file in pieces). A closed list the shell checks; a channel value other than `2` and
+ * a range of any other shape are dropped. Anything else is the shell's (credentials, the contract hash).
  */
 export interface PluginCallHeaders {
   readonly 'x-fy-request-id'?: string;
   readonly 'x-fy-agenda-channel'?: '2';
+  readonly range?: string;
 }
 
 /** `PluginClient.conditional`'s request: the etag the caller holds, and the same allow-listed headers as `call`. */
@@ -354,6 +362,28 @@ export interface PluginConditionalInit {
 export type PluginConditionalAnswer =
   | { readonly status: 200; readonly etag?: string; readonly body: unknown }
   | { readonly status: 304; readonly etag?: string };
+
+/** One read a {@link HeldStore} keeps: the body, the etag the daemon named it by, and when the store saved it (epoch ms). */
+export interface HeldEntry {
+  readonly etag: string;
+  readonly body: unknown;
+  readonly savedAt: number;
+}
+
+/**
+ * Where `heldRead` keeps the body each read last answered, by a key it builds from the route, parameters, query and
+ * headers. The STORE stamps `savedAt` when it saves (so no reader keeps a clock). A device store outlives the page; a
+ * memory one does not. `drop` forgets one read, `wipe` forgets every read (an unpair, a refused session).
+ *
+ * One store instance per daemon: the key carries no daemon id, so a shared store would serve one machine's body to
+ * another.
+ */
+export interface HeldStore {
+  get(key: string): Promise<HeldEntry | undefined>;
+  put(key: string, held: { readonly etag: string; readonly body: unknown }): Promise<void>;
+  drop(key: string): Promise<void>;
+  wipe(): Promise<void>;
+}
 
 /** The per-daemon generated client a half talks through (§9.6). It checks the plugin's inventory entry first. */
 export interface PluginClient {
@@ -374,8 +404,8 @@ export interface PluginClient {
       readonly signal?: AbortSignal;
       /**
        * How long the CLI waits for THIS answer, in milliseconds, instead of its default (60 s): for the one call the daemon
-       * itself lets run longer (Ferretry's `gh pr checks --watch`, 5 minutes). Only the CLI transport reads it; a value
-       * outside 1 s .. 10 min is ignored, and the default applies.
+       * itself lets run longer (Ferretry's `gh pr checks --watch`, 5 minutes; a tool install, up to 30). Only the CLI transport reads it; a value
+       * outside 1 s .. 30 min is ignored, and the default applies.
        */
       readonly timeoutMs?: number;
       /**
@@ -387,6 +417,15 @@ export interface PluginClient {
       readonly quiet?: boolean;
     },
   ): Promise<Answer>;
+  /**
+   * The same guarded call as `call`, but the answer keeps the STATUS the daemon gave it: `call` hands back the body
+   * alone, so a half that must tell a `202` (accepted, held for the owner) from a `200` cannot. A refusal still
+   * rejects exactly as `call`'s does. Optional until every shell fills it in; a caller without it has only `call`.
+   */
+  callWithStatus?<Answer = unknown>(
+    route: string,
+    init?: Parameters<PluginClient['call']>[1],
+  ): Promise<{ readonly status: number; readonly body: Answer }>;
   subscribe<Name extends string, Payload>(event: EventDef<Name, Payload>, listener: (payload: Payload) => void): Cancel;
   /**
    * A guarded duplex socket route (F2): `key` is a socket the manifest (or a contract it imports) declares, opened
@@ -417,6 +456,16 @@ export interface PluginClient {
     init?: PluginConditionalInit,
   ): Promise<PluginConditionalAnswer>;
   /**
+   * The device's own store for held reads (outlives the page, is wiped on unpair). `heldRead` writes a route here only
+   * when {@link PluginClient.keeps} says the route's manifest entry is `keep: true`; every other read stays in memory.
+   * Optional until the app shell fills it in: a client without one holds every read in memory only.
+   * One store instance per daemon: the key carries no daemon id, so a shared store would serve one machine's body to
+   * another.
+   */
+  readonly heldStore?: HeldStore;
+  /** Whether the manifest marks this route `keep: true` (may be written to `heldStore`). Absent = no route is. */
+  readonly keeps?: (route: string) => boolean;
+  /**
    * Runs a declared agent tool (`POST /v1/agent/tools`) as the caller this process is, guarded like `call`. The answer
    * is the tool's kernel `ToolResult` (text already masked). Optional until every shell fills it in.
    */
@@ -438,6 +487,8 @@ export interface ScreenProps {
 export interface PanelIntent {
   readonly id: number;
   readonly action: string;
+  /** What the act is about, when it is about one thing (`show-page`: the page id). */
+  readonly target?: string;
 }
 export interface PanelProps {
   readonly subject?: string;
@@ -484,6 +535,8 @@ export interface TerminalIo {
   out(text: string): void;
   err(text: string): void;
   readonly isTty: boolean;
+  /** stdin alone is a terminal (stdout may be redirected): a verb that would otherwise read a piped message must not wait on it. Absent: `isTty` decides. */
+  readonly stdinIsTty?: boolean;
   /**
    * Asks one question and returns the typed line. Present ONLY when stdin and stdout are both a terminal, so a script
    * is never asked anything. The answer is echoed as it is typed: NEVER use it for a password or any secret.
@@ -539,10 +592,12 @@ export interface CliContext<M extends Manifest> {
   readonly io: TerminalIo;
   /**
    * UTF-8 text from a path (relative to the CLI working directory); '-' reads stdin.
-   * As today's readRecipe (Bun.file/Bun.stdin.text): no reader size cap. The caller validates length
-   * (a sign-in recipe, for example, must be 1–4000 characters).
+   * As today's readRecipe (Bun.file/Bun.stdin.text): no reader size cap unless the caller names one. The caller
+   * validates length (a sign-in recipe, for example, must be 1–4000 characters).
+   * `limitBytes`: read at most that many bytes and stop (the rest of the file or pipe is never read); a caller that must
+   * know a text is over its cap asks for the cap plus one byte.
    */
-  readText?(path: string): Promise<string>;
+  readText?(path: string, limitBytes?: number): Promise<string>;
   /**
    * The raw bytes of a path (an image, a PDF, a document), by the same rules as `readText`: relative to the CLI working
    * directory, '-' reads stdin, no reader size cap (the receiving route bounds what it takes). Nothing is decoded.

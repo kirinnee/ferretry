@@ -1,0 +1,42 @@
+2026-12-05T08:09:18.107Z world up: 10 big board items; results go to /tmp/claude-1000/is-rig-after-b
+2026-12-05T08:09:21.045Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 19.7)
+2026-12-05T08:14:48.597Z [B] chat send run 1: shown 19 ms, gone 0 ms, ledger 19 ms, box 19 ms, labels 19 ms Sending | 52327 ms Read
+2026-12-05T08:26:38.214Z [B] chat send run 2: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T08:38:27.789Z [B] chat send run 3: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T08:50:17.317Z [B] chat send run 4: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T09:02:06.856Z [B] chat send run 5: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T09:05:46.228Z [B] chat blackout run 1: shown 17 ms, labels 17 ms Sending | 112957 ms Read, restore → ledger -29732 ms, daemon held 1×
+2026-12-05T09:17:35.781Z [B] chat blackout run 2: failed the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: "Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P")
+2026-12-05T09:21:47.615Z [B] chat blackout run 3: shown 14 ms, labels 14 ms Sending | 99464 ms waiting for connection · Queued on this phone | 122235 ms Delivered, restore → ledger -29747 ms, daemon held 1×
+2026-12-05T09:25:55.953Z [B] chat blackout run 4: shown 16 ms, labels 16 ms Sending | 80178 ms waiting for connection · Queued on this phone | 80889 ms Sending | 90228 ms waiting for connection · Queued on this phone | 99323 ms Delivered, restore → ledger -29745 ms, daemon held 1×
+2026-12-05T09:32:10.697Z [B] chat blackout run 5: shown 16 ms, labels 16 ms Sending | 25033 ms waiting for connection · Queued on this phone | 25685 ms Sending | 29798 ms waiting for connection · Queued on this phone | 31591 ms Sending | 40156 ms waiting for connection · Queued on this phone | 41739 ms Sending | 50634 ms waiting for connection · Queued on this phone | 52227 ms Sending | 61292 ms waiting for connection · Queued on this phone | 72257 ms Sending | 95968 ms Sent | 105219 ms Delivered, restore → ledger -29734 ms, daemon held 1×
+2026-12-05T09:32:10.705Z [B] chatSend took 4970 s
+2026-12-05T09:35:20.650Z [B] chat reply run 1 reply200: 93876 ms, 360658 B down, 20892 B up
+2026-12-05T09:35:43.917Z [B] chat reply run 1 reply4k: 20740 ms, 28527 B down, 6322 B up
+2026-12-05T09:36:28.880Z [B] chat reply run 1 turn: last record 23389 ms after it was written, 49793 B down
+2026-12-05T09:36:48.891Z [B] chat reply run 1 reply40k: 17498 ms, 45228 B down, 3269 B up
+2026-12-05T09:38:49.757Z [B] chat reply run 2 reply200: 21002 ms, 20413 B down, 8337 B up
+2026-12-05T09:39:03.241Z [B] chat reply run 2 reply4k: 10971 ms, 10887 B down, 2663 B up
+2026-12-05T09:39:42.901Z [B] chat reply run 2 turn: last record 18111 ms after it was written, 41460 B down
+2026-12-05T09:43:33.960Z [B] chat reply run 2 reply40k: 228524 ms, 653745 B down, 55717 B up
+2026-12-05T09:45:42.839Z [B] chat reply run 3 reply200: 35732 ms, 40272 B down, 7220 B up
+2026-12-05T09:45:53.071Z [B] chat reply run 3 reply4k: 7711 ms, 9772 B down, 3209 B up
+2026-12-05T09:46:30.926Z [B] chat reply run 3 turn: last record 16311 ms after it was written, 43349 B down
+2026-12-05T09:46:52.046Z [B] chat reply run 3 reply40k: 18606 ms, 43454 B down, 3742 B up
+2026-12-05T09:49:01.548Z [B] chat reply run 4 reply200: 16813 ms, 15138 B down, 3956 B up
+2026-12-05T09:49:09.032Z [B] chat reply run 4 reply4k: 4973 ms, 7253 B down, 1427 B up
+2026-12-05T09:49:34.083Z [B] chat reply run 4 turn: last record 3497 ms after it was written, 39421 B down
+2026-12-05T09:49:53.768Z [B] chat reply run 4 reply40k: 17170 ms, 43878 B down, 2712 B up
+2026-12-05T09:52:32.720Z [B] chat reply run 5 reply200: 12877 ms, 15667 B down, 3278 B up
+2026-12-05T09:52:53.204Z [B] chat reply run 5 reply4k: 17940 ms, 11555 B down, 2874 B up
+2026-12-05T09:53:36.132Z [B] chat reply run 5 turn: last record 21379 ms after it was written, 43729 B down
+2026-12-05T09:54:43.081Z [B] chat reply run 5 reply40k: 64413 ms, 95258 B down, 11924 B up
+2026-12-05T09:54:43.099Z [B] chatReply took 1352 s
+2026-12-05T09:59:20.984Z [B] chat resume run 1: 10/10 shown, 67836 B down for 23390 B missed
+2026-12-05T10:03:23.410Z [B] chat resume run 2: 10/10 shown, 174010 B down for 23390 B missed
+2026-12-05T10:06:11.175Z [B] chat resume run 3: 10/10 shown, 29038 B down for 23390 B missed
+2026-12-05T10:20:45.652Z [B] chat resume run 4: 0/10 shown, 1302601 B down for 23390 B missed
+2026-12-05T10:26:07.438Z [B] chat resume run 5: 10/10 shown, 34636 B down for 23390 B missed
+2026-12-05T10:26:07.445Z [B] chatResume took 1884 s
+2026-12-05T10:26:07.504Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 0 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T10:26:07.508Z done

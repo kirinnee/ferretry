@@ -1,5 +1,7 @@
 import { milliseconds } from '@ferretry/std';
-import { QUESTION_OPEN_KEY, QuestionOpen, Runners } from '../../contract/index.ts';
+import { QUESTION_OPEN_KEY, QuestionOpen } from '../../contract/index.ts';
+import { unsettledSessions } from '../lib/ferrets/session-document.ts';
+import { tryParseSessionId } from '../lib/session-id.ts';
 import { sharedBootPass } from '../lib/session/auto-resume/boot-gate.ts';
 import { buildTurnWatch } from '../modules/turn-watch.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
@@ -8,7 +10,7 @@ import type { FeatureContribution, FerretsContext, FerretsFeature } from './type
 export const TURN_WATCH_JOB = 'ferrets.turn-watch';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, hooks, registry, service, sessionStore, log, ready, storeLoaded, transcripts, late } = f;
+  const { kernel, hooks, registry, service, sessionStore, log, ready, storeLoaded, transcripts, late, runnerOf } = f;
   const { followStatus, removeEnvironment } = f;
   // The turn watch (U4, RULING #44): the session observer's turn part on the main thread, every live ferret's pane looked
   // at through `Runner.look` at today's 2 s tick (a quiet pane backing off to 10 s), one pane per turn of the loop.
@@ -27,11 +29,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const held = registry.get(ferret.id);
         return held === undefined ? [] : [held];
       }),
-    runner: () => {
-      const found = hooks.provider(Runners, 'tmux');
-      return found === 'unavailable' ? undefined : found;
-    },
+    runner: runnerOf,
     turnObserved: async (ferret, turn) => await service.turnObserved(ferret, turn),
+    loginEndedHint: ferret => service.loginEnded.hintEnded(ferret),
     settleGone: async (ferret, handle, exited, stillGone) =>
       await service.settleGone(ferret, handle, exited, stillGone),
     settleExited: async (ferret, handle, exit, from, stillExited) =>
@@ -62,7 +62,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       // between the registry's write and the status lane's (or written before U4) would otherwise never be given a
       // turn, and no registry change would come to repair it. The same lane and rule as every later edge.
       // A registry read at arm may be stale, so it is no proof of a new run: it never revives an ended document.
-      for (const record of registry.list()) followStatus(record.id, record.state, 'reconcile');
+      // Only a ferret that may be unsettled (`unsettledSessions`): an ended ferret's document is not read here (10,000 ended ferrets were 10,000 reads).
+      const unsettled = unsettledSessions(registry, sessionStore.listSessions());
+      for (const record of registry.list()) {
+        const id = tryParseSessionId(record.id);
+        if (id !== undefined && unsettled.has(id)) followStatus(record.id, record.state, 'reconcile');
+      }
       // The boot sweep: an ended ferret's environment file a crash (or an older daemon) left behind goes now.
       for (const record of registry.list()) if (record.state === 'stopped') removeEnvironment(record.id);
       turnWatch.host.arm();

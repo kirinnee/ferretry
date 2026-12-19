@@ -35,7 +35,7 @@ import type { DaemonConnection } from '../../lib/machine.ts';
 const PAIRING_TICK_MS = 1_000;
 import { encodeQr, QrEncodeError, type QrMatrix } from '../../lib/qr.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
-import { Button } from '@ferretry/app/ui';
+import { ActionButton, Button, SelectBox } from '@ferretry/app/ui';
 import { CatalogSheet, FailureLine, SharingOffPanel } from './catalog-parts.tsx';
 import { endShare, listMembers, mintShare } from './catalog-shares-api.ts';
 import {
@@ -293,19 +293,15 @@ function ShareForm({
         <label htmlFor={expiryId} className="text-meta font-semibold text-muted">
           The link works for
         </label>
-        <select
-          id={expiryId}
-          className="kt-input"
-          value={draft.expiresIn}
-          onChange={event => onDraft({ ...draft, expiresIn: event.target.value as ShareDraft['expiresIn'] })}
-          data-share-expiry=""
-        >
-          {EXPIRY_CHOICES.map(choice => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
+        <div data-share-expiry="">
+          <SelectBox
+            id={expiryId}
+            label="The link works for"
+            value={draft.expiresIn}
+            onChange={next => onDraft({ ...draft, expiresIn: next as ShareDraft['expiresIn'] })}
+            options={EXPIRY_CHOICES.map(choice => ({ value: choice.value, label: choice.label }))}
+          />
+        </div>
       </div>
 
       <fieldset className="m-0 flex min-w-0 flex-col gap-xs border-0 p-0" aria-labelledby={usesGroup}>
@@ -400,7 +396,7 @@ function ShareQr({ link }: { readonly link: string }) {
     return (
       <p
         role="alert"
-        className="m-0 rounded-control border border-warn-border bg-warn-bg px-3 py-2 text-meta leading-base text-warn"
+        className="m-0 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-meta leading-base text-warn"
         data-share-qr-failure=""
       >
         {SHARE_QR_FAILED_LINE}
@@ -505,11 +501,23 @@ function ShareResult({
             </p>
           )}
           <div className="flex min-w-0 flex-wrap gap-xs">
-            <Button type="button" variant="primary" onClick={() => void copy()} data-share-copy="">
-              <Copy size={16} aria-hidden="true" />
+            <ActionButton
+              variant="primary"
+              icon={<Copy size={16} aria-hidden="true" />}
+              doneLabel="Copied"
+              onAction={copy}
+              data-share-copy=""
+            >
               Copy link
-            </Button>
-            <Button type="button" variant="danger" disabled={busy} onClick={() => void end()} data-share-end="">
+            </ActionButton>
+            <Button
+              type="button"
+              variant="danger"
+              busy={busy}
+              busyLabel="Ending…"
+              onClick={() => void end()}
+              data-share-end=""
+            >
               End this code now
             </Button>
           </div>

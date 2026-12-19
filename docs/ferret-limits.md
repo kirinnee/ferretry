@@ -33,6 +33,16 @@ Every new ferret launches as `systemd-run --user --scope` inside its own
 wrapped as `ionice -c2 -n7 -- <cmd>`. Supervision (the Warden and what it started) is never wrapped, and the
 daemon is never launched through the wrapper.
 
+The wrapper runs INSIDE the pane, so the pane must be able to reach the user manager: the daemon gives every
+`tmux` client it starts exactly two names from its own environment, `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` (the same two `systemctl` and `systemd-run` get, and nothing else), and a ferret's
+launch copies both into its new session, so a tmux server an older build started without them still works.
+The wrapper is also started as `env XDG_RUNTIME_DIR=… DBUS_SESSION_BUS_ADDRESS=… systemd-run …` with the daemon's
+own values, the ones its scope proof ran with, for every limited path (a ferret, an agent terminal, an agent job):
+nothing the pane or a caller's environment holds can point it at a stale bus, and no other name is widened.
+Without them `systemd-run` printed "Failed to connect to bus: No medium found" and every limited pane exited 1
+before its harness ran, while the daemon's own scope probe passed.
+
 | Where           | Setting         | Default                          |
 | --------------- | --------------- | -------------------------------- |
 | the fleet slice | `CPUWeight`     | 50 (voice 200; daemon: its unit) |
@@ -71,6 +81,13 @@ unconfined with a loud warning in the daemon log, the status says why and the ho
 30 s) — it never becomes a pane that dies before the harness ran. Only a manager that dies in the milliseconds
 between that proof and the real start can still catch one launch; the next launch's proof then reports it.
 
+**An ACP agent runs in the ferret's slice too.** The ACP runner (dsh, OpenCode and the Ferretry harness are ACP agents) starts its
+one child per ferret through Terminals' **Placement** port (`PlacementPort`, `packages/plugins/terminals/contract/port.ts`), which answers with
+the same wrapper a tmux pane gets: `systemd-run --user --scope` in the ferret's own `<product>_fleet-<escaped-session-id>.slice` behind `ionice`
+on Linux, `taskpolicy -c utility nice -n 10` on macOS, and the command unchanged when limits are off, the ferret is exempt or the host cannot
+enforce them. The wrapper execs in place, so the runner's pid, process group and child ledger are the agent's own; the agent's
+`/proc/<pid>/cgroup` names the ferret slice. An owner's `enabled: true` that the host cannot honour refuses the start (nothing is spawned).
+
 **A terminal an agent opens shares the opener's allowance.** The harness and every terminal opened by that
 session credential run in separate scopes below the **same per-ferret slice**. Memory and task caps and any
 CPU quota apply to their combined usage, so opening six terminals still gives one allowance. The session id
@@ -88,6 +105,25 @@ wrapper execs in place: Chrome keeps its real PID on the profile lease, its DevT
 semantics. The worker keeps its own stdio and PID too. A scope setup failure uses the same warning and
 unconfined fallback as a ferret (or refuses on Linux with explicit `enabled: true`). The owner's own browser
 is outside this allowance. Existing browser children join only when relaunched.
+
+**A daemon stop stops no pane.** tmux puts each pane it spawns in a `tmux-spawn-*.scope` that is
+`PartOf=` the unit the tmux server runs in, and the daemon's server is born inside the daemon's own unit. So
+`KillMode=process` alone did not keep panes alive: stopping `fyd.service` propagated to every pane scope, and
+any ferret still in one (no ferret scope because the manager timed out, the Warden, limits off) got SIGTERM and
+SIGHUP. So the daemon puts the server in a scope of its own BEFORE the first pane exists: any command that can start
+the server (`new-session`, `start-server`) first starts it empty (`exit-empty off`) and asks the user manager to move it
+into `<product>-tmux-<nonce>.scope` in its own slice, then waits until the move has happened, and only then runs. Every pane
+is therefore `PartOf=` that scope, which lives as long as the server, and a daemon stop or restart stops none of them. The
+daemon names the manager's bus itself (`busctl --address=…`, from its own `DBUS_SESSION_BUS_ADDRESS` or
+`XDG_RUNTIME_DIR`), because a child of the daemon is given neither variable, and Terminals' manifest declares `busctl` for
+exactly this one call (`StartTransientUnit` with `PIDs=`). The limits tick still looks every 30 s as a backstop, and a
+server it cannot move is said in the daemon log and in the doctor (`tmux-scope`) with the reason, because then a daemon stop
+WOULD stop its panes. A failed move is believed for 60 s (two ticks): a wedged user manager costs one wait a minute, not the
+10 s `busctl` timeout on every pane, job and ferret open, and the pane still starts meanwhile. The guard is in place from the
+first instant of boot (a command that starts the server before the host's facts are read waits for them). Where the daemon has
+no bus (a container: neither variable), nothing is started or moved and the doctor row says so instead of warning. Declared gaps: the server now outlives its last pane (an idle empty server is the price of never
+having a pane born before the move), and a server reborn by a path that does not go through the terminal port is in the
+daemon's unit until the next tick.
 
 ### macOS (no cgroups)
 

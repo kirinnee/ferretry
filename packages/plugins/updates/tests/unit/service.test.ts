@@ -32,6 +32,12 @@ const PROFILE_FACTS: InstallFacts = {
   platform: 'linux',
   nixProfileElement: 'ferretry',
 };
+const STANDALONE_FACTS: InstallFacts = {
+  ...PROFILE_FACTS,
+  launchedPath: '/opt/fy/fyd',
+  resolvedPath: '/opt/fy/fyd',
+  nixProfileElement: undefined,
+};
 const MODULE_FACTS: InstallFacts = { ...PROFILE_FACTS, nixProfileElement: undefined, homeManagerProfile: true };
 
 class MemoryDocuments implements UpdateDocuments {
@@ -239,6 +245,18 @@ describe('starting an update', () => {
     await service.tick();
     should((await service.view()).available).be.false();
     should((await refusal(service.start({ target: '6.0.0', when: 'now' }))).code).equal(
+      DAEMON_UPDATE_CODES.notAvailable,
+    );
+    should(launched).deepEqual([]);
+  });
+
+  it("never offers, auto-installs or starts a lower version to a 5.0 pre-release: GitHub's latest is 4.x while one runs", async () => {
+    const w = world({ current: '5.0.0-rc.1', answers: [{ kind: 'ok', release: LATEST }] });
+    const { service, launched } = w;
+    await turnOn(w);
+    await service.tick();
+    should((await service.view()).available).be.false();
+    should((await refusal(service.start({ target: '4.29.0', when: 'now' }))).code).equal(
       DAEMON_UPDATE_CODES.notAvailable,
     );
     should(launched).deepEqual([]);
@@ -487,5 +505,47 @@ describe('a daemon that does not check', () => {
     await service.tick();
     should(asked.count).equal(0);
     should((await service.view()).check).deepEqual({ state: 'never' });
+  });
+});
+
+describe('a standalone test build, which cannot verify an unsigned pre-release', () => {
+  const NEXT_RC: LatestRelease = {
+    version: '5.0.0-rc.2',
+    url: 'https://github.com/kirinnee/ferretry/releases/tag/v5.0.0-rc.2',
+  };
+  const FINAL: LatestRelease = { version: '5.0.0', url: 'https://github.com/kirinnee/ferretry/releases/tag/v5.0.0' };
+  const rc = (release: LatestRelease) =>
+    world({ current: '5.0.0-rc.1', facts: STANDALONE_FACTS, answers: [{ kind: 'ok', release }] });
+
+  it('shows the installer steps instead of a one-click update to the next rc', async () => {
+    const w = rc(NEXT_RC);
+    await w.service.tick();
+    const view = await w.service.view();
+    should(view.available).be.true();
+    should(view.plan.kind).equal('manual');
+    should(view.plan.steps[0]?.command).match(/install\.sh \| VERSION=v5\.0\.0-rc\.2 BIN_DIR=\/opt\/fy bash$/u);
+  });
+
+  it('refuses to start the update, saying why, and never launches it', async () => {
+    const w = rc(NEXT_RC);
+    await w.service.tick();
+    const error = await refusal(w.service.start({ target: '5.0.0-rc.2', when: 'now' }));
+    should(error.code).equal(DAEMON_UPDATE_CODES.notSelfUpdatable);
+    should(error.message).match(/not signed/u);
+    should(w.launched).deepEqual([]);
+  });
+
+  it('does not install it automatically either', async () => {
+    const w = rc(NEXT_RC);
+    await turnOn(w);
+    await w.service.tick();
+    should(w.launched).deepEqual([]);
+  });
+
+  it('still updates itself to the signed final release', async () => {
+    const w = rc(FINAL);
+    await turnOn(w);
+    await w.service.tick();
+    should(w.launched).deepEqual(['5.0.0']);
   });
 });

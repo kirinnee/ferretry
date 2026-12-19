@@ -83,7 +83,7 @@ The full "Set up Ferretry" skill (4.2 KB) is no longer in any prompt; the settin
 8 KB (the Tools section grew by 351 to teach the login rule and `terminal_request_input`: do the login or website step yourself, ask the owner only for the one secret value, then by 6 more, its wording tightened, to teach `browser_request_input` and to never create a passkey; the old always-on Agenda section became the short Notify rule, and its words moved into the Agenda section, which only a ferret in agenda mode carries — [notifications.md](notifications.md#agenda-mode); Hypermedia grew by 335 to teach `chart`) and the Pack section itself under 1,050 characters. The always-on Board
 section (749, with the task-writing rule, How to test and the lane-by-category rule) was paid for, not added on top: the tools are named by prefix (`terminal_*`, `browser_*`), map, media
 and chart's full spec moved behind `fy render guide <type>`, and the lessons rule was compressed. The measured total
-is 7,246 without the Tools growth above (the Board rule teaches How to test and which lane by the kind of work, in tightened words, the lane rule paid for by tightening Hypermedia; the Agenda section carries the required `--premise` and `--context`, the self-contained, full-Markdown, hypermedia rule, the reply-rests-the-item rule — `agenda answer` brings it back, `agenda rest` takes it on, `done` closes it once nothing is left (it replaced the older `edit --back`, in one character less) — and the rule that an owner's question about an item is answered ON it (`agenda answer`, options kept) and an unanswered question is closed only with `done --reason`, paid for in its own words and by raising the cap from 7.9 to 8 KB; its one kind → answer-shape line, `AGENDA_SHAPE_LINE` from `@ferretry/protocol`, replaced the old per-kind flag hints and was paid for by tightening the section's own wording, leaving 6 characters under the cap; the `form=` clause for agenda forms, added after, was paid for by trimming the Lessons rule, so the measured total is 7,841), and the test keeps at least 150 characters of headroom under the 8 KB cap. The routing line grew from a 150-character
+is 7,246 without the Tools growth above (the Board rule teaches How to test and which lane by the kind of work, in tightened words, the lane rule paid for by tightening Hypermedia; the Agenda section carries the required `--premise` and `--context`, the self-contained, full-Markdown, hypermedia rule, the reply-rests-the-item rule — `agenda answer` brings it back, `done` closes it once nothing is left (it replaced the older `edit --back`, in one character less) — and the rule that an owner's question about an item is answered ON it (`agenda answer`, options kept) and an unanswered question is closed only with `done --reason`, paid for in its own words and by raising the cap from 7.9 to 8 KB; its one kind → answer-shape line, `AGENDA_SHAPE_LINE` from `@ferretry/protocol`, replaced the old per-kind flag hints and was paid for by tightening the section's own wording, leaving 6 characters under the cap; the `form=` clause for agenda forms, added after, was paid for by trimming the Lessons rule, so the measured total is 7,841), and the test keeps at least 150 characters of headroom under the 8 KB cap. The routing line grew from a 150-character
 summary to the whole prompt when the use-case guide became one routing prompt, so the agent decides with
 exactly what Jev is told. The agenda-first model (2026-11-03) rewrote the Agenda section to teach what an agenda
 is — one channel of the owner's attention, the three-part test, search-check-open, the states, the type stages,
@@ -136,11 +136,15 @@ The owner's board-and-agenda teaching (&C48, 2026-11-04) then added five rules a
   stage chain and `--stage` (the owner: _"now agenda doesn't have a "main" type any more"_; the stage stays in the
   daemon and in `--stage`'s help) by `--where-file|--body-file|--tab-file` written as one flag list. Review kept the open line's value
   placeholders, so a copied command runs.
+- **Agenda, 5.0 verbs** (1,386 → 1,340, cap 1,390): the prompt teaches only the verbs 5.0 has (`add`, `answer`, `show`, `ls`,
+  `done`, `dismiss`): `split`, `merge`, `rest` and `log` are gone. D3 then taught `show --yaml` → `patch` back (1,340 → 1,386: the
+  rewrite-the-whole-item rule, the merge recipe — `done <from> --reason "merged into ^A<to>"` then `patch` the target — and the
+  owner's words verbatim in a `Conversation` tab), paid for by "chat points there", "answered", ", with answer", "the topic's" and "re-show"; review put "serial stays one" back.
 - **Hypermedia** (1,320 → 1,209): the owner's explainer rule — ADHD-friendly, said in those words, an example for each
   point, and interactive visuals the reader changes, never steppers (_"interactive should not be steppers -- there's no
   need for steppers"_) — paid for by tightening the section's first lines and its
-  mermaid, svg and html lines. Its last line now says where fy-render draws (chat, agenda tabs and tasks), which the
-  old "Chat only" contradicted.
+  mermaid, svg and html lines. Its last line says where fy-render draws: a chat message and that ferret's Queue panel, while agenda, task, Board,
+  PR text and the All-queues page stay code (docs/fy-render.md "Where a block renders").
 
 The cap now **counts the blank line between sections** (14 characters), as the composed prompt has it — every earlier
 figure above left them out. The measured total is 7,993 with them, so the **whole-prompt cap is now `8_000`**: the 8 KB
@@ -365,6 +369,10 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
 - A sub-ferret records `parent` (the session document's existing field) and inherits its parent's folder.
 - `fy wait <id>` blocks until it settles and **prints its result** — the `signal done` message, from
   `GET /v1/ferrets/:ferretId/result` (`--json` adds it as `result`).
+- A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when the ferret
+  asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
+  a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,
+  69 daemon lost, 124 `--timeout`.
 - A sub-ferret that signals done is stopped by that signal. One a wait settles on that is still running
   (a `--until-marker` wait) is stopped once its result is collected, unless the caller passes `--keep`.
 
@@ -443,8 +451,8 @@ to report back. Enforced by the daemon from the caller's session identity, not b
   follow-up, a Warden escalation) goes on its **agenda home**, the owner's own ferret, never on the sub-ferret
   ([agenda.md](agenda.md#the-agenda-home)). Only a hands-on input (a password, code or approval the daemon asks for) stays
   on the sub-ferret.
-- **Prompt:** a sub-ferret's fixed layer is the tools and settings rules plus two lines (`SUB_FERRET_INSTRUCTION`):
-  never raise agenda items or notify the owner, report to your lead with `fy send` and label every send (`--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); at each step it reads its task and rewrites the stale parts of its status and How to test (`fy task edit`), routine progress goes on its task (`fy task note`), and its lead is messaged only for a result, a blocker or a decision; if it has a task, link its PR to it, and the task moves itself (the daemon enters its working lane when the session starts); with none, make none. The Notify, Board and Agenda mode paragraphs are left
+- **Prompt:** a sub-ferret's fixed layer is the tools and settings rules plus one line (`SUB_FERRET_INSTRUCTION`):
+  never raise agenda items or notify the owner, report to your lead with `fy send` and label every send (`--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); and, while Board is on, Board's own helper line (`plugins/board/instructions/board-helper.md`): at each step it reads its task and rewrites the stale parts of its status and How to test (`fy task edit`), routine progress goes on its task (`fy task note`), and its lead is messaged only for a result, a blocker or a decision; if it has a task, link its PR to it, and the task moves itself (the daemon enters its working lane when the session starts); with none, make none. The Notify, Board and Agenda mode paragraphs are left
   out. Sizes with the default binary name: **lead 2910 characters** (4292 with Agenda mode on), **sub-ferret 2631**.
   `FY_SUB_FERRET=1` is derived from the record's `role` (a helper) at each launch; a running ferret is told the changed always-on section on the
   owner's next message like any other ([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).

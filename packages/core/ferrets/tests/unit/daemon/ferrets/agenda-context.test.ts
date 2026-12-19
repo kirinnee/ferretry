@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { AgendaContext } from '@ferretry/core-asks/contract';
+import { AgendaContext } from '@ferretry/core-asks/contract/v2';
 import type { FerretRecord } from '../../../../contract/index.ts';
 import { ferretsAgendaContext } from '../../../../daemon/modules/agenda-context.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';

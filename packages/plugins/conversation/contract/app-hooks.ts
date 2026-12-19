@@ -48,6 +48,11 @@ export interface DeviceOutboxEntry {
   readonly reason?: string;
   /** The machine answered "no" (not "I can't be reached"): the owner must edit or cancel it in the chat. */
   readonly refused?: true;
+  /**
+   * Where the message is: a request is out (`sending`), nothing could be sent yet (`waiting`), or the machine accepted it
+   * and this device keeps the row until the machine's own record has it (`sent`). Absent where a provider does not say.
+   */
+  readonly phase?: 'sending' | 'waiting' | 'sent';
 }
 
 /**
@@ -63,8 +68,53 @@ export const CONVERSATION_DEVICE_OUTBOX_HOOK = 'conversation.device-outbox' as c
 export interface ConversationDeviceOutbox {
   /** Calls `listener` when any entry changes. Returns how to stop. */
   readonly subscribe: (listener: () => void) => () => void;
-  /** This device's messages to `ferret` that have not reached the machine, oldest first; the same array until it changes. */
+  /**
+   * This device's messages to `ferret` that have not reached the machine, plus the ones the machine accepted (`phase:
+   * 'sent'`) and this device still shows until the machine's own record has them; oldest first; the same array until it changes.
+   */
   readonly entries: (ferret: string) => readonly DeviceOutboxEntry[];
+}
+
+/**
+ * `conversation.enqueue-send`: put one message to a ferret in THIS device's durable outbox, so it is sent exactly once even if
+ * the page reloads or the machine cannot be reached right now. Voice mode's phone fallback is the first caller (Voice, V-5): the
+ * words it heard on this phone must not be lost or doubled.
+ *
+ * What an implementation MUST do (agreed with the Conversation lane; the Voice side relies on both):
+ *   1. REUSE the existing outbox writer of `composer/instant-send.ts` (PR 2777). There is one writer and one outbox: this hook
+ *      is a second door to it, never a second outbox path, so a message queued here is retried, shown ("Saved on this device")
+ *      and cleared exactly as a typed one is.
+ *   2. The caller's `sendId` is the dedup key END TO END: the outbox stores it, every retry and every reload sends it again
+ *      unchanged, and the machine's send ledger drops a repeat. Queueing the same `sendId` twice is one message.
+ *      A send without `fleet.use` is refused exactly as a typed send is (`{ refused }`, nothing queued).
+ *
+ * V-0 declares the hook and provides a stub that refuses with "not built"; V-5 replaces the stub.
+ */
+export const CONVERSATION_ENQUEUE_SEND_HOOK = 'conversation.enqueue-send' as const;
+
+/** What queueing a message answers: it is in the outbox (`queued`), or the reason it was not (`refused`, a plain sentence). */
+export type EnqueueSendResult = { readonly queued: true } | { readonly refused: string };
+
+export interface ConversationEnqueueSend {
+  readonly enqueueSend: (ferretId: string, text: string, sendId: string) => Promise<EnqueueSendResult>;
+}
+
+/**
+ * `conversation.interrupt-turn`: stop the turn a ferret is in the middle of, now, with no message to send (the route behind the
+ * actions menu's "Interrupt turn": Claude Code is interrupted, Codex's turn is interrupted). Voice mode's "speech always wins"
+ * is the first caller: a person who starts talking while the ferret works stops it, and their words follow as the next turn.
+ * Runs over Conversation's client on the caller's daemon, so the daemon's own grant (`fleet.use`) decides, as for the menu.
+ * `cause: 'speech-wins'` says the stop is that machine rule, not a person's choice: only then may the daemon press Enter on
+ * the words Claude Code rewinds into the box when it cancels the turn. A stop without it is a person's, and what it rewinds
+ * stays as their draft.
+ */
+export const CONVERSATION_INTERRUPT_TURN_HOOK = 'conversation.interrupt-turn' as const;
+
+/** What stopping a turn answers: it was asked for (`interrupted`), or why not (`refused`, a plain sentence). */
+export type InterruptTurnResult = { readonly interrupted: true } | { readonly refused: string };
+
+export interface ConversationInterruptTurn {
+  readonly interruptTurn: (ferretId: string, cause?: 'speech-wins') => Promise<InterruptTurnResult>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -119,12 +169,40 @@ export const isConversationNameList = (value: unknown): value is ConversationNam
   typeof value.names === 'function';
 
 /**
+ * `conversation.reading-mark`: which words of a spoken line the reply voice has said, READ ONLY. A spoken line (`<voice>` in a
+ * reply, `voice-tag.ts`) draws the words said at full strength and the rest dimmer, so a reader sees where the voice is. The voice
+ * (Voice's half) provides it; with none, or nothing being read, a line is drawn plain.
+ *
+ * Only the words of the caption being read and how far the voice got cross: the caption's own text is how a line knows it is the
+ * one being read (white space folded), so no row id or message crosses and nothing is kept.
+ */
+export const CONVERSATION_READING_MARK_HOOK = 'conversation.reading-mark' as const;
+
+/** The caption being read and the end of the last word said (`charEnd`, an offset into the caption's text, white space folded). */
+export interface ReadingMark {
+  readonly text: string;
+  readonly charEnd: number;
+}
+
+export interface ConversationReadingMark {
+  /** Calls `listener` when the mark changes. Returns how to stop. */
+  readonly subscribe: (listener: () => void) => () => void;
+  /** The mark now, or `null` when nothing is being read; the same object until it changes. */
+  readonly current: () => ReadingMark | null;
+}
+
+/** Whether a provided value has the shape of a {@link ConversationReadingMark}. */
+export const isConversationReadingMark = (value: unknown): value is ConversationReadingMark =>
+  isRecord(value) && typeof value.subscribe === 'function' && typeof value.current === 'function';
+
+/**
  * THE DECLARATION: every app hook Conversation offers, with the narrowing that says a provided value has its shape. The
  * `app-hooks` check pairs it with what the compiled-in halves provide.
  */
 export const CONVERSATION_APP_HOOKS = {
   [CONVERSATION_WORK_PROJECT_NAMES_HOOK]: isConversationNameList,
   [CONVERSATION_ASK_OWNERS_HOOK]: isConversationNameList,
+  [CONVERSATION_READING_MARK_HOOK]: isConversationReadingMark,
 } as const;
 
 /** The hooks Conversation provides, by name, each with the narrowing that says a value has the hook's shape. */
@@ -133,4 +211,8 @@ export const CONVERSATION_PROVIDED_APP_HOOKS = {
     isRecord(value) && typeof value.add === 'function',
   [CONVERSATION_DEVICE_OUTBOX_HOOK]: (value: unknown): value is ConversationDeviceOutbox =>
     isRecord(value) && typeof value.subscribe === 'function' && typeof value.entries === 'function',
+  [CONVERSATION_ENQUEUE_SEND_HOOK]: (value: unknown): value is ConversationEnqueueSend =>
+    isRecord(value) && typeof value.enqueueSend === 'function',
+  [CONVERSATION_INTERRUPT_TURN_HOOK]: (value: unknown): value is ConversationInterruptTurn =>
+    isRecord(value) && typeof value.interruptTurn === 'function',
 } as const;

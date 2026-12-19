@@ -123,6 +123,8 @@ export class ClientLaneGateway implements LaneGateway {
       await this.client.call<unknown>('POST /v1/board/projects/:projectId/lanes', {
         params: { projectId },
         body: request,
+        // One id per change (the route is `idempotent`): the kernel replays the first answer for a repeat of it.
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
       }),
     );
   }

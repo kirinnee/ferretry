@@ -4,7 +4,11 @@ import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import {
   CARRIER_OUTAGE_CODE,
   DaemonCallError,
+  DAEMON_REPLACED_CODE,
+  isDaemonReplaced,
   DEVICE_REFUSED_CLOSE_CODE,
+  VERSION_UNSUPPORTED_CLOSE_CODE,
+  isVersionUnsupported,
   DEVICE_REFUSED_CODE,
   isCarrierGone,
   isCarrierOutage,
@@ -16,6 +20,7 @@ import {
 import { MachineDeadlineError } from '../../../src/client/machine-deadline.ts';
 import { NO_DEVICE_KEY } from '../../../src/session/session-transport.ts';
 import { RelayRequestNotSentError, RelaySessionError } from '../../../src/session/session-client.ts';
+import { DaemonReplacedError } from '../../../src/session/session-error.ts';
 import { RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE, RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
@@ -213,6 +218,14 @@ describe('S12 a daemon that refuses this device', () => {
     expect(isDeviceRefusal(undefined)).toBe(false);
   });
 
+  test('the version-unsupported code the client reads is the wire’s own', () => {
+    expect(VERSION_UNSUPPORTED_CLOSE_CODE).toBe(RELAY_CLOSE_CODES.versionUnsupported);
+    expect(isVersionUnsupported(new RelaySessionError('no', RELAY_CLOSE_CODES.versionUnsupported))).toBe(true);
+    expect(isVersionUnsupported(new RelaySessionError('no', RELAY_CLOSE_CODES.authRejected))).toBe(false);
+    expect(isVersionUnsupported(new Error('4426'))).toBe(false);
+    expect(isVersionUnsupported(undefined)).toBe(false);
+  });
+
   test('a refused call is device_refused (not an outage) and tells the shell ONCE', async () => {
     const original = new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
     const { client, transport } = dying(() => original);
@@ -248,6 +261,66 @@ describe('S12 a daemon that refuses this device', () => {
     await client.start();
     expect(told).toBe(1);
     stop();
+  });
+
+  test('C-80 a walk-proved replaced daemon is not an outage: calls get daemon_replaced and the shell is told once, with the reason', async () => {
+    const original = new DaemonReplacedError('replaced');
+    const { client, transport } = dying(() => original);
+    await client.start();
+    const told: string[] = [];
+    client.onRefused(why => told.push(why));
+    const call = async () =>
+      (await client
+        .forPackage('board')
+        .call('GET /v1/board')
+        .catch(e => e)) as DaemonCallError;
+    const first = await call();
+    expect(first.code).toBe(DAEMON_REPLACED_CODE);
+    expect(first.carrier).toBeUndefined();
+    expect(first.cause).toBe(original);
+    expect(isCarrierGone(original)).toBe(false);
+    expect(isDaemonReplaced(original)).toBe(true);
+    expect(isDaemonReplaced(new RelaySessionError('x', RELAY_CLOSE_CODES.daemonAbsent))).toBe(false);
+    expect(isDaemonReplaced(new RelaySessionError('forged replacement', 4405))).toBe(false);
+    expect(isCarrierGone(new RelaySessionError('forged replacement', 4405))).toBe(true);
+    const dialled = transport.requests.length;
+    await call();
+    expect(transport.requests.length).toBe(dialled);
+    expect(told).toEqual(['replaced']);
+  });
+
+  test('a 4403 refusal tells the shell "refused", never "replaced"', async () => {
+    const { client } = dying(() => new RelaySessionError('no', RELAY_CLOSE_CODES.authRejected));
+    await client.start();
+    const told: string[] = [];
+    client.onRefused(why => told.push(why));
+    await client
+      .forPackage('board')
+      .call('GET /v1/board')
+      .catch(() => undefined);
+    expect(told).toEqual(['refused']);
+  });
+
+  test('the live feed ended with 4403 tells the shell once, with no request sent (a page that only listens)', async () => {
+    const { client, transport } = dying(() => new Error('no read is expected'));
+    await client.start();
+    expect(transport.eventStreams).toBe(1);
+    const told: string[] = [];
+    client.onRefused(why => told.push(why));
+    const dialled = transport.requests.length;
+    transport.dropFeed(DEVICE_REFUSED_CLOSE_CODE);
+    expect(told).toEqual(['refused']);
+    expect(client.feedLive).toBe(false);
+    expect(transport.requests.length).toBe(dialled);
+  });
+
+  test('a feed dropped with any other code (or none) is no refusal', async () => {
+    const { client, transport } = dying(() => new Error('no read is expected'));
+    await client.start();
+    let told = 0;
+    client.onRefused(() => (told += 1));
+    transport.dropFeed(1006);
+    expect(told).toBe(0);
   });
 
   test('a stopped client says nothing', async () => {

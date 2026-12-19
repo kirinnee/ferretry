@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ReviewThread } from '../../../contract/index.ts';
 import { Composer } from './composer.tsx';
 import { useMaybeCompose } from './context.tsx';
+import { ResolveButton } from './resolve-button.tsx';
 
 /** A reply under one review thread: a **Reply** button that opens a composer of its own, one draft per thread. */
 export function ReplyBox({ thread }: { readonly thread: ReviewThread }) {
@@ -12,10 +13,11 @@ export function ReplyBox({ thread }: { readonly thread: ReviewThread }) {
   if (compose === undefined) return null;
   if (!open)
     return (
-      <div className="px-sm pb-xs">
+      <div className="flex flex-wrap items-center gap-xs px-sm pb-xs">
         <Button data-reply-open={thread.id} onClick={() => setOpen(true)} size="sm" type="button">
           Reply
         </Button>
+        <ResolveButton thread={thread} />
       </div>
     );
   return (

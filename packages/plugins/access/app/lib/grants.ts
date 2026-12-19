@@ -62,6 +62,8 @@ const CAPABILITY_NOUNS: Readonly<Record<CapabilityName, string>> = {
   pairing: 'device pairing',
   secrets: 'the secret store',
   sharing: 'catalog sharing',
+  voice: 'speech and voice',
+  device: 'phone screens on workers',
 };
 
 export const capabilityNoun = (capability: CapabilityName): string => CAPABILITY_NOUNS[capability];
@@ -76,6 +78,8 @@ const CAPABILITY_LABELS: Readonly<Record<CapabilityName, string>> = {
   pairing: 'Device pairing',
   secrets: 'Secrets',
   sharing: 'Sharing',
+  voice: 'Voice',
+  device: 'Phone screens',
 };
 
 export const capabilityLabel = (capability: CapabilityName): string => CAPABILITY_LABELS[capability];
@@ -96,6 +100,8 @@ const USE_ACTS: Readonly<Record<CapabilityName, string>> = {
   pairing: 'add or manage a paired device',
   secrets: 'run a command with a stored secret',
   sharing: 'manage or export a shared catalog',
+  voice: 'use speech on this machine',
+  device: 'view or drive a phone screen',
 };
 
 /**
@@ -105,6 +111,7 @@ const USE_ACTS: Readonly<Record<CapabilityName, string>> = {
  */
 const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = {
   'add-device': 'add a device',
+  'register-worker': 'register a worker machine',
   'widen-device': 'give another device more access',
   'enable-agent-control': 'let agents control that again',
   'loosen-config': 'put a configuration change into effect',
@@ -120,6 +127,13 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
     "let Ferretry sign in for the ferrets a rule names with an account's password, until the rule ends",
   'resume-cut-off': 'bring back a ferret you cut off',
   'approve-paste-rule': 'let Ferretry paste a sealed copy for ferrets without asking, under this one paste rule',
+  'show-terminals': 'show open terminals',
+  'test-browser-proxy': 'test the browser proxy',
+  'show-sign-in-plans': 'show sign-in plans',
+  'approve-connector': 'approve a Claude connector',
+  'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
+  'approve-account-default': 'use this account automatically',
+  'relocate-ferret': 'move a ferret to another machine',
 };
 
 /**
@@ -156,6 +170,10 @@ const CAPABILITY_REACH: Readonly<Record<CapabilityName, string>> = {
     'Runs a command with a stored secret in its environment — code on this machine; and sets or deletes stored secrets.',
   sharing:
     'Making catalogs of this machine’s skills and MCP setups and exporting them as signed files, which makes this machine vouch for what they hold. Sharing with named people comes in a later update.',
+  voice:
+    'Installing and removing the speech engine on this machine (a download of about 700 MB), and turning speech into text and finding voice in audio with it.',
+  device:
+    'Seeing a worker’s phone screen, tapping and typing on it, and (configure) managing the phones a worker offers. A phone can hold signed-in apps, so this is as broad as the browser.',
 };
 
 export const capabilityReach = (capability: CapabilityName): string => CAPABILITY_REACH[capability];
@@ -349,6 +367,10 @@ const CAPABILITY_WEIGHTS: Readonly<Record<CapabilityName, AccessWeight>> = {
   // Publishes this machine's own skills and MCP setups to people outside it, signed as this machine. What it
   // hands over is material the owner chose, not control of the host, so it weighs less than pairing.
   sharing: 'moderate',
+  // Downloads a large pinned model onto the host disk and holds about 2 GB of memory while it runs, but reaches nothing else.
+  voice: 'narrow',
+  // Drives a real phone on a worker, which holds whatever apps and sign-ins that phone holds: the same tier as the browser.
+  device: 'moderate',
 };
 
 export const capabilityWeight = (capability: CapabilityName): AccessWeight => CAPABILITY_WEIGHTS[capability];

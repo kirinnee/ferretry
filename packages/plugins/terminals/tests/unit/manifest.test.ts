@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { OP_EFFECTS } from '@ferretry/kernel/contract';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import manifest from '../../manifest.ts';
 
 const routes = manifest.actions.routes;
@@ -40,10 +41,16 @@ describe('terminals manifest', () => {
       else expect(entry.guard).toBe('secrets');
     }
   });
-  test('takes the terminal input target, the tmux runner, the %terminal reference menu and contributes the job keeper', () => {
+  test("takes the terminal input target, the tmux runner, the %terminal reference menu and contributes the job keeper and the shells' folders", () => {
     expect(
       manifest.hooks.takes.map(take => ('key' in take ? `${take.hook.name}:${take.key}` : take.hook.name)),
-    ).toEqual(['input.targets:terminal', 'runners:tmux', 'reference.catalog:%terminal', 'jobs.keeper']);
+    ).toEqual([
+      'input.targets:terminal',
+      'runners:tmux',
+      'reference.catalog:%terminal',
+      'jobs.keeper',
+      'terminal.roots',
+    ]);
   });
   test('declares the tmux-release doctor row and selftest, and takes no contributed doctor hook', () => {
     expect(manifest.doctor).toContain('tmux-release');
@@ -54,5 +61,9 @@ describe('terminals manifest', () => {
     const edges = [...Object.keys(manifest.needs), ...Object.keys((manifest as { uses?: object }).uses ?? {})];
     expect(edges).not.toContain('browsers');
     expect(edges).not.toContain('warden');
+  });
+  test('viewing the terminal list asks to show open terminals, never to open one', () => {
+    const claim = routes.find(route => route.key === 'GET /v1/terminals')?.capability;
+    expect(claim?.act).toBe(STEP_UP_ACTS.showTerminals);
   });
 });

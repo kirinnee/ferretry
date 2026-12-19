@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-08T10:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"timestamp":"2026-12-08T10:00:01.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"unexpected status 502 Bad Gateway: unknown provider for model terra, url: http://127.0.0.1:8317/v1/responses","codex_error_info":"other"}}}

@@ -117,7 +117,7 @@ describe('InfoRelaunchRow', () => {
     const button = must(root.querySelector<HTMLButtonElement>('[data-info-restart]'), 'restart');
     await interact(() => button.click());
     expect(button.textContent).toBe('Restarting…');
-    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
     await interact(() => finish());
     expect(root.querySelector('[data-info-settings="restarted"]')?.textContent).toContain('Restarted');
   });

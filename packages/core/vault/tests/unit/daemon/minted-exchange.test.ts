@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { definePlugin, implementDaemon, type Permissions } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
@@ -46,7 +46,7 @@ async function world(echo: boolean | Reply = false) {
   const seen: { host: string; headers: Record<string, string>; redirect: string | undefined }[] = [];
   const host = await testHost({
     plugins: [vault, tenant('mcp', MINTING), tenant('other', MINTING)],
-    fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     fetch: (url, init) => {
       seen.push({
         host: url.host,

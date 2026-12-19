@@ -12,19 +12,17 @@
  */
 
 import { Radio, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
 import { useOnDeviceInstall } from '../../hooks/use-on-device-install.ts';
 import { Button, cn, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { type BrowserRecognitionProvider, BrowserRecognitionSession } from '../../lib/stt/browser-recognition.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
-import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass } from '../../lib/stt/engine-defaults.ts';
+import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass, effectiveEngine } from '../../lib/stt/engine-defaults.ts';
 import { ON_DEVICE_MODELS, type OnDeviceModel } from '../../lib/stt/model-catalog.ts';
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
 import type { OnDeviceVoice } from '../../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import { type DictationEngineId, isOnDeviceEngine } from '../../lib/stt/stt-settings.ts';
 import { EngineCardGrid } from '../engine-card/engine-card-grid.tsx';
-import { shortListOf } from '../onboarding/voice-step.tsx';
 import { EngineTrialControl, pageClock, TRIAL_EXPLANATION, type TrialClock } from './engine-trial-control.tsx';
 import { BROWSER_ACTIVE_NOTE, BROWSER_ENGINE_LABEL, NO_ENGINE_NOTE } from './voice-engine-choice.tsx';
 
@@ -93,8 +91,6 @@ export interface EngineSectionProps {
   onChange(engine: DictationEngineId): void;
   /** Every on-device voice; `null` outside a store, where each model says it is unavailable. */
   readonly voices: OnDeviceVoices | null;
-  /** Parakeet's voice when the caller holds it separately (suites, onboarding); wins over `voices`. */
-  readonly parakeet?: OnDeviceVoice | null;
   /** Whether the browser engine works on this page; production reads the page. */
   readonly browserSupport: BrowserRecognitionSupport;
   /** The browser engine, for its Try it. */
@@ -105,90 +101,59 @@ export interface EngineSectionProps {
   readonly models?: readonly OnDeviceModel[];
   /** Phone or computer: marks the engine this device dictates with until it chooses one. */
   readonly deviceClass: DeviceClass;
+  /** The machine's default engine (`voice.yaml`), which an unset device dictates with; `null` when it names none or is unread. */
+  readonly machineDefault?: 'parakeet' | 'browser' | null;
 }
 
 export function EngineSection({
   value,
   onChange,
   voices,
-  parakeet,
   browserSupport,
   browserProvider,
   clock = pageClock,
   models = ON_DEVICE_MODELS,
   deviceClass,
+  machineDefault = null,
 }: EngineSectionProps) {
-  const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null =>
-    model.id === 'parakeet' && parakeet !== undefined ? parakeet : (voices?.get(model.id) ?? null);
+  const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null => voices?.get(model.id) ?? null;
+  // The engine Try it uses, and the card shown as selected: the chosen one, else the one the microphone dictates with
+  // (the machine's default, else this device's: Parakeet 110M), the same order dictation reads. Nothing is written until a
+  // card is pressed.
+  const trialEngine = effectiveEngine(value, machineDefault, deviceClass);
+  const inheritsBrowser = value === null && trialEngine === 'browser';
   const onDevice = isOnDeviceEngine(value);
-  // The engine Try it uses: the chosen one, or the one this device dictates with until it chooses.
-  const trialEngine = value ?? DEFAULT_ON_DEVICE_ENGINE[deviceClass];
   const trialModel = models.find(model => model.id === trialEngine);
   const trialVoice = trialModel === undefined ? null : voiceFor(trialModel);
-  // The list is short on purpose (the owner: "voice options TOO much"): this device's default, the fastest and a balanced one, and
-  // whatever is chosen. "Show every engine" opens the rest; a chosen engine is never hidden.
-  const [all, setAll] = useState(false);
-  const wanted = new Set<string>([...shortListOf(deviceClass), ...(value === null ? [] : [value])]);
-  const shown = all ? models : models.filter(model => wanted.has(model.id));
-  const hidden = models.length - shown.length;
-  const shortCount = models.filter(model => wanted.has(model.id)).length;
   return (
     <SettingGroup label="Engine">
       <SettingRow
         name="How this device hears you"
-        hint="Pick one; install it from its tile"
+        hint="Each choice is a speech model and the engine that runs it."
         explanation={`${ENGINE_LIST_INTRO} ${INSTALL_FOOTNOTE}`}
       >
         <div className="fy-vs-body fy-vs-engines" data-engine-section="">
           <EngineCardGrid
-            value={value}
+            value={trialEngine}
             onChoose={choice => {
               if (choice !== 'off') onChange(choice);
             }}
             voices={voices}
-            {...(parakeet === undefined ? {} : { parakeet })}
             browserSupport={browserSupport}
             deviceClass={deviceClass}
-            models={shown}
+            models={models}
             off={false}
           />
-          {hidden > 0 ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-[44px]"
-                data-engine-show-all=""
-                onClick={() => setAll(true)}
-              >
-                {`Show every engine (${hidden} more)`}
-              </Button>
-            </div>
-          ) : all && models.length > shortCount ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-[44px]"
-                data-engine-show-fewer=""
-                onClick={() => setAll(false)}
-              >
-                Show fewer engines
-              </Button>
-            </div>
-          ) : null}
           <p
             className={cn('fy-vs-note', value === null && 'text-muted')}
-            data-tone={onDevice ? 'ok' : value === 'browser' ? 'warn' : undefined}
+            data-tone={onDevice ? 'ok' : value === 'browser' || inheritsBrowser ? 'warn' : undefined}
             role="status"
           >
             {onDevice ? <ShieldCheck size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" /> : null}
-            {value === 'browser' ? (
+            {value === 'browser' || inheritsBrowser ? (
               <Radio size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
             ) : null}
-            {activeEngineNote(value, deviceClass)}
+            {activeEngineNote(inheritsBrowser ? 'browser' : value, deviceClass)}
           </p>
         </div>
       </SettingRow>

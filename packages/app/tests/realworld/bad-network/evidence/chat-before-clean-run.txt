@@ -1,0 +1,42 @@
+2026-12-05T01:22:42.008Z world up: 10 big board items; results go to /tmp/claude-1000/is-rig-before-clean
+2026-12-05T01:22:44.714Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 8.6)
+2026-12-05T01:22:47.740Z [clean] chat send run 1: shown 268 ms, gone 0 ms, ledger 268 ms, box 509 ms, labels 268 ms Delivered
+2026-12-05T01:22:50.920Z [clean] chat send run 2: shown 237 ms, gone 0 ms, ledger 237 ms, box 488 ms, labels 237 ms Sending
+2026-12-05T01:22:54.108Z [clean] chat send run 3: shown 242 ms, gone 0 ms, ledger 242 ms, box 496 ms, labels 242 ms Sending
+2026-12-05T01:22:57.293Z [clean] chat send run 4: shown 245 ms, gone 0 ms, ledger 245 ms, box 499 ms, labels 245 ms Sending
+2026-12-05T01:23:00.498Z [clean] chat send run 5: shown 248 ms, gone 0 ms, ledger 248 ms, box 492 ms, labels 248 ms Sending
+2026-12-05T01:23:43.889Z [clean] chat blackout run 1: shown 40355 ms, labels 40355 ms Delivered, restore → ledger 10586 ms, daemon held 1×
+2026-12-05T01:24:17.426Z [clean] chat blackout run 2: shown 30560 ms, labels 30560 ms Delivered, restore → ledger 791 ms, daemon held 1×
+2026-12-05T01:24:50.957Z [clean] chat blackout run 3: shown 30548 ms, labels 30548 ms Delivered, restore → ledger 766 ms, daemon held 1×
+2026-12-05T01:25:24.414Z [clean] chat blackout run 4: shown 30543 ms, labels 30543 ms Delivered, restore → ledger 769 ms, daemon held 1×
+2026-12-05T01:25:57.893Z [clean] chat blackout run 5: shown 30510 ms, labels 30510 ms Delivered, restore → ledger 740 ms, daemon held 1×
+2026-12-05T01:25:57.914Z [clean] chatSend took 193 s
+2026-12-05T01:26:03.363Z [clean] chat reply run 1 reply200: 777 ms, 55460 B down, 1690 B up
+2026-12-05T01:26:06.372Z [clean] chat reply run 1 reply4k: 482 ms, 57979 B down, 1256 B up
+2026-12-05T01:26:28.909Z [clean] chat reply run 1 turn: last record 398 ms after it was written, 1307035 B down
+2026-12-05T01:26:31.940Z [clean] chat reply run 1 reply40k: 518 ms, 109632 B down, 956 B up
+2026-12-05T01:26:36.316Z [clean] chat reply run 2 reply200: 193 ms, 54367 B down, 1256 B up
+2026-12-05T01:26:38.973Z [clean] chat reply run 2 reply4k: 121 ms, 57537 B down, 952 B up
+2026-12-05T01:27:01.497Z [clean] chat reply run 2 turn: last record 814 ms after it was written, 1308186 B down
+2026-12-05T01:27:04.368Z [clean] chat reply run 2 reply40k: 356 ms, 110075 B down, 1261 B up
+2026-12-05T01:27:08.803Z [clean] chat reply run 3 reply200: 254 ms, 54367 B down, 1256 B up
+2026-12-05T01:27:11.409Z [clean] chat reply run 3 reply4k: 92 ms, 57537 B down, 952 B up
+2026-12-05T01:27:33.931Z [clean] chat reply run 3 turn: last record 846 ms after it was written, 1308186 B down
+2026-12-05T01:27:36.805Z [clean] chat reply run 3 reply40k: 353 ms, 110075 B down, 1261 B up
+2026-12-05T01:27:42.186Z [clean] chat reply run 4 reply200: 1148 ms, 55494 B down, 1690 B up
+2026-12-05T01:27:45.248Z [clean] chat reply run 4 reply4k: 541 ms, 58013 B down, 1294 B up
+2026-12-05T01:28:07.773Z [clean] chat reply run 4 turn: last record 469 ms after it was written, 1306805 B down
+2026-12-05T01:28:10.804Z [clean] chat reply run 4 reply40k: 515 ms, 109632 B down, 956 B up
+2026-12-05T01:28:16.222Z [clean] chat reply run 5 reply200: 1175 ms, 55494 B down, 1690 B up
+2026-12-05T01:28:19.181Z [clean] chat reply run 5 reply4k: 437 ms, 58013 B down, 1294 B up
+2026-12-05T01:28:41.709Z [clean] chat reply run 5 turn: last record 526 ms after it was written, 1305659 B down
+2026-12-05T01:28:44.865Z [clean] chat reply run 5 reply40k: 644 ms, 109957 B down, 1145 B up
+2026-12-05T01:28:44.903Z [clean] chatReply took 167 s
+2026-12-05T01:29:21.893Z [clean] chat resume run 1: 10/10 shown, 567247 B down for 23390 B missed
+2026-12-05T01:29:58.959Z [clean] chat resume run 2: 10/10 shown, 567247 B down for 23390 B missed
+2026-12-05T01:30:35.948Z [clean] chat resume run 3: 10/10 shown, 568469 B down for 23390 B missed
+2026-12-05T01:31:12.966Z [clean] chat resume run 4: 10/10 shown, 568469 B down for 23390 B missed
+2026-12-05T01:31:49.978Z [clean] chat resume run 5: 10/10 shown, 568469 B down for 23390 B missed
+2026-12-05T01:31:50.002Z [clean] chatResume took 185 s
+2026-12-05T01:31:50.106Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 0 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T01:31:50.109Z done

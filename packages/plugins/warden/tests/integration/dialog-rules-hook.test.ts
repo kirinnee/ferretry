@@ -4,7 +4,7 @@
  * valid rule, never one that picks a granting row — while Codex, which provides nothing here, contributes none.
  */
 import { expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../support/asks.ts';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
@@ -46,7 +46,7 @@ test('the Warden lists the built-in rules a harness plugin provides, and refuses
       conversation: fakeConversation(),
       logins: fakeLogins([sampleLogin('work')]),
       vault: new FakeVault(),
-      asks: new FakeAsks(),
+      asks: fakeAsks(),
     },
   });
   try {

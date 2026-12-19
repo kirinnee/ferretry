@@ -56,6 +56,9 @@ export class FakeTerminalRuntime implements TerminalRuntimePort {
   async list(): Promise<readonly TerminalRecord[]> {
     return this.records;
   }
+  async roots(): Promise<readonly string[]> {
+    return this.records.map(record => record.root);
+  }
   async create(input: Parameters<TerminalRuntimePort['create']>[0]): Promise<TerminalRecord> {
     const record: TerminalRecord = {
       id: input.id,
@@ -132,7 +135,9 @@ export function fakeFerrets(known: readonly FerretSummary[] = [ferretSummary()])
     mayTouch: (caller, target) => caller === target,
     children: () => [],
     harnesses: () => [],
+    harnessFacts: () => undefined,
     start: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
+    reserve: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
     stop: async () => undefined,
     resume: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
     attach: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
@@ -224,6 +229,7 @@ export async function terminalsHalf(
         tmux: new ScriptedTmux(),
         socketPath: '/state/terminals/tmux.sock',
         runtime,
+        realPath: async path => path,
         ...overrides,
       })),
   });

@@ -42,12 +42,14 @@ describe('the engine measures', () => {
       const speed = model.measured?.speed ?? '';
       const accuracy = model.measured?.accuracy ?? '';
       expect(speed).toContain(`${measure.stopToTextSeconds.toFixed(1)} s`);
-      expect(accuracy).toContain(`${measure.keyTerms} of ${KEY_TERM_COUNT} key terms`);
+      // An engine not run on the 33 key terms says so, and draws no Accuracy bar.
+      if (measure.keyTerms === undefined) expect(accuracy).toContain('the 33 key terms were not run');
+      else expect(accuracy).toContain(`${measure.keyTerms} of ${KEY_TERM_COUNT} key terms`);
     }
   });
 
-  it('keeps every one-line description to a single short line', () => {
-    for (const line of Object.values(ENGINE_LINES)) expect(line.length).toBeLessThanOrEqual(44);
+  it('keeps every tile line to one short line (model · engine · where)', () => {
+    for (const line of Object.values(ENGINE_LINES)) expect(line.length).toBeLessThanOrEqual(64);
   });
 });
 
@@ -68,28 +70,29 @@ describe('the bar lengths', () => {
     expect(sizeValue(86_000_000)).toBeLessThan(sizeValue(683_000_000));
   });
 
-  it('draws three bars per on-device engine, in range, with the real download size in words', () => {
+  it('draws three bars per on-device engine (two where the 33 key terms were not run), in range, with the real download size in words', () => {
     for (const model of ON_DEVICE_MODELS) {
       const bars = engineBars(model);
-      expect(bars.map(bar => bar.label)).toEqual(['Speed', 'Accuracy', 'Size']);
+      expect(bars.map(bar => bar.label)).toEqual(
+        ENGINE_MEASURES[model.id].keyTerms === undefined ? ['Speed', 'Size'] : ['Speed', 'Accuracy', 'Size'],
+      );
       for (const bar of bars) {
         expect(bar.value).toBeGreaterThan(0);
         expect(bar.value as number).toBeGreaterThanOrEqual(MIN_BAR);
         expect(bar.value as number).toBeLessThanOrEqual(1);
       }
-      expect(bars[2]?.text).toBe(`${Math.round(modelDownloadBytes(model) / 1_000_000)} MB`);
+      expect(bars.at(-1)?.text).toBe(`${Math.round(modelDownloadBytes(model) / 1_000_000)} MB`);
     }
   });
 
-  it('gives the fast engine a longer speed bar than the slow one, and the larger download a longer size bar', () => {
-    const zipformer = engineBars(modelOf('sherpa-zipformer-en'));
-    const whisperBase = engineBars(modelOf('whisper-base-en'));
-    const parakeet = engineBars(modelOf('parakeet'));
-    expect(zipformer[0]?.value as number).toBeGreaterThan(whisperBase[0]?.value as number);
-    expect(parakeet[2]?.value as number).toBeGreaterThan(zipformer[2]?.value as number);
+  it('gives the faster engine a longer speed bar, and the larger download a longer size bar', () => {
+    const parakeet = engineBars(modelOf('parakeet-tdt-110m'));
+    const google = engineBars(modelOf('google-audio-transcriber'));
+    expect(parakeet[0]?.value as number).toBeGreaterThan(google[0]?.value as number);
+    expect(google.at(-1)?.value as number).toBeGreaterThan(parakeet.at(-1)?.value as number);
   });
 
   it('writes the bars as one sentence for a screen reader', () => {
-    expect(barsText(engineBars(modelOf('sherpa-zipformer-en')))).toBe('Speed 0.4 s. Accuracy 52%. Size 86 MB.');
+    expect(barsText(engineBars(modelOf('parakeet-tdt-110m')))).toBe('Speed 1.7 s. Accuracy 82%. Size 150 MB.');
   });
 });

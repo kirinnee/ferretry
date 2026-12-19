@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
-import { type OpeningAttachmentsSource, StartRequestsFile } from '../../../../contract/index.ts';
+import type { OpeningAttachmentsSource } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import { fakeAttachmentsOwner, host } from './route-fixture.ts';
 
@@ -47,7 +47,7 @@ test('V-0443 a start with a file is planned by the opening.attachments provider,
   expect(runner.starts).toBe(1);
 });
 
-test('V-0443 the file’s bytes are never echoed: not in the 201, the GET view, the start-request ledger or any state file, and appear under the ferret’s session folder only as attachments/notes.txt', async () => {
+test('V-0443 the file’s bytes are never echoed: not in the 201, the GET view or any state file, and appear under the ferret’s session folder only as attachments/notes.txt', async () => {
   const h = await host([], {
     harness: new FakeHarness(),
     runner: new FakeRunner(),
@@ -70,11 +70,7 @@ test('V-0443 the file’s bytes are never echoed: not in the 201, the GET view, 
     expect(view.body).not.toContain(attachment.base64);
     expect(view.body).not.toContain(NOTES);
   }
-  // The start-request ledger keeps the request id and a digest of the body, not the body.
-  const ledger = h.state('ferrets').raw(StartRequestsFile);
-  expect(ledger).toContain('attach-echo');
-  expect(ledger).not.toContain(attachment.base64);
-  expect(ledger).not.toContain(NOTES);
+  // The reservation keeps the request id, a digest of the body and the minted id: it has no place for the body.
   // No state file of the Ferrets half holds them (the ferret's record, its details, the ledger, …).
   const everything = [
     ...h.state('ferrets').files.values(),

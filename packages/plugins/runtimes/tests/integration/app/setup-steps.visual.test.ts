@@ -114,7 +114,7 @@ const shootWhole = async (tab: Page, path: string, width: number): Promise<void>
 
 /** Picks the one paired machine and reads its review, as a person does. */
 const toCopyReview = async (tab: Page): Promise<void> => {
-  await tab.locator('input[name="copy-source"]').click();
+  await tab.locator('[data-copy-source] label:has(input[type="radio"])').first().click();
   await tab.locator('[data-copy-read]').click();
   await tab.waitForSelector('[data-copy-review]');
 };
@@ -122,7 +122,7 @@ const toCopyReview = async (tab: Page): Promise<void> => {
 /** On a phone, every control a person presses in the copy flow is a 44px target (the label around a tick or a radio counts). */
 const tapTargetsAreBigEnough = async (tab: Page): Promise<void> => {
   const targets = tab.locator(
-    '[data-copy-review] label:has(input), [data-copy-review] button, [data-copy-review] select',
+    '[data-copy-review] label:has(input), [data-copy-review] button, [data-copy-review] [role="combobox"]',
   );
   for (let at = 0; at < (await targets.count()); at += 1) {
     const height = (await targets.nth(at).boundingBox())?.height ?? 0;
@@ -145,24 +145,6 @@ const insideScreen = async (tab: Page, selector: string, width: number): Promise
 describe('the machine-setup steps', () => {
   for (const viewport of VIEWPORTS)
     for (const mode of ['light', 'dark'] as const) {
-      it(`Start page: two cards, and a copy with no other machine paired (${viewport.name}, ${mode})`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await open(context, 'start', mode);
-        await tab.waitForSelector('[data-onboarding-step-body="start"]');
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `start-from-fresh-${viewport.name}-${mode}.png`) });
-        await tab.locator('[data-choice="clone"]').click();
-        await tab.waitForSelector('[data-copy-no-sources]');
-        // The choose animation plays once; the shot is the settled card, never a frame in the middle of it.
-        await tab.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)));
-        // With no machine to copy from there is no Review button to look pressable.
-        expect(await tab.locator('[data-copy-read]').count()).toBe(0);
-        await insideScreen(tab, '[data-onboarding-step-body="start"] *', viewport.width);
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `start-from-copy-${viewport.name}-${mode}.png`) });
-        await context.close();
-      }, 60_000);
-
       it(`Copy review: every command and script in full, with its tick (${viewport.name}, ${mode})`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, 'copy-first', mode);
@@ -271,4 +253,44 @@ describe('the machine-setup steps', () => {
         await context.close();
       }, 60_000);
     }
+});
+
+describe('C59 follow-up: the copy review reads as one column', () => {
+  for (const viewport of VIEWPORTS)
+    for (const mode of ['light', 'dark'] as const)
+      for (const view of ['copy-first', 'copy-update'] as const)
+        it(`every choice card spans the review column, like the cards above it (${view}, ${viewport.name}, ${mode})`, async () => {
+          const context = await newContext(viewport, mode);
+          const tab = await open(context, view, mode);
+          await toCopyReview(tab);
+          const facts = await tab.evaluate(() => {
+            const box = (element: Element) => {
+              const r = element.getBoundingClientRect();
+              return { left: r.left, right: r.right, w: r.width };
+            };
+            const column = box(document.querySelector('[data-copy-review]') as Element);
+            const choices = [...document.querySelectorAll('[data-copy-review] [data-setup-choice]')].map(box);
+            // The review's own cards (notes and item rows) are the reference edge a choice card must match.
+            const notes = [...document.querySelectorAll('[data-copy-review] [data-setup-note]')].map(box);
+            return { column, choices, notes };
+          });
+          expect(facts.choices.length, 'the review offers choice cards').toBeGreaterThan(0);
+          if (viewport.phone) {
+            for (const choice of facts.choices) {
+              expect(Math.abs(choice.left - facts.column.left), 'starts at the column edge').toBeLessThanOrEqual(1);
+              expect(Math.abs(choice.right - facts.column.right), 'reaches the column edge').toBeLessThanOrEqual(1);
+            }
+            for (const note of facts.notes)
+              for (const choice of facts.choices)
+                expect(Math.abs(note.right - choice.right), 'same right edge as the review cards').toBeLessThanOrEqual(
+                  1,
+                );
+          } else {
+            for (const choice of facts.choices)
+              expect(choice.w, 'desktop keeps the compact card').toBeLessThanOrEqual(321);
+          }
+          if (shotsDir !== '')
+            await shootWhole(tab, join(shotsDir, `copy-choices-${view}-${viewport.name}-${mode}.png`), viewport.width);
+          await context.close();
+        }, 60_000);
 });

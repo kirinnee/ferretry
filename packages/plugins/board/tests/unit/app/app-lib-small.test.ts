@@ -89,6 +89,8 @@ describe('card and lanes paths', () => {
   it('open a card on the board, a card on its own page, and a project lanes editor', () => {
     setBrowser('location', { pathname: '/d/box/board' });
     expect(boardTaskPath(undefined, 'F 12')).toBe('/d/box/board/F%2012');
+    // A named machine wins over the address bar: a link for another machine's task goes to that machine.
+    expect(boardTaskPath(undefined, 'F12', 'other box')).toBe('/d/other%20box/board/F12');
     expect(taskPagePath('F 12')).toBe('/d/box/task/F%2012');
     expect(taskPagePath('F12', 'other')).toBe('/d/other/task/F12');
     expect(projectLanesPath('p 1')).toBe('/d/box/board/p%201?lanes=1');

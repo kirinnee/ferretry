@@ -130,8 +130,8 @@ export function normalizeWorkerSnapshot(value: unknown): WorkerSnapshotResult<Br
         // blank tab could fail the whole status response.
         url: bounded(page['url'], MAX_WORKER_URL_CHARS, BLANK_PAGE_URL) || BLANK_PAGE_URL,
         title: bounded(page['title'], MAX_WORKER_TITLE_CHARS),
-        // Only the exact values mean anything: an incognito page is `true`, and an opener is an id.
-        ...(page['incognito'] === true ? { incognito: true as const } : {}),
+        // Only explicit booleans attest a context: false is the profile, and absent is unknown.
+        ...(typeof page['incognito'] === 'boolean' ? { incognito: page['incognito'] } : {}),
         ...(pageIdentity(page['openerId']) === undefined ? {} : { openerId: pageIdentity(page['openerId']) }),
         ...challengeOf(page['challenge']),
       });
@@ -267,6 +267,7 @@ export function boundedScreenshot(value: unknown): string {
 export type WorkerEvent =
   | { readonly kind: 'ready' }
   | { readonly kind: 'fatal'; readonly message: string }
+  | { readonly kind: 'page-closed'; readonly pageId: string }
   | {
       readonly kind: 'frame';
       readonly frame: BrowserScreencastFrame;
@@ -332,6 +333,10 @@ export function parseWorkerLine(line: string): WorkerEvent {
       return { kind: 'fatal', message: workerErrorMessage(message['error']) };
     case 'screencast-frame':
       return parseFrame(message);
+    case 'page-closed': {
+      const pageId = pageIdentity(message['pageId']);
+      return pageId === undefined ? IGNORED : { kind: 'page-closed', pageId };
+    }
     default:
       break;
   }

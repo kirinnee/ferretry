@@ -110,6 +110,25 @@ export class FileResumeTurnStore implements ResumeTurnStore {
   }
 
   /**
+   * Writes `turn` ONLY when nothing is at its name, and says whether it did: the name is taken by `link(2)`, so a turn
+   * another writer lands first (a delivery numbering its own message) is left exactly as it wrote it, never replaced, and
+   * its author record is never written over either. The document lands first because only the writer that created it
+   * may give it an author.
+   */
+  async writeTurnIfAbsent(id: SessionId, turn: number, document: string, by?: QueueAuthor): Promise<boolean> {
+    const file = this.file(id, turn);
+    await this.folder.ensure();
+    const made = await this.root.publish(file, new TextEncoder().encode(document), { mode: 0o600, exclusive: true });
+    if (made.outcome === 'exists') return false;
+    if (by !== undefined)
+      await this.root.publish(authorName(file) as FencedPath, new TextEncoder().encode(authorRecord(by)), {
+        mode: 0o600,
+        exclusive: true,
+      });
+    return true;
+  }
+
+  /**
    * Whether `turn`'s document on disk is EXACTLY `document` from exactly `by` (no author record when `by` is absent):
    * the one case a revive may hand the same number over again, proved in place by {@link writeTurn}. Anything it
    * cannot read is not a match, so a revive numbers past it and never writes over it.

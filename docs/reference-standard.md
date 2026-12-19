@@ -12,10 +12,33 @@ It is written for two audiences at once, because they have to agree:
 - **Somebody implementing a surface.** Sections 6 to 8 add the proof contract, the code-span rule,
   and how a new reference kind joins the system.
 
-Reference implementation: `packages/pwa/src/lib/references.ts` (grammar, proof gate, remark
-transform), `packages/pwa/src/lib/code-span-references.ts` (references inside code),
-`packages/pwa/src/components/markdown.tsx` (the one renderer and the one click behaviour),
-`packages/pwa/src/components/reference-surface.tsx` (the one per-session surface).
+Reference implementation: `packages/app/src/references/grammar.ts` (the one grammar, the proof gate, and the remark
+transform that reads it), `packages/app/src/references/code-spans.ts` (references inside code),
+`packages/app/src/references/reference-surface.tsx` (the one per-surface bundle of resolvers and openers).
+
+**Two readers, one scanner and one proof gate.** An assistant's message is read as Durian hypermedia by
+`packages/plugins/conversation/app/hypermedia/hypermedia-prose.tsx`: `with-references.ts` lays the same scanner
+(`findReferences`) over Durian's parsed tree, `reference-chip.tsx` and `reference-proof.tsx` prove each token at paint,
+re-prove it at the click and open it (the one click behaviour), and `slots.tsx` draws code with the references proved
+inside it. Every other Markdown surface — file previews, warden reports, skills, the composer — is the shell's
+`packages/app/src/prose/markdown.tsx`, which reads the same scanner through `remarkReferences` and keeps its own
+copy of the same click rule. The shared part is the scanner: the same sigils, boundaries and backslash-escape rule,
+and the same proof bundle. **It is not a guarantee that both readers produce identical output on every input.** The
+Durian reader works on a tree whose character references are already decoded, so `with-references.ts` (the
+`CHARACTER_REFERENCE`, `DECODED_CHARACTER` and `splitRun` rules, lines 46-66 and the `withReferences` line that
+decides `ambiguous`) adds one Durian-only heuristic: when the message source holds a character reference anywhere
+(`&amp;`, `&#38;`), the first decoded `&`, `<`, `>`, `"` or `'` in a text node ends linking in that node, and a
+reference after it stays prose. That fails closed, and the test is made over the whole message source while the
+Markdown reader stops only in the text node that holds the character reference, so Durian can leave as prose a
+reference the Markdown reader would link (a literal quote before a reference in one paragraph, when an `&amp;` sits
+in another). That difference is read from the two sources, not pinned by a test.
+
+The two readers are compared by a parity suite
+(`packages/plugins/conversation/tests/unit/app/hypermedia/hypermedia-prose.test.tsx`, the "parity with the Markdown
+reader" block), and its limits are part of the claim: it is a fixed corpus of 26 strings, each drawn by both readers
+and compared as the list of linked tokens only (the `a[data-fy-reference]` and closed-reference text), not their
+proofs, markup or clicks. It holds one character-reference case (`&amp; then :zelda`) and none of the
+literal-quote-after-a-character-reference shape above. An input outside that corpus is not proven to agree.
 
 ---
 
@@ -40,17 +63,19 @@ rule exists so a model cannot fabricate a destination by writing one.
 
 ## 2. The direct authored forms
 
-| Form               | Means               | Example                       | Notes                                                       |
-| ------------------ | ------------------- | ----------------------------- | ----------------------------------------------------------- |
-| `:name`            | An agent's session  | `:zelda`                      | Case-insensitive, 1–32 chars, letters/digits/`-`            |
-| `@path`            | A file              | `@src/api.ts`, `@./README.md` | Session-relative, `./`-relative, or absolute inside the cwd |
-| `@path:line`       | A file at one line  | `@src/api.ts:120`             | 1-based                                                     |
-| `@path:line-end`   | A file line range   | `@src/api.ts:120-140`         | Inclusive; `end` must be ≥ `line`                           |
-| `&ID`              | A task              | `&F12`, `&B7`, `&I3`, `&C1`   | Case-insensitive prefix, up to 9 digits; machine-wide       |
-| `^AN`              | An agenda item      | `^A3`                         | Always `A` + a positive number; session-scoped              |
-| `/name` or `$name` | A skill             | `/summary`, `$summary`        | **Lowercase only**; both sigils mean the same skill         |
-| `%terminal:<key>`  | A live terminal     | `%terminal:dev`               | The terminal's name, or the daemon's id; session-scoped     |
-| `%browser:<key>`   | A live browser page | `%browser:app`                | The page's name, or the worker's page id; session-scoped    |
+| Form                      | Means                   | Example                        | Notes                                                                      |
+| ------------------------- | ----------------------- | ------------------------------ | -------------------------------------------------------------------------- |
+| `:name`                   | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                           |
+| `@path`                   | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                |
+| `@path:line`              | A file at one line      | `@src/api.ts:120`              | 1-based                                                                    |
+| `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                          |
+| `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                      |
+| `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; session-scoped                             |
+| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it  |
+| `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                        |
+| `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                    |
+| `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                   |
+| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; not proved yet |
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
@@ -72,6 +97,25 @@ dashes, unique within its session, and it may never be twelve hex characters: th
 written before names existed, and a name that could also be an id would make one key mean two shells.
 The key grammar below is unchanged — a name is already a valid key.
 
+**An attachment is named by the folder and file name the agent was handed it under.** A file sent with a
+message is copied into the ferret's own `attachments/<attachment id>/<name>` folder, and the message lists that
+path, so `%attachment:<attachment id>/<name>` is the last two parts of that path and points at exactly that copy:
+two delivered files both called `report.pdf` are two tokens (`%attachment:att_aa…/report.pdf`,
+`%attachment:att_bb…/report.pdf`), the composer never calls the second "already there", and the agent resolves
+the token by joining it onto the attachments folder. The id is the attachment's own (`att_` and 64 hex digits; the
+grammar takes any run of up to 80 letters, digits, `_` and `-` that starts on a letter or digit). The name is
+`deliveredFilename` (`@ferretry/core-mailbox/contract`, one owner for the daemon that writes the copy and the app that
+writes the token): the base name with every character outside letters, digits, `_`, `.` and `-` turned into `-`.
+Unlike a terminal key it may contain dots, because file names do; it starts and ends on a letter, digit or `_` (a
+closing full stop or dash is the sentence's), is at most 128 characters and is case-sensitive. A file whose delivered
+name cannot be written that way cannot be pointed at, and the plus on its tile says so instead of inserting it.
+
+The plus on a stored attachment's tile in the chat inserts this token through the shared
+`conversation.add-to-chat` action (`app/composer/attachment-plus.tsx`). **GAP: nothing proves an attachment yet.**
+No resolver reads a session's stored files, so the token stays plain text in a message — the honest intermediate
+state §8 names — and the agent reads it as the name of the file it was handed. Proof, a link and a scroll to the
+tile are the next step and need a stored-files listing the daemon does not serve today.
+
 ### The attention sigil is `^`, and `!A3` is only an alias
 
 An agenda item is `^AN`. The first spelling was `!AN`, but a line that starts with `!` is a **shell
@@ -87,6 +131,21 @@ command** in Claude Code and Codex, and an agent that typed one there ran it. Th
 - **Readers accept `!AN` as an alias**: it is parsed, proved and rendered as the same link, because the
   transcripts, agenda messages and notes already written carry it. It is never offered by a picker and
   never emitted, and it is read-only forever rather than "for one release".
+
+### The loop sigil is `~`
+
+A loop (repeating work toward one outcome, the Loops plugin) is `~LN`: `L` and a positive number of up to nine digits, no
+leading zero, upper case only (`~l12`, `~L0` and `~L012` are prose). `~` was already known to be free in the Claude Code and
+Codex composers (see above), and `~/path` is never a loop: a token starts at the beginning of the text or after the same
+boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
+
+- **Machine-wide**, like `&task`: a loop id is minted by one counter on its machine, so no session or daemon travels in the
+  envelope. A run is `L12:r7`; it is an id, not a reference form, and is cited as `~L12`.
+- **Inert until proved.** The grammar parses `~L12` and gives it an envelope, identity and title, but `ReferenceResolvers.loop`
+  is supplied by nobody until the Loops plugin lands, so every surface renders the token as plain text. A proved loop has no
+  opener yet either (§8 step 4): the Loops screens add `onLoopOpen`.
+- **No picker.** `~` is not in `DIRECT_REFERENCE_SIGILS` yet; the composer offers it when the Loops screens exist.
+- `^A` keeps its meaning (an agenda item, session-scoped here). Its machine-wide move belongs to the asks work, not to this kind.
 
 ### What is NOT a reference
 
@@ -124,6 +183,7 @@ never rewritten.
 | `@file`      | A file tab in the session workspace, scrolled to the referenced line or range         |
 | `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too |
 | `^attention` | That item's view over this conversation (a full page on a phone), whatever its state  |
+| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one              |
 | `/skill`     | The Skills tab of this session's "This folder" context                                |
 | `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                |
 | `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view            |
@@ -230,20 +290,25 @@ that goes nowhere costs the reader a tap and their trust.
 
 What "proved" means per kind:
 
-| Kind        | Proof                                                                                                                     |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `agent`     | A session in **this daemon's** fleet slice holds that callsign                                                            |
-| `file`      | The session filesystem answers with a canonical, readable path                                                            |
-| `task`      | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below) |
-| `attention` | The id is in this session's agenda ledger, open or resolved                                                               |
-| `skill`     | The name is in this session's skills catalog                                                                              |
-| `surface`   | The session's owner is holding that terminal or page right now                                                            |
+| Kind         | Proof                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `agent`      | A session in **this daemon's** fleet slice holds that callsign                                                            |
+| `file`       | The session filesystem answers with a canonical, readable path                                                            |
+| `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below) |
+| `attention`  | The id is in this session's agenda ledger, open or resolved                                                               |
+| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                       |
+| `skill`      | The name is in this session's skills catalog                                                                              |
+| `surface`    | The session's owner is holding that terminal or page right now                                                            |
+| `attachment` | Not proved yet: no resolver reads a session's stored files, so the token stays prose (see §2)                             |
 
 **A `&task` click opens the task, not a sheet.** The task detail is the Board's own route, so the link
 survives a reload, Back leaves it, and the id is no longer dropped on the way (the Tasks sheet opened
 with no task selected). Chat included: the host's own Tasks destination is only the fallback when the task
 route is unavailable (an older daemon without `/v1/board`, or a host with no router). A task id is unique on
-its machine only, so the destination always carries the daemon the reference was proved against.
+its machine only, so the destination always carries the daemon the reference was proved against. A surface that
+has the task's address names it (`taskHref` on the reference surface, read by the Markdown reader and Conversation's
+chip alike), and that address is the link's `href`, so a modified or middle click reaches the task in a new tab;
+without it the link is the reference envelope, as before.
 
 > **Task proof is the whole machine; the menu is the project.** The proof set behind `&F12` is the id of
 > EVERY task on this machine's board — whatever its project, lane, state or assignee, closed and dropped
@@ -266,10 +331,12 @@ its machine only, so the destination always carries the daemon the reference was
 > ferret's own slice (`ferret = <session>`). The chat's task search keeps the ferret slice. Offering
 > every task on the machine would drown the menu; proving every task costs one id list.
 >
-> **Surfaces that are not a chat prove the same way.** The Inbox and the Board's task detail have no
-> session, so `DaemonTaskReferences` hands them the same proof (the machine's ids) and the same
-> click (this machine's task route) through the one reference surface — never a second path. A surface
-> already above it wins, so a chat's own is never downgraded.
+> **The Board's task detail uses this gate.** Its text is drawn by the one Work prose view (`WorkProse`,
+> [hypermedia.md](hypermedia.md#work-text)), not a renderer of the Board's own, and `&F12` links there only
+> when the Board proved the task (`TaskReferences`: the same machine-wide id list). A proved task link is a real
+> address, `/d/<daemon>/board/F12` for the machine the page is drawn for, so a new tab or a middle click opens the
+> task itself; a plain click is taken after the task is proved again. `^A48`, `@file` and the other kinds follow the
+> surface the page sits in.
 >
 > **Old references resolve through the project read.** A task imported from one of this session's old
 > tasks carries `legacyRef = <session>:<oldId>`. `&F12` in the transcript is proved when `F12` is a task on the
@@ -335,24 +402,38 @@ Rules:
 4. A reference-shaped Markdown link inside code is still not a reference (section 1).
 5. A proved-CLOSED surface stays literal inside code rather than becoming a tombstone: striking a
    token through would misrepresent the snippet as containing a `<del>`, and code is verbatim.
+6. An inline span shows the bytes the author typed, character references included: `` `&lt;demo&gt;` `` reads
+   `&lt;demo&gt;` and `` `<demo>` `` reads `<demo>`. Decoration therefore sees the author's own token, never a
+   decoded stand-in. (Hypermedia's parser decodes the six common references before the reader sees a span, so the
+   reader claims exactly the spans that hold one and draws their source text; a span over 400 characters that holds
+   one is read decoded, a declared GAP until the parser hands over literal code.)
+7. In the chat's hypermedia reading, code is the one code component of
+   `packages/plugins/conversation/app/hypermedia/slots.tsx`, so rules 1 to 6 hold for a span and a fence there, and
+   for a ` ```chart ` or ` ```codewalk ` fence, which is held as code
+   ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). A reference is **not** read inside a
+   part Durian draws as a part (a terminal, a file tree, an editor, a tier list, an animation): that text belongs to
+   the part, not to the prose around it, and a sigil there stays the text it was written as. It is read in prose
+   (paragraphs, headings, quotes, callouts, lists, table cells) including the bodies of tabs, accordions and
+   `:::human` containers.
 
 ## 8. Adding a new reference kind
 
 The grammar is meant to be extended in one place, not forked. To add a kind:
 
-1. Add its token to the grammar and its shape to the `Reference` union in `references.ts`, with a
+1. Add its token to the grammar and its shape to the `Reference` union in `grammar.ts`, with a
    right boundary that cannot swallow sentence punctuation.
 2. Add a resolver to `ReferenceResolvers` — a boolean existence check unless the kind needs a
    canonical answer back, as `file` and `agent` do.
 3. Add its arm to `formatReference`, `referenceHref`, `parseReferenceHref`, `referenceIdentity`,
    `resolveReference`, `revalidateReference` and `referenceTitle`. TypeScript's exhaustiveness will
    list them for you.
-4. Add its opener to the renderer and to the per-session surface. A kind with no opener stays prose,
+4. Add its opener to the per-session surface, which both readers draw from (the chat's is
+   `packages/plugins/conversation/app/chat/reference-surface.ts`). A kind with no opener stays prose,
    which is the correct intermediate state to ship.
 
 `%browser:` went through exactly that intermediate state: it parsed and encoded for months while
 nothing could prove it. The surface resolver now reads the session's browser status as well as its
-terminal listing (`packages/pwa/src/lib/surface-references.ts`), and the session page opens a proved
+terminal listing (`packages/app/src/references/surface-references.ts`), and the session page opens a proved
 page in its own workspace tab.
 
 ## 9. Agenda message headings
@@ -374,7 +455,7 @@ token and its quoted ask or title — so the ferret always knows which item a me
 A burst of board answers is ONE message: each form in turn, a blank line apart.
 
 **One owner, both directions.** The writer and the reader are the same module,
-`packages/protocol/src/lib/agenda-message.ts`: the daemon builds every heading through it, and the app
+`packages/core/asks/contract/snapshot/agenda-message.ts`: the daemon builds every heading through it, and the app
 reads them back through `parseAgendaMessage` to draw each as a compact item (kind, the `^AN` chip, the
 item's title, the owner's words) instead of raw text. Never parse or word a heading anywhere else — a
 second reader is how the two drift apart.

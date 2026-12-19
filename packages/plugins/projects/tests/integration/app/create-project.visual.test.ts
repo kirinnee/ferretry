@@ -1,6 +1,6 @@
 /**
  * "CREATE A PROJECT" in a real browser, on a phone and a desktop, in light and dark, over fake data: the explorer as
- * cards and as a list, a deep path, a new folder, the accounts step with two accounts, the key offer, the done step, a
+ * cards and as a list, a deep path, a new folder, the accounts step with two accounts, the project-key sentence, the done step, a
  * link to a removed account, and the old typed-path form it replaces. Set `FY_CREATE_PROJECT_SHOTS_DIR` to keep
  * `<viewport>-<scheme>-<shot>.png`.
  */
@@ -142,7 +142,7 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-explorer-up]');
           await shot('explorer-up-button');
 
-          // The whole flow, a stepper: pick, name, accounts (two), keys, done. A sheet on a desktop, a page on a phone.
+          // The whole flow, a stepper: pick, name, repos, GitHub, defaults, done. A sheet on a desktop, a page on a phone.
           await open('stage=flow&view=list');
           await tab.waitForSelector('[data-explorer-state="ready"]');
           expect(await tab.locator('[data-create-sheet]').getAttribute('data-create-sheet')).toBe(
@@ -158,28 +158,106 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-create-step="name"]');
           await shot('flow-name');
           await tab.getByRole('button', { name: 'Create project' }).click();
-          await tab.waitForSelector('[data-create-step="accounts"]');
-          await tab.waitForSelector('[data-create-account="gha_202"]');
-          await tab.locator('[data-create-account="gha_101"] input').check();
-          await tab.locator('[data-create-account="gha_202"] input').check();
-          // Git accounts' connect card is theirs (mounted through the hook; here a stand-in for its idle button).
-          await tab.waitForSelector('[data-fake-connect-card]');
+          await tab.waitForSelector('[data-repos="ready"]');
+          await shot('flow-repos');
+          await tab.getByRole('button', { name: 'Next' }).click();
+          await tab.waitForSelector('[data-create-step="github"]');
+          // The person picks the account by hand: two connected accounts, none chosen for them.
+          await tab.waitForSelector('[data-github-accounts]');
           await tab.waitForTimeout(300);
-          await shot('flow-accounts');
-          await tab.getByRole('button', { name: 'Link these accounts' }).click();
-          await tab.waitForSelector('[data-create-step="keys"]');
-          await shot('flow-keys-offer');
-          await tab.getByRole('button', { name: 'Set up push and signing' }).click();
-          await tab.waitForSelector('[data-create-key-account] [role="status"]');
-          await shot('flow-keys-done');
-          await tab.getByRole('button', { name: 'Continue' }).click();
+          expect(await tab.locator('[data-choice]').count()).toBe(2);
+          await shot('flow-github');
+          await tab.locator('[data-choice="github-202"]').click();
+          await tab.getByRole('button', { name: 'Use this account' }).click();
+          await tab.waitForSelector('[data-github-linked]');
+          expect(await tab.innerText('[data-github-saved]')).toContain('Ferrets here push as @sam-at-work.');
+          await shot('flow-github-linked');
+          await tab.getByRole('button', { name: 'Next' }).click();
+          await tab.waitForSelector('[data-create-step="defaults"]');
+          await tab.waitForSelector('[data-defaults-adopt]');
+          await tab.waitForSelector('[data-defaults-permission]');
+          expect(await tab.innerText('[data-defaults-root]')).toContain(
+            '/home/sam/.ferretry-worktrees/11111111-1111-4111-8111-111111111111/',
+          );
+          expect(await tab.locator('[data-stray]').count()).toBe(3);
+          await tab.waitForTimeout(300);
+          await shot('flow-defaults');
+          // The runtime dropdown: the machine's default first, what cannot start greyed with the daemon's reason.
+          await tab.locator('[data-defaults-runtime] button').first().click();
+          await tab.waitForSelector('[role="option"]');
+          expect(await tab.locator('[role="option"]').count()).toBe(5);
+          expect(await tab.innerText('[role="listbox"]')).toContain('Not installed');
+          await shot('flow-defaults-dropdown');
+          await tab.locator('[role="option"]', { hasText: 'claude-zai-glm' }).first().click();
+          await tab.getByRole('button', { name: 'Adopt 2 worktrees' }).click();
+          await tab.waitForSelector('[data-stray="done"]');
+          await tab.waitForTimeout(300);
+          await shot('flow-defaults-adopted');
+          await tab.getByRole('button', { name: 'Next' }).click();
           await tab.waitForSelector('[data-create-step="done"]');
+          expect(await tab.innerText('[data-done-runtime]')).toContain('claude-zai-glm');
+          expect(await tab.innerText('[data-done-worktrees]')).toContain('2 adopted');
           await shot('flow-done');
 
           // Clone: the same first page with the address field.
           await open('stage=flow&view=list&source=clone');
           await tab.waitForSelector('[data-explorer-state="ready"]');
           await shot('flow-folder-clone');
+
+          // The Repos step on a project that already exists: rows that wrap, the cut sentence, an older project inside.
+          await open('stage=repos');
+          await tab.waitForSelector('[data-repos="ready"]');
+          expect(await tab.locator('[data-repo-row]').count()).toBe(4);
+          expect(await tab.innerText('[data-repos-summary]')).toBe('4 repos, 8 checkouts.');
+          await shot('repos-ready');
+          // The scan still running: after the 300 ms blank, the held loader says what it is doing.
+          await open('stage=repos-scanning');
+          await tab.waitForSelector('[data-step-wait]');
+          await tab.waitForTimeout(700);
+          expect(await tab.innerText('[data-step-wait]')).toContain('Looking for repos');
+          expect(await tab.innerText('[data-step-wait]')).toContain('312 folders checked · 3 repos found');
+          await shot('repos-scanning');
+          // A clone running: git's phase and percent, never a made-up number.
+          await open('stage=clone-progress');
+          await tab.waitForSelector('[data-create-clone="receiving"]');
+          expect(await tab.innerText('[data-create-clone]')).toContain('Receiving objects 45%');
+          await shot('clone-progress');
+
+          // An account picked, then linked (the project gets its own key, and the SAML line says so); no account connected; and a project with no GitHub repos.
+          await open('stage=github-pick');
+          await tab.waitForSelector('[data-github-accounts]');
+          await tab.locator('[data-choice="github-101"]').click();
+          await shot('github-picked');
+          await tab.getByRole('button', { name: 'Use this account' }).click();
+          // The sentence shows only once the key status says ready (the world answers ready at once).
+          await tab.waitForSelector('[data-github-key-sentence]');
+          expect(await tab.locator('[data-github-key-status]').count()).toBe(0);
+          await shot('github-key-sentence');
+          await open('stage=github-empty');
+          await tab.waitForSelector('[data-github-connect]');
+          expect(await tab.locator('[data-fake-connect-card]').count()).toBe(1);
+          await shot('github-empty');
+          await open('stage=github-none');
+          await tab.waitForSelector('[data-github="none"]');
+          await shot('github-none');
+          // The Defaults step waiting: after the 300 ms blank, the held loader says what it is reading.
+          const defaultsOf = async (stage: string): Promise<void> => {
+            await open(`stage=${stage}`);
+            await tab.waitForSelector('[data-repos="ready"]');
+            await tab.getByRole('button', { name: 'Next' }).click();
+            await tab.waitForSelector('[data-create-step="github"]');
+            await tab.getByRole('button', { name: 'Skip for now' }).click();
+            await tab.waitForSelector('[data-create-step="defaults"]');
+          };
+          await defaultsOf('defaults-reading');
+          await tab.waitForTimeout(700);
+          expect(await tab.innerText('[data-defaults-runtime]')).toContain('Reading this machine’s runtimes');
+          await shot('defaults-reading');
+          // A runtime read the daemon refused: its sentence, Try again, and the way on is still open.
+          await defaultsOf('defaults-failed');
+          await tab.waitForSelector('[data-defaults-runtime-error]');
+          expect(await tab.innerText('[data-defaults-runtime-error]')).toContain('the catalog is locked');
+          await shot('defaults-failed');
 
           // A link to an account that no longer exists.
           await open('stage=links');

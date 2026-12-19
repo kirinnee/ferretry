@@ -1,0 +1,169 @@
+/**
+ * THE DEFAULTS HOST: answers every step the manifest declares `asked: false`, with that step's OWN default, at the closing page.
+ *
+ * Nothing here knows what a default is. Each plugin keeps its own write: its page is mounted (never seen) and registers the save
+ * its footer's Next would have run (`StepHost.commit`, contract rule 8); this host runs that save ONCE when the page says it is
+ * `ready()`, and tells the flow how it ended:
+ *   - `done`    the save ran (or the page had none: its defaults are live), so the step is recorded done and defaulted;
+ *   - `found`   the page found its answer already set (`skip('already-set')`);
+ *   - `skipped` the page is not needed here (`skip('not-needed')`, `notNeeded()`, or the plugin offers no page);
+ *   - `later`   the save was refused, or the page stayed silent: the step is left for later, with its Set up link.
+ *
+ * WHERE IT IS DRAWN. Into a DETACHED node (a portal into an element that is never attached, as `NextPagePrefetch` does), so a page
+ * is in no document: no frame, no flash of theme or layout, no focus to steal, no style or screen reader sees it. Its own reads
+ * are its own; the only write this host causes is the page's registered save, and the flow's one answer record.
+ *
+ * HOW MANY AT ONCE. The first step runs ALONE (the probe, `permissions` first: the one default with real authority); once it
+ * has ended, at most {@link SETTLE_AT_ONCE} run together. A save that is refused (a locked machine, a failed write) stops the
+ * rest: every step not yet started is left for later WITHOUT running, so the person is met by at most one refusal (and so at
+ * most one passkey prompt), never one per step.
+ */
+import { PanelSlot } from '@ferretry/app';
+import type { StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
+import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
+import type { FlowStep } from '../../lib/index.ts';
+
+/** How a defaulted step ended. */
+export type Settled = 'done' | 'found' | 'skipped' | 'later';
+
+/** How many steps settle together once the first one has ended. */
+const SETTLE_AT_ONCE = 3;
+
+interface Common {
+  readonly segment: (plugin: string) => StepSegmentMemory;
+  readonly remember: (plugin: string, patch: StepSegmentMemory) => void;
+  /** Test seam: how long a page may stay silent before the step is left for later. */
+  readonly silenceMs?: number;
+}
+
+function Runner({
+  step,
+  daemon,
+  segment,
+  remember,
+  silenceMs,
+  onEnd,
+}: Common & {
+  readonly step: FlowStep;
+  readonly daemon: string;
+  readonly onEnd: (how: Settled) => void;
+}): ReactNode {
+  const latest = useRef({ segment, remember, onEnd });
+  latest.current = { segment, remember, onEnd };
+  /** The save the page registered (rule 8), the one-shot guard, and whether the page has said it is ready. */
+  const commit = useRef<(() => Promise<void>) | null>(null);
+  const over = useRef(false);
+  const ready = useRef(false);
+  const end = useCallback((how: Settled): void => {
+    if (over.current) return;
+    over.current = true;
+    latest.current.onEnd(how);
+  }, []);
+  const host = useMemo<StepHost>(() => {
+    const run = (): void => {
+      if (over.current) return;
+      const save = commit.current;
+      if (save === null) {
+        end('done');
+        return;
+      }
+      // A save may throw before it hands back its promise: that is a refused save too.
+      new Promise<void>(resolve => resolve(save())).then(
+        () => end('done'),
+        () => end('later'),
+      );
+    };
+    return {
+      phase: step.phase,
+      appliesTo: step.appliesTo,
+      get segment() {
+        return latest.current.segment(step.plugin);
+      },
+      remember: patch => latest.current.remember(step.plugin, patch),
+      // The page registers its save in the same effect pass as `ready()`, in either order: the save runs once that pass is over.
+      ready: () => {
+        if (ready.current) return;
+        ready.current = true;
+        setTimeout(run, 0);
+      },
+      skip: why => end(why === 'already-set' ? 'found' : 'skipped'),
+      notNeeded: () => end('skipped'),
+      done: () => end('done'),
+      commit: save => {
+        commit.current = save;
+      },
+      holdNext: () => undefined,
+      act: () => undefined,
+      busy: () => undefined,
+      next: () => undefined,
+      back: () => undefined,
+    };
+  }, [step, end]);
+  useEffect(() => {
+    const timer = setTimeout(() => end('later'), silenceMs ?? STEP_SILENCE_MS);
+    return () => clearTimeout(timer);
+  }, [end, silenceMs]);
+  return <PanelSlot daemon={daemon} slot={ONBOARDING_STEP_SLOT} subject={step.key} props={{ step: host }} />;
+}
+
+export function DefaultsHost({
+  steps,
+  target,
+  segment,
+  remember,
+  silenceMs,
+  onSettled,
+}: Common & {
+  /** The steps to settle, in the order they run (the first is the probe). */
+  readonly steps: readonly FlowStep[];
+  /** The machine whose panel draws a page when no other carries it. */
+  readonly target: string;
+  readonly onSettled: (step: FlowStep, how: Settled) => void;
+}): ReactNode {
+  const [offstage] = useState(() => document.createElement('div'));
+  const [ended, setEnded] = useState<ReadonlySet<string>>(new Set());
+  /** Set by the first refusal: the steps not yet started are then left for later without running. */
+  const [refused, setRefused] = useState(false);
+  const told = useRef(new Set<string>());
+  const settle = useCallback(
+    (step: FlowStep, how: Settled): void => {
+      if (told.current.has(step.key)) return;
+      told.current.add(step.key);
+      if (how === 'later') setRefused(true);
+      onSettled(step, how);
+      setEnded(known => new Set(known).add(step.key));
+    },
+    [onSettled],
+  );
+  const waiting = steps.filter(step => !ended.has(step.key));
+  // A step that has started stays mounted until it ends; the probe runs alone until it has ended, and a refusal starts no more.
+  const started = useRef(new Set<string>());
+  const live = waiting.filter(step => started.current.has(step.key));
+  const notStarted = waiting.filter(step => !started.current.has(step.key));
+  const room = refused ? 0 : Math.max(0, (ended.size === 0 ? 1 : SETTLE_AT_ONCE) - live.length);
+  const fresh = notStarted.slice(0, room);
+  for (const step of fresh) started.current.add(step.key);
+  const running = [...live, ...fresh];
+  useEffect(() => {
+    if (!refused) return;
+    for (const step of notStarted) settle(step, 'later');
+  });
+  return createPortal(
+    running.map(step => (
+      <div key={step.key} data-defaults-runner={step.key}>
+        <Runner
+          step={step}
+          daemon={step.appliesTo.some(row => row.daemon === target) ? target : (step.appliesTo[0]?.daemon ?? target)}
+          segment={segment}
+          remember={remember}
+          {...(silenceMs === undefined ? {} : { silenceMs })}
+          onEnd={how => settle(step, how)}
+        />
+      </div>
+    )),
+    offstage,
+  );
+}

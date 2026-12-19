@@ -3,9 +3,12 @@
  * and the fake pass the same suite.
  */
 import { err, ok, type Result } from '@ferretry/std';
+export { forkInputs } from './fork-inputs.ts';
 import {
   type ClaudeCodeApi,
   type ProjectServerApprovals,
+  type ProjectServerApproveRequest,
+  type ProjectServerApproveResult,
   type ProjectServerQuery,
   type Discovery,
   type HarnessCliView,
@@ -36,6 +39,11 @@ export interface FakeClaudeCode extends ClaudeCodeApi {
   approvedProjectServers(query: ProjectServerQuery): Promise<ProjectServerApprovals>;
   /** Every `approvedProjectServers` query, in order. */
   readonly approvalQueries: ProjectServerQuery[];
+  /** What `approveProjectServer` answers; the default approves. */
+  setApproveResult(answer: ProjectServerApproveResult): void;
+  approveProjectServer(request: ProjectServerApproveRequest): Promise<ProjectServerApproveResult>;
+  /** Every `approveProjectServer` request, in order. */
+  readonly approveRequests: ProjectServerApproveRequest[];
 }
 
 export function fakeClaudeCode(): FakeClaudeCode {
@@ -46,7 +54,17 @@ export function fakeClaudeCode(): FakeClaudeCode {
     servers: Object.fromEntries(query.servers.map(name => [name, 'pending' as const])),
   });
   const approvalQueries: ProjectServerQuery[] = [];
+  const approveRequests: ProjectServerApproveRequest[] = [];
+  let approveResult: ProjectServerApproveResult = { state: 'approved', changed: true };
   return {
+    approveProjectServer: async request => {
+      approveRequests.push(request);
+      return approveResult;
+    },
+    setApproveResult: answer => {
+      approveResult = answer;
+    },
+    approveRequests,
     view: async () => view,
     discovery: async () => discovery,
     approvedProjectServers: async query => {

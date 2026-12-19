@@ -9,7 +9,8 @@ import { changeRefusalExplanation, cn } from '../ui.ts';
 import type { LoginChangeView, LoginView } from '../../contract/index.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
 import { Button, ChangeApplyPanel, Segmented } from '../ui.ts';
-import { HARNESS_NAMES } from '../lib/logins-view.ts';
+import { harnessName } from '../../contract/harness-words.ts';
+import { loginName } from '../lib/logins-view.ts';
 
 const SIGN_OUT_VERSUS_REMOVE = 'Sign out keeps the login but it needs sign-in again. Remove deletes it.';
 
@@ -40,14 +41,14 @@ export function LabelEditor({ login, machineName, changes, reload }: PanelProps)
     <div className="flex flex-col gap-3" data-login-label="">
       <div className="fy-lg-field">
         <label htmlFor={`login-label-${login.id}`} className="text-ui font-semibold text-fg">
-          Label
+          Nickname
         </label>
         <input
           id={`login-label-${login.id}`}
           className="kt-input"
           autoComplete="off"
           value={label}
-          placeholder="e.g. personal or work"
+          placeholder="e.g. studio laptop"
           onChange={event => setLabel(event.target.value)}
         />
         <span className="fy-lg-field__hint text-meta leading-base text-muted">
@@ -56,7 +57,7 @@ export function LabelEditor({ login, machineName, changes, reload }: PanelProps)
       </div>
       {login.needsLabel ? (
         <span className="text-meta leading-base text-warn" data-login-needs-label="">
-          Another {HARNESS_NAMES[login.harness]} login here has the same email. Give each a different label.
+          Another {harnessName(login.harness)} login here has the same email. Give each a different nickname.
         </span>
       ) : null}
       {unchanged ? null : (
@@ -65,7 +66,7 @@ export function LabelEditor({ login, machineName, changes, reload }: PanelProps)
           authority={changes.authority}
           busy={changes.busy}
           refusal={changes.refusal}
-          submitLabel="Save label"
+          submitLabel="Save nickname"
           onSubmit={() => void save()}
         />
       )}
@@ -79,7 +80,7 @@ const WAITS: readonly {
   readonly short: string;
   readonly ms: number | null;
 }[] = [
-  { id: 'until-on', label: 'Until I switch it back on', short: 'Until on', ms: null },
+  { id: 'until-on', label: 'Until I switch it back on', short: 'No limit', ms: null },
   { id: '1h', label: 'For an hour', short: '1 hour', ms: 3_600_000 },
   { id: '1d', label: 'For a day', short: '1 day', ms: 86_400_000 },
   { id: '1w', label: 'For a week', short: '1 week', ms: 604_800_000 },
@@ -166,6 +167,101 @@ export function DisableControl({
         submitLabel={off ? 'Switch back on' : 'Switch off'}
         onSubmit={() => void toggle()}
       />
+    </div>
+  );
+}
+
+/**
+ * The one switch of a login page (the card's "on for new starts" and "Allow automatic moves"): a 44 px target, the track and
+ * knob drawn from theme tokens, and the state in words beside it, because a switch with no word is a bare shape.
+ */
+function Switch({
+  on,
+  label,
+  labelledBy,
+  disabled,
+  title,
+  onClick,
+}: {
+  readonly on: boolean;
+  /** The switch's own name; or `labelledBy`, the id of the text that names it. */
+  readonly label?: string;
+  readonly labelledBy?: string;
+  readonly disabled: boolean;
+  readonly title: string | undefined;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      className="-my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control px-1 disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
+          on ? 'border-accent bg-accent' : 'border-border-strong bg-surface-2',
+        )}
+      >
+        <span
+          className={cn(
+            'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
+            on ? 'translate-x-[18px] bg-accent-fg' : 'translate-x-[2px] bg-muted',
+          )}
+        />
+      </span>
+      <span className="ml-2 min-w-[1.75rem] text-left text-meta font-semibold text-fg" data-switch-word="">
+        {on ? 'On' : 'Off'}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * "Allow automatic moves" (the Warden's owner mark): when BOTH the login a ferret is on and the login it would go to carry
+ * it, the Warden moves the ferret by itself; any other pair is asked of the owner first. Turning it on loosens what the
+ * Warden may do, so the daemon applies it only for the owner (a passkey step-up off the machine) and holds anyone else's
+ * edit; the sentence that says so is the change's own. Turning it off applies at once.
+ */
+export function AutoMoveControl({ login, changes, reload }: Omit<PanelProps, 'machineName'>) {
+  const on = login.allowAutoMove === true;
+  const refusal = authorityRefusal(changes);
+  const labelId = `login-auto-move-${login.id}`;
+  const toggle = async (): Promise<void> => {
+    changes.clear();
+    const result = await changes.apply({ kind: 'login.auto-move', id: login.id, allowed: !on });
+    if (result.kind === 'applied') await reload();
+  };
+  return (
+    <div className="mt-3 flex flex-col gap-1" data-login-auto-move={on ? 'on' : 'off'}>
+      <div className="flex items-center justify-between gap-3">
+        <span id={labelId} className="text-ui font-semibold text-fg">
+          Allow automatic moves
+        </span>
+        <Switch
+          on={on}
+          labelledBy={labelId}
+          disabled={changes.busy || refusal !== null}
+          title={refusal ?? undefined}
+          onClick={() => void toggle()}
+        />
+      </div>
+      <span className="text-meta leading-base text-muted">
+        When this login and the one a ferret would move to both allow it, the Warden moves the ferret by itself.
+        Otherwise it asks you first.
+      </span>
+      {changes.refusal === null ? null : (
+        <p role="status" className="m-0 text-cell leading-base text-warn" data-login-auto-move-note="">
+          {changes.refusal}
+        </p>
+      )}
     </div>
   );
 }
@@ -366,35 +462,13 @@ export function CardSwitch({
       data-login-switch={login.id}
       data-login-switch-state={off ? 'off' : 'on'}
     >
-      <button
-        type="button"
-        role="switch"
-        aria-checked={!off}
-        aria-label={`${login.id}: ${off ? 'off' : 'on'} for new starts`}
+      <Switch
+        on={!off}
+        label={`${loginName(login)}: ${off ? 'off' : 'on'} for new starts`}
         disabled={changes.busy || blocked || refusal !== null}
         title={refusal ?? undefined}
         onClick={() => void toggle()}
-        className="-my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control px-1 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
-            off ? 'border-border-strong bg-surface-2' : 'border-accent bg-accent',
-          )}
-        >
-          <span
-            className={cn(
-              'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
-              off ? 'translate-x-[2px] bg-muted' : 'translate-x-[18px] bg-accent-fg',
-            )}
-          />
-        </span>
-        {/* The state in words beside the track: a switch with no word is a bare shape. */}
-        <span className="ml-2 min-w-[1.75rem] text-left text-meta font-semibold text-fg" data-switch-word="">
-          {off ? 'Off' : 'On'}
-        </span>
-      </button>
+      />
     </span>
   );
 }

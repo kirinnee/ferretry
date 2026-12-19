@@ -2,11 +2,11 @@ import { describe, expect, it } from 'bun:test';
 import {
   finishSignInLabel,
   hasSharedEmails,
-  loginEmail,
   loginExplanation,
   loginGroups,
   loginName,
   loginUse,
+  loginUsedBy,
   signedInSentence,
   signInCoverage,
   slotBadge,
@@ -19,12 +19,41 @@ import { login, loginList } from '../cli/fakes.ts';
 const NOW = Date.parse('2026-11-01T10:00:00.000Z');
 
 describe('how a login is worded', () => {
-  it('names a login by its email and label, or by its harness before the email is known', () => {
+  it('names a login by who it is: email, else plan, else where its sign-in comes from; never by its id', () => {
     expect(loginName(login({ label: 'work' }))).toBe('you@example.com (work)');
-    expect(loginEmail(login({ email: undefined }))).toBe('Claude Code login');
-    expect(loginEmail(login({ email: undefined, harnesses: ['claude-code', 'codex'] }))).toBe(
-      'Claude Code + Codex login',
+    expect(loginName(login({ id: 'claude-x', email: undefined, store: 'host' }))).toBe(
+      'Claude · signed in on this machine',
     );
+    expect(loginName(login({ id: 'claude-x', email: undefined, store: 'ferretry' }))).toBe(
+      'Claude · Claude.ai sign-in',
+    );
+    expect(
+      loginName(login({ id: 'codex-x', email: undefined, harness: 'codex', harnesses: ['codex'], store: 'ferretry' })),
+    ).toBe('Codex · ChatGPT sign-in');
+    expect(loginName(login({ id: 'k', email: undefined, store: 'environment', label: 'qa' }))).toBe(
+      'Claude · API key (qa)',
+    );
+    const withPlan = login({ id: 'p', email: undefined, store: 'host' });
+    expect(loginName({ ...withPlan, status: { ...withPlan.status, planType: 'Pro' } })).toBe(
+      'Claude · signed in on this machine — Pro',
+    );
+  });
+
+  it('says which runtime was made automatically: none, one made, one by hand, and a mix', () => {
+    expect(loginUse(login({ usedBy: [] }))).toBe('Not used yet');
+    expect(loginUse(login({ usedBy: ['ds-auto'], usedByDerived: ['ds-auto'] }))).toBe(
+      'Used by 1 runtime (made automatically): ds-auto',
+    );
+    // A hand-made runtime is the person's own: a count, no names.
+    expect(loginUse(login({ usedBy: ['ds'] }))).toBe('Used by 1 runtime');
+    expect(loginUsedBy(login({ usedBy: ['ds'] })).names).toEqual([]);
+    expect(loginUse(login({ usedBy: ['ds', 'ds-auto'], usedByDerived: ['ds-auto'] }))).toBe(
+      'Used by 2 runtimes: ds, ds-auto (made automatically)',
+    );
+    expect(loginUsedBy(login({ usedBy: ['ds', 'ds-auto'], usedByDerived: ['ds-auto'] })).names).toEqual([
+      { name: 'ds' },
+      { name: 'ds-auto', note: ' (made automatically)' },
+    ]);
   });
 
   it('says who uses a login and what one sign-in covers', () => {
@@ -39,7 +68,7 @@ describe('how a login is worded', () => {
   });
 
   it('badges a login shared with the terminal or copied as an empty slot, and explains a copied slot', () => {
-    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Shared with claude in your terminal');
+    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Shared with the claude command');
     expect(terminalBadge(login())).toBeNull();
     expect(slotBadge(login({ clonedFrom: 'mac' }))).toBe('Copied slot from mac');
     expect(

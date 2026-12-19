@@ -1,162 +1,178 @@
 /**
- * Account quota (5-hour + weekly window), one line per login, in the shell's status area (today's `QuotaReadout`,
- * ported over `login.usage`). Numbers are percent USED — higher is worse.
+ * THE LOGINS STRIP in the shell's status area: ONE row, one compact chip per login — its short name, its status mark and ONE
+ * plain thing ("62% left in 5 h", "needs sign-in", "no usage data"). What does not fit the row goes behind a "+N" button that opens a
+ * list of the rest. One font (the shell's own, never monospace), no email, no codes. The words come from `login-glance.ts`.
  *
- * Three rules the daemon side already enforces and this must not undo:
- *   - unknown is not zero. A login with no usage reading renders an explicit "quota —", never a confident "0%" — and a
- *     login nobody has checked yet (`checking`, `refresh_due`) is not "ready" either.
- *   - an auth failure is not a quota. A login that needs sign-in says so, which is a different problem.
- *   - AT LIMIT is not merely "100%". It is the state that stops work, so it takes the one piece of real colour.
- *
- * Muted by default: reference information, not an alert. It only takes colour once a window is running out.
+ * The chips that need the person (needs sign-in, at limit, running out) lead the row, so they are the last to fall into "+N".
+ * Every chip stays in the DOM, so its width can be measured; the ones that do not fit are visually hidden, and the "+N" list draws them.
  */
 
-import { useEffect, useState } from 'react';
+import { daemonOfClient, daemonSettingsHref, useOptionalRouter } from '@ferretry/app';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LoginList, LoginView } from '../../contract/index.ts';
 import { AccountStatus } from '../components/account-status.tsx';
 import type { LoginsClient } from '../lib/client.ts';
+import { attentionRank, chipNames, fitCount, type GlanceTone, loginGlance } from '../lib/login-glance.ts';
 import { readLogins } from '../lib/logins-api.ts';
-import { loginName } from '../lib/logins-view.ts';
-import { quotaMoneyText, quotaResetsIn } from '../lib/quota-text.ts';
 import { cn } from '../ui.ts';
 
-/** What the readout draws for one login. Every field is present only when something measured it. */
-export interface LoginQuotaFacts {
-  /** `false`: the login needs signing in, so there is no usage to report. */
-  readonly authOk?: boolean;
-  readonly fiveHourPercent?: number;
-  readonly weeklyPercent?: number;
-  readonly fiveHourResetAt?: number;
-  readonly weeklyResetAt?: number;
-  readonly atLimit?: boolean;
-  readonly balance?: { readonly amount: number; readonly currency: string };
-  readonly spendUsd?: number;
+/** The gap between chips, in px: the same number logins.css draws. */
+const GAP = 6;
+/** Room kept for the "+N" button while measuring, in px. */
+const MORE_WIDTH = 44;
+
+interface Entry {
+  readonly login: LoginView;
+  readonly name: string;
+  readonly text: string;
+  readonly tone: GlanceTone;
+  readonly detail: string;
 }
 
-const whole = (percent: number | undefined): number | undefined =>
-  percent === undefined ? undefined : Math.round(percent);
-const instantMs = (at: string | undefined): number | undefined => {
-  if (at === undefined) return undefined;
-  const ms = Date.parse(at);
-  return Number.isNaN(ms) ? undefined : ms;
+const entriesOf = (logins: readonly LoginView[], now: number): readonly Entry[] => {
+  const names = chipNames(logins);
+  return logins
+    .map((login, index): Entry => {
+      const glance = loginGlance(login, now);
+      return { login, name: names[index] ?? login.id, text: glance.text, tone: glance.tone, detail: glance.detail };
+    })
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => attentionRank(a.entry.tone) - attentionRank(b.entry.tone) || a.index - b.index)
+    .map(({ entry }) => entry);
 };
 
-/** What a login's usage says, in the readout's terms. Nothing is invented: an unmeasured field is left out. */
-export function quotaOf(login: LoginView): LoginQuotaFacts | null {
-  if (login.status.word === 'needs_sign_in') return { authOk: false };
-  const { fiveHour, weekly, provider } = login.usage;
-  const five = whole(fiveHour.usedPercent);
-  const week = whole(weekly.usedPercent);
-  const fiveReset = instantMs(fiveHour.resetsAt);
-  const weekReset = instantMs(weekly.resetsAt);
-  const windows = provider?.windows ?? [];
-  const providerFive = windows.find(window => window.label === '5h');
-  const providerWeek = windows.find(window => window.label === 'week');
-  const fivePercent = five ?? whole(providerFive?.usedPercent);
-  const weekPercent = week ?? whole(providerWeek?.usedPercent);
-  const atLimit =
-    provider?.exhausted === true ||
-    (fivePercent !== undefined && fivePercent >= 100) ||
-    (weekPercent !== undefined && weekPercent >= 100);
-  const spend = provider?.spend?.amountUsd;
-  const facts: LoginQuotaFacts = {
-    ...(fivePercent === undefined ? {} : { fiveHourPercent: fivePercent }),
-    ...(weekPercent === undefined ? {} : { weeklyPercent: weekPercent }),
-    ...(fiveReset === undefined ? {} : { fiveHourResetAt: fiveReset }),
-    ...(weekReset === undefined ? {} : { weeklyResetAt: weekReset }),
-    ...(atLimit ? { atLimit: true } : {}),
-    ...(provider?.balance === undefined ? {} : { balance: provider.balance }),
-    ...(spend === undefined ? {} : { spendUsd: spend }),
-  };
-  return Object.keys(facts).length === 0 ? null : facts;
-}
+/** A login that needs the person to sign it in: its chip leads to that machine's Settings › Logins (a title tooltip never shows on a phone). */
+const needsSignIn = (entry: Entry): boolean => entry.login.status.word === 'needs_sign_in';
 
-const tone = (percent: number): string => (percent >= 90 ? 'text-err' : percent >= 75 ? 'text-warn' : '');
-
-function Unknown({ className, note }: { readonly className: string; readonly note: string }) {
-  return (
-    <span className={cn('mono shrink-0 text-faint', className)} title={note}>
-      quota —
-    </span>
+function Chip({
+  entry,
+  hidden,
+  daemon,
+}: {
+  readonly entry: Entry;
+  readonly hidden: boolean;
+  readonly daemon: string | undefined;
+}) {
+  const router = useOptionalRouter();
+  const to = needsSignIn(entry) && daemon !== undefined ? daemonSettingsHref(daemon, 'logins', 'logins') : undefined;
+  const body = (
+    <>
+      <AccountStatus word={entry.login.status.word} />
+      <span className="fy-login-chip__name">{entry.name}</span>
+      <span className="fy-login-chip__text">{entry.text}</span>
+    </>
   );
-}
-
-export interface LoginQuotaProps {
-  readonly quota: LoginQuotaFacts | null;
-  readonly className?: string;
-  readonly showUnknown?: boolean;
-  /** Injected, so the reset copy is output a test can pin. */
-  readonly now?: number;
-}
-
-/** `quota` null means nothing is known about this login. */
-export function LoginQuota({ quota, className = '', showUnknown = false, now = Date.now() }: LoginQuotaProps) {
-  const nothing = 'nothing has measured this login’s usage yet (an API-key login has no quota window)';
-  if (!quota) return showUnknown ? <Unknown className={className} note={nothing} /> : null;
-
-  if (quota.authOk === false) {
-    return (
-      <span
-        className={cn('mono shrink-0 text-warn', className)}
-        title="this login needs sign-in — no usage is reported. Sign it in under Settings › Logins."
-      >
-        quota auth!
-      </span>
-    );
-  }
-
-  const five = quota.fiveHourPercent;
-  const week = quota.weeklyPercent;
-  const money = quotaMoneyText(quota);
-  if (five === undefined && week === undefined && quota.atLimit !== true) {
-    if (money !== null) {
-      return (
-        <span className={cn('mono shrink-0 text-muted', className)} title={`login usage: ${money}`}>
-          {money}
-        </span>
-      );
-    }
-    return showUnknown ? <Unknown className={className} note={nothing} /> : null;
-  }
-
-  const fiveIn = quotaResetsIn(quota.fiveHourResetAt, now);
-  const weekIn = quotaResetsIn(quota.weeklyResetAt, now);
-  const title = [
-    five === undefined ? null : `5-hour window ${String(five)}% used${fiveIn ? ` · resets in ${fiveIn}` : ''}`,
-    week === undefined ? null : `weekly window ${String(week)}% used${weekIn ? ` · resets in ${weekIn}` : ''}`,
-    quota.atLimit ? 'this login is AT LIMIT — work is blocked until the window resets' : null,
-  ]
-    .filter(Boolean)
-    .join('\n');
-
   return (
-    <span className={cn('mono inline-flex shrink-0 items-center gap-1', className)} title={title}>
-      {five !== undefined && <span className={tone(five)}>5h {five}%</span>}
-      {five !== undefined && week !== undefined && <span className="text-border">·</span>}
-      {week !== undefined && <span className={tone(week)}>wk {week}%</span>}
-      {quota.atLimit && <span className="kt-label rounded-badge bg-err-bg px-1 text-err">at limit</span>}
-    </span>
-  );
-}
-
-/** The word a login shows beside its quota while it has not settled: never "ready" before someone checked. */
-const UNSETTLED: Readonly<Record<string, string>> = { checking: 'checking', refresh_due: 'refresh due' };
-
-/** One login's line: its status mark, its name, and its quota or the honest reason there is none. */
-function LoginQuotaLine({ login, now }: { readonly login: LoginView; readonly now?: number }) {
-  const unsettled = UNSETTLED[login.status.word];
-  return (
-    <span className="inline-flex items-center gap-1" data-quota-login={login.id}>
-      <AccountStatus word={login.status.word} />
-      <span className="text-muted">{loginName(login)}</span>
-      {unsettled === undefined ? (
-        <LoginQuota quota={quotaOf(login)} showUnknown {...(now === undefined ? {} : { now })} />
+    <li
+      className="fy-login-chip"
+      data-hidden={hidden ? '' : undefined}
+      data-quota-login={entry.login.id}
+      data-tone={entry.tone}
+      title={`${entry.name}: ${entry.text}${entry.detail === '' ? '' : `\n${entry.detail}`}`}
+    >
+      {to === undefined ? (
+        body
       ) : (
-        <span className="mono shrink-0 text-faint" data-quota-unsettled="">
-          {unsettled}
-        </span>
+        <a
+          aria-label={`${entry.name} needs sign-in — open Logins to sign in`}
+          className="fy-login-chip__link"
+          data-quota-sign-in=""
+          href={to}
+          onClick={event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            if (router === null) return;
+            event.preventDefault();
+            router.navigate(to);
+          }}
+        >
+          {body}
+        </a>
       )}
+    </li>
+  );
+}
+
+/** "+N": the chips that did not fit, one per line, opening upward (the strip sits at the bottom of the screen). */
+function More({ entries, daemon }: { readonly entries: readonly Entry[]; readonly daemon: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event): void => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !root.current?.contains(event.target as Node))
+        setOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  return (
+    <span className="fy-login-more" ref={root}>
+      <button
+        aria-expanded={open}
+        className="fy-login-chip fy-login-more__button"
+        data-quota-more=""
+        onClick={() => setOpen(current => !current)}
+        type="button"
+      >
+        {`+${String(entries.length)}`}
+        <span className="sr-only"> more logins</span>
+      </button>
+      {open ? (
+        <ul className="fy-login-more__list" data-quota-more-list="">
+          {entries.map(entry => (
+            <Chip daemon={daemon} entry={entry} hidden={false} key={entry.login.id} />
+          ))}
+        </ul>
+      ) : null}
     </span>
+  );
+}
+
+/** The strip for a list of logins already read. `now` is injected, so the reset times are output a test can pin. */
+export function LoginStrip({
+  logins,
+  daemon,
+  now = Date.now(),
+}: {
+  readonly logins: readonly LoginView[];
+  readonly daemon?: string | undefined;
+  readonly now?: number;
+}) {
+  const entries = useMemo(() => entriesOf(logins, now), [logins, now]);
+  const row = useRef<HTMLUListElement | null>(null);
+  const [shown, setShown] = useState(entries.length);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `entries` is the re-measure trigger (the chips' words set their widths)
+  useLayoutEffect(() => {
+    const element = row.current;
+    if (element === null) return;
+    const measure = (): void => {
+      const widths = [...element.querySelectorAll<HTMLElement>(':scope > .fy-login-chip')].map(
+        chip => chip.offsetWidth,
+      );
+      setShown(fitCount(widths, element.parentElement?.clientWidth ?? 0, GAP, MORE_WIDTH));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    if (element.parentElement !== null) observer.observe(element.parentElement);
+    return () => observer.disconnect();
+  }, [entries]);
+
+  const count = Math.min(shown, entries.length);
+  return (
+    <div className={cn('fy-login-strip')} data-quota-readout="">
+      <ul aria-label="Logins" className="fy-login-strip__row" ref={row}>
+        {entries.map((entry, index) => (
+          <Chip daemon={daemon} entry={entry} hidden={index >= count} key={entry.login.id} />
+        ))}
+      </ul>
+      {count < entries.length ? <More daemon={daemon} entries={entries.slice(count)} /> : null}
+    </div>
   );
 }
 
@@ -181,11 +197,5 @@ export function QuotaReadout({ client, now }: { readonly client: LoginsClient; r
         No logins
       </span>
     );
-  return (
-    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted" data-quota-readout="">
-      {list.logins.map(login => (
-        <LoginQuotaLine key={login.id} login={login} {...(now === undefined ? {} : { now })} />
-      ))}
-    </span>
-  );
+  return <LoginStrip daemon={daemonOfClient(client)} logins={list.logins} {...(now === undefined ? {} : { now })} />;
 }

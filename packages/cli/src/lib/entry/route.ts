@@ -2,17 +2,21 @@
  * Which part of the CLI an invocation needs, decided from its words alone, before anything heavy is loaded. Pure: the
  * binary's entry (`bin/fy.ts`) asks this first and then loads exactly one composition root.
  *
- * One invocation is narrowed: `fy mcp serve`. Every agent runtime starts one and keeps it for the life of its pane, so a
+ * Two invocations are narrowed: `fy mcp serve` and `fy acp` (below). Every agent runtime starts one and keeps it for the life of its pane, so a
  * machine running thirty ferrets runs thirty of them; each used to hold the whole command registry to forward tool calls.
  * It is also the one command that must NEVER act as the owner: it is a ferret's tools server, so the slim root
  * (`bin/mcp-serve.ts`) authenticates with the pane credential and nothing else, whatever else is in the environment or
  * on the line. That is why the route does not depend on the environment: an owner credential (`FY_TOKEN`) or a missing
  * pane credential must reach the slim root and be refused there, not fall through to a path that would use it.
  *
+ * `fy acp` is the Ferretry harness's agent, started by the daemon's ACP runner once per ferret and kept for the life of that
+ * ferret, so it is a slice for the same reason, and it must never act as the owner either: its slim root (`bin/acp.ts`) takes the
+ * ferret's own `fys_` credential at most, and refuses `FY_TOKEN` and `--as-owner`.
+ *
  * What stays on the full path is only what never connects: help, version and an option the router refuses by name.
  */
 
-export type EntrySlice = 'mcp-serve' | 'full';
+export type EntrySlice = 'mcp-serve' | 'agent-stdio' | 'full';
 
 /** What `mcp serve` was asked with, for the slim root to refuse what it must. */
 export interface ServeInvocation {
@@ -43,6 +47,34 @@ export function mcpServeInvocation(args: readonly string[]): ServeInvocation | u
   return { asOwner, rest };
 }
 
+/** What `acp` was asked with, for the slim root to refuse what it must. */
+export interface AcpInvocation {
+  /** `--as-owner` before the verb: refused by the slim root. */
+  readonly asOwner: boolean;
+  /** The words after `acp`: the agent takes none, so any is refused by the slim root. */
+  readonly rest: readonly string[];
+}
+
+/** The `acp` invocation `args` (without the runtime and script) spell, or undefined when they spell another. */
+export function acpInvocation(args: readonly string[]): AcpInvocation | undefined {
+  let asOwner = false;
+  let index = 0;
+  for (; index < args.length; index += 1) {
+    const token = args[index] as string;
+    if (!token.startsWith('-')) break;
+    if (token === '--as-owner') asOwner = true;
+    else return undefined;
+  }
+  if (args[index] !== 'acp') return undefined;
+  const rest = args.slice(index + 1);
+  for (const token of rest) {
+    if (token === '--') break;
+    if (token === '--help' || token === '-h') return undefined;
+  }
+  return { asOwner, rest };
+}
+
 export function entrySlice(args: readonly string[]): EntrySlice {
-  return mcpServeInvocation(args) === undefined ? 'full' : 'mcp-serve';
+  if (mcpServeInvocation(args) !== undefined) return 'mcp-serve';
+  return acpInvocation(args) === undefined ? 'full' : 'agent-stdio';
 }

@@ -43,10 +43,6 @@ export const tabHref = (daemon: string | null, machine: string, tab: MachineTabI
   return `${daemonSettingsHref(daemon, plugin, id)}${detail}`;
 };
 
-/** The Settings page of the plugin that owns a harness (`claude-code`, `codex`), where it is installed and checked. */
-export const harnessHref = (daemon: string | null, harness: string): string =>
-  daemon === null ? `#${harness}` : daemonSettingsHref(daemon, harness);
-
 /** The daemon this page is for: the app serves one daemon's screens under `/d/<daemon>`. */
 export const currentDaemon = (browser: Window = window): string | null => {
   const match = /^\/d\/([^/]+)/u.exec(browser.location.pathname);

@@ -1,0 +1,371 @@
+/**
+ * F8188 — WORDS TYPED JUST BEFORE THE COMPOSER IS REDRAWN ARE NEVER LOST.
+ *
+ * The bad-network rig lost a dark-tap send in 6 of 15 runs: the signal went, the person typed and tapped Send, and the
+ * words were nowhere — not in the box, not as a message, not on the machine. The page's own trace showed why: the chat
+ * drew its composer AGAIN (a fresh mount) a moment after the signal went, and a fresh composer starts from the draft saved
+ * on this device, which is written 400 ms after the last key. The unmount cancelled that write, so the words typed inside
+ * those 400 ms were thrown away; the box came back holding the older saved draft, and the tap sent THAT (or nothing).
+ *
+ * The rule tested here: whatever is in the box when a composer goes is what the next composer for that session starts
+ * with, however soon it comes back, and a Send in the new box sends exactly those words.
+ */
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { readLiveDocument, writeMdComposePref } from '@ferretry/app';
+import { ensureDom, interact, mount, must, runAsync } from '@ferretry/app/testing';
+import { Composer } from '../../../../app/composer/composer.tsx';
+import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
+import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
+import { MemoryOutboxBackend, type OutboxSender } from '../../../../app/composer/send-outbox.ts';
+import { createDaemonOutbox, SendOutboxProvider } from '../../../../app/composer/send-outbox-wiring.ts';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { Instant } from '@ferretry/std';
+import {
+  applyTextOp,
+  type DraftClientFrame as SharedDraftClientFrame,
+  DraftClientFrameSchema as SharedDraftClientFrameSchema,
+  type DraftServerFrame as SharedDraftServerFrame,
+} from '../../../../contract/index.ts';
+import {
+  socketOf,
+  type SuiteStreamOpener,
+  type SuiteStreamSession,
+  withClient,
+} from '../../../support/app/composer-host.tsx';
+import { fakeClient } from '../../../support/app/fake-client.ts';
+
+beforeEach(() => {
+  ensureDom();
+  writeMdComposePref('on');
+});
+afterEach(() => {
+  writeMdComposePref('on');
+  document.getSelection()?.removeAllRanges();
+});
+
+/** A machine of its own for each test: what a composer leaves behind in this tab is kept per machine and ferret. */
+let machines = 0;
+
+class MemoryStorage implements DraftStorage {
+  readonly values = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.values.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.values.set(key, value);
+  }
+}
+
+const settle = async (): Promise<void> =>
+  await runAsync(async () => {
+    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+/** No signal: the shared draft's stream opens and never says anything, so only this device can keep the words. */
+const dark = socketOf(
+  (): SuiteStreamSession => ({
+    sendStream: () => undefined,
+    closeStream: () => undefined,
+    onStreamClosed: () => undefined,
+  }),
+);
+
+/** A request that never left this browser: the outbox keeps the message as "waiting for connection". */
+const noCarrier = (): Error => Object.assign(new Error('no carrier'), { name: 'RelayRequestNotSentError' });
+
+const quiet = { onRecovered: () => () => undefined, onOnline: () => () => undefined };
+
+const AT = '2026-12-05T00:00:00.000Z' as Instant;
+
+const setup = async (socket: ReturnType<typeof socketOf> = dark) => {
+  machines += 1;
+  const daemon = daemonConnection(`remount-${machines}`);
+  const scope = daemonFerretScope(daemon, 's1');
+  const drafts = new DaemonDraftStore(new MemoryStorage());
+  const daemonOutbox = createDaemonOutbox({
+    daemonId: daemon.daemonId,
+    backend: new MemoryOutboxBackend(),
+    environment: quiet,
+  });
+  await daemonOutbox.outbox.drainAll();
+  const sender: OutboxSender = {
+    send: async () => {
+      throw noCarrier();
+    },
+    upload: async () => {
+      throw noCarrier();
+    },
+  };
+  const api = {
+    send: async () => {
+      throw noCarrier();
+    },
+  };
+  /** One drawing of the chat's composer; the chat may draw it again at any moment. */
+  const draw = async () => {
+    const view = await mount(
+      withClient(
+        <SendOutboxProvider daemonId={daemon.daemonId} outbox={daemonOutbox} sender={sender}>
+          <Composer api={api as never} daemon={daemon} draftStore={drafts} ferretId="s1" />
+        </SendOutboxProvider>,
+        fakeClient({}, { more: socket }),
+      ),
+    );
+    await settle();
+    const element = must(view.container.querySelector<HTMLElement>('[data-live-editor]'), 'the live editor');
+    await interact(() => element.focus());
+    return {
+      async type(text: string): Promise<void> {
+        for (const data of text) {
+          const event = new Event('beforeinput', { bubbles: true, cancelable: true });
+          Object.assign(event, { inputType: 'insertText', data, dataTransfer: null });
+          await interact(() => element.dispatchEvent(event));
+        }
+        await settle();
+      },
+      async send(): Promise<void> {
+        const form = must(element.closest('form'), 'the composer form');
+        await interact(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+        await settle();
+      },
+      shown: (): string => readLiveDocument(element),
+      unmount: view.unmount,
+    };
+  };
+  return { drafts, scope, outbox: daemonOutbox, draw };
+};
+
+/**
+ * The machine's copy of the shared draft, with a signal that can go: while dark nothing reaches it and nothing comes back;
+ * a stream opened in the dark gets its snapshot when the signal returns. It sequences edits as the daemon does.
+ */
+class Machine {
+  text = '';
+  epoch = 0;
+  rev = 0;
+  lit = true;
+  /** Streams whose carrier died: sending on one throws, as a relay session no longer carrying it does. */
+  private readonly dead = new Set<(frame: SharedDraftServerFrame) => void>();
+  private readonly waiting: (() => void)[] = [];
+
+  /** Every stream open now loses its carrier; a stream opened after works. */
+  killStreams(): void {
+    for (const deliver of this.live) this.dead.add(deliver);
+  }
+  private readonly live = new Set<(frame: SharedDraftServerFrame) => void>();
+
+  readonly open: SuiteStreamOpener = request => {
+    let alive = true;
+    const deliver = (frame: SharedDraftServerFrame): void =>
+      queueMicrotask(() => {
+        if (alive && this.lit) request.onData({ kind: 'text', text: JSON.stringify(frame) });
+      });
+    const hello = (): void => {
+      this.live.add(deliver);
+      deliver({
+        kind: 'snapshot',
+        snapshot: {
+          v: 1,
+          ferret: 's1' as FerretId,
+          generation: 'g',
+          epoch: this.epoch,
+          rev: this.rev,
+          text: this.text,
+          items: [],
+          updatedAt: AT,
+        },
+      });
+      deliver({ kind: 'ready' });
+    };
+    // A returning copy that names where it stood is caught up from there, as the daemon does; nothing moved here meanwhile.
+    const { query } = request;
+    const caughtUp = query?.generation === 'g' && query.epoch === String(this.epoch) && query.rev === String(this.rev);
+    const greet = caughtUp
+      ? (): void => {
+          this.live.add(deliver);
+          deliver({ kind: 'ready' });
+        }
+      : hello;
+    if (this.lit) greet();
+    else this.waiting.push(greet);
+    return {
+      sendStream: (frame: { text?: string }) => {
+        if (this.dead.has(deliver))
+          throw Object.assign(new Error('this relay session is not carrying a stream'), { name: 'RelaySessionError' });
+        if (this.lit) this.receive(deliver, frame.text ?? '');
+      },
+      closeStream: () => {
+        alive = false;
+        this.live.delete(deliver);
+      },
+      onStreamClosed: () => undefined,
+    } as unknown as SuiteStreamSession;
+  };
+
+  dark(): void {
+    this.lit = false;
+  }
+
+  light(): void {
+    this.lit = true;
+    for (const hello of this.waiting.splice(0)) hello();
+  }
+
+  private receive(own: (frame: SharedDraftServerFrame) => void, text: string): void {
+    const frame: SharedDraftClientFrame = SharedDraftClientFrameSchema.parse(JSON.parse(text));
+    if (frame.kind === 'presence') return;
+    if (frame.edit.epoch !== this.epoch || frame.edit.base !== this.rev) {
+      own({ kind: 'error', id: frame.id, code: 'shared_draft_stale', message: 'read it again' });
+      return;
+    }
+    const op = frame.edit.text ?? [this.text.length];
+    this.text = applyTextOp(this.text, op as never);
+    const applied = { generation: 'g', epoch: this.epoch, rev: this.rev + 1, text: op as never, add: [], remove: [] };
+    const finished = frame.edit.sent === true && this.text === '';
+    this.epoch = finished ? this.epoch + 1 : this.epoch;
+    this.rev = finished ? 0 : this.rev + 1;
+    for (const deliver of this.live)
+      deliver(
+        deliver === own
+          ? { kind: 'ack', id: frame.id, applied, epoch: this.epoch, rev: this.rev }
+          : { kind: 'edit', id: frame.id, applied, epoch: this.epoch, rev: this.rev },
+      );
+  }
+}
+
+describe('the composer drawn again right after a key (F8188)', () => {
+  test('the words typed just before it went are in the new box', async () => {
+    // Arrange — no signal; the person types, and the chat redraws its composer before the 400 ms save.
+    const { drafts, scope, outbox, draw } = await setup();
+    const first = await draw();
+    await first.type('Sent in a tunnel');
+
+    // Act
+    await first.unmount();
+    const second = await draw();
+
+    // Assert — the words are saved on this device and back in the box.
+    expect(drafts.load(scope)).toBe('Sent in a tunnel');
+    expect(second.shown()).toBe('Sent in a tunnel');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('an older saved draft never takes the place of newer words, and Send sends the newer words', async () => {
+    // Arrange — an older draft is saved on this device (the "." a person typed and deleted, say).
+    const { drafts, scope, outbox, draw } = await setup();
+    drafts.save(scope, '.');
+    const first = await draw();
+    expect(first.shown()).toBe('.');
+    await first.type('x');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect(drafts.load(scope)).toBe('.x');
+
+    // Act — the words typed now, then the redraw inside 400 ms, then Send in the new box.
+    await first.type(' and the real words');
+    await first.unmount();
+    const second = await draw();
+    await second.send();
+
+    // Assert — the message waiting on this device is the newest words, and the box is empty.
+    const waiting = outbox.outbox.shown().map(entry => entry.message);
+    expect(waiting).toEqual(['.x and the real words']);
+    expect(second.shown()).toBe('');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('the machine’s older draft, arriving after the signal is back, never puts SENT words back in the box', async () => {
+    // Arrange — typed with the signal up (the machine's draft has the words), then dark, Send, redraw.
+    const machine = new Machine();
+    const { outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('ship it');
+    expect(machine.text).toBe('ship it');
+    machine.dark();
+    await first.send();
+    await first.unmount();
+    const second = await draw();
+    expect(second.shown()).toBe('');
+
+    // Act — the signal is back: the new composer's first word from the machine is its draft, words and all.
+    machine.light();
+    await settle();
+
+    // Assert — the box stays empty and the message is waiting once: nothing can send it twice.
+    expect(second.shown()).toBe('');
+    expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['ship it']);
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('a key the machine refuses as stale never takes the words out of the box: they stay and reach the machine', async () => {
+    // Arrange — "." is on the machine; then the machine's draft moves on without this stream hearing it (another
+    // device, or a send's clear landing late), so the person's next edit is refused as stale.
+    const machine = new Machine();
+    const { outbox, draw } = await setup(socketOf(machine.open));
+    const box = await draw();
+    await box.type('.');
+    expect(machine.text).toBe('.');
+    machine.rev += 1;
+
+    // Act — the person types; the refusal re-reads the whole draft (the reconnect waits a second).
+    await box.type(' and my words');
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+    });
+    await settle();
+
+    // Assert — the box never lost the words, and the machine has them now.
+    expect(box.shown()).toBe('. and my words');
+    expect(machine.text).toBe('. and my words');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('a stream whose carrier died under it never takes the typed words with it: they stay and reach the machine', async () => {
+    // Arrange — "." is on the machine; then the relay session under the draft's stream stops carrying it.
+    const machine = new Machine();
+    const { outbox, draw } = await setup(socketOf(machine.open));
+    const box = await draw();
+    await box.type('.');
+    expect(machine.text).toBe('.');
+    machine.killStreams();
+
+    // Act — the person types on; the next stream comes a second later.
+    await box.type(' and my words');
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+    });
+    await settle();
+
+    // Assert
+    expect(box.shown()).toBe('. and my words');
+    expect(machine.text).toBe('. and my words');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('the machine’s older draft, arriving after the signal is back, never replaces newer words in the box', async () => {
+    // Arrange — "." reached the machine; the rest was typed in the dark; the composer is redrawn.
+    const machine = new Machine();
+    const { outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('.');
+    expect(machine.text).toBe('.');
+    machine.dark();
+    await first.type(' and newer words');
+    await first.unmount();
+    const second = await draw();
+    expect(second.shown()).toBe('. and newer words');
+
+    // Act
+    machine.light();
+    await settle();
+
+    // Assert — the newer words stay in the box.
+    expect(second.shown()).toBe('. and newer words');
+    await second.unmount();
+    outbox.stop();
+  });
+});

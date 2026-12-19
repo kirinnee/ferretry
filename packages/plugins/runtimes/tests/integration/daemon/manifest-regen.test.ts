@@ -45,6 +45,7 @@ import { FleetPublication } from '../../../daemon/lib/service/publication.ts';
 import { JobRunner } from '../../../../../core/kernel/host/jobs.ts';
 import { cleanupWorlds, fleetWorld, type FleetWorld } from '../../unit/support/fleet-world.ts';
 import { faultingDisk } from '../support/faulting-disk.ts';
+import { settingsOwners } from '../../support/settings-owners.ts';
 import { createHash } from 'node:crypto';
 
 afterEach(cleanupWorlds);
@@ -639,7 +640,7 @@ describe('the readers of the manifest', () => {
 // ── the composed daemon: boot repair, then a start resolves its runtime ─────────────────────────────────────────────
 
 const CONFIG = {
-  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default', agent: true } },
+  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default' } },
   profiles: { default: { contents: ['modelSets/heavy'] } },
   'model-sets': { heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
 };
@@ -650,7 +651,7 @@ const CONFIG = {
  */
 const UNPUBLISHABLE = {
   ...CONFIG,
-  runtimes: { 'claude-default': { login: 'claude-you', profile: 'nowhere', agent: true } },
+  runtimes: { 'claude-default': { login: 'claude-you', profile: 'nowhere' } },
 };
 
 async function compose(
@@ -660,6 +661,7 @@ async function compose(
   const world = await fleetWorld();
   const host = await testHost({
     plugins: [
+      ...settingsOwners(),
       runtimesDaemon(ctx =>
         hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: world.roots } } as never),
       ) as DaemonImplementation<any>,
@@ -689,7 +691,6 @@ const publishOnce = async (host: TestHost): Promise<void> => {
         name: 'claude-work',
         credential: 'claude-you',
         profile: 'default',
-        agent: true,
         create: true,
         addAnother: true,
       },
@@ -795,8 +796,8 @@ describe('the composed daemon rebuilds an unreadable manifest after start', () =
     await host.runJob(REPAIR);
 
     host.setConfig('runtimes', {
-      'claude-default': { login: 'claude-you', profile: 'default', agent: true },
-      'claude-extra': { login: 'claude-you', profile: 'default', agent: true },
+      'claude-default': { login: 'claude-you', profile: 'default' },
+      'claude-extra': { login: 'claude-you', profile: 'default' },
     });
     await host.settle();
     await until(
@@ -912,6 +913,7 @@ async function scheduledCompose(failures = 0, unpublishable = false) {
   let assembled: ReturnType<typeof hostAssembly> | undefined;
   const host = await testHost({
     plugins: [
+      ...settingsOwners(),
       runtimesDaemon(ctx => {
         const jobs = ctx.kernel.jobs;
         const add = jobs.add.bind(jobs);

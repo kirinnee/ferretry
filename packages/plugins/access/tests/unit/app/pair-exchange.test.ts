@@ -92,14 +92,17 @@ describe('the pairing exchange', () => {
     should(result.daemon).equal(daemonId);
   });
 
-  it('hands the shell the machine name the person typed, to save with the new grant', async () => {
-    const { store, claims, added, base } = harness();
+  it('sends no machine name when none was typed', async () => {
+    const { store, claims, inputs, base } = harness();
     const ports: PairingPorts = {
       ...base,
-      pairDirect: async input => ({ kind: 'paired', response: await sealedPaired(input, response()) }) as never,
+      pairDirect: async input => {
+        inputs.push(input);
+        return { kind: 'paired', response: await sealedPaired(input, response()) } as never;
+      },
     };
-    await exchangePairing({ ports, claims, store }, seed, 'My phone', 'Studio box');
-    should(added[0]).have.property('chosenName', 'Studio box');
+    await exchangePairing({ ports, claims, store }, seed, 'My phone');
+    should(inputs[0]?.key).not.have.property('machineName');
   });
 
   it('falls back to a direct pairing over the pairing’s own address when the shell offers no walk', async () => {

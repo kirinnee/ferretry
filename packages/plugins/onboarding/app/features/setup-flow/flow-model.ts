@@ -13,7 +13,9 @@
  *
  * The position is a step KEY (`<plugin>.<step>`), never an index, so a step list that changes under a run cannot move it.
  */
+import type { StepState } from '../../../contract/index.ts';
 import { askableSteps, type Flow, type FlowStep } from '../../lib/index.ts';
+import type { SummaryStep } from '../../views/steps-screen.tsx';
 
 /** The place after the last page. */
 export const END = 'end' as const;
@@ -27,6 +29,11 @@ export interface RunState {
   readonly gone: ReadonlySet<string>;
   /** Pages that said they are not needed for this run, given the answers so far (cleared when their plugin's memory changes). */
   readonly notNeeded: ReadonlySet<string>;
+  /**
+   * Pages of a harness the picker left out that ALREADY hold an answer: passed over like a not-needed page, but never a mark, so
+   * the end of the run never tells the machine `skipped` over their saved state (see `applyPicked`).
+   */
+  readonly aside: ReadonlySet<string>;
   /** Which way the last move went: the page slides in from that side. */
   readonly direction: 'forward' | 'back';
   /** Counts the moves of this run: a callback a page handed out is good only for the visit it was made in (see use-setup-flow.ts). */
@@ -40,18 +47,49 @@ export const pagesOf = (flow: Flow): readonly FlowStep[] => [
 ];
 
 /** A daemon step the machine recorded an answer for, or a client step left for later, was answered before this run. */
-const isAnsweredBefore = (step: FlowStep, later: ReadonlySet<string>): boolean =>
+export const isAnsweredBefore = (step: FlowStep, later: ReadonlySet<string>): boolean =>
   step.phase === 'daemon' ? step.state !== undefined && step.state !== 'pending' : later.has(step.key);
 
-/** The keys of the pages answered before the run starts. */
-export const answeredBefore = (pages: readonly FlowStep[], later: ReadonlySet<string>): ReadonlySet<string> =>
-  new Set(pages.filter(page => isAnsweredBefore(page, later)).map(page => page.key));
+/** "Which AI do you want to use?": its answer (the pick) is memory of one run, never stored (see `answeredBefore`). */
+export const AGENTS_KEY = 'onboarding.agents';
+
+/**
+ * The keys of the pages answered before the run starts.
+ *
+ * The picker is the one page whose answer is NOT kept: the machine records only that it was answered, and the pick itself lives
+ * in the run's memory. So a run that resumes while a harness page is still unanswered has lost the pick (a Codex-only run would
+ * walk the pending Claude pages): the picker is asked again, and what is picked decides which harness pages the run walks.
+ */
+export const answeredBefore = (
+  pages: readonly FlowStep[],
+  later: ReadonlySet<string>,
+  installed: readonly { readonly key: string }[],
+): ReadonlySet<string> => {
+  const answered = new Set(pages.filter(page => isAnsweredBefore(page, later)).map(page => page.key));
+  const harnesses = new Set(installed.map(harness => harness.key));
+  const resumed = pages.some(page => page.phase === 'daemon' && harnesses.has(page.plugin) && !answered.has(page.key));
+  if (resumed) answered.delete(AGENTS_KEY);
+  return answered;
+};
 
 const NONE: ReadonlySet<string> = new Set();
 
+/**
+ * OFFERS: device pages that are held out to a run that is going on anyway, never a reason to open one. A setup that was
+ * finished before (every other page answered, or passing itself over) must not be pulled back for a page added later, so an
+ * offer is walked only when the run drew a page before it (`passesOffer`); a run that starts with nothing else to ask ends.
+ */
+const OFFERS: ReadonlySet<string> = new Set(['projects.github']);
+export const isOffer = (key: string): boolean => OFFERS.has(key);
+
+/** Whether the offer page at `key` is passed over now: a page of this run was never drawn before it (`drawn`). */
+export const passesOffer = (key: string, drawn: ReadonlySet<string>): boolean => isOffer(key) && drawn.size === 0;
+
 /** Every page the run does not draw: the ones it gave up on and the ones marked not needed. */
-export const passedOver = (state: Pick<RunState, 'gone' | 'notNeeded'>): ReadonlySet<string> =>
-  state.notNeeded.size === 0 ? state.gone : new Set([...state.gone, ...state.notNeeded]);
+export const passedOver = (state: Pick<RunState, 'gone' | 'notNeeded' | 'aside'>): ReadonlySet<string> =>
+  state.notNeeded.size === 0 && state.aside.size === 0
+    ? state.gone
+    : new Set([...state.gone, ...state.notNeeded, ...state.aside]);
 
 const liveAfter = (
   pages: readonly FlowStep[],
@@ -60,12 +98,13 @@ const liveAfter = (
   from: number,
 ): Place => pages.slice(from).find(page => !skipped.has(page.key) && !gone.has(page.key))?.key ?? END;
 
-/** The start of a run: the first page nobody answered yet, or the end when everything was. */
+/** The start of a run: the first page nobody answered yet, or the end when everything was (an offer alone never starts one). */
 export const startRun = (pages: readonly FlowStep[], answered: ReadonlySet<string>): RunState => ({
-  at: liveAfter(pages, answered, NONE, 0),
+  at: pages.some(page => !answered.has(page.key) && !isOffer(page.key)) ? liveAfter(pages, answered, NONE, 0) : END,
   trail: [],
   gone: NONE,
   notNeeded: NONE,
+  aside: NONE,
   direction: 'forward',
   visit: 0,
 });
@@ -104,7 +143,7 @@ export function dropPage(
   return {
     ...state,
     gone,
-    at: liveAfter(pages, answered, new Set([...gone, ...state.notNeeded]), index + 1),
+    at: liveAfter(pages, answered, passedOver({ ...state, gone }), index + 1),
     direction: 'forward',
     visit: state.visit + 1,
   };
@@ -155,59 +194,210 @@ export function clearNotNeeded(state: RunState, pages: readonly FlowStep[], plug
   return stays.size === state.notNeeded.size ? state : { ...state, notNeeded: stays };
 }
 
-/** The progress bar's one segment for the whole client phase (every plugin's client pages read as "This device"). */
-const DEVICE_SEGMENT = { id: 'device', label: 'This device' } as const;
+/** The segments the person picked ("Which AI do you want to use?"): the plugins whose pages the run walks and the ones it leaves out. */
+export interface Picked {
+  readonly on: readonly string[];
+  readonly off: readonly string[];
+}
 
-export interface ProgressRead {
-  readonly segments: readonly { readonly id: string; readonly label: string }[];
-  readonly current: string;
-  /** The place of the page on screen among the segment's pages that will be SHOWN. */
-  readonly step: number;
-  /** The segment's pages that will be shown (see `progressOf`). */
-  readonly of: number;
-  /** The counter is the current segment's own pages, so the bar fills that segment `step` of `of` (see `StepProgress`). */
-  readonly fills: true;
+const idsOf = (list: unknown): readonly string[] =>
+  typeof list === 'string' && list !== '' ? list.split(',').filter(id => id !== '') : [];
+
+/** What the picker left in Onboarding's run memory (`agentsOn` / `agentsOff`), or `undefined` when nothing was picked in this run. */
+export function pickedOf(memory: Readonly<Record<string, unknown>>): Picked | undefined {
+  if (typeof memory.agentsOn !== 'string' || typeof memory.agentsOff !== 'string') return undefined;
+  return { on: idsOf(memory.agentsOn), off: idsOf(memory.agentsOff) };
 }
 
 /**
- * The bar for the page on screen, in ONE model for the whole run:
- *   - THE BAR is the run's segments: one per plugin that has a page this run does not already hold an answer for, then one
- *     for this device. Its count never changes while the run goes (a segment whose pages all pass over stays in it).
- *   - THE WORDS are "<segment> · page i of n": n counts the segment's pages that WILL BE SHOWN, i is the page on screen's place
- *     among them. A page passed over (it said so, or gave up), a page answered before the run, and a page the answers already
- *     given foresee passing over (`foreseen`, see foresight.ts) are never counted, so n shrinks only when a page learns it is
- *     not needed and grows back only when an answer changes. The page on screen always counts.
+ * The picker's answer reaches the whole run: every daemon page of an unpicked segment is marked not needed (passed over in both
+ * directions, never counted, never recorded: rule 7), and a segment that is picked again loses the mark so its pages are asked
+ * again. A mark the pages made themselves in a picked segment is dropped too (its plugin's answers are asked again, as for any
+ * changed answer); a page that still passes over calls `notNeeded()` when it mounts. A page that already holds an answer
+ * (`answered`: before the run or during it) is NEVER marked: its saved state and linked sign-in stand whatever the pick says.
+ */
+export function applyPicked(
+  state: RunState,
+  pages: readonly FlowStep[],
+  picked: Picked,
+  answered: ReadonlySet<string> = NONE,
+): RunState {
+  const on = new Set(picked.on);
+  const off = new Set(picked.off);
+  const pluginOf = new Map(pages.map(page => [page.key, page.plugin] as const));
+  const marks = new Set([...state.notNeeded].filter(key => !on.has(pluginOf.get(key) ?? '')));
+  // An answered page of a segment left out is only walked past (`aside`): it is no mark, so nothing is ever told to the machine.
+  const aside = new Set([...state.aside].filter(key => !on.has(pluginOf.get(key) ?? '')));
+  for (const page of pages)
+    if (page.phase === 'daemon' && off.has(page.plugin) && page.key !== state.at)
+      (answered.has(page.key) ? aside : marks).add(page.key);
+  const sameOf = (next: ReadonlySet<string>, was: ReadonlySet<string>): boolean =>
+    next.size === was.size && [...next].every(key => was.has(key));
+  return sameOf(marks, state.notNeeded) && sameOf(aside, state.aside) ? state : { ...state, notNeeded: marks, aside };
+}
+
+/**
+ * The segment-memory key a page sets (`step.remember({ unfinished: true })`) when it was shown and the person moved on with
+ * nothing decided there (Lessons with neither card picked, Shells without nix): its step stays "left for later" on the
+ * closing page instead of ticking, and a page that is settled sets it back to `false`. Memory is per plugin and this run only.
+ */
+export const UNFINISHED_KEY = 'unfinished';
+
+/**
+ * The summary as the pages' own memory leaves it: a step answered `done` by a plugin that says it is unfinished is left for later.
+ * A step the setup never asks (`asked: false`) is exempt: nobody was shown it, so there is nothing the person left undone.
+ */
+export const withUnfinished = (
+  summary: readonly SummaryStep[],
+  memoryOf: (plugin: string) => Readonly<Record<string, unknown>>,
+): readonly SummaryStep[] =>
+  summary.map(step =>
+    step.asked !== false && step.state === 'done' && memoryOf(step.plugin)[UNFINISHED_KEY] === true
+      ? { ...step, state: 'later' }
+      : step,
+  );
+
+/** The bar's label for every client page: they read as one stage, "This device". */
+const DEVICE_LABEL = 'This device';
+
+/** Device pages of these plugins are not "This device": project setup (the flow's last page) is named by its own group. */
+const OWN_DEVICE_SEGMENT: ReadonlySet<string> = new Set(['projects']);
+
+export interface ProgressRead {
+  readonly segments: readonly { readonly id: string; readonly label: string }[];
+  /** The id of the segment (page) on screen: the key of the page. */
+  readonly current: string;
+  /** The place of the page on screen among the pages counted. */
+  readonly step: number;
+  /** The pages counted: every page the answers so far imply (see `progressOf`). */
+  readonly of: number;
+  /** Every segment is one page, so the words say "Step n of m" (see `StepProgress`). */
+  readonly pages: true;
+  /**
+   * What comes after this page, said as "— next: <label>": the next counted page's segment label, or its own title when it
+   * is in the same segment as this one (two pages named "Claude Code" are no direction). Absent on the last page.
+   */
+  readonly nextLabel?: string;
+}
+
+/**
+ * The counter for the page on screen: ONE reading for the words and the bar. The bar has one segment per counted page, so
+ * "page n of m" is the lit segment's place among m segments, and the two can never disagree.
+ *   - m is the FULL set of pages the answers so far imply, in flow order: every page that is not answered before the run, not
+ *     in `excluded` (the pages the answers foresee passing over, the pages of a harness not picked) and not an offer. A page
+ *     that passes itself over WHILE the run goes on (Shells with none, MCP with no servers, an install already there) is still
+ *     counted: its segment is simply passed (lit as done, never landed on), so walking forward never changes m.
+ *   - n is the lit page's place in that list: going forward it only grows (a passed page makes it jump over its segment), and
+ *     only Back lowers it.
+ *   - m changes ONLY when the person changes an answer that adds or removes pages (ticking Codex in "Which AI", choosing what to
+ *     bring over). Until "Which AI" is answered the pick that is ticked by default is counted.
+ *   - an OFFER page (see `isOffer`) counts like any other page, but only when the run has a page of its own to draw before it
+ *     (otherwise the run passes it over, `passesOffer`): so the total is the same before and after the person walks up to it.
+ * The page on screen always counts.
  */
 export function progressOf(
   flow: Flow,
   pages: readonly FlowStep[],
   answered: ReadonlySet<string>,
-  passed: ReadonlySet<string>,
-  foreseen: ReadonlySet<string>,
+  excluded: ReadonlySet<string>,
   at: string,
 ): ProgressRead | undefined {
   const here = pages.find(page => page.key === at);
   if (here === undefined) return undefined;
-  const asked = pages.filter(page => !answered.has(page.key));
-  const segmentOf = (step: FlowStep): string => (step.phase === 'client' ? DEVICE_SEGMENT.id : step.plugin);
   const labels = new Map<string, string>();
   for (const segment of flow.daemon) labels.set(segment.plugin, segment.group);
-  const segments: { id: string; label: string }[] = [];
-  for (const page of asked) {
-    const id = segmentOf(page);
-    if (!segments.some(segment => segment.id === id))
-      segments.push({ id, label: id === DEVICE_SEGMENT.id ? DEVICE_SEGMENT.label : (labels.get(id) ?? id) });
-  }
-  const id = segmentOf(here);
-  const shown = asked.filter(
-    page => segmentOf(page) === id && (page.key === at || !(passed.has(page.key) || foreseen.has(page.key))),
+  for (const segment of flow.client)
+    if (OWN_DEVICE_SEGMENT.has(segment.plugin)) labels.set(segment.plugin, segment.group);
+  const labelOf = (page: FlowStep): string =>
+    page.phase === 'client' && !OWN_DEVICE_SEGMENT.has(page.plugin)
+      ? DEVICE_LABEL
+      : page.phase === 'daemon' && page.group !== undefined
+        ? page.group
+        : (labels.get(page.plugin) ?? page.plugin);
+  const asked = (page: FlowStep): boolean =>
+    page.key === here.key || (!answered.has(page.key) && !excluded.has(page.key));
+  // An offer is decided by the answers like any page: it counts when the run has a page of its own to draw before it (the run
+  // would walk it), never by whether the person has reached it yet, so the total does not move when they walk up to it.
+  const counted = pages.filter(
+    (page, index) =>
+      asked(page) &&
+      (!isOffer(page.key) ||
+        page.key === here.key ||
+        pages.slice(0, index).some(earlier => !isOffer(earlier.key) && asked(earlier))),
   );
-  const place = shown.findIndex(page => page.key === at);
+  const upcoming = counted[counted.indexOf(here) + 1];
+  const nextLabel =
+    upcoming === undefined ? undefined : labelOf(upcoming) === labelOf(here) ? upcoming.title : labelOf(upcoming);
   return {
-    segments,
-    current: id,
-    step: Math.max(1, place + 1),
-    of: Math.max(1, shown.length),
-    fills: true,
+    segments: counted.map(page => ({ id: page.key, label: labelOf(page) })),
+    current: here.key,
+    step: counted.indexOf(here) + 1,
+    of: counted.length,
+    pages: true,
+    ...(nextLabel === undefined ? {} : { nextLabel }),
   };
+}
+
+/** The default with real authority (autonomous permissions) settles first, and is the closing summary's first row. */
+const AUTHORITY_FIRST = 'onboarding.permissions';
+export const byAuthority = (a: FlowStep, b: FlowStep): number =>
+  Number(b.key === AUTHORITY_FIRST) - Number(a.key === AUTHORITY_FIRST);
+
+/** What the summary reads of the run: the pages passed over, how each step ended, and which steps were answered before the run. */
+export interface SummaryInput {
+  readonly hidden: ReadonlySet<string>;
+  readonly outcomes: Readonly<Record<string, StepState>>;
+  /** The pages answered before the run (a daemon page the machine recorded, a device page left for later). */
+  readonly answered: ReadonlySet<string>;
+  /** The `asked: false` steps answered before the run (they are not pages, so `answered` does not hold them). */
+  readonly unaskedAnswered: ReadonlySet<string>;
+}
+
+/**
+ * The closing summary's steps: the machine's own steps and where each ended, then this device's own pages (set during this run,
+ * found on the device ledger, or left for later). A page that skipped itself is not in it; an offer this run never reached is
+ * not part of what was set up (nor of what was left); an `asked: false` step says so, so the page lists it as set for the person.
+ */
+export function summaryOf(
+  flow: Flow,
+  { hidden, outcomes, answered, unaskedAnswered }: SummaryInput,
+): readonly SummaryStep[] {
+  // A step the machine recorded `skipped` (a page's own "not needed here", e.g. Claude Code already installed) was passed over,
+  // exactly like one hidden in this run: a device that never walked it must not read it as left undone.
+  const passedOnMachine = (step: FlowStep): boolean => outcomes[step.key] === undefined && step.state === 'skipped';
+  const daemon = flow.daemon.flatMap(segment =>
+    segment.steps
+      .filter(step => !hidden.has(step.key) && !passedOnMachine(step))
+      .map(step => ({
+        plugin: step.plugin,
+        id: step.id,
+        title: step.title,
+        group: segment.group,
+        phase: 'daemon' as const,
+        ...(step.asked === false ? { asked: false as const } : {}),
+        state: outcomes[step.key] ?? step.state ?? 'pending',
+      })),
+  );
+  const unreachedOffer = (step: FlowStep): boolean =>
+    isOffer(step.key) && !(step.key in outcomes) && !answered.has(step.key) && !unaskedAnswered.has(step.key);
+  const device = flow.client.flatMap(segment =>
+    segment.steps
+      .filter(step => !hidden.has(step.key) && !unreachedOffer(step))
+      .map(step => ({
+        plugin: step.plugin,
+        id: step.id,
+        title: step.title,
+        group: segment.group,
+        phase: 'client' as const,
+        ...(step.asked === false ? { asked: false as const } : {}),
+        state:
+          outcomes[step.key] ??
+          (step.skip === 'already-set'
+            ? 'found'
+            : answered.has(step.key) || unaskedAnswered.has(step.key)
+              ? 'later'
+              : 'pending'),
+      })),
+  );
+  return [...daemon, ...device];
 }

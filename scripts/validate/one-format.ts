@@ -120,9 +120,12 @@ export const check: Check = {
       if (pkg.kind !== 'core' && pkg.kind !== 'plugin') continue;
       if (ctx.packageId !== undefined && pkg.id !== ctx.packageId) continue;
       for (const file of sourceFiles(pkg, { tests: false }))
-        if (areaOf(pkg, file) !== 'generated')
-          findings.push(...formatsIn(file, relative(ws.root, file).split(sep).join('/')));
+        if (areaOf(pkg, file) !== 'generated') {
+          const where = relative(ws.root, file).split(sep).join('/');
+          findings.push(...ctx.cache.get('one-format', file, where, () => formatsIn(file, where)));
+        }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

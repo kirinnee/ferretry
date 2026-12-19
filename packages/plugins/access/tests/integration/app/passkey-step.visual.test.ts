@@ -2,8 +2,8 @@
  * THE `access.passkey` STEP in a real browser over fake data (`fixtures/passkey-step-scene.tsx`): the real `PasskeyStep`
  * in the real `StepPageFrame`, a fake machine and a fake credential container (no real passkey is ever made).
  *
- *  - "Add a passkey" and "Not now" are buttons, each at least 44px tall, and the footer button is at least 44px tall
- *    and not full width;
+ *  - onboarding O3: "Add a passkey" is the footer's primary and "Not now" its one quiet action (each at least 44px tall);
+ *    the body draws no button, Back and Finish later are the step bar's;
  *  - nothing scrolls sideways at 390 or 1280;
  *  - arrow, Home and End do nothing; Enter and Space on "Not now" leave the page; a press on "Add a passkey" ends on
  *    "Passkey added".
@@ -85,7 +85,7 @@ const open = async (variant: Variant) => {
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
   await tab.goto(`${origin}/?theme=studio-${variant.scheme}`);
-  await tab.waitForSelector('[data-passkey-step] [data-passkey-add]');
+  await tab.waitForSelector('[data-step-footer] [data-step-quiet]');
   await tab.evaluate(async () => await document.fonts.ready);
   return { tab, problems, close: async () => await context.close() };
 };
@@ -102,52 +102,65 @@ const box = async (tab: Page, selector: string) => {
 
 describe('the access.passkey step, in a real browser', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: two 44px buttons, a 44px footer button, no sideways scroll`, async () => {
+    it(`${variant.name}: the footer holds the two answers, the body none, no sideways scroll`, async () => {
       const { tab, problems, close } = await open(variant);
       try {
         await shot(tab, variant, 'buttons');
-        const sizes = await tab
-          .locator('[data-passkey-step] button')
-          .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)));
-        expect(sizes.length).toBe(2);
-        // "Not now" is a real secondary button (a visible border), not the borderless ghost that reads as bare text.
-        const later = await tab.locator('[data-passkey-later]').evaluate(node => ({
-          variant: node.getAttribute('data-variant'),
-          border: Number.parseFloat(getComputedStyle(node).borderTopWidth),
-        }));
-        expect(later.variant).not.toBe('ghost');
-        expect(later.border).toBeGreaterThan(0);
-        for (const height of sizes) expect(height).toBeGreaterThanOrEqual(44);
-        const next = await box(tab, '[data-step-next]');
-        expect(next.height).toBeGreaterThanOrEqual(44);
-        expect(next.width).toBeLessThan(variant.width * 0.6);
+        // Onboarding O3: the body draws words only; "Add a passkey" is the footer's primary and "Not now" its one quiet action.
+        expect(await tab.locator('[data-passkey-step] button').count(), 'no button in the body').toBe(0);
+        const row = await tab
+          .locator('[data-step-footer] button')
+          .evaluateAll(nodes =>
+            nodes.map(node => ({ text: node.textContent?.trim(), h: node.getBoundingClientRect().height })),
+          );
+        expect(row.map(button => button.text)).toEqual(['Not now', 'Add a passkey']);
+        for (const button of row) expect(button.h).toBeGreaterThanOrEqual(44);
+        const quiet = await tab.locator('[data-step-quiet]').evaluate(node => node.getAttribute('data-variant'));
+        expect(quiet, 'Not now is the one quiet action').toBe('quiet');
+        expect(await tab.locator('[data-variant="primary"]').count(), 'one primary').toBe(1);
+        // Back and Finish later are the bar's, never beside the primary.
+        expect(await tab.locator('[data-step-progress] [data-step-back]').count()).toBe(1);
+        expect(await tab.locator('[data-step-progress] [data-step-later]').count()).toBe(1);
+        expect(
+          await tab.locator('[data-step-footer] [data-step-back], [data-step-footer] [data-step-later]').count(),
+        ).toBe(0);
+        const add = await box(tab, '[data-step-next]');
+        const notNow = await box(tab, '[data-step-quiet]');
+        // Onboarding O1: a phone's primary is the full column and the quiet action sits under it; a desktop's row is one line, Not now before Add.
+        if (variant.phone) {
+          expect(add.width, 'the primary is the column').toBeGreaterThan(variant.width - 40);
+          expect(notNow.y, 'Not now is under Add').toBeGreaterThan(add.y + add.height - 1);
+        } else {
+          expect(add.width).toBeLessThan(variant.width * 0.6);
+          expect(Math.abs(notNow.y - add.y), 'one row').toBeLessThanOrEqual(1);
+          expect(notNow.x, 'Not now is left of Add').toBeLessThan(add.x);
+        }
         expect(
           await tab.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
         ).toBe(true);
 
         // Moving through the page by key starts nothing: no ceremony, no leaving.
-        await tab.locator('[data-passkey-add]').focus();
+        await tab.locator('[data-step-quiet]').focus();
         for (const key of ['ArrowRight', 'ArrowDown', 'Home', 'End']) await tab.keyboard.press(key);
-        expect(
-          await tab.evaluate(
-            () => (window as unknown as { __passkeyScene: { creates: number } }).__passkeyScene.creates,
-          ),
-        ).toBe(0);
-        expect(
-          await tab.evaluate(() => (window as unknown as { __passkeyScene: { nexts: number } }).__passkeyScene.nexts),
-        ).toBe(0);
+        const seen = () =>
+          tab.evaluate(
+            () => (window as unknown as { __passkeyScene: { creates: number; nexts: number } }).__passkeyScene,
+          );
+        expect((await seen()).creates).toBe(0);
+        expect((await seen()).nexts).toBe(0);
         expect(await tab.locator('[data-passkey-step-added]').count()).toBe(0);
         // Enter and Space on "Not now" act (it moves on); then Space on "Add a passkey" runs the fake ceremony.
-        await tab.locator('[data-passkey-later]').focus();
+        await tab.locator('[data-step-quiet]').focus();
         await tab.keyboard.press('Enter');
         await tab.keyboard.press('Space');
-        expect(
-          await tab.evaluate(() => (window as unknown as { __passkeyScene: { nexts: number } }).__passkeyScene.nexts),
-        ).toBe(2);
-        await tab.locator('[data-passkey-add]').focus();
+        expect((await seen()).nexts).toBe(2);
+        await tab.locator('[data-step-next]').focus();
         await tab.keyboard.press('Space');
         await tab.waitForSelector('[data-passkey-step-added]');
-        expect(await tab.locator('[data-passkey-add]').count()).toBe(0);
+        // Added: the footer is Next again and the quiet action is gone. The note and the footer are two renders: wait for the footer's.
+        await tab.waitForSelector('[data-step-quiet]', { state: 'detached' });
+        expect(await tab.locator('[data-step-quiet]').count()).toBe(0);
+        expect(((await tab.locator('[data-step-next]').textContent()) ?? '').trim()).toBe('Next');
         await shot(tab, variant, 'added');
         expect(problems).toEqual([]);
       } finally {

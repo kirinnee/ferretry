@@ -3,6 +3,7 @@
  * each at the size limit, answer within one hard bound. The answers (the cap on the issues, what is listed and said) are held here at the size limit, and in unit at a small size.
  */
 import { describe, expect, test } from 'bun:test';
+import { callProblems, describeCalls, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { z } from 'zod';
 import { defineConfig } from '../../../contract/index.ts';
 import { checkConfigText, countProblems, MAX_CONFIG_ISSUES, moreIssues } from '../../../host/config/check.ts';
@@ -10,6 +11,9 @@ import { CONFIG_FILE_MAX_BYTES, readConfigText } from '@ferretry/std/yaml';
 import { filled } from '../../unit/host-config/schema-texts.ts';
 
 const BOUND_MS = 1500;
+/** Calls per series: the walk is ~25 ms (a p99 of 101); the tag read is ~800 ms (a p90 of 11). */
+const WALK_CALLS = P99_CALLS;
+const READ_CALLS = P90_CALLS;
 
 const envDef = defineConfig({
   file: 'voice.yaml',
@@ -107,9 +111,12 @@ describe('locate walks a path one step per part', () => {
     if (!read.ok) throw new Error('expected the text to read');
     const entries = text.split('\n').length - 3;
     expect(entries).toBeGreaterThan(20_000);
-    const started = performance.now();
-    for (let index = 0; index < entries; index += 1) read.read.locate(['a', 'b', `k${index.toString(36)}`]);
-    expect(performance.now() - started).toBeLessThan(BOUND_MS);
+    // One call is the whole walk of every entry; the walk is timed WALK_CALLS times and judged by its percentile.
+    const { durations } = timeCallsSync(() => {
+      for (let index = 0; index < entries; index += 1) read.read.locate(['a', 'b', `k${index.toString(36)}`]);
+    }, WALK_CALLS);
+    console.info(`locate walk: ${describeCalls(durations, BOUND_MS)}`);
+    expect(callProblems(durations, BOUND_MS)).toEqual([]);
     expect(read.read.locate(['a', 'b', 'k0'])).toEqual({ line: 3, column: 5 });
     expect(read.read.locate(['a', 'b', `k${(entries - 1).toString(36)}`])).toEqual({ line: entries + 2, column: 5 });
     // A key that is not there: its parent.
@@ -120,9 +127,9 @@ describe('locate walks a path one step per part', () => {
 describe('a YAML 1.1 tag is not resolved inside the parse', () => {
   test('a !!omap of many short keys at the cap reads in under the bound (it took 7–10 s resolved)', () => {
     const text = `${filled(CONFIG_FILE_MAX_BYTES - 1, 'a: !!omap [', index => `${index.toString(36)}:,`)}]`;
-    const started = performance.now();
-    const read = readConfigText(text);
-    expect(performance.now() - started).toBeLessThan(BOUND_MS);
+    const { durations, last: read } = timeCallsSync(() => readConfigText(text), READ_CALLS);
+    console.info(`!!omap read: ${describeCalls(durations, BOUND_MS)}`);
+    expect(callProblems(durations, BOUND_MS)).toEqual([]);
     expect(read.ok).toBe(true);
   });
 });

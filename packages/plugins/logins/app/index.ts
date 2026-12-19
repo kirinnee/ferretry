@@ -1,8 +1,11 @@
 import { implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
+import { harnessOfSubject, keysOfSubject } from './features/add-login-panel.tsx';
 import { harnessSignIn } from './features/harness-sign-in-embed.tsx';
+import { actSinkOf } from './features/step-act.ts';
 import { addRuntimeLoginPanel, addRuntimeSignInPanel } from './features/add-runtime-slots.tsx';
+import { tokenLoginPanels } from './views/token-login.tsx';
 import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, QuotaReadout, SignInsTab } from './views.tsx';
 
 /**
@@ -15,16 +18,39 @@ export default implementApp(manifest, {
   build: ({ client }) => ({
     settings: { logins: () => createElement(SignInsTab, { client }) },
     panels: {
+      ...tokenLoginPanels(client),
       'sign-ins': () => createElement(SignInsTab, { client }),
-      'add-login': () => createElement(AddLoginPanel, { client }),
-      'claude-code-login': ({ subject }) =>
-        createElement(LoginSignInPanel, {
+      // The subject `harness:codex` / `harness:claude` locks the panel to that tool: Codex's own page never offers Claude Code.
+      // A first-run page may pass `onAct`: the idle sign-in press is then the page's footer primary (`StepHost.act`).
+      'add-login': props => {
+        const keys = keysOfSubject(props.subject);
+        const harness = keys ?? harnessOfSubject(props.subject);
+        const onAct = actSinkOf({ ...props });
+        return createElement(AddLoginPanel, {
+          client,
+          ...(harness === undefined ? {} : { harness }),
+          ...(keys === undefined ? {} : { keysOnly: true }),
+          ...(onAct === undefined ? {} : { onAct }),
+        });
+      },
+      'claude-code-login': props => {
+        const onAct = actSinkOf({ ...props });
+        return createElement(LoginSignInPanel, {
           client,
           harness: 'claude-code',
-          ...(subject === undefined ? {} : { subject }),
-        }),
-      'codex-login': ({ subject }) =>
-        createElement(LoginSignInPanel, { client, harness: 'codex', ...(subject === undefined ? {} : { subject }) }),
+          ...(props.subject === undefined ? {} : { subject: props.subject }),
+          ...(onAct === undefined ? {} : { onAct }),
+        });
+      },
+      'codex-login': props => {
+        const onAct = actSinkOf({ ...props });
+        return createElement(LoginSignInPanel, {
+          client,
+          harness: 'codex',
+          ...(props.subject === undefined ? {} : { subject: props.subject }),
+          ...(onAct === undefined ? {} : { onAct }),
+        });
+      },
       // Runtimes' Add runtime page offers these two slots: a login is added and signed in right there.
       'add-runtime-login': props => addRuntimeLoginPanel(client, { ...props }),
       'add-runtime-sign-in': props => addRuntimeSignInPanel(client, { ...props }),

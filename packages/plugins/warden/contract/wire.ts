@@ -9,9 +9,16 @@
 import { InstantSchema, NonNegativeFiniteSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contract';
+import { DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
+import { WARDEN_JEV_KEY_REFERENCE } from './jev-key.ts';
+
+export { WARDEN_JEV_KEY_REFERENCE };
 
 const Positive = z.number().int().positive();
 const NonNegative = z.number().int().nonnegative();
+/** No reading is judged fresh for less than this: a smaller `staleAfterMs` would leave the Warden nothing to decide on. */
+export const MIN_WARDEN_STALE_AFTER_MS = 10_000;
+const StaleAfter = z.number().int().min(MIN_WARDEN_STALE_AFTER_MS);
 
 // ─── settings (`config/warden.yaml`) ─────────────────────────────────────────────────────────────────────────────
 export const WARDEN_SWEEP_INTERVALS = [1, 2, 5, 10, 15] as const;
@@ -57,6 +64,8 @@ export const WardenMayActAloneSchema = z.strictObject({
   failover: z.boolean(),
   stop: z.boolean(),
   closeLeftovers: z.boolean(),
+  /** The stuck ladder's last step (S3): stop a ferret that answered neither a nudge nor an interrupt. A rule, never a verdict. */
+  kill: z.boolean(),
 });
 export const WardenEventTriggersSchema = z.strictObject({
   turnEnd: z.boolean(),
@@ -80,7 +89,11 @@ export const DEFAULT_WARDEN_REVIVE = {
   waveGapSeconds: 10,
   breakerMinutes: 30,
 } as const;
-export const WARDEN_AUTO_MOVE_TRIGGERS = ['rate_limited', 'budget_exceeded'] as const;
+/**
+ * `login_ended` (the ferret's login expired, was revoked or rejected) is a trigger a config may name, and it is in the
+ * default list (lead ruling on the logins lane, Q3: move a ferret when its login ENDED).
+ */
+export const WARDEN_AUTO_MOVE_TRIGGERS = ['rate_limited', 'budget_exceeded', 'login_ended'] as const;
 export const WardenAutoMoveConfigSchema = z.strictObject({
   enabled: z.boolean(),
   when: z.array(z.enum(WARDEN_AUTO_MOVE_TRIGGERS)),
@@ -91,19 +104,26 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
   minHeadroomPercent: z.number().int().min(0).max(90),
 });
 /**
- * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens goes to a login with
- * room, or waits and resumes at the reset. An explicit `autoMove.enabled: false` in `warden.yaml` is kept as written, and
+ * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is PROPOSED a login with
+ * room (the owner approves the move; the Warden never changes a ferret's login by itself), or waits and resumes at the reset. An explicit `autoMove.enabled: false` in `warden.yaml` is kept as written, and
  * `targets` is a hard list: a non-empty one is the only place a ferret may be moved to.
  */
 export const DEFAULT_WARDEN_AUTO_MOVE = {
   enabled: true,
-  when: ['rate_limited', 'budget_exceeded'],
+  when: ['rate_limited', 'budget_exceeded', 'login_ended'],
   targets: [],
   forceStopBackground: false,
   waitMinutes: 10,
   maxMovesPerHour: 1,
   minHeadroomPercent: 20,
 } as const;
+
+/**
+ * How old a login's usage reading may be and still be a number the Warden decides on (30 s). Older, or never read:
+ * the reading is UNKNOWN — never "100 % left", never "0 %" — and can only lose room, never gain it. Raising it trusts older
+ * numbers, so it is a loosening; lowering it only makes more logins unknown, so it is not. Never under {@link MIN_WARDEN_STALE_AFTER_MS}.
+ */
+export const DEFAULT_WARDEN_STALE_AFTER_MS = 30_000;
 
 const ConfigShape = {
   enabled: z.boolean(),
@@ -127,24 +147,23 @@ const ConfigShape = {
   maxAssignedWardens: Positive,
   assignedCooldownMinutes: NonNegative,
   blessMinutes: NonNegative,
+  staleAfterMs: StaleAfter,
 };
 /** The effective settings: every key present. */
 export const WardenConfigSchema = z.strictObject(ConfigShape);
 export type WardenConfig = z.infer<typeof WardenConfigSchema>;
-/**
- * The ONE spelling `jev.key` takes: a reference to the secret the manifest declares, never a value (a raw key is refused
- * by the kernel's writer, and adding the reference is the owner's alone, so an agent's write that adds it is held).
- */
-export const WARDEN_JEV_KEY_REFERENCE = '${secret:JEV_API_KEY}';
 /**
  * `jev` in `warden.yaml`: which secret the Jev guard spends. Unset, the kernel answers `not_configured` and the guard
  * `not_set`, as before: nothing is sent and nothing is spent. It is the kernel's to read (`kernel.secrets`), not a
  * setting: it is not part of {@link WardenConfig}, and a settings save never writes it.
  */
 export const WardenJevFileSchema = z.strictObject({ key: z.literal(WARDEN_JEV_KEY_REFERENCE).optional() });
+/** Whether a `warden.yaml` names the Jev key (`jev.key`): the ONE place the key is named, for the guard and the decision port alike. */
+export const wardenNamesJevKey = (file: WardenFile | undefined): boolean => file?.jev?.key === WARDEN_JEV_KEY_REFERENCE;
 /** `warden.yaml` as written: every setting optional, the nested sections too; what it leaves out is the default's. */
 export const WardenFileSchema = z.strictObject({
   jev: WardenJevFileSchema.optional(),
+  decisionApi: DecisionApiFileSchema.optional(),
   enabled: z.boolean().optional(),
   revive: WardenReviveConfigSchema.partial().optional(),
   autoMove: WardenAutoMoveConfigSchema.partial().optional(),
@@ -166,14 +185,20 @@ export const WardenFileSchema = z.strictObject({
   maxAssignedWardens: Positive.optional(),
   assignedCooldownMinutes: NonNegative.optional(),
   blessMinutes: NonNegative.optional(),
+  staleAfterMs: StaleAfter.optional(),
 });
 export type WardenFile = z.infer<typeof WardenFileSchema>;
 /**
  * What a settings save may name: `warden.yaml` without `jev`. The key reference is written into the file by its
  * owner, never through the settings route, so a save can neither add it nor take it away.
  */
-export const WardenSettingsPatchSchema = WardenFileSchema.omit({ jev: true });
+export const WardenSettingsPatchSchema = WardenFileSchema.omit({ jev: true, decisionApi: true });
 export type WardenSettingsPatch = z.infer<typeof WardenSettingsPatchSchema>;
+/**
+ * A settings save as the route reads it: the patch, and optionally `nameJevKey`, which asks the SAME write to also
+ * name the Jev key (`jev.key`), so a first save that must name it is one write of `warden.yaml`, never two.
+ */
+export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({ nameJevKey: z.boolean().optional() });
 
 /**
  * ON, AND FREE: the sweep runs every two minutes and its rules flag what they find, but both triage layers are off, so
@@ -187,7 +212,15 @@ export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
   layers: { jev: false, llm: false },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },
   caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 },
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: false,
+    closeLeftovers: true,
+    kill: true,
+  },
   jevActs: DEFAULT_WARDEN_JEV_ACTS,
   events: { turnEnd: true, question: true, paneDied: true },
   investigation: { effort: 'low' },
@@ -202,12 +235,13 @@ export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: DEFAULT_WARDEN_STALE_AFTER_MS,
 };
 
 /** The effective settings of a file: the default with the file's keys laid over it, one level into each section. */
 export function effectiveWardenConfig(file: WardenFile): WardenConfig {
-  // `jev` names the key the kernel spends; it is no setting, so it never reaches the settings.
-  const { jev: _key, ...settings } = file;
+  // `jev` and `decisionApi` name what the kernel spends; they are no settings, so they never reach the settings.
+  const { jev: _key, decisionApi: _decisions, ...settings } = file;
   const merged: Record<string, unknown> = { ...DEFAULT_WARDEN_CONFIG, ...settings };
   for (const section of [
     'revive',
@@ -247,7 +281,15 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push('the warden may move ferrets between logins');
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour) out.push('more moves per hour are allowed');
   if (now.maxAssignedWardens > was.maxAssignedWardens) out.push('more wardens may run at once');
-  out.push(...spendPaceLoosens(was, now), ...autoMoveLoosens(was, now));
+  if (now.staleAfterMs > was.staleAfterMs)
+    out.push(
+      `the age at which a usage reading counts as unknown goes up from ${String(was.staleAfterMs)} to ${String(now.staleAfterMs)} ms`,
+    );
+  out.push(
+    ...spendPaceLoosens(was, now),
+    ...autoMoveLoosens(was, now),
+    ...decisionApiLoosens(before?.decisionApi, after.decisionApi),
+  );
   if (
     now.accounts.some(
       account => !was.accounts.some(known => known.agent === account.agent && known.model === account.model),
@@ -282,6 +324,7 @@ const movesOn = (config: WardenConfig): boolean => config.enabled && config.auto
 const AUTO_MOVE_TRIGGER_WORDS: Readonly<Record<(typeof WARDEN_AUTO_MOVE_TRIGGERS)[number], string>> = {
   rate_limited: 'whose login hit a usage limit',
   budget_exceeded: 'whose login passed its hard spend budget',
+  login_ended: 'whose login ended',
 };
 
 /**
@@ -402,6 +445,9 @@ export const WardenActionKindSchema = z.enum([
   'failover',
   'close_leftover',
   'revive',
+  'approve_command',
+  'refuse_command',
+  'interrupt',
 ]);
 export const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
 export const WardenActionSchema = z.looseObject({
@@ -522,7 +568,14 @@ export const WardenJevCheckSchema = z.object({
   ferret: z.string().min(1),
   anomalyKind: WardenAnomalyKindSchema,
   verdict: WardenJevCheckVerdictSchema,
-  act: WardenActionKindSchema.exclude(['bless', 'close_leftover', 'revive']).optional(),
+  act: WardenActionKindSchema.exclude([
+    'bless',
+    'close_leftover',
+    'revive',
+    'approve_command',
+    'refuse_command',
+    'interrupt',
+  ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
   confidence: z.number().min(0).max(1),
@@ -644,6 +697,11 @@ export const WardenAgendaViewSchema = z.strictObject({
 // ─── stored files ────────────────────────────────────────────────────────────────────────────────────────────────
 /** `state/warden/state.json`: sweep memory (fingerprint, last spawn, liveness ledgers). Condensed. */
 export const WardenStateFileSchema = z.looseObject({ format: z.literal(1) });
+/**
+ * `state/warden/episode-key.json` (`0600`): the random secret the command prompts' episodes are keyed with (HMAC-SHA256), so
+ * the memory kept of a prompt is never a bare hash of its command. Never logged, never in a route or an Activity line.
+ */
+export const EpisodeKeyFileSchema = z.strictObject({ format: z.literal(1), key: z.string().regex(/^[0-9a-f]{64}$/u) });
 /** `state/warden/remembered.json`: the blessings ("leave it alone"). Damaged reads as none: the warden judges again. */
 export const RememberedFileSchema = z.strictObject({
   format: z.literal(1),

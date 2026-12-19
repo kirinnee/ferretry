@@ -1,7 +1,7 @@
 # Installing the CLI
 
 The product is **ferretry**; it ships the **`fy`** CLI, the **`fyd`** per-host daemon and the daemon's
-**`fyd-browser-worker`** as standalone binaries (no Bun/Node runtime required). Supported targets: linux amd64, linux arm64,
+**`fyd-browser-worker`** (and **`fyw`**, the worker program for a machine that dials a daemon: [remotes](docs/remotes.md)) as standalone binaries (no Bun/Node runtime required). Supported targets: linux amd64, linux arm64,
 macOS arm64 (no Intel mac).
 
 > **macOS caveat — unsigned binaries.** The binaries are not code-signed. On macOS, Gatekeeper
@@ -85,16 +85,6 @@ fy setup --yes
 PATH="$HOME/.local/bin:$PATH" fy setup --yes
 ```
 
-### Setting up with an agent
-
-The [Get started](https://ferretry.pages.dev/get-started) page has a prompt for Claude Code or Codex.
-The agent only **looks** (`uname -sm`, `command -v …`, `fy setup --check --json`), recommends one
-install method, and hands **you** each command to run — in Claude Code by typing it after `!` in the
-chat, in Codex in your own terminal. It never installs, updates or uses `sudo` itself, so Claude
-Code's auto-mode safety checks and Codex's sandbox never block it halfway: those checks exist to stop
-an agent changing your system on its own, and here it does not. Pairing (`fy pair`) always runs in
-your own terminal so the code never reaches the agent.
-
 ## Debian / Ubuntu (apt)
 
 Releases push `.deb` packages to the `kirinnee97` Gemfury repository:
@@ -122,7 +112,7 @@ sudo dnf install fy
 
 ## Homebrew (macOS)
 
-The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd` and `fyd-browser-worker`:
+The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd`, `fyd-browser-worker` and `fyw`:
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
@@ -321,6 +311,19 @@ Or grab a specific archive manually from the
 [releases page](https://github.com/kirinnee/ferretry/releases) — `fy_<os>_<arch>.tar.gz` —
 verify it against `checksums.txt`, and extract both binaries onto your `PATH`.
 
+### Test builds (the rolling 5.0 preview)
+
+Every green build of the 5.0 branch is published as one pre-release, `v5-preview`, that is replaced each time. Install it, or update to the
+newest, with the same command:
+
+```bash
+curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+```
+
+It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
+It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
+package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
+
 ## Daemon credential
 
 On first boot, `fyd` issues a local API token at `${FY_HOME:-~/.ferretry}/api-token` with
@@ -505,6 +508,6 @@ fy daemon reset
 ```
 
 The landing page's `/get-started` guide (`packages/pwa/get-started/index.html`) shows commands from
-this document, and its "Let your agent set it up" prompt is assembled from those same lines in the browser. Every command it shows must appear here, in a fenced block, exactly as written —
+this document. Every command it shows must appear here, in a fenced block, exactly as written —
 `scripts/validate/cli-contracts.sh installation-parity` refuses one that does not, so change a
 command here first.

@@ -1,60 +1,50 @@
 /**
- * The public PWA's runtime pairing surface — one screen, one action.
+ * The public PWA's runtime pairing surface: THE CONNECT PAGE and THE CONFIRM PAGE (onboarding O4), one frame each.
  *
  * A daemon address and device credential never come from the static bundle:
  * the host exchanges a one-time pairing link, then owns persistence in the
  * daemon connection registry. This screen deliberately sees only the resulting
  * connection metadata, the arrival it was opened with, and injected callbacks.
  *
- * WHAT ARRIVES HERE, IN ORDER OF HOW OFTEN IT HAPPENS. The design's pairing
- * flow (`docs/design/split-proposal.md` §5) puts the daemon's QR in the
- * terminal and on a loopback page, and the QR encodes a link to `/pair#v1;…` —
- * one form, whether the device will reach the daemon at that address or fall back
- * to the rendezvous this build discovers for itself (`docs/relay-protocol.md` §14).
- * So the common arrival is a phone's ORDINARY camera app opening this page
- * already carrying the code, and this screen's job there is a confirmation, not
- * a form. A cold open gets the camera button. Paste is the last-resort path and
- * is a quiet secondary, revealed on demand — or automatically, the moment a
- * scan is refused.
+ * ONE CONNECT PAGE PER DEVICE KIND. A phone's primary is the camera (`Scan QR code`, opened by itself on arrival and
+ * falling back quietly to the pasted link when the camera is refused); a computer's primary is `Continue`, disabled with
+ * its reason until a link is pasted. Both sit in the O1 step frame (centred both ways, actions attached) with one primary.
+ * The install command is ONE disclosure, closed by default: "Ferretry isn't on that computer yet".
  *
- * THE WORD COUNT IS A FEATURE. Everything above the fold on a phone has to be
- * readable in a glance: a heading, one line, one control. The security model —
- * true, and worth saying — sits in a disclosure at the bottom rather than in
- * three paragraphs above the only button.
+ * WHAT ARRIVES HERE, IN ORDER OF HOW OFTEN IT HAPPENS. The design's pairing flow (`docs/design/split-proposal.md` §5)
+ * puts the daemon's QR in the terminal and on a loopback page, and the QR encodes a link to `/pair#v1;…` — one form,
+ * whether the device will reach the daemon at that address or fall back to the rendezvous this build discovers for itself
+ * (`docs/relay-protocol.md` §14). So the common arrival is a phone's ORDINARY camera app opening this page already
+ * carrying the code, and this screen's job there is the Confirm page, not a form.
+ *
+ * THE CONFIRM PAGE ASKS NO MACHINE NAME: the machine keeps its host name and can be renamed later. There is NO
+ * "Connected" PAGE: the success is a toast on the page that follows (`paired-toast.tsx`); the only thing a pairing can
+ * still ask is the first passkey's offer (`paired-next.tsx`).
  *
  * A ZERO-DAEMON EMPTY STATE RENDERS NOTHING. A card containing the number 0 and
  * a sentence explaining that it is 0 is noise; the list earns its place once
  * there is something in it.
  */
-import { SecretInput, useSecretField } from '@ferretry/app/ui';
-import { Check, ChevronRight, Link2, ShieldCheck, Trash2 } from 'lucide-react';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { type DaemonPath, describeDaemonPath, describeListedDaemon } from '@ferretry/plugin-connections/contract';
-import { PAIRING_DEVICE_NAME_MAX_LENGTH } from '../../../contract/index.ts';
-import {
-  BrandMark,
-  type DaemonConnectionRecord,
-  type DaemonId,
-  RelayPairingRefusedError,
-} from '../../shell-pairing.ts';
+import { browserDeviceName, StepPageFrame } from '@ferretry/app';
+import { browserClipboardWriter, SecretInput, useSecretField } from '@ferretry/app/ui';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type DaemonPath, describeDaemonPath } from '@ferretry/plugin-connections/contract';
+import { type DaemonConnectionRecord, type DaemonId, RelayPairingRefusedError } from '../../shell-pairing.ts';
+import { detectDeviceKind, type DeviceKind } from '../../lib/device-kind.ts';
+import { detectInstallChannel } from '../../lib/install-facts.ts';
+import { normalizedDeviceName } from '../../lib/device-name.ts';
+import { DeviceKeyUnsupportedError } from '../../lib/device-keys.ts';
+import { rememberPairedToast } from '../../lib/paired-toast.ts';
 import type { QrScanHost } from '../../lib/pair-scan.ts';
 import { usePairingScreenMarker } from '../../lib/pairing-screen-marker.ts';
 import { type PairingArrival, pairingSeedFromUrl, type PairingSeed } from '../../lib/pairing.ts';
-import { DeviceKeyUnsupportedError } from '../../lib/device-keys.ts';
-import { browserDeviceName } from '@ferretry/app';
-import { normalizedDeviceName } from '../../lib/device-name.ts';
-import { FerretMascot, type FerretPose } from './ferret-mascot.tsx';
-import { MachineNameField, machineNameChoice } from './machine-name-field.tsx';
-import { PairScanner } from './pair-scanner.tsx';
-import {
-  FirstPasskeyOffer,
-  type FirstPasskeyClientFactory,
-  type FirstPasskeyOfferProps,
-} from './first-passkey-offer.tsx';
 import type { DaemonConnection } from '../../shell-grants.ts';
+import type { FirstPasskeyClientFactory, FirstPasskeyOfferProps } from './first-passkey-offer.tsx';
+import { InstallDisclosure } from './install-disclosure.tsx';
+import { PairedDaemonRow } from './paired-daemon-row.tsx';
 import { PairedNext } from './paired-next.tsx';
-import { PairingBack } from './pairing-back.tsx';
-import { PairingSky } from './pairing-sky.tsx';
+import { DeviceNameLine, LineWithDetails } from './pair-confirm-pieces.tsx';
+import { usePairScanner } from './pair-scanner.tsx';
 
 /** What the exchange learned, so the screen can say how it got there. Both parts are optional: a host may know neither. */
 interface PairedAs {
@@ -62,21 +52,26 @@ interface PairedAs {
   readonly machine?: string;
   /** Which path carried the exchange. */
   readonly via?: 'direct' | 'relay';
-  /** The machine just paired with, so the success screen can offer its first passkey while that window is open. */
+  /** The machine just paired with, so the passkey offer can reach it while its window is open. */
   readonly connection?: DaemonConnection;
+  /**
+   * Whether this browser cannot keep the pairing at all (its storage is unavailable): resolves `true` to warn. The screen
+   * never waits on it, and a rejection says nothing.
+   */
+  readonly storageWarning?: Promise<boolean>;
 }
 
-/**
- * Exchanges the code; `deviceName` is what the person called this device on the confirm screen, and `machineName`
- * (absent when the field was left empty) what they called the machine, for the host to save once paired.
- */
-type PairingExchange = (seed: PairingSeed, deviceName: string, machineName?: string) => Promise<PairedAs | void>;
+/** Exchanges the code; `deviceName` is what the person called this device on the confirm page. */
+type PairingExchange = (seed: PairingSeed, deviceName: string) => Promise<PairedAs | void>;
 
 /** Whether this page runs on a loopback address, i.e. on the daemon's own machine. */
 const pageIsLocal = (): boolean => {
   const host = globalThis.location?.hostname;
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
 };
+
+/** This browser's own device kind: observed, never asked. */
+const browserDeviceKind = (): DeviceKind => detectDeviceKind(globalThis.navigator);
 
 export interface PairingScreenProps {
   /** Existing pairings from the host-owned, browser-local registry. */
@@ -92,6 +87,8 @@ export interface PairingScreenProps {
   readonly onPair: PairingExchange;
   /** Whether this page runs on the daemon's own machine. Defaults to reading the page's address. */
   readonly sameMachine?: boolean;
+  /** What this device is, for the one thing it changes: a phone's primary is the camera, a computer's is Continue. */
+  readonly device?: DeviceKind;
   readonly onSelect: (daemonId: DaemonId) => void;
   readonly onRemove: (daemonId: DaemonId) => void;
   /**
@@ -99,33 +96,16 @@ export interface PairingScreenProps {
    * should now leave the address bar. Called once, on first render.
    */
   readonly onArrivalTaken?: () => void;
-  /** The name the confirm screen offers. The browser's own by default; a suite passes a fixed one. */
+  /** The name the confirm page offers. The browser's own by default; a suite passes a fixed one. */
   readonly defaultName?: () => string;
   /**
-   * Opens the setup guide. Absent while this screen IS a step of that guide —
-   * a link back into the stepper from inside the stepper is a loop.
-   */
-  readonly onOpenSetup?: () => void;
-  /**
-   * Renders inside a host that already owns the page.
-   *
-   * The pairing ARC — scan, paste, confirm, exchange, fail, retry — is the same
-   * in both housings and is deliberately not forked. What changes is only the
-   * housing: a standalone screen is the page's `<main>` with the brand, the
-   * heading and the run-`fy pair` line; embedded in the setup stepper it is a
-   * plain section, because the stepper has already said all three and a second
-   * `<main>` inside the first is not a landmark, it is a bug.
-   */
-  readonly embedded?: boolean;
-  /**
    * Told `true` while the failure on screen is `stated` — its sentence is the whole remedy — and `false`
-   * otherwise, so a host drops the advice it adds around this screen (the code expiring, the step
-   * finishing itself), which is about the one thing that was working.
+   * otherwise, so a host drops the advice it adds around this screen.
    */
   readonly onStatedFailure?: (stated: boolean) => void;
   /**
-   * How the success screen reaches the machine just paired with, to offer "Add a passkey now" while its first-passkey
-   * window is open (the daemon-less `/pair` page reaches it through Access's own passkey ports). Absent, no offer is made.
+   * How the passkey offer reaches the machine just paired with, while its first-passkey window is open (the daemon-less
+   * `/pair` page reaches it through Access's own passkey ports). Absent, no offer is made.
    */
   readonly passkeyClient?: FirstPasskeyClientFactory;
   /** Test seams of that offer (credentials, origin, browser support, clock); production reads the browser's own. */
@@ -134,19 +114,11 @@ export interface PairingScreenProps {
     'credentials' | 'origin' | 'supported' | 'now' | 'deadlineMs' | 'schedule'
   >;
   /**
-   * How a host that moves on by itself leaves the success screen (the daemon-less `/pair` page navigates to the machine's
-   * home). With it, the screen waits for the passkey offer's answer before calling it: at once when there is nothing
-   * to offer, or when the person presses "Not now" / "Continue". Absent (every embedded host), the screen stays and
-   * nothing here changes. Called at most once per success.
+   * How a host leaves the page once the pairing (and the passkey offer, if one was made) is settled: the daemon-less
+   * `/pair` page navigates to the machine's home. Called at most once per success.
    */
   readonly onContinue?: () => void;
-  /**
-   * The SLOT under the success message ("Connected. Paired with …"): a host that wants to offer one more thing right
-   * after a pairing (a nudge to add a passkey, say) passes it here. It renders only on the success screen, below the
-   * words and inside the same centred column, so it never competes with the mascot. Absent: nothing is drawn.
-   */
-  readonly afterPaired?: ReactNode;
-  /** The way back out of this chrome-less page (`pairing-back.tsx`); absent, embedded, or on the success screen: none. */
+  /** The way back out of this chrome-less page; absent on a cold first visit. */
   readonly onClose?: () => void;
 }
 
@@ -197,6 +169,9 @@ const failureCause = (reason: unknown): PairingFailureCause => {
 
 const BROWSE: Stage = { kind: 'browse' };
 
+/** Said once on the paired screen when this browser may not keep the pairing; never blocks, never asks for anything. */
+const STORAGE_NOTE = 'This browser will not remember this connection: its site data is turned off here.';
+
 /** The stage a fresh mount starts in, decided entirely by how the tab was opened. */
 const initialStage = (arrival: PairingArrival): Stage => {
   if (arrival.kind === 'seed') return { kind: 'confirm', seed: arrival.seed };
@@ -217,29 +192,30 @@ export function PairingScreen({
   onSelect,
   onRemove,
   onArrivalTaken,
-  onOpenSetup,
-  embedded = false,
   defaultName = browserDeviceName,
+  device = browserDeviceKind(),
   onStatedFailure,
   passkeyClient,
   passkeyOffer,
   onContinue,
   sameMachine = pageIsLocal(),
-  afterPaired,
   onClose,
 }: PairingScreenProps) {
   const [stage, setStage] = useState<Stage>(() => initialStage(arrival));
+  // Text arrives after the paired screen (and its status region) is on screen, so a screen reader reads it once.
+  const [storageNote, setStorageNote] = useState(false);
   const statedFailure = stage.kind === 'failed' && stage.cause === 'stated';
   useEffect(() => {
     onStatedFailure?.(statedFailure);
   }, [onStatedFailure, statedFailure]);
   // Chosen once per screen, so a person editing it is never overwritten and two attempts send one name.
   const [deviceName, setDeviceName] = useState(defaultName);
-  const [machineName, setMachineName] = useState('');
-  const [pasting, setPasting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   /** The pasted link holds a live code: it lives only in the input's own value, read on submit, never in state or markup. */
   const link = useSecretField(typed => typed.trim().length);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // A phone opens on the camera; its paste field appears when the person asks for it or the camera is refused.
+  const [pasting, setPasting] = useState(false);
   // A pasted link, or a seed taken from one, holds a live code: the page is marked for the whole of that (docs/pairing.md).
   usePairingScreenMarker(link.filled || stage.kind === 'confirm' || stage.kind === 'pairing');
 
@@ -260,8 +236,19 @@ export function PairingScreen({
     }
   }, []);
 
-  const submitLink = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
+  const phone = device === 'mobile';
+  const scanner = usePairScanner({
+    host: stage.kind === 'browse' ? scanHost : null,
+    typedRevision: link.revision,
+    ...(readImage === undefined ? {} : { readImage }),
+    onText: readText,
+    onFailed: revealPaste,
+    // A phone opens the camera by itself only on its first Connect page; one that already has a machine reaches this page by choice.
+    autoStart: phone && connections.length === 0,
+  });
+
+  const submitLink = (event?: FormEvent): void => {
+    event?.preventDefault();
     setLinkError(null);
     let seed: PairingSeed;
     try {
@@ -276,15 +263,24 @@ export function PairingScreen({
     setStage({ kind: 'confirm', seed });
   };
 
-  const pair = async (seed: PairingSeed, name: string, machine?: string): Promise<void> => {
+  const pair = async (seed: PairingSeed, name: string): Promise<void> => {
     setStage({ kind: 'pairing', seed });
+    setStorageNote(false);
     try {
-      const as = await onPair(seed, name, machine);
+      const as = await onPair(seed, name);
+      const path = describeDaemonPath({ address: seed.daemonUrl, name: as?.machine, via: as?.via, sameMachine });
+      // The success is a toast on the page that follows, not a page: the line is left for the next document.
+      rememberPairedToast(path.title);
       setStage({
         kind: 'paired',
-        path: describeDaemonPath({ address: seed.daemonUrl, name: as?.machine, via: as?.via, sameMachine }),
+        path,
         ...(as?.connection === undefined ? {} : { connection: as.connection }),
       });
+      // Told once, after the fact: the page is already showing and nothing waits for the browser's answer.
+      void as?.storageWarning?.then(
+        warn => setStorageNote(warn),
+        () => {},
+      );
     } catch (reason) {
       setStage({
         kind: 'failed',
@@ -303,188 +299,222 @@ export function PairingScreen({
     setLinkError(null);
   };
 
-  if (stage.kind !== 'browse') {
+  const write = useMemo(() => browserClipboardWriter(), []);
+  const channel = useMemo(() => detectInstallChannel(globalThis.navigator?.userAgent), []);
+
+  if (stage.kind === 'paired') {
     return (
-      <PairingFocus
-        stage={stage}
-        onPair={(seed, name, machine) => void pair(seed, name, machine)}
-        deviceName={deviceName}
-        onDeviceName={setDeviceName}
-        machineName={machineName}
-        onMachineName={setMachineName}
-        onCancel={startOver}
-        paired={connections.length > 0}
-        embedded={embedded}
-        sameMachine={sameMachine}
-        passkeyClient={passkeyClient}
-        passkeyOffer={passkeyOffer}
-        onContinue={onContinue}
-        afterPaired={afterPaired}
-        onClose={onClose}
-      />
+      <PairingMain stage="paired" announce={`Connected to ${stage.path.title}.`}>
+        <p
+          role="status"
+          className={storageNote ? 'm-0 mb-3 text-ui leading-base text-fg' : 'sr-only'}
+          data-storage-note=""
+        >
+          {storageNote ? STORAGE_NOTE : ''}
+        </p>
+        <PairedNext
+          connection={stage.connection}
+          createClient={passkeyClient}
+          {...(passkeyOffer === undefined ? {} : { offer: passkeyOffer })}
+          onContinue={() => onContinue?.()}
+        />
+      </PairingMain>
     );
   }
 
-  const first = connections.length === 0;
-  return (
-    <PairingFrame embedded={embedded} stage="browse" onClose={onClose}>
-      {!embedded && (
-        <header className="min-w-0 text-center">
-          <div className="flex items-center justify-center gap-2 text-accent">
-            <BrandMark size={20} />
-            <span className="text-meta font-semibold uppercase tracking-label">Ferretry</span>
-          </div>
-          <h1 id="pairing-title" className="mb-1 mt-2 font-display text-display font-bold tracking-display text-fg">
-            {first ? 'Connect a daemon' : 'Your daemons'}
-          </h1>
-          <p className="m-0 text-ui leading-base text-muted">
-            {first ? (
-              <>
-                Run <code className="font-mono text-fg">fy pair</code> on your computer, then scan its code, upload a
-                picture of it, or paste its link.
-              </>
-            ) : (
-              'Choose where this tab works. Each daemon keeps separate data.'
-            )}
-          </p>
-        </header>
-      )}
-
-      {connections.length > 0 && (
-        <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Paired daemons">
-          {connections.map(connection => {
-            const selected = connection.daemonId === selectedDaemonId;
-            // A list row never claims a path: it names the daemon, and shows its address only when that is not loopback.
-            const listed = describeListedDaemon({
-              address: connection.baseUrl,
-              name: connection.daemonName,
-            });
-            const name = listed.title;
-            return (
-              <li
-                key={connection.daemonId}
-                className="flex min-h-[44px] flex-wrap items-center gap-2 rounded-control border border-border bg-surface-2 px-control-x py-2"
-              >
-                <button
-                  type="button"
-                  className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left hover:text-accent focus-visible:outline-focus focus-visible:outline-offset-focus"
-                  aria-current={selected ? 'true' : undefined}
-                  onClick={() => onSelect(connection.daemonId)}
-                >
-                  <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-accent bg-accent text-accent-fg' : 'border-border-strong text-transparent'}`}
-                    aria-hidden="true"
-                  >
-                    <Check size={13} strokeWidth={3} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-ui font-semibold text-fg">{name}</span>
-                    {listed.address !== undefined && listed.address !== name && (
-                      <span className="block truncate font-mono text-meta text-faint">{listed.address}</span>
-                    )}
-                  </span>
-                  <ChevronRight size={16} className="shrink-0 text-faint" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="min-h-[44px] rounded-control px-2 text-ui font-semibold text-warn hover:bg-warn-bg focus-visible:outline-focus focus-visible:outline-offset-focus"
-                  aria-label={`Forget ${name}`}
-                  onClick={() => onRemove(connection.daemonId)}
-                >
-                  <Trash2 size={16} aria-hidden="true" />
-                  <span className="sr-only">Forget</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <PairScanner
-        host={scanHost}
-        pasteOpen={pasting || scanHost === null}
-        onPaste={revealPaste}
-        typedRevision={link.revision}
-        {...(readImage === undefined ? {} : { readImage })}
-        onText={readText}
-        onFailed={revealPaste}
-      />
-
-      {pasting || scanHost === null ? (
-        <form className="flex flex-col gap-2" onSubmit={submitLink}>
-          <label className="flex flex-col gap-1 text-ui font-medium text-fg" htmlFor="pairing-link">
-            Pairing link
-            <SecretInput
-              field={link}
-              id="pairing-link"
-              aria-label="Pairing link"
-              aria-describedby="pairing-link-error"
-              className="h-control min-h-[44px] w-full rounded-control border border-border bg-surface-2 px-control-x font-mono text-meta text-fg placeholder:text-faint focus:border-accent"
-              placeholder="https://…/pair#…"
-            />
-          </label>
-          {linkError !== null && (
-            <p id="pairing-link-error" className="m-0 text-ui text-err" role="alert">
-              {linkError}
+  if (stage.kind === 'failed') {
+    return (
+      <PairingMain stage="failed">
+        <StepPageFrame
+          narrow
+          title="Pairing failed"
+          next={{ label: connections.length > 0 ? 'Back to my daemons' : 'Start over', onClick: startOver }}
+        >
+          <FailureMessage message={stage.message} cause={stage.cause} />
+          {/*
+            ONE REMEDY PER REASON, which is this repository's doctrine and here it is also §14's.
+            A daemon that judged the code wants a fresh code; a redemption that never reached one wants
+            the reader to look at their network, and telling them to mint again would send them to redo
+            the only step that was working.
+          */}
+          {stage.cause !== 'stated' && (
+            <p className="m-0 mt-2 text-meta leading-base text-muted">
+              {stage.cause === 'refusal' ? (
+                <>
+                  Pairing codes are single-use and short-lived. Run <code className="font-mono">fy pair</code> again for
+                  a fresh one.
+                </>
+              ) : (
+                <>
+                  Nothing reached that daemon, so its code is probably still good. Check that the machine is awake and
+                  on a network this device can reach, then try the same link again.
+                </>
+              )}
             </p>
           )}
-          <button type="submit" className="kt-btn min-h-[44px] self-start px-6 py-3" disabled={!link.filled}>
-            <Link2 size={16} aria-hidden="true" />
-            Use this link
-          </button>
-        </form>
-      ) : null}
+        </StepPageFrame>
+      </PairingMain>
+    );
+  }
 
-      {/*
-        Quiet on purpose. Someone with a working pairing is here to choose a
-        daemon; setting up another machine is a real errand but not this
-        screen's errand, so it is a link at the end rather than a second hero.
-      */}
-      {onOpenSetup !== undefined && (
-        <button
-          type="button"
-          className="min-h-[44px] self-center text-ui font-medium text-muted underline hover:text-accent focus-visible:outline-focus focus-visible:outline-offset-focus"
-          onClick={onOpenSetup}
-          data-pairing-setup=""
+  if (stage.kind === 'confirm' || stage.kind === 'pairing') {
+    const { seed } = stage;
+    const target = describeDaemonPath({ address: seed.daemonUrl, sameMachine });
+    const busy = stage.kind === 'pairing';
+    const sendableName = normalizedDeviceName(deviceName);
+    return (
+      <PairingMain stage={stage.kind} announce={busy ? 'Exchanging the one-time code with this daemon…' : ''}>
+        <StepPageFrame
+          narrow
+          title="Connect this device?"
+          line="Only connect if you just ran fy pair on your computer yourself."
+          next={{
+            label: busy ? 'Connecting…' : 'Connect',
+            busy,
+            disabled: sendableName === undefined,
+            onClick: () => {
+              if (sendableName !== undefined) void pair(seed, sendableName);
+            },
+          }}
+          quiet={{ label: 'Cancel', disabled: busy, onClick: startOver }}
         >
-          Set up another machine
-        </button>
-      )}
+          <div className="flex min-w-0 flex-col gap-3">
+            {/*
+              ONE FRIENDLY LINE, NOT A CARD (C59 O8-1). A link carries no machine name, so the line names the target and
+              the machine's fingerprint (and its address, only when direct) sits behind a small link on the end of it.
+            */}
+            <LineWithDetails
+              tail="."
+              lineProps={{ 'data-daemon-path': target.kind }}
+              detailsProps={{ 'data-pair-fingerprint': '' }}
+              details={
+                <>
+                  <span className="sr-only">Daemon fingerprint: </span>
+                  <span className="font-mono">{seed.daemonId}</span>
+                </>
+              }
+            >
+              {target.address === undefined ? (
+                // No address means a loopback address seen from another device (never shown). Nothing has been measured yet (the
+                // path is only known once the exchange ran, and it can turn out direct), so the line names the target and claims
+                // neither this device nor a carrier.
+                'Connecting to the machine.'
+              ) : (
+                <>
+                  Pairing directly with <span className="break-all font-mono font-semibold">{target.address}</span>
+                </>
+              )}
+            </LineWithDetails>
+            <DeviceNameLine
+              name={deviceName}
+              renaming={renaming}
+              busy={busy}
+              onName={setDeviceName}
+              onRename={() => setRenaming(true)}
+            />
+          </div>
+        </StepPageFrame>
+      </PairingMain>
+    );
+  }
 
-      <HowThisWorks />
-    </PairingFrame>
+  // ── Connect: one page. A phone's primary is the camera; a computer's is Continue, with the link pasted above it. ──
+  const first = connections.length === 0;
+  const pasteShown = !scanner.scanning && (!phone || pasting || !scanner.canScan);
+  const cameraWay = scanner.canScan ? 'camera' : 'picture';
+  const startCamera = scanner.canScan ? scanner.start : scanner.pickImage;
+  // A phone: Scan is the primary until it is running; once the link field is up, Continue is. A computer: always Continue.
+  const phonePrimaryScan = phone && !pasteShown && !scanner.scanning && scanner.canScan;
+  const next = phonePrimaryScan
+    ? { label: 'Scan QR code', onClick: scanner.start }
+    : scanner.scanning
+      ? { label: 'Continue', hidden: true }
+      : { label: 'Continue', disabled: !link.filled, onClick: () => submitLink() };
+  // Choosing to paste lets go of whatever else was going on: a running camera, a picture still being read.
+  const pasteInstead = {
+    label: 'Paste a link instead',
+    onClick: () => {
+      scanner.stop();
+      scanner.cancelRead();
+      revealPaste();
+    },
+  };
+  const quiet = scanner.scanning
+    ? phone
+      ? pasteInstead
+      : { label: 'Stop scanning', onClick: scanner.stop }
+    : phone
+      ? pasteShown
+        ? scanner.canScan
+          ? { label: 'Scan a QR code', onClick: scanner.start }
+          : undefined
+        : pasteInstead
+      : { label: cameraWay === 'camera' ? 'Scan or upload a QR' : 'Upload a QR image', onClick: startCamera };
+  return (
+    <PairingMain stage="browse">
+      <StepPageFrame
+        narrow
+        title={first ? 'Connect to your computer' : 'Your daemons'}
+        line={
+          first
+            ? phone
+              ? 'Ferretry runs on your computer. Run fy pair there, then scan the code it shows.'
+              : 'Ferretry runs on your computer. Run fy pair there, then paste the link it prints.'
+            : 'Choose where this tab works. Each daemon keeps separate data.'
+        }
+        next={next}
+        {...(quiet === undefined ? {} : { quiet })}
+        {...(onClose === undefined ? {} : { back: { onClick: onClose } })}
+      >
+        <div className="flex min-w-0 flex-col gap-3">
+          {connections.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Paired daemons">
+              {connections.map(connection => (
+                <PairedDaemonRow
+                  key={connection.daemonId}
+                  connection={connection}
+                  selected={connection.daemonId === selectedDaemonId}
+                  onSelect={onSelect}
+                  onRemove={onRemove}
+                />
+              ))}
+            </ul>
+          )}
+          {scanner.view}
+          {pasteShown ? (
+            <form className="flex flex-col gap-2" onSubmit={submitLink}>
+              <label className="flex flex-col gap-1 text-ui font-medium text-fg" htmlFor="pairing-link">
+                Pairing link
+                <SecretInput
+                  field={link}
+                  id="pairing-link"
+                  aria-label="Pairing link"
+                  aria-describedby="pairing-link-error"
+                  className="h-control min-h-[44px] w-full rounded-control border border-border bg-surface-2 px-control-x font-mono text-meta text-fg placeholder:text-faint focus:border-accent"
+                  placeholder="https://…/pair#…"
+                />
+              </label>
+              {/* Why Continue is off, in the page's own flow: the frame's note line is drawn OVER the page on a phone and would cover the install disclosure. */}
+              {!link.filled && linkError === null ? (
+                <p className="m-0 text-meta text-muted" data-pair-hint="">
+                  Paste the pairing link to continue.
+                </p>
+              ) : null}
+              {linkError !== null && (
+                <p id="pairing-link-error" className="m-0 text-ui text-err" role="alert">
+                  {linkError}
+                </p>
+              )}
+              {/* Enter in the field submits too; the page's one primary is the footer's. */}
+              <button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
+            </form>
+          ) : null}
+          {scanner.scanning ? null : <InstallDisclosure write={write} channel={channel} />}
+        </div>
+      </StepPageFrame>
+    </PairingMain>
   );
 }
-
-interface PairingFrameProps {
-  readonly embedded: boolean;
-  /**
-   * Where the reader is, as a machine-readable value on the housing.
-   *
-   * FOR TESTS AND FOR HARNESSES, NOT FOR STYLING. The compiled-binary browser proof has to know that
-   * a pairing SUCCEEDED — as durable product state, not a toast that disappears before an assertion
-   * can see it — and matching on copy or a class name makes every rewording a broken harness. One
-   * attribute, one vocabulary, and it is the `Stage` union's own `kind` so the two cannot drift.
-   */
-  readonly stage: Stage['kind'];
-  /**
-   * What a screen reader should hear about the stage. ONE live region lives in the housing for the whole arc, because a
-   * region that is mounted together with its text is often not announced at all.
-   */
-  readonly announce?: string;
-  /** Where the Back control goes; none is drawn when absent, embedded, or on the success screen. */
-  readonly onClose?: (() => void) | undefined;
-  readonly children: ReactNode;
-}
-
-/** The mascot's pose for each stage; a failed pairing has no mascot (nothing to cheer, and nothing to mock). */
-const POSE: Readonly<Record<Stage['kind'], FerretPose | undefined>> = {
-  browse: 'peek',
-  confirm: 'peek',
-  pairing: 'curious',
-  paired: 'cheer',
-  failed: undefined,
-};
 
 /** A line the walk numbered ("1. Check…"), and what follows the number. */
 const NUMBERED_LINE = /^\d+\.\s+(.*)$/;
@@ -535,321 +565,31 @@ function FailureMessage({ message, cause }: { readonly message: string; readonly
   );
 }
 
-/** The housing, and the only thing the embedded seam actually changes. */
-function PairingFrame({ embedded, stage, announce = '', onClose, children }: PairingFrameProps) {
-  const status = (
-    <p className="sr-only" role="status">
-      {announce}
-    </p>
-  );
-  if (embedded) {
-    return (
-      <section className={EMBEDDED_SHELL} aria-label="Pair this device" data-pairing-stage={stage}>
-        {children}
-        {status}
-      </section>
-    );
-  }
-  const pose = POSE[stage];
-  return (
-    <div className="fy-pair-scene flex flex-col">
-      <PairingSky celebrating={stage === 'paired'} />
-      <main className={SHELL} aria-labelledby="pairing-title" data-pairing-stage={stage}>
-        {onClose !== undefined && stage !== 'paired' && <PairingBack onClose={onClose} />}
-        {pose !== undefined && (
-          <div className="fy-pair-hero">
-            <FerretMascot pose={pose} />
-            {stage === 'paired' && (
-              <span className="fy-pair-badge" aria-hidden="true">
-                <Check size={22} strokeWidth={3} />
-              </span>
-            )}
-          </div>
-        )}
-        {children}
-        {status}
-      </main>
-    </div>
-  );
-}
-
-/** No page spacing, no max width, no safe-area padding: the host owns all three. */
-const EMBEDDED_SHELL = 'flex min-w-0 flex-col gap-4';
-
-const SHELL =
-  'mx-auto flex min-h-full flex-1 w-full max-w-[600px] flex-col gap-4 py-6 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:py-10';
-
-/**
- * The security explanation, below the fold and behind one tap.
- *
- * It is true and it matters — but a first-time reader on a phone needs the
- * button, and someone who wants to know why this is safe will look for it.
- */
-function HowThisWorks() {
-  return (
-    <details className="mt-auto rounded-control border border-border bg-surface-2 px-control-x py-2">
-      <summary className="min-h-[44px] cursor-pointer list-none py-2 text-ui font-medium text-muted marker:content-none">
-        <span className="inline-flex items-center gap-2">
-          <ShieldCheck size={16} aria-hidden="true" />
-          How this works
-        </span>
-      </summary>
-      <p className="m-0 pb-2 text-meta leading-base text-muted">
-        Ferretry runs on your own machine. This page ships with no daemon address and no credentials — both arrive from
-        the pairing link at runtime. The code in that link is single-use, expires about two minutes after{' '}
-        <code className="font-mono">fy pair</code> prints it, and travels in the URL fragment, which browsers never send
-        to a server.
-      </p>
-    </details>
-  );
-}
-
-interface PairingFocusProps {
-  readonly stage: Exclude<Stage, { kind: 'browse' }>;
-  readonly onPair: (seed: PairingSeed, deviceName: string, machineName?: string) => void;
-  /** What the person is calling the machine; empty keeps its host name until the later step offers one. */
-  readonly machineName: string;
-  readonly onMachineName: (name: string) => void;
-  readonly onCancel: () => void;
-  /** What this device will be called at the machine, as the person has it in the field. */
-  readonly deviceName: string;
-  readonly onDeviceName: (name: string) => void;
-  /** Whether anything is paired yet, so the cancel control names the right place. */
-  readonly paired: boolean;
-  readonly embedded: boolean;
-  readonly sameMachine: boolean;
-  readonly passkeyClient: FirstPasskeyClientFactory | undefined;
-  readonly passkeyOffer: PairingScreenProps['passkeyOffer'];
-  readonly onContinue: (() => void) | undefined;
-  readonly afterPaired?: ReactNode;
-  readonly onClose: (() => void) | undefined;
-}
-
-/**
- * The single-decision screen: which daemon, and one button.
- *
- * Deliberately not the browse screen with a banner on top. A reader who arrived
- * from a QR has exactly one thing to decide, and every other control on the
- * page is a way to get that wrong.
- */
-function PairingFocus({
-  stage,
-  onPair,
-  onCancel,
-  paired,
-  embedded,
-  deviceName,
-  onDeviceName,
-  machineName,
-  onMachineName,
-  sameMachine,
-  passkeyClient,
-  passkeyOffer,
-  onContinue,
-  afterPaired,
-  onClose,
-}: PairingFocusProps) {
-  // Whether the name is being edited. Above every early return: hooks run in the same order each render.
-  const [renaming, setRenaming] = useState(false);
-  // After a success the heading takes focus: the button that was pressed is gone, and a keyboard or screen-reader
-  // reader would otherwise be left on nothing. It is the heading, not a control, so nothing becomes a tab stop.
-  const doneTitle = useRef<HTMLHeadingElement>(null);
-  const done = stage.kind === 'paired';
-  useEffect(() => {
-    if (done) doneTitle.current?.focus({ preventScroll: true });
-  }, [done]);
-  /*
-   * Headings step DOWN when embedded, they do not repeat.
-   * The setup stepper's stage heading is the `<h2>` above this component, so a
-   * confirmation titled `<h2>` here would read as a sibling of the stage rather
-   * than as part of it — and a second `<h1>` would be an outline bug outright.
+interface PairingMainProps {
+  /**
+   * Where the reader is, as a machine-readable value on the page.
+   *
+   * FOR TESTS AND FOR HARNESSES, NOT FOR STYLING. The compiled-binary browser proof has to know that
+   * a pairing SUCCEEDED — as durable product state — and matching on copy or a class name makes every rewording a broken
+   * harness. One attribute, one vocabulary, and it is the `Stage` union's own `kind` so the two cannot drift.
    */
-  const Title = embedded ? 'h3' : 'h1';
-  const TargetTitle = embedded ? 'h3' : 'h2';
-  const titleClass = embedded
-    ? 'm-0 font-display text-title font-bold tracking-display text-fg'
-    : 'm-0 font-display text-display font-bold tracking-display text-fg';
-  if (stage.kind === 'paired') {
-    return (
-      <PairingFrame
-        embedded={embedded}
-        stage="paired"
-        announce={`Connected. Paired with ${stage.path.title}, ${stage.path.path}.`}
-      >
-        <div className="fy-pair-arrive flex flex-col items-center gap-2 pb-8 text-center">
-          <Title id="pairing-title" ref={doneTitle} tabIndex={-1} className={`${titleClass} outline-none`}>
-            Connected
-          </Title>
-          <p className="m-0 text-ui leading-base text-muted">
-            Paired with <span className="font-semibold text-fg">{stage.path.title}</span>, {stage.path.path}.
-          </p>
-          {onContinue !== undefined ? (
-            <PairedNext
-              connection={stage.connection}
-              createClient={passkeyClient}
-              offer={passkeyOffer}
-              onContinue={onContinue}
-            />
-          ) : stage.connection === undefined || passkeyClient === undefined ? null : (
-            <FirstPasskeyOffer {...passkeyOffer} connection={stage.connection} createClient={passkeyClient} />
-          )}
-          {afterPaired}
-        </div>
-      </PairingFrame>
-    );
-  }
+  readonly stage: Stage['kind'];
+  /**
+   * What a screen reader should hear about the stage. ONE live region lives in the housing for the whole arc, because a
+   * region that is mounted together with its text is often not announced at all.
+   */
+  readonly announce?: string;
+  readonly children: ReactNode;
+}
 
-  if (stage.kind === 'failed') {
-    return (
-      <PairingFrame embedded={embedded} stage="failed" onClose={onClose}>
-        <Title id="pairing-title" className={titleClass}>
-          Pairing failed
-        </Title>
-        <FailureMessage message={stage.message} cause={stage.cause} />
-        {/*
-          ONE REMEDY PER REASON, which is this repository's doctrine and here it is also §14's.
-          A daemon that judged the code wants a fresh code; a redemption that never reached one wants
-          the reader to look at their network, and telling them to mint again would send them to redo
-          the only step that was working.
-        */}
-        {stage.cause !== 'stated' && (
-          <p className="m-0 text-meta leading-base text-muted">
-            {stage.cause === 'refusal' ? (
-              <>
-                Pairing codes are single-use and short-lived. Run <code className="font-mono">fy pair</code> again for a
-                fresh one.
-              </>
-            ) : (
-              <>
-                Nothing reached that daemon, so its code is probably still good. Check that the machine is awake and on
-                a network this device can reach, then try the same link again.
-              </>
-            )}
-          </p>
-        )}
-        <button
-          type="button"
-          className="kt-btn min-h-[44px] self-center px-6 py-3"
-          data-variant="primary"
-          onClick={onCancel}
-        >
-          {paired ? 'Back to my daemons' : 'Start over'}
-        </button>
-      </PairingFrame>
-    );
-  }
-
-  const { seed } = stage;
-  const target = describeDaemonPath({ address: seed.daemonUrl, sameMachine });
-  const busy = stage.kind === 'pairing';
-  const sendableName = normalizedDeviceName(deviceName);
+/** The page's landmark, around the O1 step frame: the frame draws every page, this only names it. */
+function PairingMain({ stage, announce = '', children }: PairingMainProps) {
   return (
-    <PairingFrame
-      embedded={embedded}
-      stage={stage.kind}
-      onClose={onClose}
-      announce={busy ? 'Exchanging the one-time code with this daemon…' : ''}
-    >
-      <header className={embedded ? 'min-w-0' : 'min-w-0 text-center'}>
-        {!embedded && (
-          <div className="mb-2 flex items-center justify-center gap-2 text-accent">
-            <BrandMark size={20} />
-            <span className="text-meta font-semibold uppercase tracking-label">Ferretry</span>
-          </div>
-        )}
-        <Title id="pairing-title" className={titleClass}>
-          Pair this device?
-        </Title>
-      </header>
-
-      <section className="kt-panel p-panel" aria-labelledby="pairing-target">
-        <TargetTitle id="pairing-target" className="sr-only">
-          The daemon this link points at
-        </TargetTitle>
-        {/* A link carries no machine name, only an address: say HOW it will be reached, and show the address only when that is direct. */}
-        <p className="m-0 break-all text-title font-semibold text-fg" data-daemon-path={target.kind}>
-          {target.address === undefined ? target.title : <span className="font-mono">{target.address}</span>}
-        </p>
-        <p className="m-0 mt-1 text-ui text-muted">{target.address === undefined ? target.path : 'direct'}</p>
-        {/* The link is a credential and carries no name: say so, instead of a stand-in that reads like a product name. */}
-        <p className="m-0 mt-1 text-meta text-faint" data-name-after-pairing="">
-          Its name shows once paired.
-        </p>
-        <details className="mt-2" data-pair-details="">
-          <summary className="min-h-[44px] cursor-pointer text-ui font-medium text-muted hover:text-accent">
-            Details
-          </summary>
-          <p className="m-0 break-all font-mono text-meta text-faint">
-            <span className="sr-only">Daemon fingerprint: </span>
-            {seed.daemonId}
-          </p>
-        </details>
-      </section>
-
-      {/*
-        WHAT THE MACHINE WILL CALL THIS DEVICE, said before it is sent, and changeable. Every browser
-        used to pair as "Ferretry PWA", and a second one made every name at the machine ambiguous; the
-        default is now this browser and system plus a short suffix. A sentence with a quiet Rename
-        rather than a field, because this screen is still one decision for somebody who scanned a QR.
-      */}
-      {renaming ? (
-        <label className="flex min-w-0 flex-col gap-1 text-ui text-muted">
-          Name this device
-          <input
-            type="text"
-            className="kt-input min-h-[44px] min-w-0"
-            data-pair-device-name=""
-            value={deviceName}
-            maxLength={PAIRING_DEVICE_NAME_MAX_LENGTH}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={busy}
-            onChange={event => onDeviceName(event.target.value)}
-          />
-        </label>
-      ) : (
-        <p className="m-0 min-w-0 break-words text-ui leading-base text-muted" data-pair-device-label="">
-          This device will be called <span className="font-semibold text-fg">{deviceName}</span>.{' '}
-          <button
-            type="button"
-            className="min-h-[44px] bg-transparent p-0 font-medium text-accent underline"
-            data-pair-device-rename=""
-            onClick={() => setRenaming(true)}
-            disabled={busy}
-          >
-            Rename
-          </button>
-        </p>
-      )}
-
-      <MachineNameField value={machineName} disabled={busy} onChange={onMachineName} />
-
-      {/*
-        `data-pair-confirm` names the one control that starts a redemption, so a harness presses it
-        by identity rather than by position or by a design-system attribute. Both fallbacks are
-        wrong for the same reason in different ways: the first structural button on this screen is a
-        NAVIGATION control, and `data-variant="primary"` is a styling choice a restyle may take away
-        while leaving a journey silently pressing nothing.
-      */}
-      <button
-        type="button"
-        className="kt-btn min-h-[44px] self-center px-6 py-3"
-        data-variant="primary"
-        data-pair-confirm=""
-        onClick={() => {
-          const machine = machineNameChoice(machineName);
-          if (sendableName === undefined || machine.kind === 'refused') return;
-          if (machine.kind === 'none') onPair(seed, sendableName);
-          else onPair(seed, sendableName, machine.name);
-        }}
-        disabled={busy || sendableName === undefined || machineNameChoice(machineName).kind === 'refused'}
-      >
-        {busy ? 'Pairing…' : 'Pair this device'}
-      </button>
-      {busy && <p className="m-0 text-center text-ui text-muted">Exchanging the one-time code with this daemon…</p>}
-      <button type="button" className="kt-btn min-h-[44px] self-center px-6 py-3" onClick={onCancel} disabled={busy}>
-        Not now
-      </button>
-    </PairingFrame>
+    <main className="fy-pair-main" aria-label="Pair this device" data-pairing-stage={stage}>
+      {children}
+      <p className="sr-only" role="status">
+        {announce}
+      </p>
+    </main>
   );
 }

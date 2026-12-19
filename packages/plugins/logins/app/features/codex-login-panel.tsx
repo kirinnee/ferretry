@@ -34,9 +34,10 @@ import type { CodexLoginFlow, HarnessLoginLastCode } from '../../contract/index.
 import { CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { cn } from '../ui.ts';
-import { Button, SecretTextarea, useSecretTextarea } from '../ui.ts';
+import { ActionRow, Button, SecretInput, useSecretField } from '../ui.ts';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '../ui.ts';
-import { ResumedNote, StartOverButton } from './sign-in-restart.tsx';
+import { SignInDemo } from './sign-in-demo.tsx';
+import { ResumedNote, SignInAnswers, SignInLink, StartOverButton } from './sign-in-restart.tsx';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
 
 export interface CodexLoginPanelProps {
@@ -59,6 +60,8 @@ export interface CodexLoginPanelProps {
   readonly onUseLink: () => void;
   /** Start a fresh sign-in with a link, after a device code failed. */
   readonly onStartLink: () => void;
+  /** Start a fresh sign-in with a device code, after a link failed: the way back from the link-first default. */
+  readonly onStartDeviceCode: () => void;
   /** Hand the address the browser ended on to Codex on the machine. Write-only. */
   readonly onSubmitAddress: (address: string) => void;
   /** This sign-in used the link (so an ending speaks about the link, never about a code). */
@@ -113,14 +116,15 @@ export function CodexLoginPanel({
   onRecheck,
   onUseLink,
   onStartLink,
+  onStartDeviceCode,
   onSubmitAddress,
   linked,
   copy = browserClipboardWriter(),
   wording,
   className,
 }: CodexLoginPanelProps) {
-  /** The pasted address lives only in the textarea's own value: read on submit, never held in state or markup. */
-  const address = useSecretTextarea(typed => typed.trim().length);
+  /** The pasted address lives only in the field's own value: read on submit, never held in state or markup. */
+  const address = useSecretField(typed => typed.trim().length);
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -156,7 +160,7 @@ export function CodexLoginPanel({
       </header>
 
       <div className="space-y-4 p-panel">
-        <div className="flex items-start gap-2 rounded-control border border-border bg-surface-2 px-3 py-2 text-ui leading-base text-muted">
+        <div className="flex items-start gap-2 rounded-panel border border-border bg-surface-2 px-panel py-2 text-ui leading-base text-muted">
           <ShieldCheck size={17} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
           <p className="m-0">{wording.coverage}</p>
         </div>
@@ -164,7 +168,7 @@ export function CodexLoginPanel({
         {refusal === null ? null : (
           <p
             role="alert"
-            className="m-0 flex items-start gap-2 rounded-control border border-warn-border bg-warn-bg px-3 py-2 text-ui leading-base text-warn"
+            className="m-0 flex items-start gap-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui leading-base text-warn"
           >
             <TriangleAlert size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
             {refusal}
@@ -177,29 +181,29 @@ export function CodexLoginPanel({
           <div className="space-y-3">
             <p className="m-0 text-ui leading-base text-muted">
               {linked
-                ? 'Codex signs in with a link. Start here, open the link on any device, sign in, then paste back the address the browser ends on.'
-                : 'Codex signs in with a device code. Start here, then open the link on any device and type the code it gives you at the provider’s page. Nothing comes back to this screen.'}
+                ? 'Open the link, sign in, then paste back the address the browser ends on.'
+                : 'Open the link and type the code at the provider’s page. Nothing comes back here.'}
             </p>
-            <Button type="button" variant="primary" onClick={onStart} disabled={busy || state === 'starting'}>
-              <Link2 size={16} aria-hidden="true" />
-              {state === 'starting' ? 'Starting sign-in…' : 'Sign in to Codex'}
-            </Button>
-            {state === 'starting' ? <StartOverButton onStartOver={onStartOver} busy={busy} /> : null}
+            {/* The shared answer row: the sign-in is the way on (full width on a phone), Start over the quiet way out. */}
+            <ActionRow
+              secondary={state === 'starting' ? <StartOverButton onStartOver={onStartOver} busy={busy} /> : undefined}
+              primary={
+                <Button type="button" variant="primary" onClick={onStart} disabled={busy || state === 'starting'}>
+                  <Link2 size={16} aria-hidden="true" />
+                  {state === 'starting' ? 'Starting sign-in…' : 'Sign in to Codex'}
+                </Button>
+              }
+            />
           </div>
         ) : null}
 
         {flow?.state === 'awaiting-approval' ? (
           <div className="space-y-4">
-            <div className="rounded-control border border-accent/40 bg-accent-soft p-3">
+            <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
               <p className="m-0 text-meta font-semibold text-accent">1 · Open this link anywhere</p>
-              <div className="mt-2 flex min-w-0 items-start gap-2">
-                <code className="min-w-0 flex-1 break-all rounded-control border border-border bg-surface px-2 py-2 font-mono text-meta leading-base text-fg">
-                  {flow.verificationUrl}
-                </code>
-                <CopyButton text={flow.verificationUrl} label="Copy the Codex sign-in link" write={copy} />
-              </div>
+              <SignInLink url={flow.verificationUrl} copy={copy} name="Codex" />
             </div>
-            <div className="rounded-control border border-border bg-surface-2 p-3">
+            <div className="rounded-panel border border-border bg-surface-2 p-panel">
               <p className="m-0 text-meta font-semibold text-muted">2 · Type this code there</p>
               <div className="mt-2 flex min-w-0 items-center gap-2">
                 <code
@@ -215,97 +219,107 @@ export function CodexLoginPanel({
                 stop.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <p className="m-0 text-ui leading-base text-muted" role="status">
-                Waiting for the provider. Codex finishes on its own — there is nothing to paste back.
-              </p>
-              <StartOverButton onStartOver={onStartOver} busy={busy} />
-              <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-                Cancel
-              </Button>
-            </div>
+            <p className="m-0 text-ui leading-base text-muted" role="status">
+              Waiting for the provider. Codex finishes on its own — there is nothing to paste back.
+            </p>
+            <ActionRow
+              secondary={<StartOverButton onStartOver={onStartOver} busy={busy} />}
+              primary={
+                <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+                  Cancel
+                </Button>
+              }
+            />
             <div className="border-t border-border pt-3" data-codex-login-use-link="">
               <p className="m-0 text-meta leading-base text-muted">Device code didn’t work?</p>
-              <Button type="button" className="mt-2" onClick={onUseLink} disabled={busy}>
-                Sign in with a link instead
-              </Button>
+              <div className="mt-2">
+                <ActionRow
+                  secondary={
+                    <Button type="button" onClick={onUseLink} disabled={busy}>
+                      Sign in with a link instead
+                    </Button>
+                  }
+                />
+              </div>
             </div>
           </div>
         ) : null}
 
         {flow?.state === 'awaiting-callback' ? (
-          <div className="space-y-4">
-            {flow.deviceCode === 'unavailable' ? (
-              <p
-                data-codex-login-device-unavailable=""
-                className="m-0 flex items-start gap-2 rounded-control border border-border bg-surface-2 px-3 py-2 text-ui leading-base text-fg"
-              >
-                <TriangleAlert size={17} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
-                This account doesn’t allow device codes, so Codex will sign in with a link instead.
-              </p>
-            ) : null}
-            <div className="rounded-control border border-accent/40 bg-accent-soft p-3">
-              <p className="m-0 text-meta font-semibold text-accent">1 · Open this link and sign in</p>
-              <div className="mt-2 flex min-w-0 items-start gap-2">
-                <code className="min-w-0 flex-1 break-all rounded-control border border-border bg-surface px-2 py-2 font-mono text-meta leading-base text-fg">
-                  {flow.verificationUrl}
-                </code>
-                <CopyButton text={flow.verificationUrl} label="Copy the Codex sign-in link" write={copy} />
+          <div className="fy-sd-host" data-codex-login-callback="">
+            <div className="fy-sd-layout">
+              <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
+                {flow.deviceCode === 'unavailable' ? (
+                  <p
+                    data-codex-login-device-unavailable=""
+                    className="m-0 flex items-start gap-2 rounded-panel border border-border bg-surface-2 px-panel py-2 text-ui leading-base text-fg"
+                  >
+                    <TriangleAlert size={17} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
+                    This account doesn’t allow device codes, so Codex will sign in with a link instead.
+                  </p>
+                ) : null}
+                <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
+                  <p className="m-0 text-meta font-semibold text-accent">1 · Open this link and sign in</p>
+                  <SignInLink url={flow.verificationUrl} copy={copy} name="Codex" />
+                </div>
+                <div className="rounded-panel border border-border bg-surface-2 p-panel">
+                  <p className="m-0 text-meta font-semibold text-fg">
+                    2 · Copy the address of the page that won’t load
+                  </p>
+                  <p className="m-0 mt-2 text-ui leading-base text-muted">
+                    It starts with <code className="font-mono text-meta">http://localhost</code> — that’s expected.
+                  </p>
+                </div>
               </div>
+              <SignInDemo kind="address" />
+              <form className="fy-sd-form space-y-2" onSubmit={submit}>
+                <label htmlFor={`codex-login-address-${loginId}`} className="block text-ui font-semibold text-fg">
+                  3 · Paste that address here
+                </label>
+                <SecretInput
+                  field={address}
+                  id={`codex-login-address-${loginId}`}
+                  className="kt-input w-full font-mono text-meta"
+                  placeholder="http://localhost:1455/auth/callback?code=…"
+                  disabled={busy}
+                  required
+                />
+                <SignInAnswers
+                  finishLabel={wording.finishLabel ?? 'Finish sign-in'}
+                  finishDisabled={busy || !address.filled}
+                  finishBusy={busy}
+                  finishBusyLabel="Sending…"
+                  busy={busy}
+                  onStartOver={onStartOver}
+                  onCancel={onCancel}
+                />
+                <p className="m-0 text-meta leading-base text-faint">
+                  Goes straight to Codex on this machine. Kept nowhere, never shown back.
+                </p>
+              </form>
             </div>
-            <div className="rounded-control border border-border bg-surface-2 p-3">
-              <p className="m-0 text-meta font-semibold text-muted">2 · Copy the address of the page that won’t load</p>
-              <p className="m-0 mt-2 text-ui leading-base text-fg">
-                After you sign in, the browser goes to a page that won’t load. Its address starts with{' '}
-                <code className="font-mono text-meta">http://localhost</code>. That’s expected — copy the whole address
-                from the address bar.
-              </p>
-            </div>
-            <form className="space-y-2" onSubmit={submit}>
-              <label htmlFor={`codex-login-address-${loginId}`} className="block text-ui font-semibold text-fg">
-                3 · Paste that address here
-              </label>
-              <SecretTextarea
-                field={address}
-                id={`codex-login-address-${loginId}`}
-                className="kt-input min-h-24 w-full resize-y font-mono text-meta"
-                placeholder="http://localhost:1455/auth/callback?code=…"
-                disabled={busy}
-                required
-              />
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" variant="primary" disabled={busy || !address.filled}>
-                  <ShieldCheck size={16} aria-hidden="true" />
-                  {busy ? 'Sending…' : (wording.finishLabel ?? 'Finish sign-in')}
-                </Button>
-                <StartOverButton onStartOver={onStartOver} busy={busy} />
-                <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-                  Cancel
-                </Button>
-              </div>
-              <p className="m-0 text-meta leading-base text-faint">
-                The address goes straight to Codex on the machine and is kept nowhere — not here, not in a log, not in
-                this daemon. It is never shown back to you.
-              </p>
-            </form>
           </div>
         ) : null}
 
         {flow?.state === 'finishing' ? (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col gap-3">
             <p className="m-0 text-ui leading-base text-muted" role="status">
               Codex is finishing the sign-in…
             </p>
-            <StartOverButton onStartOver={onStartOver} busy={busy} />
-            <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-              Cancel
-            </Button>
+            <ActionRow
+              secondary={<StartOverButton onStartOver={onStartOver} busy={busy} />}
+              primary={
+                <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+                  Cancel
+                </Button>
+              }
+            />
           </div>
         ) : null}
 
         {flow?.state === 'complete' ? (
           <div
-            className="flex items-start gap-3 rounded-control border border-ok/40 bg-ok-bg p-3 text-ui leading-base text-fg"
+            className="flex items-start gap-3 rounded-panel border border-ok/40 bg-ok-bg p-panel text-ui leading-base text-fg"
             role="status"
           >
             <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
@@ -318,7 +332,7 @@ export function CodexLoginPanel({
         {flow?.state === 'failed' ? (
           <div
             role="alert"
-            className="space-y-2 rounded-control border border-warn-border bg-warn-bg px-3 py-2 text-ui leading-base text-warn"
+            className="space-y-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui leading-base text-warn"
           >
             {/* An ending about the code or the address needs a fresh attempt, not the host command every
                 other failure names. */}
@@ -327,7 +341,7 @@ export function CodexLoginPanel({
               {ending?.sentence ?? flow.reason}
             </p>
             <p className="m-0 text-meta leading-base">{ending?.next ?? flow.remedy}</p>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="fy-action-stack">
               {onRecheck === undefined ? null : (
                 <Button type="button" variant="primary" onClick={onRecheck} disabled={busy} data-sign-in-recheck="">
                   <RefreshCw size={16} aria-hidden="true" />
@@ -338,7 +352,11 @@ export function CodexLoginPanel({
                 <Link2 size={16} aria-hidden="true" />
                 {ending?.action ?? 'Start a new sign-in'}
               </Button>
-              {linked ? null : (
+              {linked ? (
+                <Button type="button" onClick={onStartDeviceCode} disabled={busy} data-codex-login-use-device-code="">
+                  Use a device code instead
+                </Button>
+              ) : (
                 <Button type="button" onClick={onStartLink} disabled={busy}>
                   Sign in with a link instead
                 </Button>

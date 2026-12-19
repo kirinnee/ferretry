@@ -1,0 +1,143 @@
+/**
+ * What may go into the backup: ONE allow-list builds each project's file, the file is judged against a strict schema, and a
+ * file that looks like it holds a token or a key is never produced.
+ */
+import { describe, expect, test } from 'bun:test';
+import {
+  BACKUP_ALLOWED_KEYS,
+  backupDocument,
+  backupFileName,
+  buildBackup,
+  expandPath,
+  looksSecret,
+  readBackupDocument,
+  tildePath,
+  backupYaml,
+} from '../../daemon/features/backup/files.ts';
+import { HOME, project } from '../support/backup-world.ts';
+
+const keysOf = (value: unknown, path: string[] = []): string[] => {
+  if (Array.isArray(value)) return value.flatMap(each => keysOf(each, path));
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.entries(value).flatMap(([key, inner]) => [[...path, key].join('.'), ...keysOf(inner, [...path, key])]);
+};
+
+describe('the allow-list', () => {
+  test('a rich project record produces only the listed keys', () => {
+    const rich = project({
+      accounts: ['github-4242'],
+      repos: [
+        {
+          path: '.',
+          remote: 'https://github.com/octo-fake/hello',
+          provider: 'github',
+          via: 'github-work',
+          checkouts: 2,
+          account: 'github-4242',
+        },
+      ],
+      extraRepos: [
+        {
+          path: `${HOME}/elsewhere/lib`,
+          commonDirectory: `${HOME}/elsewhere/lib/.git`,
+          addedAt: '2026-11-03T10:00:00.000Z',
+        },
+      ],
+      lastActivity: '2026-12-01T10:00:00.000Z',
+      git: { commonDirectory: `${HOME}/work/hello/.git` },
+    });
+    const document = backupDocument(
+      rich,
+      { defaults: { runtime: 'claude-main' }, setup: { completedAt: '2026-11-02T11:00:00.000Z' } } as never,
+      HOME,
+    );
+    const allowed = new Set<string>([
+      ...BACKUP_ALLOWED_KEYS.document,
+      ...BACKUP_ALLOWED_KEYS.project.map(key => `project.${key}`),
+      ...BACKUP_ALLOWED_KEYS.repo.map(key => `project.repos.${key}`),
+      ...BACKUP_ALLOWED_KEYS.extraRepo.map(key => `project.extraRepos.${key}`),
+      ...BACKUP_ALLOWED_KEYS.settings.map(key => `settings.${key}`),
+      ...BACKUP_ALLOWED_KEYS.defaults.map(key => `settings.defaults.${key}`),
+      ...BACKUP_ALLOWED_KEYS.setup.map(key => `settings.setup.${key}`),
+    ]);
+    const found = keysOf(document);
+    expect(found.length).toBeGreaterThan(10);
+    expect(found.filter(key => !allowed.has(key))).toEqual([]);
+    // What a project record holds that the backup must NOT carry.
+    for (const never of ['via', 'commonDirectory', '"git"', 'lastActivity', 'createdAt', 'source', 'addedAt'])
+      expect(JSON.stringify(document)).not.toContain(never);
+  });
+
+  test('a key a record gains later never reaches the file', () => {
+    const sneaky = { ...project(), token: 'ghp_ABCDEF0123456789', note: 'hello' } as never;
+    const text = backupYaml(backupDocument(sneaky, undefined, HOME));
+    expect(text).not.toContain('ghp_');
+    expect(text).not.toContain('token:');
+    expect(text).not.toContain('note:');
+  });
+
+  test('folders are written as ~/… under the home, and read back to the same folder', () => {
+    expect(tildePath(`${HOME}/work/hello`, HOME)).toBe('~/work/hello');
+    expect(tildePath('/srv/outside', HOME)).toBe('/srv/outside');
+    expect(expandPath('~/work/hello', HOME)).toBe(`${HOME}/work/hello`);
+    expect(expandPath('~/../etc', HOME)).toBeUndefined();
+    expect(expandPath('relative', HOME)).toBeUndefined();
+  });
+
+  test('the file is named <slug>-<id8> and reads back as the same document', () => {
+    const made = project({ name: 'My  Odd/Name!!' });
+    expect(backupFileName(made)).toBe('projects/my-odd-name-11111111.yaml');
+    const text = backupYaml(backupDocument(made, undefined, HOME));
+    expect(readBackupDocument(text)?.project).toMatchObject({
+      id: made.id,
+      name: 'My  Odd/Name!!',
+      folder: '~/work/hello',
+    });
+  });
+
+  test('a file that is not a backup document reads as nothing', () => {
+    expect(readBackupDocument('not: [valid')).toBeUndefined();
+    expect(readBackupDocument('format: 1\nproject:\n  id: nope\n')).toBeUndefined();
+    expect(
+      readBackupDocument(`format: 1\nproject:\n  id: ${project().id}\n  name: x\n  folder: ~/x\n  extra: 1\n`),
+    ).toBeUndefined();
+  });
+});
+
+describe('the secret-shape scan', () => {
+  test('names the shapes of a token or a key', () => {
+    for (const text of [
+      'ghp_abcdef',
+      'github_pat_11ABC',
+      'gho_abcdefgh1234',
+      'ghs_abcdefgh1234',
+      '-----BEGIN OPENSSH PRIVATE KEY-----',
+      'ssh-ed25519 AAAAC3',
+      'ssh-rsa AAAAB3',
+      'ecdsa-sha2-nistp256 AAAA',
+      'x: ${secret:NAME}',
+    ])
+      expect(looksSecret(text)).toBe(true);
+    expect(looksSecret('name: Hello\nfolder: ~/work/hello\n')).toBe(false);
+  });
+
+  test('refuses to build a set when a project name looks like a token, and says which file (never the match)', () => {
+    const built = buildBackup([{ project: project({ name: 'ghp_SECRETSECRETSECRET' }), settings: undefined }], HOME);
+    expect(built.ok).toBe(false);
+    if (!built.ok) {
+      expect(built.secretIn).toStartWith('projects/');
+      expect(built.secretIn).not.toContain('SECRET');
+    }
+  });
+
+  test('a normal set holds the marker, the README and one file per project, nothing else', () => {
+    const built = buildBackup([{ project: project(), settings: undefined }], HOME);
+    expect(built.ok).toBe(true);
+    if (built.ok)
+      expect([...built.files.keys()].sort()).toEqual([
+        '.ferretry-backup',
+        'README.md',
+        'projects/hello-world-11111111.yaml',
+      ]);
+  });
+});

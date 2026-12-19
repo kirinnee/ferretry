@@ -15,7 +15,8 @@ export type SnapshotExtent = 'screen' | 'history';
 
 /** What the route asks of the host: the ferret's pane text, scrubbed, or nothing when it has no live pane. */
 export interface PaneSnapshotSource {
-  capture(ferret: string, extent: SnapshotExtent): Promise<string | undefined>;
+  /** `ink` keeps the pane's SGR codes (dim, bold, colour) in the text, masked cell for cell; plain text drops them. */
+  capture(ferret: string, extent: SnapshotExtent, ink: boolean): Promise<string | undefined>;
 }
 
 /** What the route asks of Ferrets: whether the ferret is held, and its stored last screen (masked again by Ferrets). */
@@ -23,7 +24,8 @@ export type SnapshotFerrets = FerretDirectory & Pick<FerretsApi, 'lastSnapshot'>
 
 /**
  * `GET /v1/ferrets/:ferretId/snapshot` (today's `/v1/sessions/:sessionId/snapshot`, §1.4 word): the ferret's pane as
- * text. `scope` is validated and applies to a live capture only.
+ * text. `scope` is validated and applies to a live capture only; `ink=true` asks a live capture to keep the
+ * pane's SGR codes (a Console draws the dim suggested prompt dim), and any other answer is plain text.
  *
  * - `live=false` asks for the STORED last screen (the frame kept when the ferret stopped): `FerretsApi.lastSnapshot`,
  *   which masks it again with the Vault's values now and refuses a caller who may not touch the ferret.
@@ -45,6 +47,9 @@ export async function snapshotRoute(
   const scope = queryValue(call.request, 'scope');
   if (scope !== undefined && scope !== 'screen' && scope !== 'history')
     throw new ApiError(400, 'query parameter "scope" must be screen or history', 'invalid_query');
+  const ink = queryValue(call.request, 'ink');
+  if (ink !== undefined && ink !== 'true' && ink !== 'false')
+    throw new ApiError(400, 'query parameter "ink" must be true or false', 'invalid_query');
   await knownFerret(ferrets, id);
   const stored = async (): Promise<string | undefined> => await ferrets.lastSnapshot?.(id as FerretId, ferretOf(call));
   if (live === 'false') {
@@ -53,7 +58,7 @@ export async function snapshotRoute(
       throw new ApiError(409, `ferret ${id} has no stored last screen to read`, 'stored_snapshot_unavailable');
     return textResponse(kept);
   }
-  const text = await source.capture(id, scope ?? 'history');
+  const text = await source.capture(id, scope ?? 'history', ink === 'true');
   if (text !== undefined) return textResponse(text);
   const kept = await stored();
   if (kept === undefined)

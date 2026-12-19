@@ -12,7 +12,8 @@ import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { LOGIN_NAME, LoginFileSchema, type LoginChange, type LoginFile } from '../../../contract/index.ts';
 import { credentialIssues, credentialOf, type Credential } from '../shared/credential.ts';
 import { credentialHarnesses, credentialVariables, hasHalves } from '../shared/halves.ts';
-import { type HarnessKind, harnessKey } from '../shared/harness.ts';
+import { type HarnessKind, harnessKey, harnessKind } from '../shared/harness.ts';
+import { harnessName, harnessWords } from '../../../contract/harness-words.ts';
 import { storedEnvironmentIssue } from '../../../contract/secret-shape.ts';
 import { credentialFromPreset, presetLoginRefusal } from '../presets/login.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
@@ -29,7 +30,8 @@ const refuse = (message: string): never => {
 };
 
 /** The harness names a sentence uses. */
-const HARNESS_WORDS: Readonly<Record<HarnessKind, string>> = { claude: 'Claude Code', codex: 'Codex' };
+/** What a person reads for a stored harness word: "Claude Code". */
+const harnessWord = (kind: HarnessKind): string => harnessName(harnessKey(kind));
 
 /** One file an edit writes: the changed top-level keys (`undefined` removes a key), or the file removed. */
 type LoginWrite =
@@ -51,6 +53,8 @@ export interface LoginChangeFacts {
   readonly presets: readonly ProviderPreset[];
   /** The runtimes on each login, by name, when known. */
   readonly usedBy: (id: string) => readonly string[];
+  /** The runtimes Runtimes DERIVES from the login (no file names them): they go with it, and a removal does not wait for them. */
+  readonly derived?: (id: string) => readonly string[];
 }
 
 const ENVIRONMENT_CONSEQUENCE =
@@ -112,7 +116,7 @@ function assertLabelFree(
   if (label === undefined) return;
   for (const [other, file] of files) {
     if (other !== id && credentialOf(file).harness === harness && file.label === label) {
-      refuse(`another ${HARNESS_WORDS[harness]} login is already labelled ${label}; pick a different label`);
+      refuse(`another ${harnessWord(harness)} login is already labelled ${label}; pick a different label`);
     }
   }
 }
@@ -157,7 +161,7 @@ function addLogin(
   if (taken(change.id)) {
     refuse(`${change.id} is already a login on ${facts.machineName}. Use ${freeName(change.id, taken)}?`);
   }
-  const harness: HarnessKind = change.harness === 'claude-code' ? 'claude' : 'codex';
+  const harness: HarnessKind = harnessKind(change.harness);
   assertLabelFree(files, change.id, harness, change.label);
   const store = change.store ?? 'ferretry';
   const consequences: string[] = [];
@@ -176,16 +180,14 @@ function addLogin(
         cloudCredential: change.cloudCredential,
       });
       consequences.push(ENVIRONMENT_CONSEQUENCE);
-      summary = `Add a ${HARNESS_WORDS[harness]} login ${change.id} from its environment`;
+      summary = `Add a ${harnessWord(harness)} login ${change.id} from its environment`;
     } else {
       const preset = facts.presets.find(candidateId => candidateId.id === change.preset);
       if (preset === undefined) return refuse(`there is no preset ${change.preset} on ${facts.machineName}`);
       const input = {
         env,
         harness,
-        ...(change.halves === undefined
-          ? {}
-          : { halves: change.halves.map(half => (half === 'claude-code' ? 'claude' : 'codex')) }),
+        ...(change.halves === undefined ? {} : { halves: change.halves.map(harnessKind) }),
         ...(change.cloudCredential === undefined ? {} : { cloudCredential: change.cloudCredential }),
         ...(change.label === undefined ? {} : { label: change.label }),
       };
@@ -199,10 +201,10 @@ function addLogin(
       consequences.push(ENVIRONMENT_CONSEQUENCE);
       if (harnesses.length > 1) {
         consequences.push(
-          `One login, one secret: runtimes on it can run ${harnesses.map(name => HARNESS_WORDS[name]).join(' or ')}.`,
+          `One login, one secret: runtimes on it can run ${harnesses.map(name => harnessWord(name)).join(' or ')}.`,
         );
       }
-      summary = `Add a ${harnesses.map(name => HARNESS_WORDS[name]).join(' + ')} login ${change.id} from ${preset.label}`;
+      summary = `Add a ${harnesses.map(name => harnessWord(name)).join(' + ')} login ${change.id} from ${preset.label}`;
     }
   } else {
     if (change.preset !== undefined || change.env !== undefined || change.cloudCredential !== undefined) {
@@ -214,17 +216,17 @@ function addLogin(
         ([, file]) => credentialOf(file).harness === harness && file.store === 'host',
       )?.[0];
       if (existing !== undefined)
-        refuse(`${existing} is already your own ${HARNESS_WORDS[harness]} login on this machine`);
+        refuse(`${existing} is already your own ${harnessWord(harness)} login on this machine`);
     }
     candidate = present({ harness: change.harness, store, label: change.label });
     if (store === 'host') {
       consequences.push(
-        `It is your own ${HARNESS_WORDS[harness]} login, shared with ${harness === 'claude' ? 'claude' : 'codex'} in your terminal: signing in here signs that in too.`,
+        `It is your own ${harnessWord(harness)} login, shared with ${harnessWords(harnessKey(harness))?.commandWord ?? harness} in your terminal: signing in here signs that in too.`,
       );
-      summary = `Add your own ${HARNESS_WORDS[harness]} login as ${change.id}`;
+      summary = `Add your own ${harnessWord(harness)} login as ${change.id}`;
     } else {
       consequences.push('It starts as an empty login that needs sign-in.');
-      summary = `Add a ${HARNESS_WORDS[harness]} login ${change.id}`;
+      summary = `Add a ${harnessWord(harness)} login ${change.id}`;
     }
   }
   checked(change.id, candidate);
@@ -326,7 +328,7 @@ function changeEnvironment(
     const written = { ...credential[harness] } as Record<string, unknown>;
     if (Object.keys(half).length === 0) delete written.env;
     else written.env = half;
-    patch[harness === 'claude' ? 'claude' : 'codex'] = written;
+    patch[harness] = written;
   }
   const users = facts.usedBy(change.id);
   const candidate: Record<string, unknown> = { ...lowered(credential) };
@@ -382,6 +384,18 @@ export function deriveLoginChange(
         orphanedSecrets: [],
       };
     }
+    case 'login.auto-move':
+      return {
+        writes: [{ id: change.id, patch: { allowAutoMove: change.allowed ? true : undefined } }],
+        summary: `${change.allowed ? 'Allow' : 'Stop allowing'} automatic moves for login ${change.id}`,
+        consequences: change.allowed
+          ? [
+              'The Warden may move a ferret between this login and another one by itself, only when you marked both.',
+              'A change by anyone but you waits for your confirmation.',
+            ]
+          : ['The Warden asks you before moving a ferret to or from this login.'],
+        orphanedSecrets: [],
+      };
     case 'login.enable':
       return {
         writes: [{ id: change.id, patch: { disabled: undefined } }],
@@ -394,6 +408,13 @@ export function deriveLoginChange(
       // C10: a runtime on it would have nothing to launch with.
       if (users.length > 0) refuse(inUseSentence(users));
       const consequences: string[] = [];
+      const derived = facts.derived?.(change.id) ?? [];
+      if (derived.length > 0) {
+        const one = derived.length === 1;
+        consequences.push(
+          `The derived runtime${one ? '' : 's'} ${listed(derived)} disappear${one ? 's' : ''} with this login. Sessions on ${one ? 'it' : 'them'} cannot resume until you pick another runtime.`,
+        );
+      }
       const credential = credentialOf(file);
       if (file.store === 'host') {
         consequences.push(

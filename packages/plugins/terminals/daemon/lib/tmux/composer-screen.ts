@@ -55,13 +55,15 @@
 
 import { composerTransport, lonePasteOf, PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
 import type { ComposerInk } from './composer-ink.ts';
-import { paneShowsStartupWait } from './pane.ts';
+import { paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 
 /**
  * What tmux says beside a capture about the composer: where the cursor is, in the visible frame's own
  * coordinates, and — when the composer's rows were captured with attributes — how they are inked.
  */
 export interface ComposerCursor {
+  /** The registered harness's own reading; null refuses a legacy fallback. */
+  readonly reading?: ComposerReading | null;
   readonly x?: number | undefined;
   readonly y?: number | undefined;
   /** Whether the composer's glyphs are all dim (a placeholder) or not (input). Decides over the cursor. */
@@ -236,6 +238,7 @@ export function composerRows(visible: string): ComposerRows | undefined {
  * closer — which is also where Codex's footer begins, one blank row below the composer.
  */
 export function readComposer(visible: string, cursor: ComposerCursor = {}): ComposerReading | undefined {
+  if (cursor.reading !== undefined) return cursor.reading ?? undefined;
   const lines = visible.replaceAll('\r\n', '\n').split('\n');
   const at = lineIndexOfComposer(lines);
   if (at === undefined) return undefined;
@@ -480,8 +483,11 @@ export function paneHoldOf(visible: string, cursor: ComposerCursor, text: string
   if (composer !== undefined && composer.placeholder !== true) {
     // Under Codex's `Waiting for startup` line the drawn text is held by the HARNESS, which has taken it and
     // will send it when startup ends — its queue in effect, not an unsent composer that a nudge could key.
-    if (composerContains(composer.text, text)) return paneShowsStartupWait(visible) ? 'queue' : 'composer';
-    if (paste && composer.pasted) return paneShowsStartupWait(visible) ? 'queue' : 'composer';
+    // The same holds above an open structured-question form: Claude draws its queued message there as `❯ text`, and
+    // submits it when the form closes, so it is never read as typed-and-unsent.
+    const harnessHolds = paneShowsStartupWait(visible) || paneShowsQuestionForm(visible) !== undefined;
+    if (composerContains(composer.text, text)) return harnessHolds ? 'queue' : 'composer';
+    if (paste && composer.pasted) return harnessHolds ? 'queue' : 'composer';
   }
   const queue = readHarnessQueue(visible);
   if (queue.entries.some(entry => showsPayload(entry, text))) return 'queue';

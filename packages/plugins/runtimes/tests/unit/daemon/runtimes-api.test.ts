@@ -1,24 +1,81 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import type { KnownHarnessKey } from '@ferretry/core-ferrets/contract';
+import { THIRD_HARNESS_KEY } from '@ferretry/core-ferrets/contract/testing';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { ProfileFile, RuntimeFile } from '../../../contract/index.ts';
+import { stableSuffix } from '../../../daemon/lib/account/derived-runtimes.ts';
+import { runtimeStartAnswer } from '../../../daemon/lib/service/runtime-start-answer.ts';
+import { loginUsers } from '../../../daemon/lib/service/login-users.ts';
 import { createRuntimesApi, type RuntimesApiDeps } from '../../../daemon/lib/service/runtimes-api.ts';
 
 const NOW = Date.parse('2026-11-08T12:00:00Z');
 
+it('a configured default or renamed runtime refuses incompatible login metadata before any status read', async () => {
+  let reads = 0;
+  let configuredDefault: string | undefined = 'work';
+  const runtimes = createRuntimesApi({
+    runtimes: () =>
+      new Map([
+        ['work', { login: 'subscription', harness: 'opencode', profile: 'plain' }],
+        ['inferred', { login: 'subscription', profile: 'plain' }],
+        ['claude-default', { login: 'subscription', harness: 'opencode', profile: 'plain' }],
+      ]),
+    profiles: () => new Map(),
+    defaultSetting: () => configuredDefault,
+    harnesses: () => ['opencode'],
+    currentName: async name => (name === 'old' ? 'work' : undefined),
+    logins: {
+      launchRefusal: async () => 'subscription refused',
+      list: async () => {
+        reads++;
+        throw new Error('must not read status');
+      },
+    },
+    now: () => NOW,
+  });
+  should(await runtimes.default()).equal('work');
+  for (const name of ['work', 'old'])
+    should(await runtimes.resolve(name as never)).deepEqual({
+      ok: false,
+      refusal: 'not_signed_in',
+      sentence: 'subscription refused',
+    });
+  should(await runtimes.resolve('inferred' as never, 'opencode')).deepEqual({
+    ok: false,
+    refusal: 'not_signed_in',
+    sentence: 'subscription refused',
+  });
+  configuredDefault = undefined;
+  should(await runtimes.default()).equal('claude-default');
+  should(await runtimes.resolve(undefined)).deepEqual({
+    ok: false,
+    refusal: 'not_signed_in',
+    sentence: 'subscription refused',
+  });
+  should(reads).equal(0);
+});
+
 const runtimeFile = (over: Partial<RuntimeFile> = {}): RuntimeFile => ({
   login: 'main',
   profile: 'default',
-  agent: true,
   ...over,
 });
 
 /** The parts of a login view the runtimes read; the rest of the wire shape is not this module's. */
-const loginView = (over: { id?: string; harness?: HarnessKey; word?: string; disabled?: LoginView['disabled'] }) =>
+const loginView = (over: {
+  id?: string;
+  harness?: KnownHarnessKey;
+  harnesses?: readonly KnownHarnessKey[];
+  store?: string;
+  word?: string;
+  disabled?: LoginView['disabled'];
+}) =>
   ({
     id: over.id ?? 'main',
     harness: over.harness ?? 'claude-code',
+    harnesses: over.harnesses ?? [over.harness ?? 'claude-code'],
+    ...(over.store === undefined ? {} : { store: over.store }),
     status: { word: over.word ?? 'ready' },
     ...(over.disabled === undefined ? {} : { disabled: over.disabled }),
   }) as unknown as LoginView;
@@ -27,8 +84,14 @@ interface Rig {
   runtimes?: Record<string, RuntimeFile>;
   profiles?: readonly string[];
   defaultSetting?: string;
-  harnesses?: readonly HarnessKey[];
+  harnesses?: readonly KnownHarnessKey[];
   currentName?: RuntimesApiDeps['currentName'];
+  installed?: RuntimesApiDeps['installed'];
+  primeInstalled?: RuntimesApiDeps['primeInstalled'];
+  /** The ids of the environment logins whose templates Logins gives clean. */
+  templated?: readonly string[];
+  /** Logins cannot read the environment templates at all (the call throws). */
+  templatesThrow?: boolean;
   logins?: readonly LoginView[] | 'throws';
 }
 
@@ -39,6 +102,10 @@ const api = (rig: Rig = {}) =>
     defaultSetting: () => rig.defaultSetting,
     harnesses: () => rig.harnesses ?? ['claude-code', 'codex'],
     logins: {
+      environmentTemplates: async () => {
+        if (rig.templatesThrow === true) throw new Error('templates are unreadable');
+        return (rig.templated ?? []).map(id => ({ kind: 'templates', id, harness: 'claude-code' }) as never);
+      },
       list: async () => {
         if (rig.logins === 'throws') throw new Error('logins are down');
         return { logins: rig.logins ?? [loginView({})] } as unknown as Awaited<
@@ -48,13 +115,15 @@ const api = (rig: Rig = {}) =>
     },
     now: () => NOW,
     ...(rig.currentName === undefined ? {} : { currentName: rig.currentName }),
+    ...(rig.installed === undefined ? {} : { installed: rig.installed }),
+    ...(rig.primeInstalled === undefined ? {} : { primeInstalled: rig.primeInstalled }),
   });
 
 describe('createRuntimesApi — list and get', () => {
   it('should list runtimes by name with the harness their login drives and that they can launch', async () => {
     // Arrange
     const runtimes = api({
-      runtimes: { zed: runtimeFile(), 'claude-default': runtimeFile({ agent: false }) },
+      runtimes: { zed: runtimeFile(), 'claude-default': runtimeFile({}) },
     });
 
     // Act
@@ -68,8 +137,18 @@ describe('createRuntimesApi — list and get', () => {
       profile: 'default',
       launch: { available: true },
     });
-    should((await runtimes.get('zed' as never))?.agent).be.true();
     should(await runtimes.get('absent' as never)).be.undefined();
+  });
+
+  it("should carry the file's channel key on the summary, and nothing when the file says none", async () => {
+    // Act
+    const actual = await api({
+      runtimes: { typed: runtimeFile({ channel: 'typed' }), bare: runtimeFile() },
+    }).list();
+
+    // Assert
+    should(actual.find(summary => summary.id === 'typed')?.channel).equal('typed');
+    should(actual.find(summary => summary.id === 'bare')).not.have.property('channel');
   });
 
   it('should prefer the harness a runtime file names over its login', async () => {
@@ -160,21 +239,43 @@ describe('createRuntimesApi — why a start cannot happen', () => {
 });
 
 describe('createRuntimesApi — default runtime', () => {
+  it('keeps a saved derived default while its login is ready', async () => {
+    should(
+      await api({ runtimes: {}, logins: [loginView({ id: 'derived' })], defaultSetting: 'derived' }).default(),
+    ).equal('derived');
+  });
   it('should use the named default over everything', async () => {
-    should(await api({ defaultSetting: 'zed' }).default()).equal('zed');
+    should(
+      await api({ defaultSetting: 'zed', runtimes: { zed: runtimeFile(), 'claude-default': runtimeFile() } }).default(),
+    ).equal('zed');
   });
 
-  it('should fall back to claude-default only when it is an agent runtime', async () => {
+  it('should read a saved default that is no longer a runtime as unset (2 logins, the saved one needs sign-in)', async () => {
+    // Arrange — "claude-out" was a derived runtime; its login now needs sign-in, so nothing derives it any more.
+    const logins = [loginView({ id: 'claude-two' }), loginView({ id: 'claude-out', word: 'needs_sign_in' })];
+
+    // Act
+    const actual = await api({ runtimes: {}, logins, defaultSetting: 'claude-out' }).default();
+
+    // Assert — the first runtime that can start, not the dangling name
+    should(actual).equal('claude-two');
+  });
+
+  it('should fall back to claude-default, else the first runtime that can launch, else nothing', async () => {
     should(await api().default()).equal('claude-default');
-    should(await api({ runtimes: { 'claude-default': runtimeFile({ agent: false }) } }).default()).be.undefined();
-    should(await api({ runtimes: {} }).default()).be.undefined();
+    // No runtime file: the ready login's own runtime is the default.
+    should(await api({ runtimes: {} }).default()).equal('main');
+    should(await api({ runtimes: {}, logins: [] }).default()).be.undefined();
+  });
+  it('skips an implicit fallback whose missing login cannot identify its harness', async () => {
+    should(await api({ runtimes: { 'claude-default': runtimeFile({ login: 'missing' }) } }).default()).equal('main');
   });
 });
 
 describe('createRuntimesApi — resolve', () => {
   it('should refuse with unknown when nothing is named and the machine has no default', async () => {
     // Act
-    const actual = await api({ runtimes: {} }).resolve(undefined);
+    const actual = await api({ runtimes: {}, logins: [] }).resolve(undefined);
 
     // Assert
     should(actual).deepEqual({
@@ -279,5 +380,242 @@ describe('createRuntimesApi — resolve', () => {
       refusal: 'not_signed_in',
       sentence: 'claude-code is not on this machine',
     });
+  });
+});
+
+describe('createRuntimesApi — adding an account makes its runtime (runtimes plan U3)', () => {
+  it('should list a runtime for a login the moment it is added, named after it, on the profile of its harness', async () => {
+    // Arrange — the same files, read before and after a login is added
+    const before = api({ runtimes: {}, logins: [loginView({ id: 'atomi' })] });
+    const after = api({
+      runtimes: {},
+      logins: [
+        loginView({ id: 'atomi' }),
+        loginView({ id: 'kimi', store: 'environment', harnesses: ['claude-code', 'codex'] }),
+      ],
+      templated: ['kimi'],
+    });
+
+    // Act
+    const [listedBefore, listedAfter] = [await before.list(), await after.list()];
+
+    // Assert — nothing was written: the files are empty both times
+    should(listedBefore.map(summary => summary.id)).deepEqual(['atomi']);
+    should(listedAfter.map(summary => summary.id)).deepEqual(['atomi', 'kimi']);
+    should(listedAfter[1]).containDeep({ login: 'kimi', profile: 'ferretry-claude', harness: 'claude-code' });
+  });
+
+  it('should name a clashing login by its id and a suffix of that id alone, the same on every read in any order', async () => {
+    // Arrange — the owner already has a runtime called "work" on another login
+    const runtimes = { work: runtimeFile({ login: 'other' }) };
+    const logins = [loginView({ id: 'other' }), loginView({ id: 'work' })];
+    const clashing = `work-${stableSuffix('work')}`;
+
+    // Act
+    const first = await api({ runtimes, logins }).list();
+    const second = await api({ runtimes, logins: [...logins].reverse() }).list();
+
+    // Assert
+    should(first.map(summary => summary.id)).deepEqual(second.map(summary => summary.id));
+    should(first.map(summary => summary.id).toSorted()).deepEqual(['work', clashing].toSorted());
+    should(first.find(summary => summary.id === clashing)?.login).equal('work');
+  });
+
+  it('should never re-point a name when another login is deleted: the survivors keep their names, the deleted one is not found', async () => {
+    // Arrange — logins work and work-2, and an owner runtime "work" that clashes with the first
+    const runtimes = { work: runtimeFile({ login: 'other' }) };
+    const other = loginView({ id: 'other' });
+    const [work, work2] = [loginView({ id: 'work' }), loginView({ id: 'work-2' })];
+    const clashing = `work-${stableSuffix('work')}`;
+    const before = api({ runtimes, logins: [other, work, work2] });
+    const after = api({ runtimes, logins: [other, work2] });
+
+    // Act
+    const resolvedBefore = await before.resolve(clashing as never);
+    const resolvedAfter = await after.resolve(clashing as never);
+    const survivor = await after.resolve('work-2' as never);
+
+    // Assert — the saved name found login work, then finds nothing (never login work-2)
+    should(resolvedBefore.ok).be.true();
+    if (resolvedBefore.ok) should(resolvedBefore.runtime.login).equal('work');
+    should(resolvedAfter).containDeep({ ok: false, refusal: 'unknown' });
+    should(survivor.ok).be.true();
+    if (survivor.ok) should(survivor.runtime.login).equal('work-2');
+  });
+
+  it('should say a ready login with no runtime file is used by its derived runtime, and one that is not ready by none', async () => {
+    // Arrange — the files hold no runtime; one login is ready, one needs sign-in (so derives none)
+    const logins = [
+      loginView({ id: 'claude-you' }),
+      loginView({ id: 'codex-you', harness: 'codex', word: 'needs_sign_in' }),
+    ];
+    const rig = api({ runtimes: {}, logins });
+    const users = loginUsers(
+      () => new Map(),
+      undefined,
+      async handed => await rig.listFor(handed),
+    );
+
+    // Act
+    const shown = await users.listed?.(logins);
+
+    // Assert — the same names `list` (runtime ls) gives; a removal's `of` still names only files
+    should((await rig.list()).map(summary => summary.id)).deepEqual(['claude-you']);
+    should(shown).deepEqual({ 'claude-you': ['claude-you'], 'codex-you': [] });
+    should(await users.of('claude-you')).deepEqual([]);
+  });
+
+  it('should mark a resolution derived only when no runtime file holds the name', async () => {
+    // Arrange — `claude-you` is derived from its ready login; `play` is a file
+    const rig = api({
+      runtimes: { play: runtimeFile({ login: 'other' }) },
+      logins: [loginView({ id: 'claude-you' }), loginView({ id: 'other' })],
+    });
+
+    // Act
+    const derived = await rig.resolve('claude-you' as never);
+    const file = await rig.resolve('play' as never);
+
+    // Assert
+    should(derived.ok && derived.derived).equal(true);
+    should(file.ok && file.derived).equal(undefined);
+  });
+
+  it('should look the harness commands up before it reads which are installed', async () => {
+    // Arrange — nothing is installed until the lookup is made, as on a daemon that has read no catalogue yet
+    let looked = false;
+    const rig = api({
+      runtimes: {},
+      logins: [loginView({ id: 'claude-you' })],
+      installed: () => (looked ? ['claude'] : []),
+      primeInstalled: async () => {
+        looked = true;
+      },
+    });
+
+    // Act / Assert
+    should((await rig.list()).map(summary => summary.id)).deepEqual(['claude-you']);
+  });
+
+  it('should run a login that drives both CLIs on the first one installed here', async () => {
+    // Arrange
+    const both = loginView({ id: 'gateway', store: 'environment', harnesses: ['claude-code', 'codex'] });
+
+    // Act
+    const codexOnly = await api({
+      runtimes: {},
+      logins: [both],
+      templated: ['gateway'],
+      installed: () => ['codex'],
+    }).list();
+    const none = await api({ runtimes: {}, logins: [both], templated: ['gateway'], installed: () => [] }).list();
+
+    // Assert
+    should(codexOnly[0]).containDeep({ id: 'gateway', harness: 'codex', profile: 'ferretry-codex' });
+    // Nothing installed: no runtime for it at all (the login stays, and needs the CLI)
+    should(none).deepEqual([]);
+  });
+});
+
+describe('createRuntimesApi — an environment login Logins withheld', () => {
+  it('should not list a runtime for it: it would stand in for variables nobody read', async () => {
+    // Arrange — a key login whose file is not a clean, checked version (no templates for it)
+    const key = loginView({ id: 'kimi', store: 'environment' });
+
+    // Act
+    const actual = await api({ runtimes: {}, logins: [key], templated: [] }).list();
+
+    // Assert
+    should(actual).deepEqual([]);
+  });
+
+  it('should list no runtime for it, and not fail, when Logins cannot read the templates at all', async () => {
+    // Arrange — the same key login, but the template read itself throws
+    const key = loginView({ id: 'kimi', store: 'environment' });
+
+    // Act
+    const actual = await api({ runtimes: {}, logins: [key], templatesThrow: true }).list();
+
+    // Assert
+    should(actual).deepEqual([]);
+  });
+});
+
+describe('createRuntimesApi — a login whose CLI is not installed', () => {
+  it('should list NO runtime for a Claude-only key login when only Codex is installed', async () => {
+    // Arrange
+    const key = loginView({ id: 'kimi', store: 'environment' });
+
+    // Act
+    const actual = await api({ runtimes: {}, logins: [key], templated: ['kimi'], installed: () => ['codex'] }).list();
+    const launchable = await api({
+      runtimes: {},
+      logins: [key],
+      templated: ['kimi'],
+      installed: () => ['claude'],
+    }).list();
+
+    // Assert
+    should(actual).deepEqual([]);
+    should(launchable.map(summary => summary.id)).deepEqual(['kimi']);
+  });
+});
+
+describe('createRuntimesApi — a harness Runtimes has no behaviour for (runtimes plan U4b)', () => {
+  it('should refuse a runtime on the fake third harness by name, even though that harness is installed', async () => {
+    // Arrange: the third harness is on this machine (Ferrets lists it) and its login is ready.
+    const third = THIRD_HARNESS_KEY as KnownHarnessKey;
+    const runtimes = api({
+      runtimes: { third: runtimeFile({ login: 'third-login' }) },
+      logins: [loginView({ id: 'third-login', harness: third })],
+      harnesses: [third, 'claude-code', 'codex'],
+    });
+
+    // Act
+    const actual = await runtimes.get('third' as never);
+
+    // Assert: the sentence is the one refusal, never "not on this machine" and never a launch.
+    should(actual?.launch).deepEqual({ available: false, reason: `${third} is not supported here` });
+  });
+
+  it('should never pick the fake third harness as the default runtime, nor read it as Claude', async () => {
+    // Arrange
+    const third = THIRD_HARNESS_KEY as KnownHarnessKey;
+    const runtimes = api({
+      runtimes: { a: runtimeFile({ login: 'third-login' }), b: runtimeFile() },
+      logins: [loginView({ id: 'third-login', harness: third }), loginView({ id: 'main' })],
+      harnesses: [third, 'claude-code', 'codex'],
+    });
+
+    // Act
+    const actual = await runtimes.list();
+
+    // Assert
+    should(actual.find(summary => summary.id === 'a')?.harness).equal(third);
+    should(actual.find(summary => summary.id === 'a')?.launch.available).be.false();
+    should(actual.find(summary => summary.id === 'b')?.launch.available).be.true();
+  });
+});
+
+describe('runtime.start for a harness Runtimes has no behaviour for (runtimes plan U4b)', () => {
+  it('should answer a start on the fake third harness with the one refusal, and start nothing', async () => {
+    // Arrange
+    const third = THIRD_HARNESS_KEY as KnownHarnessKey;
+    const runtimes = api({
+      runtimes: { third: runtimeFile({ login: 'third-login' }) },
+      logins: [loginView({ id: 'third-login', harness: third })],
+      harnesses: [third, 'claude-code', 'codex'],
+    });
+    const answer = runtimeStartAnswer({
+      logins: { list: async () => ({ logins: [loginView({ id: 'third-login', harness: third })] }) as never },
+      resolve: (id: never) => runtimes.resolve(id),
+    } as never);
+
+    // Act
+    const actual = await answer.resolve('third');
+
+    // Assert
+    should(actual.ok).be.false();
+    should(actual.ok === false ? actual.sentence : '').containEql(`${third} is not supported here`);
   });
 });

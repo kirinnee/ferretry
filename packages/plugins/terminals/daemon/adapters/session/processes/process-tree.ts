@@ -168,7 +168,10 @@ export class PsProcessTree implements ProcessTreePort {
 
   async tree(rootPid: number): Promise<ProcessTreeRead> {
     try {
-      const read = await this.spawn.run(this.psExecutable, PS_DETAIL_ARGUMENTS, { env: { LC_ALL: 'C', TZ: 'UTC0' } });
+      const read = await this.spawn.run(this.psExecutable, PS_DETAIL_ARGUMENTS, {
+        env: { LC_ALL: 'C', TZ: 'UTC0' },
+        maxBytes: 8 * 1024 * 1024,
+      });
       const { stdout } = read;
       const code = read.exitCode;
       if (code !== 0) return { kind: 'unavailable', reason: `ps exited ${String(code ?? read.signal)}.` };

@@ -16,7 +16,7 @@ import type { ProviderPresetView } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { readLogins } from '../lib/logins-api.ts';
-import { type HarnessKind, suggestLoginId } from '../lib/logins-view.ts';
+import { type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
@@ -81,16 +81,33 @@ export interface QuickKeyFormProps {
   readonly onCancel: () => void;
   /** Open today's full form for this provider. */
   readonly onMore: () => void;
+  /** The tool the panel is locked to: the login is made for it and the form never asks which. */
+  readonly lock?: HarnessKind;
+  /** Keys for a tool that spends the login by its provider variables: every half, and no "Use it with" picker. */
+  readonly spenderTool?: boolean;
 }
 
-export function QuickKeyForm({ client, preset, variable, onAdded, onCancel, onMore }: QuickKeyFormProps) {
+export function QuickKeyForm({
+  client,
+  preset,
+  variable,
+  onAdded,
+  onCancel,
+  onMore,
+  lock,
+  spenderTool,
+}: QuickKeyFormProps) {
   const changes = useLoginChanges(client);
   const name = secretName(variable);
   const harnesses = quickHarnesses(preset, variable);
   const [chosen, setChosen] = useState<HarnessKind | undefined>(undefined);
-  const several = harnesses.length > 1;
+  const several = harnesses.length > 1 && spenderTool !== true;
   const harness: HarnessKind =
-    chosen !== undefined && harnesses.includes(chosen) ? chosen : (harnesses[0] ?? preset.harness);
+    lock !== undefined && harnesses.includes(lock)
+      ? lock
+      : chosen !== undefined && harnesses.includes(chosen)
+        ? chosen
+        : (harnesses[0] ?? preset.harness);
   /** The key lives only in the field's own value: read from here on submit, never held in React state. */
   const field = useSecretField();
   const inputId = useId();
@@ -111,15 +128,15 @@ export function QuickKeyForm({ client, preset, variable, onAdded, onCancel, onMo
       changes.refuse(refusalSentence(error));
       return;
     }
-    const id = suggestLoginId(harness, preset.id, taken);
+    const id = suggestLoginId(loginKindOf(harness, preset), preset.id, taken);
     const result = await changes.apply({
       kind: 'login.add',
       id,
-      harness,
+      harness: loginKindOf(harness, preset),
       store: 'environment',
       preset: preset.id,
       env: loginEnvironment(preset, variable, several ? harness : undefined),
-      ...(several ? { halves: [harness] } : {}),
+      ...(several || (lock !== undefined && spenderTool !== true) ? { halves: [harness] } : {}),
     });
     if (result.kind === 'applied') onAdded(id);
   };
@@ -182,7 +199,7 @@ export function QuickKeyForm({ client, preset, variable, onAdded, onCancel, onMo
 
   return (
     <div className="flex flex-col gap-4" data-quick-key-form={preset.id}>
-      {several ? (
+      {several && lock === undefined ? (
         <div data-quick-key-harness="">
           <HarnessChoice
             label="Use it with"

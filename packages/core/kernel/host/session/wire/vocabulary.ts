@@ -133,27 +133,36 @@ function jsonUnitBytes(unit: number): number {
  * An empty body is one empty part, so every request and answer has at least one record.
  */
 export function partitionTunnelBody(body: string, budgetBytes: number): readonly string[] {
-  if (budgetBytes < 12) throw new Error('a tunnel record must leave room for at least one escaped character pair');
   const parts: string[] = [];
   let start = 0;
+  do {
+    const end = tunnelPartEnd(body, start, budgetBytes);
+    parts.push(body.slice(start, end));
+    start = end;
+  } while (start < body.length);
+  return parts;
+}
+
+/**
+ * Where ONE part of a body ends: the largest index after `start` whose escaped UTF-8 size stays within
+ * `budgetBytes`, never inside a surrogate pair. A body that ends first ends the part (`body.length`).
+ * {@link partitionTunnelBody} is this called until the body is used up; a sender that chooses each part's
+ * size when it cuts it (the session layer, per its own measured link) calls it one part at a time.
+ */
+export function tunnelPartEnd(body: string, start: number, budgetBytes: number): number {
+  if (budgetBytes < 12) throw new Error('a tunnel record must leave room for at least one escaped character pair');
   let used = 0;
-  let index = 0;
+  let index = start;
   while (index < body.length) {
     const unit = body.charCodeAt(index);
     const next = body.charCodeAt(index + 1);
     const paired = unit >= 0xd800 && unit <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
-    const width = paired ? 2 : 1;
     const cost = paired ? 4 : jsonUnitBytes(unit);
-    if (used + cost > budgetBytes) {
-      parts.push(body.slice(start, index));
-      start = index;
-      used = 0;
-    }
+    if (used + cost > budgetBytes) return index;
     used += cost;
-    index += width;
+    index += paired ? 2 : 1;
   }
-  parts.push(body.slice(start));
-  return parts;
+  return body.length;
 }
 
 /**

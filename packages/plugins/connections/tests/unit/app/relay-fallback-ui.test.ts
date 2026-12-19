@@ -37,7 +37,7 @@ test('the selector offers the unchosen Default AND a strict "Relay only" as two 
     }),
   );
   expect(html).toContain('data-carrier-preference="default"');
-  expect(html).toContain('Relay (default)');
+  expect(html).toContain('Default (tunnel, then relay)');
   expect(html).toContain('uses the direct connection it was paired over');
   expect(html).toContain('data-carrier-preference-option="relay"');
   expect(html).toContain('Relay only');
@@ -63,11 +63,15 @@ test('a chosen Relay only shows as Relay only, not as the Default', () => {
 
 test('the card says the direct connection stands in for the relay, only while it does', () => {
   const choice = chooseConnection([{ method: direct, reachable: true }]);
-  const said = renderToStaticMarkup(
+  const card = render(
     createElement(ActiveCarrierCard, { choice, relayAdvertised: true, relayFallback: RELAY_FALLBACK_LINE }),
   );
-  expect(said).toContain('data-relay-fallback=""');
-  expect(said).toContain(RELAY_FALLBACK_LINE);
+  // Collapsed (one line), the frame's status line tells it; the card tells it once its details are open.
+  expect(times(card.toJSON())).toBe(0);
+  run(() => card.root.findByProps({ 'data-connection-details-toggle': '' }).props.onClick());
+  expect(times(card.toJSON())).toBe(1);
+  expect(JSON.stringify(card.toJSON())).toContain('data-relay-fallback');
+  run(() => card.unmount());
   const quiet = renderToStaticMarkup(createElement(ActiveCarrierCard, { choice, relayAdvertised: true }));
   expect(quiet).not.toContain('data-relay-fallback');
 });
@@ -124,11 +128,16 @@ test('on one screen the line is told ONCE: the card says it, the frame’s statu
   // Another screen (no card): the frame's line is the only telling.
   const alone = render(watcher);
   expect(times(alone.toJSON())).toBe(1);
-  // The Connection screen: the card and the frame's line together say it once.
+  // The Connection screen with the card COLLAPSED (its first state: one line): the card says nothing of it, so the
+  // frame's line still tells it, once, and the card's own copy waits behind "Details".
   const both = render(createElement('div', null, watcher, card));
   expect(times(both.toJSON())).toBe(1);
-  // While that card is up, the frame's own line (a second mount) stays quiet; once the card goes, it speaks again.
+  expect(times(alone.toJSON())).toBe(1);
+  // Open the details: the card says it and the frame's own line (a second mount) stays quiet. Together still once.
+  run(() => both.root.findByProps({ 'data-connection-details-toggle': '' }).props.onClick());
+  expect(times(both.toJSON())).toBe(1);
   expect(times(alone.toJSON())).toBe(0);
+  // Once the card goes, the frame's line speaks again.
   run(() => both.unmount());
   expect(times(alone.toJSON())).toBe(1);
   // The card of ANOTHER machine does not silence this machine's line.

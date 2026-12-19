@@ -21,6 +21,7 @@ import { HoldRegistry } from '../../../../daemon/lib/secrets/output-guard.ts';
 import { maskGrid, maskLines, VaultRedaction } from '../../../../daemon/lib/secrets/read-scope.ts';
 import { SecretDirectory } from '../../../../daemon/lib/secrets/vault.ts';
 import { SecretStoreError } from '../../../../daemon/lib/secrets/types.ts';
+import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 
 import { coverageOf } from '../../../../daemon/lib/secrets/policy.ts';
 import { counted, dense, PIN, source } from './read-scope-fixtures.ts';
@@ -31,7 +32,69 @@ import { counted, dense, PIN, source } from './read-scope-fixtures.ts';
 
 const TOKEN = 'sk-live-0123456789';
 
+describe('the read-scoped redaction: what a verdict about some bytes may rest on', () => {
+  const fingerprintOf = async (values: Record<string, string>): Promise<string | undefined> =>
+    await new VaultRedaction(source(values)).read(scope => scope.fingerprint?.());
+
+  it('should name the same set of values the same way, whatever their names or order', async () => {
+    // Arrange + Act
+    const one = await fingerprintOf({ A: 'first-value-0123', B: 'second-value-4567' });
+    const again = await fingerprintOf({ B: 'second-value-4567', A: 'first-value-0123' });
+    const renamed = await fingerprintOf({ X: 'first-value-0123', Y: 'second-value-4567' });
+
+    // Assert
+    should(one).be.a.String();
+    should(again).eql(one);
+    should(renamed).eql(one);
+  });
+
+  it('should name a different set differently: a value added, removed, or changed by one character', async () => {
+    // Arrange
+    const base = await fingerprintOf({ A: 'first-value-0123' });
+
+    // Act + Assert
+    should(await fingerprintOf({ A: 'first-value-0123', B: 'second-value-4567' })).not.eql(base);
+    should(await fingerprintOf({})).not.eql(base);
+    should(await fingerprintOf({ A: 'first-value-0124' })).not.eql(base);
+    // two values are not the one value spelled with the other's text in between
+    should(await fingerprintOf({ A: 'ab', B: 'c' })).not.eql(await fingerprintOf({ A: 'a', B: 'bc' }));
+  });
+
+  it('should hold no value in what it names, and refuse once the read that made it has ended', async () => {
+    // Arrange
+    const redaction = new VaultRedaction(source({ TOKEN }));
+    let scope: Parameters<Parameters<VaultRedaction['read']>[0]>[0] | undefined;
+
+    // Act
+    const digest = await redaction.read(opened => {
+      scope = opened;
+      return opened.fingerprint?.();
+    });
+
+    // Assert
+    should(digest).be.a.String();
+    should(digest as string).not.containEql(TOKEN);
+    should(() => scope?.fingerprint?.()).throw();
+  });
+});
+
 describe('the read-scoped redaction', () => {
+  it('V-B37 filters individual short values for media without weakening ordinary masking or credentials', async () => {
+    const values = new EphemeralValues({ now: () => 1_000_000 });
+    values.hold('synthetic-session', 'x', 'synthetic-short');
+    const credential = 'xxxx***x-synthetic-credential';
+    values.hold('synthetic-session', credential, 'synthetic-credential');
+    const redaction = new VaultRedaction(source({ TOKEN }), scrub => values.compose(scrub));
+    await redaction.read(scope => {
+      const short = 'x'.repeat(32);
+      should(scope.lines([short], 8)[0] === short).be.true();
+      should(scope.lines([short])[0] === '*'.repeat(short.length)).be.true();
+      should(scope.lines([credential], 8)[0] === '*'.repeat(credential.length)).be.true();
+      should(scope.lines([TOKEN], 8)[0] === '*'.repeat(TOKEN.length)).be.true();
+      should(scope.lines([TOKEN.slice(0, -1)], 8)[0] === TOKEN.slice(0, -1)).be.true();
+    });
+  });
+
   it('S15 S18 an operator read is masked: a known value reads as [redacted:NAME]', async () => {
     // Arrange
     const redaction = new VaultRedaction(source({ TOKEN }));
@@ -231,6 +294,10 @@ describe('what the types refuse', () => {
     const uses = [...composition.matchAll(/(?<![.\w'"/-])vault(?![\w-])(?!\s*:)/gu)].length - 1; // minus its declaration
     const holders = {
       redactor: /combinedValues\(\s*vault\b/u,
+      // The separate durable redactor excludes memory-only staging values from the index; live reads keep them.
+      'durable index redactor': /durableMasks\s*=\s*combinedValues\(\s*vault\b/u,
+      // The saved-values view an index is made under: the vault's matches and its durable identity, never a value.
+      'saved-values view': /savedRedaction\(\s*durableMasks,\s*\{\s*vault\b/u,
       'use executor': /new\s+SecretUseService\(\s*vault\b/u,
       'outbound provider authorizer': /new\s+OutboundProviderAuthorizer\(\s*vault\b/u,
       'secret export': /new\s+SecretExportService\(\{[^}]*\bvault\b[^}]*\}\)/u,

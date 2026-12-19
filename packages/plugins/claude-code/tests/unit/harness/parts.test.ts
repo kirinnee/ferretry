@@ -12,16 +12,19 @@ import { CLAUDE_PARTS } from '../../../daemon/harness/parts/list.ts';
 /**
  * Every member of `Harness` the Claude Code harness serves, and the ONE part that serves it. A member in two parts, a
  * member in none, or a part that grows one this table does not name fails here; the members `Harness` offers that Claude
- * Code deliberately does not (`fork`, `inject`, ...) are listed so a new one is a decision, not an accident.
+ * Code deliberately does not (`inject`, ...) are listed so a new one is a decision, not an accident.
  */
 const SERVED = {
   deliverPart: ['deliver'],
   dialogsPart: ['dialogs'],
+  draftPart: ['replyDraft'],
+  forkPart: ['fork'],
   historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation'],
   homePart: ['homeFor', 'prepareHome'],
-  identityPart: ['accepts', 'key', 'turnStop'],
+  identityPart: ['accepts', 'facts', 'key', 'turnStop'],
   launchSettingsPart: ['launchSettings'],
-  lifecyclePart: ['discover', 'resume', 'start', 'stop', 'update'],
+  lifecyclePart: ['autoLaunchRefusal', 'discover', 'resume', 'start', 'stop', 'update'],
+  relocationPart: ['packConversation', 'unpackConversation'],
   runtimeSwitchPart: ['runtimeSwitch'],
   transcriptPart: ['transcript', 'transcriptBytes', 'transcriptStamp', 'transcriptTail'],
   usagePart: ['usage'],
@@ -29,12 +32,18 @@ const SERVED = {
 
 /** What `Harness` declares and Claude Code does not serve (its own conversation naming, no protocol send, no move). */
 const NOT_SERVED = [
+  'screenReader',
+  // Claude Code has one route (a pane), so it never picks a runner per runtime.
+  'runnerFor',
   'adoptConversation',
   'exportConversation',
-  'fork',
   'inject',
   'provedConversation',
+  'runner',
+  'runtime',
   'startFailure',
+  'stagesRelaunch',
+  'subscriptionRefusal',
 ] as const satisfies readonly (keyof Harness)[];
 
 const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;
@@ -63,13 +72,17 @@ describe('the Claude harness parts', () => {
   it('keeps every member of Harness either served or deliberately left out', () => {
     const served = new Set<string>(Object.values(SERVED).flat());
     const ABSENT: Record<keyof Harness, true> = {
+      screenReader: true,
       accepts: true,
+      autoLaunchRefusal: true,
       adoptConversation: true,
       conversations: true,
       deliver: true,
       dialogs: true,
       discover: true,
       exportConversation: true,
+      packConversation: true,
+      facts: true,
       fork: true,
       hasConversation: true,
       historySources: true,
@@ -81,16 +94,23 @@ describe('the Claude harness parts', () => {
       prepareHome: true,
       provedConversation: true,
       resume: true,
+      runner: true,
+      runnerFor: true,
+      runtime: true,
       runtimeSwitch: true,
       start: true,
       startFailure: true,
+      stagesRelaunch: true,
       stop: true,
+      subscriptionRefusal: true,
       transcript: true,
       transcriptBytes: true,
       transcriptStamp: true,
       transcriptTail: true,
+      replyDraft: true,
       turnStop: true,
       update: true,
+      unpackConversation: true,
       usage: true,
     };
     const unsaid = Object.keys(ABSENT).filter(

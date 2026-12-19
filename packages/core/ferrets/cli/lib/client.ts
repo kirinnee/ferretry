@@ -1,9 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type CauseRecord, CausesAnswerSchema } from '../../contract/causes.ts';
 import { z } from 'zod';
 import {
+  type FerretLiveRead,
+  FerretLiveReadSchema,
   type FerretSummary,
   FerretSummarySchema,
+  type FyEvent,
+  FyEventListSchema,
   SubtreeViewSchema,
   type SubtreeView,
   type RestartCancelResult,
@@ -12,10 +17,19 @@ import {
   type RestartStatus,
   startFingerprintText,
 } from '../../contract/index.ts';
+import { EVENT_PAGE } from './events/ports.ts';
 import type { IRestartGateway } from './restart/ports.ts';
 import type { ListedFerret } from './session/display.ts';
 import type { PinnedView, ISessionPinGateway } from './session/pin-agent.ts';
-import type { ISessionApi, RenameChange, SignalAnswer, SignalKind, SignalOptions, StartBody } from './session/ports.ts';
+import type {
+  ISessionApi,
+  RenameChange,
+  SignalAnswer,
+  SignalKind,
+  SignalOptions,
+  StartAnswer,
+  StartBody,
+} from './session/ports.ts';
 import type { ISessionSubtree } from './session/subtree-controller.ts';
 import type { CredentialRevoked, ISessionCredentialGateway } from './session/revoke-credential.ts';
 import type { IStopSessionGateway } from './stop/types.ts';
@@ -32,6 +46,10 @@ export const FERRET_ROUTES = {
   /** The STORED last screen (`FerretsApi.lastSnapshot`): gated, and masked again on every read. */
   lastScreen: 'GET /v1/ferrets/:ferretId/last-screen',
   get: 'GET /v1/ferrets/:ferretId',
+  events: 'GET /v1/ferrets/:ferretId/events',
+  live: 'GET /v1/ferrets/:ferretId/live',
+  /** Who started, stopped and revived a ferret and why. */
+  causes: 'GET /v1/ferrets/:ferretId/causes',
   start: 'POST /v1/ferrets',
   recoverStart: 'GET /v1/ferrets/by-request/:requestId',
   stop: 'POST /v1/ferrets/:ferretId/stop',
@@ -138,6 +156,32 @@ export class ClientSessionApi
   }
 
   /**
+   * The journal events after sequence `after`, paged to the end (the daemon holds a page to 1,000). `signal` ends the
+   * wait for an answer as `get` does.
+   */
+  async eventsAfter(reference: string, after: number, signal?: AbortSignal): Promise<readonly FyEvent[]> {
+    const events: FyEvent[] = [];
+    let cursor = after;
+    for (;;) {
+      const page = await this.eventsPage(reference, cursor, EVENT_PAGE, signal);
+      events.push(...page);
+      const last = page.at(-1);
+      if (last === undefined || page.length < EVENT_PAGE) return events;
+      cursor = last.sequence;
+    }
+  }
+
+  /** ONE page of the journal: the events after sequence `after`, at most `limit` (the daemon holds a page to 1,000). */
+  async eventsPage(reference: string, after: number, limit: number, signal?: AbortSignal): Promise<readonly FyEvent[]> {
+    const call = this.client.call<unknown>(FERRET_ROUTES.events, {
+      ...at(reference),
+      query: { after: String(after), limit: String(limit) },
+      quiet: true,
+    });
+    return FyEventListSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
+  }
+
+  /**
    * The ferret's STORED last screen, through the gated and re-masked read (`live=false`), or `undefined` when there is
    * none, the caller may not read it or the route is not there: a ferret's last words are a courtesy, never a failure.
    */
@@ -149,6 +193,24 @@ export class ClientSessionApi
     return parsed.success ? parsed.data.screen : undefined;
   }
 
+  /** The ferret's latest causes, or `undefined` when the daemon cannot say: a detail line is never a failure. */
+  async causes(reference: string): Promise<readonly CauseRecord[] | undefined> {
+    const answer = await this.client
+      .call<unknown>(FERRET_ROUTES.causes, { ...at(reference), quiet: true })
+      .catch(() => undefined);
+    const parsed = CausesAnswerSchema.safeParse(answer);
+    return parsed.success ? parsed.data.causes : undefined;
+  }
+
+  /** The ferret's turns and context fill, or `undefined` when the daemon cannot say: a detail line is never a failure. */
+  async live(reference: string): Promise<FerretLiveRead | undefined> {
+    const answer = await this.client
+      .call<unknown>(FERRET_ROUTES.live, { ...at(reference), quiet: true })
+      .catch(() => undefined);
+    const parsed = FerretLiveReadSchema.safeParse(answer);
+    return parsed.success ? parsed.data : undefined;
+  }
+
   async subtree(reference: string): Promise<SubtreeView> {
     return SubtreeViewSchema.parse(await this.client.call<unknown>(FERRET_ROUTES.subtree, at(reference)));
   }
@@ -158,7 +220,7 @@ export class ClientSessionApi
     return Array.isArray(answer) ? answer.filter((name): name is string => typeof name === 'string') : [];
   }
 
-  async start(body: StartBody, given?: string): Promise<{ readonly id: string }> {
+  async start(body: StartBody, given?: string): Promise<StartAnswer> {
     // Today's protocol start: one id and one body snapshot, reused by both POSTs and the recovery read. A caller's
     // `--request-id` is that id, so a later run with the same key answers the ferret this one started.
     const requestId = given ?? randomUUID();
@@ -168,13 +230,13 @@ export class ClientSessionApi
     // The one header a half may set (PluginCallHeaders); the shell forwards it, and a start without it is refused.
     let originalError: unknown;
     try {
-      return await this.client.call<{ id: string }>(FERRET_ROUTES.start, init);
+      return await this.client.call<StartAnswer>(FERRET_ROUTES.start, init);
     } catch (error) {
       if (!lostStartAnswer(error)) throw error;
       originalError = error;
     }
     try {
-      return await this.client.call<{ id: string }>(FERRET_ROUTES.start, init);
+      return await this.client.call<StartAnswer>(FERRET_ROUTES.start, init);
     } catch (error) {
       if (!lostStartAnswer(error)) throw error;
     }
@@ -200,8 +262,8 @@ export class ClientSessionApi
     });
   }
 
-  async resume(reference: string, message?: string): Promise<{ readonly id: string }> {
-    return await this.client.call<{ id: string }>(FERRET_ROUTES.resume, {
+  async resume(reference: string, message?: string): Promise<StartAnswer> {
+    return await this.client.call<StartAnswer>(FERRET_ROUTES.resume, {
       ...at(reference),
       ...(message === undefined ? {} : { body: { message } }),
     });

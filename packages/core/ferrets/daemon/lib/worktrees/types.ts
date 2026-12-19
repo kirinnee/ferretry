@@ -72,6 +72,11 @@ export interface WorktreeListEntry {
  * branch you already had", and it would have to refuse both or destroy both.
  */
 export interface ManagedWorktree {
+  readonly origin?: 'managed' | 'adopted';
+  readonly adoptionIdentity?: WorktreeAdoptionIdentity;
+  readonly pendingMove?: { readonly destination: string; readonly identity: WorktreeAdoptionIdentity };
+  /** Written before quarantine; recovery can remove only this directory incarnation. */
+  readonly removalIdentity?: WorktreeRemovalIdentity;
   readonly version: 1;
   readonly path: string;
   readonly branch: string;
@@ -109,6 +114,9 @@ export interface ManagedWorktree {
  * distinguishes a declared checkout from a finished one.
  */
 export interface ManagedWorktreeIntent {
+  readonly adoptionIdentity?: WorktreeAdoptionIdentity;
+  readonly gitDir?: string;
+  readonly origin?: 'managed' | 'adopted';
   readonly version: 1;
   readonly path: string;
   readonly branch: string;
@@ -136,6 +144,20 @@ export type ManagedWorktreeAdoption =
   | { readonly kind: 'adopted'; readonly managed: ManagedWorktree }
   | { readonly kind: 'absent' }
   | { readonly kind: 'unverified'; readonly reason: string };
+
+/** Directory identities authorized at adoption, kept through settlement and checked before removal. */
+export interface WorktreeAdoptionIdentity {
+  readonly checkout: string;
+  readonly gitDirectory: string;
+  readonly commonDirectory: string;
+}
+
+/** Durable proofs of completed checkout deletion and entry into metadata cleanup. */
+export interface WorktreeRemovalIdentity extends WorktreeAdoptionIdentity {
+  readonly checkoutRemoved?: true;
+  readonly metadataCleanupStarted?: true;
+}
+export type RecordRemovalIdentity = (identity: WorktreeRemovalIdentity) => Promise<void>;
 
 /**
  * What currently occupies the path of a recorded checkout.
@@ -182,6 +204,8 @@ export interface CreateManagedWorktreeInput {
   readonly ownerSessionId?: string;
   readonly ownershipToken: string;
   readonly managedRoot: string;
+  /** An opaque folder under the managed root this checkout is filed in; absent files it directly under the root. */
+  readonly group?: string;
   readonly base?: ManagedWorktreeBase;
   readonly timeoutMs?: number;
   readonly onPlanned?: (plan: ManagedWorktreePlan) => Promise<void>;
@@ -209,6 +233,7 @@ export interface BranchDeletionEvidence {
 }
 
 export interface WorktreeRemovalEvidence {
+  readonly origin?: 'managed' | 'adopted';
   readonly recordedPath: string;
   readonly managedRoot: string;
   readonly resolvedManagedRoot: string;
@@ -241,6 +266,7 @@ export interface WorktreeRemovalEvidence {
 }
 
 export interface CheckManagedWorktreeRemovalInput {
+  readonly reviewIdentity?: boolean;
   readonly managed: ManagedWorktree;
   readonly managedRoot: string;
   readonly ownerActive: boolean;
@@ -266,9 +292,12 @@ export interface ManagedWorktreeInspection {
 }
 
 export interface RemoveManagedWorktreeInput extends CheckManagedWorktreeRemovalInput {
+  readonly recordRemovalIdentity?: RecordRemovalIdentity;
+  readonly expectedHead?: string;
+  readonly expectedIdentity?: import('../../../contract/worktrees.ts').ReviewedWorktreeIdentity;
   readonly overrides: readonly WorktreeRemovalOverride[];
   readonly deleteBranch: boolean;
-  /** Re-read host occupancy inside the repository queue immediately before the final preflight. */
+  /** Re-read host occupancy inside the repository queue, before preflight AND after pinning at the delete boundary. */
   readonly refreshEvidence?: () => Promise<CheckManagedWorktreeRemovalInput>;
 }
 

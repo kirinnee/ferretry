@@ -41,7 +41,7 @@ import {
   stepUpRefusalCode,
   UnlockGrantedSchema,
 } from '../wire.ts';
-import { HOSTED_APP_ORIGIN } from '../../../contract/index.ts';
+import { PasskeyFailureReportSchema, type PasskeyFailureReport, HOSTED_APP_ORIGIN } from '../../../contract/index.ts';
 import type { StepUpCaller, StepUpOutcome, StepUpService } from '../step-up/index.ts';
 
 /** The staged subjects every-caller acts bind to (Gate's stage id schemas). */
@@ -68,12 +68,15 @@ const STAGE_REFUSALS = {
 } as const;
 
 /**
- * The device and page a session's principal names: the kernel-stamped holder, and the session as the step-up's app
- * session (the kernel's `SessionPrincipal` carries no separate app-session id yet).
+ * The device and page a session's principal names: the kernel-stamped holder, and the page's own app session (the
+ * span key the live-connection tracker opens), never the per-connection transcript hash `session`. It falls back to
+ * `session` only for a credential that named no page.
  */
 function sessionDevice(context: RouteContext): { readonly deviceId: string; readonly appSession: string } | undefined {
   const principal = context.request.principal;
-  return principal?.kind === 'device' ? { deviceId: principal.holder, appSession: principal.session } : undefined;
+  return principal?.kind === 'device'
+    ? { deviceId: principal.holder, appSession: principal.appSession ?? principal.session }
+    : undefined;
 }
 
 /** The status and sentence for each refusal. A sentence names the person's next step, never a value. */
@@ -190,7 +193,7 @@ export function stepUpRoutes(
   rules?: StagedSignInRuleBinding,
   pasteRules?: StagedPasteRuleBinding,
   /** Told every refusal a passkey route answers; the daemon logs it. Absent: nothing is said (a test, a bare embed). */
-  onRefusal?: (note: PasskeyRefusalNote) => void,
+  onRefusal?: (note: PasskeyRefusalNote) => unknown,
   /**
    * Told each registration a device was ANSWERED options for (`POST /v1/passkeys/options`), so "did the press reach the
    * machine?" has an answer in the log: before this only a refusal was said, and a press that got its options and then
@@ -204,15 +207,16 @@ export function stepUpRoutes(
    * and ids only: never the attestation, the client data or the credential id.
    */
   onRegistrationSent?: (note: Omit<PasskeyRefusalNote, 'reason'> & { readonly outcome: string }) => void,
+  onBrowserFailure?: (note: PasskeyFailureReport & { readonly deviceId: string }) => Promise<void>,
 ): readonly ApiRoute[] {
-  const answer = <T>(
+  const answer = async <T>(
     context: RouteContext,
     outcome: StepUpOutcome<T>,
     parse: (value: T) => unknown,
     status = 200,
-  ): ApiResponse => {
+  ): Promise<ApiResponse> => {
     if (outcome.ok) return jsonResponse(parse(outcome.value), status);
-    onRefusal?.({
+    await onRefusal?.({
       reason: outcome.refusal,
       request: `${context.request.method} ${context.request.path}`,
       deviceId: sessionDevice(context)?.deviceId ?? undefined,
@@ -220,6 +224,21 @@ export function stepUpRoutes(
     return refusal(outcome.refusal);
   };
   return [
+    {
+      method: 'POST',
+      path: '/v1/passkeys/failure',
+      minimum: 'operator',
+      caller: 'person',
+      noStore: true,
+      unlockExempt: true,
+      handle: async context => {
+        const device = sessionDevice(context);
+        if (device === undefined) return refusal('not-a-device');
+        const report = await parseBody(context.request, PasskeyFailureReportSchema);
+        await onBrowserFailure?.({ ...report, deviceId: device.deviceId });
+        return jsonResponse({});
+      },
+    },
     {
       method: 'GET',
       path: '/v1/passkeys',
@@ -352,7 +371,12 @@ export function stepUpRoutes(
         }
         return answer(
           context,
-          await service.stepUpOptions(caller(context), body.origin, body.act as MachineSkippableStepUpAct | undefined),
+          await service.stepUpOptions(
+            caller(context),
+            body.origin,
+            body.act as MachineSkippableStepUpAct | undefined,
+            body.subject,
+          ),
           value => StepUpOptionsSchema.parse(value),
         );
       },

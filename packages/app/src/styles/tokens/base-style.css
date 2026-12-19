@@ -33,6 +33,10 @@
   --radius-badge: var(--radius-xs);
   --radius-tab: var(--radius-sm);
   --radius-input: var(--radius-sm);
+  /* The LARGEST corner of the two roles, as ONE length, for the padding floor below (a calc cannot take a four-corner list). A style whose role
+     tokens are a list of corners (Anti-Posh) states the largest one here; every other style inherits the role itself. */
+  --radius-control-max: var(--radius-control);
+  --radius-panel-max: var(--radius-panel);
   --radius-dot: 9999px; /* never themed — shape is a non-colour status signal */
   --notch: 0px;
   --clip-control: none;
@@ -76,9 +80,14 @@
   --control-h-desktop: 28px;
   --control-h-sm-desktop: 24px;
   --row-min-h-desktop: 34px;
-  --pad-control-x: 10px;
+  /* ROUND-SAFE PADDING (see "ROUND-SAFE GEOMETRY" under the radius ramp): a style states the padding it WANTS; what a control or a
+     panel really gets is never less than half its own corner radius, so text never meets the curve. Styles set the
+     `-want` pair and never the derived one. */
+  --pad-control-x-want: 10px;
+  --pad-control-x: max(var(--pad-control-x-want), calc(var(--radius-control-max) * 0.5));
   --pad-badge-x: 8px;
-  --pad-panel: 10px;
+  --pad-panel-want: 10px;
+  --pad-panel: max(var(--pad-panel-want), calc(var(--radius-panel-max) * 0.5));
   --pad-row-y: 6px;
   --pad-cell-x: 8px;
   --gap-xs: 4px;
@@ -144,7 +153,21 @@
   --radius-sm: 6px;
   --radius-md: 9px;
   --radius-lg: 13px;
-  --radius-pill: 9999px;
+  /* ROUND-SAFE GEOMETRY (owner, 2026-11-25: "for high rounded, we need to take that into consideration when writing").
+     Every surface is written for the HIGHEST rounding. Two halves, both here, so a card, banner, toast, dialog, input
+     or tile inherits them and nothing is patched per component:
+       1. CAP. "Fully round" is `--radius-round`: half the 44px touch target. A single-line control (28-44px tall) is still
+          a full pill (the browser clamps the radius to half the height); a box taller than that, a multi-line banner or a
+          tile, gets an ordinary 22px corner and is NEVER a stadium. Styles say `var(--radius-round)`, never `999px`.
+          `--radius-pill` is the same value; the literal `rounded-full` stays 9999px for dots and avatars, which are
+          square boxes and so circles at any size (never for a box that can grow tall).
+       2. INSET. The inline padding of a control or panel grows with its radius (`--pad-control-x` / `--pad-panel` above).
+     Authoring rule: a container takes `rounded-panel`, a control `rounded-control`, with theme padding (`px-control-x`,
+     `p-panel`); a literal radius or a literal padding smaller than those is a bug at the highest rounding.
+     `tests/support/browser/round-safe.ts` is the geometric gate that fails when content leaves a box's inner rounded rect. */
+  --radius-cap: 22px;
+  --radius-round: var(--radius-cap);
+  --radius-pill: var(--radius-round);
   --border-width: 1px;
   --border-width-heavy: 2px;
   --bubble-fg: var(--fg);
@@ -174,24 +197,7 @@
   --ghost-bg: transparent;
   --ghost-edge: transparent;
   --ghost-shadow: none;
-  /* ---- data-visualisation palette (an fy-render `chart`, a Mermaid diagram) ----
-   Eight series colours, read by `components/fy-render-theme.ts` and never by a payload: an author asks
-   for a slot or a tone, never a colour. Each slot NAMES a hue every family already restates per mode
-   and tunes for contrast against its own surface, so a new family gets a palette that matches it
-   without writing one. The ORDER is measured, not chosen: across every family and mode, the first five
-   stay at least 70 apart in RGB (of 441) and all eight at least 40, which the browser suite re-checks
-   against this sheet (`fy-render-component.visual.test.tsx`). The accent is NOT a slot: in several
-   families it IS one of these hues (Mission's cyan is its search teal), so a chart that wants the brand
-   colour asks for `tone: accent`. Declared here, alongside the values they read, so each resolves per
-   theme. */
-  --viz-1: var(--tool-read);
-  --viz-2: var(--tool-edit);
-  --viz-3: var(--tool-bash);
-  --viz-4: var(--tool-patch);
-  --viz-5: var(--syn-keyword);
-  --viz-6: var(--tool-search);
-  --viz-7: var(--src-claude);
-  --viz-8: var(--err);
+  /* The data-visualisation series (`--viz-1` … `--viz-8`) are COLOURS, so they live in `base-palette.css`. */
   --glow-alpha: 0;
   --shadow-glow: 0 0 30px rgb(var(--accent-rgb) / var(--glow-alpha));
   --shadow-sm: 0 1px 1px var(--shadow-sm-1);
@@ -238,6 +244,127 @@
   --step-todo-fg: var(--muted);
   --step-rail-done: var(--accent);
   --step-seg-done: var(--accent);
+  /* ═══ r11 T2 · THE COMPONENT STYLE CONTRACT ═══
+   A style is every component, so each slot below has ONE consumer and a default that draws what Studio drew before the
+   slot existed. A style file restates only the slots it changes; colour always comes from the palette, never from here.
+   Where a slot is a choice between shapes (a rule, a frame, a marker) it is stated as the CSS value itself — a border
+   shorthand, a radius, a list-style — because a custom property cannot branch on a keyword. */
+  /* ---- background pattern + grain (index.css `html::before` / `body::after`) ----
+   `--bg-pattern` (the first layer of the body's background) is one of the images below (`none` | `grid` | `dots` | `lines` | `scan`), drawn in the palette's own
+   `--texture-ink`, repeated every `--bg-pattern-size`, at `--bg-pattern-alpha` of that ink. The grain is an inline SVG
+   fractal-noise data URI (no request, no image file); a style turns it on with `--grain-image: var(--grain-noise)` and
+   sets how much (`--grain-alpha`, 0 to 0.08), how coarse (`--grain-scale`) and how it blends. */
+  --bg-pattern: var(--bg-pattern-none);
+  --bg-pattern-size: 32px;
+  --bg-pattern-alpha: 100%;
+  --bg-pattern-ink: color-mix(in srgb, var(--texture-ink) var(--bg-pattern-alpha), transparent);
+  --bg-pattern-none: none;
+  --bg-pattern-grid: conic-gradient(from 90deg at 1px 1px, transparent 90deg, var(--bg-pattern-ink) 0);
+  --bg-pattern-dots: radial-gradient(circle at 50% 50%, var(--bg-pattern-ink) 1px, transparent 1.6px);
+  --bg-pattern-lines: linear-gradient(
+    135deg,
+    transparent calc(50% - 0.5px),
+    var(--bg-pattern-ink) calc(50% - 0.5px),
+    var(--bg-pattern-ink) calc(50% + 0.5px),
+    transparent calc(50% + 0.5px)
+  );
+  --bg-pattern-scan: linear-gradient(180deg, var(--bg-pattern-ink) 1px, transparent 1px);
+  --grain-image: none;
+  --grain-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain-alpha: 0;
+  --grain-scale: 1;
+  --grain-blend: normal;
+  /* ---- markdown (`.md` in ui/design-system.css reads ONLY these; the defaults are the values it hard-coded) ----
+   Headings: size, weight, case, and a RULE under h1/h2 (a border shorthand, `none` = no rule) with its gap. Code: the
+   frame is `--md-code-border` (box) and/or `--md-code-bar` (the leading edge; equal to the box by default, a thick bar
+   when the box is `0 solid transparent`), with radius and an offset shadow. Quote: bar | indent | mark by the bar's
+   width, the padding and a tinted fill. Table: grid | rules | zebra by which cell edges are drawn and the stripe fill.
+   Link: underline | weight | box by decoration, weight and a tinted pill. Lists: the marker shape and its colour. */
+  --md-h1-size: 1.34em;
+  --md-h1-weight: 650;
+  --md-h1-case: none;
+  --md-h1-rule: none;
+  --md-h1-rule-pad: 0em;
+  --md-h2-size: 1.19em;
+  --md-h2-weight: 650;
+  --md-h2-case: none;
+  --md-h2-rule: none;
+  --md-h2-rule-pad: 0em;
+  --md-code-border: var(--border-width) solid var(--code-border);
+  --md-code-bar: var(--md-code-border);
+  --md-code-radius: var(--radius-md);
+  --md-code-shadow: none;
+  --md-quote-bar: var(--stroke-heavy) solid var(--border);
+  --md-quote-pad: 0.95em;
+  --md-quote-bg: transparent;
+  --md-quote-radius: 0px;
+  --md-quote-font-style: normal;
+  --md-cell-border-x: var(--border-width) solid var(--border);
+  --md-cell-border-y: var(--border-width) solid var(--border);
+  --md-th-bg: var(--surface-2);
+  --md-th-case: none;
+  --md-th-weight: 600;
+  --md-zebra: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  --md-link-decoration: underline;
+  --md-link-weight: inherit;
+  --md-link-bg: transparent;
+  --md-link-pad: 0;
+  --md-link-radius: 0px;
+  /* Stacked table (the phone's default reading of a wide table): its OWN slots, so a style shapes the record cards too —
+   the outer frame, the divider between records and the fill of a record. The defaults are what the stack drew before. */
+  --md-stack-frame: var(--stroke) solid var(--border);
+  --md-stack-radius: var(--radius-sm);
+  --md-stack-row-rule: var(--divider-width) solid var(--divider-color);
+  --md-stack-row-fill: transparent;
+  --md-stack-label-weight: 600;
+  --md-ul-marker: disc;
+  --md-ol-marker: decimal;
+  --md-list-marker-color: var(--faint);
+  /* ---- spinner (ui/spinner.tsx + spinner.css) ----
+   The markup is fixed: a ring (arc + track) and four generic parts `.fy-spinner__p1…p4` (a 2×2 of squares in the
+   16-unit box). A style shows the ring (`--spinner-ring: inline`) or hides it (`none`), shows the parts
+   (`--spinner-parts: inline`) and shapes/animates them in its own file; the parts turn on `--spinner-parts-speed` /
+   `--spinner-parts-timing` by default. Studio: ring only. */
+  --spinner-ring: inline;
+  --spinner-parts: none;
+  --spinner-parts-speed: 1s;
+  --spinner-parts-timing: steps(4, end);
+  /* The ring's hand (ui/spinner.css draws it from these): Studio's soft round arc. A style overrides what differs. */
+  --spinner-stroke: 2;
+  --spinner-cap: round;
+  --spinner-sweep: 32;
+  --spinner-speed: 0.9s;
+  --spinner-timing: cubic-bezier(0.45, 0.15, 0.55, 0.85);
+  --spinner-glow: none;
+  --spinner-track-dash: none;
+  /* ---- motion ---- */
+  --motion-pop: 160ms;
+  --ease-in: ease-in;
+  --ease-out: ease-out;
+  --ease-in-out: ease-in-out;
+  /* The loading system's own motion (ui/loading.css): the orb's ring, the bar's run, the label's shimmer. Durations and
+     curves only — when it appears (`--loading-delay`, `--loading-fade`) is set by ui/loading.tsx and is not a style's. */
+  --motion-loading-ring: 2.2s;
+  --motion-loading-run: 1.3s;
+  --motion-loading-shimmer: 2.4s;
+  --ease-loading-ring: cubic-bezier(0.2, 0.6, 0.35, 1);
+  --ease-loading-run: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: var(--ease-emphasis);
+  /* ---- surfaces: the two slots that were missing ---- */
+  --focus-line: solid;
+  --panel-edge-line: solid;
+  /* How a panel's edge is drawn: line | shadow | offset | bevel | none. Studio's panels float on a shadow. */
+  --panel-edge: shadow;
+  /* ---- hypermedia (r11 T5; the renderer reads these from the page in r12 H5) ----
+     Defaults are Studio's SHAPED set: filled, rounded nodes, curved edges and a banded header. A style overrides the set
+     in its own file (Geist: flat). */
+  --hm-shape: shaped;
+  --hm-radius: var(--radius-md);
+  --hm-stroke: 1px;
+  --hm-font: var(--font-body);
+  --hm-node-fill-alpha: 0.85;
+  --hm-edge: curve;
+  --hm-header: band;
 }
 
 :root[data-mode='dark'],

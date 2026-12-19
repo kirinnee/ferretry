@@ -41,7 +41,7 @@ import {
   type SuggestionKeys,
 } from '@ferretry/app';
 import { fieldScore } from '@ferretry/app/ui';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /**
  * `%` IS ITS OWN TRIGGER RATHER THAN A FIFTH `@` TIER.

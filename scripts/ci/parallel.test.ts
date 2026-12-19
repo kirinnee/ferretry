@@ -73,3 +73,28 @@ test('a part that never wrote its result counts as failed', () => {
   expect(result.status).toBe(1);
   expect(readFileSync(join(dir, 'out/results.tsv'), 'utf8')).toContain('lost\tmissing');
 });
+
+// A runner step's stdout can be left O_NONBLOCK by a child that shared the pipe (bun/node set it). A big log written into
+// a slow reader then fails with EAGAIN ("echo: write error: Resource temporarily unavailable"), and under `set -e` the
+// DUMP of the logs used to decide the step's exit even though every part had passed (CORE-76a run 48666940190).
+test('a log dump into a non-blocking, slow stdout still prints every byte and the parts decide the exit code', () => {
+  const { dir, command } = setup(`head -c 3000000 /dev/zero | tr '\\0' 'x'; echo`);
+  const captured = join(dir, 'captured');
+  const status = join(dir, 'status');
+  // The sentinel pipe's write end is made O_NONBLOCK by perl, as a child sharing the runner's pipe would; the reader
+  // sleeps first so the 64 KiB pipe fills long before anything is read.
+  const script = [
+    `{ perl -MFcntl -e 'fcntl(STDOUT, F_SETFL, fcntl(STDOUT, F_GETFL, 0) | O_NONBLOCK) or die'`,
+    `bash ${JSON.stringify(PARALLEL)} ${JSON.stringify(join(dir, 'out'))} 2 ${JSON.stringify(command)} -- a b 2>${JSON.stringify(join(dir, 'err'))}`,
+    `echo $? >${JSON.stringify(status)}; } | { sleep 2; cat >${JSON.stringify(captured)}; }`,
+  ].join('; ');
+  const result = spawnSync('bash', ['-c', script], {
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_STEP_SUMMARY: '/dev/null' },
+  });
+  expect(result.status).toBe(0);
+  expect(readFileSync(status, 'utf8').trim()).toBe('0');
+  expect(readFileSync(join(dir, 'err'), 'utf8')).not.toContain('Resource temporarily unavailable');
+  // Two parts, 3 000 001 bytes of log each, plus the headings.
+  expect(readFileSync(captured).length).toBeGreaterThan(6_000_000);
+});

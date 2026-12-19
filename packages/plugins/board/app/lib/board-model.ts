@@ -39,9 +39,11 @@ import {
   type ReleasedIn,
   type TaskKind,
   CardKindSchema,
+  WORK_LANES,
 } from '../../contract/index.ts';
 import { compareReleaseVersions } from './release-order.ts';
 import { isPrivateTask, splitAvailable } from './board-human.ts';
+import { categoryOfWorkLane, isWorkBoard, showsCategory, sourceCategory, workColumns } from './board-work-lanes.ts';
 import type { DaemonId } from './machine.ts';
 
 // ---------------------------------------------------------------------------------------------------
@@ -260,6 +262,24 @@ export interface BoardServerQuery {
   readonly pr: BoardPrStateFilter | null;
   readonly state: BoardStateFilter;
   readonly activity: BoardActivityFilter | null;
+  /** Private tasks are read too ("Show private"): each lane has a second, private page. */
+  readonly agents: boolean;
+  /**
+   * Which lanes of the board are read, by lane id; `null` is every lane the state shows. A phone reads the one lane
+   * under its strip (the strip's numbers come from the counts), a desktop every lane with tasks in it.
+   */
+  readonly laneIds: readonly string[] | null;
+  /** The live children of this task (every state is read, steps included) instead of lanes; `null` reads lanes. */
+  readonly parent: string | null;
+  /** The tasks these ferrets own or hold instead of lanes; `null` reads lanes. */
+  readonly ferrets: readonly string[] | null;
+  /**
+   * With `ferrets`: the task that must be on the board whatever the pages hold (a chat's focus task), read by id.
+   * A ferret's pages are oldest-id first and may be longer than the view reads; the focus task never waits for them.
+   */
+  readonly focus: string | null;
+  /** The tasks one page holds (25 on a phone, 50 on a desktop); `null` is the daemon's default. */
+  readonly limit: number | null;
 }
 
 export const toServerQuery = (filters: BoardFilters): BoardServerQuery => ({
@@ -269,25 +289,98 @@ export const toServerQuery = (filters: BoardFilters): BoardServerQuery => ({
   pr: filters.pr,
   state: filters.state,
   activity: filters.activity,
+  agents: showsAgents(filters),
+  laneIds: null,
+  parent: null,
+  ferrets: null,
+  focus: null,
+  limit: null,
 });
 
-/** The query parameters of one `GET /v1/board` page (`BoardQuerySchema`'s spelling). */
-export const boardQueryParams = (query: BoardServerQuery, cursor?: string, limit?: number): URLSearchParams => {
-  const params = new URLSearchParams();
-  if (query.project !== null) params.set('project', query.project);
+/** One thing a page is read from: a lane of a project (public or private tasks), a task's children, or some ferrets' tasks. */
+export type BoardUnit =
+  | {
+      readonly kind: 'lane';
+      readonly project: BoardProjectId;
+      readonly lane: string;
+      readonly visibility: 'public' | 'private';
+    }
+  | { readonly kind: 'parent'; readonly parent: string }
+  | { readonly kind: 'ferrets'; readonly ferrets: readonly string[] };
+
+/** A stable name for a unit: the key its pages, cursor and "more" are held under. */
+export const unitKey = (unit: BoardUnit): string =>
+  unit.kind === 'lane'
+    ? `lane\u0000${unit.project}\u0000${unit.lane}\u0000${unit.visibility}`
+    : unit.kind === 'parent'
+      ? `parent\u0000${unit.parent}`
+      : `ferrets\u0000${unit.ferrets.join(',')}`;
+
+/** The filters a Find and the counts share, in `BoardQuerySchema`'s spelling. */
+const filterParams = (query: BoardServerQuery, params: URLSearchParams): void => {
   if (query.ferret !== null) params.set('ferret', query.ferret);
   if (query.kind !== null) params.set('kind', query.kind);
   if (query.pr !== null) params.set('prState', query.pr);
   if (query.activity !== null) params.set('activity', query.activity);
   params.set('state', query.state);
-  if (limit !== undefined) params.set('limit', String(limit));
+};
+
+/** The query parameters of one page of `unit` (`GET /v1/board/find`). */
+export const findParams = (query: BoardServerQuery, unit: BoardUnit, cursor?: string): URLSearchParams => {
+  const params = new URLSearchParams();
+  if (unit.kind === 'lane') {
+    params.set('project', unit.project);
+    params.set('lane', unit.lane);
+    params.set('visibility', unit.visibility);
+  } else if (unit.kind === 'parent') {
+    params.set('parent', unit.parent);
+  } else {
+    params.set('ferrets', unit.ferrets.join(','));
+  }
+  filterParams(query, params);
+  if (query.limit !== null) params.set('limit', String(query.limit));
   if (cursor !== undefined) params.set('cursor', cursor);
+  return params;
+};
+
+/** The query parameters of a `since` read of a view: what changed, in the view's scope. */
+export const changesParams = (query: BoardServerQuery, since: number): URLSearchParams => {
+  const params = new URLSearchParams();
+  if (query.parent !== null) params.set('parent', query.parent);
+  else if (query.ferrets !== null) params.set('ferrets', query.ferrets.join(','));
+  else {
+    if (query.project !== null) params.set('project', query.project);
+    params.set('visibility', query.agents ? 'all' : 'public');
+  }
+  if (query.ferret !== null) params.set('ferret', query.ferret);
+  params.set('since', String(since));
+  return params;
+};
+
+/** The query parameters of `GET /v1/board/counts`: the header's numbers and each lane's count. */
+export const countsParams = (query: BoardServerQuery): URLSearchParams => {
+  const params = new URLSearchParams();
+  if (query.project !== null) params.set('project', query.project);
+  filterParams(query, params);
   return params;
 };
 
 /** A stable name for a server query, so two pages asking the same thing share one read. */
 export const serverQueryKey = (query: BoardServerQuery): string =>
-  JSON.stringify([query.project, query.ferret, query.kind, query.pr, query.state, query.activity]);
+  JSON.stringify([
+    query.project,
+    query.ferret,
+    query.kind,
+    query.pr,
+    query.state,
+    query.activity,
+    query.agents,
+    query.laneIds,
+    query.parent,
+    query.ferrets,
+    query.focus,
+    query.limit,
+  ]);
 
 /**
  * Whether agent tasks are on the board. They are when asked for, and also when the reader narrowed the board
@@ -300,8 +393,9 @@ export const showsAgents = (filters: Pick<BoardFilters, 'agents' | 'ferret' | 'a
 /** Whether the owner has a stake in the task: they raised it. */
 export const isMine = (task: Pick<TaskView, 'createdBy'>): boolean => task.createdBy.kind === 'owner';
 
+/** The category of the lane the task sits in: its lane set's, else the Work lane's the daemon says it stands in. */
 const categoryIn = (laneSet: LaneSet | null, task: TaskView): LaneCategory | null =>
-  laneSet?.lanes.find(lane => lane.id === task.laneId)?.category ?? null;
+  laneSet?.lanes.find(lane => lane.id === task.laneId)?.category ?? categoryOfWorkLane(task.lane);
 
 const matchesActivity = (filter: BoardActivityFilter, task: TaskView): boolean => {
   switch (filter) {
@@ -339,6 +433,15 @@ const matchesPr = (filter: BoardPrStateFilter, task: TaskView): boolean => {
 export const taskMatchesQuery = (task: TaskView, laneSet: LaneSet | null, query: BoardServerQuery): boolean => {
   const category = categoryIn(laneSet, task);
   if (query.project !== null && task.projectId !== query.project) return false;
+  if (query.parent !== null && task.parent?.id !== query.parent) return false;
+  if (query.ferrets !== null && !query.ferrets.some(ferret => task.owner === ferret || task.assignee === ferret))
+    return false;
+  // A lane view reads public tasks, and private ones only when asked: a private task that arrives otherwise is not this view's.
+  if (query.parent === null && query.ferrets === null && !query.agents && isPrivateTask(task)) return false;
+  // A Work lane id names every stored lane that feeds it, so a task is in it by the lane it is stored under or the Work lane the daemon says.
+  if (query.laneIds !== null && !query.laneIds.includes(task.laneId) && !query.laneIds.includes(task.lane ?? '')) {
+    return false;
+  }
   if (query.ferret !== null && task.owner !== query.ferret && task.assignee !== query.ferret) return false;
   if (query.kind !== null && task.kind !== query.kind) return false;
   if (category !== null && !isInBoardState(query.state, category, task.dropped !== null)) return false;
@@ -378,9 +481,11 @@ export const inDateRange = (range: BoardDateRange, instant: string | null, now: 
  * Whether a task sits in the lane a filter names: by lane id, or by the lane's name in the task's own
  * project on its own machine (so `Review` means that project's Review lane, whatever its id).
  */
-export const inLane = (lane: string, task: Pick<TaskView, 'laneId'>, laneSet: LaneSet | null): boolean => {
-  if (task.laneId === lane) return true;
+export const inLane = (lane: string, task: Pick<TaskView, 'laneId' | 'lane'>, laneSet: LaneSet | null): boolean => {
+  if (task.laneId === lane || task.lane === lane) return true;
   const wanted = lane.toLowerCase();
+  if (task.lane !== undefined && WORK_LANES.some(l => l.id === task.lane && l.name.toLowerCase() === wanted))
+    return true;
   return laneSet?.lanes.some(l => l.id === task.laneId && l.name.toLowerCase() === wanted) ?? false;
 };
 
@@ -398,14 +503,34 @@ export interface BoardMachineData {
   readonly laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>;
   readonly counts: BoardCounts | null;
   readonly quarantined: readonly BoardQuarantinedTask[];
+  /** How many tasks each lane of each project holds, from the machine's counts; empty before they are read. */
+  readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). Absent: none. */
+  readonly snoozedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** How many DROPPED tasks each stored lane holds (the lane counts leave them out); each reads as Done. Absent: none. */
+  readonly droppedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** The lanes (`project\u0000lane`) that have another page to read. */
+  readonly moreLanes: ReadonlySet<string>;
+  /**
+   * The lanes (`project\u0000lane`) the machine read at all, a lane with no task on this page included. Absent, a lane
+   * counts as read when it holds a task here or has another page; a counted lane that was not read adds its full count.
+   */
+  readonly readLanes?: ReadonlySet<string>;
 }
+
+/** The key a lane is named by in `moreLanes`. */
+export const laneKeyOf = (project: BoardProjectId, lane: string): string => `${project}\u0000${lane}`;
 
 /** One lane of one project's board on one machine. */
 interface BoardLane {
   readonly id: string;
   readonly name: string;
   readonly category: LaneCategory;
+  /** The tasks read so far; `total` is how many the lane holds. */
   readonly cards: readonly BoardTask[];
+  readonly total: number;
+  /** The lane has another page to read. */
+  readonly more: boolean;
 }
 
 /**
@@ -419,6 +544,8 @@ interface BoardGroup {
   readonly projectId: BoardProjectId;
   readonly laneSet: LaneSet | null;
   readonly lanes: readonly BoardLane[];
+  /** The lanes are the nine Work lanes, from each task's own `lane`; the lane set is then only the daemon's old lanes. */
+  readonly work: boolean;
   /** Tasks whose lane is not in the lane set (an edit raced the read); never dropped from view. */
   readonly unplaced: readonly BoardTask[];
 }
@@ -533,19 +660,51 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
     for (const [projectId, members] of byProject) {
       const laneSet = data.laneSets.get(projectId) ?? null;
       const known = new Set(laneSet?.lanes.map(lane => lane.id));
+      const work = isWorkBoard(members.map(member => member.task));
+      const counts = data.laneCounts.get(projectId);
       groups.push({
         key: JSON.stringify([data.daemonId, projectId]),
         daemonId: data.daemonId,
         machine: data.machine,
         projectId,
         laneSet,
-        lanes: (laneSet?.lanes ?? []).map(lane => ({
-          id: lane.id,
-          name: lane.name,
-          category: lane.category,
-          cards: members.filter(task => task.task.laneId === lane.id).sort(compareTasks),
-        })),
-        unplaced: members.filter(task => !known.has(task.task.laneId)).sort(compareTasks),
+        // A board whose tasks all say their Work lane is the nine fixed lanes; any other board keeps its own lane set.
+        lanes: work
+          ? workColumns(
+              members,
+              {
+                laneSet,
+                // The counts leave dropped tasks out, so under State: dropped they say nothing about what is shown.
+                counts: filters.state === 'dropped' ? undefined : counts,
+                snoozed: data.snoozedCounts?.get(projectId),
+                dropped: data.droppedCounts?.get(projectId),
+                state: filters.state,
+                hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)),
+                // A lane the state filter hides was never asked for and shows nothing: it counts as read, so it adds nothing.
+                read: sourceLane => {
+                  const category = sourceCategory(sourceLane, laneSet);
+                  if (category !== null && !showsCategory(filters.state, category)) return true;
+                  return data.readLanes === undefined
+                    ? data.moreLanes.has(laneKeyOf(projectId, sourceLane)) ||
+                        members.some(member => member.task.laneId === sourceLane)
+                    : data.readLanes.has(laneKeyOf(projectId, sourceLane));
+                },
+              },
+              compareTasks,
+            )
+          : (laneSet?.lanes ?? []).map(lane => {
+              const cards = members.filter(task => task.task.laneId === lane.id).sort(compareTasks);
+              return {
+                id: lane.id,
+                name: lane.name,
+                category: lane.category,
+                cards,
+                total: Math.max(cards.length, counts?.get(lane.id) ?? 0),
+                more: data.moreLanes.has(laneKeyOf(projectId, lane.id)),
+              };
+            }),
+        work,
+        unplaced: work ? [] : members.filter(task => !known.has(task.task.laneId)).sort(compareTasks),
       });
     }
   }
@@ -581,3 +740,7 @@ export const checkMove = (
   const problem = moveReasonProblem(laneSet, from, to, reason);
   return problem.ok ? boardOk(undefined) : boardErr(problem.error);
 };
+
+/** The tasks one page of a lane holds: a phone's thumb, a desktop's column. The daemon never serves more than 50. */
+export const PHONE_PAGE = 25;
+export const DESKTOP_PAGE = 50;

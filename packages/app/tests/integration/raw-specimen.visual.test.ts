@@ -26,11 +26,19 @@ const shotsDir = process.env.FY_RAW_SPECIMEN_SHOTS_DIR ?? '';
  * name (Gelasio for Times, JetBrains Mono for Courier: both OFL, both already bundled) so the shots show what a desktop shows.
  * The page under test is untouched: the stylesheet still names only system faces.
  */
-const fontsDir = resolve(packageRoot, '../../src/assets/fonts');
+const fontsDir = resolve(packageRoot, '../../src/theme/packs/font');
 const STAND_INS = [
-  { family: 'Times New Roman', weight: '100 900', file: join(fontsDir, 'gelasio-latin-wght-normal.woff2') },
-  { family: 'Courier New', weight: '400', file: join(fontsDir, 'jetbrains-mono-latin-400-normal.woff2') },
-  { family: 'Courier New', weight: '700', file: join(fontsDir, 'jetbrains-mono-latin-700-normal.woff2') },
+  { family: 'Times New Roman', weight: '100 900', file: join(fontsDir, 'gelasio/gelasio-latin-wght-normal.woff2') },
+  {
+    family: 'Courier New',
+    weight: '400',
+    file: join(fontsDir, 'jetbrains-mono/jetbrains-mono-latin-400-normal.woff2'),
+  },
+  {
+    family: 'Courier New',
+    weight: '700',
+    file: join(fontsDir, 'jetbrains-mono/jetbrains-mono-latin-700-normal.woff2'),
+  },
 ].map((entry, index) => ({ ...entry, url: `/stand-in-${index}.woff2` }));
 const standInCss = STAND_INS.map(
   entry =>
@@ -88,7 +96,7 @@ const DESKTOP = { width: 1_280, height: 900, phone: false } as const;
 const PHONE = { width: 390, height: 1_840, phone: true } as const;
 const MODES = ['light', 'dark'] as const;
 /** Every palette is checked on the desktop page; the phone page (the overflow risk) on a spread of three. */
-const PHONE_PALETTES = ['neo', 'studio', 'phosphor'] as const;
+const PHONE_PALETTES = ['neo', 'studio', 'hacker'] as const;
 
 const open = async (view: typeof DESKTOP | typeof PHONE, style: string, palette: string, mode: string) => {
   const context = await browser.newContext({
@@ -136,7 +144,10 @@ describe('the Raw Brutalism specimen', () => {
           for (const element of document.querySelectorAll<HTMLElement>('[data-specimen] *')) {
             const style = getComputedStyle(element);
             const label = `${element.tagName.toLowerCase()}.${element.className}`.slice(0, 60);
-            if (element.getBoundingClientRect().width === 0) continue;
+            // Nothing is drawn for a box with no area, nor for a visually hidden 1px one (`sr-only`: the radios of a segmented
+            // control). A native radio's own UA stylesheet rounds it (`50%` in newer Chromium), and no pixel of it shows.
+            const box = element.getBoundingClientRect();
+            if (box.width <= 1 && box.height <= 1) continue;
             // A status dot is a shape, never themed (`--radius-dot`): a circle that is also a small filled box is fine.
             if (style.borderTopLeftRadius !== '0px' && style.borderTopLeftRadius !== '9999px')
               rounded.push(`${label} ${style.borderTopLeftRadius}`);
@@ -198,16 +209,7 @@ describe('the Raw Brutalism specimen', () => {
 });
 
 /** Every control that takes focus draws a hard ring of at least 2px and 3:1 against what is behind it, on several palettes. */
-const FOCUS_PALETTES = [
-  'neo',
-  'studio',
-  'phosphor',
-  'contrast',
-  'wayfinding',
-  'ledger',
-  'vaporwave',
-  'hacker',
-] as const;
+const FOCUS_PALETTES = ['neo', 'studio', 'hacker', 'contrast', 'geist', 'vintage', 'vaporwave'] as const;
 describe('the Raw Brutalism specimen focus', () => {
   const FOCUSABLE = [
     '[data-part="btn-outline"]',

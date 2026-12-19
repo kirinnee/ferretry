@@ -47,3 +47,11 @@ export class DurableEventIndexError extends Error {
     this.name = 'DurableEventIndexError';
   }
 }
+
+/** A write to a ferret the purge took: it is gone, so the write fails loudly instead of making its folder again (CORE-20). */
+export class SessionPurgedError extends Error {
+  constructor(readonly sessionId: SessionId) {
+    super(`session ${sessionId} was deleted by retention; nothing can be written to it`);
+    this.name = 'SessionPurgedError';
+  }
+}

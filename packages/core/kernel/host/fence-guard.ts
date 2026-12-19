@@ -4,6 +4,7 @@ import { ApiError } from '../contract/http.ts';
 import type { FileIdentity, HostFs } from './adapters/node-fs.ts';
 import {
   identityKey,
+  newerThanSnapshot,
   type IndexInput,
   type PrivateIndex,
   type PrivateSnapshot,
@@ -12,6 +13,8 @@ import {
   type TruncationWatcher,
 } from './fence-index.ts';
 import { IDENTITY_FILE } from './identity.ts';
+import { HOME_FOLDERS, unpinnableDevicesOf } from './fence-overlay.ts';
+import { departedFailureSentence, departedStore } from './fence-departed.ts';
 import { INTERNAL_ROOT_FOLDERS } from '../contract/internal-roots.ts';
 
 /**
@@ -46,6 +49,7 @@ interface KeyLookup {
 
 /** The fence by name (as configured and as resolved) and by identity. */
 export interface Fence {
+  readonly holds?: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) => boolean;
   readonly named: string;
   readonly real: string;
   /**
@@ -63,6 +67,11 @@ export interface Fence {
    * not to be an alias of an unindexed member, so it is refused ({@link fencedReal}).
    */
   readonly closed: ReadonlySet<bigint>;
+  /**
+   * The devices whose FOLDERS an overlay renumbers (`fence-overlay.ts`), so no pin of a folder there names it. Unlike
+   * {@link closed} (the leaf only) every folder of a walk at or below the root's base is judged by it ({@link fencedReal}).
+   */
+  readonly unpinnable?: ReadonlySet<bigint>;
 }
 
 /**
@@ -107,6 +116,31 @@ export function internalRootPins(stateEntries: readonly string[]): readonly stri
  */
 const INDEXES = new WeakMap<HostFs, Map<string, PrivateIndex>>();
 
+const DEPARTED = new WeakMap<HostFs, Map<string, ReturnType<typeof departedStore>>>();
+function departedOf(fs: HostFs, real: string): ReturnType<typeof departedStore> {
+  const homes = DEPARTED.get(fs) ?? new Map();
+  DEPARTED.set(fs, homes);
+  let store = homes.get(real);
+  if (store === undefined) {
+    store = departedStore(fs, real);
+    homes.set(real, store);
+  }
+  return store;
+}
+
+/** Drain looks before stores: an in-flight look may not have queued its save yet. Called after host producers stop. */
+export async function settlePrivateSaves(fs: HostFs): Promise<void> {
+  await Promise.all([...(INDEXES.get(fs)?.values() ?? [])].map(index => index.forget()));
+  await Promise.all([...(DEPARTED.get(fs)?.values() ?? [])].map(store => store.settle()));
+}
+
+/** The kernel removed the proven object. A path that merely disappeared cannot call this. */
+export async function forgetPrivateRemoved(fs: HostFs, home: string, identity: FileIdentity): Promise<void> {
+  const real = await fs.realpath(absolute(home, 'the home'));
+  await departedOf(fs, real).forget(identity);
+  await Promise.all([...(INDEXES.get(fs)?.values() ?? [])].map(async index => await index.forget()));
+}
+
 function indexOf(
   fs: HostFs,
   real: string,
@@ -127,7 +161,7 @@ function indexOf(
         pins: stateEntries => [...PINNED_KEY_PATHS, ...internalRootPins(stateEntries)],
         private: privateFiles,
       } satisfies IndexInput,
-      { recheckMs },
+      { recheckMs, departed: departedOf(fs, real), unpinnable: () => unpinnableDevicesOf(fs, real) },
     );
   if (found === undefined) kept.set(key, index);
   // Whoever asks may watch: the host hands every root the one watcher, so a truncation is told once, to it.
@@ -156,6 +190,12 @@ export function touchesPrivate(privateFiles: readonly string[], relativeToState:
 export interface PinReport {
   readonly failed: (refusal: ApiError) => void;
   readonly looked: () => void;
+}
+
+/** A history failure names its fixed ledger, never filesystem error text or file contents. */
+export function reportPrivateFailure(report: PinReport | undefined, error: unknown): void {
+  const sentence = departedFailureSentence(error);
+  if (sentence !== undefined) report?.failed(new ApiError(503, sentence, 'private_unpinned'));
 }
 
 /**
@@ -244,6 +284,8 @@ export async function pinCreatedAt(
 /** The sentence for a look that could not be made: the errno code at most, never the message (it carries a path). */
 function unpinnedSentence(plugin: string, error: unknown): string {
   const code = (error as { readonly code?: unknown } | null)?.code;
+  const sentence = departedFailureSentence(error);
+  if (sentence !== undefined) return sentence;
   const reason = typeof code === 'string' && /^E[A-Z0-9]{1,15}$/u.test(code) ? code : 'the disk could not be read';
   return `A private file of ${plugin} could not be pinned, so no folder is opened until it can be: ${reason}.`;
 }
@@ -252,22 +294,32 @@ function unpinnedSentence(plugin: string, error: unknown): string {
 interface SnapshotKeys {
   readonly keys: ReadonlySet<string>;
   readonly closed: ReadonlySet<bigint>;
+  readonly unpinnable: ReadonlySet<bigint>;
+  readonly holds: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) => boolean;
 }
 const SNAPSHOT_KEYS = new WeakMap<PrivateSnapshot, SnapshotKeys>();
 
 function keysOf(snapshot: PrivateSnapshot): SnapshotKeys {
   const kept = SNAPSHOT_KEYS.get(snapshot);
   if (kept !== undefined) return kept;
+  const births = new Map<string, bigint[]>();
+  for (const place of [...snapshot.places, ...(snapshot.departed?.values() ?? [])]) {
+    const values = births.get(place.key) ?? [];
+    values.push(place.birthNs ?? 0n);
+    births.set(place.key, values);
+  }
   const made = {
-    keys: new Set(snapshot.places.map(place => place.key)),
-    closed: new Set(snapshot.closed.flatMap(tree => [...tree.devices])),
+    keys: new Set(births.keys()),
+    holds: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) =>
+      (births.get(identityKey(identity)) ?? []).some(
+        birth => birth === 0n || !identity.birthNs || birth === identity.birthNs,
+      ),
+    closed: new Set([...snapshot.closed.flatMap(tree => [...tree.devices]), ...(snapshot.departedClosed ?? [])]),
+    unpinnable: snapshot.unpinnable ?? new Set<bigint>(),
   };
   SNAPSHOT_KEYS.set(snapshot, made);
   return made;
 }
-
-/** The folders of the home that today's fence holds beside the home itself (`NodeStateHomes([home, state, config])`). */
-const HOME_FOLDERS: readonly string[] = ['state', 'config'];
 
 /** A fence's absent entry: nothing there, or nothing a folder could be under. Anything else is a doubt. */
 const isAbsent = (error: unknown): boolean => {
@@ -297,30 +349,39 @@ export async function fenceOf(
   const folders = [real];
   const parent = dirname(named);
   const name = basename(named);
-  for (const entry of await fs.list(parent))
+  const [siblings, stateEntries] = await Promise.all([fs.list(parent), fs.list(join(real, 'state'))]);
+  for (const entry of siblings)
     if (entry.startsWith(`${name}-before-`) && BEFORE_SUFFIX.test(entry)) folders.push(join(parent, entry));
-  const stateEntries = await fs.list(join(real, 'state'));
   for (const entry of stateEntries) if (BEFORE_SUFFIX.test(entry)) folders.push(join(real, 'state', entry));
-  const identities: FileIdentity[] = [];
-  for (const folder of folders) {
-    const identity = await fs.identity(folder);
-    if (folder === real && identity?.kind !== 'directory') throw new Error('the home cannot be identified');
-    if (identity !== undefined) identities.push(identity);
-  }
+  const [found, homes, snapshot] = await Promise.all([
+    Promise.all(
+      folders.map(async folder => {
+        const identity = await fs.identity(folder);
+        if (folder === real && identity?.kind !== 'directory') throw new Error('the home cannot be identified');
+        return identity;
+      }),
+    ),
+    Promise.all(
+      HOME_FOLDERS.map(async folder => {
+        const place = await fs.realpath(join(real, folder)).catch((error: unknown) => {
+          if (isAbsent(error)) return undefined;
+          throw error;
+        });
+        if (place === undefined) return undefined;
+        const identity = await fs.identity(place);
+        if (identity?.kind !== 'directory') throw new Error(`the home's ${folder} cannot be identified`);
+        return { place, identity };
+      }),
+    ),
+    indexOf(fs, real, privateFiles, recheckMs, watcher).snapshot(),
+  ]);
+  const identities: FileIdentity[] = found.filter((identity): identity is FileIdentity => identity !== undefined);
   const places: string[] = [];
-  for (const folder of HOME_FOLDERS) {
-    const place = await fs.realpath(join(real, folder)).catch((error: unknown) => {
-      if (isAbsent(error)) return undefined;
-      throw error;
-    });
-    if (place === undefined) continue;
-    // The folder itself, followed: a link's target is what holds the files, so its identity is the target's.
-    const identity = await fs.identity(place);
-    if (identity?.kind !== 'directory') throw new Error(`the home's ${folder} cannot be identified`);
-    places.push(place);
-    identities.push(identity);
+  for (const entry of homes) {
+    if (entry === undefined) continue;
+    places.push(entry.place);
+    identities.push(entry.identity);
   }
-  const snapshot = await indexOf(fs, real, privateFiles, recheckMs, watcher).snapshot();
   const own = new Set(identities.map(identityKey));
   const indexed = keysOf(snapshot);
   return {
@@ -332,7 +393,9 @@ export async function fenceOf(
       return [...identities, ...snapshot.places.map(place => ({ device: place.device, inode: place.inode }))];
     },
     keys: { has: key => own.has(key) || indexed.keys.has(key), size: own.size + indexed.keys.size },
+    holds: identity => own.has(identityKey(identity)) || indexed.holds(identity),
     closed: indexed.closed,
+    unpinnable: indexed.unpinnable,
   };
 }
 
@@ -351,14 +414,16 @@ export function fencedByName(fence: Fence, path: string): boolean {
 
 /**
  * Today's `stateHomeOf`: by name, then every folder from `real` up to `/` by device and inode. A folder that cannot be
- * read fails closed.
+ * read fails closed. A folder on an unpinnable device is refused at every level from `real` up to `base` (the root's
+ * base; `real` itself when none is given), never above it: in a container `/` itself is the overlay.
  */
-export async function fencedReal(fs: HostFs, fence: Fence, real: string): Promise<boolean> {
+export async function fencedReal(fs: HostFs, fence: Fence, real: string, base: string = real): Promise<boolean> {
   if (fencedByName(fence, real)) return true;
   for (let current = absolute(real, 'the path'), first = true; ; current = dirname(current), first = false) {
     const entry = await fs.identity(current).catch(() => undefined);
     if (entry === undefined) return true;
-    if (fence.keys.has(identityKey(entry))) return true;
+    if (fence.holds?.(entry) ?? fence.keys.has(identityKey(entry))) return true;
+    if (fence.unpinnable?.has(entry.device) && within(base, current)) return true;
     // A private tree that was not indexed whole fails closed: this entry cannot be proven not to be an alias of a member.
     if (first && fence.closed.has(entry.device)) return true;
     if (dirname(current) === current) return false;
@@ -373,6 +438,10 @@ export async function fencedReal(fs: HostFs, fence: Fence, real: string): Promis
  * (its base, a folder above it, or anything below it) is the root's own and is left out.
  */
 export interface PrivateGuard {
+  /** Lost history closes the device even at the opening itself; a collection budget may exempt its proven base. */
+  readonly departedClosed?: ReadonlySet<bigint>;
+  readonly holds?: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) => boolean;
+  readonly needsLook?: (identity: FileIdentity) => boolean;
   readonly keys: KeyLookup;
   /**
    * The devices of the private trees that were not indexed whole (a budget was reached) and are not the root's own: an
@@ -488,10 +557,20 @@ export async function privateGuardOf(
   const keys: KeyLookup =
     own.size === 0
       ? indexed.keys
-      : { has: key => indexed.keys.has(key) && !own.has(key), size: indexed.keys.size - own.size };
+      : {
+          has: key => indexed.keys.has(key) && (!own.has(key) || snapshot.departed?.has(key) === true),
+          size: indexed.keys.size - own.size,
+        };
   const made = {
     keys,
-    closed: new Set(snapshot.closed.filter(tree => !nested(tree.path, base)).flatMap(tree => [...tree.devices])),
+    departedClosed: snapshot.departedClosed,
+    holds: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) =>
+      (snapshot.departed?.has(identityKey(identity)) || !own.has(identityKey(identity))) && indexed.holds(identity),
+    needsLook: (identity: FileIdentity) => newerThanSnapshot(snapshot, identity),
+    closed: new Set([
+      ...snapshot.closed.filter(tree => !nested(tree.path, base)).flatMap(tree => [...tree.devices]),
+      ...(snapshot.departedClosed ?? []),
+    ]),
   };
   bases.set(base, made);
   return made;
@@ -499,10 +578,8 @@ export async function privateGuardOf(
 
 /**
  * The guard of a root built from the places as they are NOW: the index is made to look again (whatever its look interval
- * says) before the guard is read. A hit against the kept snapshot is confirmed with it: the snapshot may be up to a look
- * interval old, and in that time a private file that was removed can free an inode that a NEW entry (a folder an apply
- * stages, a file a write makes) then reuses, so the stale key names an entry that is not a private place. A place that is
- * still there is in the fresh snapshot, so a real hit is still a hit; only a stale one goes away. Throws when the home
+ * says) before the guard is read. Rebuilding preserves disappeared identities in the departed ledger; it cannot make
+ * a move public. Birth time distinguishes inode reuse, with unknown birth time held closed. Throws when the home
  * cannot be looked at (the caller answers "held", as it does for every doubt).
  */
 export async function privateGuardLookedAtNow(
@@ -518,72 +595,56 @@ export async function privateGuardLookedAtNow(
   return await privateGuardOf(fs, home, base, privateFiles, recheckMs, watcher);
 }
 
-/**
- * How long a folder that was found clear of the private places is not looked at again. A read of one transcript walks the
- * same few folders above it every time (and a hundred ferrets' reads share most of them), so each walk past the entry
- * itself used to cost one `lstat` per folder per read. A folder is taken as clear for this long ONLY for the guard (the
- * snapshot of the private places) and the disk it was found clear against: a new snapshot, another disk or a folder that
- * was ever held starts from nothing. It is no longer than the places' own look interval (a kept snapshot may be that old).
- *
- * It is LOOSER than the guard was before, within that 1 s window: a PRIVATE folder renamed or bind-mounted onto a path
- * already remembered clear is not caught until the memory runs out (the old walk caught it by identity at once). That
- * needs write access to the host's folders as the same uid, and lasts at most this long. A folder walked below a
- * remembered one never outlives it: its memory ends no later than that ancestor's, so a deeper walk never stretches the
- * window of a folder above it.
- */
-export const CLEAR_FOLDER_MS = 1_000;
-
-/** The folders found clear of the guard, and until when, for one disk. */
-interface ClearFolders {
-  readonly fs: HostFs;
-  readonly until: Map<string, number>;
+/** A single operation's opening: each expected folder from the scoped base up to the whole state home. */
+export interface Opening {
+  readonly fence: Fence;
+  readonly ancestors: ReadonlyMap<string, FileIdentity>;
 }
-const CLEAR = new WeakMap<PrivateGuard, ClearFolders>();
-/** The most folders remembered per guard; a walk past it starts the memory again. */
-const MAX_CLEAR_FOLDERS = 4_096;
 
-/**
- * Whether `real` is a private place or inside one, by identity: the entry itself first, then every folder up to and
- * including the root's `base`, as {@link fencedReal} walks. A path that cannot be looked at is refused.
- *
- * The ENTRY ITSELF is looked at on every call (a file replaced, relinked or aliased to a private place is caught at once);
- * the folders above it are remembered clear for {@link CLEAR_FOLDER_MS} (see there). `now` is a monotonic clock in
- * milliseconds, injected so a test can move it.
+/** One parallel identity walk on EVERY call. No clear folder or successful walk is remembered between calls.
+ * Path-based ancestor exchange remains a gap for an unindexed leaf; opened leaf identities are checked separately.
  */
 export async function privatelyHeld(
   fs: HostFs,
   guard: PrivateGuard,
   real: string,
   base: string,
-  now: () => number = () => performance.now(),
+  opening?: Opening,
+  notice?: (reason: 'changed-folder' | 'private-folder') => void,
+  removalParent = false,
 ): Promise<boolean> {
-  if (guard.keys.size === 0 && guard.closed.size === 0) return false;
-  const known = CLEAR.get(guard);
-  const clear: ClearFolders = known?.fs === fs ? known : { fs, until: new Map<string, number>() };
-  if (clear !== known) CLEAR.set(guard, clear);
-  const at = now();
-  const walked: string[] = [];
-  /** Until when the remembered folder this walk stopped at is clear; a folder walked below it is never remembered past it. */
-  let ceiling = Number.POSITIVE_INFINITY;
-  const start = absolute(real, 'the path');
-  for (let current = start; ; current = dirname(current)) {
-    // A folder remembered clear was found clear together with every folder above it: nothing above it is walked.
-    const remembered = current === start ? 0 : (clear.until.get(current) ?? 0);
-    if (remembered > at) {
-      ceiling = remembered;
-      break;
-    }
-    const entry = await fs.identity(current).catch(() => undefined);
-    if (entry === undefined) return true;
-    if (guard.keys.has(identityKey(entry))) return true;
-    // The base is the root's own folder, not an alias; everything below it on a closed tree's device is unproven.
-    if (current !== base && guard.closed.has(entry.device)) return true;
-    if (current !== start) walked.push(current);
-    if (current === base || dirname(current) === current || !within(base, dirname(current))) break;
+  // Removal alone may open the immediate parent, proven against the opening's captured ancestors.
+  if (!within(base, real) && !(removalParent && real === dirname(base) && opening?.ancestors.has(real))) return true;
+  const paths: string[] = [];
+  for (let current = absolute(real, 'the path'); ; current = dirname(current)) {
+    paths.push(current);
+    if (opening === undefined ? current === base : dirname(current) === current) break;
   }
-  if (clear.until.size + walked.length > MAX_CLEAR_FOLDERS) clear.until.clear();
-  const until = Math.min(at + CLEAR_FOLDER_MS, ceiling);
-  for (const folder of walked) clear.until.set(folder, until);
+  const entries = await Promise.all(paths.map(async path => await fs.identity(path).catch(() => undefined)));
+  for (let at = 0; at < paths.length; at++) {
+    const path = paths[at] as string,
+      entry = entries[at];
+    if (entry === undefined) return true;
+    if (guard.departedClosed?.has(entry.device)) return true;
+    const expected = opening?.ancestors.get(path);
+    if (expected !== undefined) {
+      if (!same(expected, entry) || (guard.holds?.(entry) ?? guard.keys.has(identityKey(entry)))) return true;
+      continue;
+    }
+    if (within(base, path)) {
+      if (guard.holds?.(entry) ?? guard.keys.has(identityKey(entry))) {
+        if (entry.kind === 'directory') notice?.('private-folder');
+        return true;
+      }
+      if (path !== base && guard.closed.has(entry.device)) return true;
+      if (path !== base && entry.kind === 'directory' && guard.needsLook?.(entry)) notice?.('changed-folder');
+    } else if (
+      opening !== undefined &&
+      (fencedByName(opening.fence, path) ||
+        (opening.fence.holds?.(entry) ?? opening.fence.keys.has(identityKey(entry))))
+    )
+      return true;
+  }
   return false;
 }
 

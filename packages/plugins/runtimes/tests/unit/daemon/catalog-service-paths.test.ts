@@ -9,18 +9,20 @@ import { describe, it } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import { fakeLoginChanges, fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import should from 'should';
+import { readChangeRecovery } from '../../../app/features/fleet/shell/apply-change.ts';
+import type { RuntimesClient } from '../../../app/lib/client.ts';
 import type { AccountChange } from '../../../contract/index.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { RuntimeIds } from '../../../daemon/lib/account/ids.ts';
 import { unavailableCatalogDeps } from '../../../daemon/lib/service/assembly.ts';
 import {
-  FleetCatalogFreshStepUpRequired,
   FleetCatalogRefusal,
   FleetCatalogService,
   type FleetCatalogServiceDeps,
 } from '../../../daemon/lib/service/catalog-service.ts';
 import { FleetApplyFailureError, type FleetApplyCommittedState } from '../../../daemon/lib/provisioning.ts';
 import type { RuntimeSessionRecord } from '../../../daemon/lib/service/runtime-sessions.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
 
 const NOW = 1_794_052_800_000;
 
@@ -60,11 +62,10 @@ const DOCUMENT = {
     },
   },
   runtimes: {
-    'claude-default': { credential: 'claude-you', profile: 'default', agent: true },
+    'claude-default': { credential: 'claude-you', profile: 'default' },
     second: {
       credential: 'claude-two',
       profile: 'default',
-      agent: true,
       disabled: { reason: 'later', until: '2029-01-01' },
     },
   },
@@ -89,7 +90,7 @@ const LAYOUT = {
   homesDirectory: '/fy/fleet/homes',
   assetsDirectory: '/fy/fleet/assets',
   manifestPath: '/fy/fleet/manifest.json',
-  defaultHomeDirectories: { claude: '/home/person/.claude', codex: '/home/person/.codex' },
+  defaultHomeDirectories: ['/home/person/.claude', '/home/person/.codex'],
 } as const;
 
 const OWNER = { governed: false, decide: () => ({ allowed: true, refusal: 'granted' as const }) };
@@ -139,6 +140,7 @@ function world(options: Options = {}) {
     layout: LAYOUT,
     claudeStatusline: () => "'fy' statusline",
     fyCommand: '/opt/ferretry/bin/fy',
+    kits: () => REAL_KITS,
     provisioner: {
       preview: options.preview ?? (async plan => ({ ...plan, sharedHistory: [] })),
       apply:
@@ -631,30 +633,6 @@ describe('how an apply ends', () => {
     should((failure as Error).message).startWith('the kernel went away; the change to the configuration ');
     should((failure as Error).message).endWith('was made first and is NOT rolled back with the fleet');
   });
-
-  it('should refuse a ferret that widens what ferrets may drive, and keep the change to try again', async () => {
-    const { service } = world();
-    const staged = await service.propose({
-      kind: 'machine.settings',
-      agentPermissions: 'skip',
-      defaultRuntime: null,
-      agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: true, pageScripts: true },
-      browserMode: 'headless',
-      browserProxy: null,
-      browserPorts: 'random',
-      browserFirewallFailure: 'warn',
-      autoResume: true,
-      agendaMode: false,
-      publicUsageFeed: false,
-    });
-    const failure = await rejection(service.apply(staged.id, OWNER, { agent: true, claim: () => true }));
-    should(failure).be.instanceOf(ApiError);
-    should(failure).match({ status: 403, code: 'owner_only' });
-    const retry = await rejection(
-      service.apply(staged.id, { ...OWNER, governed: true }, { agent: false, claim: () => false }),
-    );
-    should(retry).be.instanceOf(FleetCatalogFreshStepUpRequired);
-  });
 });
 
 describe('the first-run executors', () => {
@@ -700,6 +678,169 @@ describe('the first-run executors', () => {
       summary: 'Imported Claude Code.',
     });
     should(calls).eql(['describe', 'execute agent=false']);
+  });
+
+  it('E3 tells a re-read of a change cut short mid-way what landed, not just that it was already applied', async () => {
+    const aborted = new ApiError(499, 'the request ended', 'request_aborted', undefined, {
+      landed: ['learning.yaml'],
+    });
+    const { service } = world({
+      overrides: {
+        executors: {
+          setup: {
+            describe: async () => 'Import Claude Code.',
+            execute: async () => {
+              throw aborted;
+            },
+          },
+        },
+      },
+    });
+    const staged = await service.propose(setup);
+
+    should(await rejection(service.apply(staged.id, OWNER))).equal(aborted);
+
+    const reread = await rejection(service.read(staged.id));
+    should(reread).match({ code: 'fleet_change_consumed' });
+    should((reread as Error).message).containEql(
+      'Part of this change was applied: learning.yaml. The rest was not. Review the change again to finish it.',
+    );
+    should((reread as Error).message).not.containEql('has already been applied');
+  });
+
+  it('E3 tells a re-read of a change that failed (not aborted) after a first write what landed and what did not', async () => {
+    const failed = new FleetCatalogRefusal(
+      'fleet_change_failed',
+      'the disk is full. Part of this change was applied.',
+      {
+        landed: ['learning.yaml'],
+        notLanded: ['voice.yaml', 'the runtimes and fleet files'],
+      },
+    );
+    const { service } = world({
+      overrides: {
+        executors: {
+          setup: {
+            describe: async () => 'Import Claude Code.',
+            execute: async () => {
+              throw failed;
+            },
+          },
+        },
+      },
+    });
+    const staged = await service.propose(setup);
+
+    should(await rejection(service.apply(staged.id, OWNER))).equal(failed);
+
+    const reread = await rejection(service.read(staged.id));
+    should(reread).match({ code: 'fleet_change_consumed' });
+    should((reread as FleetCatalogRefusal).extra).eql({
+      landed: ['learning.yaml'],
+      notLanded: ['voice.yaml', 'the runtimes and fleet files'],
+    });
+    should((reread as Error).message).containEql(
+      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, the runtimes and fleet files.',
+    );
+    should((reread as Error).message).not.containEql('has already been applied');
+  });
+
+  it('E3 says "being applied right now" to a read DURING the apply, and the truth once it ended', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { service } = world({
+      overrides: {
+        executors: {
+          setup: {
+            describe: async () => 'Import Claude Code.',
+            execute: async () => {
+              await gate;
+              throw new FleetCatalogRefusal('fleet_change_failed', 'the disk is full.', {
+                landed: ['learning.yaml'],
+                notLanded: ['voice.yaml'],
+              });
+            },
+          },
+        },
+      },
+    });
+    const staged = await service.propose(setup);
+    const applying = rejection(service.apply(staged.id, OWNER));
+    await new Promise(resolve => setTimeout(resolve, 5)); // the apply has spent the change and is waiting on the gate
+
+    const during = await rejection(service.read(staged.id));
+    should((during as Error).message).containEql('is being applied right now');
+    should((during as Error).message).not.containEql('already been applied');
+    should((during as FleetCatalogRefusal).extra).eql({ applying: true });
+
+    release();
+    await applying;
+    const after = await rejection(service.read(staged.id));
+    should((after as Error).message).containEql('was only partly applied');
+    should((after as FleetCatalogRefusal).extra).eql({ landed: ['learning.yaml'], notLanded: ['voice.yaml'] });
+  });
+
+  it('E3 fix2 settles an abort BEFORE the first write as not applied, so a re-read never says "already applied"', async () => {
+    const controller = new AbortController();
+    let attempts = 0;
+    const { service } = world({
+      overrides: {
+        executors: {
+          setup: {
+            describe: async () => 'Import Claude Code.',
+            execute: async (_change, caller) => {
+              attempts += 1;
+              // The request ends while the executor starts, then the first write's own check runs: nothing was written.
+              if (attempts === 1) controller.abort();
+              caller?.live?.();
+              return 'Imported Claude Code.';
+            },
+          },
+        },
+      },
+    });
+    const staged = await service.propose(setup);
+    // What the daemon says on the wire, read through the page's own recovery read.
+    const client = {
+      call: async (_route: string, init?: { params?: Record<string, string> }) => {
+        try {
+          return await service.read(init?.params?.proposalId ?? '');
+        } catch (error) {
+          const failure = error as FleetCatalogRefusal;
+          throw Object.assign(new Error(failure.message), {
+            status: 409,
+            code: failure.code,
+            body: { error: failure.message, code: failure.code, ...failure.extra },
+          });
+        }
+      },
+    } as unknown as RuntimesClient;
+
+    const aborted = await rejection(service.apply(staged.id, OWNER, undefined, { signal: controller.signal }));
+    should(aborted).match({ status: 499, code: 'request_aborted' });
+
+    should(await readChangeRecovery(client, staged.id)).eql({ kind: 'not-applied' });
+    // Nothing was spent: the same change applies on a retry.
+    should(await service.apply(staged.id, OWNER)).eql({
+      outcome: 'executed',
+      executor: 'setup',
+      summary: 'Imported Claude Code.',
+    });
+    should(await readChangeRecovery(client, staged.id)).eql({ kind: 'applied' });
+  });
+
+  it('E3 keeps saying "already applied" for a change that was spent whole', async () => {
+    const { service } = world({
+      overrides: { executors: { setup: { describe: async () => 'x', execute: async () => 'Done.' } } },
+    });
+    const staged = await service.propose(setup);
+    await service.apply(staged.id, OWNER);
+    should(await rejection(service.read(staged.id))).match({
+      code: 'fleet_change_consumed',
+      message: `fleet proposal "${staged.id}" has already been applied`,
+    });
   });
 });
 

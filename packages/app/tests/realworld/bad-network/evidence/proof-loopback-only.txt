@@ -1,0 +1,11 @@
+2026-12-04T01:13:28.519Z world up: 10 big board items; results go to /tmp/claude-1000/bn-rig-f7976/voice
+2026-12-04T01:13:30.909Z == profile clean: 0 ms RTT, 0 kbps, 0% loss (5-min load 5.1)
+2026-12-04T01:13:50.975Z [clean] voice took 20 s
+2026-12-04T01:13:51.076Z ss -tnp (this process and Chromium): 18 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T01:13:51.077Z == profile A: 800 ms RTT, 256 kbps, 3% loss (5-min load 5.3)
+2026-12-04T01:14:11.143Z [A] voice took 20 s
+2026-12-04T01:14:11.242Z ss -tnp (this process and Chromium): 14 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T01:14:11.243Z == profile B: 2000 ms RTT, 64 kbps, 10% loss (5-min load 5.1)
+2026-12-04T01:14:31.304Z [B] voice took 20 s
+2026-12-04T01:14:31.406Z ss -tnp (this process and Chromium): 7 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T01:14:31.407Z done

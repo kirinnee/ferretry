@@ -12,7 +12,7 @@ export {
 } from '../connect/testing.ts';
 export { noteClientDaemon } from '../connect/daemon-of.ts';
 export { DaemonClient } from '../client/daemon-client.ts';
-export { ensureDom, interact, type Mounted, mount, must, pressKey } from './dom.ts';
+export { ensureDom, interact, type Mounted, mount, must, pressKey, unregisterDom } from './dom.ts';
 export { render, run, runAsync, runUntil } from './react.ts';
 export { settleUntil } from './settle.ts';
 export { readCssWithImports, readStyleFile, readThemeCss, themeStylesDir } from './theme-css.ts';
@@ -53,3 +53,6 @@ export {
   type RotatingRequest,
   rotatingDial,
 } from './rotating-daemon.ts';
+/** A ferret workspace's instance store and its provider, for a plugin suite that proves its panel's tab actions. */
+export { WorkspaceInstances } from '../shell/workspace-instances.ts';
+export { WorkspaceInstancesProvider } from '../shell/workspace-instances-context.tsx';

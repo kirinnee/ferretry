@@ -7,6 +7,7 @@ import type {
   SpawnBytesResult,
 } from '@ferretry/kernel/contract';
 import type { GitByteSpawn } from '../git/runner.ts';
+import { createRepoWorktreeAccess, type RepoWorktreeAccess } from './repo-access.ts';
 import type { GitWorkingDirectory, WorktreeDirectoryPinner, WorktreeFileSystem } from '../../lib/worktrees/ports.ts';
 
 /**
@@ -18,6 +19,10 @@ import type { GitWorkingDirectory, WorktreeDirectoryPinner, WorktreeFileSystem }
  * - a path inside the managed folder (`<home>-worktrees`, the `worktrees` root) goes to that root;
  * - any other path (the repository a checkout is made from) must be inside a ferret's own folder, and goes to that
  *   ferret's `work` root (outside the daemon's fence, no link followed out of it).
+ *
+ * - for a LISTING asked about a registered project (`registered`), the folders that project's own record names: the
+ *   daemon looked them up in its project registry by the project's id, and they go to a READ-ONLY `imports` root scoped
+ *   to each folder. A caller's path never becomes one of them.
  *
  * A path no root reaches is refused in words, never reached by name. That is the one place this is narrower than
  * today's daemon, which could name any folder: a checkout is made only from a repository a ferret works in.
@@ -33,6 +38,14 @@ export interface KernelWorktreeHostInputs {
   readonly worktrees: RootHandle;
   readonly work: (ferret: FerretId) => RootHandle;
   readonly ferrets: () => readonly FerretFolder[];
+  /**
+   * Folders a registered project's record names, with a read-only root scoped to ONE of them. Only the daemon's own
+   * registry lookup fills `folders`; nothing a client sent does.
+   */
+  readonly registered?: {
+    readonly folders: readonly string[];
+    readonly root: (folder: string) => RootHandle;
+  };
   readonly spawn: {
     runBytes(
       program: string,
@@ -44,12 +57,14 @@ export interface KernelWorktreeHostInputs {
         readonly timeout?: import('@ferretry/std').Duration;
         readonly maxStdoutBytes?: number;
         readonly maxStderrBytes?: number;
+        readonly signal?: AbortSignal;
       },
     ): Promise<SpawnBytesResult>;
   };
 }
 
 export interface KernelWorktreeHostIo {
+  readonly repoAccess: RepoWorktreeAccess;
   readonly git: GitByteSpawn;
   readonly fileSystem: WorktreeFileSystem;
   readonly pinner: WorktreeDirectoryPinner;
@@ -71,8 +86,11 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
     if (!path.isAbsolute(target)) throw new Error(`a managed-worktree path must be absolute: ${target}`);
     const candidates: RootHandle[] = [];
     if (within(managedRoot, target)) candidates.push(input.worktrees);
-    else
+    else {
       for (const ferret of input.ferrets()) if (within(ferret.folder, target)) candidates.push(input.work(ferret.id));
+      for (const folder of input.registered?.folders ?? [])
+        if (within(folder, target)) candidates.push(input.registered!.root(folder));
+    }
     for (const root of candidates) {
       const resolved = root.resolve(target);
       if (resolved.ok) return { root, fenced: resolved.value };
@@ -81,6 +99,26 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
   };
 
   const fileSystem: WorktreeFileSystem = {
+    directoryIdentity: async target => {
+      const { root, fenced } = route(target);
+      if ((await fileSystem.type(target)) !== 'directory') return undefined;
+      const identity = await root.fileIdentity(fenced);
+      return identity === undefined ? undefined : `${identity.device}:${identity.inode}`;
+    },
+    quarantineRename: async (target, quarantine, expected, beforeRename) => {
+      const { root, fenced } = route(target);
+      const to = root.resolve(quarantine);
+      if (!to.ok || root.quarantineRename === undefined) throw new Error('identity-bound quarantine is unavailable');
+      const [device, inode] = expected.split(':').map(BigInt);
+      await root.quarantineRename(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
+    },
+    removeTree: async (target, expected, beforeDelete) => {
+      const { root, fenced } = route(target);
+      const [device, inode] = expected.split(':').map(BigInt);
+      const result = await root.remove(fenced, { expectedIdentity: { device: device!, inode: inode! }, beforeDelete });
+      if (result === undefined) throw new Error('identity-bound removal did not report its outcome');
+      return result;
+    },
     makeDirectory: async (target, mode) => {
       const { root, fenced } = route(target);
       await root.makeDirectory(fenced, { mode });
@@ -128,5 +166,5 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
     },
   };
 
-  return { git, fileSystem, pinner, managedRoot };
+  return { git, fileSystem, pinner, managedRoot, repoAccess: createRepoWorktreeAccess(route) };
 }

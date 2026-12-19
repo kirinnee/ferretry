@@ -35,6 +35,8 @@ export const AUDIT = {
   agentTool: auditKind('agent.tool'),
   secretsChanged: auditKind('secrets.changed'),
   securityChanged: auditKind('security.changed'),
+  /** A sign-in recovery pressed a provider's button or an account on its chooser (W-124 U7): ids and hosts, never a value. */
+  signInRecovered: auditKind('accounts.sign-in-recovered'),
 } as const;
 
 export const SKIP_READ = { skip: 'a read: it changes nothing' } as const satisfies AuditDeclaration;

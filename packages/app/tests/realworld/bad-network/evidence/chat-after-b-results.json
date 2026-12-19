@@ -1,0 +1,255 @@
+{
+  "B": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [
+        52216, 52285, 52285, 52285, 52285, 52486, 52486, 52486, 52486, 52486, 52487, 52487, 52487, 52487, 52487
+      ],
+      "failures": []
+    },
+    "chatOpen": {
+      "kind": "ms",
+      "values": [274621.111598, 105764.03988499986, 128899.40603700047, 148413.55662600044, 268904.02301899996],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "sendShown": {
+      "kind": "ms",
+      "values": [18.90000009536743],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "sendGone": {
+      "kind": "ms",
+      "values": [0],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "sendSettle": {
+      "kind": "ms",
+      "values": [18.90000009536743],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "sendDelivered": {
+      "kind": "ms",
+      "values": [52327],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "sendLabels": {
+      "kind": "text",
+      "values": ["Sending → Read"],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "sendDaemon": {
+      "kind": "text",
+      "values": ["daemon held it 1×"],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "sendBoxEmpty": {
+      "kind": "ms",
+      "values": [18.90000009536743],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")",
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "blackoutScreen": {
+      "kind": "text",
+      "values": [
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change"
+      ],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "blackoutShown": {
+      "kind": "ms",
+      "values": [16.699999809265137, 13.5, 15.700000286102295, 16.40000009536743],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "blackoutFirstLabel": {
+      "kind": "ms",
+      "values": [16.699999809265137, 13.5, 15.700000286102295, 16.40000009536743],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "blackoutLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → Read",
+        "Sending → waiting for connection · Queued on this phone → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered"
+      ],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "blackoutSettle": {
+      "kind": "ms",
+      "values": [-29732.30242619058, -29746.89938400034, -29745.331727714278, -29733.762054904364],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "blackoutDelivered": {
+      "kind": "ms",
+      "values": [83208.19757380942, 92474.2006159043, 69561.46827199962, 75469.137945191],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "blackoutDaemon": {
+      "kind": "text",
+      "values": ["daemon held it 1×", "daemon held it 1×", "daemon held it 1×", "daemon held it 1×"],
+      "failures": [
+        "the chat did not open in 709 s (the cold-open cap of this link) (timed out; marker drawn; 99 messages drawn; page said: \"Slow connection: saving data. Text first, voice on this phone. Change This ferret’s conversation is open. work-talk Your turn Chat Console P\")"
+      ]
+    },
+    "chatOpenRead": {
+      "kind": "ms",
+      "values": [
+        93312.92562299967, 97093.42159499973, 89872.7080049999, 109911.94716400001, 143295.63172600046,
+        134049.39886000007, 53427.3033619998, 80563.57166600041, 51947.01665799972, 153732.1347289998
+      ],
+      "failures": []
+    },
+    "reply200": {
+      "kind": "ms",
+      "values": [93876, 21002, 35732, 16813, 12877],
+      "failures": []
+    },
+    "reply200Down": {
+      "kind": "bytes",
+      "values": [360658, 20413, 40272, 15138, 15667],
+      "failures": []
+    },
+    "reply200Up": {
+      "kind": "bytes",
+      "values": [20892, 8337, 7220, 3956, 3278],
+      "failures": []
+    },
+    "reply4k": {
+      "kind": "ms",
+      "values": [20740, 10971, 7711, 4973, 17940],
+      "failures": []
+    },
+    "reply4kDown": {
+      "kind": "bytes",
+      "values": [28527, 10887, 9772, 7253, 11555],
+      "failures": []
+    },
+    "reply4kUp": {
+      "kind": "bytes",
+      "values": [6322, 2663, 3209, 1427, 2874],
+      "failures": []
+    },
+    "turnFirst": {
+      "kind": "ms",
+      "values": [5138, 13587, 3773, 6126, 15583],
+      "failures": []
+    },
+    "turnLast": {
+      "kind": "ms",
+      "values": [23389, 18111, 16311, 3497, 21379],
+      "failures": []
+    },
+    "turnDown": {
+      "kind": "bytes",
+      "values": [49793, 41460, 43349, 39421, 43729],
+      "failures": []
+    },
+    "turnUp": {
+      "kind": "bytes",
+      "values": [11559, 8888, 10081, 6977, 9083],
+      "failures": []
+    },
+    "reply40k": {
+      "kind": "ms",
+      "values": [17498, 228524, 18606, 17170, 64413],
+      "failures": []
+    },
+    "reply40kDown": {
+      "kind": "bytes",
+      "values": [45228, 653745, 43454, 43878, 95258],
+      "failures": []
+    },
+    "reply40kUp": {
+      "kind": "bytes",
+      "values": [3269, 55717, 3742, 2712, 11924],
+      "failures": []
+    },
+    "resumeMissed": {
+      "kind": "bytes",
+      "values": [23390, 23390, 23390, 23390, 23390],
+      "failures": []
+    },
+    "resumeShown": {
+      "kind": "ms",
+      "values": [103704, 95155, 42945, 124615],
+      "failures": [
+        "0 of 10 records written in the blackout were shown 709 s after the signal came back (1302601 bytes reached the phone)"
+      ]
+    },
+    "resumeBytes": {
+      "kind": "bytes",
+      "values": [67836, 174010, 29038, 34636],
+      "failures": [
+        "0 of 10 records written in the blackout were shown 709 s after the signal came back (1302601 bytes reached the phone)"
+      ]
+    },
+    "resumeRatio": {
+      "kind": "text",
+      "values": [
+        "2.9× the missed records",
+        "7.4× the missed records",
+        "1.2× the missed records",
+        "1.5× the missed records"
+      ],
+      "failures": [
+        "0 of 10 records written in the blackout were shown 709 s after the signal came back (1302601 bytes reached the phone)"
+      ]
+    }
+  }
+}

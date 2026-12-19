@@ -1,15 +1,30 @@
-import { PanelSlot } from '@ferretry/app';
+import { PanelSlot, useSlotHasPanels, useSlotHasUsablePanels } from '@ferretry/app';
 import {
   type ChosenFerretAccount,
+  type ContinuePick,
+  NEW_FERRET_ACCOUNT_SLOT,
+  NEW_FERRET_CONTINUE_SLOT,
+  type NewFerretContinueSlotProps,
   NEW_FERRET_PROJECT_SLOT,
   type NewFerretAccountSlotProps,
   type NewFerretProjectSlotProps,
 } from '@ferretry/core-ferrets/contract';
-import { type ComponentType, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveFerretsClient } from '../../lib/client.ts';
-import { Button, Card, cn, FastSwitch, ModelSelect, PanelBody, Textarea } from '../../ui.ts';
+import {
+  Button,
+  Card,
+  cn,
+  FastSwitch,
+  Loading,
+  ModelSelect,
+  PanelBody,
+  SegmentedChoice,
+  Textarea,
+  useNow,
+} from '../../ui.ts';
 import { FolderPicker } from './folder-picker.tsx';
-import { daemonHomeHref, ferretChatHref, runtimesSettingsHref } from './hrefs.ts';
+import { daemonHomeHref, ferretChatHref, addLoginHref } from './hrefs.ts';
 import {
   canStartFerret,
   emptyNewFerretDraft,
@@ -23,6 +38,12 @@ import { type AccountSlotProps, ShellAccountSlot } from './shell-account-slot.ts
 
 /** The runtime a first run makes for Claude Code — the example a person can actually type. */
 const FIRST_RUN_RUNTIME = 'claude-default';
+
+/**
+ * How long the page waits for the fields' first reads before it draws the form anyway. A read that never answers must
+ * not hold the whole page; past this the form shows what it has (a field still reading says so in its own place).
+ */
+const FIELDS_READ_LIMIT_MS = 10_000;
 
 /** The one sentence about what fast mode costs, said once in the form's hint. */
 const FAST_COST_NOTE = 'Fast mode can cost more.';
@@ -40,6 +61,8 @@ const CREATE_BLOCKER_ID = 'fy-new-ferret-create-blocker';
  */
 const TYPED_PATH_PLACEHOLDER = 'Full path, e.g. /home/you/my-project';
 const PICKED_PATH_PLACEHOLDER = 'Choose a folder, or type its full path';
+
+const CONTINUE_LIST_ID = 'fy-new-ferret-continue-list';
 
 /** The Runtime label's id, which the picker (or its typed fallback) is named by. */
 const RUNTIME_LABEL_ID = 'fy-new-ferret-runtime-label';
@@ -63,6 +86,20 @@ const REMOTE_CONTROL_CODEX_REASON = 'Codex has no Remote Control.';
 const chosenForDraft = (chosen: ChosenFerretAccount | null, runtime: string): ChosenFerretAccount | null =>
   chosen === null || chosen.wrapper !== runtime.trim() ? null : chosen;
 
+/**
+ * Whether the runtime's model list is a FENCE rather than a suggestion: a native runtime, or a login with a model catalogue
+ * that does not take typed ids. The daemon refuses a start naming a model outside such a list, so a model typed for another
+ * runtime must never ride along into one (`glm-5.3` chosen for Z.ai, then sent to a MiniMax login).
+ */
+const listFencesModel = (account: ChosenFerretAccount): boolean =>
+  (account.kind !== 'claude-code' && account.kind !== 'codex') ||
+  (account.modelCatalog !== undefined && !account.modelCatalog.customIds);
+
+/** A listed available model, or one the login's live list adds (the select box offers those too). */
+const offersModel = (account: ChosenFerretAccount, model: string): boolean =>
+  account.models.some(offered => offered.id === model.trim() && offered.available) ||
+  account.live?.list?.ids.includes(model.trim()) === true;
+
 const modelSuggestions = (account: ChosenFerretAccount | null): readonly string[] =>
   account === null ? [] : account.models.filter(model => model.available).map(model => model.id);
 
@@ -83,6 +120,25 @@ const fastUnavailableReason = (account: ChosenFerretAccount | null, typed: strin
   return model?.fast === false ? `${model.label ?? model.id} has no fast mode.` : undefined;
 };
 
+/**
+ * One segment's words: the whole phrase from `sm` up, and on a phone ONE short word so a segment never wraps. The whole phrase
+ * stays the segment's name for a screen reader at every width (the short word is `aria-hidden`; the phrase is only clipped).
+ */
+const startLabel = (short: string, whole: string): ReactNode => (
+  <>
+    <span aria-hidden="true" className="sm:hidden">
+      {short}
+    </span>
+    <span className="sr-only sm:not-sr-only">{whole}</span>
+  </>
+);
+
+/** The two ways in the page offers, as the switch at its top spells them. */
+const START_CHOICES = [
+  { value: 'new', label: startLabel('New', 'New conversation') },
+  { value: 'continue', label: startLabel('Continue', 'Continue a conversation') },
+] as const;
+
 /** What each mode MEANS to the person starting it, one short line each. */
 const MODE_MEANING: Readonly<Record<NewFerretDraft['mode'], string>> = {
   auto: 'the agent works through your request on its own',
@@ -94,12 +150,23 @@ const MODE_MEANING: Readonly<Record<NewFerretDraft['mode'], string>> = {
  * decision; this only names it, checking the same facts in the same order so the sentence can never describe a
  * different blocker from the one actually holding the button.
  */
-const createBlocker = (draft: NewFerretDraft, submitting: boolean, noRunnableAccount: boolean): string | null => {
+const createBlocker = (
+  draft: NewFerretDraft,
+  submitting: boolean,
+  noRunnableAccount: boolean,
+  awaitingPick: boolean,
+  whereOffered: boolean,
+): string | null => {
   if (submitting) return null;
+  // Continue mode starts a ferret only from a conversation: until one is picked, Create would start a fresh one.
+  if (awaitingPick) return 'Pick a conversation to continue.';
   if (draft.runtime.trim() === '') {
-    return noRunnableAccount ? 'No runtime can run a ferret yet — add one first.' : 'Choose a runtime first.';
+    return noRunnableAccount ? 'No runtime can run a ferret yet — add a login first.' : 'Choose a runtime first.';
   }
-  if (draft.folder.trim() === '') return 'Choose the folder the agent works in first.';
+  // With Projects' panel the field is "Where it works" (a folder OR a project), so the sentence must not name a folder box.
+  if (draft.folder.trim() === '') {
+    return whereOffered ? 'Choose where the agent works first.' : 'Choose the folder the agent works in first.';
+  }
   return draft.mode === 'auto' && draft.prompt.trim() === '' ? 'Say what you want the agent to do first.' : null;
 };
 
@@ -119,6 +186,13 @@ export interface NewFerretPageProps {
    * when it offers that runtime as usable and ignores it otherwise. Nothing starts from it.
    */
   readonly initialAgent?: string;
+  /**
+   * The folder a project's "Start a ferret here" named (`?folder=`). A PREFILL ONLY: it starts in the Folder box and the
+   * daemon's start route still decides whether it may be used.
+   */
+  readonly initialFolder?: string;
+  /** Open with "Continue a conversation" chosen (`?continue=1`: the Runtimes and setup links to it). */
+  readonly initialContinue?: boolean;
   /** What draws the runtime field's slot. The shell's by default; a test hands a stand-in. */
   readonly AccountSlot?: ComponentType<AccountSlotProps>;
 }
@@ -137,15 +211,74 @@ export function NewFerretPage({
   onBack = onNavigate,
   backPlace,
   initialAgent,
+  initialFolder,
+  initialContinue = false,
   AccountSlot = ShellAccountSlot,
 }: NewFerretPageProps) {
-  const [draft, setDraft] = useState<NewFerretDraft>(emptyNewFerretDraft);
+  const [draft, setDraft] = useState<NewFerretDraft>(() =>
+    initialFolder === undefined
+      ? emptyNewFerretDraft
+      : { ...emptyNewFerretDraft, folder: initialFolder, folderExact: initialFolder },
+  );
   const [submitting, setSubmitting] = useState(false);
   const attempt = useRef<StartAttempt | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [started, setStarted] = useState<{ readonly id: string; readonly notice: string } | null>(null);
   const [chosenRuntime, setChosenRuntime] = useState<ChosenFerretAccount | null>(null);
   const [noRunnableAccount, setNoRunnableAccount] = useState(false);
   const [folders, setFolders] = useState<FolderRead>(LOADING_FOLDERS);
+  // A past conversation picked from the Continue list: it fills the form, and Create starts with it named so it resumes.
+  const [picked, setPicked] = useState<ContinuePick | null>(null);
+  // Which of the two ways in the page is on: a fresh conversation, or one picked from the Continue list.
+  const [starting, setStarting] = useState<'new' | 'continue'>(initialContinue ? 'continue' : 'new');
+  const continueOffered = useSlotHasPanels(NEW_FERRET_CONTINUE_SLOT);
+  const whereOffered = useSlotHasPanels(NEW_FERRET_PROJECT_SLOT);
+  // THE FORM IS DRAWN ONCE, FROM WHAT THE FIELDS READ. The runtime roster and the registered projects decide what the
+  // form first shows (the runtime, Project or Folder), so until both fields that read them have said so the page shows
+  // ONE centred loading state and nothing else; the fields stay mounted (hidden) so their reads run meanwhile. A field
+  // nothing draws (its plugin is off here) has nothing to wait for. Once drawn the form never goes back to the loader.
+  const accountReads = useSlotHasUsablePanels(daemon, NEW_FERRET_ACCOUNT_SLOT);
+  const whereReads = useSlotHasUsablePanels(daemon, NEW_FERRET_PROJECT_SLOT);
+  const [accountRead, setAccountRead] = useState(false);
+  const [whereRead, setWhereRead] = useState(false);
+  const [gaveUp, setGaveUp] = useState(false);
+  const accountSettled = useCallback(() => setAccountRead(true), []);
+  const whereSettled = useCallback(() => setWhereRead(true), []);
+  const drawn = useRef(false);
+  if (gaveUp || ((!accountReads || accountRead) && (!whereReads || whereRead))) drawn.current = true;
+  const formDrawn = drawn.current;
+  useEffect(() => {
+    if (formDrawn) return undefined;
+    const timer = setTimeout(() => setGaveUp(true), FIELDS_READ_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [formDrawn]);
+  const pick = (next: ContinuePick | null): void => {
+    setPicked(next);
+    setError(null);
+    // The pick is in the form: the list gives way to a one-line "Continuing" so the form is what the page shows.
+    setDraft(current => {
+      const { harnessConversation: _before, conversationSource: _source, harness: _harness, ...rest } = current;
+      if (next === null) return { ...rest, folder: '', folderExact: undefined };
+      // The conversation brings its folder; a runtime of another harness cannot resume it, so that one is cleared.
+      return {
+        ...rest,
+        folder: next.folder,
+        folderExact: next.folder,
+        runtime: next.harness === picked?.harness ? current.runtime : '',
+        harnessConversation: next.conversation,
+        ...(next.source === undefined ? {} : { conversationSource: next.source }),
+        harness: next.harness,
+      };
+    });
+  };
+
+  const chooseStart = (choice: 'new' | 'continue'): void => {
+    if (choice === starting) return;
+    // Going back to a new conversation drops a pick: no conversation is sent and no harness limits the runtime. With NO
+    // pick there is nothing derived from a conversation to drop, and the Folder (a `?folder=` prefill or typed) stays.
+    if (choice === 'new' && picked !== null) pick(null);
+    setStarting(choice);
+  };
 
   // The Folder box's catalogue: one read of the daemon's ferrets. A failure is a status, never a throw.
   useEffect(() => {
@@ -169,12 +302,30 @@ export function NewFerretPage({
   }, [client]);
 
   const update = (field: TextDraftField, value: string): void => setDraft(current => ({ ...current, [field]: value }));
-  const canSubmit = canStartFerret(draft, submitting);
+  const chooseRuntime = (next: ChosenFerretAccount | null): void => {
+    setChosenRuntime(next);
+    if (next !== null && listFencesModel(next))
+      setDraft(current =>
+        current.model !== '' && !offersModel(next, current.model) ? { ...current, model: '' } : current,
+      );
+  };
+  // Continue is a way in only while the list is offered (the switch is drawn); on it, nothing starts before a pick.
+  const awaitingPick = continueOffered && starting === 'continue' && picked === null;
+  const chosen = chosenForDraft(chosenRuntime, draft.runtime);
+  const needsModel =
+    (chosen?.requiresModel === true && draft.model.trim() === '') ||
+    (chosen !== null && listFencesModel(chosen) && draft.model.trim() !== '' && !offersModel(chosen, draft.model));
+  // The picker changes the runtime first and tells this page what it chose a render later: in between, the model on the
+  // form belongs to the runtime it was typed for, so nothing is sent until the new account has been told.
+  const awaitingAccount = chosenRuntime !== null && chosen === null;
+  const canSubmit = canStartFerret(draft, submitting) && !awaitingPick && !needsModel && !awaitingAccount;
   const homePath = daemonHomeHref(daemon);
   const back = backPlace ?? { path: homePath, label: '← Home' };
-  const chosen = chosenForDraft(chosenRuntime, draft.runtime);
+  const now = useNow();
   const models = modelSuggestions(chosen);
-  const blocker = createBlocker(draft, submitting, noRunnableAccount);
+  const blocker = needsModel
+    ? 'Choose a model before creating this ferret.'
+    : createBlocker(draft, submitting, noRunnableAccount, awaitingPick, whereOffered);
   // A model the panel says has no fast mode cannot be launched with it, so the switch says why it is unavailable and
   // the request never carries it (the daemon would refuse it too).
   const fastReason = fastUnavailableReason(chosen, draft.model);
@@ -191,17 +342,16 @@ export function NewFerretPage({
   const slot: NewFerretAccountSlotProps = {
     value: draft.runtime,
     onValueChange: value => update('runtime', value),
-    onChosen: setChosenRuntime,
+    onChosen: chooseRuntime,
+    onSettled: accountSettled,
     fallbackId: fieldId('runtime'),
     labelId: RUNTIME_LABEL_ID,
     fallbackPlaceholder: `e.g. ${FIRST_RUN_RUNTIME}`,
     noAccounts: (
-      <NoFerretAccounts
-        onOpenSettings={() => onNavigate(runtimesSettingsHref(daemon))}
-        onShown={setNoRunnableAccount}
-      />
+      <NoFerretAccounts onOpenSettings={() => onNavigate(addLoginHref(daemon))} onShown={setNoRunnableAccount} />
     ),
     ...(initialAgent === undefined ? {} : { preferred: initialAgent }),
+    ...(picked === null ? {} : { harness: picked.harness }),
   };
 
   const submit = async (): Promise<void> => {
@@ -217,9 +367,11 @@ export function NewFerretPage({
       // The attempt is kept until a start succeeds: a resubmit of the same draft after a lost answer is the same
       // request (same id), so the daemon answers the ferret it already started instead of starting a second one.
       attempt.current = startAttemptFor(sent, attempt.current);
-      const id = await startFerret(client, sent, attempt.current);
+      const { id, notice } = await startFerret(client, sent, attempt.current);
       attempt.current = undefined;
-      onNavigate(ferretChatHref(daemon, id));
+      // The ferret is running, just without something it asked for (Fast): say so in one line and let the person open it.
+      if (notice !== undefined) setStarted({ id, notice });
+      else onNavigate(ferretChatHref(daemon, id));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
       setSubmitting(false);
@@ -240,8 +392,50 @@ export function NewFerretPage({
         </h1>
       </div>
 
-      <Card>
+      {formDrawn ? null : <Loading kind="page" label="Reading this machine…" />}
+      <Card
+        data-new-ferret-form={formDrawn ? 'drawn' : 'reading'}
+        {...(formDrawn ? {} : { hidden: true, style: { display: 'none' } })}
+      >
         <PanelBody className="space-y-5">
+          {continueOffered ? (
+            <section data-new-ferret-continue="">
+              <SegmentedChoice
+                className="max-w-[28rem]"
+                data-new-ferret-switch=""
+                label="New or continue"
+                onChange={chooseStart}
+                options={START_CHOICES}
+                value={starting}
+              />
+              {starting === 'continue' ? (
+                picked === null ? (
+                  <div className="mt-3" id={CONTINUE_LIST_ID}>
+                    <PanelSlot
+                      daemon={daemon}
+                      props={{ picked: null, onPick: pick } satisfies NewFerretContinueSlotProps}
+                      slot={NEW_FERRET_CONTINUE_SLOT}
+                    />
+                  </div>
+                ) : (
+                  <p
+                    className="m-0 mt-3 flex items-center justify-between gap-sm text-meta leading-base text-fg-soft"
+                    data-new-ferret-picked={picked.key}
+                  >
+                    <span className="min-w-0 [overflow-wrap:anywhere]">Continuing: {picked.title}</span>
+                    <button
+                      className="min-h-[44px] shrink-0 px-2 text-ui font-medium text-fg underline"
+                      onClick={() => pick(null)}
+                      type="button"
+                    >
+                      Choose another
+                    </button>
+                  </p>
+                )
+              ) : null}
+            </section>
+          ) : null}
+
           <FerretField
             hint="what will run this ferret"
             inputId={fieldId('runtime')}
@@ -251,31 +445,50 @@ export function NewFerretPage({
             <AccountSlot daemon={daemon} fallback={typedRuntime} slot={slot} />
           </FerretField>
 
-          <FerretField hint="the folder the agent works in" inputId={fieldId('folder')} label="Folder">
-            <FolderPicker
-              id={fieldId('folder')}
-              label="Folder"
-              onValueChange={value => update('folder', value)}
-              placeholder={
-                folders.folders === null && folders.status === 'error'
-                  ? TYPED_PATH_PLACEHOLDER
-                  : PICKED_PATH_PLACEHOLDER
-              }
-              read={folders}
-              value={draft.folder}
-            />
-            {/* Registered projects are Projects': its picker fills the folder field through the slot Ferrets offers. */}
-            <PanelSlot
-              daemon={daemon}
-              props={
-                { value: draft.folder, onPick: folder => update('folder', folder) } satisfies NewFerretProjectSlotProps
-              }
-              slot={NEW_FERRET_PROJECT_SLOT}
-            />
+          <FerretField
+            hint={whereOffered ? 'a folder, or one of your projects' : 'the folder the agent works in'}
+            inputId={fieldId('folder')}
+            label={whereOffered ? 'Where it works' : 'Folder'}
+          >
+            {whereOffered ? (
+              // Projects' panel: a Folder | Project choice (the project-setup finder, recent folders, a searchable
+              // project list). It puts the label's id on its main control and only proposes a folder through `onPick`.
+              <PanelSlot
+                daemon={daemon}
+                props={
+                  {
+                    daemon,
+                    value: draft.folder,
+                    id: fieldId('folder'),
+                    recent: folders.folders?.map(folder => folder.path) ?? [],
+                    onPick: folder => setDraft(current => ({ ...current, folder, folderExact: folder })),
+                    onSettled: whereSettled,
+                  } satisfies NewFerretProjectSlotProps
+                }
+                slot={NEW_FERRET_PROJECT_SLOT}
+              />
+            ) : (
+              <FolderPicker
+                id={fieldId('folder')}
+                label="Folder"
+                onValueChange={value => update('folder', value)}
+                placeholder={
+                  folders.folders === null && folders.status === 'error'
+                    ? TYPED_PATH_PLACEHOLDER
+                    : PICKED_PATH_PLACEHOLDER
+                }
+                read={folders}
+                value={draft.folder}
+              />
+            )}
           </FerretField>
 
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <FerretField hint="blank = runtime default" inputId={fieldId('model')} label="Model override">
+            <FerretField
+              hint={chosen?.requiresModel ? 'choose a model' : 'blank = runtime default'}
+              inputId={fieldId('model')}
+              label="Model override"
+            >
               {chosen?.modelCatalog === undefined ? (
                 <>
                   {models.length === 0 ? null : (
@@ -297,11 +510,16 @@ export function NewFerretPage({
               ) : (
                 // A login with a model catalog (docs/model-catalog.md): exactly its models.
                 <ModelSelect
+                  key={chosen.wrapper}
                   customIds={chosen.modelCatalog.customIds}
                   defaultModel={chosen.defaultModel}
+                  defaultLabel={chosen.requiresModel ? 'Choose a model' : 'Login default'}
                   id={fieldId('model')}
                   models={chosen.models}
                   onChange={value => update('model', value)}
+                  {...(chosen.live === undefined
+                    ? {}
+                    : { live: { ...chosen.live, now, providerLabel: chosen.modelCatalog.label } })}
                   value={draft.model}
                 />
               )}
@@ -363,7 +581,7 @@ export function NewFerretPage({
             </p>
           </div>
 
-          <details className="rounded-control border border-border-strong px-3 py-2" data-new-ferret-advanced="">
+          <details className="rounded-panel border border-border-strong px-panel py-2" data-new-ferret-advanced="">
             <summary className="cursor-pointer text-ui font-medium text-fg-soft">Advanced options</summary>
             <div className="mt-2" data-new-ferret-remote-control="">
               <label className="flex min-h-[44px] items-start gap-sm text-ui text-fg" htmlFor={REMOTE_CONTROL_ID}>
@@ -388,13 +606,14 @@ export function NewFerretPage({
             </div>
           </details>
 
-          <FerretField hint="optional — groups related ferrets" inputId={fieldId('label')} label="Label">
+          <FerretField hint="optional — one line" inputId={fieldId('title')} label="Task name">
             <input
               className="kt-input w-full"
-              id={fieldId('label')}
-              onChange={event => update('label', event.target.value)}
-              placeholder="e.g. website-redesign"
-              value={draft.label}
+              id={fieldId('title')}
+              maxLength={120}
+              onChange={event => update('title', event.target.value)}
+              placeholder="Named from your first message"
+              value={draft.title}
             />
           </FerretField>
 
@@ -418,38 +637,56 @@ export function NewFerretPage({
 
           {error ? (
             <div
-              className="rounded-control border border-err-border bg-err-bg px-control-x py-row-y text-ui text-err"
+              className="rounded-panel border border-err-border bg-err-bg px-panel py-row-y text-ui text-err"
               role="alert"
             >
               {error}
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-end gap-sm">
-            {/* The reason sits beside the button it explains and is the button's description, so a screen reader hears
+          {started === null ? null : (
+            <div className="flex flex-wrap items-center justify-between gap-sm">
+              <p
+                className="m-0 min-w-0 basis-full text-ui leading-base text-fg-soft [overflow-wrap:anywhere] sm:basis-0 sm:flex-1"
+                data-new-ferret-notice=""
+                role="status"
+              >
+                {started.notice}
+              </p>
+              <Button onClick={() => onNavigate(ferretChatHref(daemon, started.id))} type="button">
+                Open ferret
+              </Button>
+            </div>
+          )}
+
+          {started !== null ? null : (
+            <div className="flex flex-wrap items-center justify-end gap-sm">
+              {/* The reason sits beside the button it explains and is the button's description, so a screen reader hears
                 why it is unavailable. A disabled primary still reads as a filled accent button at 55% opacity — which
                 is how it looked pressable — so until it can be pressed it wears the outline look instead. */}
-            {blocker === null ? null : (
-              <p
-                className="m-0 min-w-0 basis-full text-right text-meta leading-base text-muted sm:basis-0 sm:flex-1"
-                id={CREATE_BLOCKER_ID}
+              {blocker === null ? null : (
+                <p
+                  className="m-0 min-w-0 basis-full text-right text-meta leading-base text-muted sm:basis-0 sm:flex-1"
+                  id={CREATE_BLOCKER_ID}
+                >
+                  {blocker}
+                </p>
+              )}
+              <Button onClick={() => onNavigate(homePath)} type="button" variant="ghost">
+                Cancel
+              </Button>
+              <Button
+                aria-describedby={blocker === null ? undefined : CREATE_BLOCKER_ID}
+                busy={submitting}
+                disabled={!canSubmit}
+                onClick={() => void submit()}
+                type="button"
+                variant={canSubmit || submitting ? 'primary' : 'outline'}
               >
-                {blocker}
-              </p>
-            )}
-            <Button onClick={() => onNavigate(homePath)} type="button" variant="ghost">
-              Cancel
-            </Button>
-            <Button
-              aria-describedby={blocker === null ? undefined : CREATE_BLOCKER_ID}
-              disabled={!canSubmit}
-              onClick={() => void submit()}
-              type="button"
-              variant={canSubmit || submitting ? 'primary' : 'outline'}
-            >
-              {submitting ? 'Creating…' : 'Create ferret'}
-            </Button>
-          </div>
+                {submitting ? 'Creating…' : 'Create ferret'}
+              </Button>
+            </div>
+          )}
         </PanelBody>
       </Card>
     </main>
@@ -475,14 +712,14 @@ function NoFerretAccounts({
   }, [onShown]);
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-sm rounded-control border border-border-strong bg-surface-2 px-control-x py-row-y"
+      className="flex flex-wrap items-center justify-between gap-sm rounded-panel border border-border-strong bg-surface-2 px-panel py-row-y"
       data-new-ferret-no-accounts=""
     >
       <p className="m-0 min-w-[14rem] flex-1 text-ui leading-base text-fg-soft">
-        No runtime on this machine can run ferrets yet. Add an agent runtime in Settings › Runtimes.
+        No runtime on this machine can run ferrets yet. Add a login (Claude Code or Codex) and it appears here, ready.
       </p>
       <Button onClick={onOpenSettings} type="button" variant="primary">
-        Create a runtime
+        Add a login
       </Button>
     </div>
   );

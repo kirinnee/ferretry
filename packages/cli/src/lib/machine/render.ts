@@ -14,7 +14,7 @@ type HarnessKey = MachineView['tools'][number]['harness'];
  * file concept and "manifest" never reach a person.
  */
 
-export const HARNESS_LABEL: Record<HarnessKey, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+const HARNESS_LABEL: Record<HarnessKey, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 export const indent = (lines: readonly string[], depth = 1): string[] =>
@@ -41,10 +41,10 @@ export function renderChangeView(view: AccountChangeView): string {
       lines.push(
         'Runtimes after this change:',
         ...indent(
-          preview.runtimes.map(runtime => {
-            const kind = runtime.agent ? `${HARNESS_LABEL[runtime.harness]}, agent` : HARNESS_LABEL[runtime.harness];
-            return `${runtime.name} (${kind}) — ${unavailable(runtime.launch) ?? 'ready to launch'}`;
-          }),
+          preview.runtimes.map(
+            runtime =>
+              `${runtime.name} (${HARNESS_LABEL[runtime.harness]}) — ${unavailable(runtime.launch) ?? 'ready to launch'}`,
+          ),
         ),
       );
     }

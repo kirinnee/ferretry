@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import {
   type ChildEnvironment,
@@ -155,7 +155,7 @@ async function world(
   const gate = new FakeGate();
   const host = await testHost({
     plugins: [instrumented, ...plugins],
-    fakes: { asks: new FakeAsks(), gate },
+    fakes: { asks: new StubAsksV2(), gate },
     fetch: url => {
       reached.push(url.host);
       return Response.json({ ok: true });
@@ -682,6 +682,15 @@ describe('secure copy’s reach through the Vault is by name', () => {
     expect(typeof of('browsers').pageTakenOver).toBe('function');
     expect(typeof core.pageTakenOver).toBe('function');
     for (const id of ['accounts', 'tenant']) expect(of(id).pageTakenOver).toBeUndefined();
+  });
+
+  test('W-124 U6 only Browsers (and a core caller) is handed the page notice, and with no saved-logins provider it is dropped', async () => {
+    const { of, core } = await world({ accounts: NONE, browsers: NONE, tenant: NONE });
+
+    expect(typeof of('browsers').pageNoticed).toBe('function');
+    expect(typeof core.pageNoticed).toBe('function');
+    for (const id of ['accounts', 'tenant']) expect(of(id).pageNoticed).toBeUndefined();
+    await expect(of('browsers').pageNoticed?.({ identity: 'work' })).resolves.toBeUndefined();
   });
 
   test('P1-2 starts a capture child sealed: no tool overlay, whatever the program is called', async () => {

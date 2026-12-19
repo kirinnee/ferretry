@@ -2,7 +2,7 @@
  * m2 — a just-paired machine with steps not looked at yet opens its steps page by itself (Onboarding's device view).
  * Drawn as the shell draws a device view: the rows and the paired list are the test's, the router is a real one.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   deviceViewHarness,
   ensureDom,
@@ -14,7 +14,10 @@ import {
 } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { instantFromEpochMs } from '@ferretry/std';
 import half from '../../../app/index.ts';
+import { markProjectSetupShown } from '../../../app/features/setup-flow/project-resume.ts';
+import { browserLedgerStorage } from '../../../app/features/setup-flow/use-setup-flow.ts';
 import { createStepsOpener } from '../../../app/views/steps-opener.tsx';
 
 ensureDom();
@@ -31,12 +34,23 @@ const step = (state: 'pending' | 'found' | 'done') => ({
 });
 
 /** One machine's Onboarding client: `GET /v1/onboarding` answers these step states (or fails). */
-function machineClient(daemon: string, state: 'pending' | 'found' | 'done' | 'fails', setUp = false) {
+function machineClient(
+  daemon: string,
+  state: 'pending' | 'found' | 'done' | 'fails' | 'finished-with-new-ready',
+  setUp = false,
+) {
   const calls: string[] = [];
   const client = {
     call: async (route: string) => {
       calls.push(route);
       if (state === 'fails') throw new Error('unreachable');
+      // A finished setup an upgrade gave a tool's Ready step: it reads pending, and the daemon still says complete.
+      if (state === 'finished-with-new-ready')
+        return {
+          steps: [step('done'), { ...step('pending'), plugin: 'claude-code', id: 'ready', order: 31 }],
+          complete: true,
+          setUp: true,
+        };
       return { steps: [step(state)], complete: state !== 'pending', setUp };
     },
     subscribe: () => () => {},
@@ -59,10 +73,10 @@ afterEach(async () => {
 });
 
 /** The view drawn with `already` paired at the start; returns the harness and every address it was sent to. */
-async function open(already: readonly string[], address = '/') {
+async function open(already: readonly string[], address = '/', recent = false) {
   window.history.replaceState(null, '', address);
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
-  harness.setPaired(already);
+  harness.setPaired(already, undefined, { recent });
   const went: string[] = [];
   const replaced: (boolean | undefined)[] = [];
   const View = createStepsOpener();
@@ -111,6 +125,21 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     expect(b.calls).toEqual(['GET /v1/onboarding']);
   });
 
+  it('opens the machine a pairing page just handed over to: paired minutes ago, already in the list when the view first draws', async () => {
+    const b = machineClient(B, 'pending');
+    const { harness, went, replaced } = await open([B], `/d/${B}`, true);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    expect(went).toEqual([`/d/${B}/onboarding/setup?phase=daemon&journey=add-daemon`]);
+    expect(replaced).toEqual([true]);
+  });
+
+  it('does not open a machine paired long ago when the view first draws (a reload sends no one to setup)', async () => {
+    const b = machineClient(B, 'pending');
+    const { harness, went } = await open([B]);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    expect(went).toEqual([]);
+  });
+
   it('m2 opens by REPLACING the entry Access navigated to, so Back never lands on a second one', async () => {
     const b = machineClient(B, 'pending');
     const { harness, went, replaced } = await open([]);
@@ -130,6 +159,14 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
 
   it('opens nothing when the machine has nothing left to look at', async () => {
     const b = machineClient(B, 'found');
+    const { harness, went } = await open([]);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    expect(b.calls).toEqual(['GET /v1/onboarding']);
+    expect(went).toEqual([]);
+  });
+
+  it('O9-6 pairing a new device to a finished machine never opens setup for the Ready step an upgrade added', async () => {
+    const b = machineClient(B, 'finished-with-new-ready');
     const { harness, went } = await open([]);
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
     expect(b.calls).toEqual(['GET /v1/onboarding']);
@@ -165,11 +202,79 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     expect(b.calls).toEqual([]);
     expect(went).toEqual([]);
   });
+});
 
-  it('leaves the first run alone: its own last stage is the way to the steps page', async () => {
-    const b = machineClient(B, 'pending');
-    const { harness, went } = await open([], '/onboarding');
-    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+describe('V-B43 unlocking a known machine with unfinished setup reopens the setup rail', () => {
+  const unlockKnown = async (state: 'pending' | 'found', setUp = false) => {
+    const a = machineClient(A, state, setUp);
+    const { harness, went, replaced } = await open([A]);
+    // The machine is known and locked when the view draws: nothing may prompt, nothing is read.
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client, locked: true })]));
+    await settle();
+    expect(a.calls).toEqual([]);
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client })]));
+    await settle();
+    return { a, harness, went, replaced };
+  };
+
+  it('opens the steps page when a known machine is unlocked and its setup is unfinished, once', async () => {
+    const { a, harness, went, replaced } = await unlockKnown('pending');
+    expect(went).toEqual([`/d/${A}/onboarding/setup?phase=daemon&journey=add-daemon`]);
+    expect(replaced).toEqual([true]);
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client })]));
+    await settle();
+    expect(went).toHaveLength(1);
+    expect(a.calls).toEqual(['GET /v1/onboarding']);
+  });
+
+  it('does not reopen when the known machine has finished its setup', async () => {
+    const { a, went } = await unlockKnown('found');
+    expect(a.calls).toEqual(['GET /v1/onboarding']);
     expect(went).toEqual([]);
+  });
+
+  it('does not reopen a finished setup an upgrade gave a new Ready step', async () => {
+    const a = machineClient(A, 'finished-with-new-ready');
+    const { harness, went } = await open([A]);
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client, locked: true })]));
+    await settle();
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client })]));
+    await settle();
+    expect(went).toEqual([]);
+  });
+});
+
+describe('C59 O8-13 project setup left unfinished resumes on a relaunch, without taking a fresh pairing over', () => {
+  const flowOf = (daemon: string) => `/d/${daemon}/onboarding/setup?phase=daemon&journey=add-daemon`;
+  beforeEach(() => {
+    window.localStorage.clear();
+    markProjectSetupShown(browserLedgerStorage(), B, instantFromEpochMs(1_700_000_000_000));
+  });
+  afterEach(() => window.localStorage.clear());
+
+  it('a multi-machine device opened at A resumes the project setup it left unfinished on B', async () => {
+    const a = machineClient(A, 'done');
+    const b = machineClient(B, 'done');
+    const { harness, went, replaced } = await open([A, B], `/d/${A}`);
+    await pairNow(
+      harness,
+      [A, B],
+      [fakeReachRow({ daemon: A, client: a.client }), fakeReachRow({ daemon: B, client: b.client })],
+    );
+    // The stub navigate never moves the router, so the decision is repeated on the list change; the real one stops on the flow.
+    expect([...new Set(went)]).toEqual([flowOf(B)]);
+    expect(replaced.every(value => value === true)).toBe(true);
+  });
+
+  it('a machine just paired and landed on keeps its own steps page: setup left unfinished on an older machine does not take it over', async () => {
+    const a = machineClient(A, 'pending');
+    const b = machineClient(B, 'done');
+    const { harness, went } = await open([B, A], `/d/${A}`, true);
+    await pairNow(
+      harness,
+      [B, A],
+      [fakeReachRow({ daemon: B, client: b.client }), fakeReachRow({ daemon: A, client: a.client })],
+    );
+    expect(went).toEqual([flowOf(A)]);
   });
 });

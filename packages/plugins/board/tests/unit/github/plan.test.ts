@@ -3,11 +3,14 @@ import { type TaskActor, type PrLink, UNFILED_PROJECT_ID } from '../../../contra
 import should from 'should';
 import {
   taskCategory,
+  isIssueCard,
   isLinkable,
   isRefilable,
+  isSettled,
   isWatched,
   jittered,
   needsPoll,
+  needsPollFor,
   POLL_IDLE_MS,
   POLL_OPEN_MS,
   pollDelay,
@@ -16,7 +19,7 @@ import {
   repoKey,
   unfiledOnPurpose,
 } from '../../../daemon/lib/github/index.ts';
-import { boardTask, lanes, NOW, PROJECT } from '../board/support.ts';
+import { boardTask, lanes, NOW, PROJECT, withHistory } from '../board/support.ts';
 
 const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
   url: 'https://github.com/kirinnee/ferretry/pull/1',
@@ -55,6 +58,19 @@ describe('what is watched', () => {
     should(needsPoll(pr({ state: 'closed' }))).be.false();
   });
 
+  it('should keep polling a merged PR of a Work task at work, until the task leaves work', () => {
+    // Arrange
+    const released = pr({ state: 'merged', releasedIn: { version: '1.0.0', tag: 'v1.0.0', at: NOW } });
+    const at = (stage: 'work' | 'built') => boardTask({ work: { kind: 'make', stage } });
+
+    // Act / Assert
+    should(needsPollFor(at('work'), released)).be.true();
+    should(needsPollFor(at('built'), released)).be.false();
+    should(needsPollFor(boardTask(), released)).be.false();
+    should(needsPollFor(boardTask(), pr({ state: 'open' }))).be.true();
+    should(needsPollFor(at('work'), pr({ state: 'closed' }))).be.false();
+  });
+
   it('should watch open cards, and link only cards that have not shipped', () => {
     should(isWatched(boardTask({ laneId: 'merged' }), laneSets)).be.true();
     should(isWatched(boardTask({ laneId: 'closed' }), laneSets)).be.false();
@@ -64,9 +80,45 @@ describe('what is watched', () => {
     should(isLinkable(boardTask({ laneId: 'todo', dropped: { reason: 'gone', at: NOW } }), laneSets)).be.false();
   });
 
+  it('should tell a card made from a GitHub issue by its ask source', () => {
+    const from = (source: string) => boardTask({ ask: { text: 'look at it', source } });
+    should(isIssueCard(from('https://github.com/o/argon/issues/40'))).be.true();
+    should(isIssueCard(from('https://github.com/o/argon/pull/40'))).be.false();
+    should(isIssueCard(from('https://github.com/o/argon/issues/40/extra'))).be.false();
+    should(isIssueCard(from('session mxr8'))).be.false();
+  });
+
+  it('should settle a to-test card once every PR it links is final, and never one still waiting on its release', () => {
+    const released = { version: '1.0.0', tag: 'v1.0.0', at: NOW };
+    const links = (...prs: PrLink[]) => ({ prs, branch: null, commits: [], docs: [] });
+    const final = pr({ state: 'merged', releasedIn: released });
+
+    should(isSettled(boardTask({ laneId: 'tested', links: links(final) }), laneSets)).be.true();
+    should(
+      isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'closed' })) }), laneSets),
+    ).be.true();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'open' })) }), laneSets)).be.false();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(pr({ state: 'merged' })) }), laneSets)).be.false();
+    // A shipped card is moved on by the running version reaching its release, so it stays watched.
+    should(isSettled(boardTask({ laneId: 'merged', links: links(final) }), laneSets)).be.false();
+    should(isSettled(boardTask({ laneId: 'implement', links: links(final) }), laneSets)).be.false();
+  });
+
   it('should know no category for a board without lanes or a lane it does not have', () => {
     should(taskCategory(boardTask({ laneId: 'gone' }), laneSets)).be.null();
     should(taskCategory(boardTask({ projectId: '33333333-3333-4333-8333-333333333333' }), laneSets)).be.null();
+  });
+
+  it('should read a Work task by its Work lane, whatever lanes its board has', () => {
+    // Arrange
+    const at = (stage: 'work' | 'built' | 'done') =>
+      boardTask({ laneId: 'nowhere', assignee: 'lead', work: { kind: 'make', stage } });
+
+    // Act / Assert
+    should(taskCategory(at('work'), laneSets)).equal('active');
+    should(taskCategory(at('built'), laneSets)).equal('shipped');
+    should(taskCategory(at('done'), laneSets)).equal('closed');
+    should(isWatched(at('done'), laneSets)).be.false();
   });
 
   it('should key repositories and PRs without case', () => {
@@ -87,22 +139,19 @@ describe('refileTargets', () => {
     });
   const refiledToUnfiled = (actor: TaskActor) => {
     const back = unfiled();
-    return {
-      ...back,
-      history: [
-        ...back.history,
-        {
-          seq: 2,
-          at: NOW,
-          actor,
-          type: 'refiled' as const,
-          fromProject: PROJECT,
-          toProject: UNFILED_PROJECT_ID,
-          toLane: 'todo',
-          reason: null,
-        },
-      ],
-    };
+    return withHistory(back, [
+      ...back.history,
+      {
+        seq: 2,
+        at: NOW,
+        actor,
+        type: 'refiled' as const,
+        fromProject: PROJECT,
+        toProject: UNFILED_PROJECT_ID,
+        toLane: 'todo',
+        reason: null,
+      },
+    ]);
   };
 
   it('should refile an Unfiled card to the project that owns its PR at once, however new it is', () => {

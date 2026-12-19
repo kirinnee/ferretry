@@ -129,6 +129,63 @@ describe('SessionObservationApplier', () => {
     should((await storage.replay(ID)).events.map(event => event.type)).deepEqual(['turn.state']);
   });
 
+  it('should lay the model the provider served into the document, once, and never clear it', async () => {
+    // Arrange
+    const storage = await openStorage();
+    await storage.writeState(ID, { id: ID, status: 'running', turn: 1 });
+    const subject = new SessionObservationApplier(
+      storage,
+      { all: noReceipts, append: async () => {} },
+      new KeyedSerialExecutor(),
+      SCRIPTED_QUESTIONS,
+    );
+    const served = { kind: 'runtime' as const, observed: { model: 'MiniMax-M3', at: NOW } };
+
+    // Act
+    const first = await subject.apply(ID, served, NOW);
+    const again = await subject.apply(ID, served, NOW);
+    const silent = await subject.apply(ID, { kind: 'runtime', observed: {} }, NOW);
+
+    // Assert
+    should([first, again, silent]).deepEqual([true, false, false]);
+    const state = (await storage.readState(ID)) as Record<string, unknown>;
+    should(state.observedModel).equal('MiniMax-M3');
+    should(state.observedModelAt).equal(NOW);
+  });
+
+  it('should write nothing over a damaged document when a model is observed, and raise a storage failure', async () => {
+    // Arrange
+    const { storage, folder } = await openFolder();
+    const subject = new SessionObservationApplier(
+      storage,
+      { all: noReceipts, append: async () => undefined },
+      new KeyedSerialExecutor(),
+      SCRIPTED_QUESTIONS,
+    );
+    const served = { kind: 'runtime' as const, observed: { model: 'MiniMax-M3', at: NOW } };
+    const damagedText = JSON.stringify({ format: 1, id: ID, status: 'not-a-status' });
+    folder.plant(FerretStateFile, damagedText, ID);
+    const failing = new SessionObservationApplier(
+      {
+        updateState: async () => {
+          throw new Error('the state home is unreachable');
+        },
+      } as never,
+      { all: noReceipts, append: async () => undefined },
+      new KeyedSerialExecutor(),
+      SCRIPTED_QUESTIONS,
+    );
+
+    // Act
+    const damaged = await subject.apply(ID, served, NOW);
+    const failure = await failing.apply(ID, served, NOW).catch((error: unknown) => error);
+
+    // Assert
+    should(damaged).be.false();
+    should(folder.raw(FerretStateFile, ID)).equal(damagedText);
+    should((failure as Error).message).equal('the state home is unreachable');
+  });
+
   it('should append the receipts it settled without rewriting a document that needs no change', async () => {
     // Arrange
     const storage = await openStorage();
@@ -380,6 +437,60 @@ describe('recording a turn change that carries what the pane shows', () => {
     should(after.turnState).equal('working');
     should(Object.hasOwn(after, 'turnPrompt')).be.false();
     should(Object.hasOwn(after, 'permissionRequest')).be.false();
+  });
+
+  it('should pass a login-ended hint on once the change is written, and never let a hint that fails undo it', async () => {
+    // Arrange
+    const storage = await openStorage();
+    const hinted: string[] = [];
+    await storage.writeState(ID, { id: ID, status: 'running', turn: 1, turnState: 'working' });
+
+    // Act
+    const passed = await recordTurnChange(
+      storage,
+      ID,
+      { from: 'working', to: 'working', loginEndedHint: true } as never,
+      NOW,
+      false,
+      id => hinted.push(id),
+    );
+    const thrown = await recordTurnChange(
+      storage,
+      ID,
+      { from: 'working', to: 'your-turn', loginEndedHint: true } as never,
+      NOW,
+      false,
+      () => {
+        throw new Error('Logins cannot be told');
+      },
+    );
+
+    // Assert
+    should([passed, thrown]).deepEqual([true, true]);
+    should(hinted).deepEqual([ID]);
+    should(((await storage.readState(ID)) as Record<string, unknown>).turnState).equal('your-turn');
+  });
+
+  it('should clear the turn of a ferret that is no longer live, and the date of its last turn too unless told to keep it', async () => {
+    // Arrange
+    const storage = await openStorage();
+    const at = '2026-10-22T07:00:00.000Z';
+    const live = { id: ID, status: 'running', turn: 1, turnState: 'your-turn', turnStateAt: at } as const;
+    await storage.writeState(ID, live);
+
+    // Act
+    const dropped = await recordTurnChange(storage, ID, { from: 'your-turn', to: undefined }, NOW);
+    const droppedDoc = (await storage.readState(ID)) as Record<string, unknown>;
+    await storage.writeState(ID, live);
+    const kept = await recordTurnChange(storage, ID, { from: 'your-turn', to: undefined }, NOW, true);
+    const keptDoc = (await storage.readState(ID)) as Record<string, unknown>;
+
+    // Assert
+    should([dropped, kept]).deepEqual([true, true]);
+    should(Object.hasOwn(droppedDoc, 'turnState')).be.false();
+    should(Object.hasOwn(droppedDoc, 'turnStateAt')).be.false();
+    should(Object.hasOwn(keptDoc, 'turnState')).be.false();
+    should(keptDoc.turnStateAt).equal(at);
   });
 
   it('should raise a storage failure while deciding a question patch rather than call the document damaged', async () => {

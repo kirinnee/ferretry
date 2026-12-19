@@ -78,9 +78,9 @@ function hooked(
           const value = Reflect.get(target, key) as unknown;
           if (typeof value !== 'function') return value;
           if (key === 'readDurable')
-            return async (path: string, limit: number | undefined, use: never) => {
+            return async (path: string, limit: number | undefined, use: never, limits?: never) => {
               log.reads.push({ path, limit });
-              return await (value as (...args: unknown[]) => Promise<unknown>).call(target, path, limit, use);
+              return await (value as (...args: unknown[]) => Promise<unknown>).call(target, path, limit, use, limits);
             };
           if (key !== 'lstat' && key !== 'realPath') return value;
           return async (path: string) => {

@@ -1,3 +1,4 @@
+import type { Arrival } from '@ferretry/kernel/contract';
 import {
   AUDIT_KEPT_KINDS,
   type AuditActor,
@@ -26,6 +27,8 @@ export function auditActorOf(credential: AuthenticatedCredential | undefined): A
       return { kind: 'host' };
     case 'warden':
       return { kind: 'warden' };
+    case 'connector':
+      return { kind: 'connector' };
     case 'device':
       return { kind: 'device', deviceId: credential.principal.holder };
   }
@@ -33,6 +36,7 @@ export function auditActorOf(credential: AuthenticatedCredential | undefined): A
 
 /** The detail that names the ferret behind a record its own token caused: `by: 'agent'` and the ferret, never the token. */
 export function agentAuditDetail(credential: AuthenticatedCredential | undefined): AuditDetail {
+  if (credential?.tokenClass === 'connector') return { grant: credential.grant };
   return credential?.tokenClass === 'ferret' ? { by: 'agent', ferret: credential.ferret } : {};
 }
 
@@ -116,7 +120,7 @@ export function routeAuditDraft(
   call: {
     readonly credential?: AuthenticatedCredential;
     readonly params: ReadonlyMap<string, string>;
-    readonly request: { readonly arrival: { readonly kind: 'local' | 'carried'; readonly carrier?: string } };
+    readonly request: { readonly arrival: Arrival };
   },
   status: number | undefined,
 ): AuditDraft {
@@ -126,6 +130,7 @@ export function routeAuditDraft(
   const detail: AuditDetail = {
     ...agentAuditDetail(call.credential),
     ...(carrier === undefined ? {} : { carrier }),
+    ...(call.request.arrival.kind === 'door' ? { arrival: 'door', door: call.request.arrival.door } : {}),
   };
   return {
     event,

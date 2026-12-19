@@ -28,6 +28,7 @@ import {
   PasteRuleStageIdSchema,
   SignInRuleStageIdSchema,
   STEP_UP_REQUIRED_CODE,
+  STEP_UP_ACTS,
   StepUpActSchema,
   StepUpRequiredBodySchema,
   TaskPlanStageIdSchema,
@@ -42,7 +43,8 @@ import { ACCESS_ROUTE_KEYS } from './daemon-scope.tsx';
 import { routeRequestClient } from './lib/route-request.ts';
 import { PairPhoneHost } from './pair-phone-host.tsx';
 import { holdPasskeyReach } from './pair-passkey.ts';
-import { inlinePasskeyOffered, onInlinePasskeyOffer } from './lib/inline-passkey-offer.ts';
+import { holdPasskeySkips, passkeysSkipped } from './lib/passkey-skipped.ts';
+import { inlinePasskeyOffered, onInlinePasskeyOffer, provideInlineUnlock } from './lib/inline-passkey-offer.ts';
 import {
   fetchSecuritySettings,
   stepUpStaysSentence,
@@ -71,6 +73,8 @@ const SubjectSchema = z.union([
   SignInRuleStageIdSchema,
   PasteRuleStageIdSchema,
 ]);
+const subjectFor = (act: unknown, subject: unknown) =>
+  (act === STEP_UP_ACTS.loosenConfig ? z.string().min(1).max(256) : SubjectSchema).safeParse(subject);
 
 /** The refusal's machine code, read from a copy of its body; anything else reads as none. */
 const codeOf = (body: unknown): unknown =>
@@ -81,6 +85,12 @@ const codeOf = (body: unknown): unknown =>
  * with its code; a step-up is a `403` with its body, whose demand names the act — or, when the demand does not parse,
  * a step-up that still asks and says "this change". `not-granted`, `undetermined` and every other refusal are not a
  * passkey need and raise nothing (G108).
+ *
+ * A CHALLENGE THE DAEMON ACTUALLY SENDS ALWAYS RAISES THE PROMPT, whatever this app believes about the machine. The
+ * "test machine" reading (`passkeysSkipped`) is a cached classification from the last health answer; it only hides what
+ * the app OFFERS on its own (the onboarding step, the nudge, the pair offer). A daemon that answers `unlock_required` or
+ * `step_up_required` has just said it wants a passkey, so a machine that stopped being a test instance before its health
+ * was read again is never left with a refusal and no way to answer it.
  */
 export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
   if (refusal.status === 401) return codeOf(refusal.body) === UNLOCK_REQUIRED_CODE ? { kind: 'unlock' } : undefined;
@@ -88,7 +98,12 @@ export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
   const named = StepUpRequiredBodySchema.safeParse(refusal.body);
   if (named.success) {
     const { demand } = named.data;
-    return { kind: 'step-up', act: stepUpAct(demand), ...(demand.act === undefined ? {} : { actId: demand.act }) };
+    return {
+      kind: 'step-up',
+      act: stepUpAct(demand),
+      ...(demand.act === undefined ? {} : { actId: demand.act }),
+      ...(demand.subject === undefined ? {} : { subject: demand.subject }),
+    };
   }
   return codeOf(refusal.body) === STEP_UP_REQUIRED_CODE ? { kind: 'step-up' } : undefined;
 }
@@ -112,6 +127,8 @@ const gateOrigin = (origin: PromptOrigin): GateOrigin => origin;
 export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
   // The daemon-less `/pair` page offers the first passkey over this same lookup (`pair-passkey.ts`).
   holdPasskeyReach(ports.client);
+  // Which machines are test instances is the shell's reading of each machine's health, left here for every passkey surface.
+  holdPasskeySkips(ports.testMachines);
   const client = async (daemon: DaemonConnection): Promise<StepUpClient> => {
     const routed = ports.client(daemon.daemonId);
     if (routed === undefined) throw new Error(PASSKEY_UNREACHABLE);
@@ -156,6 +173,18 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
     stepUp.recheck();
     unlockGate.recheck();
   });
+  // The card that has just added the first passkey runs the unlock itself, as the next step on the same card (S-11), through
+  // this gate so every request waiting on the machine is answered; a machine that does not unlock on opening needs none.
+  provideInlineUnlock({
+    needed: async connection => {
+      try {
+        return (await fetchSecuritySettings(await client(connection))).settings.unlockOnOpen;
+      } catch {
+        return true;
+      }
+    },
+    run: connection => unlockGate.confirmInline(connection),
+  });
 
   const handler: PasskeyHandler = {
     need: passkeyNeed,
@@ -163,18 +192,24 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       const connection = connectionOf(daemon);
       if (need.kind === 'unlock') return await unlockGate.require(connection, undefined, gateOrigin(origin));
       const actId = need.actId === undefined ? undefined : StepUpActSchema.safeParse(need.actId);
+      const subject = need.subject === undefined ? undefined : subjectFor(actId?.data, need.subject);
+      if (subject?.success === false) return false;
       return await stepUp.require(
         connection,
         need.act,
         gateOrigin(origin),
         actId?.success === true ? actId.data : undefined,
+        subject?.data,
       );
     },
     ask: async (daemon: PairedDaemon, request: PasskeyAsk) => {
+      // A test machine has no passkey: the confirmation is answered yes without a ceremony, and that daemon
+      // (which skips every fresh and stored proof too) accepts the act directly.
+      if (passkeysSkipped(daemon.daemon)) return true;
       // A bound ask the gate cannot stamp is refused here, never asked unbound: the save would refuse it anyway.
       const actId = request.actId === undefined ? undefined : StepUpActSchema.safeParse(request.actId);
       if (actId?.success === false || (actId === undefined && request.subject !== undefined)) return false;
-      const subject = request.subject === undefined ? undefined : SubjectSchema.safeParse(request.subject);
+      const subject = request.subject === undefined ? undefined : subjectFor(actId?.data, request.subject);
       if (subject?.success === false) return false;
       return await stepUp.require(
         connectionOf(daemon),

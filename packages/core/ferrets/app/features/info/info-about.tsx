@@ -10,6 +10,7 @@
 
 import { useState } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
+import { Button } from '../../ui.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
 import { InfoRow, InfoSection } from './info-parts.tsx';
 import { activeSubFerrets, SubFerretsPack } from './sub-ferrets.tsx';
@@ -35,10 +36,10 @@ function RestartRow({ ferret, overlayKey, onRestart }: Pick<InfoAboutProps, 'fer
   if (onRestart === undefined) return ferret.outdated === undefined ? null : <InfoRow label="Restart">{mark}</InfoRow>;
   return (
     <InfoRow label="Restart">
-      <button
-        className="fy-info-inline-action"
+      <Button
+        busy={busy}
+        busyLabel="Restarting…"
         data-info-restart=""
-        disabled={busy}
         onClick={() => {
           setBusy(true);
           onRestart().then(
@@ -46,11 +47,13 @@ function RestartRow({ ferret, overlayKey, onRestart }: Pick<InfoAboutProps, 'fer
             () => setBusy(false),
           );
         }}
+        size="sm"
         title="Restart this ferret’s CLI, keeping its conversation"
         type="button"
+        variant="secondary"
       >
-        {busy ? 'Restarting…' : 'Restart'}
-      </button>
+        Restart
+      </Button>
       {mark}
     </InfoRow>
   );

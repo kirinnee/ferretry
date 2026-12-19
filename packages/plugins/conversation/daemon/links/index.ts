@@ -20,8 +20,10 @@ import {
   type IndexedConversation,
   type IndexParser,
   type IndexSource,
+  type ScrubBatch,
 } from './lib/conversation-index.ts';
 import { type LinkCopier, type LinkKeeper, type LinkLedger, type LinkPreviewer, LinkService } from './lib/service.ts';
+import { type ReadFrom, TitleFollower, type TitleFollowerNeeds } from './lib/title-follower.ts';
 import { linkRoutes } from './routes.ts';
 
 export * from './lib/service.ts';
@@ -39,6 +41,12 @@ export interface LinkNeeds {
   readonly sources: () => Promise<readonly IndexSource[]>;
   /** The ferret that runs each harness conversation (`"<harness>:<id>"`) and its name now, from Ferrets. */
   readonly ferretNames: () => Promise<FerretConversationNames>;
+  /** Whether that snapshot is the whole registry (Ferrets' `rosterComplete`); only then may a refresh clear a ferret or an owner title. */
+  readonly rosterComplete?: () => Promise<boolean>;
+  /** Scrubs the titles the index stores, one read of the vault's values per batch (the kernel's read-scoped redaction). */
+  readonly scrubbing?: ScrubBatch;
+  /** Offers Ferrets a title made from a ferret's conversation (`adoptTitle`); Ferrets keeps an owner's. */
+  readonly adoptTitle?: (ferret: string, title: string) => Promise<'adopted' | 'kept'>;
   readonly keeper: LinkKeeper;
   /**
    * Asks a harness plugin to copy one conversation of the owner's own history into ITS shared history pool
@@ -54,6 +62,10 @@ export interface LinkNeeds {
   readonly kept: (ferret: FerretId, link: string) => void;
   /** "Keep in sync", read from `conversation.yaml` on every listing. */
   readonly keepInSync: () => boolean;
+  /** What a running ferret's own transcript gained since a cursor: the title sweep's only input (never a tree walk). */
+  readonly readFrom: ReadFrom;
+  /** The document a hand-off pointer in that transcript names (a ferret's own turn file), so the title is made from what the owner typed. */
+  readonly handoffDocument?: TitleFollowerNeeds['handoffDocument'];
 }
 
 /**
@@ -146,14 +158,18 @@ export function buildLinks(needs: LinkNeeds) {
       return input.text.length <= DIRECT_PARSE_MAX_CHARS ? parser.parse(input) : await paced.parse(input);
     },
   });
+  const indexParsers = {
+    claude: direct(new ClaudeTranscriptParser(), parsers.claude),
+    codex: direct(new CodexTranscriptParser(), parsers.codex),
+  };
   const index = new ConversationIndex({
     sqlite: () => needs.state.sqlite(CONVERSATION_INDEX_STATE),
     sources: needs.sources,
     ferretNames: needs.ferretNames,
-    parsers: {
-      claude: direct(new ClaudeTranscriptParser(), parsers.claude),
-      codex: direct(new CodexTranscriptParser(), parsers.codex),
-    },
+    ...(needs.rosterComplete === undefined ? {} : { rosterComplete: needs.rosterComplete }),
+    ...(needs.scrubbing === undefined ? {} : { scrubbing: needs.scrubbing }),
+    ...(needs.adoptTitle === undefined ? {} : { adoptTitle: needs.adoptTitle }),
+    parsers: indexParsers,
     nowMs: needs.clockMs,
     ...(needs.sleep === undefined ? {} : { sleep: needs.sleep }),
     ...(needs.yieldToLoop === undefined ? {} : { yieldToLoop: needs.yieldToLoop }),
@@ -161,6 +177,8 @@ export function buildLinks(needs: LinkNeeds) {
   });
   const service = new LinkService({
     index,
+    owners: async () =>
+      new Map([...(await needs.ferretNames())].map(([key, owner]) => [key, owner.ferret as FerretId])),
     previewer: previewer(index, parsers),
     ledger: ledger(needs.state),
     keeper: needs.keeper,
@@ -169,5 +187,13 @@ export function buildLinks(needs: LinkNeeds) {
     keptPublished: needs.kept,
     keepInSync: needs.keepInSync,
   });
-  return { service, index, routes: linkRoutes(service) } as const;
+  // The title sweep's reader: a running ferret's own transcript, forward from a cursor. Every title is scrubbed before it is offered.
+  const follower = new TitleFollower({
+    readFrom: needs.readFrom,
+    parsers: indexParsers,
+    scrubbing: needs.scrubbing ?? (async work => work(text => text)),
+    adoptTitle: needs.adoptTitle ?? (async () => 'kept'),
+    ...(needs.handoffDocument === undefined ? {} : { handoffDocument: needs.handoffDocument }),
+  });
+  return { service, index, follower, routes: linkRoutes(service) } as const;
 }

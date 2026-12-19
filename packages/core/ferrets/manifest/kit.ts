@@ -37,11 +37,14 @@ type ReadDescriptor = Omit<Descriptor, 'minimum' | 'caller' | 'capability' | 'no
   Partial<Pick<Descriptor, 'minimum' | 'caller'>>;
 
 /**
- * A ferret read (c58-sec1): `operator`, open to a ferret, `fleet.use` for a remote device, never cached. The whole policy
- * is this one function, so changing what a fleet read demands is one edit and no route is missed.
+ * A ferret read (c58-sec1): `operator`, open to a ferret, `fleet.use` for a remote device, never cached (`noStore`) — except
+ * a read that says `keep: true`, which the device may hold sealed at rest and so cannot also be `noStore`
+ * (`packages/app/src/client/held-routes.ts`, rule 3). The whole policy is this one function, so changing what a fleet read
+ * demands is one edit and no route is missed.
  */
 export function ferretRead<const Key extends string>(key: Key, descriptor: ReadDescriptor): RouteDecl<Key> {
-  return route(key, { minimum: 'operator', caller: 'any', capability: FLEET_USE, noStore: true, ...descriptor });
+  const stored = descriptor.keep === true ? {} : { noStore: true };
+  return route(key, { minimum: 'operator', caller: 'any', capability: FLEET_USE, ...stored, ...descriptor });
 }
 
 /** One feature's slice of the manifest: the plugin kit's `manifestFragment`, lifted to `@ferretry/kernel/manifest` (every plugin shares it). */

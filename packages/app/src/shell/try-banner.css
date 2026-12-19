@@ -1,0 +1,21 @@
+/* THE TEST-INSTANCE BANNER (`try-banner.tsx`): a fixed red strip at the very top. The shell pays its height back with
+   `padding-top` (`--try-banner-h`, set while the banner is mounted), so no page sits under it. White on #b3261e is 6.5:1. */
+.fy-try-banner {
+  position: fixed;
+  top: var(--inset-top, 0px);
+  left: 0;
+  right: 0;
+  z-index: 2147483000;
+  box-sizing: border-box;
+  height: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #b3261e;
+  color: #fff;
+  font:
+    600 0.75rem / 1 system-ui,
+    sans-serif;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}

@@ -42,7 +42,7 @@ function scene(threads: readonly ReviewThread[]) {
           fromCache: false,
         };
       if (route.endsWith('/threads')) return { threads, truncated: false, fetchedAt: '2026-11-01T10:00:00Z' };
-      if (route.endsWith('/poster')) return { id: 'gha_4242', login: 'octo-fake' };
+      if (route.endsWith('/poster')) return { id: 'github-4242', login: 'octo-fake' };
       posts.push({ route, body: init?.body });
       return { kind: 'posted', id: 'PRRC_1', replayed: false };
     }) as PullsClient['call'],
@@ -103,6 +103,27 @@ describe('the Files tab with threads and a way to reply', () => {
     await settleUntil(() => posts.length === 1, 'the reply', interact);
     expect(posts[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/reply');
     expect(posts[0]?.body).toMatchObject({ body: 'done', threadId: 'T1' });
+    await mounted.unmount();
+  });
+
+  it('an outdated or unplaced thread can still be resolved, and a resolved one reopened, with no Reply open', async () => {
+    const { view, posts } = scene([
+      thread('T2', { outdated: true, line: 99 }),
+      thread('T3', { line: 500, resolved: true }),
+    ]);
+    const mounted = await mount(view);
+    const button = (id: string) =>
+      mounted.container.querySelector<HTMLButtonElement>(`[data-outdated-threads] [data-thread-resolve="${id}"]`);
+    await settleUntil(() => button('T2') !== null && button('T3') !== null, 'the buttons', interact);
+    expect(button('T2')?.textContent).toBe('Resolve');
+    expect(button('T3')?.textContent).toBe('Reopen');
+    await interact(() => must(button('T2'), 'resolve').click());
+    await settleUntil(() => posts.length === 1, 'the resolve', interact);
+    expect(posts[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/resolve');
+    expect(posts[0]?.body).toMatchObject({ threadId: 'T2', resolved: true });
+    await interact(() => must(button('T3'), 'reopen').click());
+    await settleUntil(() => posts.length === 2, 'the reopen', interact);
+    expect(posts[1]?.body).toMatchObject({ threadId: 'T3', resolved: false });
     await mounted.unmount();
   });
 });

@@ -2,11 +2,10 @@ import { describe, it } from 'bun:test';
 import { instantFromEpochMs } from '@ferretry/std';
 import should from 'should';
 import { renderRuntime, renderRuntimeList } from '../../../../cli/lib/runtime/render.ts';
-import { fakeWorld, runtime, runVerb, stack } from '../fleet/account-fakes.ts';
+import { fakeWorld, machine, runtime, runVerb, stack } from '../fleet/account-fakes.ts';
 
 const agent = runtime({
   name: 'claude-agent',
-  agent: true,
   credential: { id: 'claude-you', store: 'host', label: 'mine' },
   stack: stack({
     available: { available: false, reason: 'Some layers do not apply.' },
@@ -51,7 +50,7 @@ describe('runtime renderings', () => {
     should(text).match(
       /claude-default {2}Claude Code {2}— ready to launch\n {2}Login: claude-you \(needs sign in\) · Profile: default/,
     );
-    should(text).match(/claude-agent {2}Claude Code, agent {2}— Sign in to launch\n {2}Login: mine ·/);
+    should(text).match(/claude-agent {2}Claude Code {2}— Sign in to launch\n {2}Login: mine ·/);
   });
 
   it('should say how to get a first runtime', () => {
@@ -101,7 +100,6 @@ describe('runtime verbs', () => {
     await runVerb(world, 'runtime add', ['claude-agent'], {
       login: 'claude-you',
       profile: 'default',
-      agent: true,
       'add-another': true,
     });
     should(world.gateway.called('stage')[0]?.args[0]).eql({
@@ -109,15 +107,117 @@ describe('runtime verbs', () => {
       name: 'claude-agent',
       credential: 'claude-you',
       profile: 'default',
-      agent: true,
       create: true,
+      namedByOwner: true,
       addAnother: true,
     });
     should(world.prompt.questions).be.empty();
 
     const plain = fakeWorld();
     await runVerb(plain, 'runtime add', ['x'], { login: 'c', profile: 'p' });
-    should(plain.gateway.called('stage')[0]?.args[0]).match({ agent: false, create: true });
+    should(plain.gateway.called('stage')[0]?.args[0]).match({ create: true, namedByOwner: true });
+  });
+
+  it('should add a runtime of a tool the machine says signs in on the machine itself with no login, and only that tool', async () => {
+    const tools = [
+      { harness: 'claude-code', label: 'Claude Code', installed: true },
+      { harness: 'antigravity', label: 'Antigravity', installed: true, signIn: 'machine' as const },
+    ];
+    const world = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(world, 'runtime add', ['agy'], { harness: 'antigravity', profile: 'plain' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'agy',
+      credential: 'antigravity',
+      harness: 'antigravity',
+      profile: 'plain',
+      create: true,
+      namedByOwner: true,
+    });
+    // Data-driven: a tool the machine does not mark still needs its login, whatever its name.
+    const other = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await should(runVerb(other, 'runtime add', ['x'], { harness: 'claude-code', profile: 'p' })).be.rejectedWith(
+      /--login/,
+    );
+    await should(runVerb(other, 'runtime add', ['x'], { harness: 'nope', profile: 'p' })).be.rejectedWith(
+      /nope is not a tool this machine knows\. The tools are: claude-code, antigravity\./,
+    );
+    should(other.gateway.called('stage')).be.empty();
+  });
+
+  it('should make a plain profile for a tool beyond Claude Code and Codex when none is named, and reuse it after', async () => {
+    const tools = [
+      { harness: 'claude-code', label: 'Claude Code', installed: true },
+      { harness: 'antigravity', label: 'Google Antigravity', installed: true, signIn: 'machine' as const },
+      { harness: 'copilot', label: 'GitHub Copilot', installed: true },
+    ];
+    const world = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(world, 'runtime add', ['agy'], { harness: 'Google Antigravity' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'agy',
+      credential: 'antigravity',
+      harness: 'antigravity',
+      profile: 'antigravity',
+      createPlainProfile: true,
+      create: true,
+      namedByOwner: true,
+    });
+    const login = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(login, 'runtime add', ['cop'], { harness: 'copilot', login: 'tok' });
+    should(login.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'cop',
+      credential: 'tok',
+      harness: 'copilot',
+      profile: 'copilot',
+      createPlainProfile: true,
+      create: true,
+      namedByOwner: true,
+    });
+    const again = fakeWorld({
+      gateway: {
+        machine: () => machine({ tools }),
+        profiles: () => ({
+          format: 'present',
+          profiles: [{ name: 'copilot', layers: [], usedBy: [], baseFor: [] } as never],
+        }),
+      },
+    });
+    await runVerb(again, 'runtime add', ['cop2'], { harness: 'copilot', login: 'tok', 'add-another': true });
+    should(again.gateway.called('stage')[0]?.args[0]).not.have.property('createPlainProfile');
+    // A tool signed in with a login and no login named says so, naming the tool in words.
+    await should(runVerb(world, 'runtime add', ['x'], { harness: 'copilot' })).be.rejectedWith(
+      /GitHub Copilot signs in with a login, not on this machine itself: say which one with --login <id>\./,
+    );
+  });
+
+  it('should make a dsh runtime on a DeepSeek login when --harness dsh is named, with a plain profile of its own', async () => {
+    // A DeepSeek login is spent by Claude Code, Codex, OpenCode AND dsh, so the tool is named; nothing else is asked.
+    const tools = [
+      { harness: 'claude-code', label: 'Claude Code', installed: true },
+      { harness: 'dsh', label: 'DeepSeek dsh', installed: false },
+    ];
+    const world = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(world, 'runtime add', ['ds'], { harness: 'dsh', login: 'deepseek' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'ds',
+      credential: 'deepseek',
+      harness: 'dsh',
+      profile: 'dsh',
+      createPlainProfile: true,
+      create: true,
+      namedByOwner: true,
+    });
+    // By its name in words too.
+    const named = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(named, 'runtime add', ['ds2'], { harness: 'DeepSeek dsh', login: 'deepseek' });
+    should(named.gateway.called('stage')[0]?.args[0]).containEql({ harness: 'dsh', credential: 'deepseek' });
+    // A dsh runtime with no login says which one it needs.
+    await should(runVerb(world, 'runtime add', ['x'], { harness: 'dsh' })).be.rejectedWith(
+      /DeepSeek dsh signs in with a login, not on this machine itself: say which one with --login <id>\./,
+    );
   });
 
   it('should refuse an add that does not say which login and profile', async () => {
@@ -142,18 +242,11 @@ describe('runtime verbs', () => {
       answers: ['y', 'y'],
       gateway: { runtimes: () => ({ format: 'present', runtimes: [runtime()] }) },
     });
-    await runVerb(world, 'runtime set', ['claude-default'], { agent: true });
-    await runVerb(world, 'runtime set', ['claude-default'], { login: 'c2', profile: 'p2', agent: false });
+    await runVerb(world, 'runtime set', ['claude-default'], { login: 'c2' });
+    await runVerb(world, 'runtime set', ['claude-default'], { login: 'c2', profile: 'p2' });
     should(world.gateway.called('stage').map(call => call.args[0])).eql([
-      {
-        kind: 'runtime.put',
-        name: 'claude-default',
-        credential: 'claude-you',
-        profile: 'default',
-        agent: true,
-        create: false,
-      },
-      { kind: 'runtime.put', name: 'claude-default', credential: 'c2', profile: 'p2', agent: false, create: false },
+      { kind: 'runtime.put', name: 'claude-default', credential: 'c2', profile: 'default', create: false },
+      { kind: 'runtime.put', name: 'claude-default', credential: 'c2', profile: 'p2', create: false },
     ]);
     await should(runVerb(world, 'runtime set', ['claude-default'])).be.rejectedWith(/Say what to change/);
   });
@@ -246,5 +339,40 @@ describe('runtime renderings of a switched-off runtime', () => {
       /claude-default {2}Claude Code {2}— disabled \(spend limit\) until 2026-11-01\n/,
     );
     should(renderRuntime(off)).match(/Switch: disabled \(spend limit\) until 2026-11-01 \(on its login\)/);
+  });
+});
+
+describe('how a runtime page says its replies are talked to', () => {
+  const choice = (
+    asked: 'default' | 'typed' | 'protocol',
+    resolved: 'typed' | 'protocol',
+    why?: string,
+  ): ReturnType<typeof runtime> =>
+    runtime({
+      channel: {
+        asked,
+        resolved,
+        ...(why === undefined ? {} : { why }),
+        replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'protocol', liveRepliesOn: true },
+      },
+    });
+
+  it('should say Live or Normal, and whether that is the default or was set', () => {
+    should(renderRuntime(choice('default', 'protocol'))).match(/Replies: Live \(default\)\n/);
+    should(renderRuntime(choice('typed', 'typed'))).match(/Replies: Normal \(set to typed\)\n/);
+  });
+
+  it('should say why when what was set is not what runs', () => {
+    should(renderRuntime(choice('protocol', 'typed', 'It cannot stream.'))).match(
+      /Replies: Normal \(set to protocol\) — It cannot stream\.\n/,
+    );
+  });
+
+  it('should print the one plain line for a harness with nothing to switch, and nothing for a daemon that did not say', () => {
+    const line = 'Claude Code shows live text from its screen; there is no protocol to switch.';
+    should(
+      renderRuntime(runtime({ channel: { asked: 'default', resolved: 'typed', replies: { control: 'line', line } } })),
+    ).match(/Replies: Claude Code shows live text from its screen; there is no protocol to switch\.\n/);
+    should(renderRuntime(runtime())).not.match(/Replies:/);
   });
 });

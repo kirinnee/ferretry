@@ -18,6 +18,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A REQUIRED `launch.parts` source (a login's pinned environment) that cannot answer refuses the launch with nothing
@@ -61,7 +62,7 @@ function fixture(sources: readonly LaunchPartSource[], records: readonly FerretR
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { registry, tokens, runner, harness, service: new FerretsService(registry, tokens, ports) };
 }

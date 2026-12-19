@@ -33,16 +33,29 @@ export const RELAY_SILENCE_LIMIT_MS = HEARTBEAT_GRACE_SECONDS * 1_000;
 export const RELAY_KEEPALIVE_MS = RELAY_KEEPALIVE_INTERVAL_MS;
 
 /**
- * The address actually dialled: the rendezvous route, asking for `claim-probe` and `claim-handover` (§5).
+ * The address actually dialled: the rendezvous route, asking for `claim-probe`, `claim-handover` and announcing
+ * `hibernate-v1` (§5).
  *
  * In the query, not the path, because a rendezvous that does not speak it must not notice it was asked:
  * an older one ignores the query and answers a plain `claimed`, and this daemon then never probes.
  */
 export const relayDialUrl = (socketUrl: string): string => {
   const url = new URL(socketUrl);
-  url.searchParams.set(RELAY_FEATURES_PARAM, 'claim-probe,claim-handover');
+  url.searchParams.set(RELAY_FEATURES_PARAM, 'claim-probe,claim-handover,hibernate-v1');
   return url.toString();
 };
+
+/**
+ * How long a daemon waits before asking a relay again after it was refused `4434` (it is too old to be served).
+ *
+ * NOT A RETRY LOOP. Redialling does not change what this build announces, so the answer is the same until the
+ * daemon is updated (which restarts it, and a restart dials at once) or the operator turns the requirement off.
+ * An hourly question is the slowest a person who flipped the setting would wait, and the cheapest a refusal can be.
+ */
+export const RELAY_UPGRADE_RECHECK_MS = 3_600_000;
+
+/** What this daemon says when the relay refuses it for being too old, in `fy daemon status` and the Connection panel. */
+export const RELAY_UPGRADE_SENTENCE = 'This Ferretry is too old for the hosted relay: update it';
 
 /** How long a dial may take to open before it is abandoned and redialled. */
 export const RELAY_CONNECT_DEADLINE_MS = 15_000;

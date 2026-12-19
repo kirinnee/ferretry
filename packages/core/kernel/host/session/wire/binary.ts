@@ -8,11 +8,28 @@
 
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/u;
 
-/** Encode bytes as unpadded base64url, the only binary spelling this protocol uses in text. */
+/** How many characters `bytes` bytes spell as unpadded base64url — ceil(bytes * 4 / 3) — without spelling them. */
+export function base64UrlLength(bytes: number): number {
+  return Math.ceil((bytes * 4) / 3);
+}
+
+/** A multiple of three, so each slice encodes to whole groups and the pieces join without any padding between. */
+const ENCODE_SLICE_BYTES = 30_720;
+
+/**
+ * Encode bytes as unpadded base64url, the only binary spelling this protocol uses in text.
+ *
+ * Encoded a slice at a time: one `fromCharCode` per byte appended to a growing string cost ~1.8 s for a 25 MiB file.
+ */
 export function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  const pieces: string[] = [];
+  for (let start = 0; start < bytes.length; start += ENCODE_SLICE_BYTES) {
+    // `apply` takes the slice as its argument list, which is the one way to turn many bytes into characters at once.
+    pieces.push(
+      btoa(String.fromCharCode.apply(null, bytes.subarray(start, start + ENCODE_SLICE_BYTES) as unknown as number[])),
+    );
+  }
+  return pieces.join('').replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
 
 /**

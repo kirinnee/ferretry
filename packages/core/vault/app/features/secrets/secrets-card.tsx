@@ -17,6 +17,7 @@
  * deliberately trying to leak one.
  */
 import './vault.css';
+import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { MIN_SECRET_VALUE_LENGTH, type SecretList, SecretNameSchema } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, Trash2 } from '../../shell.tsx';
@@ -67,6 +68,15 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
     SecretNameSchema.safeParse(name.trim()).success &&
     busy === null;
   const unresolved = list.references.filter(reference => !reference.resolved);
+  // Delete asks first: this is the name being asked about, never its value (there is no value here to show).
+  const [asking, setAsking] = useState<string | null>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const usesWords = `\${secret:${asking ?? ''}}`;
+  const usedBy = asking === null ? [] : list.references.filter(reference => reference.name === asking);
+  // The dialog lands on its own panel; the safe answer is the one under the cursor.
+  useEffect(() => {
+    if (asking !== null) keepButton.current?.focus();
+  }, [asking]);
 
   /** Empties the field itself and what is known about it. */
   const clearValue = (): void => {
@@ -110,7 +120,7 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
       <p className="m-0 text-meta leading-base text-faint">{SECRET_LIMIT}</p>
 
       {list.health === 'damaged' ? (
-        <div role="alert" className="flex gap-2 border-l-2 border-warn pl-3" data-testid="secrets-damaged">
+        <div role="alert" className="flex gap-2 rounded-control bg-warn-bg px-3 py-2" data-testid="secrets-damaged">
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
           <div className="min-w-0">
             <p className="m-0 text-ui font-semibold text-fg">This daemon cannot read its secret store</p>
@@ -160,7 +170,7 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
                   className="kt-btn min-h-[44px]"
                   data-variant="danger"
                   disabled={busy !== null}
-                  onClick={() => void onRemove(secret.name)}
+                  onClick={() => setAsking(secret.name)}
                   aria-label={`Delete ${secret.name}`}
                 >
                   <Trash2 size={14} aria-hidden="true" /> Delete
@@ -172,7 +182,7 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
       )}
 
       {unresolved.length > 0 && (
-        <div className="border-l-2 border-warn pl-3" data-testid="secrets-unresolved">
+        <div className="rounded-control bg-warn-bg px-3 py-2" data-testid="secrets-unresolved">
           <p className="m-0 text-ui font-semibold text-fg">Configuration names a secret this daemon does not hold</p>
           <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
             {unresolved.map(reference => (
@@ -186,6 +196,60 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
           </p>
         </div>
       )}
+
+      <Dialog
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        title={`Delete ${asking ?? ''}?`}
+        width="28rem"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-[44px]"
+              ref={keepButton}
+              data-secret-delete-cancel=""
+              onClick={() => setAsking(null)}
+            >
+              Cancel
+            </Button>
+            <ActionButton
+              variant="destructive"
+              className="min-h-[44px]"
+              busyLabel="Deleting…"
+              data-secret-delete-confirm=""
+              onAction={async () => {
+                // The box stays open while the daemon answers, so the spinner and a refusal both show where it was pressed.
+                const name = asking;
+                if (name !== null) await onRemove(name);
+                setAsking(null);
+              }}
+            >
+              Delete
+            </ActionButton>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-2" data-secret-delete-words="">
+          <p className="m-0 text-ui text-fg">
+            Anything that uses <span className="mono font-medium">{usesWords}</span> stops working. This cannot be
+            undone.
+          </p>
+          {usedBy.length > 0 && (
+            <>
+              <p className="m-0 text-cell text-muted">Configuration that names it:</p>
+              <ul className="m-0 flex list-none flex-col gap-1 p-0" data-secret-delete-used-by="">
+                {usedBy.map(reference => (
+                  <li key={reference.origin} className="text-meta text-muted">
+                    {reference.origin}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </Dialog>
 
       <WriteFailure error={error} />
 
@@ -220,9 +284,17 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
               onChange={event => setValueLength(event.target.value.length)}
             />
           </label>
-          <button type="submit" className="kt-btn justify-center" data-variant="primary" disabled={!ready}>
-            <Plus size={14} aria-hidden="true" /> {busy === null ? 'Save' : 'Saving…'}
-          </button>
+          <Button
+            type="submit"
+            className="justify-center"
+            variant="primary"
+            busy={busy !== null}
+            busyLabel="Saving…"
+            icon={<Plus size={14} aria-hidden="true" />}
+            disabled={!ready}
+          >
+            Save
+          </Button>
         </div>
         {problem !== undefined && (
           <p className={`m-0 text-meta ${problem.includes('replaces') ? 'text-warn' : 'text-err'}`}>{problem}</p>

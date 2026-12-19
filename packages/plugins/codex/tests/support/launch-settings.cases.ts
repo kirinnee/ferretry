@@ -138,9 +138,6 @@ export function launchSettingsCases(): void {
       pluginId: 'codex',
       files: [CODEX_ROLLOUTS, CODEX_LAUNCH_SETTINGS],
       fs,
-      clock: { now: () => 0 as never },
-      kind: 'plugin',
-      liveTargets: true,
     });
     const changed: unknown[] = [];
     const port = kernelState.createStatePort({
@@ -199,6 +196,29 @@ export function launchSettingsCases(): void {
       });
     }
 
+    test('a start and a resume name the programs the pane execs through, ending in the located binary', async () => {
+      // Arrange
+      const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+      const harness = over({ value: 'auto' }, port);
+      const seen: Array<readonly string[] | undefined> = [];
+      const capturing = {
+        ...runner,
+        start: async (run: RunSpec) => (seen.push(run.execChain), await runner.start(run)),
+        resume: async (run: RunSpec, id: string) => (seen.push(run.execChain), await runner.resume(run, id)),
+      } as unknown as Runner;
+
+      // Act
+      await harness.start(spec, capturing, {} as never);
+      await harness.resume(spec, capturing, {} as never, 'conv-1');
+
+      // Assert — `env`, the interpreters an installed script runs on, then the binary the launch located.
+      expect(seen).toHaveLength(2);
+      for (const chain of seen) {
+        expect(chain?.slice(0, 4)).toEqual(['env', 'bash', 'sh', 'node']);
+        expect(chain?.at(-1)).toBe('codex');
+      }
+    });
+
     test('F-0422 a record written before the hooks section reads fine: no damage, its other sections still drift, hooks are unknown', async () => {
       // Arrange: a launch recorded by the real port, then rewritten the way an older build wrote it (no hooks section).
       const { port, changed, memory } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
@@ -217,9 +237,6 @@ export function launchSettingsCases(): void {
         pluginId: 'codex',
         files: [CODEX_ROLLOUTS, CODEX_LAUNCH_SETTINGS],
         fs: memory,
-        clock: { now: () => 0 as never },
-        kind: 'plugin',
-        liveTargets: true,
       });
       expect(reopened.damaged).toEqual([]);
       expect(reopened.narrowed).toEqual([]);
@@ -257,7 +274,7 @@ export function launchSettingsCases(): void {
           fs,
           clock: { now: () => 0 as never },
         };
-        const opening = await kernelState.openPluginState({ ...options, kind: 'plugin', liveTargets: true });
+        const opening = await kernelState.openPluginState(options);
         const changed: unknown[] = [];
         const port = kernelState.createStatePort({
           ...options,
@@ -299,6 +316,21 @@ export function launchSettingsCases(): void {
       expect(Object.keys(record.sections).toSorted()).toEqual(['fixed-layer', 'hooks', 'permission-mode', 'settings']);
       for (const digest of Object.values(record.sections)) expect(digest).toMatch(/^[0-9a-f]{64}$/u);
       for (const value of [FOLDER, HOME, 'auto', 'on-request', 'workspace-write']) expect(raw).not.toContain(value);
+      expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+    });
+
+    test('a start also records WHERE Codex keeps its databases as a word (never a path), and a record without it is still current', async () => {
+      const { folder, state } = fresh();
+      const harness = over({ value: 'auto' }, state);
+
+      expect((await harness.start(spec, runner, {} as never)).ok).toBe(true);
+      const raw = folder.raw(CODEX_LAUNCH_SETTINGS, FERRET) ?? '';
+      const record = JSON.parse(raw) as { sqlite?: string; sections: Record<string, string> };
+
+      // No pool in this world: Codex keeps them in the ferret's own home.
+      expect(record.sqlite).toBe('own');
+      const { sqlite: _older, ...before } = record;
+      folder.plant(CODEX_LAUNCH_SETTINGS, JSON.stringify(before), FERRET);
       expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
     });
 

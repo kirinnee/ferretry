@@ -16,12 +16,12 @@ import {
 } from '../../../daemon/lib/account/runtimes-model.ts';
 
 const runtime = (overrides: Partial<RuntimeFile> = {}): RuntimeFile =>
-  ({ login: 'claude-you', profile: 'default', agent: false, ...overrides }) as RuntimeFile;
+  ({ login: 'claude-you', profile: 'default', ...overrides }) as RuntimeFile;
 
 const profile = (contents: readonly string[] = []): ProfileFile => ({ contents: [...contents] }) as ProfileFile;
 
 const files = (overrides: Partial<RuntimesFiles> = {}): RuntimesFiles => ({
-  runtimes: new Map([['claude-default', runtime({ agent: true })]]),
+  runtimes: new Map([['claude-default', runtime({})]]),
   profiles: new Map([['default', profile(['modelSets/heavy'])]]),
   modelSets: new Map([['heavy', { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' }]]),
   settings: undefined,
@@ -39,7 +39,6 @@ describe('the model Runtimes assembles from its own files', () => {
     expect(assembled.model.runtimes['claude-default']).toMatchObject({
       credential: 'claude-you',
       profile: 'default',
-      agent: true,
     });
     expect(assembled.model.profiles.default?.layers).toEqual(['modelSets/heavy']);
     expect(assembled.model.components.modelSets.heavy?.default).toBe('claude-opus-5-5');
@@ -48,10 +47,21 @@ describe('the model Runtimes assembles from its own files', () => {
     expect(assembled.sources).toBe(4);
   });
 
-  it('reports the agent permissions ferrets really run on a fresh machine: skip, never auto', () => {
-    const assembled = assembleRuntimesModel(files());
+  it('keeps who named a runtime from its file, through the model and back to its file (E-296)', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        runtimes: new Map([
+          ['claude-default', runtime({})],
+          ['claude-work', runtime({ namedByOwner: true })],
+        ]),
+      }),
+    );
 
-    expect(assembled.model.machine.agentPermissions).toBe('skip');
+    expect(assembled.model.runtimes['claude-work']?.namedByOwner).toBe(true);
+    expect(assembled.model.runtimes['claude-default']?.namedByOwner).toBeUndefined();
+    const written = ownedFileBodies(assembled.model);
+    expect(written.get('runtimes/claude-work.yaml')).toMatchObject({ namedByOwner: true });
+    expect(written.get('runtimes/claude-default.yaml')).not.toHaveProperty('namedByOwner');
   });
 
   it('reads runtimes.yaml as the machine default runtime and the auto-resume switch', () => {
@@ -144,7 +154,7 @@ describe('the model Runtimes assembles from its own files', () => {
       files({
         logins: [sampleLogin('claude-you', { store: 'ferretry' })],
         runtimes: new Map([
-          ['claude-default', runtime({ agent: true })],
+          ['claude-default', runtime({})],
           ['orphan', runtime({ login: 'gone' })],
         ]),
         settings: { defaultRuntime: 'orphan' },
@@ -170,7 +180,7 @@ describe('the model Runtimes assembles from its own files', () => {
 
     expect(assembleRuntimesModel(files()).revision).toBe(first);
     expect(
-      assembleRuntimesModel(files({ runtimes: new Map([['claude-default', runtime({ agent: false })]]) })).revision,
+      assembleRuntimesModel(files({ runtimes: new Map([['claude-default', runtime({ shell: 'sh' })]]) })).revision,
     ).not.toBe(first);
   });
 });
@@ -185,16 +195,28 @@ describe('the edits that move Runtimes’ own files to another model', () => {
   });
 
   it('patches ONLY the key that changed, so a comment or any other key in the file is never touched', () => {
-    const edits = changed(
-      files({ runtimes: new Map([['claude-default', runtime({ agent: true, compactAt: 'auto' })]]) }),
-    );
+    const edits = changed(files({ runtimes: new Map([['claude-default', runtime({ compactAt: 'auto' })]]) }));
 
     expect(edits).toEqual([{ path: 'runtimes/claude-default.yaml', patch: { compactAt: 'auto' } }]);
   });
 
+  it('writes the Replies control as ONE key: channel on, and off again for default', () => {
+    const typed = changed(files({ runtimes: new Map([['claude-default', runtime({ channel: 'typed' })]]) }));
+    expect(typed).toEqual([{ path: 'runtimes/claude-default.yaml', patch: { channel: 'typed' } }]);
+
+    const withTyped = assembleRuntimesModel(
+      files({ runtimes: new Map([['claude-default', runtime({ channel: 'typed' })]]) }),
+    ).model;
+    expect(ownedFileEdits(withTyped, before)).toEqual([
+      { path: 'runtimes/claude-default.yaml', patch: { channel: undefined } },
+    ]);
+    expect(ownedFileBodies(withTyped).get('runtimes/claude-default.yaml')).toMatchObject({ channel: 'typed' });
+    expect(ownedFileBodies(before).get('runtimes/claude-default.yaml')).not.toHaveProperty('channel');
+  });
+
   it('removes a key the next model no longer has, with an undefined patch value', () => {
     const withShell = assembleRuntimesModel(
-      files({ runtimes: new Map([['claude-default', runtime({ agent: true, shell: 'nix' })]]) }),
+      files({ runtimes: new Map([['claude-default', runtime({ shell: 'nix' })]]) }),
     ).model;
 
     expect(ownedFileEdits(withShell, before)).toEqual([
@@ -206,7 +228,7 @@ describe('the edits that move Runtimes’ own files to another model', () => {
     const edits = changed(
       files({
         runtimes: new Map([
-          ['claude-default', runtime({ agent: true })],
+          ['claude-default', runtime({})],
           ['codex-work', runtime({ login: 'codex-you', harness: 'codex', profile: 'extra' })],
         ]),
         profiles: new Map([
@@ -223,24 +245,35 @@ describe('the edits that move Runtimes’ own files to another model', () => {
     expect(edits).toEqual([
       {
         path: 'runtimes/codex-work.yaml',
-        patch: { login: 'codex-you', profile: 'extra', harness: 'codex', agent: false },
+        patch: { login: 'codex-you', profile: 'extra', harness: 'codex' },
       },
       { path: 'profiles/extra.yaml', patch: { contents: [] } },
     ]);
   });
 
   it('removes the file of a runtime that is gone, and never removes runtimes.yaml', () => {
-    const none = assembleRuntimesModel(files({ runtimes: new Map() })).model;
+    // A ready login always has a runtime (derived), so the login is signed out for the runtime to be truly gone.
+    const signedOut = sampleLogin('claude-you', {
+      store: 'ferretry',
+      status: {
+        word: 'needs_sign_in',
+        label: 'Needs sign-in',
+        reason: 'access_current',
+        explanation: 'Sign in.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const none = assembleRuntimesModel(files({ runtimes: new Map(), logins: [signedOut] })).model;
 
     expect(ownedFileEdits(before, none)).toEqual([{ path: 'runtimes/claude-default.yaml', remove: true }]);
     expect([...ownedFileBodies(none).keys()]).toContain('runtimes.yaml');
   });
 
   it('carries a rename as a new file written whole and the old one removed', () => {
-    const renamed = changed(files({ runtimes: new Map([['claude-main', runtime({ agent: true })]]) }));
+    const renamed = changed(files({ runtimes: new Map([['claude-main', runtime({})]]) }));
 
     expect(renamed).toEqual([
-      { path: 'runtimes/claude-main.yaml', patch: { login: 'claude-you', profile: 'default', agent: true } },
+      { path: 'runtimes/claude-main.yaml', patch: { login: 'claude-you', profile: 'default' } },
       { path: 'runtimes/claude-default.yaml', remove: true },
     ]);
   });
@@ -258,20 +291,14 @@ describe('C1 the parts of the model no file of Runtimes holds', () => {
 
   it('names every machine setting a change moves except the four runtimes.yaml holds', () => {
     const next = withMachine({
-      agentPermissions: 'auto',
-      publicUsageFeed: true,
-      browserMode: 'window',
+      timeZone: 'Pacific/Auckland',
       defaultRuntime: 'claude-default',
       autoResume: false,
       browserPorts: 'per-user',
       browserFirewallFailure: 'refuse',
     });
 
-    expect(unownedChanges(before, next as never)).toEqual([
-      'the machine setting agentPermissions',
-      'the machine setting browserMode',
-      'the machine setting publicUsageFeed',
-    ]);
+    expect(unownedChanges(before, next as never)).toEqual(['the machine setting timeZone']);
   });
 
   it('names a change of the advanced settings', () => {
@@ -293,5 +320,101 @@ describe('C1 the parts of the model no file of Runtimes holds', () => {
         }) as never,
       ),
     ).toEqual([]);
+  });
+});
+
+describe('a file naming a harness Runtimes has no behaviour for (runtimes plan U4b)', () => {
+  it('sets that login and its runtimes aside, says the file and the sentence, and every other file still loads', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        logins: [
+          sampleLogin('claude-you', { store: 'ferretry' }),
+          { ...sampleLogin('typo'), harness: 'gemni', harnesses: ['gemni'] } as never,
+        ],
+        runtimes: new Map([
+          ['claude-default', runtime({})],
+          ['on-typo', runtime({ login: 'typo' })],
+        ]),
+      }),
+    );
+
+    expect(Object.keys(assembled.model.runtimes)).toEqual(['claude-default']);
+    expect(Object.keys(assembled.model.credentials)).toEqual(['claude-you']);
+    expect(assembled.unavailable).toEqual([{ runtime: 'on-typo', login: 'typo' }]);
+    expect(assembled.notices).toContain(
+      'config/logins/typo.yaml: gemni is not supported here, so this login is not used',
+    );
+  });
+
+  it('sets a runtime whose own harness is unknown aside by file name, and keeps the rest', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        runtimes: new Map([
+          ['claude-default', runtime({})],
+          ['odd', runtime({ harness: 'fake-third' as never })],
+        ]),
+      }),
+    );
+
+    expect(Object.keys(assembled.model.runtimes)).toEqual(['claude-default']);
+    expect(assembled.unavailable).toEqual([{ runtime: 'odd', login: 'claude-you' }]);
+    expect(assembled.notices).toContain(
+      'config/runtimes/odd.yaml: fake-third is not supported here, so this runtime is not started',
+    );
+  });
+});
+
+describe('a component another plugin owns that does not check (runtimes plan U4b)', () => {
+  const reading = (rejected: ReadonlyMap<string, string>) => ({
+    ...NO_COMPONENTS,
+    instructions: {
+      state: 'read' as const,
+      components: new Map<string, unknown>([['good', { text: 'be kind' }]]),
+      rejected,
+    },
+  });
+  const REJECTED = new Map([['odd', '"odd" is not a valid instructions component (gemni is not supported here)']]);
+
+  it('names an unused one in the notices and holds nothing back', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        profiles: new Map([['default', profile(['modelSets/heavy', 'instructions/good'])]]),
+        components: reading(REJECTED),
+      }),
+    );
+
+    expect(assembled.unreadable).toEqual([]);
+    expect(assembled.model.components.instructions.good).toBeDefined();
+    expect(assembled.notices).toEqual([
+      'the instructions component "odd" is not a valid instructions component (gemni is not supported here), so it is not used',
+    ]);
+  });
+
+  it('names several in name order, whatever order the owner gave them in', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        components: reading(
+          new Map([
+            ['zed', '"zed" is not a valid instructions component (gemni is not supported here)'],
+            ['abe', '"abe" is not a valid instructions component (gemni is not supported here)'],
+          ]),
+        ),
+      }),
+    );
+
+    expect(assembled.notices?.map(notice => notice.split('"')[1])).toEqual(['abe', 'zed']);
+  });
+
+  it('stands in for a used one and says it, naming that component only', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        profiles: new Map([['default', profile(['modelSets/heavy', 'instructions/good', 'instructions/odd'])]]),
+        components: reading(REJECTED),
+      }),
+    );
+
+    expect(assembled.unreadable).toEqual([
+      'the instructions component "odd" is set aside: "odd" is not a valid instructions component (gemni is not supported here)',
+    ]);
   });
 });

@@ -141,13 +141,16 @@ describe('applyServerFrame', () => {
     expect(step.send).toEqual([{ kind: 'edit', id: 'e1', edit: { generation: G, epoch: 2, base: 5, text: ['h'] } }]);
   });
 
-  test('words typed here before the first snapshot are still offered back when the daemon already holds other words', () => {
+  test('words typed here before the first snapshot stay in the box when the daemon holds other words; the daemon’s are offered back (F8188)', () => {
     const ids = counter('e');
     const typed = applyLocalText(initialSharedDraftState(''), 'h', ids).state;
     const step = applyServerFrame(typed, snapshot('from the phone', 5, 2), ids);
 
-    expect(step.state.text).toBe('from the phone');
-    expect(step.conflict).toBe('h');
+    expect(step.state.text).toBe('h');
+    expect(step.conflict).toBe('from the phone');
+    expect(step.send).toEqual([
+      { kind: 'edit', id: 'e1', edit: { generation: G, epoch: 2, base: 5, text: ['h', -14] } },
+    ]);
   });
 
   test("applies another device's edit past this device's unanswered typing, and reports it for the caret", () => {
@@ -242,7 +245,7 @@ describe('applyServerFrame', () => {
     expect(applyServerFrame(pushed.state, { kind: 'ready' }, ids).send).toEqual([]);
   });
 
-  test('on a refusal holds everything, asks for the whole draft, and offers back what it could not merge', () => {
+  test('on a refusal holds everything, asks for the whole draft, and keeps the words typed here on top of it (F8188)', () => {
     const ids = counter('e');
     const state = applyLocalText(synced('a', 1), 'a typed', ids).state;
     const refused = applyServerFrame(state, { kind: 'error', id: 'e1', code: 'shared_draft_stale', message: 'x' }, ids);
@@ -251,8 +254,14 @@ describe('applyServerFrame', () => {
 
     expect(refused.resync).toBe(true);
     expect(held.send).toEqual([]);
-    expect(back.state.text).toBe('');
-    expect(back.conflict).toBe('a typed more');
+    // The person's words are the newest: they stay, and go to the daemon on top of its draft.
+    expect(back.state.text).toBe('a typed more');
+    expect(back.conflict).toBeUndefined();
+    expect(back.send).toEqual([
+      { kind: 'edit', id: 'e2', edit: { generation: G, epoch: 1, base: 0, text: ['a typed more'] } },
+    ]);
+    // A different draft on the daemon is offered back instead of replacing them.
+    expect(applyServerFrame(held.state, snapshot('theirs', 3, 1), ids).conflict).toBe('theirs');
     expect(applyServerFrame(state, { kind: 'error', id: 'other', code: 'x', message: 'x' }, ids).state).toBe(state);
   });
 
@@ -426,12 +435,25 @@ describe('edits too big for one frame (review L2)', () => {
     expect(step.state.buffer).toBeDefined();
   });
 
-  test('a stream closed for a frame too big starts again from the whole draft, offering back what was unanswered', () => {
+  test('a stream closed for a frame too big starts again from the whole draft, keeping what was unanswered (F8188)', () => {
     const ids = counter('e');
     const state = applyResync(applyLocalText(synced('a', 1), 'a typed', ids).state);
     expect(state.inflight).toBeUndefined();
     expect(state.resyncing).toBe(true);
-    expect(applyServerFrame(state, snapshot('a', 2), ids).conflict).toBe('a typed');
+    const back = applyServerFrame(state, snapshot('a', 2), ids);
+    expect(back.state.text).toBe('a typed');
+    expect(back.conflict).toBeUndefined();
+    expect(back.send).toMatchObject([{ edit: { base: 2, text: [1, ' typed'] } }]);
+  });
+
+  test('a send’s own words, unanswered when the copy is read again, are never offered back (F8188)', () => {
+    // The box was emptied by a send; the daemon still holds the sent words when the re-read comes.
+    const ids = counter('e');
+    const state = applyResync(applyLocalText(synced('ship it', 1), '', ids, true).state);
+    const back = applyServerFrame(state, snapshot('ship it', 1), ids);
+    expect(back.state.text).toBe('');
+    expect(back.conflict).toBeUndefined();
+    expect(back.send).toMatchObject([{ edit: { base: 1, text: [-7], sent: true } }]);
   });
 });
 

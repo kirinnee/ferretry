@@ -1,0 +1,37 @@
+/**
+ * What Logins draws: its panels in Settings and in other pages' slots, and its settings tab.
+ *
+ * One fragment, not one per feature: a panel's place in `ui.panels` is part of the built manifest and the order the
+ * panels were first declared in is not grouped by feature (the local-models panel sits beside the token login's, the
+ * quota readout after them), so splitting them would move an entry.
+ */
+import { panel, settingsTab } from '@ferretry/kernel/manifest';
+import {
+  ADD_RUNTIME_LOGIN_SLOT,
+  ADD_RUNTIME_SIGN_IN_SLOT,
+  CLAUDE_CODE_SIGN_IN_SLOT,
+  CODEX_SIGN_IN_SLOT,
+} from '../../contract/index.ts';
+import { fragment } from '../kit.ts';
+
+export default fragment({
+  ui: {
+    // Today these live in Settings › Machines › Sign-ins; the quota readout sits in the shell's status area.
+    panels: [
+      panel('settings', { id: 'sign-ins', order: 10 }),
+      panel('settings', { id: 'add-login', order: 11 }),
+      panel('settings', { id: 'claude-code-login', order: 12 }),
+      panel('settings', { id: 'codex-login', order: 13 }),
+      panel('settings', { id: 'token-login', order: 14 }),
+      panel('settings', { id: 'local-models', order: 14 }),
+      panel('daemon.status', { id: 'quota-readout', order: 30 }),
+      // A harness's own first-run "Sign in" page offers one slot each (r10 O7/O10); the sign-in drawn there is Logins'.
+      panel(CLAUDE_CODE_SIGN_IN_SLOT, { id: 'claude-code-sign-in', order: 10 }),
+      panel(CODEX_SIGN_IN_SLOT, { id: 'codex-sign-in', order: 10 }),
+      // Runtimes' Add runtime page offers these two (its contract/slots.ts): a login is added and signed in right there.
+      panel(ADD_RUNTIME_LOGIN_SLOT, { id: 'add-runtime-login', order: 10 }),
+      panel(ADD_RUNTIME_SIGN_IN_SLOT, { id: 'add-runtime-sign-in', order: 10 }),
+    ],
+    settings: [settingsTab('logins', { icon: 'log-in', group: 'agents', label: 'Logins', order: 25 })],
+  },
+});

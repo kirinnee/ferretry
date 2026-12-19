@@ -185,20 +185,32 @@ const SWEEP: readonly Entry[] = [
   ['access', 'pairing-redirects', true],
   ['mcp', 'oauth-secrets.json', false],
   ['conversation', 'message-token.key', false],
+  ['create', 'spend-decisions.jsonl', false],
+  ['create', 'ledger.jsonl', false],
+  ['create', 'jobs.jsonl', false],
+  ['create', 'avatar-jobs.jsonl', false],
   ['accounts', 'login-secrets.json', false],
   ['accounts', 'accounts.json', false],
+  ['accounts', 'identity-links.json', false],
   ['git-accounts', 'keys.json', false],
   ['git-accounts', 'tokens.json', false],
+  ['git-accounts', 'merge-claims', true],
+  ['git-accounts', 'merge-requests', true],
+  ['git-accounts', 'merge-grants', true],
   ['pulls', 'cache', true],
   ['pulls', 'watch', true],
+  ['pulls', 'webhooks.json', false],
+  ['pulls', 'webhook-secrets.json', false],
   ['catalogs', 'link-keys.json', false],
   ['catalogs', 'member-passkeys.json', false],
   ['catalogs', 'member-unlocks.json', false],
+  ['chatgpt-signin', 'tokens.json', false],
   ['browsers', 'data', true],
   ['browsers', 'x11', true],
   ['terminals', 'tmux.sock', false],
   ['logins', 'credentials', true],
   ['warden', 'dialog-frames', true],
+  ['warden', 'episode-key.json', false],
 ].map(([plugin, path, folder]) => ({ plugin: plugin as string, path: path as string, folder: folder as boolean }));
 
 const declared = (list: readonly Entry[]): string[] => list.map(entry => `${entry.plugin}/${entry.path}`).sort();
@@ -245,7 +257,11 @@ describe('PF-real the real workspace', () => {
     const publics = manifests.flatMap(manifest =>
       (manifest.privacy?.public ?? []).map(entry => ({ plugin: manifest.id, ...entry })),
     );
-    expect(publics.map(entry => `${entry.plugin}/${entry.path}`)).toEqual(['mcp/oauth.json']);
+    expect(publics.map(entry => `${entry.plugin}/${entry.path}`)).toEqual([
+      'chatgpt-signin/accounts.json',
+      'git-accounts/project-keys.json',
+      'mcp/oauth.json',
+    ]);
     for (const entry of publics) expect(entry.reason.length).toBeGreaterThan(20);
   });
 });

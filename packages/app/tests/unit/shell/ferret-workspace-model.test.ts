@@ -1,13 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { DEFAULT_LAYOUT } from '@ferretry/plugin-layouts/contract';
 import {
+  addressNamesFile,
   CHAT_TAB,
+  fitTabs,
+  groupTabs,
   newTabChoices,
   nextTab,
   panelKey,
+  panelsOf,
   panelPlaced,
   phoneTabs,
+  phoneChipId,
   revealPanel,
+  sideTabOrFirst,
+  sideTabs,
   tabOrChat,
 } from '../../../src/shell/ferret-workspace-model.ts';
 import { ensureDom } from '../../../src/testing/index.ts';
@@ -28,12 +35,22 @@ const OWNER: Readonly<Record<string, string>> = {
   helpers: 'packs',
   skills: 'skills',
   instructions: 'ferrets',
+  'ferret-info': 'ferrets',
+  'ferret-runtime': 'ferrets',
   usage: 'usage',
   insights: 'usage',
 };
 const placed = (ids: readonly string[]) =>
   ids.map((id, order) => ({ plugin: OWNER[id] ?? 'other', id, slot: 'ferret.side', order }));
 const DEFAULT = placed(DEFAULT_LAYOUT.panels['ferret.side'] ?? []);
+
+test('file tab IDs are single ARIA tokens and stay distinct across paths and rows', () => {
+  const key = 'ferrets.files:notes/my file.txt';
+  const id = phoneChipId('row-1', key);
+  expect(id).not.toMatch(/\s/);
+  expect(id).not.toBe(phoneChipId('row-1', 'ferrets.files:notes/my%20file.txt'));
+  expect(id).not.toBe(phoneChipId('row-2', key));
+});
 
 describe('the phone ferret page’s chips', () => {
   test('Chat first, then v4’s own in v4’s order: Console, Processes, Terminals, Browser, Files', () => {
@@ -54,6 +71,8 @@ describe('the phone ferret page’s chips', () => {
       'Helpers',
       'Skills',
       'Instructions',
+      'Info',
+      'Runtime',
       'Usage',
       'Insights',
     ]);
@@ -81,15 +100,18 @@ describe('the phone ferret page’s chips', () => {
 
 describe('the "+" menu', () => {
   test('is v4’s: New terminal, New browser, Open file — each naming the panel that owns the act', () => {
-    expect(newTabChoices(DEFAULT)).toEqual([
-      { id: 'new-terminal', label: 'New terminal', panel: 'terminals.terminals', action: 'new-terminal' },
-      { id: 'new-browser', label: 'New browser', panel: 'browsers.browser', action: 'new-page' },
-      { id: 'open-file', label: 'Open file', panel: 'ferrets.files' },
+    expect(newTabChoices(DEFAULT).slice(0, 3)).toEqual([
+      { id: 'new-terminal', label: 'Terminal', panel: 'terminals.terminals', action: 'new-terminal' },
+      { id: 'new-browser', label: 'Browser', panel: 'browsers.browser', action: 'new-page' },
+      { id: 'open-file', label: 'Files', panel: 'ferrets.files' },
     ]);
   });
 
   test('omits what the layout did not place (a choice a surface does not offer is not listed)', () => {
-    expect(newTabChoices(placed(['files', 'console'])).map(choice => choice.id)).toEqual(['open-file']);
+    expect(newTabChoices(placed(['files', 'console'])).map(choice => choice.id)).toEqual([
+      'open-file',
+      'terminals.console',
+    ]);
     expect(newTabChoices([])).toEqual([]);
   });
 });
@@ -147,5 +169,140 @@ describe('asking for another panel of the page (a panel that links to a sibling)
     } finally {
       column.remove();
     }
+  });
+});
+
+describe('addressNamesFile', () => {
+  test('is true only for an address carrying a non-empty ?file=', () => {
+    expect(addressNamesFile('?file=src%2Fentry-ts')).toBe(true);
+    expect(addressNamesFile('?find=a&file=a.ts')).toBe(true);
+    for (const search of ['', '?file=', '?find=entry', '?files=a.ts']) expect(addressNamesFile(search)).toBe(false);
+  });
+});
+
+describe('the wide side column’s tabs', () => {
+  test('are the phone’s chips without Chat, in their groups’ order, Console first, so it is the tab the column opens on', () => {
+    const tabs = sideTabs(DEFAULT);
+    expect(tabs.map(tab => tab.label).sort()).toEqual(
+      phoneTabs(DEFAULT)
+        .map(tab => tab.label)
+        .slice(1)
+        .sort(),
+    );
+    expect(tabs.some(tab => tab.key === CHAT_TAB)).toBe(false);
+    expect(tabs[0]?.label).toBe('Console');
+    expect(sideTabOrFirst(tabs, undefined)).toBe(tabs[0]?.key ?? '');
+  });
+
+  test('keep a chosen tab, and fall back to the first when it is no longer placed', () => {
+    const tabs = sideTabs(DEFAULT);
+    const second = tabs[1]?.key ?? '';
+    expect(sideTabOrFirst(tabs, second)).toBe(second);
+    expect(sideTabOrFirst(tabs, 'gone.panel')).toBe(tabs[0]?.key ?? '');
+    expect(sideTabOrFirst([], 'x')).toBe('');
+  });
+});
+
+describe('the side column files its tabs under named groups', () => {
+  const labelsOf = (groups: ReturnType<typeof groupTabs>) =>
+    groups.map(group => [group.label, group.tabs.map(tab => tab.label)]);
+
+  test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
+    expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
+      ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files']],
+      ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers']],
+      ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
+      ['Stats', ['Usage', 'Insights']],
+    ]);
+  });
+
+  test('every tab is in exactly one group, and sideTabs is the groups flattened', () => {
+    const tabs = sideTabs(DEFAULT);
+    expect(groupTabs(tabs).flatMap(group => group.tabs)).toEqual([...tabs]);
+    expect(tabs).toHaveLength(DEFAULT.length);
+  });
+
+  test('a panel nobody filed goes last, under Other, and an empty group is left out', () => {
+    const tabs = sideTabs(placed(['usage', 'my-panel', 'console']));
+    expect(labelsOf(groupTabs(tabs))).toEqual([
+      ['Live', ['Console']],
+      ['Stats', ['Usage']],
+      ['Other', ['My panel']],
+    ]);
+  });
+});
+
+describe('fitTabs: a phone row shows whole tabs and puts the rest behind More', () => {
+  const tabs = ['chat', 'console', 'processes', 'terminals', 'browser'].map(key => ({ key, label: key }));
+  // Every tab is 80 wide, two apart; the "More" button is 44.
+  const widths = new Map(tabs.map(tab => [tab.key, 80]));
+  const geometry = (room: number) => ({ room, gap: 2, more: 44 });
+  const keys = (list: readonly { readonly key: string }[]): string[] => list.map(tab => tab.key);
+
+  test('shows every tab, and no More, when they all fit (the button needs no room then)', () => {
+    // 5 x 80 + 4 x 2 = 408 fits a room of 408 - 46 + 46.
+    const fit = fitTabs(tabs, widths, 'chat', geometry(362));
+    expect(keys(fit.shown)).toEqual(keys(tabs));
+    expect(fit.hidden).toEqual([]);
+  });
+
+  test('keeps the tabs that fit, in order, and hides the rest', () => {
+    // room 250: 80 + 2 + 80 + 2 + 80 = 244 fits three; a fourth would need 326.
+    const fit = fitTabs(tabs, widths, 'chat', geometry(250));
+    expect(keys(fit.shown)).toEqual(['chat', 'console', 'processes']);
+    expect(keys(fit.hidden)).toEqual(['terminals', 'browser']);
+  });
+
+  test('the tab on show always takes a place, in place of the last one that fits', () => {
+    const fit = fitTabs(tabs, widths, 'browser', geometry(250));
+    expect(keys(fit.shown)).toEqual(['chat', 'console', 'browser']);
+    expect(keys(fit.hidden)).toEqual(['processes', 'terminals']);
+  });
+
+  test('never hides the first tab, however little room there is', () => {
+    const fit = fitTabs(tabs, widths, 'chat', geometry(10));
+    expect(keys(fit.shown)).toEqual(['chat']);
+  });
+
+  test('a row that is not measured yet shows every tab', () => {
+    expect(fitTabs(tabs, new Map(), 'chat', geometry(0)).hidden).toEqual([]);
+  });
+});
+
+describe('a ferret with no pane (an agent process on the ACP runner)', () => {
+  test('has no Processes tab, and its Console tab is the Agent process card, named so', () => {
+    const labels = phoneTabs(DEFAULT, true).map(tab => tab.label);
+    expect(labels.slice(0, 5)).toEqual(['Chat', 'Agent process', 'Terminals', 'Browser', 'Files']);
+    expect(labels).not.toContain('Console');
+    expect(labels).not.toContain('Processes');
+  });
+
+  test('the side column drops the same tab and keeps the rest in order', () => {
+    expect(
+      sideTabs(DEFAULT, true)
+        .map(tab => tab.label)
+        .slice(0, 4),
+    ).toEqual(['Agent process', 'Terminals', 'Browser', 'Files']);
+  });
+
+  test('a tmux ferret keeps Console and Processes', () => {
+    expect(
+      phoneTabs(DEFAULT, false)
+        .map(tab => tab.label)
+        .slice(0, 3),
+    ).toEqual(['Chat', 'Console', 'Processes']);
+    expect(
+      sideTabs(DEFAULT)
+        .map(tab => tab.label)
+        .slice(0, 2),
+    ).toEqual(['Console', 'Processes']);
+  });
+
+  test('panelsOf leaves a layout with neither panel as it is', () => {
+    const none = placed(['files']);
+    expect(panelsOf(none, true)).toEqual(none);
+    expect(panelsOf(DEFAULT, true).map(panel => panel.id)).not.toContain('processes');
+    expect(panelsOf(DEFAULT, true).map(panel => panel.id)).toContain('console');
+    expect(panelsOf(DEFAULT, false)).toBe(DEFAULT);
   });
 });

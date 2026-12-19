@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners, type FerretId } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner, T0 } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -65,7 +65,7 @@ const world = async () => {
     fakes: {
       gate: new FakeGate(),
       vault: new FakeVault(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2(),
       conversation: fakeConversation(),
       logins: fakeLogins([sampleLogin('work')]),
     },

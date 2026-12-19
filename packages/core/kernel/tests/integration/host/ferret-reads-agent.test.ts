@@ -10,7 +10,7 @@ import {
   ownerStanding,
   StandInAdmission,
 } from '../../../../gate/contract/testing/index.ts';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { daemonImplementations } from '../../../src/generated/plugins.ts';
@@ -80,7 +80,7 @@ const world = async () => {
       if (device === 'holder') return deviceStanding('holder', FULL_DEVICE_GRANTS);
       return ownerStanding();
     }),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   const begin = async (folder: string, parent?: string): Promise<string> => {
     const started = await host.request('POST', '/v1/ferrets', {

@@ -7,17 +7,39 @@ import {
   neverLoosens,
   PluginsChanged,
   policyRef,
+  RetentionConfigFile,
   SessionModes,
+  WORK_PLUGINS,
 } from './contract/index.ts';
 import { MachineNameSchema } from './contract/kernel.ts';
-import { definePlugin, route, settingsTab, socket, tool } from './manifest/index.ts';
+import { appAction, definePlugin, route, settingsTab, socket, tool } from './manifest/index.ts';
 import { AgentConfigCallSchemas, AGENT_CONFIG_TOOLS } from './contract/agent-config.ts';
 
-/** `config/plugins.yaml` (§3.6): on or off per plugin. Core is always on whatever it says. */
+/**
+ * `config/plugins.yaml` (§3.6): on or off per plugin. Core is always on whatever it says. `work` is the one switch for
+ * the work surfaces (WORK_PLUGINS): absent means off.
+ */
 export const PluginsYamlSchema = z.strictObject({
+  work: z.enum(['on', 'off']).optional(),
+  /** Simple mode: `on` keeps only the core and the chat set (`chatSet` in the manifest); absent is off. */
+  simple: z.enum(['on', 'off']).optional(),
   plugins: z.record(z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/), z.enum(['on', 'off'])).default({}),
 });
 export type PluginsYaml = z.infer<typeof PluginsYamlSchema>;
+
+/** The plugins the `work` switch owns: defined with the core ids (`contract/ids.ts`), which `fy` reads. */
+export { WORK_PLUGINS };
+
+/**
+ * Whether `config/plugins.yaml` leaves plugin `id` on. With `simple: on` exactly the chat set is on (`inChatSet`: the
+ * manifest's `chatSet`), whatever any other line says. Otherwise a work plugin is on only if `work: on` AND its own line is not
+ * `off`; any other plugin is on unless its own line says `off`. A missing or unreadable file is read as an empty one.
+ */
+export function pluginsYamlSaysOn(yaml: PluginsYaml | undefined, id: string, inChatSet = false): boolean {
+  if (yaml?.simple === 'on') return inChatSet;
+  if (WORK_PLUGINS.includes(id) && yaml?.work !== 'on') return false;
+  return yaml?.plugins[id] !== 'off';
+}
 
 /**
  * Person-only and passkey-checked (§7.2): turning a plugin ON can widen what ferrets may do (a tool, an item), so it
@@ -29,9 +51,15 @@ export const PluginsConfig = defineConfig({
   axis: 'configure',
   personOnly: true,
   loosens: (before, after) =>
-    Object.entries(after.plugins)
-      .filter(([id, state]) => state === 'on' && before?.plugins[id] === 'off')
-      .map(([id]) => `turns ${id} on`)
+    (after.work === 'on' && before?.work !== 'on' ? ['turns work on (Board and Agenda start)'] : [])
+      .concat(
+        before?.simple === 'on' && after.simple !== 'on' ? ['turns simple mode off (every plugin starts again)'] : [],
+      )
+      .concat(
+        Object.entries(after.plugins)
+          .filter(([id, state]) => state === 'on' && before?.plugins[id] === 'off')
+          .map(([id]) => `turns ${id} on`),
+      )
       .concat(
         Object.keys(before?.plugins ?? {})
           .filter(id => before?.plugins[id] === 'off' && after.plugins[id] === undefined)
@@ -55,6 +83,8 @@ export const HostConfigFile = defineConfig({
 /** Gate's vocabulary by name: the kernel carries these refs and never reads them (§7.1). */
 const FLEET_USE = { capability: policyRef('capability', 'fleet'), axis: 'use' } as const;
 const FLEET_CONFIGURED = policyRef('audit', 'fleet.configured');
+const FLEET_CONFIGURE = { capability: policyRef('capability', 'fleet'), axis: 'configure' } as const;
+const RETENTION_PURGED = policyRef('audit', 'retention.purged');
 
 /**
  * The Kernel's own declaration (§2.2). Exported as `@ferretry/kernel/plugin` rather than `./manifest`, because
@@ -70,7 +100,8 @@ export default definePlugin({
   words: [
     { word: 'home', means: 'the folder a daemon keeps everything in', insteadOf: ['state home', 'FY_HOME'] },
     { word: 'data', means: 'what a plugin keeps in its folder', insteadOf: ['store', 'db'] },
-    { word: 'job', means: 'background work a plugin runs', insteadOf: ['timer', 'loop'] },
+    { word: 'job', means: 'background work a plugin runs', insteadOf: ['timer'] },
+    { word: 'loop', means: 'repeating work toward one outcome (the Loops plugin)' },
     { word: 'identity', means: "the daemon's own signing key", insteadOf: ['fingerprint'] },
   ],
   actions: {
@@ -99,6 +130,28 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'the bootstrap read records nothing' },
         guard: { none: 'plugin ids, on/off and contract hashes only' },
+      }),
+      // The plugin switch (S7a): `fy plugin on|off`'s rules behind a screen. Admitted exactly as `PUT /v1/config/file` is for
+      // `plugins.yaml` (same capability, same per-file verdict, same passkey step-up, same loosening hold, same record).
+      route('POST /v1/plugins/switch', {
+        naturallyIdempotent:
+          'it writes plugins.yaml to say the plugin is on (or off); asking again finds it already so',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_USE,
+        noStore: true,
+        audit: { record: FLEET_CONFIGURED },
+        guard: {
+          none: 'plugin ids and their on/off state, and what waits for the owner; never a file’s text or a value',
+        },
+      }),
+      // Simple mode's confirm: the plugins turning it on would stop and the ones it keeps (the CLI prints the same list).
+      route('GET /v1/plugins/simple', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a plan read records nothing' },
+        guard: { none: 'plugin ids and titles only' },
       }),
       // Today's `GET /v1/doctor` (R-0081): the host diagnosis, now the rows every plugin's declared checks give.
       route('GET /v1/doctor', {
@@ -140,6 +193,7 @@ export default definePlugin({
         },
       }),
       route('PUT /v1/config/file', {
+        naturallyIdempotent: 'it writes the file to the text given, so the same text again leaves the same file',
         minimum: 'operator',
         caller: 'person',
         ferretDoor: 'a ferret writes a config file with config_write, where the owner turned "Ferretry settings" on',
@@ -151,6 +205,7 @@ export default definePlugin({
       // Removing one declared file (kernel batch #11: the CLI's `rm` verbs over a config collection item). The same
       // descriptor as `PUT`: Gate admits it per file, and a removal that loosens is held for the owner.
       route('DELETE /v1/config/file', {
+        naturallyIdempotent: 'removing a file that is already removed leaves it removed',
         minimum: 'operator',
         caller: 'person',
         capability: FLEET_USE,
@@ -159,6 +214,8 @@ export default definePlugin({
         guard: { none: 'the answer names the path, the etag and what waits for the owner; never the text or a value' },
       }),
       route('POST /v1/config/confirm', {
+        naturallyIdempotent:
+          'it confirms the held edit named by path and etag; a repeat finds nothing held at that etag and changes nothing',
         minimum: 'operator',
         caller: 'person',
         capability: FLEET_USE,
@@ -180,6 +237,26 @@ export default definePlugin({
         audit: { skip: "recorded by the handler as the tool it names, with that tool's admitted standing" },
         guard: { none: 'file names, etags, located issues and what waits for the owner; never a secret value' },
       }),
+      // Retention (CORE-20): what `fy purge` would delete, and the delete. Both are `fleet.configure`: a remote device holds
+      // it only behind the passkey unlock, and the host's admin token is ungoverned. The delete records ONE line per purge.
+      route('GET /v1/retention/due', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_CONFIGURE,
+        noStore: true,
+        audit: { skip: 'a dry run: it lists what a purge would delete and changes nothing' },
+        guard: { none: 'ferret, task and ask ids with due times; never a transcript, a config or a secret' },
+      }),
+      route('POST /v1/retention/purge', {
+        naturallyIdempotent:
+          'it deletes what is archived and due; a repeat finds those items already gone and deletes nothing more',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_CONFIGURE,
+        noStore: true,
+        audit: { record: RETENTION_PURGED },
+        guard: { none: 'counts, ids and the plugin’s own refusal sentences; never a transcript, a config or a secret' },
+      }),
       // §1.3.
       route('GET /v1/glossary', {
         minimum: 'authenticated',
@@ -188,6 +265,9 @@ export default definePlugin({
         guard: { none: 'public vocabulary' },
       }),
     ],
+    // Settings › Plugins asks the Updates plugin to restart the daemon, so a change a switch wrote takes effect: declared here so the
+    // kernel app half consumes that route by the one rule every client half follows (`contract-consumes`).
+    app: [appAction('plugins.restart', { on: 'daemon', label: 'Restart now', calls: 'POST /v1/daemon/restart' })],
     // The agent's config tools (docs/config-files.md), today's names, schemas and words: live for every ferret. Each is a
     // ferret's alone (the session credential names it), refused unless "Ferretry settings" is on, and a write that
     // loosens waits for the owner: the agent can never confirm its own held edit. Each is recorded as today's route was
@@ -240,12 +320,14 @@ export default definePlugin({
   ui: {
     settings: [
       settingsTab('name', { icon: 'tag', group: 'general', label: 'Name', order: 10 }),
+      settingsTab('simple', { icon: 'messages', group: 'general', label: 'Simple mode', order: 11 }),
+      settingsTab('plugins', { icon: 'plug-zap', group: 'general', label: 'Plugins', order: 20 }),
       settingsTab('doctor', { icon: 'stethoscope', group: 'health', label: 'Doctor', order: 80 }),
       settingsTab('host-checks', { icon: 'server', group: 'health', label: 'Host checks', order: 81 }),
       settingsTab('files', { icon: 'file-cog', group: 'advanced', label: 'Files', order: 90 }),
     ],
   },
-  data: { publishes: [PluginsChanged, ConfigChanged], config: [PluginsConfig, HostConfigFile] },
+  data: { publishes: [PluginsChanged, ConfigChanged], config: [PluginsConfig, HostConfigFile, RetentionConfigFile] },
   hooks: {
     offers: [{ hook: Carriers }, { hook: SessionModes }, { hook: DoctorChecks }],
   },

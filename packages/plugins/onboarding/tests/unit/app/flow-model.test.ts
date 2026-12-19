@@ -11,9 +11,13 @@ import {
   progressOf,
   retreat,
   startRun,
+  summaryOf,
+  UNFINISHED_KEY,
+  withUnfinished,
 } from '../../../app/features/setup-flow/flow-model.ts';
 import { readFlowAddress, setupFlowHref } from '../../../app/features/setup-flow/flow-href.ts';
-import { foreseenPassedOver } from '../../../app/features/setup-flow/foresight.ts';
+import { leftToFinish } from '../../../app/features/setup-flow/setup-summary.tsx';
+import { undecidedPages } from '../../../app/features/setup-flow/foresight.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 
 const A = 'fy_daemon_a';
@@ -43,7 +47,7 @@ describe('the run: which pages, in which order', () => {
       ),
     });
     const pages = pagesOf(flowOf([answered]));
-    const before = answeredBefore(pages, new Set(['onboarding.appearance']));
+    const before = answeredBefore(pages, new Set(['onboarding.appearance']), []);
     expect([...before].sort()).toEqual(['fake-pack.welcome', 'onboarding.appearance', 'onboarding.name']);
     expect(startRun(pages, before).at).toBe('fake-pack.choose');
     // Walking on passes the page left for later.
@@ -113,103 +117,129 @@ describe('moving through the run', () => {
   });
 });
 
-describe('the progress bar', () => {
-  const flow = flowOf();
-  const pages = pagesOf(flow);
-  const none = new Set<string>();
-
-  test('one segment per plugin with pages left, then "This device"; n of m counts inside the current segment', () => {
-    const read = progressOf(flow, pages, none, none, none, 'fake-pack.choose');
-    expect(read?.segments.map(segment => segment.label)).toEqual(['Onboarding', 'Fake Pack', 'This device']);
-    expect(read?.current).toBe('fake-pack');
-    expect([read?.step, read?.of]).toEqual([2, 3]);
-    // The bar fills the current segment 2 of 3: the words and the bar are one reading.
-    expect(read?.fills).toBe(true);
+describe('the closing page ticks only what is really done', () => {
+  const step = (plugin: string, state: 'done' | 'found' | 'later') => ({
+    plugin,
+    id: plugin,
+    title: plugin,
+    group: plugin,
+    state,
+    phase: 'daemon' as const,
   });
+  const memory = (unfinished: Record<string, boolean>) => (plugin: string) =>
+    plugin in unfinished ? { [UNFINISHED_KEY]: unfinished[plugin] } : {};
 
-  test('a skipped page never counts: the total shrinks, it never grows backwards', () => {
-    const gone = new Set(['fake-pack.choose']);
-    const read = progressOf(flow, pages, none, gone, none, 'fake-pack.finish');
-    expect([read?.step, read?.of]).toEqual([2, 2]);
-  });
-
-  test('the client pages are one segment, whichever plugin they belong to', () => {
-    const read = progressOf(flow, pages, none, none, none, 'fake-pack.look');
-    expect(read?.current).toBe('device');
-    expect([read?.step, read?.of]).toEqual([2, 2]);
-  });
-
-  test('the bar is the segments of the run and never changes while the run goes: a segment whose pages all pass over stays', () => {
-    const all = progressOf(flow, pages, none, none, none, 'onboarding.name');
-    const passed = new Set(['fake-pack.welcome', 'fake-pack.choose', 'fake-pack.finish']);
-    const later = progressOf(flow, pages, none, passed, none, 'fake-pack.look');
-    expect(later?.segments).toEqual(all?.segments);
-    expect(all?.segments.map(segment => segment.id)).toEqual(['onboarding', 'fake-pack', 'device']);
-  });
-
-  test('n counts the pages that will be shown: a page the answers foresee passing over is not counted before it is reached', () => {
-    const foreseen = new Set(['fake-pack.choose']);
-    // On the first page of the segment, before the passed-over page is ever mounted: the count is already 2, not 3.
-    expect(progressOf(flow, pages, none, none, foreseen, 'fake-pack.welcome')).toMatchObject({ step: 1, of: 2 });
-    expect(progressOf(flow, pages, none, none, none, 'fake-pack.welcome')).toMatchObject({ step: 1, of: 3 });
-    // ... and it is the same count on every page of the segment (it never changes backwards while the answers stand).
-    expect(progressOf(flow, pages, none, new Set(foreseen), foreseen, 'fake-pack.finish')).toMatchObject({
-      step: 2,
-      of: 2,
-    });
-  });
-
-  test('the page on screen always counts, even when it was foreseen to pass over', () => {
-    const foreseen = new Set(['fake-pack.choose']);
-    expect(progressOf(flow, pages, none, none, foreseen, 'fake-pack.choose')).toMatchObject({ step: 2, of: 3 });
-  });
-
-  test('answered-before pages leave the bar', () => {
-    const read = progressOf(flow, pages, new Set(['onboarding.name']), none, none, 'fake-pack.welcome');
-    expect(read?.segments.map(segment => segment.id)).toEqual(['fake-pack', 'device']);
-  });
-});
-
-describe('the pages the answers given so far pass over', () => {
-  const claude = (...ids: string[]) =>
-    ids.map(id => ({ key: `claude-code.${id}`, plugin: 'claude-code', id, phase: 'daemon' as const })) as never;
-  const ids = [
-    'import-choice',
-    'import-settings',
-    'import-model-set',
-    'import-instructions',
-    'import-skills',
-    'import-mcp',
-    'conversations',
-    'import-run',
-    'permission',
-  ];
-  const named = (mode: string | undefined) => (plugin: string) =>
-    plugin === 'claude-code' && mode !== undefined ? { importMode: mode } : {};
-
-  test('Import everything passes over the five checklist pages and keeps the run page', () => {
-    expect([...foreseenPassedOver(claude(...ids), named('everything'))]).toEqual([
-      'claude-code.import-settings',
-      'claude-code.import-model-set',
-      'claude-code.import-instructions',
-      'claude-code.import-skills',
-      'claude-code.import-mcp',
+  test('a step answered done by a plugin that says it is unfinished is left for later', () => {
+    const summary = [step('lessons', 'done'), step('shells', 'done'), step('warden', 'done'), step('mcp', 'found')];
+    expect(withUnfinished(summary, memory({ lessons: true, shells: true, warden: false })).map(s => s.state)).toEqual([
+      'later',
+      'later',
+      'done',
+      'found',
     ]);
   });
 
-  test('Start fresh passes over the checklist pages and the run page', () => {
-    expect(foreseenPassedOver(claude(...ids), named('fresh')).size).toBe(6);
+  test('a plugin that never spoke changes nothing', () => {
+    const summary = [step('lessons', 'done')];
+    expect(withUnfinished(summary, () => ({}))).toEqual(summary);
+  });
+});
+
+describe('the progress counter: ONE reading for the words and the bar', () => {
+  const flow = flowOf();
+  const pages = pagesOf(flow);
+  const none = new Set<string>();
+  const read = (at: string, excluded: Set<string> = none, answered: Set<string> = none) =>
+    progressOf(flow, pages, answered, excluded, at);
+
+  test('one segment per counted page: the bar is as long as the total and its lit segment is the place', () => {
+    const state = read('fake-pack.choose');
+    expect([state?.step, state?.of]).toEqual([3, 6]);
+    expect(state?.segments).toHaveLength(6);
+    expect(state?.segments[(state?.step ?? 0) - 1]?.id).toBe(state?.current);
+    expect(state?.segments.map(segment => segment.label)).toEqual([
+      'Onboarding',
+      'Fake Pack',
+      'Fake Pack',
+      'Fake Pack',
+      'This device',
+      'This device',
+    ]);
   });
 
-  test('Choose what to import, or no answer yet (a reload), passes over nothing', () => {
-    expect(foreseenPassedOver(claude(...ids), named('choose')).size).toBe(0);
-    expect(foreseenPassedOver(claude(...ids), named(undefined)).size).toBe(0);
+  test('walking forward the total never moves and the place only goes up, even over pages that pass themselves over', () => {
+    let state = startRun(pages, none);
+    const reads: [number, number][] = [];
+    for (let guard = 0; state.at !== END && guard < 20; guard += 1) {
+      const now = progressOf(flow, pages, none, none, state.at);
+      reads.push([now?.step ?? 0, now?.of ?? 0]);
+      // The page that is next declares itself not needed on mount: it is passed, and the total stays where it was.
+      state = advance(state, pages, none);
+      if (state.at === 'fake-pack.choose') state = markNotNeeded(state, pages, none, 'fake-pack.choose');
+    }
+    expect(reads).toEqual([
+      [1, 6],
+      [2, 6],
+      [4, 6],
+      [5, 6],
+      [6, 6],
+    ]);
   });
 
-  test('another plugin that says nothing about an import mode is never touched, and a client page never is', () => {
-    expect(foreseenPassedOver(claude(...ids), () => ({ importMode: 'everything' })).size).toBe(5);
-    const client = [{ key: 'voice.voice', plugin: 'voice', id: 'import-skills', phase: 'client' }] as never;
-    expect(foreseenPassedOver(client, () => ({ importMode: 'everything' })).size).toBe(0);
+  test('the total changes only when an answer adds or removes pages', () => {
+    const passes = new Set(['fake-pack.choose', 'fake-pack.finish']);
+    expect(read('fake-pack.welcome')).toMatchObject({ step: 2, of: 6 });
+    expect(read('fake-pack.welcome', passes)).toMatchObject({ step: 2, of: 4 });
+  });
+
+  test('the page on screen always counts, even when the answers leave it out', () => {
+    expect(read('fake-pack.choose', new Set(['fake-pack.choose']))).toMatchObject({ step: 3, of: 6 });
+  });
+
+  test('an answered-before page is not counted', () => {
+    const state = read('fake-pack.welcome', none, new Set(['onboarding.name']));
+    expect([state?.step, state?.of]).toEqual([1, 5]);
+  });
+
+  describe('an offer page (Connect GitHub)', () => {
+    const offered = flowOf();
+    const withOffer = [
+      ...pagesOf(offered),
+      { key: 'projects.github', plugin: 'projects', id: 'github', phase: 'client' },
+    ] as never;
+    const last = pagesOf(offered).at(-1)?.key ?? '';
+    const everyOther = new Set(pagesOf(offered).map(page => page.key));
+
+    test('counts up front whenever the run has another page to draw before it, so the total never moves on the way there', () => {
+      expect(progressOf(offered, withOffer, none, none, last)).toMatchObject({ step: 6, of: 7 });
+      expect(progressOf(offered, withOffer, none, none, 'projects.github')).toMatchObject({ step: 7, of: 7 });
+    });
+
+    test('is not counted more than the page on screen when every page before it is answered or left out (the run would pass it over)', () => {
+      expect(progressOf(offered, withOffer, everyOther, none, 'projects.github')).toMatchObject({ step: 1, of: 1 });
+      expect(progressOf(offered, withOffer, none, everyOther, 'projects.github')).toMatchObject({ step: 1, of: 1 });
+      const answered = new Set(everyOther);
+      answered.delete(last);
+      expect(progressOf(offered, withOffer, answered, none, last)).toMatchObject({ step: 1, of: 2 });
+    });
+  });
+
+  test('Back lowers the place by one and nothing else', () => {
+    expect(read('fake-pack.finish')).toMatchObject({ step: 4, of: 6 });
+    expect(read('fake-pack.choose')).toMatchObject({ step: 3, of: 6 });
+  });
+});
+
+describe('the pages the pick leaves out of the count', () => {
+  const claude = (...ids: string[]) =>
+    ids.map(id => ({ key: `claude-code.${id}`, plugin: 'claude-code', id, phase: 'daemon' as const })) as never;
+  const ids = ['installed', 'sign-in', 'permission'];
+
+  test("a harness's pages the default pick leaves out are undecided until Which AI is answered", () => {
+    const harnesses = new Set(['claude-code', 'codex']);
+    expect(undecidedPages(claude(...ids), harnesses, new Set(['claude-code']), true).size).toBe(0);
+    expect(undecidedPages(claude(...ids), harnesses, new Set(['codex']), true).size).toBe(ids.length);
+    expect(undecidedPages(claude(...ids), harnesses, new Set(['codex']), false).size).toBe(0);
   });
 });
 
@@ -255,7 +285,7 @@ describe('a page that is not needed for this run', () => {
     expect(retreat(state).at).toBe('fake-pack.welcome');
   });
 
-  test('is not counted by the progress bar, and Back from the page after it lands on the last page actually shown', () => {
+  test('stays in the count as a passed page, and Back from the page after it lands on the last page actually shown', () => {
     const state = markNotNeeded(
       at(startRun(pages, none), 'fake-pack.choose', ['fake-pack.welcome']),
       pages,
@@ -263,12 +293,8 @@ describe('a page that is not needed for this run', () => {
       'fake-pack.choose',
     );
     const flow = flowOf();
-    expect(
-      progressOf(flow, pages, none, new Set([...state.gone, ...state.notNeeded]), none, 'fake-pack.finish'),
-    ).toMatchObject({
-      step: 2,
-      of: 2,
-    });
+    expect(progressOf(flow, pages, none, none, 'fake-pack.finish')).toMatchObject({ step: 4, of: 6 });
+    expect(retreat(state).at).toBe('fake-pack.welcome');
   });
 
   test('a page reached by Back that is no longer needed sends the person on back, or forward when nothing is before it', () => {
@@ -322,5 +348,103 @@ describe('a page that is not needed for this run', () => {
     expect(state.at).toBe('fake-pack.finish');
     expect(clearNotNeeded(state, pages, 'fake-pack').notNeeded).toBe(state.notNeeded);
     expect(clearNotNeeded({ ...state, at: END }, pages, 'fake-pack').notNeeded).toBe(state.notNeeded);
+  });
+});
+
+describe('the step bar words: what comes next (onboarding O3)', () => {
+  const flow = flowOf();
+  const pages = pagesOf(flow);
+  const none = new Set<string>();
+  const next = (at: string) => progressOf(flow, pages, none, none, at)?.nextLabel;
+
+  test('says the next page’s segment, or its own title when it is in the same segment', () => {
+    expect(next('onboarding.name')).toBe('Fake Pack');
+    // welcome -> choose are both "Fake Pack": the title is the direction.
+    const welcome = pages.find(page => page.key === 'fake-pack.welcome');
+    const choose = pages.find(page => page.key === 'fake-pack.choose');
+    expect(next('fake-pack.welcome')).toBe(choose?.title);
+    expect(welcome).toBeDefined();
+  });
+
+  test('says nothing on the last page', () => {
+    const last = pages.at(-1)?.key ?? '';
+    expect(next(last)).toBeUndefined();
+  });
+
+  test('names a page that is counted, never one the answers pass over', () => {
+    const passes = new Set(['fake-pack.choose']);
+    const read = progressOf(flow, pages, none, passes, 'fake-pack.welcome');
+    const finish = pages.find(page => page.key === 'fake-pack.finish');
+    expect(read?.nextLabel).toBe(finish?.title);
+  });
+});
+
+describe('the closing summary of steps the setup never asks (asked: false)', () => {
+  const view = (plugin: string, id: string, side: 'daemon' | 'client', extra: Record<string, unknown> = {}) =>
+    ({ plugin, id, title: id, order: 1, side, state: 'pending', ...extra }) as never;
+  const flow = flowOf([
+    {
+      id: A,
+      name: 'Studio',
+      steps: [
+        view('onboarding', 'agents', 'daemon'),
+        view('onboarding', 'permissions', 'daemon', { asked: false }),
+        view('layouts', 'layout', 'client', { asked: false }),
+        view('voice', 'voice', 'client', { asked: false }),
+      ],
+    },
+  ]);
+  const none: ReadonlySet<string> = new Set();
+
+  test('an asked:false step is in the summary with its flag, and never in the pages the run walks', () => {
+    expect(keys(pagesOf(flow))).toEqual(['onboarding.agents']);
+    const summary = summaryOf(flow, { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none });
+    expect(summary.filter(step => step.asked === false).map(step => `${step.plugin}.${step.id}`)).toEqual([
+      'onboarding.permissions',
+      'layouts.layout',
+      'voice.voice',
+    ]);
+    expect(summary.find(step => step.id === 'agents')?.asked).toBeUndefined();
+  });
+
+  test('a default that ended during the run says how; one answered before the run and left for later says later; the rest are pending', () => {
+    const summary = summaryOf(flow, {
+      hidden: none,
+      outcomes: { 'onboarding.permissions': 'done' },
+      answered: none,
+      unaskedAnswered: new Set(['layouts.layout']),
+    });
+    const state = (id: string) => summary.find(step => step.id === id)?.state;
+    expect(state('permissions')).toBe('done');
+    expect(state('layout')).toBe('later');
+    expect(state('voice')).toBe('pending');
+  });
+});
+
+describe('the closing summary on a device that never walked a set-up machine', () => {
+  const view = (plugin: string, id: string, group: string, state: string) =>
+    ({ plugin, id, title: id, group, order: 1, side: 'daemon', state }) as never;
+  const none: ReadonlySet<string> = new Set();
+  const left = (states: { readonly claude: string; readonly codex: string }): readonly string[] =>
+    leftToFinish(
+      summaryOf(
+        flowOf([
+          daemon({
+            steps: [
+              view('claude-code', 'installed', 'Claude Code', states.claude),
+              view('codex', 'installed', 'Codex', states.codex),
+            ],
+          }),
+        ]),
+        { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none },
+      ),
+    );
+
+  test('a tool the machine recorded as not needed (already installed) is not left, on a fresh device', () => {
+    expect(left({ claude: 'skipped', codex: 'skipped' })).toEqual([]);
+  });
+
+  test('a tool the machine recorded as left for later is still named', () => {
+    expect(left({ claude: 'skipped', codex: 'later' })).toEqual(['Codex']);
   });
 });

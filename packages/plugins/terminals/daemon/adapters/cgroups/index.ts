@@ -6,3 +6,4 @@ export * from './proc-placements.ts';
 export * from './service-weights.ts';
 export * from './spawn-cgroup-commands.ts';
 export * from './runner-pane-ledger.ts';
+export * from './limits-placement.ts';

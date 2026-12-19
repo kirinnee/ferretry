@@ -32,12 +32,44 @@ export function fixedClock(start: string | Instant = '2026-11-06T09:00:00.000Z')
   const clock: DrivenClock = {
     now: () => instantFromEpochMs(now),
     nowMs: () => now,
-    after: (delay, fn) => schedule(delay, fn),
+    // A delay of zero or less is "on the next turn of the loop", like `sleep(0)`: it fires on one real turn OR an
+    // `advance`, whichever comes first, and only once. A delay above zero waits for `advance` alone.
+    after: (delay, fn) => {
+      if (delay > 0) return schedule(delay, fn);
+      let done = false;
+      let turn: ReturnType<typeof setImmediate> | undefined;
+      const fire = () => {
+        if (done) return;
+        done = true;
+        if (turn !== undefined) clearImmediate(turn);
+        cancelTimer();
+        fn();
+      };
+      const cancelTimer = schedule(delay, fire);
+      turn = setImmediate(fire);
+      return () => {
+        done = true;
+        clearImmediate(turn);
+        cancelTimer();
+      };
+    },
     every: (interval, fn) => schedule(interval, fn, Math.max(1, interval)),
+    // A zero sleep is the daemon's "give the event loop a turn" (`yieldToLoop`), not a wait on time: it ends on one real
+    // turn OR an `advance`, whichever comes first, or every write that yields would wait for an `advance` a request never
+    // makes (it hung for ever), and a test that winds the clock until a job settles still moves it.
     sleep: (delay, signal) =>
       new Promise<void>((resolve, reject) => {
-        const cancel = schedule(delay, resolve);
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          cancel();
+          resolve();
+        };
+        const cancel = schedule(delay, finish);
+        if (delay <= 0) setImmediate(finish);
         signal?.addEventListener('abort', () => {
+          done = true;
           cancel();
           reject(signal.reason);
         });

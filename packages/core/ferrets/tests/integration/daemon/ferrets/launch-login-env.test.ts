@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
 import type { SecretName } from '@ferretry/core-vault/contract';
@@ -131,7 +131,7 @@ async function boot(withLogins = true) {
       ...(withLogins ? [loginsPlugin(endpoint, oauth)] : []),
     ],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault, asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault, asks: new StubAsksV2() },
     everyDirectory: true,
   });
   return { host, harness };
@@ -288,7 +288,7 @@ describe('a ferret on an environment login reaches the login’s endpoint', () =
           loginsPlugin(endpoint, new HoldingKind('anthropic', {})),
         ],
         gate: new StandInAdmission(() => ownerStanding()),
-        fakes: { gate: new FakeGate(), vault, asks: new FakeAsks() },
+        fakes: { gate: new FakeGate(), vault, asks: new StubAsksV2() },
         everyDirectory: true,
       });
 
@@ -327,7 +327,7 @@ describe('a ferret on an environment login reaches the login’s endpoint', () =
       const host = await testHost({
         plugins: [ferrets, harnessPlugin(harness), runnerPlugin(new FakeRunner()), runtimesPlugin()],
         gate: new StandInAdmission(() => ownerStanding()),
-        fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+        fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
         everyDirectory: true,
       });
 
@@ -372,7 +372,7 @@ describe('a ferret on an environment login reaches the login’s endpoint', () =
           ),
         ],
         gate: new StandInAdmission(() => ownerStanding()),
-        fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+        fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
         everyDirectory: true,
       });
 

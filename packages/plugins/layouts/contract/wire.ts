@@ -26,10 +26,18 @@ export const ViewNameSchema = z
   .max(80)
   .regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?$/u);
 
-const NavStyleSchema = z.enum(['rail', 'bar', 'list']);
+/**
+ * How the places are drawn. `dock` (the default, r11 S1) is a row of icons, or icon + word cells, at the FOOT of the side bar;
+ * `list` is the list at the top of the side bar; `rail` is that list on a side bar that starts as a slim strip. `bar` is a word
+ * older layouts carry for the old top bar: it draws as `dock`.
+ */
+const NavStyleSchema = z.enum(['rail', 'bar', 'list', 'dock']);
+/** What a docked place shows: its icon alone (the name is its tooltip and accessible name) or its icon and its word. */
+export const NavLabelsSchema = z.enum(['icons', 'words']);
 const NavFields = {
   side: NavSideSchema,
   style: NavStyleSchema,
+  labels: NavLabelsSchema,
   /** The order the nav lists its places in. */
   items: z.array(ViewNameSchema).max(24),
   /**
@@ -39,7 +47,11 @@ const NavFields = {
    */
   hidden: z.array(ViewNameSchema).max(24).optional(),
 };
-const NavSchema = z.strictObject({ ...NavFields, style: NavStyleSchema.default('rail') });
+const NavSchema = z.strictObject({
+  ...NavFields,
+  style: NavStyleSchema.default('rail'),
+  labels: NavLabelsSchema.default('icons'),
+});
 /** For overrides: no default, or laying the override over a layout would reset the keys it did not name. */
 const NavPartialSchema = z.strictObject(NavFields).partial();
 
@@ -84,53 +96,36 @@ export const LayoutSchema = z.strictObject({
 export type Layout = z.infer<typeof LayoutSchema>;
 
 /**
- * THE ONE LIST of the theme axes the app ships (`app/src/theme/catalog.ts` adds the labels, fonts and pairings; the
- * pre-paint script restates the ids, pinned by `pre-paint.test.ts`). A look is a STYLE (how things are drawn) and a
- * PALETTE (which colours); light/dark is a third axis, the MODE.
+ * A theme item's `style` and `palette` are the ids of theme packs: one folder each under the app's `theme/packs/`, so the
+ * set of valid ids is whatever folders the build holds and this contract keeps no list. It accepts any WELL-FORMED id (the
+ * app's `PackIdSchema` grammar, restated because a plugin contract cannot import the app); an id with no pack is the
+ * app's to resolve to the default look, and the saved item is left untouched.
  */
-export const STYLE_IDS = [
-  'studio',
-  'mission',
-  'neo',
-  'geist',
-  'contrast',
-  'glass',
-  'neumorphism',
-  'retro',
-  'lucid',
-  'hud',
-  'raw',
-  'swiss',
-  'pixel',
-  'antiposh',
-  'briefing',
-  'genz',
-  'exaggerated',
-] as const;
-export type StyleId = (typeof STYLE_IDS)[number];
-export const PALETTE_IDS = [
-  'studio',
-  'mission',
-  'neo',
-  'geist',
-  'contrast',
-  'phosphor',
-  'blueprint',
-  'broadsheet',
-  'wayfinding',
-  'ledger',
-  'ma',
-  'vaporwave',
-  'cyberpunk',
-  'hacker',
-  'vintage',
-  'mesh',
-  'retrofuture',
-  'briefing',
-] as const;
-export type PaletteId = (typeof PALETTE_IDS)[number];
+const PackIdSchema = z.string().regex(/^[a-z][a-z0-9-]{1,31}$/u);
 
-/** The pre-split single "family" ids: a theme item's legacy `base`, and the stored preference's `family`. */
+/**
+ * OLD IDS A SAVED THEME MAY STILL CARRY, and the pack id each one reads as. DATA ONLY: the app reads this table on every
+ * read of a stored preference (React) and before first paint (the generator writes it into `theme-ids.js`), and maps on
+ * READ only, so a stored record stays exactly as it was written. A kept id is not a key here, and the table never grows.
+ */
+export const REMOVED_PALETTE_IDS = {
+  blueprint: 'mission',
+  broadsheet: 'vintage',
+  wayfinding: 'geist',
+  phosphor: 'hacker',
+  ledger: 'hacker',
+  ma: 'vaporwave',
+  retrofuture: 'vintage',
+  cyberpunk: 'vaporwave',
+} as const;
+
+/** A removed STYLE id: the style it reads as and, when it brought colours with it, the palette (which wins over a stored one). */
+export const REMOVED_STYLE_IDS = {
+  aqua: { style: 'lucid' },
+  contrast: { style: 'studio', palette: 'contrast' },
+} as const;
+
+/** The pre-split "family" ids a stored record may carry instead of a style and palette: each is a palette id (renamed through the table above). */
 export const THEME_FAMILY_IDS = [
   'studio',
   'mission',
@@ -144,6 +139,18 @@ export const THEME_FAMILY_IDS = [
   'ledger',
   'ma',
 ] as const;
+
+/** The style a family read as: keyed by the palette the family reads as (the first style whose default palette it was). */
+export const FAMILY_STYLE_OF_PALETTE = {
+  studio: 'studio',
+  mission: 'mission',
+  neo: 'neo',
+  geist: 'geist',
+  contrast: 'studio',
+  hacker: 'pixel',
+  vintage: 'antiposh',
+  vaporwave: 'genz',
+} as const;
 
 export const COLOUR_TOKENS = [
   'bg',
@@ -230,21 +237,43 @@ export const TokensSchema = z.strictObject(
 );
 
 /**
- * `themes/<name>.yaml`: optionally a style and a palette, plus colour, type and spacing tokens laid over them, light and
- * dark apart. `base` is the pre-split spelling (a family id); it is still accepted and, as before, not applied.
- * This contract owns the token names and value grammar; both daemon and app refuse names the stylesheet does not
- * read and values that could close a declaration, load a resource, or smuggle an expression.
+ * `themes/<name>.yaml`: optionally a style and a palette (pack ids; see `PackIdSchema`), plus colour, type and spacing
+ * tokens laid over them, light and dark apart. A top-level key this schema does not name is IGNORED, not refused, so a saved
+ * file that still carries one (the old `base`) keeps loading; nothing is rewritten. The token names and value grammar stay
+ * STRICT: this contract owns them, and both daemon and app refuse names the stylesheet does not read and values that could
+ * close a declaration, load a resource, or smuggle an expression.
  */
-export const ThemeSchema = z.strictObject({
+const ThemeObjectSchema = z.object({
   id: ThemeIdSchema,
   label: z.string().min(1).max(60),
-  base: z.enum(THEME_FAMILY_IDS).optional(), // legacy spelling, accepted and IGNORED (the shell reads only `style` / `palette`)
-  style: z.enum(STYLE_IDS).optional(),
-  palette: z.enum(PALETTE_IDS).optional(),
+  style: PackIdSchema.optional(),
+  palette: PackIdSchema.optional(),
   light: TokensSchema.default({}),
   dark: TokensSchema.default({}),
 });
-export type Theme = z.infer<typeof ThemeSchema>;
+export type Theme = z.infer<typeof ThemeObjectSchema>;
+
+/**
+ * An OLD style or palette id an item still carries reads as the id it became (the tables above), so a saved item keeps its
+ * look; a style that brought a palette (`contrast`) gives it when the item names none. Read mapping only: nothing is rewritten.
+ */
+export const ThemeSchema = z.preprocess(value => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  const item = value as Record<string, unknown>;
+  const removedStyle =
+    typeof item.style === 'string' && Object.hasOwn(REMOVED_STYLE_IDS, item.style)
+      ? (REMOVED_STYLE_IDS[item.style as keyof typeof REMOVED_STYLE_IDS] as { style: string; palette?: string })
+      : undefined;
+  const palette =
+    typeof item.palette === 'string' && Object.hasOwn(REMOVED_PALETTE_IDS, item.palette)
+      ? REMOVED_PALETTE_IDS[item.palette as keyof typeof REMOVED_PALETTE_IDS]
+      : (item.palette ?? removedStyle?.palette);
+  return {
+    ...item,
+    ...(removedStyle === undefined ? {} : { style: removedStyle.style }),
+    ...(palette === undefined ? {} : { palette }),
+  };
+}, ThemeObjectSchema);
 
 /**
  * The keys of a layout that `config/layout.yaml` may change, field by field, so `fy layout set nav.side right` stores

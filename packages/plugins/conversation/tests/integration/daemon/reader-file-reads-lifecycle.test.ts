@@ -84,7 +84,7 @@ const reader = (harness: RealHarness) =>
     },
     redactor: {
       redact: async text => text,
-      batch: async work => work({ text: value => value, data: value => value }),
+      batch: async work => work({ text: async value => value, data: async value => value }),
     },
     now: () => 0,
   });

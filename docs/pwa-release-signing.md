@@ -36,13 +36,60 @@ and what to do when something goes wrong.
   file, checks every hash, writes them into a new cache, and only then moves one pointer to it. The
   pointer is one IndexedDB record written in one transaction, so a check interrupted halfway changes
   nothing.
+  A page load first finishes that check, but for **at most 2.5 seconds** (`RELEASE_CHECK_DEADLINE_MS`), so one
+  reload after a newer signed release was published shows it. A site that is down, slow or serving something the
+  worker refuses is waited for no longer than that: the installed release answers, exactly as an offline start
+  does, and the check finishes behind the load (so the reload after it shows the new release). The wait changes
+  nothing about what is trusted — the answer is still chosen by `respond`, from bytes re-verified from the
+  compiled-in key.
+  **The wait is paid only when a check is due.** The check runs on every page load, but a load waits for it only if
+  the site has not answered a check in the last **10 minutes** (`RELEASE_RECENT_CHECK_MS`). The worker keeps the time
+  of the last answered check (`checkedAt`, any answer but "unreachable") in its one IndexedDB record, so a phone on a
+  slow-but-connected network pays up to 2.5 seconds on the first open after a while, not on every open. The price:
+  a release published within 10 minutes of the last answered check is shown by the second reload, not the first.
+  Like everything else in that record the time can be written by any page on the origin, which can only shorten or
+  lengthen a wait — never change what is trusted — and a missing, unreadable or future-dated time counts as "due".
+  **A failed check is remembered briefly, and a slow link skips the wait.** Two more fields sit in that record, in the
+  same trust class as `checkedAt`:
+  - `triedAt` — when a check found the site **unreachable**. A load inside the next **2 minutes**
+    (`RELEASE_RECENT_TRY_MS`, never longer than the 10 above) does not wait, so a phone whose checks keep failing stops
+    paying 2.5 seconds on every open. The next check the site answers clears it, so a link that came back picks up a
+    release at once.
+  - `noWait` — written by the page from the link mode (`fy-release-no-wait`, sent at start and on every change; the
+    mode is Connections' "saver", `@ferretry/plugin-connections/contract`). While it is true a load **never** waits for
+    the check. **The check still starts on every open and finishes behind the load**; only the wait is gone.
+    **The trust bound, exactly.** `noWait` and `triedAt` can only remove a wait. They touch nothing that decides what is
+    trusted: `verifyReleaseManifest`, `verifyReleaseFile`, the key chain, the re-hash of every stored byte on every read
+    and the swap are unchanged, and a stored release that does not verify is still dropped. What they allow is that a page
+    load is answered from the installed release without first waiting for the check, so `noWait` can serve an **older
+    release** only for as long as `checkedAt` already allows — any page can write `checkedAt` today, which skips the wait
+    the same way. Nothing a page writes can make the worker serve an unverified release, accept an older one over a newer
+    one it has confirmed (the floor), or skip a hash. A missing, wrongly typed or future-dated `triedAt` counts as "due"
+    and only a real `true` counts as `noWait`.
+    **Every write of the record is serialized.** The record is one value and each write is a read followed by a save, so
+    two that overlapped could put back the older one's view: a page's `noWait` write that had read the record before an
+    install, saved after the swap, would have left a raw network (no active release) or an older release. The keeper
+    therefore runs EVERY write of the record (the swap, the outcome and `triedAt` stamps, and `noWait`) one after
+    another, and the `noWait` write patches only that field onto the record as it is when its turn comes; it never
+    carries a release from an earlier read. (An earlier revision of this document called the `noWait` write safe
+    without that; it was not.)
+    **Files are fetched four at a time, and a check ends at its first failure.** An install fetches the changed files
+    with a concurrency of 4 instead of one by one (a slow, high-latency link spends most of its time waiting on round
+    trips). Each file is still hash-checked and the install is still all-or-nothing before the swap. The first file that
+    fails (missing, or not matching the signed list) ends the check at once and aborts the requests still in flight, and
+    every request has its own deadline (`RELEASE_REQUEST_DEADLINE_MS`, 5 minutes), so one stalled request cannot pin the
+    check: the failure is recorded (`triedAt`) and the next open starts a fresh check.
+    **Refusals are recorded, not shown.** What the check concluded (`lastOutcome`: current, updated, unverified,
+    unreachable, or refused with its reason) is stored in that record and answered to a page that asks the worker
+    (`fy-release-status`, `fy-release-check`). 5.0's page does not ask and has no release notice, so a refusal today
+    is visible only in that record: the installed release keeps running and nothing is weakened.
 - **Speech runtimes are listed but fetched later.** The speech runtimes (`assets/ort-wasm-simd-threaded-*.wasm`,
   12 MB, and Vosk's `assets/vosk-*.wasm`, 3 MB) are used only by people who install an on-device
   engine ([voice.md](voice.md)), so the update skips downloading them (`isDeferredReleaseFile`). It is still in the signed list: a request for it is
   answered only with bytes that hash to that list, fetched at that moment and not kept in the release
   cache.
-- **A failed check changes nothing.** The installed version keeps running, and the app says, in one
-  sentence, that an update was blocked and why.
+- **A failed check changes nothing.** The installed version keeps running, and the worker records why
+  (`lastOutcome`). 5.0 shows the reader no sentence about it yet: there is no release notice.
 - **Every machine's push worker is the same signed file.** Each paired machine gets its own
   registration of `sw.verified.js` at `/push/<daemonId>/` for its own push subscription
   ([cross-daemon.md](cross-daemon.md) §4b). Those copies run the same release check over the same
@@ -72,13 +119,12 @@ No second key exists for it.
 | `packages/pwa/src/lib/release-storage.ts`         | IndexedDB, Cache Storage and same-origin fetch, behind small ports    |
 | `packages/pwa/src/worker/service-worker.ts`       | the worker's composition root (wiring only)                           |
 | `packages/pwa/src/hooks/use-release-integrity.ts` | the page side: asks for checks, audits a new worker                   |
-| `packages/pwa/src/shell/release-notice.tsx`       | the notice the reader sees                                            |
 | `packages/pwa/scripts/build-release.ts`           | builds the worker, writes the list and the UNSIGNED marker            |
 | `scripts/ci/sign-pwa-release.sh`                  | signs the list with openssl; the key arrives on stdin                 |
 | `scripts/ci/check-pwa-release.sh`                 | proves the list says only what the run decided, before signing/deploy |
 | `scripts/ci/verify-pwa-release.sh`                | proves the signature before a deploy                                  |
 | `packages/pwa/release-signing-key.pub`            | the public key, compiled into every worker                            |
-| `.github/workflows/pwa-pages.yaml`                | three jobs — build, sign, deploy — so the key never meets the build   |
+| `.github/workflows/pwa-pages.yaml`                | four jobs — build, sign, verify, deploy — key never meets the build   |
 
 ### Wire formats
 
@@ -169,7 +215,7 @@ decision the build made out loud, never a missing upload.
   Selected branches → `main`**. Add required reviewers if you want a human to approve each deploy.
   GitHub creates a referenced environment that does not exist yet with **no** branch policy, so
   until this is set, a workflow on any branch could name the environment and read the secret.
-- **Only the `sign` job holds it.** `pwa-pages.yaml` runs three jobs:
+- **Only the `sign` job holds it.** `pwa-pages.yaml` runs four jobs:
   - **`build`** installs dependencies and builds the release, and holds no secret. Any dependency's
     install script or build plugin runs here, so nothing it produces is trusted downstream.
   - **`sign`** holds the key. It installs nothing and runs no build: it checks out the repository for
@@ -191,8 +237,14 @@ decision the build made out loud, never a missing upload.
     stolen key) or on a huge sequence (every later release refused as older, forever). At worst it
     spoils one release's app code, which the list still names exactly.
 
-  - **`deploy`** holds only the Cloudflare token. It runs the same check and proves the signature
-    before it uploads.
+  - **`verify`** holds no secret and has the checkout. It runs the same check, proves the signature, and hands
+    the verified bytes to `deploy` as an artifact.
+  - **`deploy`** holds only the Cloudflare token, and **never meets checkout code**: it has no `actions/checkout`,
+    no local action, no `nix develop` and no `bun`/`bunx`/`npx`, so no flake shellHook, bun resolution or script
+    from the pushed commit runs with the token in its environment. It downloads the verified artifact and runs
+    wrangler from an exact-version npm install (`WRANGLER_VERSION`, `--ignore-scripts`, in a step that holds no
+    token). `scripts/validate/release-guards.sh` holds all of that for both PWA deploy workflows. Declared gap:
+    wrangler's own dependencies are resolved by npm at install time, not from a lockfile.
     Every action in the workflow is pinned to an exact SHA.
 
 - **In the `sign` job** the key reaches the signer on **stdin** (`printf`, a shell builtin, so no
@@ -326,6 +378,33 @@ update look like a bad deploy (a tampered cached copy is fetched again, not refu
 - **A copy that is never opened.** Checks happen when the app is opened or brought back into view;
   there is no timer.
 
+## Plugins a daemon serves
+
+**The signed release covers the app's own files, and only those.** A paired daemon can also serve the client half of a
+plugin its owner added to it. The app fetches that half and runs it, **outside** the signed release: nothing in the release
+list names it, and the service worker does not touch it (daemon requests never pass through the worker's cache).
+
+What covers a fetched half instead:
+
+| Check                                      | By whom                                          | What it stops                                                             |
+| ------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------- |
+| The daemon's signature on the list         | The app, against the key this device paired with | A list or a half that this daemon did not sign                            |
+| The half's SHA-256 against the signed list | The app, on every read, cache included           | A swapped, damaged or stale file                                          |
+| The owner's approval of each version       | The daemon (an agenda ask and a passkey step-up) | A version nobody read; a ferret approving its own                         |
+| A sealed frame with one port               | The app                                          | The half reaching the app, a device key, another daemon or another plugin |
+
+What this does **not** give, said plainly:
+
+- **A daemon that is itself compromised can sign any half.** The signature proves which daemon, not that its code is good.
+- **No release signer vouches for it.** A half is not reviewed by whoever signs the app, and a poisoned deploy of the app
+  is a different problem from a poisoned plugin.
+- **The frame is a speed bump to some leaks** (navigation, prerender, WebRTC). See [plugin-loading.md](plugin-loading.md#declared-gaps).
+- **Security-path plugins are the exception that keeps this small:** pairing, the passkey screens and the other
+  security-path plugins run from the signed app only and are never fetched.
+
+The contract is [plugin-loading.md](plugin-loading.md); the summary for a reader is
+[security/plugins-from-a-daemon.md](security/plugins-from-a-daemon.md).
+
 ## The 5.0 preview app
 
 `rebuild/preview` (that one branch and no other) deploys its own app to its own Pages project,
@@ -350,10 +429,15 @@ touching none of it:
   force-rewind), and it fails on anything it cannot read, prove or relate, except a 404 for the manifest, which it passes
   on because it holds no Cloudflare credential and cannot tell a never-deployed project from a wrong origin. It is not the
   authority: GitHub can re-run the `deploy` job alone, reusing a stale "allow" after the live release has moved on.
-  (2) The `deploy` job is the **authority**, in two steps immediately before the upload, on every attempt.
-  **`Read the production deployment`** holds the Pages-only token (in that step's environment alone, sent to `curl` on
+  (2) The `project` and `verify` jobs are the **authority**, in two steps before the upload, on every attempt, and
+  neither the token nor the checkout is ever in the same job: the `deploy` job has no checkout at all. Their
+  hand-off artifacts (`pages-project-<attempt>`, `pwa-release-verified-<attempt>`) carry the run attempt in their
+  names, so a re-run of `deploy` alone finds nothing of an earlier attempt's decision and **fails closed**; re-run the
+  whole workflow or push again.
+  **`Read the production deployment`** (job `project`) holds the Pages-only token (in that step's environment alone, sent to `curl` on
   stdin, never as an argument) and runs nothing from the checkout: it asks the Cloudflare Pages API for the project's
-  `canonical_deployment` and leaves the answer in a file. **`Refuse a release that goes backwards`** holds no secret, so
+  `canonical_deployment` and leaves only the fields the decision reads in an artifact (the rest of the project answer,
+  its deployment configuration, never leaves the job). **`Refuse a release that goes backwards`** (job `verify`) holds no secret, so
   the scripts it runs from the pushed commit (`hosted-app-origin.sh`, `verify-pwa-release.sh`) never see the token. It
   checks the deployment is of `ferretry-v5` and that its URL is `https://<first 8 characters of its id>.<alias host>`,
   then reads and proves the signed record **from that deployment's own URL** (the alias is mutable and not bound to the
@@ -410,3 +494,102 @@ touching none of it:
   `CLOUDFLARE_PAGES_V5_ACCOUNT_ID` from `pwa-deploy-v5`, names no repository-level secret has, so it never falls back to
   production's token; the setup script requires a Pages-only token for `ferretry-v5`. The signing key is still only as
   safe as push access to `rebuild/preview`: anyone who can push that branch can edit the workflow.
+
+## Try apps (one per pull request)
+
+A reviewer can open **a pull request's own app** at `https://try-pr-<n>.ferretry-try.pages.dev`, built from that PR's
+test-merge commit (the PR merged onto `rebuild/5.0-after`). It is a Pages **branch alias** (branch `try-pr-<n>`) of a
+third Pages project, `ferretry-try`, deployed by `.github/workflows/pwa-pages-try.yaml`, beside production and the
+preview and touching neither. It is started on request, never for every PR:
+
+```
+gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>
+```
+
+- **Dispatched from the base, so PR code never meets a secret.** On a push, GitHub runs the workflow file from the pushed
+  commit, which for a PR is unreviewed. A `try/*` branch rule would check only the branch **name**, not what the workflow
+  does, so a PR could edit the workflow and read the key and the token. The try workflow is therefore
+  `workflow_dispatch` **run from `rebuild/5.0-after`**: the file, and every script that runs next to a secret, is
+  reviewed base code. Every job opens its `if` with `github.ref == 'refs/heads/rebuild/5.0-after'` and a dispatch event
+  (`release-guards.sh` holds it, and `token-jobs.sh` pins the three jobs that hold a secret). The workflow also lists a
+  push to that branch **only so GitHub registers the file** for `gh workflow run`; every job is skipped on a push, so a
+  push run is green and reads no secret.
+- **The same token also publishes the model feed.** The `pwa-deploy-try` Pages token is read by one more job: the model feed's
+  `deploy` (`model-feed.yaml`, docs/model-catalog.md), on the same branch and with no checkout.
+- **A fork's PR never gets one.** `resolve` requires the PR's head repository to be this repository (a deleted fork has
+  none and is refused too), and `deploy` repeats the check right before the upload: the test-merge commit exists for a
+  fork PR as well, and a try app is signed code on an origin where the owner's paired device key works. The refusal says
+  "a try app is built only for a branch of <repository>".
+- **A PR that edits `_headers` or `_redirects` cannot get one.** The release check compares the built `_headers` and
+  `_redirects` with the **base's** `packages/app/public` copies, never the PR's, so the signer cannot be made to sign a
+  PR's own headers; the price is that a PR which changes either file is refused by that check (its message says so) until
+  it lands on the base.
+- **Six jobs; exactly one runs PR code.** `resolve` (API only: the PR is open, from a branch of this repository and aimed
+  at `rebuild/5.0-after`, and GitHub has a `merge_commit_sha` for it) -> `build` (the **only** `actions/checkout` of PR
+  code, **by the resolved commit's id**, `persist-credentials: false`; no secret, no environment) -> `sign`
+  (environment `pwa-release-try`; checks out the **base**) -> `project` (token, no checkout) -> `verify` (no secret;
+  base) -> `deploy` (token, no checkout, the exactly pinned wrangler). `sign`, `project`, `verify` and `deploy` consume
+  the build artifact only.
+- **The address is derived once, from a validated number.** Every job refuses unless `pr` matches
+  `^[1-9][0-9]{0,6}$`. `resolve` derives `https://try-pr-<n>.ferretry-try.pages.dev` and the merge commit; the other
+  jobs take them from `resolve`, never from `build`. The release names **this run's number** and the **resolved merge
+  commit** (`scripts/ci/check-pwa-release.sh --commit <merge sha>`, not the base's `GITHUB_SHA`), and the try key.
+- **One key per origin shape, and no fallback.** `scripts/ci/hosted-app-origin.sh` maps an origin to its key through an
+  explicit allowlist: production -> `release-signing-key.pub`, `https://ferretry-v5.pages.dev` ->
+  `release-signing-key.preview.pub`, `^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$` ->
+  `release-signing-key.try.pub`. **Any other origin fails with a sentence** (it used to fall back to the preview key
+  without a word). Building the merge ref means an older PR picks the mapping up once it is on the base.
+- **Never backwards, per branch.** The preview reads the project's _production_ deployment and requires ancestry; both
+  are wrong for a branch alias, and a rebased PR would be refused as "diverged". Here `project` reads the latest
+  **successful deployment of `try-pr-<n>`** (the Pages deployments API, paged, filtered on the branch), `verify` proves
+  its own signed `release-manifest.json` and `.sig` with the **try key** (read from the deployment's own address
+  `https://<first 8 of its id>.ferretry-try.pages.dev`, not from the mutable alias) and requires only
+  `run_number > live sequence`, which is what an installed copy enforces. **No ancestry rule.** No deployment of the
+  branch is the first deploy; paging stops at the first page whose oldest deployment predates the PR, so a new PR's first
+  deploy reads a page or two. Anything unreadable, unverifiable or disagreeing **fails the job**. Right before the
+  upload, `deploy` reads the branch **again** and refuses unless its latest deployment is the one `verify` decided on.
+  **Every hand-off is bound to this attempt's producer, not to a name** (the build job runs PR code and could create an
+  artifact of any name ahead of time, for a later attempt too): `project` passes the branch's deployment as a job output,
+  and `verify` outputs the id of the artifact it uploaded, which `deploy` downloads by id. A re-run of the very run
+  that is live is a green no-op.
+- **A stale run never deploys.** Before the upload, `deploy` re-reads the PR and refuses unless its _current_
+  `merge_commit_sha` is the one this run built: "PR <n> moved on; its next run deploys it". The job **fails**, so a
+  refused deploy never reads as deployed. One run per PR at a time (`concurrency: try-pr-<n>`, not cancelled half way);
+  two PRs deploy side by side. A push run, which only registers the file, has a group of its own.
+- **Only the alias is shown.** `wrangler pages deploy` also prints a per-deployment `<hash>.ferretry-try.pages.dev`
+  address. The daemon accepts no origin but the one compiled in, so the workflow writes wrangler's output to a file and
+  prints it with that address hidden, then prints the branch alias.
+
+### Key custody and what the try key can and cannot sign
+
+- **Where it lives.** The try Ed25519 private key lives only in the `pwa-release-try` GitHub environment as
+  `PWA_RELEASE_SIGNING_KEY`; its public half is committed at `packages/app/release-signing-key.try.pub`. The Cloudflare
+  credentials live in `pwa-deploy-try` as `CLOUDFLARE_PAGES_TRY_API_TOKEN` and `CLOUDFLARE_PAGES_TRY_ACCOUNT_ID`: two
+  environments, so the job that signs never holds the token and the job that deploys never holds the key.
+- **Both environments allow only the ref `rebuild/5.0-after`.** No PR branch, `try/*` branch or other ref can enter
+  either, so the secrets are reachable only by a dispatch from the reviewed base. `scripts/local/setup-pwa-release-try.sh`
+  makes this reproducible: the rules (and `--rules-only`, which touches no secret), the key (generated into a `0600` file
+  in a `0700` temp directory and handed to `gh` on stdin; it refuses to replace an existing key without `--force`) and
+  the two Cloudflare values (read from the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` environment variables of
+  that process and handed to `gh` on stdin, never an argument and never echoed). `--dry-run` prints every step and calls
+  nothing.
+- **What the try key can sign: try apps only.** Each service worker verifies with the key compiled into it, so a release
+  signed with the try key is refused by the preview and by production. It cannot ship an app to either. What it _can_ do
+  is sign an app for a `try-pr-<n>` origin, and a try app is unreviewed PR code on its own origin: with the passkey off
+  it can use the device key it holds there. That is the reach of a PR's code, not of the key.
+- **Rotating or losing it** works like the preview's: replace the secret (`--force`), commit the new
+  `release-signing-key.try.pub`, and every installed try app is reinstalled on its next visit. There is nothing long-lived to
+  protect beyond that, and a compromise reaches only try origins.
+
+### The same-account decision
+
+The try deploy token is the same Cloudflare token that already sits on the build box and already reaches every Pages
+project in that account, so using the same account adds no new exposure; a separate Cloudflare account remains the later
+hard wall. (A Pages token cannot be limited to one project: it covers the account. Until a separate account exists, a
+leaked try token could deploy to `ferretry-v5` or production's project, which is exactly what the build box's token can
+already do, and what the section above already says is "not prevented and only occasionally detected" for a new service
+worker.) The token has its own secret names, so the workflow can never fall back to a repository-level one.
+
+`pages.dev` is on the Public Suffix List, so all `try-pr-*.ferretry-try.pages.dev` origins are **same-site** with each
+other. That is harmless while passkeys are off and nothing uses cookies; if passkeys ever return for try apps, one PR's app
+could register a passkey for the shared parent.

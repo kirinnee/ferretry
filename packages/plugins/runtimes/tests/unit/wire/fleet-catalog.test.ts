@@ -73,7 +73,6 @@ const runtime = {
   harness: 'claude-code',
   credential: { id: 'claude-you', store: 'host', status: 'ready' },
   profile: 'default',
-  agent: true,
   stack,
   modelSet: {
     source: 'model-set',
@@ -98,18 +97,20 @@ const runtime = {
   sameAs: [],
 } satisfies RuntimeView;
 
+const MACHINE_VIEW_CONTROL = {
+  terminals: true,
+  browsers: true,
+  files: true,
+  ferretrySettings: false,
+  pageScripts: false,
+};
+
 const MACHINE_SETTINGS = {
   kind: 'machine.settings',
-  agentPermissions: 'auto',
   defaultRuntime: null,
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 } as const;
 
 const change = {
@@ -134,7 +135,7 @@ const view = {
       { kind: 'credential-link', source: '/fy/fleet/credentials/codex/auth.json', path: '/fy/homes/x/auth.json' },
     ],
     documents: [{ path: '/fy/fleet/config.yaml', bytes: 120 }],
-    runtimes: [{ name: 'claude-default', harness: 'claude-code', agent: true, launch: { available: true } }],
+    runtimes: [{ name: 'claude-default', harness: 'claude-code', launch: { available: true } }],
   },
 } satisfies AccountChangeView;
 
@@ -155,24 +156,25 @@ const cases: readonly SchemaCase[] = [
     value: { harness: 'codex', label: 'Codex', installed: false },
   },
   {
+    name: 'MachineNativeModelsSchema',
+    schema: catalog.MachineNativeModelsSchema,
+    value: { login: 'deepseek-key', harness: 'opencode', models: ['deepseek/deepseek-v4-pro'] },
+  },
+  {
     name: 'MachineViewSchema',
     schema: catalog.MachineViewSchema,
     value: {
       name: 'studio',
       format: 'none',
       setUp: false,
-      agentPermissions: 'skip',
       defaultRuntime: null,
       agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      browserMode: 'headless',
-      browserProxy: null,
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
       autoResume: true,
-      agendaMode: false,
-      publicUsageFeed: false,
       lastAutoResume: null,
       tools: [{ harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/bin/claude' }],
+      nativeModels: [{ login: 'deepseek-key', harness: 'opencode', models: ['deepseek/deepseek-v4-pro'] }],
       runtimeCount: 0,
       runningSessions: 2,
       authority: { mayApply: false, applyRefusal: 'step-up-required' },
@@ -263,6 +265,25 @@ const cases: readonly SchemaCase[] = [
     },
   },
   { name: 'FixedLayerViewSchema', schema: catalog.FixedLayerViewSchema, value: runtime.fixedLayer },
+  {
+    name: 'ChannelViewSchema',
+    schema: catalog.ChannelViewSchema,
+    value: {
+      asked: 'default',
+      resolved: 'protocol',
+      replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'protocol', liveRepliesOn: true },
+    },
+  },
+  {
+    name: 'ChannelViewSchema (a plain line)',
+    schema: catalog.ChannelViewSchema,
+    value: {
+      asked: 'protocol',
+      resolved: 'typed',
+      why: "Kiro's protocol does not stream, so it runs normally.",
+      replies: { control: 'line', line: 'Kiro has no live route in Ferretry yet, so it runs normally.' },
+    },
+  },
   { name: 'RuntimeViewSchema', schema: catalog.RuntimeViewSchema, value: runtime },
   {
     name: 'RuntimeViewSchema switched off',
@@ -407,7 +428,6 @@ describe('the account-model catalogue wire contract', () => {
         name: 'Claude Review',
         credential: 'claude-you',
         profile: 'default',
-        agent: false,
         create: true,
       },
       { kind: 'runtime.remove', name: 'claude-review' },
@@ -438,6 +458,8 @@ describe('the account-model catalogue wire contract', () => {
       { kind: 'credential.enable', id: 'codex-work' },
       { kind: 'runtime.disable', name: 'claude-review', reason: 'resting it' },
       { kind: 'runtime.enable', name: 'claude-review' },
+      { kind: 'runtime.channel', name: 'claude-review', channel: 'protocol' },
+      { kind: 'runtime.channel', name: 'claude-review', channel: 'default' },
       { kind: 'credential.remove', id: 'codex-work' },
       {
         kind: 'credential.remove',
@@ -449,11 +471,7 @@ describe('the account-model catalogue wire contract', () => {
       { kind: 'credential.signout', id: 'codex-work' },
       { ...MACHINE_SETTINGS, defaultRuntime: 'claude-default' },
       { ...MACHINE_SETTINGS, browserPorts: { cdp: 9222, relay: 9223, vnc: 5901 } },
-      {
-        ...MACHINE_SETTINGS,
-        browserProxy: { url: 'http://proxy.example.test:3128', bypass: [] },
-        browserMode: 'window',
-      },
+      { ...MACHINE_SETTINGS, browserFirewallFailure: 'refuse', autoResume: false },
       { kind: 'setup.import', acceptedUpdates: ['instructions/main'], addDuplicates: true },
       { kind: 'clone.import', mode: 'alongside', bundle: { version: 1 } },
       {
@@ -507,7 +525,6 @@ describe('the account-model catalogue wire contract', () => {
       credential: 'glm',
       profile: 'default',
       harness: 'codex',
-      agent: false,
       create: true,
     });
     const unnamed = catalog.AccountChangeSchema.safeParse({
@@ -515,7 +532,6 @@ describe('the account-model catalogue wire contract', () => {
       name: 'Default',
       credential: 'claude-you',
       profile: 'default',
-      agent: false,
       create: false,
     });
 
@@ -554,16 +570,32 @@ describe('the account-model catalogue wire contract', () => {
   it('should require every machine setting in what a caller sends, so one change never clobbers a field it was not shown', () => {
     // Arrange
     const { browserPorts: _ports, ...withoutPorts } = MACHINE_SETTINGS;
-    const { ferretrySettings: _setting, ...control } = MACHINE_SETTINGS.agentControl;
+    const { ferretrySettings: _setting, ...control } = MACHINE_VIEW_CONTROL;
 
     // Assert
     should(catalog.AccountChangeSchema.safeParse(MACHINE_SETTINGS).success).be.true();
     assertRejects([
       rejects('a send that omits browserPorts', catalog.AccountChangeSchema, withoutPorts),
       rejects('a machine report that omits ferretrySettings', catalog.AgentControlSchema, control),
-      rejects('a send that makes ferretrySettings a string', catalog.AccountChangeSchema, {
+      rejects('a send that names agentControl, which limits.yaml owns', catalog.AccountChangeSchema, {
         ...MACHINE_SETTINGS,
-        agentControl: { ...MACHINE_SETTINGS.agentControl, ferretrySettings: 'yes' },
+        agentControl: MACHINE_VIEW_CONTROL,
+      }),
+      rejects('a send that names agendaMode, which agenda.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        agendaMode: false,
+      }),
+      rejects('a send that names browserMode, which browsers.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        browserMode: 'window',
+      }),
+      rejects('a send that names browserProxy, which browsers.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        browserProxy: null,
+      }),
+      rejects('a send that names publicUsageFeed, which usage.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        publicUsageFeed: true,
       }),
     ]);
   });

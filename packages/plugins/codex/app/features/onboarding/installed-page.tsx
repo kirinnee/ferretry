@@ -4,7 +4,8 @@
  * passkey). The page is `busy` while it installs, and a failure says why and what to run by hand.
  */
 import type { StepHost } from './onboarding-api.ts';
-import { Button } from '@ferretry/app';
+import { StepDemo } from '@ferretry/app';
+import { ActionButton } from '@ferretry/app/ui';
 import { InstalledDemo, StepActions, StepBody, StepCommand, StepLine } from '@ferretry/plugin-runtimes/import-kit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -32,6 +33,7 @@ type View =
 export function InstalledPage({ client, step }: { readonly client: OnboardingClient; readonly step: StepHost }) {
   const [view, setView] = useState<View>({ kind: 'reading' });
   const [installing, setInstalling] = useState(false);
+  const [checking, setChecking] = useState(false);
   /** Codex turned up after the page opened (installed here, or by hand): the hold on Next is over. */
   const installed = useRef(false);
 
@@ -51,9 +53,9 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
           step.done();
           return;
         }
-        setView({ kind: 'missing', facts: { state: 'missing', plan: await readInstallPlan(client) } });
+        setView({ kind: 'missing', facts: { state: 'missing', plan: await readInstallPlan(client, !first) } });
       } catch (cause) {
-        const plan = await readInstallPlan(client);
+        const plan = await readInstallPlan(client, !first);
         setView({ kind: 'missing', facts: { state: 'missing', plan }, note: refusalWords(cause) });
       }
       if (first) {
@@ -96,6 +98,15 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
     }
   };
 
+  const checkAgain = async (): Promise<void> => {
+    setChecking(true);
+    try {
+      await look(false);
+    } finally {
+      setChecking(false);
+    }
+  };
+
   if (view.kind === 'reading') return null;
   if (view.kind === 'found')
     return (
@@ -111,19 +122,25 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
   const canCheckAgain = plan.kind !== 'runnable' || view.note !== undefined;
   return (
     <StepBody step="codex.installed" label="Install Codex" data-codex-step="installed">
-      <StepLine>Codex runs the ferrets that use your Codex account. It is not on this machine yet.</StepLine>
+      <StepLine>Codex is not on this machine yet.</StepLine>
       {plan.kind === 'runnable' ? (
-        <StepLine>Ferretry will run exactly this, once you press the button:</StepLine>
+        <StepLine>Install runs exactly this:</StepLine>
       ) : (
-        <StepLine data-install-reason="">{plan.reason} To do it yourself, run:</StepLine>
+        <StepLine data-install-reason="">{plan.reason} Run this yourself:</StepLine>
       )}
       <StepCommand>{plan.command}</StepCommand>
       {plan.kind === 'runnable' ? (
-        <StepActions>
-          <Button variant="primary" disabled={installing} data-install-run="" onClick={() => void install()}>
-            {installing ? 'Installing…' : 'Install Codex'}
-          </Button>
-        </StepActions>
+        <div className="ob-actions cx-actions--stretch">
+          <ActionButton
+            variant="primary"
+            disabled={installing || checking}
+            busyLabel="Installing…"
+            data-install-run=""
+            onAction={install}
+          >
+            Install Codex
+          </ActionButton>
+        </div>
       ) : null}
       {view.note === undefined ? null : (
         <StepLine role="alert" data-install-note="">
@@ -132,12 +149,19 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
       )}
       {canCheckAgain ? (
         <StepActions>
-          <Button disabled={installing} data-install-recheck="" onClick={() => void look(false)}>
-            {installing ? 'Checking…' : 'Check again'}
-          </Button>
+          <ActionButton
+            disabled={installing || checking}
+            busyLabel="Checking…"
+            data-install-recheck=""
+            onAction={checkAgain}
+          >
+            Check again
+          </ActionButton>
         </StepActions>
       ) : null}
-      <InstalledDemo command="codex --version" answer="codex-cli 0.166.0" label="Codex" />
+      <StepDemo>
+        <InstalledDemo command="codex --version" answer="codex-cli 0.166.0" label="Codex" />
+      </StepDemo>
     </StepBody>
   );
 }

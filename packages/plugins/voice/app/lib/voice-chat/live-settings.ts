@@ -18,6 +18,7 @@
  */
 
 import { z } from 'zod';
+import { type PauseStyle, PauseStyleSchema } from '../../../contract/index.ts';
 import { clampSpeechRate, DEFAULT_SPEECH_RATE } from './voice-choice.ts';
 import { LIVE_VOICE_STORAGE_KEY } from '../storage-names.ts';
 
@@ -59,6 +60,8 @@ export interface LiveVoiceSettings {
   readonly format: typeof LIVE_VOICE_SETTINGS_FORMAT;
   /** Read each finished reply aloud on its own. OFF by default: nothing speaks unless the person asks. */
   readonly autoRead: boolean;
+  /** Draw a "Read aloud" button on each assistant message. OFF by default (r11 S12): the person opts in. Independent of `autoRead`. */
+  readonly readAloudButton: boolean;
   /** The chosen voice (`SpeakerVoice.id`), or null for the device's best pick. */
   readonly voiceId: string | null;
   /** 0.8 – 2.0. */
@@ -66,19 +69,52 @@ export interface LiveVoiceSettings {
   /** The longest one reading runs, in seconds, or null for no limit. */
   readonly maxSeconds: number | null;
   readonly whatToRead: WhatToReadId;
+  /**
+   * Voice mode's two small sounds: a tick when the machine starts working on what you said, and one when the first spoken line
+   * starts. ON by default, and per device.
+   */
+  readonly voiceModeSounds: boolean;
+  /**
+   * Voice mode says the ferret's progress lines too (a short word at a real step while it works). OFF by default (owner
+   * 2026-12-13: "dont make it immediately reply ok"): the opener (before any tool) and the answer are said, the lines between are not.
+   */
+  readonly speakProgress: boolean;
+  /**
+   * Voice mode reads its replies in THIS device's own voice (the phone's default, nothing to download) and never in the machine's
+   * or ElevenLabs. OFF by default: the machine's voice reads when it has one, and this device's voice is the fallback.
+   */
+  readonly replyOnPhone: boolean;
+  /** How long a silence ends your turn in voice mode (`PAUSE_STYLES`); sent as the stream's `style`. Quick (0.5 s) by default. */
+  readonly pauseStyle: PauseStyle;
+  /**
+   * "Reply audio route": `direct` plays the reply's stream in the one `<audio>` element; `loopback` sends it through a local
+   * in-page peer-connection pair first, which every browser echo canceller references (`lib/stream/reply-loopback.ts`).
+   * `direct` by default; applies the next time voice mode is turned on.
+   */
+  readonly replyRoute: 'direct' | 'loopback';
+  /** Speaker lock (`speaker.ts`): voice mode sends only the voice that started the call. ON by default; sent as the stream's `speaker`. */
+  readonly speakerLock: boolean;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   format: LIVE_VOICE_SETTINGS_FORMAT,
   autoRead: false,
+  readAloudButton: false,
   voiceId: null,
   rate: DEFAULT_SPEECH_RATE,
   maxSeconds: DEFAULT_READING_SECONDS,
   whatToRead: 'last',
+  voiceModeSounds: true,
+  speakProgress: false,
+  replyOnPhone: false,
+  pauseStyle: 'quick',
+  replyRoute: 'direct',
+  speakerLock: true,
 });
 
 const fieldsSchema = z.object({
   autoRead: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.autoRead),
+  readAloudButton: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.readAloudButton),
   voiceId: z
     .string()
     .max(MAX_VOICE_ID_CHARS)
@@ -94,6 +130,12 @@ const fieldsSchema = z.object({
     .nullable()
     .catch(DEFAULT_LIVE_VOICE_SETTINGS.maxSeconds),
   whatToRead: z.enum(['last', 'every']).catch(DEFAULT_LIVE_VOICE_SETTINGS.whatToRead),
+  voiceModeSounds: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeSounds),
+  speakProgress: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakProgress),
+  replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
+  pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
+  replyRoute: z.enum(['direct', 'loopback']).catch(DEFAULT_LIVE_VOICE_SETTINGS.replyRoute),
+  speakerLock: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakerLock),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

@@ -80,6 +80,9 @@ export function classifyProbeFailure(output: string): ProbeFailureCode | undefin
   return FAILURE_PATTERNS.find(([, pattern]) => pattern.test(output))?.[0];
 }
 
+/** How many answers the cache keeps; past it the least recently used is forgotten. */
+const PROBE_ANSWER_LIMIT = 256;
+
 /** Probes through `port`, keeping each PASS for `ttlMs` per runtime, model and effort. */
 export class ProbeCache {
   private readonly answers = new Map<string, { readonly at: number; readonly outcome: PackProbeOutcome }>();
@@ -93,14 +96,27 @@ export class ProbeCache {
   async probe(request: PackProbeRequest, ttlMs: number): Promise<CachedProbe> {
     const key = `${request.wrapper}\u0000${request.model ?? ''}\u0000${request.effort ?? ''}`;
     const kept = this.answers.get(key);
-    if (kept !== undefined && this.nowMs() - kept.at < ttlMs) return { outcome: kept.outcome, cached: true };
+    if (kept !== undefined && this.nowMs() - kept.at < ttlMs) {
+      this.#remember(key, kept);
+      return { outcome: kept.outcome, cached: true };
+    }
     const shared = this.running.get(key);
     if (shared !== undefined) return { outcome: await shared, cached: true };
     const pending = this.port.probe(request).finally(() => this.running.delete(key));
     this.running.set(key, pending);
     const outcome = await pending;
-    if (outcome.ok) this.answers.set(key, { at: this.nowMs(), outcome });
+    if (outcome.ok) this.#remember(key, { at: this.nowMs(), outcome });
     else this.answers.delete(key);
     return { outcome, cached: false };
+  }
+
+  // Insert-or-move to the newest slot, then forget the oldest past the limit.
+  #remember(key: string, value: { readonly at: number; readonly outcome: PackProbeOutcome }): void {
+    this.answers.delete(key);
+    this.answers.set(key, value);
+    for (const oldest of this.answers.keys()) {
+      if (this.answers.size <= PROBE_ANSWER_LIMIT) break;
+      this.answers.delete(oldest);
+    }
   }
 }

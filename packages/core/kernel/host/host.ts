@@ -1,4 +1,5 @@
-import { relative } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import type {
   BinaryNames,
   BoundAddress,
@@ -7,11 +8,20 @@ import type {
   FileEventsPort,
   SelfCountersPort,
   UpdateHostPort,
+  Clock,
+  ConfigFilesWriter,
+  ConfigPort,
+  FetchPort,
+  KernelPorts,
+  SpawnPort,
+  StateDamage,
+  StatePort,
+  WebSocketPort,
+  WorkersPort,
 } from '../contract/ports.ts';
-import type { Instant } from '@ferretry/std';
+import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
 import { decideHome } from '../contract/home.ts';
-import { milliseconds } from '@ferretry/std';
 import type {
   AgentControlReader,
   InputHolds,
@@ -34,14 +44,14 @@ import {
   WorkFoldersPort,
 } from '../contract/bound.ts';
 import type { ConfigDef, PortToken } from '../contract/define.ts';
-import type { ApiRequest, ApiResponse } from '../contract/http.ts';
-import { ApiError, errorResponse } from '../contract/http.ts';
+import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
+import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import { CORE_IDS, type PluginId } from '../contract/ids.ts';
-import { beforeListen } from './before-listen.ts';
+import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
 import { type HomeLockLease, StateHomeLockedError } from './state/home-lock.ts';
 import {
@@ -53,19 +63,8 @@ import {
   PluginsChanged,
   SessionModes,
 } from '../contract/kernel.ts';
-import type {
-  Clock,
-  ConfigFilesWriter,
-  ConfigPort,
-  FetchPort,
-  KernelPorts,
-  SpawnPort,
-  StateDamage,
-  StatePort,
-  WebSocketPort,
-  WorkersPort,
-} from '../contract/ports.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
+import { delegateFor } from './delegate.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
 import type {
   DaemonContext,
@@ -76,13 +75,22 @@ import type {
   ToolResult,
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
-import kernelManifest, { HostConfigFile, PluginsConfig, type PluginsYaml } from '../plugin.ts';
+import { RetentionConfigFile } from '../contract/retention-config.ts';
+import { savedView } from './saved-view.ts';
+import kernelManifest, {
+  HostConfigFile,
+  PluginsConfig,
+  pluginsYamlSaysOn,
+  WORK_PLUGINS,
+  type PluginsYaml,
+} from '../plugin.ts';
 import { createActRunner, MintedIdRegistry } from './act.ts';
 import type { HostFs } from './adapters/node-fs.ts';
 import { bindDirectory } from './bound-directory.ts';
-import { checkDirectory, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from './paths.ts';
+import { bindProgram, checkDirectory, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from './paths.ts';
 import { type ExecutableProbe, handleReaders, locateCommand, whichCommand, whichForCommand } from './which.ts';
 import { currentActor, currentStanding, runInCall } from './call-scope.ts';
+import { mayWritePin } from './pin-authority.ts';
 import { loadDataPlugins } from './data-plugins.ts';
 import { configOwnedKinds, type InstalledItems, installedItemReach, itemReach } from './items.ts';
 import {
@@ -109,40 +117,50 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { claimedSegmentsOf } from './router.ts';
+import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
-import { carrierListenerPort } from './carrier-listener.ts';
+import { listenerPorts } from './listener-ports.ts';
 import { PluginLifecycle } from './lifecycle.ts';
+import { RetentionRegistry } from './retention.ts';
+import { wireRetention } from './retention/wire.ts';
 import { livePort } from './live-port.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from './needer.ts';
 import { guardedToolResult } from './tool-result.ts';
 import { type LogSink, scopedLog } from './log.ts';
+import { nameUnnamedMachine } from './machine-name.ts';
 import { noWebSockets } from './adapters/process.ts';
 import { outboundSecretTransport } from './adapters/outbound-secret.ts';
-import { exactNetworkHosts, ownSecretsPort } from './secrets.ts';
+import { declaredSecrets, exactNetworkHosts, ownSecretsPort } from './secrets.ts';
 import { NO_HOST_FACTS } from './no-host-facts.ts';
 import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
 import {
+  BUSY_AGE_MS,
   createLoopMeter,
   describeLoopStall,
   type IoPressureSource,
-  LOOP_INTERVAL_MS,
   type LoopWatchdogPort,
+  startLoopTicks,
 } from './loop-health.ts';
+import { tapFs, tapSpawn, WorkFeed } from './work-feed.ts';
 import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-host.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
-import { doctorReport } from './doctor-report.ts';
+import { overlayFenceNotes } from './fence-overlay.ts';
+import { doctorReport, StoreWatch } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
+import { relayDirectoryFrom } from './relay-directory.ts';
 import { type DaemonTimings, DEFAULT_DAEMON_TIMINGS } from './session/timings.ts';
 import {
   allowDetachedSpawn,
   hostPermitted,
   effectivePermissions,
   openChildEnvironments,
+  refusedPermission,
   restrictFetch,
   restrictSpawn,
   type ResolverOf,
@@ -150,13 +168,25 @@ import {
   workersFor,
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
-import { type PinReport, pinCreated, touchesPrivate } from './fence-guard.ts';
+import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
+import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
+import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
+import { ExactlyOnce } from './receipts/exactly-once.ts';
+import {
+  OLD_RECEIPT_FILE_NAME,
+  oldReceiptsSentence,
+  RECEIPT_FILE_NAME,
+  RECEIPTS_WORKER_URL,
+  ReceiptsFile,
+} from './receipts/receipts-db.ts';
+import { openWorkerDb, type SettlingWorkerDb } from '../worker-db/index.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
 import { NO_PROCESS_TABLE, type ProcessTable, processesPortFor } from './processes.ts';
 import { PinRegistry } from './pins.ts';
-import { dedupedWarnings, describeRefusal, type RefusalNote } from './refusal-log.ts';
+import { dedupedWarnings, describeRefusal, onceEach, type RefusalNote } from './refusal-log.ts';
+import { describeFailure, failureKey, type FailureNote } from './responses.ts';
 import { FsError, type SessionRootPinner, unsupportedPlatform } from '../contract/pinned.ts';
 import type { PathsPort, ScratchPort } from '../contract/ports.ts';
 
@@ -171,6 +201,8 @@ const NO_SCRATCH: ScratchPort = {
   },
 };
 import { buildSnapshot, type DataPluginManifest } from './snapshot.ts';
+import { v4LeftoverNotes } from './v4-leftover-notes.ts';
+import { hostCodexHomeOf } from './shared-credentials.ts';
 import { configEtagKey } from './config/etag.ts';
 import { type DaemonIdentity, daemonNameOf, loadIdentity } from './identity.ts';
 import {
@@ -181,9 +213,9 @@ import {
 } from './session/index.ts';
 
 /** What the store opens for one plugin (the store slice's `openPluginState`). */
-export interface PluginStateHandle {
+export interface PluginStateHandle extends StateCheckHandle {
   readonly port: StatePort;
-  /** Checks every declared file's format (§9.3); answers the damage found. */
+  /** Checks every declared single file's format (§9.3; a collection's members are checked later, CORE-70); answers the damage found. */
   open(): Promise<readonly StateDamage[]>;
   close(): Promise<void>;
   /** The real state port reports both subsystem damage and a successful repair synchronously. */
@@ -236,7 +268,7 @@ export interface HostAdapters {
   readonly fs: HostFs;
   readonly random: () => string;
   /** `pin`: how a create of a private place is pinned by identity before it returns (§7.7); absent, none is. */
-  readonly state: (manifest: Manifest, pin?: PrivatePin) => PluginStateHandle;
+  readonly state: (manifest: Manifest, pin?: PrivatePin, upgrade?: StateUpgradeRuntime) => PluginStateHandle;
   /** The config service over every started plugin's declared files (§7.2); reloaded once before build. */
   readonly config: (
     declarations: readonly { readonly plugin: string; readonly def: ConfigDef }[],
@@ -266,12 +298,17 @@ export interface HostAdapters {
   /** `kernel.hostFacts` (`/proc`, `/sys`). Absent: every read refuses. */
   readonly hostFacts?: HostFactsPort;
   /**
-   * Turns the loop meter's 250 ms tick on (the daemon's composition root does; a suite that does not ask has no tick,
+   * Turns the loop meter's 10 ms tick on (the daemon's composition root does; a suite that does not ask has no tick,
    * so its driven clock has no extra timer, and `/healthz` reports a loop that never lagged). `ioPressure`: the
    * disk's reading for stalls and `/healthz` (absent on macOS or without PSI); `watchdog`: starts the thread that
    * ends a process whose loop has stopped (absent: none).
    */
   readonly loopHealth?: { readonly ioPressure?: IoPressureSource; readonly watchdog?: () => LoopWatchdogPort };
+  /**
+   * A monotonic millisecond clock: the Pacer, the loop meter's lateness and the job charges read it, so a laptop's sleep
+   * or a clock step is never work or a stall. Absent: `performance.now`. A suite with a driven clock passes that clock's.
+   */
+  readonly monoMs?: () => number;
   /** `kernel.selfCounters` (this process's `/proc/self/{io,stat}`). Absent: every read refuses. */
   readonly selfCounters?: SelfCountersPort;
   /** `kernel.fileEvents` (the directories the host polls instead of watching). Absent: none is polled. */
@@ -309,6 +346,8 @@ export interface HostOptions {
   readonly version: string;
   /** Names this run in every conditional tag; default: a fresh id per boot ({@link bootBuild}). */
   readonly build?: string;
+  /** The stamp `GET /v1/health` says (`BUILD_TIME`, the compiled define, unless a suite stands in another build). */
+  readonly buildTime?: number;
   // biome-ignore lint/suspicious/noExplicitAny: the generated registry is `DaemonImplementation<any>[]` (each half typed by its own manifest).
   readonly implementations: readonly DaemonImplementation<any>[];
   readonly adapters: HostAdapters;
@@ -316,6 +355,8 @@ export interface HostOptions {
   readonly enabled?: (id: string) => boolean;
   /** The generated contract hash per package (§9.6): the effective hash, or with `'member'` the member-surface hash. */
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
+  /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
+  readonly clientHash?: (id: string) => string | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -326,6 +367,7 @@ export interface HostOptions {
   readonly worktrees?: string;
   /** `FYD_TEST_TIMINGS` as `fyd` parsed it (R247); absent is the shipped numbers exactly. */
   readonly timings?: DaemonTimings;
+  readonly relayDirectory?: KernelPorts['relayDirectory']; // absent: FY_RELAY_DIRECTORY_ORIGIN, read once at boot
   /** `FYD_BACKGROUND_DELAY_SECONDS` as `fyd` parsed it: when the `worker` job lane opens after start. */
   readonly backgroundDelayMs?: number;
   /** Called once, when the home has been decided and opened for this daemon: from here on the boot log may be written. */
@@ -369,6 +411,8 @@ export interface RunningHost {
   readonly hooks: HookEngine;
   readonly events: EventBus;
   readonly jobs: JobRunner;
+  /** Who offers which retention kind; the retention runner (CORE-20) reads it. */
+  readonly retention: RetentionRegistry;
   readonly ids: MintedIdRegistry;
   readonly sessionLayer: SessionLayerHost;
   dispatch(request: ApiRequest): Promise<ApiResponse>;
@@ -491,9 +535,17 @@ async function bootLocked(
   lease: HomeLockLease,
   own: (release: () => void | Promise<void>) => void,
 ): Promise<BootOutcome> {
-  const { adapters, home } = options;
+  const { home } = options;
+  // What the kernel sees (routes, children, host file calls) reaches whoever listens, by name and duration only.
+  const work = new WorkFeed();
+  const adapters = {
+    ...options.adapters,
+    fs: tapFs(options.adapters.fs, work),
+    spawn: tapSpawn(options.adapters.spawn, work),
+  };
   const log = scopedLog(adapters.logSink, 'kernel');
   const clock = adapters.clock;
+  const storeWatch = new StoreWatch((sentence, fields) => log.warn(sentence, fields));
 
   // Home and fence, identity (before anything is read from the home).
   const opened = await openHome(adapters.fs, home, `fyd ${options.version}`, clock.now() as Instant);
@@ -537,23 +589,40 @@ async function bootLocked(
   const knownIds = new Set(manifests.map(manifest => manifest.id));
   const ioPressure = adapters.loopHealth?.ioPressure;
   const watchdog = adapters.loopHealth?.watchdog?.();
+  // Background work asks the Pacer before each run (a fifth of the main thread at most); a slice over 100 ms is logged
+  // with the job or route that held the loop, or `unattributed` when no timed slice accounts for the late tick.
+  // Both read the MONOTONIC clock: a sleeping laptop or a clock step is neither a stall nor work to pay back.
+  const monoMs = adapters.monoMs ?? ((): number => performance.now());
+  const pacer = createPacer({ nowMs: monoMs });
+  let loopTicks: { wake(): void; stop(): void } | undefined;
+  const slices = createSliceLog({ nowMs: monoMs, onLong: line => log.warn(line), onBusy: () => loopTicks?.wake() });
+  let sliceCoveredTick = false;
   const loop = createLoopMeter({
     nowMs: () => clock.nowMs(),
+    monoMs,
     ...(ioPressure === undefined ? {} : { io: () => ioPressure.current() }),
     // The suspects of a stall: the boot step while starting, the jobs still running once serving.
     during: () => (serving ? jobs.running() : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
-    onStall: stall => log.warn(describeLoopStall(stall)),
+    // A stall a timed slice already accounts for has its line (`slice=… job=…`): not a second one for the same tick.
+    onStall: stall => {
+      if (!sliceCoveredTick) log.warn(describeLoopStall(stall));
+    },
+  });
+  loop.observe((lagMs, _atMs, during) => {
+    sliceCoveredTick = slices.tick(lagMs, during) === 'covered';
   });
   let serving = false;
   const stopIoPressure = ioPressure?.start();
-  const stopTick =
-    adapters.loopHealth === undefined
-      ? (): void => {}
-      : clock.every(milliseconds(LOOP_INTERVAL_MS), () => {
-          loop.tick();
-          // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
-          watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]);
-        });
+  // Fast (10 ms) while booting or while a job or a route STARTED within BUSY_AGE_MS is in flight (a parked wait, a long poll or an open stream is not work); 1,000 ms otherwise.
+  if (adapters.loopHealth !== undefined)
+    loopTicks = startLoopTicks({
+      meter: loop,
+      every: (interval, fn) => clock.every(interval, fn),
+      busy: () => !serving || slices.working(BUSY_AGE_MS),
+      // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
+      onTick: () => watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
+    });
+  const stopTick = (): void => loopTicks?.stop();
   const stopLoopHealth = (): void => {
     stopTick();
     stopIoPressure?.();
@@ -606,8 +675,10 @@ async function bootLocked(
 
   // 1. Check the enabled graph.
   phases.mark('check');
+  const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
+  const simpleKeeps = (id: string): boolean => pluginsYaml?.simple !== 'on' || chatSet.has(id);
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYaml?.plugins[id] !== 'off');
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -645,9 +716,15 @@ async function bootLocked(
   let enabled = yamlEnabled;
   let plan = planWith(enabled);
   const bootNotes: DoctorLine[] = [];
+  const leftoverNotes = (): readonly DoctorLine[] => v4LeftoverNotes(config.status?.());
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
+  // Said once here: a home on an overlay whose folder inodes are not persistent (the fence closes that disk; fence-overlay.ts).
+  for (const note of await overlayFenceNotes(adapters.fs, home).catch(() => [])) {
+    bootNotes.push(note);
+    log.warn(note.detail);
+  }
   /**
    * The private places that are past their budget now (§7.7). Each one makes every other root on that device refuse
    * everything, so it is never silent: one log line per change, and a standing doctor line until it fits again.
@@ -683,10 +760,16 @@ async function bootLocked(
         accepted,
       ).catch(() => log.warn('the accepted plugin set could not be written'));
     else if (accepted !== undefined) {
-      const fallback = (id: string): boolean => isCore(id) || accepted.has(id);
+      // The last accepted set may predate the `work` switch, so it can never turn a work plugin on by itself: with
+      // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
+      const workOn = pluginsYaml?.work === 'on';
+      const fallback = (id: string): boolean =>
+        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
-        const turnedOff = manifests.filter(manifest => accepted.has(manifest.id) && !yamlEnabled(manifest.id));
+        const turnedOff = manifests.filter(
+          manifest => !isCore(manifest.id) && fallback(manifest.id) && !yamlEnabled(manifest.id),
+        );
         for (const manifest of turnedOff) {
           const line = await pluginsYamlLine(adapters.fs, home, manifest.id);
           bootNotes.push({
@@ -763,7 +846,7 @@ async function bootLocked(
     const record = records.get(manifest.id) as PluginRecord;
     if (manifest.id === 'kernel') continue;
     phases.mark(`state:${manifest.id}`);
-    const state = adapters.state(manifest, privatePin);
+    const state = adapters.state(manifest, privatePin, pacedUpgrade(pacer, clock, monoMs));
     record.state = state;
     own(() => state.close());
     record.damage = await state.open();
@@ -791,13 +874,16 @@ async function bootLocked(
   if (stopConfigFeed !== undefined) own(stopConfigFeed);
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
-  const jobs = new JobRunner(
-    clock,
-    log,
-    plugin => records.get(plugin)?.status === 'serving',
-    options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs },
-  );
+  const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
+    ...(options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs }),
+    pacer,
+    slices,
+    monoMs,
+    // The loop meter only ticks on a host that asked for loop health; without it a run is charged its whole time.
+    ...(adapters.loopHealth === undefined ? {} : { busyMs: () => loop.blockedMs() }),
+  });
   own(() => jobs.stop());
+  const retention = new RetentionRegistry();
   const ids = new MintedIdRegistry(adapters.random);
   const bound: {
     admission?: Admission;
@@ -816,6 +902,7 @@ async function bootLocked(
         throw new ApiError(503, 'Masking is unavailable, so nothing is shown.', 'redaction_unavailable');
       return await bound.redaction.read(fn);
     },
+    saved: savedView(() => bound.redaction),
   };
   let frozen: PostBuildSnapshot | undefined;
   let phase: 'building' | 'bound' | 'started' = 'building';
@@ -842,18 +929,15 @@ async function bootLocked(
           throw new ApiError(503, `${record.manifest.title} is not running.`, 'plugin_unavailable');
       },
     );
-
   const pins = new PinRegistry(() => adapters.pinner ?? NO_PINNER);
-  /**
-   * `kernel.paths` for one plugin before its gates. `whichFor`'s readers come from the DECLARED manifests alone (the
-   * plugin itself and each one offering a hook it takes), never from anything the caller passes; the Vault answers a
-   * handle minted for any other plugin, a forged one and a spent one alike (`unprovable`).
-   */
+  /** Paths before gating; whichFor's readers come only from declared manifests, never caller input. */
   const ownerPathsFor = (plugin: string): PathsPort => {
     const readers = handleReaders(plugin, manifests);
     const probe: ExecutableProbe = adapters.executable ?? (async () => false);
     return Object.freeze({
       ...ownerPaths,
+      bindProgram: async (path: string) =>
+        await bindProgram(adapters.fs, path, { executable: process.execPath, ...identityPort.binaries }),
       locate: async (
         name: string,
         locateOptions: { readonly override: string; readonly directories?: readonly string[] },
@@ -934,17 +1018,19 @@ async function bootLocked(
         privateWatch: watchPrivate,
         privateReport: pinReport,
         ...(pins === undefined ? {} : { pins }),
+        pinWrite: root => mayWritePin(manifest, root, bound.admission),
         ...(manifest.permissions?.harnessFiles === undefined
           ? {}
           : { harnessFiles: manifest.permissions.harnessFiles }),
-        // Shared trees (`kernel.roots.share`): only a manifest that declares it mints; its own opaque named trees are the
-        // only state it may share; every tree it minted is revoked when it stops.
+        // Only declared own opaque state trees are shared (`kernel.roots.share`), and revoked on stop.
         shareTrees: manifest.permissions?.shareTrees === true,
-        // Shared credentials (`kernel.roots.shareCredential`): only the `credentials` root's owner mints, and only a basename its
-        // manifest lists; every credential it minted is revoked when it stops.
+        // Only the credentials root's owner shares listed basenames; every shared credential is revoked on stop.
         ...(manifest.permissions?.shareCredentials === undefined
           ? {}
           : { shareCredentials: manifest.permissions.shareCredentials }),
+        // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
+        hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
+        hostAntigravityHome: () => join(ownerPaths.home(), '.gemini', 'antigravity-cli'),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
         ...(manifest.permissions?.historyPool === undefined ? {} : { historyPool: manifest.permissions.historyPool }),
         setMode: manifest.permissions?.setMode === true,
@@ -965,8 +1051,13 @@ async function bootLocked(
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),
+      retention: retention.portFor(
+        manifest.id,
+        fn => lifecycle.onStop(fn),
+        caller => receipts.unsettled(caller),
+      ),
       workers: workersFor(
-        adapters.workers,
+        storeWatch.portFor(manifest.id, adapters.workers),
         () => {
           const port = records.get(manifest.id)?.state?.port as HostStatePort | undefined;
           return port === undefined ? undefined : (def, name) => port.sqliteGrant(def, name);
@@ -997,6 +1088,7 @@ async function bootLocked(
           items,
           pins,
           resolversOf(manifest.id),
+          manifest.permissions?.readOnlySpawn,
         ),
         adapters.spawn,
         items,
@@ -1013,7 +1105,8 @@ async function bootLocked(
         items,
         resolversOf(manifest.id),
       ),
-      carrierListener: carrierListenerPort({
+      delegate: delegateFor(manifest, () => dispatcher, bound, log, lifecycle),
+      ...listenerPorts({
         manifest,
         dispatcher: () => dispatcher,
         daemonId: identityPort.daemonId,
@@ -1052,14 +1145,16 @@ async function bootLocked(
         adapters.processTable ?? NO_PROCESS_TABLE,
       ),
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
+      relayDirectory: options.relayDirectory ?? relayDirectoryFrom(process.env),
       // Read-only and for every plugin: the same meter `/healthz` reports, never ticked (so 0) unless the root asked.
       loop: {
         blockedMs: () => (adapters.loopHealth === undefined ? 0 : loop.blockedMs()),
         observe: observer => (adapters.loopHealth === undefined ? (): void => {} : loop.observe(observer)),
+        observeWork: observer => work.observe(observer),
       },
       // `send` goes through this plugin's OWN guarded fetch, to the exact hosts its manifest names (`./secrets.ts`).
       secrets: ownSecretsPort(
-        manifest.permissions?.secrets ?? [],
+        declaredSecrets(manifest.permissions),
         () => config.secretReferences?.(manifest.id) ?? new Set<string>(),
         () => bound.secretResolver,
         {
@@ -1081,6 +1176,24 @@ async function bootLocked(
           if (frozen === undefined) throw new TypeError('the post-build snapshot is read after build, not during it');
           return frozen;
         },
+      },
+      plugins: {
+        // The live table AND every route any compiled-in plugin declares, switched off or not: an added plugin must not take
+        // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
+        claimedSegments: () =>
+          claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
+        inventory: () =>
+          manifests.map(entry => {
+            const status = records.get(entry.id)?.status;
+            const clientHash = options.clientHash?.(entry.id);
+            return {
+              id: entry.id,
+              version: entry.version,
+              core: entry.core,
+              on: status === 'serving' || status === 'skeleton' || status === 'damaged',
+              ...(clientHash === undefined ? {} : { clientHash }),
+            };
+          }),
       },
       lifecycle,
       contract: {
@@ -1120,7 +1233,7 @@ async function bootLocked(
       continue;
     }
     const record = records.get(manifest.id) as PluginRecord;
-    if (record.status === 'failed') continue;
+    if (record.status === 'failed' || (await refusedPermission(manifest, failed))) continue;
     phases.mark(`build:${manifest.id}`);
     const implementation = implementations.get(manifest.id);
     if (implementation === undefined || implementation.skeleton === true || implementation.build === undefined) {
@@ -1319,9 +1432,21 @@ async function bootLocked(
   const eventPublishers = new Map<string, string>(
     manifests.flatMap(manifest => (manifest.data?.publishes ?? []).map(event => [event.name, manifest.id] as const)),
   );
+  const stateCheck = wireStateCheck(jobs.portFor('kernel'), log.child('state'));
+  const retentionRunner = wireRetention(jobs, {
+    offers: () => retention.offers(),
+    rules: () => config.port('kernel').file(RetentionConfigFile),
+    nowMs: () => clock.nowMs(),
+    pacer,
+    yieldToLoop: async () => await clock.sleep(milliseconds(0)),
+    log,
+  });
   const kernelSources: KernelHalfSources = {
+    retention: { runner: () => retentionRunner },
     version: options.version,
+    buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,
+    simpleMode: pluginsYaml?.simple === 'on',
     inventory,
     project,
     tools: {
@@ -1351,6 +1476,10 @@ async function bootLocked(
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
     snapshot: () => frozen as PostBuildSnapshot,
+    switching: {
+      manifests: () => manifests,
+      running: id => inventory().find(entry => entry.id === id)?.on,
+    },
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,
@@ -1398,7 +1527,10 @@ async function bootLocked(
     doctor: async () =>
       doctorReport([
         ...bootNotes,
+        ...leftoverNotes(),
+        ...stateCheck.lines(),
         ...pastBudgetLines(home, pastBudget.current),
+        ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
         ...(await programLines()),
       ]),
@@ -1464,18 +1596,67 @@ async function bootLocked(
   // refused device were "could not be read" and the log was silent, so nobody could say which check had said no.
   const warnings = dedupedWarnings(log, () => clock.nowMs());
   const refusalLog = warnings.child('refusals');
+  const sayFailure = onceEach(log.child('dispatch'), 'error', () => clock.nowMs());
   const bindings = {
     admission: () => bound.admission,
     outputGuard: () => bound.outputGuard,
     version: options.version,
     build: bootBuild(options.version, options.build),
+    work,
+    slices,
     refused: (note: RefusalNote) => {
       const line = describeRefusal(note);
       refusalLog.warn(line.message, line.fields);
     },
+    // Explain 500s once/min per method + template + error class, without secrets, counting held lines (no rotation).
+    failed: (note: FailureNote) => {
+      const line = describeFailure(note);
+      sayFailure(failureKey(note), line.message, line.fields);
+    },
     ...(adapters.compressor === undefined ? {} : { compressor: adapters.compressor }),
   };
-  const dispatcher = new Dispatcher(bindings, { routes, sockets, memberRoutes });
+  // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
+  // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
+  let receiptOpening: Promise<SettlingWorkerDb> | undefined;
+  const receiptWorkers = workersFor(storeWatch.portFor('kernel', adapters.workers), () => () => ({
+    path: join(home, 'state', 'kernel', ReceiptsFile.path),
+    label: RECEIPT_FILE_NAME,
+  }));
+  const receipts = new ExactlyOnce({
+    // ExactlyOnce keeps a successful open and asks again after a failed one, so a repaired file heals without a restart.
+    db: () =>
+      (receiptOpening = openWorkerDb({ workers: receiptWorkers, url: RECEIPTS_WORKER_URL, def: ReceiptsFile, clock })),
+    nowMs: () => clock.nowMs(),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    // Said once per cause: every `via: 'kernel'` mutating request is refused (503, no effect) until the file is dealt with.
+    troubled: cause => log.warn(cause),
+  });
+  void receipts.warm();
+  const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
+  /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
+  const receiptLines = async (): Promise<readonly DoctorLine[]> => [
+    ...storeWatch.lines(),
+    ...(receipts.trouble === undefined
+      ? []
+      : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
+    ...(receipts.warning === undefined
+      ? []
+      : [{ plugin: 'kernel', state: 'warn' as const, name: 'receipts', detail: receipts.warning }]),
+    ...((await stat(oldReceiptFile).then(
+      () => true,
+      () => false,
+    ))
+      ? [
+          {
+            plugin: 'kernel',
+            state: 'warn' as const,
+            name: 'old-receipts',
+            detail: oldReceiptsSentence(OLD_RECEIPT_FILE_NAME),
+          },
+        ]
+      : []),
+  ];
+  const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
     const entry = tools.get(`${plugin}/${name}`);
@@ -1548,6 +1729,8 @@ async function bootLocked(
     },
     clock,
     lease: (options.timings ?? DEFAULT_DAEMON_TIMINGS).lease,
+    // Only a valid, unnamed `host.yaml` takes the name a pairing brought; the answer is the name the machine now goes by.
+    nameMachine: typed => nameUnnamedMachine(hostConfig, typed, () => identityPort.daemonName),
     log: warnings.child('session'),
   });
   own(() => sessionLayer.close());
@@ -1630,25 +1813,23 @@ async function bootLocked(
     hooks,
     events,
     jobs,
+    retention,
     ids,
     dispatch: request => dispatcher.dispatch(request),
     callTool,
     doctor: async () => [
       ...bootNotes,
+      ...leftoverNotes(),
+      ...stateCheck.lines(),
       ...pastBudgetLines(home, pastBudget.current),
+      ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
       ...(await programLines()),
     ],
     stop: () => stopHost(),
   };
 
-  for (const [id, ctx] of bootContexts) {
-    const record = records.get(id);
-    const run = record?.half?.beforeListen;
-    if (record?.status !== 'serving' || run === undefined) continue;
-    phases.mark(`beforeListen:${id}`);
-    await beforeListen(() => run(ctx), id, clock, log);
-  }
+  await runBeforeListenHooks(bootContexts, records, name => phases.mark(name), clock, log); // overlapped, CORE-70b
 
   // 7. Listen: the local listener and every carrier.
   phases.mark('listen');
@@ -1688,11 +1869,12 @@ async function bootLocked(
 
   // 8. Start jobs in start order.
   phases.mark('jobs');
+  // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
+  stateCheck.start(order.map(m => [m.id, records.get(m.id)?.state] as const));
   jobs.start();
   phase = 'started';
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
-
   // 9. Stop in reverse.
   let stopping: Promise<void> | undefined;
   stopHost = (): Promise<void> => {
@@ -1700,15 +1882,23 @@ async function bootLocked(
       try {
         trace.push('stop:listen');
         listenerAt = undefined;
+        if (sessionLayer.report().sessions > 0)
+          await sessionLayer.close().catch(() => log.warn('session shutdown failed'));
         stopCarriers();
         for (const listener of [...listening].reverse()) await listener.stop().catch(() => undefined);
-        sessionLayer.close();
         for (const cancel of unwatchState) cancel();
         stopWatching?.();
         watched?.cancel();
         watched = undefined;
         trace.push('stop:jobs');
         await jobs.stop();
+        receipts.close();
+        // An open still in progress is waited for, so no worker thread outlives the host.
+        await receiptOpening?.then(
+          db => db.close(),
+          () => undefined,
+        );
+        receiptOpening = undefined;
         for (const manifest of [...order].reverse()) {
           const record = records.get(manifest.id) as PluginRecord;
           trace.push(`stop:${manifest.id}`);
@@ -1723,6 +1913,7 @@ async function bootLocked(
         // atomic renames, so at worst a stray temp file).
         trace.push('stop:lock');
         stopLoopHealth();
+        await settlePrivateSaves(adapters.fs);
         await lease.release();
       }
     })();

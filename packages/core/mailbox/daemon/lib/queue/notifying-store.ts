@@ -35,6 +35,10 @@ export class NotifyingSessionQueueStore implements SessionQueueStore {
     return await this.inner.messages(id);
   }
 
+  async textOf(id: SessionId, message: QueuedMessage): Promise<string | undefined> {
+    return this.inner.textOf === undefined ? message.text : await this.inner.textOf(id, message);
+  }
+
   async append(id: SessionId, event: QueueEvent): Promise<void> {
     await this.inner.append(id, event);
     const messageId = event.kind === 'enqueued' ? event.message.id : event.id;

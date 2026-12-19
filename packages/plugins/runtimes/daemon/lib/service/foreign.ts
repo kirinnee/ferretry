@@ -9,9 +9,20 @@
  * Pure: no IO.
  */
 import type { z } from 'zod';
-import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import type { RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
+import {
+  type HarnessKeyOfKind,
+  type KindOfKey,
+  harnessKeyOfKind,
+  harnessKindOfKey,
+  isSupportedKind,
+  kindOf,
+  supportedKindOfKey,
+  UnsupportedHarnessError,
+  unsupportedHarnessSentence,
+} from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { type BrowserModeSchema, type BrowserPortsSettingSchema } from '../../../contract/index.ts';
+import type { BrowserPortsSettingSchema } from '../../../contract/index.ts';
 
 /** A runtime's old name and its new one (the edits that re-point every other file that names it). */
 // GAP(kernel): `fleet/src/lib/config-files/render.ts`.
@@ -37,14 +48,17 @@ export function claudeFastSupport(model: string): boolean {
 }
 
 /**
- * The one place a harness's package names are spelled. GAP(updates): the harness update owns this table.
+ * What a model choice says about fast mode for `harness`: Claude's is its plugin's rule on the model id (`kit.fastSupport`; no
+ * kit, no claim), Codex's is the live account's to say (nothing here).
  */
-export const HARNESS_PACKAGES: Readonly<
-  Record<'claude' | 'codex', { readonly npm: string; readonly cask: string; readonly nixpkgs: string }>
-> = {
-  claude: { npm: '@anthropic-ai/claude-code', cask: 'claude-code', nixpkgs: 'claude-code' },
-  codex: { npm: '@openai/codex', cask: 'codex', nixpkgs: 'codex' },
-};
+export function fastSupportOf(
+  harness: string,
+  model: string,
+  kit?: Pick<RuntimesHarnessKit, 'fastSupport'>,
+): { readonly fast?: boolean } {
+  kindOf(harness);
+  return kit?.fastSupport === undefined ? {} : { fast: kit.fastSupport(model) };
+}
 
 // ── sessions ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -75,8 +89,7 @@ export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
 // ── the browser settings a machine change carries ────────────────────────────────────────────────
 
-// GAP(browsers): the types are Browsers' (`BrowserMode`, `BrowserPortsSetting`); the runtimes contract holds the schemas.
-export type BrowserMode = z.infer<typeof BrowserModeSchema>;
+// GAP(browsers): the types are Browsers' (`BrowserPortsSetting`); the runtimes contract holds the schemas.
 export type BrowserPortsSetting = z.infer<typeof BrowserPortsSettingSchema>;
 
 // ── finding a harness command ────────────────────────────────────────────────────────────────────
@@ -130,18 +143,21 @@ export const CREDENTIALS_DIRECTORY = 'credentials';
  * Inside the services a harness is `claude` or `codex` (the library's word); on the wire and in the configuration it is
  * the Ferrets key `claude-code` or `codex`. These two are the only places the two spellings meet.
  */
-export const harnessKey = (kind: string): HarnessKey => (kind === 'claude' ? 'claude-code' : (kind as HarnessKey));
+export const harnessKey = (kind: string): HarnessKeyOfKind => {
+  if (!isSupportedKind(kind)) throw new UnsupportedHarnessError(kind);
+  return harnessKeyOfKind(kind);
+};
 
-/** The library's word for a Ferrets harness key. */
-export const harnessKind = (key: string): HarnessKind => (key === 'claude-code' ? 'claude' : (key as HarnessKind));
+/** The library's word for a Ferrets harness key; a key Runtimes has no behaviour for is refused by name. */
+export const harnessKind = (key: string): HarnessKind => harnessKindOfKey(key);
 
-/** A scope word (`claude`, `codex`, `generic`) as the wire spells it. */
-export const scopeKey = <Scope extends string>(scope: Scope): Exclude<Scope, 'claude'> | 'claude-code' =>
-  scope === 'claude' ? 'claude-code' : (scope as Exclude<Scope, 'claude'>);
+/** A scope word (a harness's word, or `generic`) as the wire spells it. */
+export const scopeKey = (scope: HarnessKind | 'generic'): HarnessKeyOfKind | 'generic' =>
+  scope === 'generic' ? scope : harnessKeyOfKind(scope);
 
 /** `T` with every `claude-code` value spelled `claude`: the change as the library reads it. */
-export type LoweredHarness<T> = T extends 'claude-code'
-  ? 'claude'
+export type LoweredHarness<T> = T extends HarnessKeyOfKind
+  ? KindOfKey<T>
   : T extends string
     ? T
     : T extends readonly (infer Item)[]
@@ -150,15 +166,23 @@ export type LoweredHarness<T> = T extends 'claude-code'
         ? { -readonly [K in keyof T]: LoweredHarness<T[K]> }
         : T;
 
-/** A change body read off the wire, with its harness values in the library's words. Pure; copies what it changes. */
-export function lowerHarness<T>(value: T): LoweredHarness<T> {
+/**
+ * A change body read off the wire, with its harness values in the library's words. Pure; copies what it changes.
+ *
+ * Every `harness` it meets, nested component inputs included, is a WIRE key and is checked here, BEFORE it is lowered: the
+ * library's word `claude` is not a wire key, and once lowered it could no longer be told from the key `claude-code`. A key
+ * Runtimes has no behaviour for (`claude` included) is handed to `refuse` with the one sentence, which does not return.
+ */
+export function lowerHarness<T>(value: T, refuse: (sentence: string) => never): LoweredHarness<T> {
   const lower = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(lower);
     if (typeof node !== 'object' || node === null) return node;
     return Object.fromEntries(
       Object.entries(node).map(([key, item]) => [
         key,
-        key === 'harness' && item === 'claude-code' ? 'claude' : lower(item),
+        key === 'harness' && typeof item === 'string'
+          ? (supportedKindOfKey(item) ?? refuse(unsupportedHarnessSentence(item)))
+          : lower(item),
       ]),
     );
   };

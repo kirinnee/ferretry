@@ -8,6 +8,8 @@
 
 import type { TaskPlan, TaskPlanCandidate, TaskPlanLine } from '../../../contract/routes/index.ts';
 import { ShieldCheck, TriangleAlert } from '../../shell.tsx';
+import { SelectBox } from '@ferretry/app/ui';
+import { SelectField } from '../accounts/accounts-parts.tsx';
 import { useId, useMemo, useState } from 'react';
 import {
   type ApprovalProgress,
@@ -264,7 +266,7 @@ function LineRow({ plan, line, ticks, agentName, disabled, canUsePasskey, onTick
 
   return (
     <li
-      className="flex min-w-0 flex-col gap-2 rounded-control border border-border bg-surface-2 p-3"
+      className="flex min-w-0 flex-col gap-2 rounded-panel border border-border bg-surface-2 p-panel"
       data-task-plan-line={line.line}
       data-task-plan-line-kind={line.kind}
       data-task-plan-line-state={line.state}
@@ -304,23 +306,22 @@ function LineRow({ plan, line, ticks, agentName, disabled, canUsePasskey, onTick
       </div>
 
       {signIn !== undefined && waiting && signIn.candidates.length > 1 ? (
-        <label className="flex min-w-0 flex-col gap-1 text-meta text-muted">
-          Account
-          <select
-            className="kt-input min-h-[44px] min-w-0"
-            data-task-plan-pick={line.line}
-            disabled={disabled}
-            onChange={event => onPick(event.currentTarget.value === '' ? undefined : event.currentTarget.value)}
-            value={tick?.signIn ?? ''}
-          >
-            <option value="">Choose an account…</option>
-            {signIn.candidates.map(candidate => (
-              <option key={candidate.signIn} value={candidate.signIn}>
-                {candidateName(candidate)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField className="flex min-w-0 flex-col gap-1 text-meta text-muted" label="Account">
+          {id => (
+            <SelectBox
+              id={id}
+              className="min-h-[44px] w-full min-w-0"
+              disabled={disabled}
+              label={`Account for line ${String(line.line + 1)}`}
+              onChange={next => onPick(next === '' ? undefined : next)}
+              options={[
+                { value: '', label: 'Choose an account…' },
+                ...signIn.candidates.map(candidate => ({ value: candidate.signIn, label: candidateName(candidate) })),
+              ]}
+              value={tick?.signIn ?? ''}
+            />
+          )}
+        </SelectField>
       ) : null}
       {waiting && signIn !== undefined && picked === undefined && signIn.candidates.length > 0 ? (
         <span className="text-meta text-muted" data-task-plan-pick-first="">
@@ -417,7 +418,7 @@ function LineState({ line }: { readonly line: TaskPlanLine }) {
 /** What a plan can't cover: said on every plan card, so the owner knows what will still ask. */
 function StillAsked() {
   return (
-    <details className="rounded-control border border-border p-3" data-task-plan-still-asked="" open>
+    <details className="rounded-panel border border-border p-panel" data-task-plan-still-asked="" open>
       <summary className="min-h-[44px] cursor-pointer text-ui font-medium text-fg">You’ll still be asked</summary>
       <ul className="m-0 mt-1 flex list-none flex-col gap-2 p-0 text-meta text-muted">
         {STILL_ASKED.map(each => (
@@ -447,7 +448,7 @@ function StagedLine({
   const picked = signIn === undefined || signIn.candidates.length !== 1 ? undefined : signIn.candidates[0];
   return (
     <li
-      className="flex min-w-0 flex-col gap-2 rounded-control border border-border bg-surface-2 p-3"
+      className="flex min-w-0 flex-col gap-2 rounded-panel border border-border bg-surface-2 p-panel"
       data-task-plan-line={line.line}
       data-task-plan-line-kind={line.kind}
     >
@@ -580,7 +581,7 @@ function Settled({ plan, agentName, phase, onRevoke }: TaskPlanCardProps) {
       <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Plan lines">
         {plan.lines.map(line => (
           <li
-            className="flex min-w-0 flex-col gap-1 rounded-control border border-border bg-surface-2 p-3"
+            className="flex min-w-0 flex-col gap-1 rounded-panel border border-border bg-surface-2 p-panel"
             data-task-plan-line={line.line}
             data-task-plan-line-state={line.state}
             key={line.line}

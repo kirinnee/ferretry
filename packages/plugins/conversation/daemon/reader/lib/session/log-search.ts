@@ -63,7 +63,7 @@ export async function searchTranscriptRecords(
   scanner: TranscriptRecordScanner,
   file: string,
   sessionId: string,
-  query: { readonly needle: string | undefined; readonly accept: (event: TranscriptEvent) => boolean },
+  query: { readonly needle: string | undefined; readonly accept: (event: TranscriptEvent) => Promise<boolean> },
   limit: number,
   maxRecords: number = MAX_SEARCH_RECORDS,
 ): Promise<TranscriptSearchResult> {
@@ -73,7 +73,10 @@ export async function searchTranscriptRecords(
   for await (const record of scanner.records(file, query.needle)) {
     if (count >= limit || parsed >= maxRecords) return { events: found.reverse().flat(), truncated: true };
     parsed += 1;
-    const accepted = (await recordEvents(source, file, sessionId, record)).filter(query.accept);
+    // One record can hold up to 64 MiB of events: each is accepted (masked) in turn, the event loop handed back between them.
+    const accepted: TranscriptEvent[] = [];
+    for (const event of await recordEvents(source, file, sessionId, record))
+      if (await query.accept(event)) accepted.push(event);
     if (accepted.length === 0) continue;
     found.push(accepted);
     count += accepted.length;

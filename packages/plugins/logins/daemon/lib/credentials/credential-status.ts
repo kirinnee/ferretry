@@ -55,7 +55,7 @@ import {
   credentialShape,
   decodeJwtExpiry,
 } from '../shared/identity.ts';
-import type { HarnessKind } from '../shared/harness.ts';
+import { byHarness, type HarnessKind, isHarness, isKind } from '../shared/harness.ts';
 import {
   type CodexRefreshFailure,
   classifyCodexRefreshFailure,
@@ -69,6 +69,7 @@ import {
   type PassiveUsageRecord,
 } from './usage.ts';
 import type { CredentialStoreResolution, StoredCredentialResolution } from './credentials.ts';
+import type { LoginEndedReason } from '../../../contract/index.ts';
 
 const epochMilliseconds = z.number().int().nonnegative();
 
@@ -220,6 +221,40 @@ const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined
 
 const present = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
+/**
+ * What a Claude credential file says about its login having ENDED, with every token removed. Claude Code blanks both
+ * tokens and writes `loginEnded` when the server answers `invalid_grant` / "Refresh token expired" (READ in Claude Code
+ * 2.1.327; MEASURED on claude-4's file: `loginEnded: "time_limit"`, `refreshToken: ""`, `expiresAt: 0`).
+ */
+export type ClaudeAuthFacts =
+  | { readonly state: 'none' }
+  | { readonly state: 'ended'; readonly reason: LoginEndedReason };
+
+const LOGIN_ENDED_WORDS: ReadonlySet<string> = new Set(['time_limit', 'refresh_expired', 'revoked', 'rejected']);
+
+/**
+ * A Claude file's ended facts. Ended when the file says `loginEnded` (a word of the closed set; any other non-empty word
+ * is read as `rejected`, a GUESS), or when it is the blanked shape: a refresh token that IS a string and is empty beside
+ * an `expiresAt` of exactly 0 (a key that was never written is not that shape, so a login never signed in is not "ended").
+ */
+export function readClaudeAuthFacts(material: CredentialMaterial): ClaudeAuthFacts {
+  if (material.outcome !== 'found') return { state: 'none' };
+  let root: Readonly<Record<string, unknown>> | undefined;
+  try {
+    root = asRecord(JSON.parse(material.blob) as unknown);
+  } catch {
+    return { state: 'none' };
+  }
+  if (root === undefined) return { state: 'none' };
+  const credential = asRecord(root.claudeAiOauth) ?? root;
+  const word = credential.loginEnded;
+  if (present(word))
+    return { state: 'ended', reason: LOGIN_ENDED_WORDS.has(word) ? (word as LoginEndedReason) : 'rejected' };
+  if (credential.refreshToken === '' && credential.expiresAt === 0)
+    return { state: 'ended', reason: 'refresh_expired' };
+  return { state: 'none' };
+}
+
 const OPENAI_AUTH_CLAIM = 'https://api.openai.com/auth';
 
 /** An id token's claims. The signature is not checked: everything read from them is display only. */
@@ -293,6 +328,8 @@ export interface LocalCredentialFacts {
   readonly fingerprint?: string;
   /** Codex only: its `auth.json`, as facts. */
   readonly codex?: CodexAuthFacts;
+  /** Claude only: whether its credential file says the login ended. */
+  readonly claude?: ClaudeAuthFacts;
 }
 
 /** The facts of a store that could not be read at all. Unreadable condemns nothing. */
@@ -300,6 +337,13 @@ const UNREADABLE_CREDENTIAL_FACTS: LocalCredentialFacts = {
   shape: { kind: 'decided', reading: { state: 'unreadable' } },
   codex: { state: 'unreadable' },
 };
+
+/** Claude's ended facts, carried only when the file says the login ended (a healthy file adds nothing to the facts). */
+function endedFacts(harness: HarnessKind, material: CredentialMaterial): { readonly claude?: ClaudeAuthFacts } {
+  if (!isKind(harness, 'claude')) return {};
+  const claude = readClaudeAuthFacts(material);
+  return claude.state === 'ended' ? { claude } : {};
+}
 
 /** One read's material as facts, given the digest the reader took of it. The material is not kept. */
 export function localCredentialFacts(
@@ -310,7 +354,8 @@ export function localCredentialFacts(
   return {
     shape: credentialShape(harness, material),
     ...(fingerprint === undefined ? {} : { fingerprint }),
-    ...(harness === 'codex' ? { codex: readCodexAuthFacts(material) } : {}),
+    ...(isKind(harness, 'codex') ? { codex: readCodexAuthFacts(material) } : {}),
+    ...endedFacts(harness, material),
   };
 }
 
@@ -338,6 +383,11 @@ const CredentialStatusSchema = z.strictObject({
   lastCheckInconclusive: z.boolean(),
   /** Codex: the plan the login is on, when its id token said. Display only. */
   planType: z.string().min(1).optional(),
+  /**
+   * Set when the LOGIN ENDED (its own file said so, or a Codex refresh was refused for good): why, as the closed set
+   * Logins' health job keys its effects by. The wire status reason stays in its own closed set; this is the finer word.
+   */
+  ended: z.enum(['time_limit', 'refresh_expired', 'revoked', 'rejected']).optional(),
 });
 export type CredentialStatus = z.infer<typeof CredentialStatusSchema>;
 
@@ -347,9 +397,11 @@ const status = (
   head: CredentialStatusHead,
   since?: number,
   planType?: string,
+  ended?: LoginEndedReason,
 ): CredentialStatus => ({
   word,
   reason,
+  ...(ended === undefined ? {} : { ended }),
   ...(since === undefined ? {} : { since }),
   ...(head.lastCheck === undefined ? {} : { lastCheckedAt: head.lastCheck.at }),
   lastCheckInconclusive: head.lastCheck !== undefined && !head.lastCheck.conclusive,
@@ -370,12 +422,17 @@ export interface ClaudeStatusInput {
   readonly passive?: PassiveUsageRecord;
   readonly checking: boolean;
   readonly now: number;
+  /** The file itself says the login ended: it outranks every other reading (a blanked file otherwise reads as never signed in). */
+  readonly endedReason?: LoginEndedReason;
 }
 
 /** §8.1.2, in one ordered pass. Pure and total. */
 export function decideClaudeStatus(input: ClaudeStatusInput): CredentialStatus {
   const { local, head } = input;
   if (input.checking) return status('checking', 'check_in_flight', head);
+  if (input.endedReason !== undefined) {
+    return status('needs_sign_in', 'refresh_expired', head, local.expiresAt, undefined, input.endedReason);
+  }
   if (local.state === 'missing') {
     return local.expiresAt === undefined
       ? status('needs_sign_in', 'not_signed_in', head)
@@ -418,6 +475,12 @@ const FAILURE_REASON: Readonly<Record<CodexRefreshFailureRecord['failure'], Cred
   rejected: 'refresh_rejected',
 };
 
+const FAILURE_ENDED: Readonly<Record<CodexRefreshFailureRecord['failure'], LoginEndedReason>> = {
+  expired: 'refresh_expired',
+  revoked: 'revoked',
+  rejected: 'rejected',
+};
+
 /** Whether the canonical file has moved on since a failure was recorded against it. */
 function advancedSince(record: CodexRefreshFailureRecord, facts: CodexAuthFacts, fingerprint?: string): boolean {
   if (record.fingerprint !== undefined && fingerprint !== undefined && record.fingerprint !== fingerprint) return true;
@@ -436,7 +499,14 @@ export function decideCodexStatus(input: CodexStatusInput): CredentialStatus {
   const plan = facts.planType;
   const failure = head.codexFailure;
   if (failure !== undefined && !advancedSince(failure, facts, input.fingerprint)) {
-    return status('needs_sign_in', FAILURE_REASON[failure.failure], head, failure.at, plan);
+    return status(
+      'needs_sign_in',
+      FAILURE_REASON[failure.failure],
+      head,
+      failure.at,
+      plan,
+      FAILURE_ENDED[failure.failure],
+    );
   }
   const expiring = facts.accessExpiresAt !== undefined && facts.accessExpiresAt <= now + CODEX_REFRESH_LEEWAY_MS;
   if (!facts.hasRefresh && (!facts.hasAccess || expiring)) {
@@ -468,8 +538,9 @@ export function decideStorelessStatus(
   resolution: CredentialStoreResolution,
   held?: ReadonlySet<string>,
 ): CredentialStatus {
-  // A Claude login kept in the terminal's own folder launches without being read (as in v4), so it is not "unreachable".
-  if (resolution.store === 'host' && resolution.harness === 'claude') return status('ready', 'host_terminal', {});
+  // A login kept in the terminal's own folder launches without being read (as in v4), so it is not "unreachable". (A Codex
+  // one whose file is missing or irregular is refused at the start, where the kernel looks; this status never opens it.)
+  if (resolution.store === 'host') return status('ready', 'host_terminal', {});
   if (resolution.store !== 'environment') return status('needs_sign_in', 'store_unreachable', {});
   if (held !== undefined) {
     const named = new Set(Object.values(resolution.env).flatMap(value => secretReferencesIn(value)));
@@ -740,6 +811,19 @@ export class CredentialStatusService {
     return this.#flight.busy(id);
   }
 
+  /**
+   * The login health job's read: ONE fresh read of the store, and the view decided from exactly those facts. No network, no
+   * refresh, and not under the per-credential flight (a read changes nothing a refresh could race).
+   */
+  async healthRead(
+    subject: CredentialSubject,
+  ): Promise<{ readonly view: CredentialStatusView; readonly local?: LocalCredentialFacts }> {
+    const resolution = stored(subject.resolution);
+    if (resolution === undefined) return { view: await this.#view(subject, false) };
+    const local = await this.#local(resolution, true);
+    return { view: await this.#view(subject, false, local), local };
+  }
+
   /** The status and usage from what is already known. No network, no refresh. */
   async view(subject: CredentialSubject, options: CredentialViewOptions = {}): Promise<CredentialStatusView> {
     return await this.#view(subject, options.settled !== true && this.busy(subject.id));
@@ -774,7 +858,7 @@ export class CredentialStatusService {
   async checkNow(subject: CredentialSubject): Promise<CredentialStatusView> {
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
-      if (resolution?.harness === 'codex') await this.#codexRefresh(subject.id, resolution);
+      if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
       const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
       return await this.#view(subject, false, local);
     });
@@ -791,12 +875,16 @@ export class CredentialStatusService {
     const result = read?.result ?? { usageBased: true, ok: false, credentialSignal: 'inconclusive' };
     const at = this.ports.now();
     const head = (await this.ports.heads.read(id)) ?? {};
-    const usage = activeUsageReading(resolution.harness === 'claude' ? 'anthropic-usage' : 'codex-usage', result, at);
+    const usage = activeUsageReading(
+      byHarness(resolution.harness, { claude: () => 'anthropic-usage', codex: () => 'codex-usage' }),
+      result,
+      at,
+    );
     let next: CredentialStatusHead = usage === undefined ? head : { ...head, activeUsage: usage };
     // Codex's usage read is NOT login evidence (it answers for a stale token): it never touches the
     // conclusion. Claude's is the proof, pinned to the digest of the very material whose token it sent —
     // so a login replaced while the read was out is never the one its answer lands on.
-    if (resolution.harness === 'claude') {
+    if (isKind(resolution.harness, 'claude')) {
       next = foldClaudeSignal(next, result.credentialSignal, at, read?.local.fingerprint);
     }
     await this.ports.heads.write(id, next);
@@ -809,7 +897,7 @@ export class CredentialStatusService {
     const before = await this.#codexLocal(resolution, true);
     // The canonical file's directory IS a Codex home: the refresh rewrites the one file every runtime
     // links to, which is what makes an explicit refresh safe now (§9.1).
-    const home = resolution.harness === 'codex' ? dirname(resolution.canonicalFile) : '';
+    const home = isHarness(resolution, 'codex') ? dirname(resolution.canonicalFile) : '';
     let attempt: Awaited<ReturnType<FleetTokenRefreshPort['refresh']>>;
     try {
       attempt = await this.ports.refresh.refresh({ accountId: id, kind: 'codex', home }, async () =>
@@ -851,16 +939,18 @@ export class CredentialStatusService {
     const passive = await this.#passive(subject);
     const local = known ?? (await this.#local(resolution, false));
     const now = this.ports.now();
-    const decided =
-      resolution.harness === 'claude'
-        ? decideClaudeStatus({
-            local: localReadingAt(local, now),
-            head,
-            ...(passive === undefined ? {} : { passive }),
-            checking,
-            now,
-          })
-        : decideCodexStatus({ ...codexLocalOf(local), head, checking, now });
+    const decided = byHarness(resolution.harness, {
+      claude: () =>
+        decideClaudeStatus({
+          local: localReadingAt(local, now),
+          head,
+          ...(passive === undefined ? {} : { passive }),
+          checking,
+          now,
+          ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
+        }),
+      codex: () => decideCodexStatus({ ...codexLocalOf(local), head, checking, now }),
+    });
     return {
       id: subject.id,
       harness,

@@ -6,8 +6,8 @@
 
 import type { ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { absoluteTime, ChatProse, clockOfInstant, useOptionalRouter, useScreenHref } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { absoluteTime, clockOfInstant, useOptionalRouter, useScreenHref } from '@ferretry/app';
+import { Button, Loading, useBusyAction } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
@@ -19,6 +19,7 @@ import {
   fromLabel,
   groupNextSend,
   isWaitingRow,
+  matchingRows,
   needsClamp,
   nextRowId,
   queuedAgo,
@@ -26,19 +27,21 @@ import {
   type QueueRow,
   type RowSend,
   rowSend,
+  searchTerm,
   TURN_ENDS_COPY,
   waitingCountLine,
 } from './queue-view.ts';
 import {
   extendQueueHistory,
   olderRequest,
-  QueueActionError,
   type QueueHistory,
   type QueuePageRead,
   queueActions,
   readFerretQueuePage,
   refreshQueueHistory,
 } from './send-queue.ts';
+import { QueueProse } from './queue-prose.tsx';
+import { QueueNoMatch, QueueSearch, QueueSearchStatus } from './queue-search.tsx';
 import './queue-page.css';
 
 /** Where a message is, in words; a queued one is on the machine's queue, which is what this page is. */
@@ -97,7 +100,7 @@ function QueueBody({ text }: { readonly text: string }) {
         data-queue-clamped={clamped && !open ? '' : undefined}
         id={bodyId}
       >
-        <ChatProse text={text} />
+        <QueueProse text={text} />
       </div>
       {clamped ? (
         <button
@@ -130,17 +133,17 @@ function QueueRowView({
   const send = rowSend(row, now);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(row.text);
-  const [note, setNote] = useState<string | null>(null);
-  const act = async (run: () => Promise<void>): Promise<boolean> => {
-    setNote(null);
-    try {
+  const {
+    run: act,
+    pending,
+    spinner,
+    error: note,
+  } = useBusyAction(
+    async (run: () => Promise<void>) => {
       await run();
-      return true;
-    } catch (cause) {
-      setNote(cause instanceof QueueActionError || cause instanceof Error ? cause.message : 'That did not work.');
-      return false;
-    }
-  };
+    },
+    { describeError: cause => (cause instanceof Error ? cause.message : 'That did not work.') },
+  );
   return (
     <li
       className="fy-queue-row"
@@ -174,23 +177,28 @@ function QueueRowView({
       {editing ? (
         <div className="fy-queue-edit">
           <textarea
+            disabled={pending}
             aria-label="Message text"
             className="fy-queue-textarea"
             onChange={event => setText(event.target.value)}
             value={text}
           />
           <div className="fy-queue-actions">
-            <button
+            <Button
+              aria-busy={pending ? true : undefined}
+              busy={spinner}
+              busyLabel="Saving…"
               className="kt-btn"
               data-variant="primary"
-              disabled={text.trim().length === 0}
+              disabled={pending || text.trim().length === 0}
               onClick={() => void act(() => handlers.edit(row, text.trim())).then(done => done && setEditing(false))}
               type="button"
             >
               Save
-            </button>
+            </Button>
             <button
               className="kt-btn"
+              disabled={pending}
               onClick={() => {
                 setText(row.text);
                 setEditing(false);
@@ -213,6 +221,7 @@ function QueueRowView({
         <div className="fy-queue-actions">
           <button
             className="fy-queue-action"
+            disabled={pending}
             onClick={() => {
               setText(row.text);
               setEditing(true);
@@ -221,14 +230,20 @@ function QueueRowView({
           >
             Edit
           </button>
-          <button
+          <Button
+            busy={spinner}
+            busyLabel="Cancelling…"
+            aria-busy={pending ? true : undefined}
+            size="sm"
+            variant="ghost"
+            disabled={pending}
             className="fy-queue-action"
             data-tone="danger"
             onClick={() => void act(() => handlers.cancel(row))}
             type="button"
           >
             Cancel message
-          </button>
+          </Button>
         </div>
       ) : null}
     </li>
@@ -267,6 +282,8 @@ export interface QueuePageViewProps {
   readonly now?: number;
   /** The daemon's sentence when the list of ferrets could not be read: said instead of the empty state. */
   readonly error?: string;
+  /** Draw only what still waits, until something is searched for (then finished messages are found too). */
+  readonly waitingOnly?: boolean;
 }
 
 /** What a ferret's card says when its queue could not be read; the daemon's own sentence follows. */
@@ -287,13 +304,21 @@ export function QueuePageView({
   olderFailed = null,
   onLoadOlder,
   error,
+  waitingOnly = false,
 }: QueuePageViewProps) {
+  // The search box filters what is drawn; the counts, "Next up" and "next send" read every message, so a search never moves them.
+  const [query, setQuery] = useState('');
+  const searching = searchTerm(query) !== '';
+  const rowsOf = (group: QueueGroup): readonly QueueRow[] =>
+    searching ? matchingRows(group.rows, query) : waitingOnly ? group.rows.filter(isWaitingRow) : group.rows;
   // A ferret with nothing in its queue has no card: the page says so once, whether it shows one ferret or all. One
   // whose newest window shows nothing (every message in it cancelled) but whose machine holds older messages keeps its
   // card, because "Show older messages" lives there and would otherwise be unreachable.
   const hasOlder = (group: QueueGroup): boolean => onLoadOlder !== undefined && olderKeys?.has(group.key) === true;
   // A ferret whose queue could not be read keeps its card too: it is not empty, it is unknown.
-  const shown = groups.filter(group => group.rows.length > 0 || group.unread !== undefined || hasOlder(group));
+  const shown = groups.filter(group => rowsOf(group).length > 0 || group.unread !== undefined || hasOlder(group));
+  const matched = shown.some(group => rowsOf(group).length > 0);
+  const canSearch = groups.some(group => group.rows.length > 0);
   const loadOlder = onLoadOlder;
   const waiting = groups.reduce((sum, group) => sum + group.rows.filter(isWaitingRow).length, 0);
   const incomplete = error !== undefined || groups.some(group => group.unread !== undefined);
@@ -321,7 +346,17 @@ export function QueuePageView({
             {error}
           </p>
         ) : null}
-        {shown.length === 0 && !loading && !incomplete ? (
+        {canSearch ? (
+          <div className="fy-queue-searchbox">
+            <QueueSearch onChange={setQuery} query={query} />
+            <QueueSearchStatus>
+              {searching && !matched && !loading ? (
+                <QueueNoMatch olderUnread={groups.some(hasOlder)} onClear={() => setQuery('')} query={query} />
+              ) : null}
+            </QueueSearchStatus>
+          </div>
+        ) : null}
+        {shown.length === 0 && !searching && !loading && !incomplete ? (
           <div className="fy-queue-empty kt-panel" data-queue-empty="">
             <p className="fy-queue-empty-title">Nothing is waiting</p>
             <p className="fy-queue-empty-hint">
@@ -337,7 +372,8 @@ export function QueuePageView({
         {shown.map(group => {
           const next = nextRowId(group.rows, now);
           // The older messages belong where they will appear: just above the finished ones, below what still waits.
-          const olderBefore = group.rows.find(row => !isWaitingRow(row))?.id;
+          const rows = rowsOf(group);
+          const olderBefore = rows.find(row => !isWaitingRow(row))?.id;
           const older =
             loadOlder !== undefined && hasOlder(group) ? (
               <li className="fy-queue-older" key="older">
@@ -378,7 +414,7 @@ export function QueuePageView({
                     </p>
                   )}
                   <ul className="fy-queue-list">
-                    {group.rows.map(row => (
+                    {rows.map(row => (
                       <Fragment key={row.id}>
                         {row.id === olderBefore ? older : null}
                         <QueueRowView handlers={handlers} next={row.id === next} now={now} row={row} />

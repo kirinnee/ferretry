@@ -1,4 +1,5 @@
-import type { FerretSummary, StartOptions } from '../../../contract/index.ts';
+import type { CauseRecord } from '../../../contract/causes.ts';
+import type { FerretLiveRead, FerretSummary, StartOptions } from '../../../contract/index.ts';
 
 /**
  * Presentation port for the ferret verbs. `success`/`report`/`warn` are stdout, `error` is stderr — which is why every
@@ -56,6 +57,8 @@ export interface SignalOptions {
   readonly until?: string;
   readonly condition?: string;
   readonly peer?: string;
+  readonly for?: string;
+  readonly why?: string;
 }
 
 /** What `POST /v1/ferrets/:ferretId/signal` answers about a declared wait. */
@@ -66,21 +69,32 @@ export interface SignalAnswer {
     readonly peer?: string;
     readonly peerName?: string;
   };
+  readonly working?: { readonly until: string; readonly why?: string };
 }
 
 /**
  * The daemon operations the ferret verbs need, and nothing else: each is one Ferrets route (`/v1/ferrets/…`). The
  * controllers stay independent of the shell's client and testable with a hand-written double.
  */
+/** What a start answers: the ferret, and a sentence when it went on without something it asked for (fast mode). */
+export interface StartAnswer {
+  readonly id: string;
+  readonly notice?: string;
+}
+
 export interface ISessionApi {
   list(): Promise<readonly FerretSummary[]>;
   /** One ferret, by id or name; the daemon resolves the name. */
   get(reference: string): Promise<FerretSummary>;
   /** The ferret's stored last screen (the gated, re-masked read), or `undefined` when none can be read. */
   lastScreen?(reference: string): Promise<string | undefined>;
+  /** The latest causes of the ferret's starts, stops and revives, oldest first, or `undefined` when they cannot be read. */
+  causes?(reference: string): Promise<readonly CauseRecord[] | undefined>;
+  /** The ferret's turn count and context fill as its state document stands now, or `undefined` when it cannot be read. */
+  live?(reference: string): Promise<FerretLiveRead | undefined>;
   suggestNames(count: number): Promise<string[]>;
   /** `requestId` is the caller's idempotency key (`--request-id`); omitted, the start mints its own. */
-  start(body: StartBody, requestId?: string): Promise<{ readonly id: string }>;
+  start(body: StartBody, requestId?: string): Promise<StartAnswer>;
   /** Stops one ferret; `reason` is recorded in its history. */
   stop(
     reference: string,
@@ -88,7 +102,7 @@ export interface ISessionApi {
     how?: 'now' | 'polite',
   ): Promise<{ readonly id: string; readonly state?: string }>;
   /** Revives one ferret; `message` is recorded with the revival. */
-  resume(reference: string, message?: string): Promise<{ readonly id: string }>;
+  resume(reference: string, message?: string): Promise<StartAnswer>;
   /** A new first name, a new task title, or both. */
   rename(reference: string, change: RenameChange): Promise<FerretSummary>;
   signal(reference: string, kind: SignalKind, message?: string, options?: SignalOptions): Promise<SignalAnswer>;

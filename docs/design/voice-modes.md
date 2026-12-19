@@ -264,6 +264,76 @@ voice-worker` with Bun's advanced IPC — not a source path, which a compiled in
 - **`fyd --check`** gets a `voice` line: not installed / installed, version, last self-test (decode one
   bundled synthetic clip), and whether it is hard-capped on this host.
 
+### 2.3.1 Built: the native engine, and what it measured
+
+Owner decision O2 was "WebAssembly first, native only if measured too slow". It was: the reply voice on WebAssembly took
+5.6 s to speak six words (it ran at 2.8× the time the speech lasts, where anything under 1× plays without gaps), so
+every reply had gaps. The native engine described above is now built for both engines (`packages/plugins/voice/daemon/lib/native/`):
+
+- **What is fetched, and when.** At Install, like the models: the three files of sherpa-onnx's official npm platform package
+  (`sherpa-onnx-<platform>-<arch>`, exact version `2.0.3`, the one the WebAssembly engine pins) from the npm CDN, each checked
+  against a pinned size and SHA-256 (linux-x64, linux-arm64, darwin-arm64; every other platform runs WebAssembly and says so).
+  They live in the engine's own folder under `state/voice/models/`, are removed with it, and are hashed AGAIN (size and SHA-256 of the addon and both
+  shared libraries, about 0.1 s next to a 1.4–2 s model load) immediately before EVERY native load, not once per process. **Nothing of them is in the release.** The library is loaded by absolute
+  path by a CHILD PROCESS of the daemon (next bullet), never by `fyd` itself; `fyd --check` prints a `voice` line that loads it in a
+  throwaway child of that binary.
+- **Native first, WebAssembly as the fallback.** Install fetches the library alone and loads it in a worker BEFORE the big
+  model is downloaded, so a machine that cannot run it (no `libstdc++`, a wrong architecture) learns that in seconds and
+  fetches the WebAssembly files instead; it then proves the engine by speaking or decoding once, and falls back the same way
+  if that fails. A refused hash or a failed download is NOT turned into the slower engine: it is shown. Settings says which
+  engine runs, in words, with the reason when it is the slower one, and offers "Switch to the fast engine" to a machine
+  that was installed on WebAssembly.
+- **The reply voice** speaks with the fp32 Kokoro model (326 MB): natively the int8 file is 1.7–3.3× slower on the measured CPU.
+  **Parakeet** decodes with the native recognizer; **Silero stays on onnxruntime-web** (20 s of audio: 195 ms there, 107 ms in
+  sherpa's detector, which also does not expose the per-chunk probabilities the pause decision reads).
+- **Threads:** four at most, never more than the cores less one (`nativeThreads`).
+- **Each native engine runs in its own child process, the speech host** (`daemon/worker/speech-host.ts`, `daemon/adapters/child-speech-thread.ts`).
+  The daemon starts one per loaded native engine (the reply voice and the speech engine each have theirs) through its spawn port: the
+  daemon's own executable (`$daemon` in the manifest's `permissions.spawn`; a compiled `fyd` runs it as `fyd --plugin-child speech-host
+<engine>`, which accepts only a declared worker program by its bare name, starts no daemon and reads no `FY_HOME`), SEALED with an
+  environment of `{}` (no `LD_LIBRARY_PATH` or `DYLD_*` of the daemon's; the library finds its two neighbours by its own run-path).
+  The host holds the engine's own worker program in a thread of ITS process, so the decode, speak and voice-detection code is the
+  same one WebAssembly runs. They speak in **bounded frames** (`lib/native/frames.ts`): requests on the host's stdin, answers on **fd 3, a descriptor of their own** (the spawn's `extraPipes: 1`), never stdout. The native library prints on stdout and stderr whenever it likes, so both are only diagnostics: read so their pipes never fill and NEVER logged as text (a native library can print the user's own words, e.g. a sentence it could not tokenize): the log gets one record per stream with its line and byte counts, never as protocol. A host's exit does not reject answers already written: the buffered frames are read to the end first, and a frame pipe that closes (or ends mid-answer) while the host runs fails what waits at once. The daemon's end of the frame pipe has one owner, the runtime's child handle; the reader never closes it. (A frame: a 4-byte magic, a
+  length, a JSON header and the binary parts; at most 128 MiB, the length checked before one more byte is kept; bytes that are not a
+  frame on fd 3 end the host). Every call has a **deadline** (load 180 s, decode and detect 120 s, speak 60 s, probe 30 s; a WebAssembly worker thread is held to the same ones and ended when it misses one); a host that
+  misses it is killed (a host the system ended with SIGKILL is reported as ended "probably for lack of memory", not as a crash). The size and SHA-256 of the addon and both libraries are checked immediately before every spawn, as they were
+  before every load. The host is ended (SIGTERM, SIGKILL after 2 s) on unload, after 10 idle minutes and when the daemon stops, and it
+  ends itself when its stdin closes, so a daemon killed outright leaves none behind. Ending a process returns ALL of its memory, so
+  there is nothing to collect: the 0.5–0.7 GB a load used to keep when only a worker thread was ended is gone with the process.
+- **A native crash stops that engine and nothing else.** A segfault or abort inside sherpa-onnx or onnxruntime (or an out-of-memory
+  kill) ends the host; the call that was waiting fails with a plain sentence (`The reply voice stopped: it crashed (SIGSEGV).`), the
+  turn or line fails cleanly, and Settings says `The fast native engine stopped on <machine>: …. It starts again the next time it is needed.`
+  The next use starts a new host. After **three stops in a row** (an answered call clears the count) the engine is given up for
+  WebAssembly until Install is run again, and Settings says why.
+
+Measured on the build box (AWS Xeon Platinum 8488C, 32 vCPU, shared, `nice 10`, load 8–15), same clip and same lines before and after:
+
+|                                                  | WebAssembly (before)        | native (after)                                 |
+| ------------------------------------------------ | --------------------------- | ---------------------------------------------- |
+| Kokoro, 6-word test line, speak time             | 4449 ms (2.74× the speech)  | 462 ms (0.29×)                                 |
+| Kokoro, 12-word line                             | 9.4 s (2.77×)               | 1.0 s (0.28–0.34×)                             |
+| Kokoro, first sound through the voice stream     | 3993 ms                     | 406 ms                                         |
+| Parakeet, 5 s clip                               | 1935 ms                     | 300 ms (4 threads), 730 ms (1)                 |
+| last word → message sent (stream test, 5 s clip) | 3402 / 3439 ms              | 1480 / 1681 ms                                 |
+| memory while loaded (RSS growth)                 | reply 512 MB, speech 1.8 GB | reply ~0.4–0.7 GB, speech ~1.0 GB              |
+| download                                         | reply 164 MB, speech 699 MB | reply 394 MB, speech 719 MB (library included) |
+
+### Declared gaps of the native engine
+
+- **The blast radius of a native fault is that ENGINE, not the daemon.** The library is loaded in a child process, so a crash
+  ends that child only (the other native engine, the WebAssembly engines and `fyd` carry on), and `fyd --check` loads it in a
+  throwaway child too. What is still shared: the child runs as the same user with the same files, so it is a fault boundary, not a
+  sandbox; and a daemon killed with SIGKILL while its host is inside a native call leaves that host to notice the closed stdin,
+  which it does from a thread that never runs native code, so it ends at once.
+- **Hash then load is not atomic.** The files are verified and then loaded a moment later by the loader itself, so a process
+  that can write the folder between the two could still swap a library in. Declared, not closed: any program running as the
+  same user can already read the vault (docs/secrets.md), so this adds no reach a same-user agent did not hold.
+- **Install is not an audited act yet.** It puts native code on the machine (run in a child, no longer in the daemon), and no audit
+  kind fits it; the route declares that in its `audit.skip` text rather than recording it.
+
+What is NOT measured: Apple silicon and linux-arm64 (the pins are the published files' own hashes, loaded by the same
+code, but neither was run), and a heavily loaded machine. The numbers come from `tests/realworld/` with `FY_*_ENGINE=wasm|native`.
+
 ### 2.4 CPU, GPU and memory on the machine
 
 - **CPU, Linux x64 and arm64, macOS arm64:** ONNX Runtime's CPU provider, int8, SIMD (AVX2/AVX-512 on
@@ -556,6 +626,10 @@ need</say>`. No code, paths, lists or IDs inside `<say>`. Write everything else 
   are unchanged.
 
 ### 5.3 What voice chat reads, and the fallback
+
+A reply that is still being written reaches the chat as a draft row, and the message that replaces it carries the draft's `speechId`; the
+reader follows a row by `speechId ?? id`, so lines a draft already spoke are never spoken again ([Reply streaming](../reply-streaming.md),
+[Reply voice](../voice/reply-voice.md)).
 
 | What arrives                                     | What is read                                                                                                                       |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |

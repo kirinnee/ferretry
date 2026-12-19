@@ -24,9 +24,16 @@ describe('defaults', () => {
     expect(DEFAULT_LIVE_VOICE_SETTINGS).toEqual({
       format: 1,
       autoRead: false,
+      readAloudButton: false,
       voiceId: null,
       rate: 1.1,
       maxSeconds: 60,
+      voiceModeSounds: true,
+      speakProgress: false,
+      replyOnPhone: false,
+      pauseStyle: 'quick',
+      replyRoute: 'direct',
+      speakerLock: true,
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -37,6 +44,18 @@ describe('defaults', () => {
 });
 
 describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
+  test('r11 S12: a record stored before the field existed parses with the Read aloud button OFF; a bad value falls back to OFF', () => {
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, autoRead: true })).readAloudButton).toBe(false);
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, readAloudButton: 'yes' })).readAloudButton).toBe(false);
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, readAloudButton: true })).readAloudButton).toBe(true);
+  });
+
+  test('the reply audio route is direct unless the record says loopback; anything else falls back to direct', () => {
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1 })).replyRoute).toBe('direct');
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyRoute: 'loopback' })).replyRoute).toBe('loopback');
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyRoute: 'tunnel' })).replyRoute).toBe('direct');
+  });
+
   test('null, garbage, the wrong shape and an unknown version all give the defaults', () => {
     expect(parseLiveVoiceSettings(null)).toBe(DEFAULT_LIVE_VOICE_SETTINGS);
     expect(parseLiveVoiceSettings('{nope')).toBe(DEFAULT_LIVE_VOICE_SETTINGS);
@@ -50,10 +69,17 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     const good = {
       format: 1,
       autoRead: true,
+      readAloudButton: true,
       voiceId: 'uri:Samantha',
       rate: 1.5,
       maxSeconds: 120,
       whatToRead: 'every',
+      voiceModeSounds: false,
+      speakProgress: true,
+      replyOnPhone: true,
+      pauseStyle: 'thinker',
+      replyRoute: 'loopback',
+      speakerLock: false,
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
   });
@@ -97,11 +123,38 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(id(null)).toBeNull();
   });
 
+  test('"Keep audio on this phone" is gone (r11 S3): a stored value is dropped, never read back', () => {
+    expect('voiceModeOnPhone' in DEFAULT_LIVE_VOICE_SETTINGS).toBe(false);
+    expect('voiceModeOnPhone' in parseLiveVoiceSettings(JSON.stringify({ format: 1, voiceModeOnPhone: true }))).toBe(
+      false,
+    );
+  });
+
+  test("the phone's own reply voice is off by default, and a bad value falls back to off", () => {
+    expect(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone).toBe(false);
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyOnPhone: true })).replyOnPhone).toBe(true);
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyOnPhone: 'yes' })).replyOnPhone).toBe(false);
+  });
+
   test('unknown extra fields are dropped, so nothing hostile is carried along', () => {
     const parsed = parseLiveVoiceSettings(
       JSON.stringify({ format: 1, autoRead: true, token: 'secret', text: 'a reply' }),
     );
-    expect(Object.keys(parsed).sort()).toEqual(['autoRead', 'format', 'maxSeconds', 'rate', 'voiceId', 'whatToRead']);
+    expect(Object.keys(parsed).sort()).toEqual([
+      'autoRead',
+      'format',
+      'maxSeconds',
+      'pauseStyle',
+      'rate',
+      'readAloudButton',
+      'replyOnPhone',
+      'replyRoute',
+      'speakProgress',
+      'speakerLock',
+      'voiceId',
+      'voiceModeSounds',
+      'whatToRead',
+    ]);
   });
 
   test('normalise clamps what a caller hands in', () => {

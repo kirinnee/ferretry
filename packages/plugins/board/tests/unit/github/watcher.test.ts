@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
+import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID, workSpecOf } from '../../../contract/index.ts';
 import should from 'should';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import {
@@ -9,6 +9,7 @@ import {
   type GitHubWatcherPorts,
   ghSignedOutWarning,
   MAX_COMPARES_PER_TICK,
+  MAX_PRS_PER_QUERY,
   POLL_IDLE_MS,
   POLL_OPEN_MS,
   UnfiledRefiler,
@@ -24,9 +25,11 @@ import {
   OTHER_PROJECT,
   oldQuickLanes,
   PROJECT,
+  withHistory,
   world,
 } from '../board/support.ts';
-import { answer, prNode, prUrl, REPO, SHA } from './support.ts';
+import { triage } from '../work/fixtures.ts';
+import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
 
 const RELEASE: ReleasedIn = { version: '4.110.0', tag: 'v4.110.0', at: '2026-10-30T09:30:00Z' };
 
@@ -88,6 +91,8 @@ interface Rig {
   readonly nudges: { ferret: string; reason: string; message: string }[];
   readonly clock: { ms: number };
   readonly stored: (id?: string) => Task;
+  /** What the ferrets' transcripts and worker folder (`/w`) were asked: tail reads and `git` spawns. */
+  readonly asked: { tails: number; git: number };
 }
 
 interface RigOptions {
@@ -100,12 +105,16 @@ interface RigOptions {
     readonly { readonly id: string; readonly name: string; readonly path: string }[]
   >;
   readonly transcripts?: Readonly<Record<string, TranscriptTailResult>>;
+  /** Each ferret's transcript stamp, changed by the test; absent: the transcripts offer no stamp. */
+  readonly stamps?: Record<string, string>;
   readonly version?: string;
   readonly failingNudges?: boolean;
   readonly board?: (service: BoardService) => GitHubWatcherPorts['board'];
   readonly lanes?: FakeLanes;
   /** The board each session's folder names, for the Unfiled refile; absent is none. */
   readonly sessionBoards?: Readonly<Record<string, string>>;
+  /** The archived boards (a name for an archived project's board, else `undefined`): the watcher leaves their tasks out of the watch. */
+  readonly archived?: GitHubWatcherPorts['archived'];
 }
 
 const rig = (options: RigOptions): Rig => {
@@ -131,9 +140,10 @@ const rig = (options: RigOptions): Rig => {
   const clock = { ms: Date.parse(NOW) };
   const folders = options.folders ?? { '/p': { repo: REPO, branch: 'main' } };
   const board = options.board?.(service) ?? service;
+  const asked = { tails: 0, git: 0 };
   const copies = {
-    repositoryOf: async (path: string) => folders[path]?.repo ?? null,
-    branchOf: async (path: string) => folders[path]?.branch ?? null,
+    repositoryOf: async (path: string) => (path === '/w' && asked.git++, folders[path]?.repo ?? null),
+    branchOf: async (path: string) => (path === '/w' && asked.git++, folders[path]?.branch ?? null),
   };
   const projects = {
     projects: options.listProjects ?? (async () => options.projects ?? [{ id: PROJECT, name: 'Ferretry', path: '/p' }]),
@@ -152,7 +162,9 @@ const rig = (options: RigOptions): Rig => {
     },
     projects,
     transcripts: {
+      ...(options.stamps === undefined ? {} : { stamp: async (ferret: string) => options.stamps?.[ferret] }),
       tail: async ferret => {
+        asked.tails++;
         if (ferret === 'broken') throw new Error('unreadable');
         return options.transcripts?.[ferret] ?? { kind: 'unresolved' };
       },
@@ -175,6 +187,7 @@ const rig = (options: RigOptions): Rig => {
       diagnostics,
     }),
     version: options.version ?? '4.114.0',
+    ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
   return {
     watcher,
@@ -183,6 +196,7 @@ const rig = (options: RigOptions): Rig => {
     warnings,
     nudges,
     clock,
+    asked,
     stored: (id = 'F1') => store.cards.get(id) as Task,
   };
 };
@@ -325,6 +339,46 @@ describe('GitHubWatcher: polling', () => {
   });
 });
 
+describe('GitHubWatcher: an archived board is not watched (round 11)', () => {
+  it('should leave an archived project out of the poll, so its repository stops being asked about', async () => {
+    // Arrange: one open PR on the archived project's board, another on a board that is not archived
+    const subject = rig({
+      cards: [withLinks([link(940)], { projectId: OTHER_PROJECT }), withLinks([link(941)], { id: 'F2' })],
+      gh: new FakeGh(repoAnswer({ prs: { 941: prNode(941) } })),
+      archived: async projectId => (projectId === OTHER_PROJECT ? 'Old project' : undefined),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert: the repository is asked about the live board's PR only, and the archived task is not written
+    should(report.written).deepEqual(['F2']);
+    const query = subject.gh.calls
+      .filter(args => args[1] === 'graphql')
+      .flat()
+      .join(' ');
+    should(query).containEql('941');
+    should(query).not.containEql('940');
+    should(subject.stored('F1').links.prs[0]?.state).equal('unknown');
+  });
+
+  it('should poll no repository at all when every watched board is archived, and keep watching a board it cannot ask about', async () => {
+    // Arrange
+    const archivedAll = rig({ cards: [withLinks([link(940)])], archived: async () => 'Old project' });
+    const unaskable = rig({
+      cards: [withLinks([link(940)])],
+      gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940) } })),
+      archived: async () => {
+        throw new Error('projects are unreadable');
+      },
+    });
+
+    // Act / Assert
+    should((await archivedAll.watcher.tick()).polled).deepEqual([]);
+    should((await unaskable.watcher.tick()).polled).deepEqual([REPO]);
+  });
+});
+
 describe('GitHubWatcher: auto-link', () => {
   it("should link an open PR from the card's branch, and a merge newer than the card, but not an old or closed one", async () => {
     const subject = rig({
@@ -351,7 +405,8 @@ describe('GitHubWatcher: auto-link', () => {
       "PR #950 linked automatically: its head branch feat/x is the task's branch",
       "PR #951 linked automatically: its head branch feat/x is the task's branch",
     ]);
-    should(task.laneId).equal('review');
+    // #950 is still open beside the merged #951, and an open PR never pulls a card back (&F6753).
+    should(task.laneId).equal('merged');
     should(field(subject.gh.calls[0] ?? [], 'b0')).equal('feat/x');
   });
 
@@ -378,6 +433,41 @@ describe('GitHubWatcher: auto-link', () => {
     });
     await shared.watcher.tick();
     should(shared.gh.calls).be.empty();
+  });
+
+  it("should not link the holder's branch to a card made from an issue, and keep the holder's own card linkable", async () => {
+    const answerWith = repoAnswer({ branches: [[prNode(960, { head: 'feat/w' })]] });
+    const issue = withLinks([], {
+      id: 'F9',
+      assignee: 'worker',
+      ask: { text: 'Look at GitHub issue o/r#40', source: 'https://github.com/o/r/issues/40' },
+    });
+    const subject = rig({
+      cards: [withLinks([], { assignee: 'worker' }), issue],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+      gh: new FakeGh(answerWith),
+    });
+    await subject.watcher.tick();
+    // The holder has two cards, yet only the real one counts: its PR is linked, the issue card gets nothing.
+    should(subject.stored().links.prs.map(pr => pr.number)).deepEqual([960]);
+    should(subject.stored('F9').links.prs).be.empty();
+  });
+
+  it('should look at no work for a card made from an issue even when it is its holder’s only card', async () => {
+    const subject = rig({
+      cards: [
+        withLinks([], {
+          assignee: 'worker',
+          ask: { text: 'Look at GitHub issue o/r#40', source: 'https://github.com/o/r/issues/40' },
+        }),
+      ],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+    });
+    await subject.watcher.tick();
+    should(subject.gh.calls).be.empty();
+    should(subject.asked).deepEqual({ tails: 0, git: 0 });
   });
 
   it('should look for no branch where the session sits on a shared branch, has no folder, or cannot be read', async () => {
@@ -415,6 +505,86 @@ describe('GitHubWatcher: auto-link', () => {
       transcripts: { gone: { kind: 'unreadable' } },
     });
     should((await subject.watcher.tick()).written).be.empty();
+  });
+});
+
+describe('GitHubWatcher: a transcript is read only when it moved', () => {
+  const rigWith = (
+    stamps: Record<string, string>,
+    cards: readonly Task[] = [withLinks([], { assignee: 'worker' })],
+    said = events(['gh pr create --fill', prUrl(970)]),
+  ) =>
+    rig({
+      cards,
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+      transcripts: { worker: said },
+      stamps,
+    });
+
+  it('should read the tail and spawn git once while the stamp stands, and again when it moves', async () => {
+    const stamps = { worker: 'a:1:1' };
+    const subject = rigWith(
+      stamps,
+      [withLinks([], { assignee: 'worker' }), withLinks([], { id: 'F2', assignee: 'idle' })],
+      events(['ls', 'a b']),
+    );
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 2, git: 2 });
+    for (let tick = 0; tick < 3; tick++) await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 2, git: 2 });
+    stamps.worker = 'a:2:2';
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 3, git: 4 });
+  });
+
+  it('should still link from what it remembered while the transcript stands still', async () => {
+    const subject = rigWith({ worker: 'a:1:1' });
+    await subject.watcher.tick();
+    subject.store.cards.delete('F1');
+    // A later revision of the task (a note): the same poll is a new edge once the card has moved on.
+    const base = boardTask();
+    subject.store.cards.set(
+      'F1',
+      withLinks([], {
+        assignee: 'worker',
+        history: [...base.history, { seq: 2, at: NOW, actor: base.createdBy, type: 'note', text: 'again' }],
+      }),
+    );
+    await subject.watcher.tick();
+    should(subject.stored().links.prs.map(pr => pr.number)).deepEqual([970]);
+    should(subject.asked.tails).equal(1);
+  });
+
+  it('should not look at a ferret for a task that already has its PR', async () => {
+    const subject = rigWith({ worker: 'a:1:1' }, [withLinks([link(970)], { assignee: 'worker' })]);
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 0, git: 0 });
+  });
+
+  it('should read nothing on a tick after the first when 1,000 open tasks stand still', async () => {
+    const ids = Array.from({ length: 1000 }, (_, index) => `w${String(index)}`);
+    const subject = rig({
+      cards: ids.map((id, index) => withLinks([], { id: `T${String(index)}`, assignee: id })),
+      cwds: Object.fromEntries(ids.map(id => [id, '/w'])),
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+      stamps: Object.fromEntries(ids.map(id => [id, '1'])),
+    });
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 1000, git: 2000 });
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 1000, git: 2000 });
+  });
+
+  it('should read every tick when the transcript offers no stamp', async () => {
+    const subject = rig({
+      cards: [withLinks([], { assignee: 'worker' })],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+    });
+    await subject.watcher.tick();
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 2, git: 4 });
   });
 });
 
@@ -548,22 +718,19 @@ describe('GitHubWatcher: releases', () => {
   it('should leave a card the owner sent back after its PR merged where it was sent', async () => {
     const settled = link(940, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
     const base = withLinks([settled], { laneId: 'implement' });
-    const sentBack = {
-      ...base,
-      history: [
-        ...base.history,
-        {
-          seq: 2,
-          at: '2026-10-30T09:30:00Z',
-          actor: { kind: 'owner' as const },
-          type: 'moved' as const,
-          from: 'tested',
-          to: 'implement',
-          backward: true,
-          reason: 'not good',
-        },
-      ],
-    };
+    const sentBack = withHistory(base, [
+      ...base.history,
+      {
+        seq: 2,
+        at: '2026-10-30T09:30:00Z',
+        actor: { kind: 'owner' as const },
+        type: 'moved' as const,
+        from: 'tested',
+        to: 'implement',
+        backward: true,
+        reason: 'not good',
+      },
+    ]);
     const subject = rig({
       cards: [sentBack],
       gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] })),
@@ -882,5 +1049,253 @@ describe('GitHubWatcher: the job', () => {
     const report = await subject.watcher.tick();
     should(report.written).have.length(tasks.length);
     should(walks).equal(2);
+  });
+});
+
+describe('GitHubWatcher: forward only, on an edge (&F6753)', () => {
+  const movesOf = (card: Task) => card.history.filter(entry => entry.type === 'moved');
+  const ticks = async (subject: Rig, count: number): Promise<void> => {
+    for (let index = 0; index < count; index++) {
+      subject.clock.ms += POLL_OPEN_MS * 2;
+      await subject.watcher.tick();
+    }
+  };
+  const done = (number: number): PrLink =>
+    link(number, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
+
+  it('should keep a Merged card where it is while two merged PRs are polled again and again', async () => {
+    const subject = rig({
+      cards: [withLinks([done(2546), done(2547)], { laneId: 'merged' })],
+      gh: new FakeGh(
+        repoAnswer({
+          prs: { 2546: prNode(2546, { state: 'MERGED' }), 2547: prNode(2547, { state: 'MERGED' }) },
+          releases: [],
+        }),
+      ),
+    });
+    const before = movesOf(subject.stored()).length;
+    await ticks(subject, 5);
+    should(subject.stored().laneId).equal('merged');
+    should(movesOf(subject.stored())).have.length(before);
+  });
+
+  it('should keep a Merged card where it is when a second PR beside the merged one is open', async () => {
+    const subject = rig({
+      cards: [withLinks([done(2546), link(2550, { state: 'open', polledAt: NOW })], { laneId: 'merged' })],
+      gh: new FakeGh(
+        repoAnswer({
+          prs: { 2546: prNode(2546, { state: 'MERGED' }), 2550: prNode(2550, { createdAt: '2026-10-30T10:00:00Z' }) },
+          releases: [],
+        }),
+      ),
+    });
+    await ticks(subject, 3);
+    should(subject.stored().laneId).equal('merged');
+    should(movesOf(subject.stored())).have.length(0);
+  });
+
+  it('should move an active card forward once when its PR goes from open to merged', async () => {
+    const subject = rig({
+      cards: [withLinks([link(2546, { state: 'open', polledAt: NOW })], { laneId: 'implement' })],
+      gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546, { state: 'MERGED' }) }, releases: [] })),
+    });
+    await ticks(subject, 1);
+    should(subject.stored().laneId).equal('merged');
+    should(movesOf(subject.stored())).have.length(1);
+    await ticks(subject, 3);
+    should(movesOf(subject.stored())).have.length(1);
+  });
+
+  it('should leave a card a person moved after the PR event where the person put it', async () => {
+    const base = withLinks(
+      [link(2546, { state: 'open', draft: false, polledAt: NOW, createdAt: '2026-10-30T08:00:00Z' })],
+      {
+        laneId: 'implement',
+      },
+    );
+    const sentBack = withHistory(base, [
+      ...base.history,
+      {
+        seq: 2,
+        at: '2026-10-30T09:30:00Z',
+        actor: { kind: 'owner' as const },
+        type: 'moved' as const,
+        from: 'review',
+        to: 'implement',
+        backward: true,
+        reason: 'not ready',
+      },
+    ]);
+    const subject = rig({
+      cards: [sentBack],
+      gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546) }, releases: [] })),
+    });
+    await ticks(subject, 3);
+    should(subject.stored().laneId).equal('implement');
+  });
+});
+
+describe('GitHubWatcher: a Work task whose build waits on a green merge', () => {
+  const SPEC = workSpecOf({ version: 1, markdown: '## Goal\n\nShip it.\n\n## Built check\n\nmerged green\n' });
+  const mergedLink = (overrides: Partial<PrLink> = {}): PrLink =>
+    link(940, {
+      state: 'merged',
+      checks: 'passing',
+      mergedAt: '2026-10-30T09:00:00Z',
+      mergeSha: SHA,
+      polledAt: NOW,
+      createdAt: '2026-10-30T08:00:00Z',
+      ...overrides,
+    });
+  const work = (prs: readonly PrLink[], overrides: Partial<Task> = {}): Task =>
+    withLinks(prs, {
+      laneId: 'doing',
+      work: { kind: 'make', stage: 'work', triage: triage(), spec: SPEC },
+      ...overrides,
+    });
+  const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
+
+  it('should build the task from a cache that already shows the merge green, though the poll changed nothing', async () => {
+    // Arrange
+    const subject = rig({ cards: [work([mergedLink()])], gh: new FakeGh(mergedGreen) });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().work?.stage).equal('built');
+  });
+
+  it('should keep asking about a merged PR of a task at work even after its release was seen, until the checks decide', async () => {
+    // Arrange: merged with a release, checks still pending in the cache; GitHub now says they passed
+    const pending = mergedLink({ checks: 'pending', releasedIn: RELEASE });
+    const subject = rig({ cards: [work([pending])], gh: new FakeGh(mergedGreen) });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(subject.gh.polls()).equal(1);
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().links.prs[0]?.checks).equal('passing');
+    should(subject.stored().work?.stage).equal('built');
+  });
+
+  it('should leave a task alone whose spec asks for more, and one that is not at work, without writing', async () => {
+    // Arrange
+    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
+    const subject = rig({
+      cards: [
+        work([mergedLink()], { work: { kind: 'make', stage: 'work', triage: triage(), spec: more } }),
+        work([mergedLink({ url: prUrl(941), number: 941 })], {
+          id: 'F2',
+          work: { kind: 'make', stage: 'spec', triage: triage(), spec: SPEC },
+        }),
+      ],
+      gh: new FakeGh(mergedGreen),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.written).not.containEql('F2');
+    should(subject.stored().work?.stage).equal('work');
+    should(subject.stored('F2').work?.stage).equal('spec');
+  });
+
+  it('should ask for a write once for a merged-green task whose spec does not ask for the build, then not again until the task changes', async () => {
+    // Arrange
+    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
+    const asked: string[] = [];
+    const subject = rig({
+      cards: [
+        work([mergedLink({ checksRevision: HEAD_SHA })], {
+          work: { kind: 'make', stage: 'work', triage: triage(), spec: more },
+        }),
+      ],
+      gh: new FakeGh(mergedGreen),
+      board: service => ({
+        snapshot: async () => await service.snapshot(),
+        act: async (...parameters) => await service.act(...parameters),
+        recordPullRequests: async (id, ...parameters) => {
+          asked.push(id);
+          return await service.recordPullRequests(id, ...parameters);
+        },
+      }),
+    });
+
+    // Act
+    for (let index = 0; index < 3; index++) {
+      subject.clock.ms += POLL_OPEN_MS * 2;
+      await subject.watcher.tick();
+    }
+
+    // Assert: the first tick's write read the spec; the next two skipped it
+    should(asked).deepEqual(['F1']);
+    should(subject.stored().work?.stage).equal('work');
+  });
+});
+
+describe('GitHubWatcher: more PRs than one query asks about (G9)', () => {
+  const merged = (number: number): PrLink =>
+    link(number, {
+      state: 'merged',
+      checks: 'passing',
+      mergedAt: '2026-10-30T09:00:00Z',
+      mergeSha: SHA,
+      releasedIn: RELEASE,
+      polledAt: NOW,
+      createdAt: '2026-10-30T08:00:00Z',
+    });
+  const asked = (args: readonly string[]): number[] =>
+    [...(field(args, 'query') ?? '').matchAll(/: pullRequest\(number: (\d+)\)/gu)].map(each => Number(each[1]));
+
+  it('should reach an open PR behind fifty released PRs of Work tasks at work within a few polls, and every one of them', async () => {
+    // Arrange: 50 merged and released PRs of make tasks at work (each polled until the task leaves work), then one open PR
+    const cards = [
+      ...Array.from({ length: MAX_PRS_PER_QUERY }, (_, index) =>
+        withLinks([merged(index + 1)], {
+          id: `F${String(index + 100)}`,
+          laneId: 'doing',
+          work: { kind: 'make', stage: 'work', triage: triage() },
+        }),
+      ),
+      withLinks([link(MAX_PRS_PER_QUERY + 1, { state: 'open', polledAt: NOW })], { id: 'F1' }),
+    ];
+    const seen: number[][] = [];
+    const subject = rig({
+      cards,
+      gh: new FakeGh((repo, args) => {
+        seen.push(asked(args));
+        return repoAnswer({ prs: {}, releases: [] })(repo);
+      }),
+    });
+
+    // Act
+    for (let tick = 0; tick < 3; tick++) {
+      subject.clock.ms += POLL_IDLE_MS * 2;
+      await subject.watcher.tick();
+    }
+
+    // Assert: each query is bounded, PR 51 was asked in the first three, and so was every other one
+    should(seen.every(numbers => numbers.length <= MAX_PRS_PER_QUERY)).equal(true);
+    should(seen.flat()).containEql(MAX_PRS_PER_QUERY + 1);
+    should(new Set(seen.flat()).size).equal(MAX_PRS_PER_QUERY + 1);
+  });
+
+  it('should ask a find-out task’s merged and released PR no more: only a make task at work waits on its checks', async () => {
+    // Arrange
+    const subject = rig({
+      cards: [withLinks([merged(7)], { laneId: 'doing', work: { kind: 'find-out', stage: 'work', triage: triage() } })],
+      gh: new FakeGh(repoAnswer({ prs: {}, releases: [] })),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.polled).be.empty();
   });
 });

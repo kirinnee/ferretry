@@ -4,6 +4,10 @@
  * compaction, sampled at the stream's 500 ms) and `FileTranscriptChanges` (a frame with no content when the proved
  * transcript was written). What is new is only where their reads come from.
  *
+ * `?draft=1` (`docs/reply-streaming.md`) is mounted here too: the reply a harness is writing. Ferrets reads it through the
+ * harness's own `replyDraft` (`adapters/session/live/provided-reply-drafts.ts`) and hands it to the Live replies plugin, which
+ * masks it (before cutting it) and decides what leaves. With that plugin off nothing provides it and no frame goes out.
+ *
  * WHAT A LIVE FRAME MAY CARRY is the closed list in `FerretLiveActivitySchema`: ids and instants, token counts, the
  * compaction's counts and timings, and ONE free text, the harness's own status verb (80 characters, cut from the pane by
  * a pattern). That verb is read from a pane the runner already masked, stripped of control and format characters and
@@ -23,13 +27,22 @@
  * is the chosen design, not a stand-in for a file watch).
  */
 import type { Redaction } from '@ferretry/kernel/contract';
-import type { CompactionHistorySource, FerretId, FerretRecord, Runner, RunnerHandle } from '../../contract/index.ts';
+import type {
+  CompactionHistorySource,
+  FerretId,
+  FerretRecord,
+  Harness,
+  ReplyDraftSource,
+  Runner,
+  RunnerHandle,
+} from '../../contract/index.ts';
 import { FerretLiveActivitySchema, type SessionLiveActivity } from '../lib/protocol/session-live.ts';
 import type { ClockPort } from '../lib/ports.ts';
 import type { SessionId } from '../lib/session-id.ts';
-import type { LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
+import type { DraftSource, LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
 import type { CompactionHistory } from '../lib/session/live/compaction.ts';
 import type { PaneState } from '../lib/session/peers/tmux.ts';
+import { ProvidedReplyDrafts } from '../adapters/session/live/provided-reply-drafts.ts';
 import { FileTranscriptChanges } from '../adapters/session/live/file-transcript-changes.ts';
 import type { HarnessTranscript } from '../adapters/session/live/harness-transcript.ts';
 import { PolledTranscriptEvents } from '../adapters/session/live/polled-transcript-events.ts';
@@ -40,7 +53,7 @@ export interface LiveEventsDeps {
   readonly readState: (id: SessionId) => Promise<unknown>;
   /** The registry's record of a ferret: which runner and handle its pane is, and whether it still runs. */
   readonly record: (ferret: FerretId) => FerretRecord | undefined;
-  readonly runner: () => Runner | undefined;
+  readonly runner: (ferret: FerretId) => Runner | undefined;
   readonly transcript: HarnessTranscript;
   readonly clock: ClockPort;
   /** Runs `tick` every `intervalMs` until the answer is called (`kernel.clock.every`). */
@@ -51,6 +64,13 @@ export interface LiveEventsDeps {
    * needed (never at build: Usage may be built after Ferrets). `undefined`: no provider, and live frames work without it.
    */
   readonly history: () => CompactionHistorySource | undefined;
+  /**
+   * The harness a ferret runs (`Harnesses` hook by the registry's key), for the `?draft=1` reply draft; `undefined`: none known.
+   * One without `replyDraft` cannot stream, and its replies appear when the transcript has them, as before.
+   */
+  readonly harness: (ferret: FerretId) => Pick<Harness, 'replyDraft'> | undefined;
+  /** The Live replies plugin's source while that plugin is on (`ferrets.reply-drafts`), asked each time; `undefined`: off, so no drafts. */
+  readonly drafts: () => ReplyDraftSource | undefined;
 }
 
 /** The longest verb a frame carries (the schema's own bound). */
@@ -93,6 +113,39 @@ class MaskedLiveActivity implements LiveActivitySource {
 }
 
 /**
+ * A ferret whose last turn a daemon restart cut off says so in its readout: the runner's own sentence is the frame's one text,
+ * so the turn that was not finished is never silently lost. The proof is durable: a ferret stopped by it has the cause's
+ * `explained`, and one that was resumed since (the resume clears the cause) has the runner's own record, read again
+ * (`Runner.interrupted`) until its next prompt. A ferret with a turn working, or any other ferret, is the inner source's, unchanged.
+ */
+class InterruptedLive implements LiveActivitySource {
+  constructor(
+    private readonly inner: LiveActivitySource,
+    private readonly record: LiveEventsDeps['record'],
+    private readonly runner: LiveEventsDeps['runner'],
+    private readonly clock: ClockPort,
+  ) {}
+
+  async sample(sessionId: string, signal: AbortSignal): Promise<SessionLiveActivity | undefined> {
+    const sample = await this.inner.sample(sessionId, signal);
+    if (sample?.turnStartedAt !== undefined) return sample;
+    const id = sessionId as unknown as FerretId;
+    const held = this.record(id);
+    const cause = held?.state === 'stopped' ? held.cause : undefined;
+    const said =
+      cause?.kind === 'terminal_gone' && cause.explained !== undefined
+        ? cause.explained
+        : held === undefined
+          ? undefined
+          : await this.runner(id)
+              ?.interrupted?.(id)
+              .catch(() => undefined);
+    if (said === undefined) return sample;
+    return { ...(sample ?? { sessionId, at: this.clock.now() }), verb: said.slice(0, VERB_MAX), interrupted: true };
+  }
+}
+
+/**
  * The history the readout reads, bound to whoever provides it AT THE TIME OF THE ASK: no provider is an empty history
  * (the readout then says `typical`) and a finished compaction is not kept.
  */
@@ -106,17 +159,21 @@ const paneOf = async (deps: LiveEventsDeps, id: SessionId): Promise<PaneState | 
   const record = deps.record(id as unknown as FerretId);
   if (record === undefined || record.state === 'stopped' || record.handle === undefined) return undefined;
   const look = await deps
-    .runner()
+    .runner(record.id)
     ?.look?.(record.handle as RunnerHandle, record.id)
     .catch(() => undefined);
   if (look?.status === undefined) return undefined;
   return { dead: false, alive: true, promptReady: look.atPrompt === true, history: '', visible: look.status };
 };
 
-/** The `?live=1` source and the `?transcript=1` source, both over the harness's transcript and the runner's look. */
+/**
+ * The `?live=1` source, the `?transcript=1` source (both over the harness's transcript and the runner's look) and the
+ * `?draft=1` source (the Live replies plugin's policy over the harness's own `replyDraft`, asked only while a turn works).
+ */
 export function buildLiveEvents(deps: LiveEventsDeps): {
   readonly live: LiveActivitySource;
   readonly transcript: TranscriptChangeSource;
+  readonly draft: DraftSource;
 } {
   const live = new StorageLiveActivitySource(
     {
@@ -130,12 +187,16 @@ export function buildLiveEvents(deps: LiveEventsDeps): {
     hookHistory(deps.history),
   );
   return {
-    live: new MaskedLiveActivity(live, deps.redaction),
+    live: new MaskedLiveActivity(new InterruptedLive(live, deps.record, deps.runner, deps.clock), deps.redaction),
     transcript: new FileTranscriptChanges({
       file: async sessionId => await deps.transcript.reads.transcriptFile(sessionId as SessionId),
       stat: deps.transcript.reads.transcriptStat,
       files: new PolledTranscriptEvents(deps.every),
       clock: deps.clock,
     }),
+    draft: new ProvidedReplyDrafts(
+      { readState: deps.readState, harness: deps.harness, provider: deps.drafts },
+      deps.clock,
+    ),
   };
 }

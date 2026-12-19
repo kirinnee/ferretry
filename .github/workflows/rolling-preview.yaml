@@ -1,0 +1,130 @@
+name: Rolling 5.0 preview
+
+# THE ROLLING TEST BUILD. One GitHub pre-release, tag `v5-preview` (not a `v*.*.*` tag, so cd.yaml never runs for it), replaced on
+# every green build of `rebuild/5.0-after`, so a fresh machine can install the CURRENT preview with one command and re-running it
+# updates (scripts/release/install.sh, `CHANNEL=preview`; INSTALLATION.md, "Test builds"). Decided 2026-12-14, owner: "we dont have to
+# 'Release' i wanna test continuously for now".
+#
+# WHO STARTS IT. `int-after.yaml` calls this workflow (`workflow_call`, `publish: true`) from a job that needs a GREEN, EXECUTED integration
+# run on `rebuild/5.0-after` (a push or a dispatch there; a skipped push is not one) AND a green Guard. That call is the ONLY way to a write. It is a reusable workflow and not a `workflow_run`
+# trigger on purpose: GitHub fires `workflow_run` and `schedule` only for a workflow file on the DEFAULT branch, and nothing here is on
+# `main`. A `workflow_call` runs the file at the caller's own commit, so it needs no file on `main`.
+#
+# WHAT IT DOES. `build` compiles the same three targets the release does (Linux x64 and arm64, and the Apple-silicon Mac) with the 5.0
+# preview's origin and key (FY_RELEASE_TAG=v5-preview, scripts/ci/hosted-app-origin.sh), packs them with GoReleaser's snapshot and
+# assembles the release's file set. `publish` replaces the release's files; the tag is created once, with the release, at a commit already on
+# `main`, and never moved (a tag at a workflow-changing commit needs the `workflows` permission, which the job token lacks). Neither signs: a preview is checksum-only,
+# says so, and does not update itself.
+#
+# WHAT IT NEVER DOES. It never marks the release latest (`--prerelease --latest=false`, then proves both), never creates or moves a
+# `v*.*.*` tag, never writes `Casks/`, never pushes to Gemfury or apt, and never goes backwards (the release body's accepted-commit must be an
+# ancestor of the new one, read fresh from GitHub; any failed read stops before a write). Only the `publish` job holds `contents: write`, and it
+# runs only when the CALLER passes `publish: true` on `rebuild/5.0-after`.
+#
+# BEFORE A MERGE. A pull request that changes this file or its scripts runs `build` alone (a dry run: it publishes nothing), and so does
+# any dispatch: the dispatch has no `publish` input at all, so no standalone entry can write.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit of rebuild/5.0-after to build (a green executed integration run of it)
+        type: string
+        required: true
+      publish:
+        description: Replace the real v5-preview release. Only the gated call from int-after.yaml passes true
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'The commit to build (default: the commit this run was dispatched on)'
+        type: string
+        default: ''
+  pull_request:
+    paths:
+      - .github/workflows/rolling-preview.yaml
+      - scripts/release/preview.sh
+      - scripts/release/install.sh
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the preview
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.which.outputs.sha }}
+    steps:
+      - id: which
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          sha="${INPUT_SHA:-${PR_SHA:-${GITHUB_SHA}}}"
+          [[ ${sha} =~ ^[0-9a-f]{40}$ ]] || { echo "❌ '${sha}' is not a full commit SHA" >&2; exit 1; }
+          echo "sha=${sha}" >>"${GITHUB_OUTPUT}"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ steps.which.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/install-nix
+        with:
+          shell: .#releaser
+      # The binaries keep the branch's own version (VERSION, 5.0.0): NO pre-release part, on purpose. A pre-release version follows the
+      # updater's preview channel, which would offer a rolling build a `v5.0.0-rc.N` and report "no published release" while there is
+      # none; `5.0.0` reads GitHub's latest (a v4 release, another major, never offered) and stays quiet. The commit a machine holds is
+      # what the installer printed and what preview.txt on the release page says.
+      - name: Read the version
+        id: version
+        run: echo "version=$(tr -d '[:space:]' <VERSION)" >>"${GITHUB_OUTPUT}"
+      # FY_RELEASE_TAG makes scripts/ci/hosted-app-origin.sh compile the preview app's origin and release key (a real build,
+      # never the test switch). GoReleaser's snapshot packs the archives and publishes nothing.
+      - name: Compile and pack
+        env:
+          FY_RELEASE_TAG: v5-preview
+        run: nix develop .#releaser -c ./scripts/release/publish.sh --snapshot
+      - name: Assemble the release files
+        run: ./scripts/release/preview.sh assemble dist "${{ steps.which.outputs.sha }}" "${{ steps.version.outputs.version }}" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" preview-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rolling-preview
+          path: preview-out/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Replace the v5-preview release
+    needs: build
+    # Only the base branch publishes, and only when the caller asked: `workflow_call` keeps the CALLER's ref, so int-after.yaml on
+    # `rebuild/5.0-after` qualifies, while a pull request or a dispatch (which has no `publish` input, so it reads false) stops after `build`.
+    if: ${{ github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name != 'pull_request' && inputs.publish == true }}
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    # Two runs never publish at once and a running one is never cancelled. GitHub keeps ONE waiting run per group, so a newer arrival replaces
+    # a waiting one; ORDER is therefore not left to the queue: preview.sh re-reads what is published and skips a commit that does not descend
+    # from it, twice (at the start and right before the first write), so a late older run can never replace a newer build. (A waiting newer
+    # run that an older arrival evicts is the declared gap: the next green build replaces the preview.)
+    concurrency:
+      group: rolling-preview-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rolling-preview
+          path: preview-out
+      - name: Replace the release's files (never backwards)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release/preview.sh publish preview-out "${{ needs.build.outputs.sha }}"

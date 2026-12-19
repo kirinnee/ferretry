@@ -1,3 +1,4 @@
+import type { PageLifetime } from '../pages/lifetime.ts';
 import type { KernelPorts, Op, Picture, TargetRef } from '@ferretry/kernel/contract';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import { heldOrMasked, PageHeld } from '../holds/index.ts';
@@ -33,14 +34,18 @@ import {
 } from '../../contract/wire/target.ts';
 import { BrowserTransportError } from '../worker/protocol.ts';
 import type { SurfaceControl } from './control.ts';
-import type { SurfaceControlRequest } from '../../contract/index.ts';
+import { DEFAULT_BROWSER_IDENTITY, type SurfaceControlRequest } from '../../contract/index.ts';
 import type { AgentSurface, SurfaceControlView, SurfaceController } from '../../contract/wire/control.ts';
 import type { BrowserFiles } from './files.ts';
 import { sizeWords } from './files-policy.ts';
 import { AGENT_TOOL_MAX_OUTPUT_CHARS } from './limits.ts';
 import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
 import { pairingScreenGuard } from './pairing-screen.ts';
+import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
+import type { LoginRecovery } from './recovery.ts';
+import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
+import { maskedPageText } from '../masked-text.ts';
 import type { BrowserToolCall } from './wire.ts';
 
 /**
@@ -122,6 +127,7 @@ export interface AgentControlPolicy {
 interface TypedIdentityLedger {
   typed(sessionId: string, pageId: string, host: string, text: string): void;
   seen(sessionId: string, pageId: string, host: string | undefined): void;
+  landed?(pageId: string, url: string | undefined, lifetime: string): void;
   cleared(sessionId: string, pageId: string): void;
   forget(sessionId: string): void;
 }
@@ -172,7 +178,7 @@ export interface BrowserToolPorts {
     'status' | 'openPage' | 'actOnPage' | 'filesOnPage' | 'scriptOnPage' | 'closePage' | 'lifecycleOnPage' | 'adoptPage'
   > &
     /** Which sites a page and its frames are on now, for a listing's metadata: without it the address alone is asked. */
-    Partial<Pick<BrowserSubsystem, 'pageHosts'>>;
+    Partial<Pick<BrowserSubsystem, 'pageHosts' | 'pageLifetime'>>;
   readonly control: SurfaceControl;
   readonly kernel: Pick<KernelPorts, 'act' | 'redaction' | 'clock'>;
   readonly policy: AgentControlPolicy;
@@ -182,11 +188,15 @@ export interface BrowserToolPorts {
   /** When a credential was live and which origins are the app's: the evidence an agent's content act is held to. */
   readonly protection: ProtectionWindows;
   readonly typedIdentities?: TypedIdentityLedger;
+  /** Which identity holds a site, and a login page signed back in (W-124 U7). */
+  readonly recovery?: LoginRecovery;
   readonly scriptedOrigins?: ScriptedOrigins;
   /** Told of every page act a ferret makes, before it runs (the Vault's sign-in lock, I99 and I100). */
   readonly pageActs?: PageActs;
   /** Which pages hold a sealed value, and whether a clipboard capture is running (docs/secure-copy.md). */
   readonly sealed?: SealedGate;
+  /** Solves a token check a page shows when stealth is in effect (B5 D7); absent, a check is the owner's alone. */
+  readonly captcha?: CheckSolver;
   /** Told when a person takes a page over, so a secure paste still waiting for it is refused at once (P2-5). */
   readonly takeovers?: {
     landed(sessionId: string, keys: readonly string[]): Promise<void>;
@@ -374,7 +384,8 @@ export class BrowserTools {
       if (caller.kind === 'agent' && actsOnPage(call))
         note = this.ports.pageActs?.acted(caller.sessionId, call.tool === 'browser.eval') ?? undefined;
       // The page is known only once the call has run: dispatch resolves it.
-      return await this.dispatch(caller, call, seen);
+      const answer = await this.dispatch(caller, call, seen);
+      return await solveCheck(this.ports.captcha, caller, seen.surface, answer);
     } catch (error) {
       throw await this.withheld(caller, call, translate(error) ?? error);
     } finally {
@@ -744,14 +755,21 @@ export class BrowserTools {
       case 'browser.open': {
         const opener: SurfaceOpener | undefined =
           caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
-        let page: { readonly id: string; readonly url: string; readonly incognito?: boolean } | undefined;
+        let page: Awaited<ReturnType<BrowserToolPorts['browser']['openPage']>> | undefined;
+        let openedLifetime: PageLifetime | undefined;
+        const held = caller.kind === 'agent' ? await this.ports.recovery?.identityFor(call) : undefined;
+        if (held?.refused !== undefined) return { summary: held.refused };
+        const identity = call.identity ?? held?.identity;
         // Opening is a write on the session's browser; where the new page landed is read back under its own hold.
         await writeAct(this.ports.kernel.act, browserTarget(sessionId), 'open', async () => {
           page = await this.ports.browser.openPage(sessionId, call.name, {
             ...(call.url === undefined ? {} : { url: call.url }),
             ...(opener === undefined ? {} : { openedBy: opener }),
             ...(call.incognito === true ? { incognito: true } : {}),
+            // No identity named is the built-in `agent`: never whichever one this session happened to use last.
+            identity: identity ?? DEFAULT_BROWSER_IDENTITY,
           });
+          openedLifetime = this.ports.browser.pageLifetime?.(page.id);
         });
         if (page === undefined) throw new BrowserToolError('upstream_failed', 'The browser opened no page.');
         const surface: ResolvedSurface = {
@@ -765,9 +783,29 @@ export class BrowserTools {
         await this.drove(caller, call, surface);
         await this.announce(caller, surface, call.askOwner);
         const kind = call.incognito === true ? 'an incognito page, ' : '';
+        const where = identity === undefined || identity === DEFAULT_BROWSER_IDENTITY ? '' : ` in identity ${identity}`;
         const read = await this.readBack(surface, { url: page.url });
+        const back = await held?.recover?.(sessionId, surface.id, {
+          lifetime: openedLifetime,
+          guard: (selector, revalidate) =>
+            this.browserGuard(
+              caller,
+              surface,
+              selector === undefined
+                ? { tool: 'browser.read', name: surface.id }
+                : { tool: 'browser.click', name: surface.id, selector },
+              undefined,
+              revalidate,
+            ),
+          handOver: async () =>
+            await this.askOwner(
+              caller,
+              surface,
+              'Complete the passkey or identity verification on this page, then hand it back.',
+            ),
+        });
         return {
-          summary: `Opened ${kind}${surfaceReference(call.name)}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.`,
+          summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}${back === undefined ? '' : ` ${back}`}`,
         };
       }
       default: {
@@ -979,6 +1017,7 @@ export class BrowserTools {
     surface: ResolvedSurface,
     reference: string,
   ): Promise<BrowserToolAnswer> {
+    const lifetime = this.ports.browser.pageLifetime?.(surface.id);
     const op = TOOL_OPS[call.tool];
     const target = pageTarget(surface.id);
     const act = async (): Promise<BrowserActionResult> => {
@@ -1001,7 +1040,7 @@ export class BrowserTools {
         const answer = await act();
         return { out: answer, reading: readingOf(answer) };
       });
-      this.noted(caller, surface, call, answer);
+      this.noted(caller, surface, call, answer, lifetime);
       const at = read.url === undefined ? '' : ` (now at ${read.url})`;
       const check = notesOf(answer, surface.id, read);
       if (read.text === undefined || call.tool !== 'browser.read')
@@ -1030,7 +1069,7 @@ export class BrowserTools {
           };
         }),
       );
-      if (answer !== undefined) this.noted(caller, surface, call, answer);
+      if (answer !== undefined) this.noted(caller, surface, call, answer, lifetime);
       const read = answer === undefined ? undefined : await this.readBack(surface, readingOf(answer));
       const at = read?.url === undefined ? '' : ` (now at ${read.url})`;
       const check = answer === undefined || read === undefined ? '' : notesOf(answer, surface.id, read);
@@ -1043,29 +1082,26 @@ export class BrowserTools {
       answer = await act();
     });
     if (answer === undefined) return { summary: `Done on ${reference}.` };
-    this.noted(caller, surface, call, answer);
+    this.noted(caller, surface, call, answer, lifetime);
     const read = await this.readBack(surface, readingOf(answer));
     if (read === undefined) return { summary: `Done on ${reference}.` };
     const at = read.url === undefined ? '' : ` (now at ${read.url})`;
     return { summary: `Done on ${reference}${at}.${notesOf(answer, surface.id, read)}` };
   }
 
-  /**
-   * WHO THE PAGE IS SIGNING IN (part b's `TypedIdentities`), from what the daemon saw this act do. Kept: the agent's
-   * type or fill into ONE identifier box (never beside a password field), or its click on an element that showed one
-   * email. Kept as it was: an act that cannot change who signs in (a read, a hover, Enter or Tab). CLEARED: everything
-   * else that could — a navigation, typing anything else, a key that types, raw mouse moves, a click at a bare point
-   * — and any act by a person. A missing record is the safe state.
-   */
+  /** Keeps TypedIdentities for one identifier, a one-email chooser or a sign-in-preserving act; clears it otherwise.
+   * Only a live page lifetime can report a landing or restore typed facts. */
   private noted(
     caller: ToolCaller,
     surface: ResolvedSurface,
     call: Extract<BrowserToolCall, { readonly tool: PageToolName }>,
     answer: BrowserActionResult,
+    lifetime: PageLifetime | undefined,
   ): void {
     const identities = this.ports.typedIdentities;
-    if (identities === undefined || !('result' in answer)) return;
+    if (identities === undefined || lifetime?.live !== true || !('result' in answer)) return;
     const result = answer.result as Parameters<typeof identityAfter>[1] & { readonly url?: string };
+    identities.landed?.(surface.id, result.url, lifetime.id);
     const next = identityAfter(call, result, caller.kind === 'agent');
     if (next === 'keep') identities.seen(caller.sessionId, surface.id, pageHostOf(result.url));
     else if (next === 'clear') identities.cleared(caller.sessionId, surface.id);
@@ -1260,13 +1296,12 @@ export class BrowserTools {
     return answer.ok ? read : undefined;
   }
 
-  /** A page's reading with every vault secret masked, under one vault open — or refused, never served raw. */
+  /** A page's reading with every vault secret masked, under one vault open (an empty one has nothing to mask) — or refused, never served raw. */
   private async scrubbed(reading: PageReading): Promise<PageReading> {
-    // A reading carries only the parts a page returned, so an empty one has nothing to mask.
     if (Object.keys(reading).length === 0) return reading;
     const covered = await this.readingCovered(reading);
     try {
-      return await this.ports.kernel.redaction.read(scrub =>
+      return await this.ports.kernel.redaction.read(async scrub =>
         covered
           ? {
               // A page that holds a sealed value: where it is is its origin, what it says is not shown.
@@ -1276,7 +1311,7 @@ export class BrowserTools {
             }
           : {
               ...(reading.url === undefined ? {} : { url: scrub.text(reading.url) }),
-              ...(reading.text === undefined ? {} : { text: scrub.text(reading.text) }),
+              ...(reading.text === undefined ? {} : { text: await maskedPageText(scrub, reading.text) }),
               ...(reading.dialog === undefined ? {} : { dialog: scrub.text(reading.dialog) }),
               ...(reading.names === undefined ? {} : { names: reading.names.map(name => scrub.text(name)) }),
             },
@@ -1313,16 +1348,19 @@ export class BrowserTools {
     call?: BrowserToolCall,
     /** What a page tool outside `call` (type, fill) is, for the gate: its tool and every selector it names. */
     facts?: SealedFacts,
+    revalidate?: (page: BrowserGuardPage) => Promise<void>,
   ): BrowserActGuard | undefined {
     if (caller.kind !== 'agent') return undefined;
-    // An agent's READ of a page is also refused while the page shows a live pairing code (`./pairing-screen.ts`): asked
-    // right after the takeover and sealed checks, and its after-check runs once the act is over.
+    // Reads also refuse live pairing codes (`./pairing-screen.ts`), with an after-check once the act is over.
+    // Takeover is checked last, including when it lands during the sealed or pairing reads.
     const pairing = pairingScreenGuard(call, this.ports.protection);
     return async page => {
-      await this.assertFree(caller.sessionId, surface);
       if (call !== undefined) await this.assertSealedOpen(caller, call.tool, surface, page, call);
       else if (facts !== undefined) await this.assertSealedOpen(caller, facts.tool, surface, page, undefined, facts);
-      return await pairing?.(page);
+      const after = await pairing?.(page);
+      await revalidate?.(page);
+      await this.assertFree(caller.sessionId, surface);
+      return after;
     };
   }
 
@@ -1369,22 +1407,7 @@ export class BrowserTools {
   private async listPages(caller: ToolCaller, tabs = false): Promise<BrowserToolAnswer> {
     const status = await this.ports.browser.status(caller.sessionId);
     const rows = await Promise.all(
-      status.pages.map(async page =>
-        this.listed(
-          caller,
-          {
-            surface: 'browser',
-            id: page.id,
-            title: page.title,
-            url: page.url,
-            ...(page.name === undefined ? {} : { name: page.name }),
-            ...(page.openedBy === undefined ? {} : { openedBy: page.openedBy }),
-            ...(page.openerId === undefined ? {} : { openerId: page.openerId }),
-            ...(page.incognito === true ? { incognito: true } : {}),
-          },
-          status.pages,
-        ),
-      ),
+      status.pages.map(async page => this.listed(caller, { ...surfaceOf(page), title: page.title }, status.pages)),
     );
     // A title and an address are what the page says: masked, for agent and person alike (S16).
     const visible = rows.filter((row): row is AgentSurface => row !== undefined);
@@ -1435,6 +1458,7 @@ export class BrowserTools {
       ...(row.name === undefined ? {} : { name: row.name }),
       title: row.title,
       ...(row.incognito === true ? { incognito: true } : {}),
+      ...(row.identity === undefined ? {} : { identity: row.identity }),
       ...(row.url === undefined ? {} : { url: row.url }),
       ...(row.openerId === undefined ? {} : { openerId: row.openerId }),
     };
@@ -1778,23 +1802,16 @@ const CLIPPED_SNAPSHOT_NOTE =
 const handedNote = (askOwner: true | string | undefined): string =>
   askOwner === undefined ? '' : ' and asked the owner to take over (wait for them)';
 
-/** A listing's result: the rows the caller may see, and a sentence naming them. */
-/** One page row of a status as the surface the checks read. */
-function surfaceOf(found: PageRows[number]): ResolvedSurface {
-  return {
-    surface: 'browser',
-    id: found.id,
-    ...(found.name === undefined ? {} : { name: found.name }),
-    ...(found.openedBy === undefined ? {} : { openedBy: found.openedBy }),
-    ...(found.incognito === true ? { incognito: true } : {}),
-    ...(found.openerId === undefined ? {} : { openerId: found.openerId }),
-    url: found.url,
-  };
-}
-
 function shown(surfaces: readonly AgentSurface[]): BrowserToolAnswer {
   if (surfaces.length === 0) return { summary: 'No browser pages are open for you in this session.', surfaces };
-  const names = surfaces.map(entry => surfaceReference(entry.name ?? entry.id)).join(', ');
+  // A page in an identity other than the built-in one says which, so two identities' pages are never mistaken for each other.
+  const names = surfaces
+    .map(
+      entry =>
+        surfaceReference(entry.name ?? entry.id) +
+        (entry.identity === undefined || entry.identity === DEFAULT_BROWSER_IDENTITY ? '' : ` (${entry.identity})`),
+    )
+    .join(', ');
   return { summary: `${plural(surfaces.length, 'browser page')}: ${names}.`, surfaces };
 }
 
@@ -1844,26 +1861,9 @@ function browserUnavailable(reason: string): string {
   return `Browser tools could not start a browser on this machine (${first || 'no reason given'}): install Google Chrome or set FY_CHROME_BIN to a Chrome binary, then try again.`;
 }
 
-/**
- * What an agent is told when the page it just acted on appears to be asking for a human check: that it is one, and
- * that the owner solves it — never the agent. Empty otherwise.
- */
+/** What an agent is told when its page appears to be asking for a human check: it is one, and the owner solves it. */
 function humanCheckNote(answer: BrowserActionResult, pageId: string): string {
   if (!('result' in answer)) return '';
   const page = answer.result.pages.find(candidate => candidate.id === (answer.result.actedPageId ?? pageId));
-  if (page?.challenge === undefined) return '';
-  return ' The page appears to be showing a human check (a captcha or a "checking your browser" page). Do not try to solve or get around it: ask your owner to take the page over in Ferretry and solve it themselves, then carry on.';
-}
-
-/**
- * The host a page is on, as a standing rule's login domains name it (`github.com`, a port when there is one), or
- * `undefined` when there is none to read (`about:blank` inherits its opener's origin, so it may be any).
- */
-function hostOf(url: string | undefined): string | undefined {
-  if (url === undefined) return undefined;
-  try {
-    return new URL(url).host.toLowerCase() || undefined;
-  } catch {
-    return undefined;
-  }
+  return page?.challenge === undefined ? '' : HUMAN_CHECK_NOTE;
 }

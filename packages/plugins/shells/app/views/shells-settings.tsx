@@ -7,7 +7,7 @@ import { type AddDraft, addRequestOf, BUILD_TONES, BUILD_WORDS, EMPTY_DRAFT, she
 import { type ShellsClient, shellsClient } from '../lib/shells-client.ts';
 import { Loading } from '@ferretry/app/ui';
 import './shells-settings.css';
-import { Badge, Button, SettingGroup, SettingRow, SettingSwitch } from '../ui.ts';
+import { Badge, Button, SelectBox, SettingGroup, SettingRow, SettingSwitch } from '../ui.ts';
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -133,13 +133,31 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
                   )}
                 </span>
                 <span className="fy-sh-acts">
-                  <Button size="sm" disabled={busy !== undefined} onClick={() => void built(shell.name)}>
+                  <Button
+                    size="sm"
+                    busy={busy === `build:${shell.name}`}
+                    busyLabel="Building…"
+                    disabled={busy !== undefined}
+                    onClick={() => void built(shell.name)}
+                  >
                     Build
                   </Button>
-                  <Button size="sm" disabled={busy !== undefined} onClick={() => void lookedAgain(shell.name)}>
+                  <Button
+                    size="sm"
+                    busy={busy === `look:${shell.name}`}
+                    busyLabel="Resolving…"
+                    disabled={busy !== undefined}
+                    onClick={() => void lookedAgain(shell.name)}
+                  >
                     Resolve again
                   </Button>
-                  <Button size="sm" disabled={busy !== undefined} onClick={() => void removed(shell.name)}>
+                  <Button
+                    size="sm"
+                    busy={busy === `remove:${shell.name}`}
+                    busyLabel="Removing…"
+                    disabled={busy !== undefined}
+                    onClick={() => void removed(shell.name)}
+                  >
                     Remove
                   </Button>
                 </span>
@@ -169,16 +187,17 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
             )}
           </FieldRow>
           <FieldRow name="Made from">
-            {labelId => (
-              <select
-                aria-labelledby={labelId}
+            {() => (
+              <SelectBox
                 className={input}
+                label="Made from"
+                onChange={kind => setDraft({ ...draft, kind: kind === 'flake' ? 'flake' : 'packages' })}
+                options={[
+                  { value: 'packages', label: 'A package list' },
+                  { value: 'flake', label: 'A flake reference' },
+                ]}
                 value={draft.kind}
-                onChange={event => setDraft({ ...draft, kind: event.target.value === 'flake' ? 'flake' : 'packages' })}
-              >
-                <option value="packages">A package list</option>
-                <option value="flake">A flake reference</option>
-              </select>
+              />
             )}
           </FieldRow>
           <FieldRow name={draft.kind === 'flake' ? 'Flake reference' : 'Packages'}>
@@ -204,7 +223,13 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
           )}
           <FieldRow name="Look before adding" hint="Resolves it and shows what it locks to.">
             {() => (
-              <Button type="submit" variant="primary" disabled={busy !== undefined}>
+              <Button
+                type="submit"
+                variant="primary"
+                busy={busy === 'preview'}
+                busyLabel="Resolving…"
+                disabled={busy !== undefined}
+              >
                 Resolve and look
               </Button>
             )}
@@ -232,6 +257,8 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
           <div>
             <Button
               variant="primary"
+              busy={busy === 'relock' || busy === 'add'}
+              busyLabel={relocking ? 'Re-locking…' : 'Adding…'}
               disabled={busy !== undefined}
               onClick={() => void (relocking ? relocked() : added())}
             >

@@ -13,15 +13,20 @@ ensureDom();
 type Call = 'ready' | 'skip' | 'notNeeded' | 'done' | 'busy' | 'remember' | 'next' | 'back';
 function stepHarness() {
   const calls: { kind: Call; why?: string }[] = [];
+  const memory: StepSegmentMemory[] = [];
   const segment: StepSegmentMemory = {};
   const host: StepHost = {
     phase: 'daemon',
     appliesTo: [],
     segment,
-    remember: () => void calls.push({ kind: 'remember' }),
+    remember: patch => {
+      memory.push(patch);
+      calls.push({ kind: 'remember' });
+    },
     ready: () => void calls.push({ kind: 'ready' }),
     skip: why => void calls.push({ kind: 'skip', why }),
     notNeeded: () => void calls.push({ kind: 'notNeeded' }),
+    commit: () => undefined,
     done: () => void calls.push({ kind: 'done' }),
     busy: () => void calls.push({ kind: 'busy' }),
     next: () => void calls.push({ kind: 'next' }),
@@ -30,6 +35,7 @@ function stepHarness() {
   const skipped = () => calls.find(call => call.kind === 'skip');
   return {
     host,
+    memory,
     count: (kind: Call) => calls.filter(call => call.kind === kind).length,
     get decision() {
       if (skipped() !== undefined) return 'skipped';
@@ -80,10 +86,21 @@ describe('the Shells step', () => {
   it('shows what ferrets use without nix, with the daemon’s own words, and is ready', async () => {
     const { harness, view } = await open(async () => ABSENT);
     expect(harness.decision).toBe('shown');
-    expect(view.container.textContent).toContain('Nix is not on this machine');
+    expect(view.container.textContent).toContain('Nix is missing');
     const body = must(view.container.querySelector('[data-testid="shells-step"]'), 'the step body').textContent;
     expect(body).toContain('Ferrets use the machine’s own tools.');
     expect(body).toContain('Install nix, then look again.');
+  });
+
+  it('says it is unfinished when it is shown (nix missing, or the check failed) and settled when nix is there', async () => {
+    const missing = await open(async () => ABSENT);
+    expect(missing.harness.memory).toEqual([{ unfinished: true }]);
+    const failed = await open(async () => {
+      throw new Error('offline');
+    });
+    expect(failed.harness.memory).toEqual([{ unfinished: true }]);
+    const present = await open(async () => PRESENT);
+    expect(present.harness.memory).toEqual([{ unfinished: false }]);
   });
 
   it('draws only its body: no frame, title, progress, Back, Next or Later, and never moves the flow', async () => {
@@ -97,7 +114,7 @@ describe('the Shells step', () => {
     expect(harness.count('next')).toBe(0);
     expect(harness.count('back')).toBe(0);
     expect(harness.count('done')).toBe(0);
-    expect(harness.count('remember')).toBe(0);
+    expect(harness.count('remember')).toBe(1);
   });
 
   it('a failed check shows "Couldn’t check", does not claim ferrets use host tools, and never blocks', async () => {
@@ -137,6 +154,29 @@ describe('the Shells step', () => {
     await settle();
     expect(asked).toBe(2);
     expect(view.container.textContent).toContain('Couldn’t check');
+  });
+
+  it("says the daemon's words as sentences, in few words, with a picture only for a real answer", async () => {
+    expect(
+      shellsStepView({
+        kind: 'facts',
+        facts: {
+          present: false,
+          consequence: 'ferrets use the tools already on this machine',
+          remedy: 'install nix to give each ferret its own shell',
+        },
+      }),
+    ).toMatchObject({
+      line: 'Nix is missing.',
+      consequence: 'Ferrets use the tools already on this machine.',
+      remedy: 'Install nix to give each ferret its own shell.',
+    });
+    const missing = await open(async () => ABSENT);
+    expect(missing.view.container.querySelector('[data-shells-demo]')).not.toBeNull();
+    const unreadable = await open(async () => {
+      throw new Error('offline');
+    });
+    expect(unreadable.view.container.querySelector('[data-shells-demo]')).toBeNull();
   });
 
   it('the words come from one pure function', () => {

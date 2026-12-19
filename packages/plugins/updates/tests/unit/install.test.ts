@@ -1,4 +1,6 @@
 import { describe, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { InstantSchema } from '@ferretry/std';
 import should from 'should';
 import * as update from '../../contract/index.ts';
@@ -9,14 +11,20 @@ import {
   type InstallFacts,
   type InstallMethod,
   isNewerMajorVersion,
+  isPrereleaseVersion,
   isUpdateAvailable,
   knownLatestRelease,
   latestReleaseApiUrl,
   parseGitHubLatestRelease,
+  parseGitHubNewestRelease,
   parseGitHubNewestTag,
   planUpdate,
   releaseDownloadBase,
+  RELEASE_OWNER,
+  RELEASE_REPO,
+  RELEASE_SLUG,
   releaseFlakeReference,
+  releasesApiUrl,
   releaseTagsApiUrl,
   releaseTapName,
   releaseTapUrl,
@@ -86,6 +94,7 @@ const cases: SchemaCase[] = [
   },
   { name: 'config', schema: update.UpdatesConfigSchema, value: { autoInstall: false } },
   { name: 'settings patch', schema: update.DaemonUpdateSettingsPatchSchema, value: { autoInstall: true } },
+  { name: 'restart answer', schema: update.DaemonRestartAnswerSchema, value: { restarting: true } },
 ];
 
 describe('daemon update schemas', () => {
@@ -95,6 +104,7 @@ describe('daemon update schemas', () => {
     assertRejects([
       { name: 'extra key', schema: update.DaemonUpdateSettingsPatchSchema, value: { autoInstall: true, x: 1 } },
       { name: 'bad target', schema: update.DaemonUpdateStartRequestSchema, value: { target: 'latest', when: 'now' } },
+      { name: 'not restarting', schema: update.DaemonRestartAnswerSchema, value: { restarting: false } },
       {
         name: 'empty self plan',
         schema: update.UpdatePlanSchema,
@@ -328,14 +338,29 @@ describe('descriptions', () => {
     );
   });
 
-  it('builds the release addresses from the product', () => {
-    should(releaseFlakeReference('ferretry')).equal('github:kirinnee/ferretry');
-    should(releaseTapName('ferretry')).equal('kirinnee/ferretry');
-    should(releaseTapUrl('ferretry')).equal('https://github.com/kirinnee/ferretry');
-    should(latestReleaseApiUrl('ferretry')).equal('https://api.github.com/repos/kirinnee/ferretry/releases/latest');
-    should(releaseDownloadBase('ferretry', '4.29.0')).equal(
-      'https://github.com/kirinnee/ferretry/releases/download/v4.29.0',
+  it('names the release repository from the root package.json, which is NOT the product name', () => {
+    const { repository } = JSON.parse(readFileSync(join(import.meta.dir, '../../../../../package.json'), 'utf8'));
+    should(repository).equal(`github:${RELEASE_OWNER}/${RELEASE_REPO}`);
+    should(RELEASE_SLUG).equal(repository.replace(/^github:/u, ''));
+    // Every address is built from the repository, and none takes a product: a repository moved to a name other than the
+    // product's cannot leave updates and downloads pointing at the old one.
+    should(releaseFlakeReference()).equal(`github:${RELEASE_SLUG}`);
+    should(releaseTapName()).equal(RELEASE_SLUG);
+    should(releaseTapUrl()).equal(`https://github.com/${RELEASE_SLUG}`);
+    should(releaseDownloadBase('4.29.0')).startWith(`https://github.com/${RELEASE_SLUG}/releases/download/`);
+    should(latestReleaseApiUrl()).equal(`https://api.github.com/repos/${RELEASE_SLUG}/releases/latest`);
+    should(releaseTagsApiUrl()).startWith(`https://api.github.com/repos/${RELEASE_SLUG}/tags`);
+    should(parseGitHubNewestTag([{ name: 'v4.30.1' }])?.url).equal(
+      `https://github.com/${RELEASE_SLUG}/releases/tag/v4.30.1`,
     );
+  });
+
+  it('builds the release addresses from the repository', () => {
+    should(releaseFlakeReference()).equal('github:kirinnee/ferretry');
+    should(releaseTapName()).equal('kirinnee/ferretry');
+    should(releaseTapUrl()).equal('https://github.com/kirinnee/ferretry');
+    should(latestReleaseApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases/latest');
+    should(releaseDownloadBase('4.29.0')).equal('https://github.com/kirinnee/ferretry/releases/download/v4.29.0');
   });
 });
 
@@ -370,16 +395,14 @@ describe('latest release', () => {
   });
 
   it('reads the highest stable tag, ignoring pre-releases and names that are not versions', () => {
-    should(releaseTagsApiUrl('ferretry')).equal('https://api.github.com/repos/kirinnee/ferretry/tags?per_page=30');
+    should(releaseTagsApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/tags?per_page=30');
     const names = (...list: string[]) => list.map(name => ({ name }));
-    should(
-      parseGitHubNewestTag('ferretry', names('v4.29.0', 'v4.30.1', 'v4.30.0', 'v5.0.0-rc.1', 'nightly', '4.31.0')),
-    ).deepEqual({
+    should(parseGitHubNewestTag(names('v4.29.0', 'v4.30.1', 'v4.30.0', 'v5.0.0-rc.1', 'nightly', '4.31.0'))).deepEqual({
       version: '4.30.1',
       url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.30.1',
     });
-    should(parseGitHubNewestTag('ferretry', names('nightly', 'v5.0.0-rc.1'))).be.undefined();
-    should(parseGitHubNewestTag('ferretry', 'nope')).be.undefined();
+    should(parseGitHubNewestTag(names('nightly', 'v5.0.0-rc.1'))).be.undefined();
+    should(parseGitHubNewestTag('nope')).be.undefined();
   });
 
   it('compares versions, and never calls an unparseable one newer', () => {
@@ -388,6 +411,15 @@ describe('latest release', () => {
     should(isUpdateAvailable('4.30.0', latest)).be.false();
     should(isUpdateAvailable('dev', latest)).be.false();
     should(isUpdateAvailable('4.28.0', undefined)).be.false();
+  });
+
+  it('never offers a lower version to a pre-release, and offers the final release over its own pre-release', () => {
+    // A 5.0 pre-release runs while GitHub's latest stable release is still 4.x (a pre-release is never "latest").
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '4.296.2' })).be.false();
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '4.999.999' })).be.false();
+    should(isUpdateAvailable('5.0.0-rc.2', { ...latest, version: '5.0.0-rc.1' })).be.false();
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '5.0.0' })).be.true();
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '5.0.1' })).be.true();
   });
 
   it('offers only updates within the installed major version', () => {
@@ -545,5 +577,93 @@ describe('parseNixProfileList and the link chain', () => {
     should(loop).have.length(40);
     should(await update.symlinkHops('/x/y', async () => undefined)).deepEqual([]);
     should(await update.symlinkHops('/x/..', async () => undefined)).deepEqual([]);
+  });
+});
+
+describe('the preview channel (a pre-release build follows pre-releases)', () => {
+  const entry = (tag: string, extra: Record<string, unknown> = {}) => ({
+    tag_name: tag,
+    html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+    draft: false,
+    prerelease: tag.includes('-'),
+    published_at: '2026-12-12T08:00:00Z',
+    ...extra,
+  });
+
+  it('names the release list address and tells a pre-release build from a stable one', () => {
+    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10');
+    should(isPrereleaseVersion('5.0.0-rc.1')).be.true();
+    should(isPrereleaseVersion('4.296.2')).be.false();
+    should(isPrereleaseVersion('dev')).be.false();
+  });
+
+  it('picks the highest release of the running major, pre-releases included', () => {
+    const list = [entry('v4.296.2'), entry('v5.0.0-rc.1'), entry('v5.0.0-rc.3'), entry('v5.0.0-rc.2')];
+    should(parseGitHubNewestRelease(list, '5.0.0-rc.1')?.version).equal('5.0.0-rc.3');
+  });
+
+  it('never offers v4 to an rc, even when v4 is the only thing newer-looking in the list', () => {
+    const list = [entry('v4.999.0'), entry('v5.0.0-rc.1')];
+    const found = parseGitHubNewestRelease(list, '5.0.0-rc.1');
+    should(found?.version).equal('5.0.0-rc.1');
+    should(isUpdateAvailable('5.0.0-rc.1', found)).be.false();
+    should(parseGitHubNewestRelease([entry('v4.999.0')], '5.0.0-rc.1')).be.undefined();
+  });
+
+  it('offers the final release over its own rc, and skips drafts and non-versions', () => {
+    const list = [entry('v5.0.0', { draft: true }), entry('nightly'), entry('v5.0.0-rc.4')];
+    should(parseGitHubNewestRelease(list, '5.0.0-rc.1')?.version).equal('5.0.0-rc.4');
+    should(parseGitHubNewestRelease([...list, entry('v5.0.0')], '5.0.0-rc.1')?.version).equal('5.0.0');
+    should(parseGitHubNewestRelease([entry('v6.0.0-rc.1'), entry('v5.0.0-rc.2')], '5.0.0-rc.1')?.version).equal(
+      '5.0.0-rc.2',
+    );
+  });
+
+  it('refuses an answer that is not a list, and a page that is not https', () => {
+    should(parseGitHubNewestRelease('nope', '5.0.0-rc.1')).be.undefined();
+    should(
+      parseGitHubNewestRelease([entry('v5.0.0-rc.2', { html_url: 'http://x.test/' })], '5.0.0-rc.1'),
+    ).be.undefined();
+  });
+});
+
+describe('a test build is unsigned, so a standalone install is never promised a one-click update to one', () => {
+  const standalone: InstallMethod = { kind: 'standalone', directory: '/opt/fy' };
+  const context = { product: 'ferretry', clientName: 'fy' };
+
+  it('turns a standalone update to a pre-release into the pinned installer, saying updates are off', () => {
+    const result = planUpdate(standalone, { ...context, target: '5.0.0-rc.2' });
+    should(result.kind).equal('manual');
+    should(result)
+      .have.property('explanation')
+      .match(/not signed/u)
+      .and.match(/Updates stay off/u);
+    should(result)
+      .have.property('steps')
+      .deepEqual([
+        {
+          command:
+            'curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5.0.0-rc.2/install.sh | VERSION=v5.0.0-rc.2 BIN_DIR=/opt/fy bash',
+          note: 'checks the download against its checksum list only; no signature exists for a test build',
+        },
+      ]);
+  });
+
+  it('carries the real install directory, so binaries are replaced where they are and not in ~/.local/bin', () => {
+    const command = (directory: string) =>
+      (planUpdate({ kind: 'standalone', directory }, { ...context, target: '5.0.0-rc.2' }).steps[0] ?? { command: '' })
+        .command;
+    should(command('/opt/fy')).match(/ VERSION=v5\.0\.0-rc\.2 BIN_DIR=\/opt\/fy bash$/u);
+    should(command("/home/a b/it's $HOME/bin")).match(
+      / VERSION=v5\.0\.0-rc\.2 BIN_DIR='\/home\/a b\/it'\\''s \$HOME\/bin' bash$/u,
+    );
+  });
+
+  it('keeps the self-update for a signed final release, an unknown target, and every other method', () => {
+    should(planUpdate(standalone, { ...context, target: '5.0.0' }).kind).equal('self');
+    should(planUpdate(standalone, context).kind).equal('self');
+    should(planUpdate({ kind: 'nix-profile', element: 'ferretry' }, { ...context, target: '5.0.0-rc.2' }).kind).equal(
+      'self',
+    );
   });
 });

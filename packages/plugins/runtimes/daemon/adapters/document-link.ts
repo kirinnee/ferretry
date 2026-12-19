@@ -96,8 +96,11 @@ export async function readLinkedDocument(
     if (found.size > bound) return { kind: 'too_big', bound };
     // One byte more than was judged: a target that GREW after the judge comes back longer than `found.size` and is refused,
     // never handed on as a prefix of what it has become.
-    const bytes = await reach.readDurable(placed.value, found.size + 1, async held =>
-      (await held.stillNames()) ? held.bytes : undefined,
+    const bytes = await reach.readDurable(
+      placed.value,
+      found.size + 1,
+      async held => ((await held.stillNames()) ? held.bytes : undefined),
+      { allowTruncated: true },
     );
     if (bytes === undefined || bytes.length > found.size) return refused;
     const text = new TextDecoder().decode(bytes);

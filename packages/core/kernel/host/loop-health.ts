@@ -1,4 +1,4 @@
-import { type Instant, instantFromEpochMs } from '@ferretry/std';
+import { type Duration, type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
 
 /**
  * WHETHER THIS PROCESS IS ANSWERING, AND IF NOT, WHY: the event loop's own account of its lateness, the disk's pressure
@@ -104,10 +104,12 @@ export interface LoopStall {
 }
 
 export interface EventLoopView {
-  /** How late the most recent tick fired. */
+  /** How late the most recent tick fired. Asking from idle wakes the meter, so a `/healthz` read is that wake tick: near 0. `maxLagMs`, `p99Ms` and `lastStall` carry a stall. */
   readonly lagMs: number;
   /** The worst lateness since this process started. */
   readonly maxLagMs: number;
+  /** The 99th-percentile lateness of the last {@link LAG_WINDOW} ticks (about ten seconds at the busy tick, about 17 minutes while idle). */
+  readonly p99Ms: number;
   /** How many ticks were late by at least the stall threshold. */
   readonly stalls: number;
   readonly lastStall?: LoopStall;
@@ -122,13 +124,21 @@ export interface EventLoopView {
  */
 type LoopObserver = (lagMs: number, atMs: number, during: () => readonly string[]) => void;
 
-/** A tick every quarter second, and a stall at a quarter second late (the daemon's budget is no stall over 100 ms). */
-export const LOOP_INTERVAL_MS = 250;
-const LOOP_STALL_MS = 250;
+/** A tick every 10 ms while there is work in flight, and a stall at 100 ms late: the daemon's budget is no main-thread slice over 100 ms. */
+const LOOP_INTERVAL_MS = 10;
+/** The tick with nothing in flight: a tenth of the wakeups of 100 ms (CORE-2c), and a stall longer than this still shows. It is also the watchdog's beat, so it stays far under DEFAULT_WATCHDOG_LIMIT_MS. */
+const LOOP_IDLE_INTERVAL_MS = 1_000;
+/** Work counts toward the fast tick for this long after it starts: a promise open longer is parked on I/O, not using the thread. */
+export const BUSY_AGE_MS = 250;
+const LOOP_STALL_MS = 100;
+/** How many ticks the p99 is read over: ten seconds of the default tick. */
+export const LAG_WINDOW = 1_024;
 
 export interface LoopMeter {
   /** One tick of the timer. */
   tick(): void;
+  /** The interval the NEXT tick is due after, so its lateness is measured against the period actually in force. */
+  expect(intervalMs: number): void;
   /** Hears every tick's lateness until the function it returns is called. */
   observe(observer: LoopObserver): () => void;
   /** Total ms the loop has been unable to run, through NOW (an unfired late tick counts). Never decreasing. */
@@ -137,7 +147,10 @@ export interface LoopMeter {
 }
 
 export function createLoopMeter(options: {
+  /** The wall clock: it dates a stall and the tick an observer hears. */
   readonly nowMs: () => number;
+  /** A monotonic clock the lateness is measured on, so a sleep or a clock step is no stall. Default: `nowMs`. */
+  readonly monoMs?: () => number;
   readonly io?: () => IoPressure | undefined;
   readonly intervalMs?: number;
   readonly stallMs?: number;
@@ -146,29 +159,38 @@ export function createLoopMeter(options: {
   readonly during?: () => readonly string[];
 }): LoopMeter {
   const { nowMs } = options;
-  const intervalMs = options.intervalMs ?? LOOP_INTERVAL_MS;
+  const monoMs = options.monoMs ?? nowMs;
+  let intervalMs = options.intervalMs ?? LOOP_INTERVAL_MS;
   const stallMs = options.stallMs ?? LOOP_STALL_MS;
   const pressure = options.io ?? ((): undefined => undefined);
   const during = options.during ?? ((): readonly string[] => []);
-  let lastTickMs = nowMs();
+  let lastTickMs = monoMs();
   let lagMs = 0;
   let maxLagMs = 0;
   let blockedMs = 0;
   let stalls = 0;
   let lastStall: LoopStall | undefined;
   let worstStall: LoopStall | undefined;
+  const window = new Float64Array(LAG_WINDOW);
+  let heard = 0;
   const observers = new Set<LoopObserver>();
   return {
     observe(observer) {
       observers.add(observer);
       return () => void observers.delete(observer);
     },
+    expect(next) {
+      intervalMs = next;
+    },
     tick() {
+      const mono = monoMs();
       const now = nowMs();
-      lagMs = Math.max(0, now - lastTickMs - intervalMs);
-      lastTickMs = now;
+      lagMs = Math.max(0, mono - lastTickMs - intervalMs);
+      lastTickMs = mono;
       maxLagMs = Math.max(maxLagMs, lagMs);
       blockedMs += lagMs;
+      window[heard % LAG_WINDOW] = lagMs;
+      heard += 1;
       for (const observer of observers) observer(lagMs, now, during);
       if (lagMs < stallMs) return;
       const reading = pressure();
@@ -188,12 +210,13 @@ export function createLoopMeter(options: {
       if (worstStall === undefined || stall.durationMs > worstStall.durationMs) worstStall = stall;
       options.onStall?.(stall);
     },
-    blockedMs: () => blockedMs + Math.max(0, nowMs() - lastTickMs - intervalMs),
+    blockedMs: () => blockedMs + Math.max(0, monoMs() - lastTickMs - intervalMs),
     view() {
       const reading = pressure();
       return {
         lagMs,
         maxLagMs,
+        p99Ms: percentile99(window.subarray(0, Math.min(heard, LAG_WINDOW))),
         stalls,
         ...(lastStall === undefined ? {} : { lastStall }),
         ...(worstStall === undefined ? {} : { worstStall }),
@@ -201,6 +224,62 @@ export function createLoopMeter(options: {
       };
     },
   };
+}
+
+/**
+ * Drives {@link LoopMeter.tick}: every {@link LOOP_INTERVAL_MS} while `busy()` (work that started lately is in flight, or the daemon booting),
+ * every {@link LOOP_IDLE_INTERVAL_MS} while it is not, so an idle daemon wakes a tenth as often as at 100 ms. `wake()` is every start of work: while slow it ticks at once (so a stall that has already happened is on the record) and goes fast without
+ * waiting out a slow period; the way back is noticed by the next fast tick. An idle stall reads coarser, and is judged against the interval in force (a late tick is late by what passed beyond it): a hold that
+ * starts partway through a 1,000 ms wait reads as about its length minus the wait left, so a hold over about a second always shows, and a shorter one may read under the stall threshold.
+ */
+export function startLoopTicks(options: {
+  readonly meter: LoopMeter;
+  readonly every: (interval: Duration, fn: () => void) => () => void;
+  readonly busy: () => boolean;
+  /** Runs after every tick (the watchdog's heartbeat). */
+  readonly onTick?: () => void;
+}): { wake(): void; stop(): void } {
+  const { meter } = options;
+  const wanted = (): number => (options.busy() ? LOOP_INTERVAL_MS : LOOP_IDLE_INTERVAL_MS);
+  let current = wanted();
+  let cancel: (() => void) | undefined;
+  let stopped = false;
+  const arm = (): void => {
+    meter.expect(current);
+    cancel = options.every(milliseconds(current), fire);
+  };
+  const retime = (): void => {
+    const next = wanted();
+    if (next === current) return;
+    cancel?.();
+    current = next;
+    arm();
+  };
+  function fire(): void {
+    meter.tick();
+    options.onTick?.();
+    retime();
+  }
+  arm();
+  return {
+    wake() {
+      if (stopped || current === LOOP_INTERVAL_MS) return;
+      meter.tick();
+      options.onTick?.();
+      retime();
+    },
+    stop() {
+      stopped = true;
+      cancel?.();
+    },
+  };
+}
+
+/** The 99th percentile of these lags (0 for none), nearest-rank. */
+function percentile99(lags: Float64Array): number {
+  if (lags.length === 0) return 0;
+  const sorted = Float64Array.from(lags).sort();
+  return sorted[Math.max(0, Math.ceil(sorted.length * 0.99) - 1)] as number;
 }
 
 /** The line a stall writes to the log: how long, and the disk's part in it. */

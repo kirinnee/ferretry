@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Runners } from '../../../../ferrets/contract/index.ts';
 import { FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -236,7 +236,7 @@ async function boot(row: Row): Promise<World> {
         ? [real('ferrets'), routesOnly(real('claude-code')), canonicalHomes(real('codex')), runnerPlugin(runner)]
         : [real('ferrets'), canonicalHomes(real('claude-code')), runnerPlugin(runner)],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     everyDirectory: true,
     spawn: spawnOf(row.program),
   });

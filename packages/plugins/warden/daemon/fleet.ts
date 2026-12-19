@@ -1,5 +1,12 @@
-import { type AskSummary, type AsksApi, SourceKeySchema } from '@ferretry/core-asks/contract';
-import type { FerretEndCause, FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { AskRow, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { findAll, QUESTION_TYPES } from './ask-reads.ts';
+import {
+  type FerretEndCause,
+  type FerretId,
+  type FerretsApi,
+  type FerretSummary,
+  recordedFamilyOfKey,
+} from '@ferretry/core-ferrets/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
   type ExchangeSend,
@@ -14,8 +21,6 @@ import {
   withBatchMembers,
   withLivenessLedger,
 } from './lib/index.ts';
-
-export const HARNESS_OF: Readonly<Record<string, 'claude' | 'codex'>> = { 'claude-code': 'claude', codex: 'codex' };
 
 interface TurnMemory {
   /** The conversation's own turn id last seen, and the ordinal the sweep counts it as. */
@@ -63,10 +68,14 @@ const FAILED_ENDS: ReadonlySet<FerretEndCause['kind']> = new Set([
   'start_failed',
 ]);
 
+// A harness that exited because its login ended (end cause `login_ended`, written by Ferrets) reads `login_ended`: NOT failed and
+// NOT terminal, so the ferret stays a subject — it is moved or parked, and never revived in place (`classifyEnd`). A ferret still
+// RUNNING on a login that ended is a subject because its LOGIN reads `ended` (`loginEndedSubjects`); `FerretSummary` has no status word.
 export const statusOf = (ferret: FerretSummary): WardenSessionStatus => {
   if (ferret.state === 'stopped' && ferret.cause !== undefined) {
     if (FAILED_ENDS.has(ferret.cause.kind)) return 'failed';
     if (ferret.cause.kind === 'completed') return 'completed';
+    if (ferret.cause.kind === 'login_ended') return 'login_ended';
   }
   switch (ferret.state) {
     case 'starting':
@@ -106,6 +115,9 @@ export function reviveEventsOf(ferret: FerretSummary | undefined): readonly Revi
       return [{ type: 'session.completed', time, data: {} }];
     case 'start_failed':
       return [{ type: 'session.failed', time, data: {} }];
+    case 'login_ended':
+      // Nothing to revive: the agent died of its sign-in, and the login's restore is what resumes it (never the journal).
+      return [];
   }
 }
 
@@ -122,6 +134,8 @@ export function wardenFleetSession(
   questionSince?: string,
 ): WardenFleetSession {
   const stoppedAt = ferret.state === 'stopped' ? ferret.stateAt : undefined;
+  // A harness the table has no family for is read as none: the auto-move leaves it alone, it is never taken for Claude.
+  const family = recordedFamilyOfKey(ferret.harness);
   return {
     // Today's mapping (`fyd.ts` wardenFleetSession), field for field from what Ferrets records: the start's own mode,
     // its label (a warden is `label === WARDEN_LABEL`), the spawn stamp's lineage and the model. Nothing is read off
@@ -138,7 +152,7 @@ export function wardenFleetSession(
       // A projection of the spawn stamp: the detector's lineage shield survives the warden being pruned first.
       ...(ferret.provenance === undefined ? {} : { wardenLineage: ferret.provenance.wardenLineage }),
       agent: ferret.runtime ?? ferret.harness,
-      ...(HARNESS_OF[ferret.harness] === undefined ? {} : { harness: HARNESS_OF[ferret.harness] }),
+      ...(family === undefined ? {} : { harness: family }),
       ...(ferret.model === undefined ? {} : { model: ferret.model }),
       // The supervision times it was started with: the liveness reflex times each ferret by its own.
       ...(ferret.nudgeAfterSeconds === undefined ? {} : { nudgeAfterSeconds: ferret.nudgeAfterSeconds }),
@@ -155,6 +169,8 @@ export function wardenFleetSession(
       turn,
       // A wait the ferret declared (`fy signal waiting`): it is parked, not stuck, so nothing nudges it for silence.
       ...(ferret.waiting === undefined || ferret.state === 'stopped' ? {} : { waiting: { ...ferret.waiting } }),
+      // Long work it declared (`fy signal working --for`): not parked, but its silence is expected until then.
+      ...(ferret.working === undefined || ferret.state === 'stopped' ? {} : { working: { ...ferret.working } }),
       ...(questionSince === undefined && ferret.state === 'working'
         ? { turnState: 'working' as const, turnStateAt: ferret.stateAt }
         : {}),
@@ -177,7 +193,7 @@ export function wardenFleetSession(
 export async function readFleet(
   ferrets: FerretsApi,
   conversation: ConversationApi,
-  asks: AsksApi,
+  asks: AsksApiV2,
   turns: TurnOrdinals,
   directoryOf: (ferret: string) => string,
 ): Promise<readonly WardenFleetSession[]> {
@@ -199,27 +215,25 @@ export async function readFleet(
   );
 }
 
-/** Asks' own source for a ferret's `fy ask`. */
-const FERRET_SOURCE = SourceKeySchema.parse('ferret');
-
-/** A ferret's own ask that wants an answer: not a notice, not a card. */
-const isQuestion = (ask: AskSummary): boolean => ask.kind !== 'notice' && ask.kind !== 'task';
+/** A ferret's own ask that wants an answer: raised by a ferret, and not a notice or a task. */
+const isQuestion = (ask: AskRow): boolean => ask.raisedBy === 'agent';
 
 /**
  * Whether one ferret has a question of its own open (today's `pendingQuestion`). An Asks that cannot be read throws:
  * the caller is a refusal check, and an unknown answer must not read as "no question".
  */
-export async function hasOpenQuestion(asks: AsksApi, ferret: FerretId): Promise<boolean> {
-  return (await asks.open({ source: FERRET_SOURCE, ferret, state: 'open' })).some(isQuestion);
+export async function hasOpenQuestion(asks: AsksApiV2, ferret: FerretId): Promise<boolean> {
+  const open = await findAll(asks, { in: `ferret:${ferret}`, state: ['open'], type: [...QUESTION_TYPES] });
+  return open.some(ask => isQuestion(ask) && ask.from === ferret);
 }
 
 /** The oldest open question each ferret has raised itself (a ferret's own ask that wants an answer, not a notice). */
-async function openQuestions(asks: AsksApi): Promise<ReadonlyMap<string, string>> {
+async function openQuestions(asks: AsksApiV2): Promise<ReadonlyMap<string, string>> {
   const since = new Map<string, string>();
   try {
-    for (const ask of await asks.open({ source: FERRET_SOURCE, state: 'open' }))
-      if (ask.ferret !== undefined && isQuestion(ask) && (since.get(ask.ferret) ?? '\uffff') > ask.raisedAt)
-        since.set(ask.ferret, ask.raisedAt);
+    for (const ask of await findAll(asks, { in: 'machine', state: ['open'], type: [...QUESTION_TYPES] }))
+      if (ask.from !== undefined && isQuestion(ask) && (since.get(ask.from) ?? '￿') > ask.at)
+        since.set(ask.from, ask.at);
   } catch {
     // Asks unreadable: no ferret is thought to be waiting, which is the quiet reading.
   }
@@ -289,7 +303,8 @@ export function withLiveness(
 
 /**
  * The ferrets the liveness monitor may look at (today's `targets`): every ferret the sweep reads, wardens excluded.
- * A ferret that declared a wait is parked, and each is timed by its own `nudgeAfterSeconds` / `killAfterSeconds`, both
+ * A ferret that declared a wait is parked, one that declared long work (`workingUntil`) is held back until then,
+ * and each is timed by its own `nudgeAfterSeconds` / `killAfterSeconds`, both
  * read from Ferrets' summary (the defaults apply where it names none).
  */
 export function livenessTargets(fleet: readonly WardenFleetSession[]): readonly LivenessTarget[] {
@@ -301,6 +316,7 @@ export function livenessTargets(fleet: readonly WardenFleetSession[]): readonly 
       turn: session.turn ?? 0,
       mode: session.config.mode,
       waiting: session.state.waiting !== undefined,
+      ...(session.state.working === undefined ? {} : { workingUntil: session.state.working.until }),
       ...(session.state.turnState === undefined ? {} : { turnState: session.state.turnState }),
       ...(session.config.nudgeAfterSeconds === undefined
         ? {}
@@ -323,6 +339,25 @@ export async function transcriptDigest(conversation: ConversationApi, ferret: Fe
   if (conversation.transcriptLog === undefined) return undefined;
   const tail = await conversation.transcriptLog(ferret, { limit: LIVENESS_TAIL_EVENTS }).catch(() => undefined);
   return tail?.ok === true ? textFingerprint(tail.value.log) : undefined;
+}
+
+/**
+ * What the MODEL has written, from the transcript's structured tail by AUTHOR: when its newest assistant message or tool call
+ * was written. The Warden's own message and the harness's "Request interrupted" echo are user-role events and are never read as
+ * the ferret answering. Total: a tail that cannot be read, is empty, or whose newest model event carries no instant is
+ * `undefined` — no evidence either way, and never counted as silence. A tail with no model event at all is `{}`.
+ */
+export async function modelEvidence(
+  conversation: ConversationApi,
+  ferret: FerretId,
+): Promise<{ readonly at?: string } | undefined> {
+  const tail = await conversation.transcriptEvents(ferret, { limit: LIVENESS_TAIL_EVENTS }).catch(() => undefined);
+  if (tail?.ok !== true || tail.value.events.length === 0) return undefined;
+  const newest = tail.value.events.findLast(
+    event => event.role === 'assistant' && (event.kind === 'message' || event.kind === 'tool-call'),
+  );
+  if (newest === undefined) return {};
+  return newest.timestamp === undefined ? undefined : { at: newest.timestamp };
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { AgendaGate, AgendaGateOption } from '../../../../daemon/lib/protocol/agenda.ts';
+import type { AgendaGate, AgendaGateOption } from '../../../../contract/snapshot/agenda.ts';
 import {
   GATE_GOOD_LABEL,
   gateAskLine,

@@ -17,11 +17,23 @@ import type { AuditEvent } from '../shell-grants.ts';
 /** One record as `GET /v1/audit` answers it (Gate's view omits the stored `format`). */
 type AuditRecord = AuditView['records'][number];
 
+/** What a plugin's own kinds are called to a person (the Claude connector's: `packages/plugins/connector`). */
+const PLUGIN_AUDIT_EVENT_WORDS: Readonly<Record<string, string>> = {
+  'connector.client-registered': 'A Claude connector client registered',
+  'connector.grant-approved': 'A Claude connector sign-in was approved',
+  'connector.grant-denied': 'A Claude connector sign-in was turned down',
+  'connector.grant-revoked': 'A Claude connector grant was ended',
+  'connector.refresh-reused': 'A used Claude connector refresh token was presented again, so its grant was ended',
+  'connector.tool': 'A Claude connector tool was called',
+};
+
 /** Every event the log can hold, as a sentence. Closed over the wire’s own list, so a new kind fails typecheck here. */
 export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   'device.paired': 'A device was paired',
   'device.revoked': 'A device was removed',
   'device.expired': 'A device’s access expired',
+  'worker.registered': 'A worker machine was registered',
+  'worker.revoked': 'A worker machine was removed',
   'device.key-rotated': 'A device’s key was replaced',
   'pairing.code-minted': 'A pairing code was made',
   'pairing.code-revoked': 'A pairing code was withdrawn',
@@ -31,6 +43,7 @@ export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   // thing had been tried.
   'step-up.succeeded': 'Passkey confirmation passed',
   'step-up.failed': 'Passkey confirmation failed',
+  'step-up.skipped': 'A test build skipped the passkey',
   'passkey.registered': 'A passkey was added',
   'terminal.opened': 'A terminal was opened',
   'terminal.closed': 'A finished ferret’s terminals were closed',
@@ -89,6 +102,10 @@ export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   'phone-approval.settled': 'A sign-in to approve on your phone ended',
 };
 
+/** A sentence for any event the log holds: a core kind, a plugin's own kind, or (unknown to this build) its raw name. */
+export const auditEventWords = (event: string): string =>
+  (AUDIT_EVENT_WORDS as Readonly<Record<string, string>>)[event] ?? PLUGIN_AUDIT_EVENT_WORDS[event] ?? event;
+
 /**
  * The devices whose PAIRING a list of records shows: what the Security panel may mark as seen.
  *
@@ -113,6 +130,7 @@ export const SECURITY_LOG_EMPTY = 'Nothing has happened yet.';
  */
 export function auditActorWords(actor: AuditActor): string {
   if (actor.kind === 'host') return 'this computer';
+  if (actor.kind === 'connector') return 'a remote MCP connector';
   if (actor.kind === 'warden') return 'a supervising agent';
   // Somebody presenting a pairing code from a device that is not paired: only ever on a refusal.
   if (actor.kind === 'anonymous') return 'someone who is not paired';
@@ -168,6 +186,7 @@ const CAPABILITY_WORDS = {
   pairing: 'device pairing',
   secrets: 'secrets',
   sharing: 'sharing',
+  device: 'phone screens',
 } as const;
 
 /** `fleet.use,terminal.configure` → "agent fleet (use), session terminals (configure)". */

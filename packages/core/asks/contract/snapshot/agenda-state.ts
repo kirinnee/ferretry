@@ -6,7 +6,7 @@
  * - `needs-you`: it waits on the owner. It notifies, and it is in the Needs-you queue (`needsYouQueue`).
  * - `resting`: it waits on work, and it is quiet. `waiting-on-ferret`: the owner replied or answered, and it is
  *   the ferret's turn; the Warden nudges a ferret that stays silent (`AGENDA_REST_NUDGE_MS`). `working`: the
- *   ferret took it on (`fy agenda rest --why`) and asks nothing yet; nobody nudges it.
+ *   ferret took it on (an older `rest` verb; 5.0 has none) and asks nothing yet; nobody nudges it.
  * - `snoozed`: the owner put it away until a time.
  * - `done`: closed — by the ferret, or by the owner's explicit done or dismiss. An answer never closes an item.
  *
@@ -25,7 +25,7 @@ import { InstantSchema, PositiveIntegerSchema } from './common.ts';
 export const AgendaRestSubStateSchema = z.enum(['waiting-on-ferret', 'working']);
 export type AgendaRestSubState = z.infer<typeof AgendaRestSubStateSchema>;
 
-/** The longest line a ferret says it is working on (`fy agenda rest --why`). */
+/** The longest line a ferret says it is working on (an older `agenda rest --why`; 5.0 has no such verb). */
 export const MAX_AGENDA_REST_WHY_LENGTH = 1_024;
 
 /**

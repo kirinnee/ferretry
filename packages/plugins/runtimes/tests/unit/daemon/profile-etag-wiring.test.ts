@@ -61,16 +61,20 @@ async function realWorld(world: FleetWorld) {
     paths: { home: () => world.person, which: async () => undefined },
     clock: { nowMs: () => 1_000, after: () => () => undefined },
     log: { warn: () => undefined },
+    state: { read: async () => ({ ok: true, value: undefined }), update: async () => ({ ok: true, value: undefined }) },
     identity: { daemonId: 'fy_daemon_testid', daemonName: 'work-mac' },
     config: port,
-  } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity'> & {
+  } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity' | 'state'> & {
     config: Pick<KernelPorts['config'], 'writeAll' | 'collection' | 'file' | 'etag'>;
   };
   const assembly = fileAssembly({ kernel, needs, hooks: { provider: () => 'unavailable' } }, new FleetPublication());
   /** Runs right after an etag is answered and before its caller reads the value: the window an edit can land in. */
   const hooks: { afterEtag?: (name: string) => Promise<void>; beforeWrite?: () => Promise<void> } = {};
   const api: Pick<RuntimesApi, 'profiles' | 'changeProfileLayers'> = createProfileLayers({
-    runtimes: () => port.collection(RUNTIME_ITEMS as never),
+    effective: () => ({
+      runtimes: port.collection(RUNTIME_ITEMS as never),
+      profiles: port.collection(PROFILE_ITEMS as never),
+    }),
     profiles: () => port.collection(PROFILE_ITEMS as never),
     etag: async name => {
       const answered = await assembly.profileEtag(name);

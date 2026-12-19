@@ -14,6 +14,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { paneEnvironment } from '../../../../daemon/lib/ferrets/pane-env.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * What a plugin may give THIS pane (`pane-env` launch parts, r9 B4): plain variables, judged by name. A name the launch
@@ -62,7 +63,7 @@ function fixture(sources: readonly LaunchPartSource[], searchPath?: string) {
         return ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { asked, runner, service: new FerretsService(registry, tokens, ports) };
 }
@@ -71,7 +72,7 @@ describe('a pane-env launch part', () => {
   test('its variables reach the ferret’s environment, and the ferret’s own identity still wins', async () => {
     const f = fixture([
       answering([
-        pane({ SSH_AUTH_SOCK: '/run/fy/gha_1.sock', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name' }),
+        pane({ SSH_AUTH_SOCK: '/run/fy/github-1.sock', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name' }),
         pane({ GIT_CONFIG_VALUE_0: 'Octo' }, 'other'),
       ]),
     ]);
@@ -81,7 +82,7 @@ describe('a pane-env launch part', () => {
     expect(started.ok).toBe(true);
     expect(f.asked).toHaveLength(1);
     expect(f.asked[0]).toMatchObject({
-      SSH_AUTH_SOCK: '/run/fy/gha_1.sock',
+      SSH_AUTH_SOCK: '/run/fy/github-1.sock',
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'user.name',
       GIT_CONFIG_VALUE_0: 'Octo',

@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -45,7 +45,7 @@ async function host(
     fakes: {
       vault: new FakeVault(),
       sealed: new FakeSealedDocuments(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       gate: { audit: async (entry: AuditDraft) => void audits.push(entry) },
     },
   });
@@ -161,7 +161,7 @@ async function placedHost(placed: Placed, gate?: StandInAdmission) {
     fakes: {
       vault: placed.vault ?? new FakeVault(),
       sealed: new FakeSealedDocuments(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       gate: { audit: async (_entry: AuditDraft) => undefined },
     },
   });
@@ -283,7 +283,6 @@ it('I184 a project default orders a sign-in by the project the Board names and P
       ferrets,
       board,
       projects,
-      config: { 'accounts.yaml': { projects: { p1: { 'example.com': 'TWO' } } } },
     },
     new StandInAdmission(() => who),
   );
@@ -301,6 +300,8 @@ it('I184 a project default orders a sign-in by the project the Board names and P
         ).status,
       ).toBe(200);
     }
+    // Seeded after the accounts exist: creating TWO clears any line that named that handle before.
+    h.setConfig('accounts.yaml', { projects: { p1: { 'example.com': 'TWO' } } });
     // The project is read from the credential-derived ferret, never from a field it sends.
     const hintAs = async (id: string) => {
       who = ferretStanding(id as never);
@@ -383,7 +384,10 @@ it('S102 factor changes are recorded once by Gate as secrets.changed by account 
 /** Two sign-ins for example.com, then the hint a ferret gets: which account (if any) is the default, and why. */
 async function defaultsFor(placed: Placed, ferretId: string): Promise<{ account: string; by: string }[]> {
   let who: ReturnType<typeof ownerStanding> = ownerStanding();
-  const h = await placedHost(placed, new StandInAdmission(() => who));
+  // The lines are seeded AFTER the accounts exist: a new handle never inherits a line that already named it, so a line
+  // written first would (rightly) be cleared when its account is created.
+  const { config, ...withoutConfig } = placed;
+  const h = await placedHost(withoutConfig, new StandInAdmission(() => who));
   try {
     for (const id of ['ONE', 'TWO']) {
       expect(
@@ -398,6 +402,7 @@ async function defaultsFor(placed: Placed, ferretId: string): Promise<{ account:
         ).status,
       ).toBe(200);
     }
+    for (const [file, value] of Object.entries(config ?? {})) h.setConfig(file, value);
     who = ferretStanding(ferretId as never);
     const hint = await h.request('GET', '/v1/accounts/hint', { query: { site: 'example.com' }, as: ferret(ferretId) });
     expect(hint.status).toBe(200);

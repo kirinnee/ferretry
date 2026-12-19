@@ -1,12 +1,11 @@
-import { PromptAskRefSchema } from '../../contract/index.ts';
-import { PromptAsks } from '../prompts/adapters/prompt-asks.ts';
+import { PromptAsks, type PromptRoster } from '../prompts/adapters/prompt-asks.ts';
 import { StatePromptRecords } from '../prompts/adapters/state-prompt-records.ts';
 import type { PromptRead } from '../prompts/lib/prompt-wait.ts';
 import { parseSessionId } from '../seams/ferret-id.ts';
 import type { ConversationFeature } from './types.ts';
 
 /**
- * The Agenda's card for a ferret parked on a permission prompt or a dialog (Asks' source `prompt`). The questions
+ * The Agenda's card for a ferret parked on a permission prompt or a dialog (a task raised under `prompt:<entry>`). The questions
  * feature's 2 s watch calls `f.late.prompts.sweep` once per tick, between the Agenda's reconcile and the
  * question look, so the one cadence keeps its order.
  */
@@ -27,10 +26,21 @@ export default {
       changed: ferret => promptAsks.changed(ferret),
       // A pane is read only for a ferret Ferrets reported changed, one owed a card, or once after boot: never every tick.
       sweep: async () => {
-        await ferrets.list().then(
+        // The live ferrets, plus the stopped ones that still owe a task (so a stop still closes it); never every ended one.
+        const sweepRoster = async (): Promise<readonly PromptRoster[]> => {
+          const live = (await ferrets.list({ live: true })).map(ferret => ({ id: ferret.id, state: ferret.state }));
+          const known = new Set<string>(live.map(ferret => ferret.id));
+          const owed = (await promptAsks.owed()).filter(id => !known.has(id));
+          const ended = await Promise.all(owed.map(async id => await ferrets.get(parseSessionId(id))));
+          return [
+            ...live,
+            ...ended.flatMap(ferret => (ferret === undefined ? [] : [{ id: ferret.id, state: ferret.state }])),
+          ];
+        };
+        await sweepRoster().then(
           async roster => {
             promptRosterFailing = false;
-            await promptAsks.sweep(roster.map(ferret => ({ id: ferret.id, state: ferret.state })));
+            await promptAsks.sweep(roster);
           },
           error => {
             if (!promptRosterFailing)
@@ -40,9 +50,7 @@ export default {
         );
       },
     };
-    return {
-      // A ferret parked on a permission prompt or a dialog is a card the owner cannot answer here: the console does.
-      hooks: () => ({ 'ask.sources:prompt': { schema: PromptAskRefSchema, title: 'Prompt', form: false } }),
-    };
+    // A ferret parked on a permission prompt or a dialog is a card the owner cannot answer here: the console does.
+    return {};
   },
 } satisfies ConversationFeature;

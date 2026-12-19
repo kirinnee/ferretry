@@ -5,8 +5,7 @@ import {
   type SendCancelEffect,
   type SendDisposition,
 } from '../../../contract/index.ts';
-import type { ClockPort, SerialExecutor } from '../../../contract/index.ts';
-import type { SessionId } from '../../../contract/index.ts';
+import type { ClockPort, SerialExecutor, SessionId, SessionSendSettings } from '../../../contract/index.ts';
 import {
   authorizeSend,
   endsPeerWait,
@@ -22,18 +21,18 @@ import {
   turnInstruction,
   typedIntoBusyPane,
 } from '../../../contract/index.ts';
-import type { SessionSendSettings } from '../../../contract/index.ts';
 import {
-  retractedPointer,
+  retractedText,
   sameComposerText,
   showsOwnText,
   strandablePointer,
   strandableText,
   strandedSend,
 } from '../../../contract/index.ts';
-import type { SendRetractionProof } from '../../../contract/index.ts';
-import { isOpenSend } from '../../../contract/index.ts';
-import { type LedgerPath as SendPath, type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import { heldForTyping, isOpenSend, type SendRetractionProof } from '../../../contract/index.ts';
+import type { SendInterruptCauses } from '../../../contract/index.ts';
+import * as takenBack from './taken-back.ts';
+import type { LedgerPath as SendPath, LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   type ComposerDraftAction,
   type ComposerDraftOutcome,
@@ -93,6 +92,8 @@ export interface SessionSendPorts {
    * recalled by a person. Without it no delivered send is ever pressed.
    */
   readonly retraction?: SendRetractionProof | undefined;
+  /** Who stopped the turn a delivered send was rewound by (`taken-back.ts`); without it no rewound words are pressed. */
+  readonly interruptCauses?: SendInterruptCauses | undefined;
 }
 
 /** One ferret's message inside a combined delivery (`SendMessageRequest.parts`). */
@@ -400,6 +401,7 @@ export class SessionSendService {
     return await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined) throw new SendRefused(`session ${id} has no send ${sendId}`);
+      if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered') throw new SendRefused(`send ${sendId} is already delivered`);
       // A PERSON may only retry what the daemon proved absent (or force an unconfirmed one); an open
       // send is the tracker's alone to retype, because only the tracker has just proven it absent.
@@ -430,6 +432,8 @@ export class SessionSendService {
           `session ${id} is still starting; its agent is holding an earlier message until startup ends, so send ${sendId} is not typed yet`,
           'busy',
         );
+      const sender = options.by === 'person' ? 'human' : (current.senderKind ?? 'daemon');
+      if (heldForTyping(observed, sender)) throw new SendRetypeWithheld(`a person is typing in session ${id}`, 'busy');
       const text = current.matchText ?? current.message;
       // EVERY retry is checked against the pane, the daemon's as well as a person's: a message still
       // typed in the composer, or held in the harness's queue, is not lost, and retyping it would be the
@@ -505,21 +509,57 @@ export class SessionSendService {
         ...(midTurn ? { busyTyped: true } : {}),
       });
       if (next === undefined) throw new SendRefused(`send ${sendId} could not be re-attempted`);
-      await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
+      // Said once something WAS attempted, never before it: a retype the pane refused before its first key typed
+      // nothing and is not a retry (a round that withholds every time would otherwise read as one retry per round).
+      const attempted = async (): Promise<void> =>
+        await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
       try {
         if (routing === 'idle') {
-          await this.ports.terminal.deliver(id, text);
-          return next;
+          try {
+            await this.ports.terminal.deliver(id, text, sender);
+            await attempted();
+            return next;
+          } catch (error) {
+            // A harness that takes messages through its own queue (Codex) answers `deliver` BUSY for every message, idle
+            // or not, typing and handing nothing — so a retry that stopped here would never go out, round after round.
+            // A send NOTHING was ever typed for (`untyped`: no copy anywhere) then takes the road a first send takes at
+            // that answer (`deliverOrQueue`): the harness's own queue, once. It is NEVER taken by a send that already
+            // went anywhere: a message handed to a harness's queue is invisible until it lands, so no look can prove it
+            // absent, and queueing it again is the second copy. Nor by a body that would ride the queue as a pointer to a
+            // file the ledger does not name (the tracker could not prove that copy).
+            if (
+              !(error instanceof SendPaneNotReady) ||
+              error.why !== 'busy' ||
+              current.untyped !== true ||
+              midTurn ||
+              isFileBackedQueue(text, this.settings)
+            )
+              throw error;
+          }
+          // Marked BEFORE the keys, as a first send's queue is: from here on the guard above and the tracker know it went to
+          // a queue, whatever the attempt's own answer is.
+          const marked = (await this.ports.ledger.settle(id, sendId, { busyTyped: true })) ?? next;
+          const outcome = await this.ports.terminal.queue(id, text, sender);
+          await attempted();
+          return (await this.queued(id, marked, outcome)) ?? marked;
         }
-        return (await this.queued(id, next, await this.ports.terminal.queue(id, text))) ?? next;
+        const outcome = await this.ports.terminal.queue(id, text, sender);
+        await attempted();
+        return (await this.queued(id, next, outcome)) ?? next;
       } catch (error) {
-        if (error instanceof SendLandingUnconfirmed) throw await this.unconfirmed(id, next);
+        if (error instanceof SendLandingUnconfirmed) {
+          await attempted();
+          throw await this.unconfirmed(id, next);
+        }
         if (
           !(error instanceof SendComposerOccupied) &&
           !(error instanceof SendComposerUnreadable) &&
           !(error instanceof SendPaneNotReady)
-        )
+        ) {
+          // Unclassified: keys may have gone, so it counts as attempted, and what failed is what is thrown.
+          await attempted().catch(() => undefined);
           throw error;
+        }
         // Nothing was typed, so the record goes back to exactly what it said before this attempt.
         await this.ports.ledger.settle(id, sendId, restorable(current));
         if (error instanceof SendComposerOccupied) throw composerOccupiedRefusal(error.draft);
@@ -978,11 +1018,14 @@ export class SessionSendService {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined || current.fate === 'withdrawn')
         throw new SendRefused(`session ${id} has no send ${sendId}`);
+      if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered' || current.fate === 'cancelled')
         throw new SendRefused(`send ${sendId} is ${current.fate}; there is nothing to submit`);
       // THE ONE GUARD for every caller (the route, the Warden's port, a composer act): an Enter is a key, and only a
       // person's Retry may press one for a send the update left unconfirmed. Refused before the pane is even read.
       if (isUpdateUnconfirmed(current)) throw updateUnconfirmedRefusal(sendId);
+      // The same refusal a normal send gets (`authorizeSend`): with a structured question open, an Enter answers it.
+      authorizeSend(await this.require(id), []);
       // Codex parks a submission made during its startup and has already accepted it: the composer shows the
       // text, but Enter is not ours to press (the terminal refuses too; this says why).
       this.refuseWhileParked(id, await this.ports.terminal.observe(id));
@@ -1012,7 +1055,7 @@ export class SessionSendService {
       if (current === undefined) return undefined;
       // The tracker watches open sends only; a delivered pointer the harness took back is the Warden's, the
       // queue's and the next send's to finish (&B153), never a nudge's.
-      if (current.fate === 'delivered') return current;
+      if (current.fate === 'delivered' || current.passive === true) return current;
       const outcome = await this.enterOwnText(id, current, 'daemon', STRANDED_ENTER_LIMIT);
       return outcome.record;
     });
@@ -1038,10 +1081,12 @@ export class SessionSendService {
   > {
     const result = await this.ports.serial.run(id, async () => {
       const pane = await this.ports.terminal.observe(id);
+      await this.noteRewinds(id, pane);
       if (pane.draft === undefined) return { kind: 'clear' as const };
       const stranded = strandedSend(pane.draft, await this.ports.ledger.list(id));
       // A delivered pointer nothing proves the harness took back is a person's to deal with (&B153): a recall.
-      if (stranded === undefined || !(await this.ours(id, stranded))) return { kind: 'foreign' as const };
+      if (stranded === undefined || !(await takenBack.oursInTheBox(this.ports, id, stranded)))
+        return { kind: 'foreign' as const };
       const outcome = await this.enterOwnText(id, stranded, 'queue', STRANDED_ENTER_LIMIT, pane);
       return outcome.outcome === 'submitted'
         ? { kind: 'clear' as const }
@@ -1059,8 +1104,9 @@ export class SessionSendService {
   async resubmitStuck(id: SessionId, sendId: string): Promise<StrandedEnterOutcome> {
     const outcome = await this.ports.serial.run(id, async (): Promise<StrandedEnterOutcome> => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
-      if (current === undefined) return 'refused';
+      if (current === undefined || current.passive === true) return 'refused';
       const pane = await this.ports.terminal.observe(id);
+      await this.noteRewinds(id, pane);
       if (this.finishable(pane) && pane.draft === undefined) return 'absent';
       return (await this.enterOwnText(id, current, 'warden', STRANDED_ENTER_LIMIT + 1, pane)).outcome;
     });
@@ -1070,9 +1116,9 @@ export class SessionSendService {
 
   /**
    * One verified Enter for a send's own text left typed in the composer, under the caller's lock. Refused —
-   * nothing pressed — unless the send can still be stranded, the pane is idle and undialogued, the
-   * composer holds EXACTLY this send's text, and the send has Enters left under `limit`. `observed` is a
-   * frame the caller read under the same lock, so the pane is not captured twice for one decision.
+   * nothing pressed or counted — unless the send can still be stranded, the pane is idle, undialogued, nobody typing
+   * in it (the typing hold), the composer holds EXACTLY this send's text, and the send has Enters left under `limit`.
+   * `observed` is a frame the caller read under the same lock, so the pane is not captured twice for one decision.
    */
   private async enterOwnText(
     id: SessionId,
@@ -1083,21 +1129,37 @@ export class SessionSendService {
   ): Promise<{ readonly outcome: StrandedEnterOutcome; readonly record: SendRecord }> {
     // A send the update left unconfirmed is a person's to retry: no automatic Enter is pressed for it, and no Enter
     // here is consent to resend it (`isUpdateUnconfirmed`).
-    if (isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
+    if (record.passive === true || isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
+    // The same refusal a normal send gets (`authorizeSend`): an open structured question is a form, and an Enter there
+    // answers it for the person. Refused before the pane is read; the pane's own form check is the second line.
+    if (await this.sendRefusedByPolicy(id)) return { outcome: 'refused', record };
     const records = await this.ports.ledger.list(id);
     const text = strandableText(record, records);
-    if (text === undefined || (record.submitNudges ?? 0) >= limit) return { outcome: 'refused', record };
-    const pane = observed ?? (await this.ports.terminal.observe(id));
-    if (!this.finishable(pane) || pane.draft === undefined || !showsOwnText(pane.draft, text))
+    const retracted = record.fate === 'delivered';
+    // Taken-back text counts its repairs apart (`taken-back.ts`): the Enters an earlier attempt needed do not spend them.
+    if (text === undefined || (!retracted && (record.submitNudges ?? 0) >= limit))
       return { outcome: 'refused', record };
+    const pane = observed ?? (await this.ports.terminal.observe(id));
+    const draft = !this.finishable(pane) || heldForTyping(pane, 'daemon') ? undefined : pane.draft;
+    if (draft === undefined || !showsOwnText(draft, text)) return { outcome: 'refused', record };
     // The same uniqueness every caller gets: when another unsettled send could equally be what the box holds
     // (two pastes whose placeholders read alike), neither is provably this one, and nothing is pressed.
-    if (strandedSend(pane.draft, records)?.sendId !== record.sendId) return { outcome: 'refused', record };
-    if (!(await this.provablyStranded(id, record))) return { outcome: 'refused', record };
-    // A taken-back pointer is pressed only when the box is the WHOLE pointer — never a clipped or edited drawing of it.
-    if (record.fate === 'delivered' && !sameComposerText(pane.draft, text)) return { outcome: 'refused', record };
-    const counted = await this.ports.ledger.settle(id, record.sendId, { submitNudges: (record.submitNudges ?? 0) + 1 });
+    if (strandedSend(draft, records)?.sendId !== record.sendId) return { outcome: 'refused', record };
+    if (!(await takenBack.provablyStranded(this.ports, id, record))) return { outcome: 'refused', record };
+    if (retracted && !takenBack.showsWholeTakenBack(draft, text)) return { outcome: 'refused', record };
+    const counted = await this.ports.ledger.settle(id, record.sendId, takenBack.countedEnter(record));
     return await this.finishStranded(await this.require(id), counted ?? record, by);
+  }
+
+  /** Whether `authorizeSend` would refuse a send to this session now (a held structured question, a quarantine). */
+  private async sendRefusedByPolicy(id: SessionId): Promise<boolean> {
+    try {
+      authorizeSend(await this.require(id), []);
+      return false;
+    } catch (error) {
+      if (error instanceof SendRefused) return true;
+      throw error;
+    }
   }
 
   /**
@@ -1167,6 +1229,7 @@ export class SessionSendService {
     pane: SendPaneObservation,
     except?: string,
   ): Promise<{ readonly target: SendTarget; readonly pane: SendPaneObservation }> {
+    await this.noteRewinds(target.id, pane);
     if (pane.draft === undefined) return { target, pane };
     const draft = pane.draft;
     const records = (await this.ports.ledger.list(target.id)).filter(record => record.sendId !== except);
@@ -1188,6 +1251,18 @@ export class SessionSendService {
     if (pane.startupParked === true) throw startupParkedPending(id);
   }
 
+  /**
+   * Records what this look at the box proves about rewound text (`rewindMarks`), under the caller's lock and before any
+   * decision reads the ledger: a rewind SEEN, or one that has since left the prompt and is CLEARED for good (review of
+   * PR 3357, fix 2). Only an idle, undialogued pane is read — a busy or dialogued one may not draw the composer at all —
+   * and a look that read neither words nor a ready prompt (a failed capture) clears nothing (fix 3).
+   */
+  private async noteRewinds(id: SessionId, pane: SendPaneObservation): Promise<void> {
+    if (!this.finishable(pane)) return;
+    for (const mark of takenBack.rewindMarks(pane, await this.ports.ledger.list(id)))
+      await this.ports.ledger.settle(id, mark.sendId, { rewind: mark.rewind });
+  }
+
   /** A pane where Enter submits the composer: alive, not mid-turn, not parked on a dialog, and not holding a submission until startup ends. */
   private finishable(pane: SendPaneObservation): boolean {
     return (
@@ -1202,86 +1277,45 @@ export class SessionSendService {
     by: 'send' | 'daemon' | 'queue' | 'warden',
   ): Promise<{ readonly outcome: ComposerSubmitOutcome; readonly record: SendRecord }> {
     const retracted = record.fate === 'delivered';
-    const outcome = await this.ports.terminal.submitComposer(target.id, record.matchText ?? record.message, retracted);
+    const text = record.matchText ?? record.message;
+    const pressedAt = this.ports.clock.now(); // BEFORE the key: its user record can be written before the press returns
+    const outcome = await this.ports.terminal.submitComposer(target.id, text, retracted, 'daemon');
     await this.ports.repository.journal(target.id, 'control.send_resubmitted', {
       sendId: record.sendId,
       outcome,
       by,
       reason: retracted
-        ? 'pointer taken back into the composer by the harness'
+        ? 'taken back into the composer by the harness'
         : strandablePointer(record) === undefined
           ? 'typed but not submitted'
           : 'pointer typed but not submitted',
     });
     if (outcome !== 'submitted') return { outcome, record };
-    return {
-      outcome,
-      record: retracted ? await this.reopenedRetraction(target.id, record) : await this.entered(target, record),
-    };
-  }
-
-  /**
-   * &B153: a delivered pointer the harness took back, Entered again, is OPEN again: its delivery was the user record
-   * the harness rewound, and only the record this Enter writes can prove it now. Left `delivered` on the old record,
-   * it would read "never answered" for good — the new turn answers the NEW record — and a person's later Up-arrow
-   * recall of it would qualify for another press.
-   *
-   * The old evidence STAYS on the record while it is open: every key on the ledger is claimed, so the tracker can
-   * only settle it on a new user record, never on the rewound one again. Its turn is not started again (it already
-   * was), and the attempt clock restarts now, like any Enter that took.
-   */
-  private async reopenedRetraction(id: SessionId, record: SendRecord): Promise<SendRecord> {
-    const settled = await this.ports.ledger.settle(id, record.sendId, {
-      fate: 'accepted',
-      fateAt: undefined,
-      typedNotSent: undefined,
-      deadlineAt: undefined,
-      attemptAt: this.ports.clock.now(),
-    });
-    return settled ?? record;
-  }
-
-  /**
-   * Whether a send the box holds may be finished by the daemon: any unsettled send of ours, and a DELIVERED pointer
-   * only when the transcript proves its user record was never answered — the harness took it back (&B153). A
-   * delivered pointer that was answered and sits there again was put there by a person (a history recall), and an
-   * unprovable one is treated the same: nothing is pressed.
-   */
-  private async provablyStranded(id: SessionId, record: SendRecord): Promise<boolean> {
-    // A repaired retraction the tracker has not yet settled on its new user record is OPEN WITH EVIDENCE — no other
-    // send ever is (`reopenedRetraction`). Nothing proves the box's text is still ours then, so no path presses it.
-    if (record.evidence !== undefined && record.fate !== 'delivered') return false;
-    if (record.fate !== 'delivered') return true;
-    // ONE repair per send: a pointer pressed once already and taken back again is escalated, never pressed again.
-    // Its earlier user records are no longer on the ledger, so a later recall could otherwise lean on a stale one.
-    return (record.submitNudges ?? 0) === 0 && (await this.ours(id, record));
-  }
-
-  /**
-   * Whether the box's text is provably a send of ours at all: any unsettled one, or a delivered pointer the transcript
-   * proves was never answered (&B153). Ours is not the same as pressable — see {@link provablyStranded}.
-   */
-  private async ours(id: SessionId, record: SendRecord): Promise<boolean> {
-    if (record.fate !== 'delivered') return true;
-    const proof = this.ports.retraction;
-    return proof !== undefined && (await proof.unanswered(id, record).catch(() => false));
+    // Taken-back text is OPEN again, settled only by a user record written after this press (`reopenedRetraction`).
+    const after = retracted
+      ? await takenBack.reopenedRetraction(this.ports, target.id, record, pressedAt)
+      : await this.entered(target, record);
+    return { outcome, record: after };
   }
 
   /**
    * &B153: the delivered pointer of this session that the harness has put back in its composer, if an idle,
-   * undialogued pane shows exactly that (`retractedPointer`) — for the Warden's input-stuck sweep, which
+   * undialogued pane shows exactly that (`retractedText`) — for the Warden's input-stuck sweep, which
    * otherwise only sees sends the tracker still watches. Reads the pane; presses nothing.
    */
   async retractedDraft(id: SessionId): Promise<string | undefined> {
     return await this.ports.serial.run(id, async () => {
-      const records = await this.ports.ledger.list(id);
-      if (!records.some(record => retractedPointer(record, records) !== undefined)) return undefined;
+      const before = await this.ports.ledger.list(id);
+      if (!before.some(record => retractedText(record, before) !== undefined)) return undefined;
       const pane = await this.ports.terminal.observe(id);
+      await this.noteRewinds(id, pane);
       if (!this.finishable(pane) || pane.draft === undefined) return undefined;
-      const stranded = strandedSend(pane.draft, records);
+      const stranded = strandedSend(pane.draft, await this.ports.ledger.list(id));
       // Flagged when provably ours, so one already repaired once is still reported and the Warden escalates it —
       // `resubmitStuck` refuses to press it again (`provablyStranded`).
-      return stranded?.fate === 'delivered' && (await this.ours(id, stranded)) ? stranded.sendId : undefined;
+      return stranded?.fate === 'delivered' && (await takenBack.oursInTheBox(this.ports, id, stranded))
+        ? stranded.sendId
+        : undefined;
     });
   }
 

@@ -3,9 +3,12 @@
  * machine whose tabs are the real declarations of every shipped plugin; no daemon.
  *
  *  - SETTINGS lists its tabs under titled groups (v4 parity), and reaches This device from the page itself;
- *  - THIS DEVICE links back to the daemon's Settings;
+ *  - THIS DEVICE is a section INSIDE a machine's Settings (`/d/<daemon>/settings/device`, the same list and layout), and the
+ *    old bare `/settings` bookmark on a paired device opens that section;
+ *  - NO PAINTED FADE sits on the list or behind its first label (computed style, so a restored fade fails here, not only on a
+ *    screenshot);
  *
- * Set `FY_SETTINGS_SHELL_SHOTS_DIR` to keep `<viewport>-<case>.png` (desktop 1280 and phone 390, light and dark).
+ * Set `FY_SETTINGS_SHELL_SHOTS_DIR` to keep `<viewport>-<case>.png` (desktop 1440 and phone 390, light and dark).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -65,8 +68,8 @@ afterAll(async () => {
 });
 
 const VARIANTS = [
-  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
-  { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
+  { name: '1440-light', width: 1_440, height: 800, phone: false, scheme: 'light' },
+  { name: '1440-dark', width: 1_440, height: 800, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
@@ -124,20 +127,59 @@ describe('Settings shell', () => {
         const machineHeadings = await tab
           .locator('nav[aria-label="Plugin settings"] section[aria-labelledby="fy-settings-block-machine"] summary')
           .allInnerTexts();
-        expect(machineHeadings.slice(0, 3)).toEqual(['Behaviour', 'Agents and logins', 'Supervision']);
-        expect(machineHeadings).toContain('Devices & access');
+        // Layout is device-first now, so Appearance has no machine tabs left: it shows in the device block only (asserted
+        // below) and the machine block starts at Audio. Six groups in all (owner, 2026-12-10: not too many); one that also
+        // has device tabs says "· machine".
+        expect(machineHeadings).toEqual([
+          'Audio · machine',
+          'Speed-up keys · machine',
+          'Agents and tools · machine',
+          'This machine',
+        ]);
+
+        // L274: a heading is never repeated across the two blocks (the machine's copy says so).
+        const everyHeading = await tab.locator('nav[aria-label="Plugin settings"] summary').allInnerTexts();
+        expect(new Set(everyHeading).size, `no group heading twice: ${everyHeading.join(' | ')}`).toBe(
+          everyHeading.length,
+        );
         expect(machineHeadings).not.toContain('More');
         const deviceBlock = tab.locator(
           'nav[aria-label="Plugin settings"] section[aria-labelledby="fy-settings-block-device"]',
         );
         expect(await deviceBlock.locator('a', { hasText: /^Agenda$/ }).count(), 'Agenda is a device-block tab').toBe(1);
         expect(
+          await deviceBlock.locator('summary', { hasText: /^Appearance$/ }).count(),
+          'Appearance is a device-block group',
+        ).toBe(1);
+        expect(machineHeadings.join(' | '), 'no Appearance group in the machine block').not.toMatch(/Appearance/);
+        expect(
           await tab.locator('section[aria-labelledby="fy-settings-block-machine"] a', { hasText: /^Agenda$/ }).count(),
           'and not in the machine block',
         ).toBe(0);
         expect(await tab.getByRole('link', { name: 'This device', exact: true }).getAttribute('href')).toBe(
-          '/settings',
+          '/d/ws/settings/device',
         );
+        // The list paints no scroll fade: neither the list, its blocks nor the first label carries a background image (the old
+        // fade was a `var(--bg)` gradient layer, white over a tinted page, that read as a bar behind "Just this device").
+        const painted = await tab.evaluate(() => {
+          const nav = document.querySelector('nav[aria-label="Plugin settings"]') as HTMLElement;
+          const label = document.getElementById('fy-settings-block-device') as HTMLElement;
+          const layers: string[] = [];
+          for (
+            let node: HTMLElement | null = label;
+            node !== null;
+            node = node.parentElement === nav.parentElement ? null : node.parentElement
+          ) {
+            for (const pseudo of [null, '::before', '::after'] as const) {
+              const style = getComputedStyle(node, pseudo);
+              if (style.backgroundImage !== 'none')
+                layers.push(`${node.className || node.tagName}${pseudo ?? ''}: ${style.backgroundImage}`);
+            }
+          }
+          return { layers, navCue: getComputedStyle(nav).getPropertyValue('--fy-scroll-cue').trim() };
+        });
+        expect(painted.layers, 'no gradient or fade layer behind the nav label').toEqual([]);
+        expect(painted.navCue, 'the scroll-cue layer is gone').toBe('');
         await tall(tab, variant, 2_300);
         await shotOf(tab, variant, 'settings-groups');
       } finally {
@@ -145,12 +187,33 @@ describe('Settings shell', () => {
       }
     });
 
-    it(`${variant.name}: This device links back to the daemon's Settings`, async () => {
-      const { tab, close } = await open(variant, '/settings', '[aria-label="Daemon settings"]');
+    it(`${variant.name}: selecting This device stays inside Settings and opens that section there`, async () => {
+      const { tab, close } = await open(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"]');
       try {
-        expect(await tab.locator('[aria-label="Daemon settings"] a').getAttribute('href')).toBe('/d/ws/settings');
+        // A phone lists first and opens a section on its own page; a wide screen has the list beside the panel already.
+        await tab.getByRole('link', { name: 'This device', exact: true }).click();
+        await tab.waitForSelector('.fy-settings-title');
+        expect(new URL(tab.url()).pathname).toBe('/d/ws/settings/device');
+        expect(await tab.locator('.fy-settings-title').innerText()).toBe('This device');
+        expect(await tab.locator('.fy-settings-page [data-layout-in-use]').count()).toBe(1);
+        if (!variant.phone) expect(await tab.locator('nav[aria-label="Plugin settings"]').isVisible()).toBe(true);
+        await shotOf(tab, variant, 'this-device-in-settings');
+        await tab.goBack();
+        await tab.waitForSelector('nav[aria-label="Plugin settings"]');
+        expect(new URL(tab.url()).pathname).toBe('/d/ws/settings');
+      } finally {
+        await close();
+      }
+    });
+
+    it(`${variant.name}: the old /settings bookmark on a paired device opens This device inside Settings`, async () => {
+      const { tab, close } = await open(variant, '/settings', '.fy-settings-title');
+      try {
+        await tab.waitForFunction(() => location.pathname === '/d/ws/settings/device');
+        expect(await tab.locator('.fy-settings-title').innerText()).toBe('This device');
+        expect(await tab.locator('[aria-label="Daemon settings"]').count(), 'not the standalone page').toBe(0);
         await tall(tab, variant, 2_300);
-        await shotOf(tab, variant, 'this-device');
+        await shotOf(tab, variant, 'this-device-bookmark');
       } finally {
         await close();
       }
@@ -261,6 +324,9 @@ describe('Settings shell: the frame rules (S1)', () => {
             bodyColour: body,
             fg,
             activeShadow: active === null ? '' : getComputedStyle(active).boxShadow,
+            activeFill: active === null ? '' : getComputedStyle(active).backgroundColor,
+            activeWeight: active === null ? '' : getComputedStyle(active).fontWeight,
+            restFill: links[0] === undefined ? '' : getComputedStyle(links[0]).backgroundColor,
             blocks: [...document.querySelectorAll('.fy-settings-block__title')].map(el => el.textContent),
             pageMax: ((el: Element | null) => (el === null ? '' : getComputedStyle(el).maxWidth))(
               document.querySelector('.fy-settings-page'),
@@ -273,7 +339,14 @@ describe('Settings shell: the frame rules (S1)', () => {
         expect(facts.form).toBe('block');
         expect(facts.linkColours).toEqual([facts.fgProbe]);
         // A phone's bare Settings is the list alone: no item is current and no page is mounted.
-        if (!variant.phone) expect(facts.activeShadow).not.toBe('none');
+        // The current item reads by a soft fill and a 600 weight, and draws NO accent side bar (r11 S2, a1ced4a412: the
+        // old inset box-shadow bar is gone app-wide, which is what this line used to assert).
+        if (!variant.phone) {
+          expect(facts.activeShadow, 'no side bar on the current item').toBe('none');
+          expect(facts.activeFill, 'a fill marks the current item').not.toBe('rgba(0, 0, 0, 0)');
+          expect(facts.activeFill).not.toBe(facts.restFill);
+          expect(facts.activeWeight).toBe('600');
+        }
         expect(facts.blocks[0]).toBe('Just this device');
         expect(facts.blocks[1]).toMatch(/ · every device$/);
         if (!variant.phone) expect(facts.pageMax).toBe('1100px');

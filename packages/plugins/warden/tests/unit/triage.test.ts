@@ -376,8 +376,8 @@ describe('the snapshot Jev is shown', () => {
       paneTail: 'export KEY=sk-1',
     });
     const redactor = {
-      batch: async <T>(work: (scrub: { text(text: string): string }) => T) =>
-        work({ text: text => text.replaceAll('sk-1', '[redacted:KEY]') }),
+      batch: async <T>(work: (scrub: { text(text: string): Promise<string> }) => Promise<T>) =>
+        await work({ text: async text => text.replaceAll('sk-1', '[redacted:KEY]') }),
     };
 
     // Act
@@ -392,7 +392,7 @@ describe('the snapshot Jev is shown', () => {
   it('should keep a snapshot with no screen without one', async () => {
     // Act
     const actual = await redactTriageSnapshot(triageSnapshotOf(anomaly(), { recentTurns: [] }), {
-      batch: async work => work({ text: text => text }),
+      batch: async work => await work({ text: async text => text }),
     });
 
     // Assert

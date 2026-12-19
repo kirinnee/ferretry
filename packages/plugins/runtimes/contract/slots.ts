@@ -14,6 +14,7 @@
  * daemon holds none of it while it runs (docs/design/harness-login.md).
  */
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { isSupportedHarnessKey } from './harness-words.ts';
 
 /** Under the page's login list: Logins' add-login panel (a Claude Code or Codex sign-in, or a provider key). */
 export const ADD_RUNTIME_LOGIN_SLOT = 'runtimes.add-runtime-login' as const;
@@ -70,7 +71,10 @@ export function isAddRuntimeLoginSlotProps(props: unknown): props is AddRuntimeL
 export function isAddRuntimeSignInSlotProps(props: unknown): props is AddRuntimeSignInSlotProps {
   if (typeof props !== 'object' || props === null) return false;
   const candidate = props as Record<string, unknown>;
+  // A panel is offered for a harness Runtimes has behaviour for; any other harness is offered none, never Claude's.
   return (
-    (candidate.harness === 'claude-code' || candidate.harness === 'codex') && typeof candidate.onSignedIn === 'function'
+    typeof candidate.harness === 'string' &&
+    isSupportedHarnessKey(candidate.harness) &&
+    typeof candidate.onSignedIn === 'function'
   );
 }

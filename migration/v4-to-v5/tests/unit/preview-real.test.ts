@@ -131,7 +131,8 @@ const modelAccepts = async (): Promise<string[]> => {
     },
   } as unknown as RuntimesFiles;
   // `assembleRuntimesModel` parses the WHOLE model with `AccountModelSchema`; a layer that names no component throws.
-  return Object.keys(assembleRuntimesModel(files).model.profiles);
+  // 5.0 adds its two built-in profiles (`ferretry-claude`, `ferretry-codex`) to every model; only the converted ones are asked about.
+  return Object.keys(assembleRuntimesModel(files).model.profiles).filter(name => !name.startsWith('ferretry-'));
 };
 
 /** A copy-shaped home: one good attachment, one manifest with no original, and the component forms plus voice. */

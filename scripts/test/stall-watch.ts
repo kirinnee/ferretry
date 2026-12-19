@@ -14,6 +14,11 @@
  * what it waits in — a `Worker` is a thread, so a test that hosts one shows it. With `gdb` on the PATH it
  * also prints every thread's stack. Then it kills the whole tree and exits 124.
  *
+ * ONE FILE MAY NOT RUN FOREVER EITHER. A file whose tests keep passing never goes silent, so the silence rule cannot end it.
+ * `FY_TEST_FILE_SECONDS` (default 1800, over the longest real file: round-safe-settings is ~1,250 s on the CI runner) caps
+ * the wall-clock time from the file's header line (`<path>.test.ts:`, which Bun prints when it starts a file) to the next
+ * one. Past it, the run is ended the same way, saying `FILE TIMEOUT` and the file's name. `0` turns the cap off.
+ *
  * Usage: `stall-watch.ts <seconds> -- <command> [args...]` — exits with the command's own status otherwise.
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -24,10 +29,19 @@ if (!Number.isFinite(limitSeconds) || limitSeconds <= 0 || separator !== '--' ||
   process.stderr.write('usage: stall-watch.ts <seconds> -- <command> [args...]\n');
   process.exit(2);
 }
+const fileLimitSeconds = Number(process.env.FY_TEST_FILE_SECONDS ?? '1800');
+if (!Number.isFinite(fileLimitSeconds) || fileLimitSeconds < 0) {
+  process.stderr.write('FY_TEST_FILE_SECONDS must be a number of seconds (0 turns the per-file cap off)\n');
+  process.exit(2);
+}
+/** Bun's file header, bare or inside a GitHub Actions group: `[::group::]<path>.test.ts:`. */
+const FILE_HEADER = /([^\s:]+\.test\.[cm]?[jt]sx?):$/u;
 
 const child = Bun.spawn(command, { stdin: 'inherit', stdout: 'pipe', stderr: 'pipe' });
 let lastOutputMs = Date.now();
 let lastLine = '';
+let currentFile = '';
+let currentFileStartMs = 0;
 
 async function relay(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStream): Promise<void> {
   const decoder = new TextDecoder();
@@ -39,6 +53,12 @@ async function relay(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStrea
       .split('\n')
       .filter(line => line.trim() !== '');
     lastLine = lines.at(-1) ?? lastLine;
+    for (const line of lines) {
+      const file = FILE_HEADER.exec(line.trim())?.[1];
+      if (file === undefined || file === currentFile) continue;
+      currentFile = file;
+      currentFileStartMs = Date.now();
+    }
   }
 }
 
@@ -104,17 +124,33 @@ async function stacks(pid: number): Promise<string> {
   return `${out}\n${err}`.trim();
 }
 
+/** Why the run must end now, or nothing: the silence rule first, then the per-file cap. */
+function verdict(now: number): readonly string[] | undefined {
+  if (now - lastOutputMs >= limitSeconds * 1000)
+    return [
+      `❌ STALLED: ${command.join(' ')} printed nothing for ${String(limitSeconds)} s, so it is killed.`,
+      '   A test is wedged on a synchronous call (its own timeout cannot fire) or the finished run does not exit.',
+    ];
+  if (fileLimitSeconds > 0 && currentFile !== '' && now - currentFileStartMs >= fileLimitSeconds * 1000)
+    return [
+      `❌ FILE TIMEOUT: ${currentFile} ran for ${String(fileLimitSeconds)} s (FY_TEST_FILE_SECONDS), so the run is killed.`,
+      '   The file is still printing, so no single test is wedged: it is too slow or loops. Split it or make it faster.',
+    ];
+  return undefined;
+}
+
 let stalled = false;
 const watch = setInterval(() => {
-  if (stalled || Date.now() - lastOutputMs < limitSeconds * 1000) return;
+  if (stalled) return;
+  const reason = verdict(Date.now());
+  if (reason === undefined) return;
   stalled = true;
   void (async () => {
     const pids = tree(child.pid);
     process.stderr.write(
       [
         '',
-        `❌ STALLED: ${command.join(' ')} printed nothing for ${String(limitSeconds)} s, so it is killed.`,
-        '   A test is wedged on a synchronous call (its own timeout cannot fire) or the finished run does not exit.',
+        ...reason,
         `   Last line it printed: ${lastLine}`,
         '   Its processes and threads:',
         describe(pids),

@@ -1,0 +1,32 @@
+{
+  "name": "@ferretry/plugin-chatgpt-signin",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Sign in with ChatGPT: Ferretry's own OAuth client for OpenAI's open-source ChatGPT-plan flow; tokens only in the Vault",
+  "type": "module",
+  "ferretry": {
+    "id": "chatgpt-signin",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/core-vault": "workspace:*",
+    "@ferretry/plugin-logins": "workspace:*",
+    "@ferretry/plugin-runtimes": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@ferretry/plugin-ferretry-harness": "workspace:*"
+  },
+  "sideEffects": false
+}

@@ -66,6 +66,37 @@ describe('R-0072 reading a file asks the FILE’s capability on `use`', () => {
 });
 
 describe('R-0419 writing a file asks `configure`, then the fleet’s `use`, and says whether this call may loosen', () => {
+  test('browsers.yaml additionally requires Browser configure for writes and confirms from carried devices', () => {
+    const w = world();
+    w.enrol('phone', { ...FULL_DEVICE_GRANTS, browser: { use: false, configure: false } });
+    for (const act of ['write', 'confirm'] as const) {
+      const verdict = judgeConfigAccess(ask(act, 'owner-viewer', standingOf(w, { device: 'phone' }), 'browsers.yaml'));
+      expect(refusedWith(verdict).status).toBe(403);
+    }
+  });
+
+  test('Browser configure never replaces the existing Fleet grant, and loopback stays ungoverned', () => {
+    const w = world();
+    w.enrol('phone', { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } });
+    expect(
+      refusedWith(judgeConfigAccess(ask('write', 'owner-viewer', standingOf(w, { device: 'phone' }), 'browsers.yaml')))
+        .status,
+    ).toBe(403);
+    expect(judgeConfigAccess(ask('write', 'owner-tools', standingOf(w, atMachine), 'browsers.yaml'))).toEqual({
+      allowed: true,
+      mayLoosen: true,
+    });
+  });
+
+  test('Browser configure permits the proposal but a loosening still needs the owner’s fresh proof', () => {
+    const w = world();
+    w.enrol('phone');
+    const verdict = judgeConfigAccess(
+      ask('write', 'owner-viewer', standingOf(w, { device: 'phone' }), 'browsers.yaml'),
+    );
+    expect(verdict.allowed && verdict.mayLoosen).toBe(false);
+    expect(claimOf(verdict)()).toBe(false);
+  });
   test('the owner at the machine may loosen in this same act, with no proof to spend', () => {
     const w = world();
     const verdict = judgeConfigAccess(ask('write', 'owner-tools', standingOf(w, atMachine)));
@@ -194,5 +225,38 @@ describe('R-0274 confirming a held edit is the owner’s act, with today’s ste
     w.enrol('phone', { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } });
     w.stepUps.grant(subjectOf('phone'));
     expect(judgeConfigAccess(ask('confirm', 'owner-viewer', standingOf(w, { device: 'phone' }))).allowed).toBe(false);
+  });
+});
+
+describe('W0-9 an account default is a lasting act: the machine’s admin token cannot put one into effect', () => {
+  const file = 'accounts.yaml';
+
+  test('a write from the host is allowed but never loosens, and no claim is offered, so an added line is held', () => {
+    const w = world();
+    expect(judgeConfigAccess(ask('write', 'owner-tools', standingOf(w, atMachine), file))).toEqual({
+      allowed: true,
+      mayLoosen: false,
+    });
+    // every other file stays as it was: the host loosens
+    expect(judgeConfigAccess(ask('write', 'owner-tools', standingOf(w, atMachine)))).toEqual({
+      allowed: true,
+      mayLoosen: true,
+    });
+  });
+
+  test('a confirm from the host is refused in words saying to use the app; a paired device still needs its passkey', () => {
+    const w = world();
+    const host = refusedWith(judgeConfigAccess(ask('confirm', 'owner-tools', standingOf(w, atMachine), file)));
+    expect(host.status).toBe(403);
+    expect(String(host.body.error)).toContain('paired device');
+    w.enrol('phone');
+    const without = refusedWith(
+      judgeConfigAccess(ask('confirm', 'owner-viewer', standingOf(w, { device: 'phone' }), file)),
+    );
+    expect(without.body.code).toBe('grant_step_up_required');
+    w.stepUps.grant(subjectOf('phone'));
+    expect(judgeConfigAccess(ask('confirm', 'owner-viewer', standingOf(w, { device: 'phone' }), file)).allowed).toBe(
+      true,
+    );
   });
 });

@@ -104,6 +104,16 @@ describe('SendPathQueueTransport', () => {
     should(agenda.requests[0]).not.have.property('notice');
   });
 
+  it('should hand the loops runner’s words over as its own, never as a notice', async () => {
+    const loops = transport(sent());
+
+    await loops.subject.handOver(ID, one(message({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Loops' } })));
+
+    should(loops.requests[0]).containEql({ loops: true });
+    should(loops.requests[0]).not.have.property('notice');
+    should(loops.requests[0]).not.have.property('agenda');
+  });
+
   it('should hand a daemon message with no author over as a plain notice', async () => {
     const { subject, requests } = transport(sent());
 
@@ -263,10 +273,10 @@ describe('SendPathQueueTransport', () => {
 });
 
 describe('typedRequestOf', () => {
-  it('should not carry attachments to the typing send: they were handed to the agent when the message was accepted', () => {
+  it('should retain delivered attachment ids as metadata for the typing send’s ledger', () => {
     const request = typedRequestOf(one(message({ attachmentIds: ['a-1'] })));
 
-    should(request).not.have.property('attachmentIds');
+    should(request.attachmentIds).eql(['a-1']);
   });
 
   it('should mark a Monitor wake as a notice that never revives, and no other daemon sender as one', () => {

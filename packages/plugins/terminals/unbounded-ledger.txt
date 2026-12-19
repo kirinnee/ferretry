@@ -1,0 +1,24 @@
+# packages/plugins/terminals: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+2 packages/plugins/terminals/daemon/adapters/cgroups/disk-scheduler.ts::whole-read  # today: whole file read
+3 packages/plugins/terminals/daemon/adapters/cgroups/fleet-memory.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/terminals/daemon/adapters/cgroups/fleet-memory.ts::whole-read  # today: whole file read
+1 packages/plugins/terminals/daemon/adapters/cgroups/host-facts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/terminals/daemon/adapters/cgroups/host-facts.ts::whole-read  # today: whole file read
+1 packages/plugins/terminals/daemon/adapters/cgroups/service-weights.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/terminals/daemon/adapters/cgroups/service-weights.ts::whole-read  # today: whole file read
+2 packages/plugins/terminals/daemon/adapters/host/fs.ts::whole-read  # today: whole file read
+3 packages/plugins/terminals/daemon/adapters/jobs/job-files.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+2 packages/plugins/terminals/daemon/adapters/jobs/job-files.ts::whole-read  # today: whole file read
+1 packages/plugins/terminals/daemon/adapters/session/processes/listening.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/terminals/daemon/adapters/session/processes/listening.ts::whole-read  # today: whole file read
+1 packages/plugins/terminals/daemon/adapters/session/processes/output-file.ts::whole-read  # today: whole file read
+2 packages/plugins/terminals/daemon/adapters/session/processes/process-tree.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+5 packages/plugins/terminals/daemon/adapters/session/processes/process-tree.ts::whole-read  # today: whole file read
+2 packages/plugins/terminals/daemon/adapters/system/kernel-program-proof.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+6 packages/plugins/terminals/daemon/adapters/system/kernel-program-proof.ts::whole-read  # today: whole file read
+1 packages/plugins/terminals/daemon/adapters/terminal/system-login-shell.ts::whole-read  # today: whole file read
+5 packages/plugins/terminals/daemon/adapters/tmux/pane-process-host.ts::whole-read  # today: whole file read
+2 packages/plugins/terminals/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+13 packages/plugins/terminals/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)

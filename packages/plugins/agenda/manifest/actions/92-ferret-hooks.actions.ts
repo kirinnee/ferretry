@@ -1,6 +1,6 @@
 /** The hooks other plugins offer that Agenda takes: the composer's `!` menu, the session archive's keep rule, and the launch parts. */
 import { manifestFragment } from '@ferretry/kernel/manifest';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { ArchiveKeeps, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 

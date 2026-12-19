@@ -4,13 +4,15 @@
  * anything is written. All files are mapped first and written only after every one succeeded, so a failure writes
  * nothing.
  *
- * Tasks (`state/board/tasks/<id>.json` → `state/board/cards/<id>.json`, `CardSchema`):
+ * Tasks (`state/board/tasks/<id>.json` → `state/board/board.sqlite` (`tasks`, `card_events`, `card_links`, `counters`), each card checked by `CardSchema`):
  *  - The id is kept exactly (`&F1792` still names the same task), as are machineId, projectId, laneId, kind, title,
  *    summary, the ask (its text AND its source), premise, context, terms, brief, howToTest, owner, assignee, parent,
  *    dependencies (with the owner's override), blocked, dropped, workflow, links with the PR cache, files, order,
  *    snoozed, askedBy, visibility, visibilitySource and every instant. v5 kept v4's field names for all of them.
- *  - Renamed: `v` → `format`, `status` → `progress` (also as a `field-edited` event's `field`), `approval {sessionId,
- *    id}` → `{ferret, id}` (the same ask `A<n>` on the same ferret's ledger: Asks keeps per-ferret ask ids).
+ *  - Renamed: `v` → `format`, `status` → `progress` (also as a `field-edited` event's `field`).
+ *  - Approval: v4's `approval {sessionId, id}` names an ask, but asks are not carried (Asks start empty in 5.0) and v5
+ *    numbers asks from A1 again, so `A<n>` could name a different ask and block a fresh `--approval A<n>`. It becomes a
+ *    history `note` ("approved on v4 by <ferret>'s ask A<n> (asks not carried)") and no `approval` is written.
  *  - Actors (`createdBy`, every history `actor`/`reportedBy`, every clarification `by`) take v5's strict shape (lead
  *    decision 2026-11-07): owner `{via?}`, ferret `{name, ferret}`, daemon `{}`. The `…Via` beside an actor folds into
  *    the owner's `via`. A ferret's name is its v4 callsign (`v5FerretName`: `teammate`, else a valid `name`, else id).
@@ -33,7 +35,7 @@
  * Sweep (`state/board/sweep.json`): carried whole (`sweptAt`, `nudged`, `seen`). A damaged v4 sweep memory is, as in
  * v4, a fresh start.
  *
- * Focus (`state/sessions/<sid>/config.json` `focusTask`/`focusAnchor`/`boardSkip` → `state/board/focus.json`): v5's
+ * Focus (`state/sessions/<sid>/config.json` `focusTask`/`focusAnchor`/`boardSkip` → ``state/board/board.sqlite` (`focus_rows`)`): v5's
  * Board holds the facts v4 kept in each session's config.
  *
  * Errors name a file, a task id or a v4 event type, never a value from the file.
@@ -43,13 +45,16 @@ import {
   BoardProjectIdSchema,
   CardEventSchema,
   CardSchema,
-  CountersFileSchema,
-  FocusFileSchema,
+  categoryOf,
   SweepFileSchema,
+  type LaneSet as Lanes,
   type Task,
-  type FocusFile,
+  type BoardSkip,
+  type TaskRef,
 } from '@ferretry/plugin-board/contract';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { KeptItem, NotCarried, StepReport } from '../report.ts';
@@ -80,6 +85,7 @@ import {
   v4BoardPaths,
 } from '../v4/board.ts';
 import { v5FerretName } from './ferrets.ts';
+import { type BoardDbCard, writeBoardDb } from './board-db.ts';
 import type { Step, StepContext } from './index.ts';
 
 const BOARD_NOT_CARRIED: readonly NotCarried[] = [
@@ -130,6 +136,7 @@ interface Planned {
 interface Facts {
   namedById: number;
   migratedNotes: number;
+  approvalNotes: number;
   readonly eventFields: Set<string>;
   readonly clarificationFields: Set<string>;
 }
@@ -259,6 +266,22 @@ async function mapTask(names: FerretNames, task: V4TaskValue, facts: Facts): Pro
   );
   const events: Record<string, unknown>[] = [];
   for (const event of history) events.push(await eventOf(names, task.id, event, facts));
+  // The approval is not carried as a link: v5 numbers asks from A1 again, so `A<n>` could name a different ask and
+  // v5's licence check would refuse a fresh `--approval A<n>` from that ferret. The record stays as a history note.
+  if (approval !== undefined) {
+    const by = await names.of(approval.sessionId);
+    events.push({
+      seq: events.reduce((top, event) => Math.max(top, typeof event['seq'] === 'number' ? event['seq'] : 0), 0) + 1,
+      at: events.reduce(
+        (last, event) => (typeof event['at'] === 'string' && event['at'] > last ? event['at'] : last),
+        task.createdAt,
+      ),
+      actor: { kind: 'daemon' },
+      type: 'note',
+      text: `approved on v4 by ${by ?? approval.sessionId}'s ask ${approval.id} (asks not carried)`,
+    });
+    facts.approvalNotes++;
+  }
   const clarified: Record<string, unknown>[] = [];
   for (const item of clarifications) {
     const mapped = await withV5Actors(names, item, facts);
@@ -276,7 +299,6 @@ async function mapTask(names: FerretNames, task: V4TaskValue, facts: Facts): Pro
     createdBy: await actorOf(names, createdBy, createdByVia, facts),
     history: events,
     clarifications: clarified,
-    ...(approval === undefined ? {} : { approval: { ferret: approval.sessionId, id: approval.id } }),
   });
 }
 
@@ -327,9 +349,17 @@ function switchOf(project: string, document: V4SwitchValue | undefined) {
   };
 }
 
+/** One ferret's focus row in `board.sqlite` (`focus_rows`): its task, its anchor and why its work has no task. */
+export interface FocusEntry {
+  readonly ferret: string;
+  readonly card: TaskRef | null;
+  readonly anchor: TaskRef | null;
+  readonly skip: BoardSkip | null;
+}
+
 /** Each v4 session's `focusTask`, `focusAnchor` and `boardSkip`, as v5's focus file holds them. */
-async function focusOf(ctx: StepContext): Promise<{ file: FocusFile | undefined; unreadable: number }> {
-  const ferrets: FocusFile['ferrets'] = {};
+async function focusOf(ctx: StepContext): Promise<{ rows: readonly FocusEntry[]; unreadable: number }> {
+  const rows: FocusEntry[] = [];
   let unreadable = 0;
   for (const ferret of await directories(ctx.v4.sessions).catch(() => {
     throw new BoardInputError('state/sessions is not a folder of session folders');
@@ -349,30 +379,64 @@ async function focusOf(ctx: StepContext): Promise<{ file: FocusFile | undefined;
       anchor: part('focusAnchor', V4FocusRef),
       skip: part('boardSkip', V4BoardSkip),
     };
-    if (entry.card !== null || entry.anchor !== null || entry.skip !== null) ferrets[ferret] = entry;
+    if (entry.card !== null || entry.anchor !== null || entry.skip !== null) rows.push({ ferret, ...entry });
   }
-  if (Object.keys(ferrets).length === 0) return { file: undefined, unreadable };
+  return { rows, unreadable };
+}
+
+/** Where v5 keeps every card, event, link and id counter: Board's own database (never a file per card). */
+const BOARD_DB_PATH = 'state/board/board.sqlite';
+
+/**
+ * Stores the cards in `board.sqlite`. A dry run fills a scratch file that is removed at once, so it checks the same
+ * rows without touching the new home. A card's parent or dependency on ANOTHER machine's task is not a local link:
+ * the machine id is the one every task of a v4 home carries (the commonest, as v4 stamps its own).
+ */
+async function writeCards(
+  ctx: StepContext,
+  tasks: readonly Task[],
+  laneSets: ReadonlyMap<string, Lanes>,
+  next: Readonly<Record<string, number>>,
+  focus: readonly FocusEntry[],
+): Promise<void> {
+  const seen = new Map<string, number>();
+  for (const task of tasks) seen.set(task.machineId, (seen.get(task.machineId) ?? 0) + 1);
+  const own = [...seen].sort((left, right) => right[1] - left[1])[0]?.[0];
+  const cards: BoardDbCard[] = tasks.map(task => {
+    const laneSet = laneSets.get(task.projectId);
+    const category = laneSet === undefined ? undefined : categoryOf(laneSet, task.laneId);
+    return { task, category: category?.ok === true ? category.value : undefined };
+  });
+  const local = (machineId: string | undefined): boolean => machineId === undefined || machineId === own;
+  if (!ctx.dryRun) return await writeBoardDb(ctx.v5.resolve(BOARD_DB_PATH), cards, local, next, focus);
+  const scratch = await mkdtemp(join(tmpdir(), 'fy-board-'));
   try {
-    return { file: FocusFileSchema.parse({ format: 1, ferrets }), unreadable };
-  } catch {
-    throw new BoardInputError('the ferrets’ board focus does not fit the v5 focus schema');
+    await writeBoardDb(join(scratch, 'board.sqlite'), cards, local, next, focus);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
 }
 
 async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried: NotCarried[] }> {
   const paths = v4BoardPaths(ctx.v4.home);
   const plan: Planned[] = [];
+  const converted: Task[] = [];
   const kept: KeptItem[] = [];
   const notCarried: NotCarried[] = [];
   const names = new FerretNames(ctx);
-  const facts: Facts = { namedById: 0, migratedNotes: 0, eventFields: new Set(), clarificationFields: new Set() };
+  const facts: Facts = {
+    namedById: 0,
+    migratedNotes: 0,
+    approvalNotes: 0,
+    eventFields: new Set(),
+    clarificationFields: new Set(),
+  };
 
   // ── tasks ───────────────────────────────────────────────────────────────────────────────────────────────────────
   const highest: Record<string, number> = { B: 0, F: 0, I: 0, C: 0 };
   const unknownFields = new Set<string>();
   let tasks = 0;
   let dropped = 0;
-  let approvals = 0;
   let events = 0;
   let ignored = 0;
   for (const file of await boardFiles(paths.tasks, 'state/board/tasks')) {
@@ -402,22 +466,18 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     }
     tasks++;
     if (task.dropped !== null) dropped++;
-    if (task.approval !== undefined) approvals++;
     events += task.history.length;
-    plan.push({
-      path: `state/board/cards/${id}.json`,
-      write: async target =>
-        await target.v5.json({ path: `state/board/cards/${id}.json`, format: 1, schema: CardSchema }, task),
-    });
+    converted.push(task);
   }
   kept.push(
     { what: 'tasks (ids unchanged; dropped and closed tasks included)', count: tasks },
     { what: 'dropped tasks', count: dropped },
-    { what: 'task approvals linked to their ferret’s ask', count: approvals },
     { what: 'task history events (actors in v5 shape)', count: events },
   );
   if (facts.migratedNotes > 0)
     kept.push({ what: 'v4 `migrated` history events kept as notes naming the legacy ref', count: facts.migratedNotes });
+  if (facts.approvalNotes > 0)
+    kept.push({ what: 'v4 task approvals kept as history notes (the ask is not carried)', count: facts.approvalNotes });
   if (facts.namedById > 0) kept.push({ what: 'ferret actors named by id (no v4 config left)', count: facts.namedById });
   if (ignored > 0) kept.push({ what: 'non-task files in state/board/tasks ignored (as v4 does)', count: ignored });
   if (unknownFields.size > 0)
@@ -449,12 +509,9 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
       return [kind, value];
     }),
   );
-  const countersFile = CountersFileSchema.parse({ format: 1, next });
-  plan.push({
-    path: 'state/board/counters.json',
-    write: async target =>
-      await target.v5.json({ path: 'state/board/counters.json', format: 1, schema: CountersFileSchema }, countersFile),
-  });
+  const nextByPrefix = Object.fromEntries(
+    Object.entries(V4_COUNTER_LETTERS).map(([kind, letter]) => [letter, next[kind] as number]),
+  );
   kept.push({ what: 'task id counters (continue after the highest id)', count: 1 });
 
   // ── boards: lane sets + switch ──────────────────────────────────────────────────────────────────────────────────
@@ -475,6 +532,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     if (parsed.data.projectId !== project) throw new BoardInputError(`${label} names another project`);
     laneSets.set(project, laneSetOf(parsed.data, label));
   }
+  const laneSetOfProject = new Map<string, Lanes>();
   const projects = [...new Set([...laneSets.keys(), ...Object.keys(switches?.boards ?? {})])].sort();
   for (const project of projects) {
     if (!BoardProjectIdSchema.safeParse(project).success)
@@ -490,6 +548,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     } catch {
       throw new BoardInputError(`the board of project ${project} does not fit the v5 board schema`);
     }
+    if (board.laneSet !== null) laneSetOfProject.set(project, board.laneSet);
     const path = `state/board/boards/${project}.json`;
     plan.push({
       path,
@@ -520,17 +579,9 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
 
   // ── focus ───────────────────────────────────────────────────────────────────────────────────────────────────────
   const focus = await focusOf(ctx);
-  if (focus.file !== undefined) {
-    const file = focus.file;
-    plan.push({
-      path: 'state/board/focus.json',
-      write: async target =>
-        await target.v5.json({ path: 'state/board/focus.json', format: 1, schema: FocusFileSchema }, file),
-    });
-  }
   kept.push({
     what: 'ferrets with a board focus, anchor or skip',
-    count: Object.keys(focus.file?.ferrets ?? {}).length,
+    count: focus.rows.length,
   });
   if (focus.unreadable > 0)
     notCarried.push({
@@ -539,6 +590,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     });
 
   for (const item of plan) await item.write(ctx);
+  await writeCards(ctx, converted, laneSetOfProject, nextByPrefix, focus.rows);
   return { kept, notCarried };
 }
 

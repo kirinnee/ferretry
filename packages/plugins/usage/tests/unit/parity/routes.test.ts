@@ -2,7 +2,7 @@
  * Parity rows R-0037, R-0038, R-0045, R-0046, R-0080, R-0204, R-0213, R-0247, R-0248, R-0282
  * (docs/design/rebuild-parity.md, usage): each route keeps today's descriptor fields and answers over the composed
  * daemon. The paths that held the replaced word `analytics` moved under `/v1/usage/…`
- * (`scripts/validate/descriptor-parity-changes.tsv`).
+ * (`packages/plugins/usage/descriptor-parity-changes.tsv`).
  */
 import { describe, expect, test } from 'bun:test';
 import manifest from '../../../manifest.ts';

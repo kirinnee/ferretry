@@ -13,7 +13,12 @@ import {
   type CallContext,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
-import { ONBOARDING_CODES, StepAnswerRequestSchema, type OnboardingApi } from '../../contract/index.ts';
+import {
+  ONBOARDING_CODES,
+  StepAnswerRequestSchema,
+  type HostToolsView,
+  type OnboardingApi,
+} from '../../contract/index.ts';
 import { ProgressDamaged } from '../lib/service.ts';
 
 /** A damaged `progress.json` is answered as the kernel answers any damaged store (§9.3), never as an empty run. */
@@ -36,8 +41,11 @@ async function bodyOf(call: CallContext): Promise<unknown> {
   }
 }
 
-export function onboardingRoutes(api: OnboardingApi) {
+export function onboardingRoutes(api: OnboardingApi, hostTools: () => Promise<HostToolsView>) {
   const view: RouteHandler = () => guarded(async () => jsonResponse(await api.view()));
+
+  // What this machine has of the tools Ferrets run on (names and one-line fixes only; nothing is started to find out).
+  const tools: RouteHandler = async () => jsonResponse(await hostTools());
 
   const answer: RouteHandler = call =>
     guarded(async () => {
@@ -66,6 +74,7 @@ export function onboardingRoutes(api: OnboardingApi) {
 
   return {
     'GET /v1/onboarding': view,
+    'GET /v1/onboarding/host-tools': tools,
     'POST /v1/onboarding/steps/:plugin/:stepId': answer,
     'POST /v1/onboarding/reset': reset,
   } as const;

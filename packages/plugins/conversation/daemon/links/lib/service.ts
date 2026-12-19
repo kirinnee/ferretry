@@ -1,11 +1,12 @@
-import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { ConversationSource, FerretId, StagedConversation } from '@ferretry/core-ferrets/contract';
 import type { Instant, Result } from '@ferretry/std';
-import { err } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import type { z } from 'zod';
 import type {
   KeepRequest,
   ForeignHistoryEntrySchema,
   KeepResult,
+  HistoryQuery,
   LinkableConversation,
   LinkListing,
   LinkPreview,
@@ -13,6 +14,7 @@ import type {
   LinksFile,
 } from '../../../contract/index.ts';
 import type { HarnessHistoryKind } from '@ferretry/core-ferrets/contract';
+import { LINK_PAGE_DEFAULT } from '../../../contract/index.ts';
 import type { ConversationIndex, IndexedConversation } from './conversation-index.ts';
 
 /** Makes the ferret for one linked conversation. The lead wires it once `StartRequest` carries `harnessConversation`. */
@@ -64,6 +66,8 @@ export interface LinkLedger {
 export interface LinkServiceNeeds {
   /** Every listing, preview and keep reads the index: no transcript is opened to list. */
   readonly index: Pick<ConversationIndex, 'ready' | 'query' | 'get'>;
+  /** The live registry, including stopped continuations whose owners are not in links.json. */
+  readonly owners: () => Promise<ReadonlyMap<string, FerretId>>;
   readonly previewer: LinkPreviewer;
   readonly ledger: LinkLedger;
   readonly keeper: LinkKeeper;
@@ -84,6 +88,7 @@ const HISTORY_MESSAGES = 200;
 type ForeignHistoryEntry = z.infer<typeof ForeignHistoryEntrySchema>;
 type ForeignHistoryList = {
   readonly entries: readonly ForeignHistoryEntry[];
+  readonly next?: string;
   readonly skipped: number;
   readonly skippedBy?: Readonly<Record<string, number>>;
 };
@@ -100,7 +105,7 @@ const historyEntryOf = (row: LinkableConversation): ForeignHistoryEntry => ({
 });
 
 /** The words a search must all find (lower-case), or none. The index applies them, as the matcher always did. */
-const wordsOfQuery = (query: LinkQuery): readonly string[] =>
+const wordsOfQuery = (query: Pick<LinkQuery, 'q'>): readonly string[] =>
   (query.q ?? '')
     .toLowerCase()
     .split(/\s+/u)
@@ -120,6 +125,7 @@ const kindsOf = (source: LinkQuery['source']): readonly HarnessHistoryKind[] | u
  */
 export class LinkService {
   #serial: Promise<unknown> = Promise.resolve();
+  readonly #staging = new Set<string>();
 
   constructor(private readonly needs: LinkServiceNeeds) {}
 
@@ -134,7 +140,8 @@ export class LinkService {
       kinds: kindsOf(query.source),
       words: wordsOfQuery(query),
       sinceMs: query.since === undefined ? undefined : Date.parse(query.since),
-      limit: query.limit,
+      limit: query.limit ?? LINK_PAGE_DEFAULT,
+      cursor: query.cursor,
     });
     const kept = await this.#kept();
     return {
@@ -142,7 +149,8 @@ export class LinkService {
         const owner = kept.get(`${row.harness}:${row.id}`) ?? row.ferret;
         return owner === undefined ? row : { ...row, keptBy: owner };
       }),
-      matched: answer.matched,
+      ...(answer.matched === undefined ? {} : { matched: answer.matched }),
+      ...(answer.next === undefined ? {} : { next: answer.next }),
       skipped: answer.skipped,
       ...(answer.skipped > 0 ? { skippedBy: answer.skippedBy } : {}),
       ...(indexing ? { indexing: true as const } : {}),
@@ -158,12 +166,73 @@ export class LinkService {
     return preview === undefined ? undefined : { ...preview, harness };
   }
 
-  /** The read-only foreign history (the harness conversations that predate Ferretry): the same index, never resumable. */
-  async history(harness?: string): Promise<ForeignHistoryList> {
+  /**
+   * "Continue a past conversation": puts ONE indexed conversation's transcript where its harness resumes from, by the same
+   * copy keep uses (the owner's computer copied into the harness's pool; one already pooled needs nothing; the original is
+   * never written). It starts no ferret and writes no link: the start that asked for it does. A conversation this machine's
+   * index does not hold is `not_found`, one that cannot be copied is `failed`, each with a plain sentence.
+   *
+   * The keep queue checks registry and ledger ownership and reserves the history through the whole start. A selected row
+   * is re-resolved by its opaque index binding; a stale selection never falls back to another copy.
+   */
+  async stage(
+    harness: string,
+    id: string,
+    selected?: ConversationSource,
+  ): Promise<Result<StagedConversation, { code: 'not_found' | 'failed'; reason: string }>> {
+    const run = this.#serial.then(async () => await this.#stageNow(harness, id, selected));
+    this.#serial = run.catch(() => undefined);
+    return await run;
+  }
+
+  async #stageNow(
+    harness: string,
+    id: string,
+    selected?: ConversationSource,
+  ): Promise<Result<StagedConversation, { code: 'not_found' | 'failed'; reason: string }>> {
     await this.needs.index.ready();
-    const answer = this.needs.index.query({ harness });
+    const key = `${harness}:${id}`;
+    if (this.#staging.has(key)) return err({ code: 'failed', reason: 'That conversation is already being continued.' });
+    this.#staging.add(key);
+    let handedToStart = false;
+    try {
+      // Reserve BEFORE the asynchronous snapshot: another start must not record its owner and release while we hold
+      // an older empty snapshot. Once reserved, read ownership afresh; a committed owner still refuses this start.
+      const owner = (await this.#kept()).get(key);
+      if (owner !== undefined) return err({ code: 'failed', reason: `Ferret ${owner} already keeps it.` });
+      // Resolve after the last asynchronous ownership read, immediately before starting the copy.
+      const found = this.needs.index.get(harness, id, selected === undefined ? undefined : [selected.kind], selected);
+      if (found === undefined)
+        return err({ code: 'not_found', reason: `No ${harness} conversation ${id} is on this machine.` });
+      const copied = await this.needs.copier
+        .copy({ harness, id, location: { kind: found.kind, label: found.label, path: found.path } })
+        .catch((error: unknown) =>
+          err({ reason: error instanceof Error && error.message !== '' ? error.message : 'It could not be copied.' }),
+        );
+      if (!copied.ok) return err({ code: 'failed', reason: copied.error.reason });
+      handedToStart = true;
+      return ok({
+        release: () => {
+          this.#staging.delete(key);
+        },
+      });
+    } finally {
+      if (!handedToStart) this.#staging.delete(key);
+    }
+  }
+
+  /** The read-only foreign history (the harness conversations that predate Ferretry): the same index, never resumable. */
+  async history(query: HistoryQuery = {}): Promise<ForeignHistoryList> {
+    await this.needs.index.ready();
+    const answer = this.needs.index.query({
+      harness: query.harness,
+      words: wordsOfQuery(query),
+      limit: query.limit ?? LINK_PAGE_DEFAULT,
+      cursor: query.cursor,
+    });
     return {
       entries: answer.conversations.map(({ row }) => historyEntryOf(row)),
+      ...(answer.next === undefined ? {} : { next: answer.next }),
       skipped: answer.skipped,
       ...(answer.skipped > 0 ? { skippedBy: answer.skippedBy } : {}),
     };
@@ -182,7 +251,10 @@ export class LinkService {
   }
 
   async #kept(): Promise<ReadonlyMap<string, FerretId>> {
-    return new Map((await this.needs.ledger.read()).links.map(link => [`${link.harness}:${link.id}`, link.ferret]));
+    return new Map([
+      ...(await this.needs.ledger.read()).links.map(link => [`${link.harness}:${link.id}`, link.ferret] as const),
+      ...(await this.needs.owners()),
+    ]);
   }
 
   /** One keep at a time, so two pickers can never both keep one conversation. */
@@ -210,6 +282,14 @@ export class LinkService {
       const owner = taken.get(`${request.harness}:${item.id}`);
       if (owner !== undefined) {
         result.refused.push({ id: item.id, code: 'already_kept', reason: `Ferret ${owner} already keeps it.` });
+        continue;
+      }
+      if (this.#staging.has(`${request.harness}:${item.id}`)) {
+        result.refused.push({
+          id: item.id,
+          code: 'already_kept',
+          reason: 'That conversation is already being continued.',
+        });
         continue;
       }
       // A conversation of the owner's computer is ALWAYS copied into the harness's pool first and the ferret resumes the

@@ -30,6 +30,14 @@
 .fy-modes__sheet {
   padding: 4px 16px calc(12px + var(--safe-bottom, 0px));
 }
+.fy-modes__heading {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .fy-modes__hint {
   margin: 0 0 8px;
   color: var(--muted);
@@ -139,4 +147,42 @@
 }
 .fy-modes__popover[hidden] {
   display: none;
+}
+
+/* THE BUTTON STAYS CLICKABLE WHILE ITS MENU IS OPEN. The popover's scrim covers the whole page, so without this the button
+   sits under it: a click on the open "Options" button lands on the scrim, a pointer-events interception no test or tool can
+   click through, and the button that says `aria-expanded` is not the thing that closes it. Lifting the open button one step
+   above the scrim (not the popover, which hangs below it) makes it the toggle its `aria-expanded` says it is. On a phone the
+   sheet is a modal that owns the whole screen, so there the sheet's own backdrop is the way out and this changes nothing. */
+.fy-modes [data-modes-trigger][aria-expanded='true'] {
+  position: relative;
+  z-index: 36;
+}
+
+/* On a phone the button is the sliders icon alone (its word stays for screen readers): the ferret's name beside it gets the
+   room, so a 4-5 word title reads in two lines instead of "Give Me …". It stays a 44px square. */
+@media (max-width: 767.98px) {
+  .fy-modes {
+    padding-right: 0;
+  }
+  .fy-modes [data-modes-trigger] {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0;
+    position: relative;
+  }
+  .fy-modes [data-modes-trigger] > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .fy-modes [data-modes-trigger] > svg:last-child {
+    display: none;
+  }
 }

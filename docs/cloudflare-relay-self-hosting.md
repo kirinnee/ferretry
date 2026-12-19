@@ -154,7 +154,7 @@ Read, and User Memberships Read"_. This deployment needs exactly one of those, b
 and adds no route.
 
 In the Cloudflare dashboard, go to **Manage Account → API Tokens** and create a **custom token**
-(account-owned, so it survives you losing access to a personal login):
+(account-owned, so it survives you losing access to your own login):
 
 | Field                           | Value                                                                     |
 | ------------------------------- | ------------------------------------------------------------------------- |
@@ -228,6 +228,21 @@ relay whose operator never said who it is for, not a bug.
 This list is your entire access control at the relay layer. A fingerprint that is not on it gets a
 `404` from the stateless Worker before any Durable Object exists, so scanning your relay costs the
 scanner a request rather than costing you an instance. Keep it current: remove machines you retire.
+
+**Optional: refuse daemons too old to let your relay sleep.** A daemon older than this build probes its
+rendezvous every twenty seconds, which keeps the Durable Object awake — and billed for its duration — around
+the clock (protocol §9, "An idle rendezvous sleeps"). `REQUIRE_DAEMON_CAPS` makes your relay refuse any daemon
+that does not announce `hibernate-v1` (close code `4434`, before any object is created):
+
+```jsonc
+"vars": {
+  "REQUIRE_DAEMON_CAPS": "hibernate-v1",
+},
+```
+
+It is **off by default** — leave it out and every daemon is served as before. Turn it on only once the daemons
+you serve are updated: a refused daemon stays off your relay until it is, and says why in `fy daemon status`.
+Browsers are never affected.
 
 ---
 

@@ -35,18 +35,58 @@ export const PackIdSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u)
   .transform(value => value as PackId);
 
-/** A harness key under `harnesses`: `claude-code`, `codex`. */
-export const HARNESS_KEYS = ['claude-code', 'codex'] as const;
-export const HarnessKeySchema = z.enum(HARNESS_KEYS);
-export type HarnessKey = z.infer<typeof HarnessKeySchema>;
+/**
+ * The harnesses this build ships (`claude-code`, `codex`). A type-level convenience only: it is NOT the list of
+ * harnesses a machine has. That list is the registry the harness plugins declare (the `Harness` providers under
+ * `harnesses`, asked through `FerretsApi.harnessKeys()`); a third plugin adds a key without editing this file.
+ */
+export const KNOWN_HARNESS_KEYS = ['claude-code', 'codex'] as const;
+export type KnownHarnessKey = (typeof KNOWN_HARNESS_KEYS)[number];
 
-/** A runner key under `runners`: `tmux`. */
-export const RUNNER_KEYS = ['tmux'] as const;
+/**
+ * The plugins allowed to provide a harness under `harnesses` (the hook's `takers`, a security-path allowlist): the ids of
+ * the harness plugins this build ships. A third harness plugin is added HERE, beside the keys it declares, and nowhere else.
+ */
+export const HARNESS_PLUGIN_IDS: readonly string[] = [
+  ...KNOWN_HARNESS_KEYS,
+  'opencode',
+  'antigravity',
+  'copilot',
+  'kiro',
+  'dsh',
+  'ferretry-harness',
+];
+
+/**
+ * The closed spelling of those two keys, for a consumer that has not been opened yet (runtimes plan U4b opens each plugin
+ * in its own step): its wire keeps rejecting any other key at its own boundary, exactly as before, and its code keeps
+ * the two-literal type. A consumer that has been opened uses {@link HarnessKeySchema} and `harnessFacts` instead.
+ */
+export const KnownHarnessKeySchema = z.enum(KNOWN_HARNESS_KEYS);
+/** Whether `key` is one of the two this build ships: the entry check where an open key meets a not-yet-opened consumer. */
+export const isKnownHarnessKey = (key: string): key is KnownHarnessKey =>
+  (KNOWN_HARNESS_KEYS as readonly string[]).includes(key);
+
+/**
+ * A harness key under `harnesses`: the harness plugin's id. Open: `KnownHarnessKey` keeps its literals (so `=== 'codex'`
+ * and autocompletion still work) and any other well-shaped string is a key too. Whether a key names a harness this
+ * machine has is decided by the registry, never by this type.
+ */
+export type HarnessKey = KnownHarnessKey | (string & {});
+
+/** A harness key's SHAPE (kebab-case, at most 40). Membership is the registry's to decide, at the point of use. */
+export const HarnessKeySchema = z
+  .string()
+  .regex(KEBAB_NAME, 'a harness key is lowercase letters, digits and -')
+  .max(40);
+
+/** A runner key under `runners`: `tmux` (a pane) or `acp` (an agent spoken to over stdio JSON-RPC, no pane). */
+export const RUNNER_KEYS = ['tmux', 'acp'] as const;
 export const RunnerKeySchema = z.enum(RUNNER_KEYS);
 export type RunnerKey = z.infer<typeof RunnerKeySchema>;
 
 /** A login kind key under `logins` (§4.4). */
-export const LOGIN_KIND_KEYS = ['anthropic', 'openai', 'api-key', 'proxy', 'endpoint'] as const;
+export const LOGIN_KIND_KEYS = ['anthropic', 'openai', 'api-key', 'proxy', 'endpoint', 'chatgpt'] as const;
 export const LoginKindKeySchema = z.enum(LOGIN_KIND_KEYS);
 export type LoginKindKey = z.infer<typeof LoginKindKeySchema>;
 
@@ -76,16 +116,27 @@ export const START_EXPLAINED_MAX = 300;
  * `start_failed.explained` is the harness's own fixed sentence for a start that failed at its first turn
  * (`Harness.startFailure`), kept so a plugin that hears the ferret stop can say why. Only that sentence is ever kept,
  * never what the pane showed, and only when it fits {@link START_EXPLAINED_MAX}.
+ *
+ * `terminal_gone.explained` is the runner's own sentence for a turn it PROVED a daemon restart cut off (`Runner.interruption`):
+ * the ferret's state, its readout and the journal all say that turn was not finished, instead of an unexplained exit.
+ *
+ * `login_ended`: the agent died on a login Logins had said ended (its sign-in expired or was revoked). It is nobody's choice and
+ * not a crash: it is never revived in place and never read as failed; the exit's own status or signal stays in the
+ * journal's reason. Only Ferrets writes it, from `endOfExit`.
  */
 export const FerretEndCauseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('tmux_crashed') }),
-  z.strictObject({ kind: z.literal('terminal_gone') }),
+  z.strictObject({
+    kind: z.literal('terminal_gone'),
+    explained: z.string().min(1).max(START_EXPLAINED_MAX).optional(),
+  }),
   z.strictObject({ kind: z.literal('signal'), signal: z.number().int().positive() }),
   z.strictObject({ kind: z.literal('agent_crashed'), exitCode: z.number().int() }),
   z.strictObject({ kind: z.literal('stopped') }),
   z.strictObject({ kind: z.literal('completed') }),
   z.strictObject({ kind: z.literal('start_failed'), explained: z.string().min(1).max(START_EXPLAINED_MAX).optional() }),
   z.strictObject({ kind: z.literal('clean_exit') }),
+  z.strictObject({ kind: z.literal('login_ended') }),
 ]);
 export type FerretEndCause = z.infer<typeof FerretEndCauseSchema>;
 
@@ -149,6 +200,21 @@ export const FerretCardIdSchema = z.string().regex(FERRET_TASK_ID_PATTERN);
  */
 export const FerretTitleSchema = z.string().trim().min(1).max(120);
 
+/**
+ * Who chose a ferret's title. `owner`: a person (`--name`, `rename --title`, the header's Rename) — nothing replaces it.
+ * `auto`: a reader offered one made from the conversation's first exchange (`adoptTitle`) and a later, better one may
+ * replace it.
+ */
+export const FerretTitleSourceSchema = z.enum(['owner', 'auto']);
+
+/**
+ * What a ferret is FOR, said when it is started: the small fixed list Usage groups spend by. Unset is a fact too — a ferret
+ * started before the field, or by someone who named none — and is read as "Unlabelled", never guessed from a transcript.
+ */
+export const FERRET_PURPOSES = ['comms', 'review', 'planning', 'implementation', 'other'] as const;
+export const FerretPurposeSchema = z.enum(FERRET_PURPOSES);
+export type FerretPurpose = z.infer<typeof FerretPurposeSchema>;
+
 // ─── quota (today's `protocol/src/lib/session.ts` QuotaSchema, unchanged) ──────────────────────────────────────────
 
 const NonNegativeFiniteSchema = z.number().finite().nonnegative();
@@ -194,6 +260,18 @@ export const FerretWaitingSchema = z.strictObject({
 export type FerretWaiting = z.infer<typeof FerretWaitingSchema>;
 
 /**
+ * Long work a ferret declared with `signal working --for <duration>`: it is NOT parked (it keeps working and keeps its
+ * turn), but it said it will be quiet until `until`, so the Warden holds its nudge and frozen reflex back until then.
+ * `since` is when it said so; `why` is its own short reason, shown beside the summary.
+ */
+export const FerretWorkingSchema = z.strictObject({
+  since: InstantSchema,
+  until: InstantSchema,
+  why: z.string().min(1).max(280).optional(),
+});
+export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
+
+/**
  * What other subsystems and the app read about a ferret: its record without the format stamp and runner handle, and
  * today's view fields Ferrets keeps beside it — the model and task it was started with and its task title (from its
  * `details.json`), the instant the owner pinned it, and its quota (no core source; see {@link FerretQuotaSchema}).
@@ -201,10 +279,24 @@ export type FerretWaiting = z.infer<typeof FerretWaitingSchema>;
  * without its launch-time `baseline`.
  */
 export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handle: true }).extend({
+  /** Permanent read-only source stub, derived from a separate fence; the original record is kept untouched. */
+  movedTo: z
+    .strictObject({ daemonId: z.string().min(1), ferretId: z.string().min(1), machine: z.string().min(1) })
+    .optional(),
+  /** The latest launch's advisory sentence, recorded with its effective options. */
+  notice: z.string().min(1).max(4096).optional(),
   /** The ownership label given to start, independent of pack membership. */
   label: z.string().min(1).optional(),
+  /** What it was started for (`fy new --purpose`); absent when none was named. */
+  purpose: FerretPurposeSchema.optional(),
   transcript: TranscriptViewSchema.optional(),
   model: z.string().min(1).optional(),
+  /**
+   * The model the harness last REPORTED running (its own transcript), as `GET /v1/ferrets/:ferretId` reads it from the
+   * state document: present for an unpinned ferret too, where `model` is absent, and after a switch inside the pane.
+   * Never on the list, which does not open the document.
+   */
+  observedModel: z.string().min(1).optional(),
   /** The startup reasoning choice it was launched with (opaque: the runtime validated it). */
   effort: z.string().min(1).optional(),
   /** Whether it was launched in the harness's fast mode. */
@@ -214,10 +306,14 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   /** The former name of `task`: read for one release, never written. */
   card: FerretCardIdSchema.optional(),
   title: FerretTitleSchema.optional(),
+  /** Who chose `title`; present exactly when `title` is. A title stored before the field existed is the owner's. */
+  titleSource: FerretTitleSourceSchema.optional(),
   pinnedAt: InstantSchema.optional(),
   quota: FerretQuotaSchema.optional(),
   /** Present exactly while the ferret has a declared wait (`signal waiting`); `signal working` clears it. */
   waiting: FerretWaitingSchema.optional(),
+  /** Present while the ferret has declared long work (`signal working --for`); the Warden holds its reflex until `until`. */
+  working: FerretWorkingSchema.optional(),
   /**
    * When the ferret said `signal done`, present only while it is stopped on that word: a stopped ferret that did not
    * say it (the owner stopped it, a launch failed) has none, and a resumed one is no longer finished.

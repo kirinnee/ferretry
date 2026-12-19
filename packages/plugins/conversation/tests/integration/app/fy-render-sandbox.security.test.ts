@@ -427,6 +427,7 @@ const withStubBuilder = async (
     'fy-render-mermaid.js',
     'fy-render-lottie.js',
     'fy-render-html.html',
+    'mcp-app.html',
     'app.css',
     'app.js',
   ];
@@ -463,6 +464,7 @@ const GOOD_MANIFEST = JSON.stringify({
   directory: OUT,
   html: `${OUT}/fy-render-html.html`,
   lottie: `${OUT}/fy-render-lottie.js`,
+  mcpApp: `${OUT}/mcp-app.html`,
   mermaid: `${OUT}/fy-render-mermaid.js`,
   shell: `${OUT}/fy-render-sandbox.html`,
   version: 1,

@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks, refusingRaises } from '../support/asks.ts';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import {
   type WardenEscalationRaise,
@@ -29,7 +29,7 @@ const raiseOf = (sessionId: string, sourceRef: string): WardenEscalationRaise =>
 describe('a warden notice about one ferret', () => {
   it('should raise one ask per ferret when two ferrets are stuck the same way', async () => {
     // Arrange
-    const asks = new FakeAsks();
+    const asks = fakeAsks();
     const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
     const ref = wardenEscalationSourceRef('sus_thinking');
 
@@ -48,7 +48,7 @@ describe('a warden notice about one ferret', () => {
 
   it('should clear only the ferret whose reason went away', async () => {
     // Arrange
-    const asks = new FakeAsks();
+    const asks = fakeAsks();
     const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
     const ref = wardenEscalationSourceRef('sus_thinking');
     await agenda.raise('f1', raiseOf('f1', ref));
@@ -65,7 +65,7 @@ describe('a warden notice about one ferret', () => {
 
   it('should keep a machine-wide notice one ask whatever board it lands on', async () => {
     // Arrange
-    const asks = new FakeAsks();
+    const asks = fakeAsks();
     const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
     const ref = wardenFleetEscalationSourceRef('sus_thinking', 'login-a');
 
@@ -80,12 +80,8 @@ describe('a warden notice about one ferret', () => {
 
   it('should say why the Asks port refused a card notice, not only that it did', async () => {
     // Arrange — a board already holding its 20 unresolved items refuses a twenty-first.
-    class FullBoard extends FakeAsks {
-      override async notify(): Promise<never> {
-        throw new Error('this session already has 20 unresolved items');
-      }
-    }
-    const agenda = new AsksWardenAgenda(new FullBoard(), new NoticeEntries());
+    const full = refusingRaises(fakeAsks(), 'this session already has 20 unresolved items');
+    const agenda = new AsksWardenAgenda(full, new NoticeEntries());
     const notice = {
       sourceRef: 'warden-orphan:F1',
       subject: 'F1 is waiting',

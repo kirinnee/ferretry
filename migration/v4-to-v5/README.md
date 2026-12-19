@@ -1,6 +1,6 @@
 # v4 → v5 home converter (one-time tool)
 
-Carries a stopped Ferretry **4.291.x** home into a **new** Ferretry 5 home with all data and every ferret kept. It is
+Carries a stopped Ferretry **4.291.x** (10 or later) or **4.296.x** home into a **new** Ferretry 5 home with all data and every ferret kept. It is
 run by the agent following [`docs/migration/v4-to-v5-prompt.md`](../../docs/migration/v4-to-v5-prompt.md), once per
 machine. What it reads is [`docs/migration/v4-formats.md`](../../docs/migration/v4-formats.md).
 
@@ -17,17 +17,27 @@ machine. What it reads is [`docs/migration/v4-formats.md`](../../docs/migration/
 
 ## Use
 
+Run the phases of [`migrate.sh`](migrate.sh) in the order [the prompt](../../docs/migration/v4-to-v5-prompt.md) gives:
+`preflight`, `baseline`, `quiet`, `backup`, `convert`, `install`, `start`, `verify`. `backup` proves v4 stopped and takes a
+cutover lease (`src/cutover-lease.ts`); the converter reads that lease through `--cutover-lease <file>` instead of scanning
+`/proc`.
+
 ```bash
 cd migration/v4-to-v5 && bun install
-bun src/main.ts --from <stopped v4 home> --to <new folder> [--report <file>] [--dry-run]
+./migrate.sh preflight   # prints NOTES=<file>; give every later phase --notes <that file>
 ```
 
-| Exit | Meaning                                                                                              |
-| ---- | ---------------------------------------------------------------------------------------------------- |
-| 0    | complete: every step converted and `home.json` written last                                          |
-| 3    | ran, but a step is pending or failed: no `home.json`, so v5 refuses the folder (by design)           |
-| 2    | refused before writing: not a stopped 4.291.x home, v4 daemon still holds its lock, target not empty |
-| 64   | usage                                                                                                |
+Do not call `bun src/main.ts --from … --to …` by hand on a machine with other users: without a lease it scans `/proc` for a v4
+daemon holding `daemon.lock`, gets EACCES on another user's file descriptors and refuses ("cannot tell whether a v4 daemon
+holds daemon.lock"). The converter's options are `--from`, `--to`, `--report`, `--dry-run` and `--cutover-lease`; a sandbox on a
+fake home may call it directly.
+
+| Exit | Meaning                                                                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------------- |
+| 0    | complete: every step converted and `home.json` written last                                                    |
+| 3    | ran, but a step is pending or failed: no `home.json`, so v5 refuses the folder (by design)                     |
+| 2    | refused before writing: not a stopped 4.291.x / 4.296.x home, v4 daemon still holds its lock, target not empty |
+| 64   | usage                                                                                                          |
 
 The report (`<to>.conversion-report.json`, beside the new home, never inside it) holds counts, ids and names only.
 
@@ -71,8 +81,8 @@ Its tests (`tests/unit/migrate-sh-*.test.ts`, one file per process) run it in te
 ## State (Phase B)
 
 The preflight, sealed mover, report and ordered step table (`src/steps/index.ts`) exist. Vault, identity, ferrets,
-terminals, harness-homes, conversation, board, asks/agenda, projects, lessons, usage, warden, catalogs and shares, skill folders, MCP, logins, website accounts, Gate, Access, settings, daemon settings and Packs have real conversions: every step converts, so a complete v4 home converts with exit 0 and gets its `home.json`.
-Fixture homes built from the real 4.291.5 release are in
+terminals, harness-homes, conversation, board, projects, lessons, usage, warden, catalogs and shares, skill folders, MCP, logins, website accounts, Gate, Access, settings, daemon settings and Packs have real conversions (asks/agenda is declared not carried): every step converts or is declared not carried, so a complete v4 home converts with exit 0 and gets its `home.json`.
+Fixture homes built from the real 4.296.1 release are in
 `fixtures/` (CI-only on shared boxes).
 
 Ferret records keep ids, parent edges, spawn provenance, transfer edges, project ids, names, runtime, work folder,
@@ -103,15 +113,10 @@ was anchored to is shown through `details.json`;
 name counters, extra history artifacts and pin/option leftovers are listed in `notCarried`. Frozen
 fork plans keep their original paths and fingerprints; changing their decision would invalidate replay checks.
 
-Agendas (every ferret's and the machine agenda) keep v5's per-ferret engine files. v5 reads ledger `version: 1`
-only and deleted v4's read-time upgrade, while v4 rewrote a board only on its next change, so many boards on disk are
-still unversioned or at 1–3. The step therefore reads each board with **v4.291.5's own engine, vendored verbatim**
-under `src/v4/agenda/engine` and `src/v4/agenda/protocol` (a header names the source commit; never edit, re-vendor),
-then applies the v4→v5 difference: `version` 4→1, the dropped `gate`/`gateAttached`/`gateAttachedChangedAt` fields,
-and a `replied` close (no longer a disposition) carried as `done` in the ledger, history and version snapshots. The
-history cursor is recomputed; version archives are copied and set to `user_version` 1. An unfinished v4 commit
-(`agenda-versions.pending.json`, `agenda-history.jsonl.pending`) fails the
-step by name. A non-empty `agenda-changes.pending.json` is queued state and is carried (an empty `[]` one is skipped). `notifications.jsonl` yields only what v5 can meet again: an ask's own buzz and the owner's opens (seen).
+Agendas (every ferret's and the machine agenda) are **not carried**: Asks start empty in 5.0. Asks v2 keeps the agenda in a new
+`asks.sqlite` and has no importer, so the `asks` step reports `not-carried` ("Not carried: Asks start empty in 5.0"), reads and
+writes nothing, and every v4 agenda file stays in v4's home, which is kept untouched. `verify` says the same on its agenda and
+asks rows, and the CI boot check (`fixtures/boot-v5.ts`) asserts it from v5's side (the route answers, none of v4's items).
 
 Board tasks keep their ids exactly (`&F1792` names the same task); counters continue after the highest id; parent,
 dependency, PR and approval links are kept (an approval names the same per-ferret ask `A<n>`); dropped and closed tasks
@@ -122,7 +127,7 @@ ferret `{name, ferret}` named by its callsign, daemon). Every v4 history event t
 name, except `migrated` (dropped by v5), which becomes a `note` naming the legacy ref; an unknown type fails the step by
 task and type. Lane sets and the switch become one `boards/<project>.json` each (a gate's `reopen-with-agenda` is
 `reopen-with-ask`), the sweep memory is carried whole, and each session's `focusTask`/`focusAnchor`/`boardSkip`
-becomes `state/board/focus.json`. `legacyRef`, the session an owner or the daemon acted from and the switch's
+becomes a `focus_rows` row in `state/board/board.sqlite`. `legacyRef`, the session an owner or the daemon acted from and the switch's
 `migratedAt` have no v5 field and are listed in `notCarried` (`src/steps/board.ts` has the full mapping).
 
 Conversation (`src/steps/conversation.ts`) copies each ferret's `turns/` byte for byte to
@@ -235,15 +240,14 @@ both harness files and the agenda deadline → `agenda.yaml`, added to what Sett
 `publicUrl` and tuning keys are listed in `notCarried`, by key only; `routing.json` belongs to the Packs step.
 
 Archive setting (`src/steps/archive-setting.ts`) carries v4's one switch for automatic session archiving, the daemon environment
-variable `FYD_SESSION_ARCHIVE_AFTER_HOURS` (default off), to `archive.yaml` `afterHours`. First source that names it wins:
+variable `FYD_SESSION_ARCHIVE_AFTER_HOURS` (default off), to `retention.yaml` `kinds.ferret.archiveAfter` (`<hours>h`). First source that names it wins:
 the Linux unit's `fyd.service.d/*.conf` drop-ins then `fyd.service`, else the macOS plist's `EnvironmentVariables`, else the
 converter's own environment (a managed daemon sees only its service definition, so that beats an incidental shell `export`; a
 unit for another `FY_HOME` is skipped). The value passes v4's own parse rule (whole hours, 1 or more, or `off`). Absent, `off`,
 invalid or over 8760 hours writes nothing and the summary says why, so the default stays off. `launchctl setenv`, `set-environment` and
 `EnvironmentFile=` are never read or run. A service file may be a link (home-manager links `fyd.service` into the Nix store) and is
 then read; only one whose chain of links (followed with `readlink` alone, at most 16 hops, the file and every folder above it) lands in
-`~/.claude`, `~/.claude.json` or `~/.codex` is refused, with `the service file points into a terminal sign-in folder, so it was not read`. The `archive.yaml` schema is Ferrets' U6 (`rebuild/mount-ferrets-archive-restarts`, not on
-`rebuild/5.0` yet), restated in the step until it lands. `src/main.ts` passes the real home directory and environment; tests inject
+`~/.claude`, `~/.claude.json` or `~/.codex` is refused, with `the service file points into a terminal sign-in folder, so it was not read`. The `retention.yaml` schema is the kernel's (`RetentionConfigFile`). `src/main.ts` passes the real home directory and environment; tests inject
 temp ones.
 
 The fence (`src/v4/fence.ts`, run first in `preflight`): before anything else in the v4 home is read, the converter `lstat`s the

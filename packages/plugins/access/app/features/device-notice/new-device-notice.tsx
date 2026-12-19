@@ -29,6 +29,8 @@
  * the row is hidden (`data-kb-hide`) and its sheet closed, so it never sits over what is being typed.
  */
 
+import { useBanner } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
 import { Check, CircleAlert, ShieldAlert, Trash2, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { type PairedDevice, type PairedDevicesView, PairedDevicesViewSchema } from '../../../contract/index.ts';
@@ -232,17 +234,19 @@ function MachineNewDevices({
           <Check size={14} aria-hidden="true" />
           That was me
         </button>
-        <button
+        <Button
           type="button"
-          className="kt-btn min-h-[44px] disabled:cursor-not-allowed disabled:opacity-60"
-          data-variant="danger"
+          className="min-h-[44px] disabled:cursor-not-allowed disabled:opacity-60"
+          variant="danger"
           data-new-device-remove=""
-          disabled={busy || client === null}
+          busy={busy}
+          busyLabel="Removing…"
+          icon={<Trash2 size={14} aria-hidden="true" />}
+          disabled={client === null}
           onClick={() => void removeIt(device)}
         >
-          <Trash2 size={14} aria-hidden="true" />
           Remove it
-        </button>
+        </Button>
       </div>
       {failure?.deviceId === device.id ? (
         <p
@@ -259,14 +263,16 @@ function MachineNewDevices({
     </>
   );
 
-  if (fresh.length === 0 && removed === null) return null;
+  // One banner at a time (`@ferretry/app` banner queue): a device nobody has seen waits behind "locked" and "no passkey".
+  const { turn } = useBanner(String(daemonId), 'new-device', fresh.length > 0 || removed !== null);
+  if ((fresh.length === 0 && removed === null) || !turn) return null;
   return (
     <>
       {removed === null ? null : (
         <div
           role="status"
           data-new-device-removed={removed.device.id}
-          className="flex min-w-0 flex-wrap items-center gap-2 rounded-control border border-ok-border bg-ok-bg px-3 py-2 text-ui leading-base text-ok"
+          className="flex min-w-0 flex-wrap items-center gap-2 rounded-panel border border-ok-border bg-ok-bg px-panel py-2 text-ui leading-base text-ok"
         >
           <Check size={14} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 flex-1">{removedDeviceText(removed.device, machine)}</span>
@@ -289,7 +295,7 @@ function MachineNewDevices({
               data-new-device={device.id}
               data-new-device-compact=""
               data-kb-hide=""
-              className="flex min-w-0 items-center gap-2 rounded-control border border-warn-border bg-warn-bg py-0.5 pl-3 pr-0.5 text-meta leading-base text-warn"
+              className="flex min-w-0 items-center gap-2 rounded-panel border border-warn-border bg-warn-bg py-1 pl-panel pr-1 text-meta leading-base text-warn"
             >
               <ShieldAlert size={14} aria-hidden="true" className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">New device paired: “{device.name}”</span>
@@ -325,7 +331,7 @@ function MachineNewDevices({
             key={device.id}
             role="status"
             data-new-device={device.id}
-            className="flex min-w-0 flex-col gap-2 rounded-control border border-warn-border bg-warn-bg px-3 py-2 text-ui leading-base text-warn"
+            className="flex min-w-0 flex-col gap-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui leading-base text-warn"
           >
             {details(device)}
           </div>

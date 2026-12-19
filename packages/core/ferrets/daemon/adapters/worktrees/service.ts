@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { unclearedRemovalBlockers, type WorktreeLiveState } from '../../../contract/index.ts';
+import { isPathSafeWorktreeGroup, unclearedRemovalBlockers, type WorktreeLiveState } from '../../../contract/index.ts';
 import { WorktreeError, WorktreeRemovalRefusal } from '../../lib/worktrees/errors.ts';
+import { verifyWorktreeOccupancy } from '../../lib/worktrees/occupancy.ts';
 import { assessBranchDeletion, assessWorktreeRemoval, isWithinDirectory } from '../../lib/worktrees/policy.ts';
 import type {
   GitWorkingDirectory,
@@ -26,9 +27,17 @@ import type {
   WorktreeListEntry,
   WorktreeRemovalBlocker,
   WorktreeRemovalEvidence,
+  WorktreeAdoptionIdentity,
 } from '../../lib/worktrees/types.ts';
 import type { GitWorktreeGateway } from './git-gateway.ts';
 import type { WorktreeOperationQueue } from './queue.ts';
+import {
+  quarantinePath,
+  removalIdentity,
+  verifyRemovalMetadata,
+  removeRecordedMetadata,
+  removeQuarantinedCheckout,
+} from './quarantine.ts';
 
 const OWNERSHIP_MARKER = 'worktree-owner';
 
@@ -54,6 +63,9 @@ function assertSafeInput(input: CreateManagedWorktreeInput): void {
   // occupied destination cannot recover from either.
   if (!/^[a-zA-Z0-9._-]+$/.test(input.sessionId)) {
     throw new WorktreeError('invalid_session_id', 'session id is unsafe for a managed checkout path');
+  }
+  if (input.group !== undefined && !isPathSafeWorktreeGroup(input.group)) {
+    throw new WorktreeError('invalid_group', 'group is not one safe folder name for a managed checkout path');
   }
   if (!/^[a-zA-Z0-9._-]{8,128}$/.test(input.ownershipToken)) {
     throw new WorktreeError('invalid_ownership_token', 'ownership token must be an opaque 8-128 character id');
@@ -170,7 +182,12 @@ async function resolveCreationPlan(
   await fileSystem.makeDirectory(input.managedRoot, 0o700);
   const managedRoot = await fileSystem.realPath(input.managedRoot);
   const repoName = path.basename(source.repositoryRoot);
-  const repoDirectory = path.join(managedRoot, `${pathSlug(repoName, 32)}-${stableHash(source.commonDir, 10)}`);
+  let groupDirectory = managedRoot;
+  if (input.group !== undefined) {
+    groupDirectory = path.join(managedRoot, input.group);
+    await ensurePlainDirectory(fileSystem, groupDirectory);
+  }
+  const repoDirectory = path.join(groupDirectory, `${pathSlug(repoName, 32)}-${stableHash(source.commonDir, 10)}`);
   await ensurePlainDirectory(fileSystem, repoDirectory);
   const destination = path.join(repoDirectory, `${pathSlug(branch, 48)}-${stableHash(branch, 8)}-${input.sessionId}`);
   if ((await fileSystem.type(destination)) !== 'missing') {
@@ -244,6 +261,7 @@ export class ManagedWorktreeAdapter {
     private readonly clock: WorktreeClock,
     private readonly queue: WorktreeOperationQueue,
     private readonly pinner: WorktreeDirectoryPinner,
+    private readonly verifiedRemovalIdentity?: WorktreeAdoptionIdentity,
   ) {}
 
   async create(input: CreateManagedWorktreeInput): Promise<CreatedManagedWorktree> {
@@ -335,6 +353,9 @@ export class ManagedWorktreeAdapter {
       !checkout.repo ||
       checkout.kind !== 'linked_worktree' ||
       checkout.gitDir === undefined ||
+      (intent.gitDir !== undefined && checkout.gitDir !== intent.gitDir) ||
+      checkout.worktreeRoot !== intent.path ||
+      checkout.repositoryRoot !== intent.repositoryRoot ||
       checkout.commonDir !== intent.commonDir ||
       checkout.branch !== intent.branch ||
       checkout.detached === true
@@ -349,6 +370,8 @@ export class ManagedWorktreeAdapter {
       kind: 'adopted',
       managed: {
         version: 1,
+        ...(intent.origin === undefined ? {} : { origin: intent.origin }),
+        ...(intent.adoptionIdentity === undefined ? {} : { adoptionIdentity: intent.adoptionIdentity }),
         path: intent.path,
         branch: intent.branch,
         repositoryRoot: intent.repositoryRoot,
@@ -402,9 +425,7 @@ export class ManagedWorktreeAdapter {
   /**
    * Reads one checkout as it is RIGHT NOW: what Git says, and what that means for removing it.
    *
-   * ONE PASS FOR BOTH ANSWERS. The list wants live state and the check wants a verdict, and both are
-   * read from the same Git invocations — asking separately would cost twice and could return two
-   * accounts of one checkout, which is exactly the staleness this surface promises not to have.
+   * Live state and the removal verdict share the same Git reads, so they describe the same checkout.
    *
    * NOTHING HERE IS CACHED, deliberately. Every field is re-read on every call, so a checkout that
    * somebody dirtied, locked, moved off its branch or deleted by hand between two refreshes reads
@@ -459,13 +480,15 @@ export class ManagedWorktreeAdapter {
         } catch (error) {
           gitErrors.push(`checkout inspection failed: ${message(error)}`);
         }
-        if (checkout?.repo && checkout.branch !== undefined) {
-          const branch = checkout.branch;
+        if (checkout?.repo) {
           try {
             status = await this.gateway.status(here);
           } catch (error) {
             gitErrors.push(`checkout status failed: ${message(error)}`);
           }
+        }
+        if (checkout?.repo && checkout.branch !== undefined) {
+          const branch = checkout.branch;
           try {
             pushState = await this.gateway.pushState(here, branch);
           } catch (error) {
@@ -525,6 +548,7 @@ export class ManagedWorktreeAdapter {
     undetermined.push(...(input.undeterminedEvidence ?? []), ...gitErrors);
 
     const decision = assessWorktreeRemoval({
+      ...(input.managed.origin === undefined ? {} : { origin: input.managed.origin }),
       recordedPath: input.managed.path,
       managedRoot: input.managedRoot,
       resolvedManagedRoot,
@@ -560,21 +584,38 @@ export class ManagedWorktreeAdapter {
       ...(integrated === undefined ? {} : { integrated }),
       undetermined,
     };
+    // A missing directory identity is never usable by Tidy. Read it from the held directory, not a path stat.
+    // The identity is issued when nothing but consent-able losses (unpushed commits, uncommitted files) stands in the way:
+    // it only proves WHICH checkout was reviewed, and removing it still needs each override the person gave. A blocker
+    // no override can clear (a live terminal, another session, a mismatch, unreadable evidence) still yields no identity.
+    if (
+      input.reviewIdentity &&
+      decision.blockers.every(blocker => blocker.override !== undefined) &&
+      live.head !== undefined &&
+      live.branch === input.managed.branch &&
+      !live.detached
+    ) {
+      const held = await this.pinner.pin(input.managed.path);
+      try {
+        if (held.identity !== undefined && held.rootReal === input.managed.path)
+          decision.reviewedIdentity = {
+            recordId: input.managed.ownershipToken,
+            branchRef: `refs/heads/${input.managed.branch}`,
+            checkout: held.identity,
+            head: live.head,
+          };
+      } finally {
+        await held.close();
+      }
+    }
     return { live, decision, ...(branchEvidence === undefined ? {} : { branchEvidence }) };
   }
 
-  /**
-   * Removes one checkout, and its branch when that was asked for and can be justified.
-   *
-   * THE PREFLIGHT RUNS TWICE AND THE SECOND ONE IS THE POINT. Between the verdict a caller
-   * authorized and the moment Git is asked to destroy anything, an agent can dirty the tree, another
-   * session can move in, or somebody can lock the checkout. The second pass runs inside the same
-   * per-repository queue immediately before the mutation, and ANY change to the blocker set — not
-   * merely one that adds an uncleared blocker — refuses: consent was given against a specific account
-   * of what would be lost, and a different account is not the thing that was consented to.
-   */
+  /** Recheck Git and occupancy under the repository queue, then pin before deleting. */
   async remove(input: RemoveManagedWorktreeInput): Promise<RemovedManagedWorktree> {
     return await this.queue.run(input.managed.commonDir, async () => {
+      const identity =
+        this.verifiedRemovalIdentity ?? (await removalIdentity(this.fileSystem, input.managed).catch(() => undefined));
       const preflight = await this.examine(input);
       const uncleared = unclearedRemovalBlockers(preflight.decision.blockers, input.overrides);
       if (uncleared.length > 0) {
@@ -584,7 +625,8 @@ export class ManagedWorktreeAdapter {
         );
       }
 
-      const fresh = await this.examine((await input.refreshEvidence?.()) ?? input);
+      const refreshed = (await input.refreshEvidence?.()) ?? input;
+      const fresh = await this.examine(refreshed);
       if (blockerFingerprint(fresh.decision.blockers) !== blockerFingerprint(preflight.decision.blockers)) {
         throw new WorktreeRemovalRefusal(
           `refusing to remove ${preflight.decision.path}: the checkout changed after the preflight`,
@@ -592,8 +634,7 @@ export class ManagedWorktreeAdapter {
         );
       }
 
-      // Git's own refusal of a dirty tree is answered only by the consent that already covered it.
-      const discarding = fresh.decision.blockers.some(blocker => blocker.override === 'discard_worktree_changes');
+      if (identity === undefined) throw new WorktreeRemovalRefusal('checkout identity could not be established');
       await this.#withPinned(
         fresh.decision.path,
         () =>
@@ -601,7 +642,57 @@ export class ManagedWorktreeAdapter {
             `refusing to remove ${fresh.decision.path}: checkout identity changed at the mutation boundary`,
             fresh.decision.blockers,
           ),
-        async pinnedCwd => await this.gateway.remove(pinnedCwd, discarding),
+        async (pinnedCwd, checkoutIdentity) => {
+          await verifyWorktreeOccupancy(refreshed, input.refreshEvidence);
+          if (input.expectedHead !== undefined) {
+            const head = await this.gateway.head(pinnedCwd);
+            const branch = await this.gateway.attachedBranch(pinnedCwd);
+            const status = await this.gateway.status(pinnedCwd);
+            if (
+              head !== input.expectedHead ||
+              branch !== `refs/heads/${input.managed.branch}` ||
+              // Nothing new since the consent: the status must be exactly the one whose blockers were cleared (a clean one when none were), and complete.
+              status.truncated ||
+              fresh.live.status === undefined ||
+              JSON.stringify(status) !== JSON.stringify(fresh.live.status) ||
+              (input.expectedIdentity !== undefined && checkoutIdentity !== input.expectedIdentity.checkout)
+            )
+              throw new WorktreeRemovalRefusal('the reviewed checkout changed at the mutation boundary', [
+                {
+                  code: 'undetermined_evidence',
+                  message: 'the checkout identity, branch, head or files changed; refresh and review it again',
+                },
+              ]);
+          } else {
+            const status = await this.gateway.status(pinnedCwd);
+            if (JSON.stringify(status) !== JSON.stringify(fresh.live.status))
+              throw new WorktreeRemovalRefusal('the checkout status changed at the mutation boundary');
+          }
+          await input.recordRemovalIdentity?.(identity);
+          const quarantine = quarantinePath(input.managed);
+          try {
+            await verifyRemovalMetadata(this.fileSystem, input.managed, identity);
+            await this.fileSystem.quarantineRename(
+              input.managed.path,
+              quarantine,
+              identity.checkout,
+              async () => await verifyRemovalMetadata(this.fileSystem, input.managed, identity),
+            );
+            await verifyRemovalMetadata(this.fileSystem, input.managed, identity);
+            const completed = await removeQuarantinedCheckout(
+              this.fileSystem,
+              input.managed,
+              identity,
+              input.recordRemovalIdentity,
+            );
+            await removeRecordedMetadata(this.fileSystem, input.managed, completed, input.recordRemovalIdentity);
+          } catch (error) {
+            throw new WorktreeError(
+              'unsafe_remove',
+              `removal refused; inspect recovery path ${quarantine}: ${message(error)}`,
+            );
+          }
+        },
       );
       const retained = { path: fresh.decision.path, branch: input.managed.branch, removedAt: this.clock.nowIso() };
       if (!input.deleteBranch) return { ...retained, branchRetained: true, branchBlockers: [] };
@@ -616,6 +707,7 @@ export class ManagedWorktreeAdapter {
         input.managed.repositoryRoot,
         input.managed.branch,
         !evidence.integrated,
+        input.expectedHead,
       );
       if (deletion.branchRetained === undefined) {
         throw new WorktreeError(
@@ -636,6 +728,7 @@ export class ManagedWorktreeAdapter {
     repositoryRoot: string,
     branch: string,
     force: boolean,
+    expectedHead?: string,
   ): Promise<{ readonly branchRetained: boolean | undefined; readonly errors: readonly string[] }> {
     const errors: string[] = [];
     let branchRetained: boolean | undefined = true;
@@ -648,7 +741,7 @@ export class ManagedWorktreeAdapter {
       } else {
         attempted = true;
         try {
-          await this.gateway.deleteBranch(pinned.policyCwd, branch, force);
+          await this.gateway.deleteBranch(pinned.policyCwd, branch, force, expectedHead);
         } catch (error) {
           errors.push(`branch deletion failed: ${message(error)}`);
         }
@@ -686,12 +779,12 @@ export class ManagedWorktreeAdapter {
   async #withPinned<Result>(
     expected: string,
     mismatch: () => Error,
-    use: (cwd: GitWorkingDirectory) => Promise<Result>,
+    use: (cwd: GitWorkingDirectory, identity?: string) => Promise<Result>,
   ): Promise<Result> {
     const pinned = await this.pinner.pin(expected);
     try {
       if (path.resolve(pinned.rootReal) !== path.resolve(expected)) throw mismatch();
-      return await use(pinned.policyCwd);
+      return await use(pinned.policyCwd, pinned.identity);
     } finally {
       await pinned.close();
     }

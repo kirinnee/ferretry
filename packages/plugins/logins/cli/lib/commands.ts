@@ -1,6 +1,12 @@
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
-import type { ProviderPresetView } from '../../contract/index.ts';
+import {
+  harnessCommandWord,
+  harnessKeyOfWord,
+  harnessName,
+  isSupportedHarnessKey,
+} from '../../contract/harness-words.ts';
+import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/index.ts';
 import { requireMayApply } from './authority.ts';
 import { type ChangeFlags, parseReason, parseUntil, runChange } from './change.ts';
 import { type LoginsCommandDeps, LoginsCommandError } from './ports.ts';
@@ -115,10 +121,7 @@ const slug = (value: string): string =>
 
 /** The id a new login gets when nobody names one: `<harness>-<label>`, or `<harness>-login`, then `-2`, `-3`… until free. */
 export function suggestLoginId(harness: HarnessKey, label: string | undefined, taken: ReadonlySet<string>): string {
-  const base = `${harness === 'claude-code' ? 'claude' : 'codex'}-${slug(label ?? '') || 'login'}`.slice(
-    0,
-    LOGIN_ID_LIMIT - 3,
-  );
+  const base = `${harnessCommandWord(harness)}-${slug(label ?? '') || 'login'}`.slice(0, LOGIN_ID_LIMIT - 3);
   if (!taken.has(base)) return base;
   for (let n = 2; ; n += 1) {
     const candidate = `${base}-${String(n)}`;
@@ -128,10 +131,15 @@ export function suggestLoginId(harness: HarnessKey, label: string | undefined, t
 
 /** A tool as a person typed it. */
 function toolOf(word: string): HarnessKey | undefined {
-  const tool = word.trim().toLowerCase();
-  if (tool === 'claude' || tool === 'claude-code') return 'claude-code';
-  return tool === 'codex' ? 'codex' : undefined;
+  return harnessKeyOfWord(word);
 }
+
+/**
+ * The CLI a preset half's login is written under: its own, except a tool beyond Claude Code and Codex (a GitHub Copilot token),
+ * whose login is written under the preset's own CLI. The half names who spends it; this names the file it is kept in.
+ */
+const writtenUnder = (preset: ProviderPresetView, half: ProviderPresetView['halves'][number]): HarnessKey =>
+  isSupportedHarnessKey(half.harness) ? half.harness : preset.harness;
 
 /** Every `--env NAME=VALUE`, repeated or not. */
 function envOptions(invocation: VerbInvocation): Record<string, string> {
@@ -170,8 +178,11 @@ async function environmentLogin(
     throw new LoginsCommandError(`There is no preset ${presetId}: see \`${deps.binaryName} login presets\``);
   }
   if (preset?.offered.available === false) throw new LoginsCommandError(preset.offered.reason);
-  if (preset !== undefined && !preset.halves.some(half => half.harness === harness && half.offered.available)) {
-    throw new LoginsCommandError(`${preset.label} does not drive ${HARNESS_WORDS[harness]}`);
+  if (
+    preset !== undefined &&
+    !preset.halves.some(half => half.offered.available && writtenUnder(preset, half) === harness)
+  ) {
+    throw new LoginsCommandError(`${preset.label} does not drive ${harnessName(harness)}`);
   }
   const defaults = Object.fromEntries(
     (preset?.variables ?? []).map(variable => [
@@ -198,11 +209,49 @@ async function environmentLogin(
   };
 }
 
-const HARNESS_WORDS: Readonly<Record<HarnessKey, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+/** The words a person can name a tool by, read from the daemon's registry (a tool whose own CLI signs in is left out). */
+function toolWords(catalog: ProviderPresetCatalog): string[] {
+  return (catalog.tools ?? [])
+    .filter(tool => tool.machine !== true)
+    .map(tool => (isSupportedHarnessKey(tool.key) ? harnessCommandWord(tool.key) : tool.key));
+}
 
 /**
- * `login add claude|codex [--label X] [--id X] [--no-sign-in] [--preset X] [--env NAME=VALUE] [--cloud-credential X]`,
+ * A tool the daemon's registry has, named as `login add <tool>`, becomes the provider preset that tool is signed in with:
+ * the one preset it is offered for, or a refusal that lists them. A tool whose own CLI signs in once per machine has no login to add.
+ * `undefined` when the word is no registered tool (or is a preset's own id, which wins).
+ */
+function presetOfTool(deps: LoginsCommandDeps, catalog: ProviderPresetCatalog, word: string): string | undefined {
+  const key = word.toLowerCase();
+  const tool = (catalog.tools ?? []).find(entry => entry.key === key);
+  if (tool === undefined || catalog.presets.some(preset => preset.id === word)) return undefined;
+  if (tool.machine === true) {
+    throw new LoginsCommandError(
+      `${tool.label} signs in with its own CLI, once per machine. Add a runtime: ${deps.binaryName} runtime add <name> --harness ${tool.key}`,
+    );
+  }
+  const offered = catalog.presets.filter(preset =>
+    preset.halves.some(half => half.harness === tool.key && half.offered.available),
+  );
+  const [only, ...rest] = offered;
+  if (only === undefined) {
+    throw new LoginsCommandError(
+      `${tool.label} has no provider to sign in with: see \`${deps.binaryName} login presets\``,
+    );
+  }
+  if (rest.length === 0) return only.id;
+  throw new LoginsCommandError(
+    [
+      `${tool.label} works with several providers. Pick one:`,
+      ...offered.map(preset => `  ${deps.binaryName} login add ${preset.id}  (${preset.label})`),
+    ].join('\n'),
+  );
+}
+
+/**
+ * `login add <tool> [--label X] [--id X] [--no-sign-in] [--preset X] [--env NAME=VALUE] [--cloud-credential X]`,
  * or `login add <provider>` for a provider on `login presets`: a sign-in, or an environment login from a preset.
+ * A tool whose only way in is one provider's key (Kiro, GitHub Copilot) resolves to that provider.
  *
  * A provider's secrets are asked for here (`provider-secrets.ts`): hidden at a terminal, or — with `--from-env`, which
  * also tells the provider from the shell's variables when none is named — taken from the shell, and stored in the
@@ -213,11 +262,19 @@ export const loginAdd: VerbBody = async (deps, invocation) => {
   const fromEnv = flagOn(invocation, 'from-env');
   const word = invocation.args[0]?.trim() ?? '';
   if (word === '' && !fromEnv) {
-    throw new LoginsCommandError(`Name a tool or provider: ${deps.binaryName} login add claude|codex|<provider>`);
+    const names = toolWords(await deps.gateway.presets());
+    const listed = names.length === 0 ? '' : ` (${names.join(', ')})`;
+    throw new LoginsCommandError(
+      `Name a tool${listed} or a provider: ${deps.binaryName} login add <tool-or-provider> — see \`${deps.binaryName} login presets\``,
+    );
   }
   const shell = fromEnv ? shellVariables(deps) : {};
   const tool = toolOf(word);
-  const named = textOption(invocation, 'preset') ?? (tool === undefined && word !== '' ? word : undefined);
+  const viaTool =
+    tool === undefined && word !== '' && textOption(invocation, 'preset') === undefined
+      ? presetOfTool(deps, await deps.gateway.presets(), word)
+      : undefined;
+  const named = textOption(invocation, 'preset') ?? viaTool ?? (tool === undefined && word !== '' ? word : undefined);
   const presetId = named ?? (fromEnv ? detectedPreset(deps, await deps.gateway.presets(), shell).id : undefined);
   const provider =
     tool === undefined ? (await deps.gateway.presets()).presets.find(entry => entry.id === presetId) : undefined;
@@ -301,7 +358,7 @@ export const loginLabel: VerbBody = async (deps, invocation) => {
   });
 };
 
-/** `login rm <id>`: remove a login (refused while a runtime uses it). */
+/** `login rm <id>`: remove a login (refused while a runtime file uses it; a runtime derived from it goes with it). */
 export const loginRm: VerbBody = async (deps, invocation) => {
   await runChange(deps, {
     change: { kind: 'login.remove', id: loginArg(invocation) },

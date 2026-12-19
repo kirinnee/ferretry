@@ -94,7 +94,7 @@ export interface BootExitFerrets {
     ferret: FerretId,
     /** The handle the registry held when the exit was observed; `undefined` for a record that held none. */
     handle: string | undefined,
-    exited: { readonly from: string; readonly reason: string },
+    exited: { readonly from: string; readonly reason: string; readonly explained?: string },
   ): Promise<boolean>;
 }
 

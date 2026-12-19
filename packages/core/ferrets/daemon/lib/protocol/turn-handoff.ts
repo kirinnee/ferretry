@@ -32,6 +32,13 @@ export function turnFileInstruction(turnFile: string): string {
   return `${TURN_POINTER_HEAD}${turnFile}${TURN_POINTER_TAIL}`;
 }
 
+/** The path a turn pointer names when `message` is, WHOLE, the pointer `turnFileInstruction` writes; else nothing. */
+export function turnFileOfInstruction(message: string): string | undefined {
+  if (!message.startsWith(TURN_POINTER_HEAD) || !message.endsWith(TURN_POINTER_TAIL)) return undefined;
+  const path = message.slice(TURN_POINTER_HEAD.length, message.length - TURN_POINTER_TAIL.length);
+  return path === '' ? undefined : path;
+}
+
 /** How the turn-one document opens, above the task it assigns. */
 const ASSIGNED_TASK_HEADING = '# Assigned task\n\n';
 

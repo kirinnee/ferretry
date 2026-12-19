@@ -6,13 +6,14 @@ import { type Brand, InstantSchema } from '@ferretry/std';
 import {
   defineConfig,
   defineEvent,
+  defineState,
   definePort,
   type Loosens,
   neverLoosens,
   type Word,
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { FerretsPort, HarnessKeySchema } from '@ferretry/core-ferrets/contract';
+import { FerretsPort, HarnessKeySchema, RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { configDef } from './config-def.ts';
 import {
   ITEM_NAME_PATTERN,
@@ -30,8 +31,14 @@ import { RUNTIME_LAYER_READ_MODELS, type RuntimeLayersApi } from './layers.ts';
 import type { MachineTool, RuntimeView } from './wire/index.ts';
 import type { BrowserFirewallFailureSchema, BrowserPortsSettingSchema } from './wire/shared.ts';
 
+export * from './agenda-mode-file.ts';
+export * from './channel.ts';
+export * from './agent-control-file.ts';
 export * from './codex-launch.ts';
+export * from './display-name.ts';
 export * from './component-source.ts';
+export * from './harness-kit.ts';
+export * from './harness-words.ts';
 export * from './homes.ts';
 export * from './layers.ts';
 export * from './profile-stack.ts';
@@ -74,14 +81,14 @@ export const RuntimeSummarySchema = z.strictObject({
   profile: z.string().min(1),
   /** The shell item it enters (Q18), when it names one. */
   shell: z.string().min(1).optional(),
-  /** Launched as an unattended agent (R3). */
-  agent: z.boolean(),
   /** Whether it can launch now; when not, `reason` is the button's words. */
   launch: z.discriminatedUnion('available', [
     z.strictObject({ available: z.literal(true) }),
     z.strictObject({ available: z.literal(false), reason: z.string().min(1) }),
   ]),
   disabled: z.strictObject({ reason: z.string().optional(), until: InstantSchema.optional() }).optional(),
+  /** The runtime file's `channel` key, left out when the file says nothing (`default`). A harness that picks its route per runtime reads it. */
+  channel: z.enum(RUNTIME_CHANNELS).optional(),
 });
 export type RuntimeSummary = z.infer<typeof RuntimeSummarySchema>;
 
@@ -90,17 +97,24 @@ export const RESOLVE_REFUSALS = ['unknown', 'disabled', 'no_login', 'no_profile'
 export type ResolveRefusal = (typeof RESOLVE_REFUSALS)[number];
 
 export type ResolveResult =
-  | { readonly ok: true; readonly runtime: RuntimeSummary }
+  | {
+      readonly ok: true;
+      readonly runtime: RuntimeSummary;
+      /** Set when no runtime file holds this name: Runtimes derives the runtime from a ready login, so a login's removal moves its name. */
+      readonly derived?: true;
+    }
   | { readonly ok: false; readonly refusal: ResolveRefusal; readonly sentence: string };
 
 export interface RuntimesApi extends RuntimeHomesApi, RuntimeLayersApi {
   /** Every runtime on this machine, in name order. */
   list(): Promise<readonly RuntimeSummary[]>;
   get(id: RuntimeId): Promise<RuntimeSummary | undefined>;
+  /** Only this runtime file’s channel from the already-loaded configuration; never probes tools or reads login material. */
+  channel(id: RuntimeId): Promise<RuntimeSummary['channel']>;
   /** The machine's default runtime, resolved: the setting, else `claude-default` when it is an agent runtime here. */
   default(): Promise<RuntimeId | undefined>;
   /** What a start on this runtime (or the default, when `id` is omitted) would use, or why it cannot start. */
-  resolve(id?: RuntimeId): Promise<ResolveResult>;
+  resolve(id?: RuntimeId, harness?: string): Promise<ResolveResult>;
   /**
    * Every runtime with its models, wrapper and login, as `GET /v1/runtimes` answers: what `fy recommend` offers a start
    * from (Packs reads what can start now).
@@ -131,8 +145,8 @@ export interface MachineBrowserPorts {
   readonly browserPorts: z.infer<typeof BrowserPortsSettingSchema>;
   readonly browserFirewallFailure: z.infer<typeof BrowserFirewallFailureSchema>;
 }
-/** The members of {@link RuntimesApi} that read the published catalogue rather than the configuration files. */
-export type RuntimeFactsApi = Pick<RuntimesApi, 'catalog' | 'tools' | 'machineBrowserPorts' | 'autoResume'>;
+/** The runtime facts served by the daemon: published catalogue facts and already-loaded machine settings. */
+export type RuntimeFactsApi = Pick<RuntimesApi, 'catalog' | 'tools' | 'machineBrowserPorts' | 'autoResume' | 'channel'>;
 export const RuntimesPort = definePort<RuntimesApi>('runtimes');
 export { FerretsPort };
 
@@ -140,6 +154,7 @@ export { FerretsPort };
 export const RUNTIMES_READ_MODELS = [
   'list',
   'get',
+  'channel',
   'default',
   'resolve',
   'catalog',
@@ -245,6 +260,22 @@ export const MODEL_SET_ITEMS = configDef(
     loosens: neverLoosens,
   }),
 );
+
+// ─── state (§9.2) ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The model a (login, harness) launched with the first time Ferretry saw it, through that login's own catalog, by
+ * `<harness>:<login id>`. A missing file is the first run; one that cannot be read refuses derived runtimes and is never
+ * written over. A catalog that later names another default is OFFERED in pickers and never moves this: a runtime's model
+ * changes only when its owner changes it (D4). A login's keys are pruned when the login is removed.
+ */
+export const RUNTIMES_PINS = defineState({
+  name: 'starter-pins',
+  path: 'starter-pins.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ models: z.record(z.string().min(1), z.string().min(1)) }),
+});
 
 // ─── audit kinds this plugin records (Gate's log; today's `fleet.configured` event, told apart by `action`) ─────────
 

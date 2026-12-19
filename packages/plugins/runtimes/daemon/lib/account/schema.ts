@@ -24,17 +24,17 @@
  */
 import {
   BrowserFirewallFailureSchema,
-  BrowserModeSchema,
   BrowserPortsSettingSchema,
-  BrowserProxySettingSchema,
   COMPONENT_KINDS as CONFIG_COMPONENT_KINDS,
   CompactAtSchema,
 } from '../../../contract/index.ts';
+import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
 import { ITEM_NAME_PATTERN } from '../../../contract/config.ts';
 import { AliasSchema, EnvSchema, SafeNameSchema, UsageSchema } from '../config.ts';
 import { isLoopbackHost } from '../foreign.ts';
+import { kindOrUndefined } from '../harness-kind.ts';
 import { HarnessKindSchema } from '../manifest.ts';
 import { BudgetSchema, TimeZoneSchema } from './budget.ts';
 import { DisabledSchema } from './disabled.ts';
@@ -105,41 +105,6 @@ export const isRuntimeName = (value: string): boolean => RuntimeNameSchema.safeP
 // ── Machine ──────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The machine's **Agent permissions** (F4): how an agent runtime's permission mode is set by the
- * fixed layer. `auto` stops to ask before anything that looks risky; `skip` never stops to ask.
- */
-export const AgentPermissionsSchema = z.enum(['auto', 'skip']);
-export type AgentPermissions = z.infer<typeof AgentPermissionsSchema>;
-
-/**
- * "What agents may control" (T, session-spec.html Settings): the three things a person can switch
- * off independently for every agent runtime on this machine. All default on, because the product
- * starts open and the switch is the escape hatch (same posture as `docs/grants.md`'s permissive
- * defaults) — never read as a security boundary against the operator's own agents, only as a kill
- * switch for one kind of thing they do.
- */
-const AgentControlSchema = z
-  .strictObject({
-    terminals: z.boolean().default(true),
-    browsers: z.boolean().default(true),
-    files: z.boolean().default(true),
-    /**
-     * Whether an agent may read and edit this machine's configuration files through the `config.*`
-     * tools (docs/config-files.md). OFF by default, unlike the three above: it is how an agent changes
-     * what every other agent may do. Even on, an agent's edit that loosens spend or authority is held
-     * until the owner confirms it — this switch is a kill switch, the confirmation is the guard.
-     */
-    ferretrySettings: z.boolean().default(false),
-    /**
-     * Whether an agent may run its own JavaScript in a page it drives (`browser.eval`, in an isolated
-     * world: docs/agent-tools.md). OFF by default, like Ferretry settings: a script can read what the
-     * page holds — on the shared agent profile, sign-ins included. Turning it on is a loosening, so it
-     * is held until the owner confirms it.
-     */
-    pageScripts: z.boolean().default(false),
-  })
-  .prefault({});
-/**
  * "Conversations" (Settings › Machine): how Ferretry treats the CLIs' own history on this computer.
  *
  * `listComputer` is "Keep in sync": while it is on, the Continue list also shows the conversations in
@@ -161,7 +126,6 @@ const DEFAULT_RUNTIME_NAME = 'claude-default';
 
 /** The machine's settings, as a shape `machine.yaml` extends with `advanced` (`../config-files/kinds.ts`). */
 const MACHINE_SHAPE = {
-  agentPermissions: AgentPermissionsSchema.default('skip'),
   /**
    * "Default runtime for new agents" (T): the runtime a session starts on when nobody names one.
    * Unset rather than defaulted to {@link DEFAULT_RUNTIME_NAME} here, so a machine with no such
@@ -170,22 +134,7 @@ const MACHINE_SHAPE = {
    * where the runtimes it is checked against are in scope).
    */
   defaultRuntime: RuntimeNameSchema.optional(),
-  agentControl: AgentControlSchema,
   conversations: ConversationsSchema,
-  /**
-   * "Browser mode" (docs/browser-mode.md): `headless` (the default — what agents and a display-less
-   * server get) or `window`, a real Chrome window for an owner who browses and signs in through it
-   * themselves. Read when the agent browser STARTS, so a running browser keeps its mode until it stops.
-   * Not a loosening: it changes how the one browser draws, not what an agent may do with it.
-   */
-  browserMode: BrowserModeSchema.default('headless'),
-  /**
-   * "Browser proxy" (docs/browser-proxy.md): where the agent browser sends its traffic — an http, https or socks5
-   * address, an optional bypass list, and credentials only as ${secret:NAME} references. Absent means direct.
-   * Read when the browser STARTS. Setting or changing it is held for the owner when an agent writes it: a proxy
-   * sees where the browser goes, and its credential references would be sent to whatever address is written.
-   */
-  browserProxy: BrowserProxySettingSchema.optional(),
   /**
    * "Browser ports" (docs/config-files.md): `random` (the default), `per-user` (ports derived from this user's uid,
    * fenced by the host admin's loopback firewall) or three explicit `{ cdp, relay, vnc }` ports. Read when the
@@ -219,28 +168,12 @@ const MACHINE_SHAPE = {
    */
   agendaNudge: z.boolean().optional(),
   /**
-   * "Agenda mode for new ferrets" (docs/agenda.md § The machine default): whether a ferret that is started or adopted
-   * from now on is told to keep an agenda. On by default. It is recorded on the new ferret once, as `config.agenda`, so
-   * a ferret that already exists is never touched and an owner's explicit per-ferret switch always wins. Not a
-   * loosening either way: it changes what a ferret is told, never what it may do or spend. Read at every start.
-   */
-  agendaMode: z.boolean().default(true),
-  /**
    * The owner's time zone (IANA), which a login's spend budget counts its days and weeks in
    * (docs/budgets.md): a day starts at local midnight, a week at Monday 00:00. Absent: the host's own
    * zone. The app writes the zone the owner's device reports when a budget is first saved. Any change —
    * the first zone set included — moves when every budget resets, so it is held for the owner.
    */
   timeZone: TimeZoneSchema.optional(),
-  /**
-   * "Public usage feed" (docs/multi-user-host.md): whether the daemon also answers `GET /usage` and `GET /metrics`
-   * to a caller with no credential. Off by default, and while it is off both paths answer exactly as a path the
-   * daemon does not have, so another user on the host cannot read quota percentages and account labels or even
-   * learn the feeds exist; `GET /v1/usage` stays behind a token either way. Turn it on only for an external
-   * reader that holds no daemon token (a Prometheus scrape, a script on this host). A loosening: switching it on
-   * is held for the owner. Read at every request, from the configuration in effect.
-   */
-  publicUsageFeed: z.boolean().default(false),
 };
 
 export const MachineSchema = z.strictObject(MACHINE_SHAPE).prefault({});
@@ -379,7 +312,7 @@ const CredentialSchema = z
           credential.claude.codexProvider,
         );
       }
-    } else if (credential.codexProvider !== undefined && credential.harness !== 'codex') {
+    } else if (credential.codexProvider !== undefined && kindOrUndefined(credential.harness) !== 'codex') {
       push(
         '"codexProvider" points Codex at a model provider — this login is for Claude Code',
         'codexProvider',
@@ -805,24 +738,39 @@ export type LayeredProfile = z.infer<typeof LayeredProfileSchema>;
  * out, it is the one its profile is scoped to, else the login's own `harness` (`./scope.ts`
  * `runtimeHarness`).
  */
-const RuntimeSchema = z.strictObject({
-  credential: CredentialIdSchema,
-  profile: ComponentNameSchema,
-  harness: HarnessKindSchema.optional(),
-  /** The shell item this runtime enters (Q18), carried so a runtime file's `shell` survives a change that rewrites it. */
-  shell: NonEmptyString.optional(),
-  /** "Ferretry launches this as an agent" (R3): only these get the fixed layer and start unattended. */
-  agent: z.boolean().default(false),
-  /** Switched off without deleting it (`./disabled.ts`). */
-  disabled: DisabledSchema.optional(),
-  /**
-   * Where a runtime's ferret's harness compacts its own conversation, in tokens, or `auto` for the harness's
-   * own trigger (docs/compact-at.md). A ferret's own `compactAt` overrides it. Left out is `auto`.
-   */
-  compactAt: CompactAtSchema.optional(),
-  /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */
-  clonedFromKey: NonEmptyString.optional(),
-});
+const RuntimeSchema = z.preprocess(
+  // A document written before a runtime lost its `agent` flag still says `agent: …`: dropped on read, nothing migrated.
+  input => {
+    if (typeof input !== 'object' || input === null || !('agent' in input)) return input;
+    const { agent: _dropped, ...rest } = input as Record<string, unknown>;
+    return rest;
+  },
+  z.strictObject({
+    credential: CredentialIdSchema,
+    profile: ComponentNameSchema,
+    harness: HarnessKindSchema.optional(),
+    /** The shell item this runtime enters (Q18), carried so a runtime file's `shell` survives a change that rewrites it. */
+    shell: NonEmptyString.optional(),
+    /** Switched off without deleting it (`./disabled.ts`). */
+    disabled: DisabledSchema.optional(),
+    /**
+     * Where a runtime's ferret's harness compacts its own conversation, in tokens, or `auto` for the harness's
+     * own trigger (docs/compact-at.md). A ferret's own `compactAt` overrides it. Left out is `auto`.
+     */
+    compactAt: CompactAtSchema.optional(),
+    /** How this runtime's ferrets are talked to (CORE-43 reads it). Left out is `default`. */
+    channel: z.enum(RUNTIME_CHANNELS).optional(),
+    /** Set when the owner typed this runtime's name (not one an import or the app made); it is then shown as typed. */
+    namedByOwner: z.literal(true).optional(),
+    /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */
+    clonedFromKey: NonEmptyString.optional(),
+    /**
+     * Why a DERIVED runtime may not launch (its pinned model is gone, or the pins could not be read). Held in memory only: no
+     * file carries it, so nothing writes it and the next read decides again.
+     */
+    refused: NonEmptyString.optional(),
+  }),
+);
 export type Runtime = z.infer<typeof RuntimeSchema>;
 
 // ── Advanced ─────────────────────────────────────────────────────────────────────────────────────
@@ -968,13 +916,10 @@ export const AccountModelSchema = z
     // refused here, by name, the same way an unknown credential or profile is.
     if (model.machine.defaultRuntime !== undefined) {
       const named = model.runtimes[model.machine.defaultRuntime];
-      if (named === undefined || !named.agent) {
-        const agentRuntimes = Object.entries(model.runtimes)
-          .filter(([, runtime]) => runtime.agent)
-          .map(([runtimeName]) => runtimeName);
+      if (named === undefined) {
         push({
           code: 'custom',
-          message: `the default runtime for new agents, "${model.machine.defaultRuntime}", is not an agent runtime on this machine (agent runtimes: ${listOf(agentRuntimes)})`,
+          message: `the default runtime for new agents, "${model.machine.defaultRuntime}", is not a runtime on this machine (runtimes: ${listOf(Object.keys(model.runtimes))})`,
           input: model.machine.defaultRuntime,
           path: ['machine', 'defaultRuntime'],
         });
@@ -1054,5 +999,6 @@ export function parseAccountModel(input: unknown): AccountModel {
  */
 export function resolveDefaultRuntime(model: AccountModel): string | undefined {
   if (model.machine.defaultRuntime !== undefined) return model.machine.defaultRuntime;
-  return model.runtimes[DEFAULT_RUNTIME_NAME]?.agent === true ? DEFAULT_RUNTIME_NAME : undefined;
+  if (model.runtimes[DEFAULT_RUNTIME_NAME] !== undefined) return DEFAULT_RUNTIME_NAME;
+  return Object.keys(model.runtimes).toSorted((left, right) => left.localeCompare(right))[0];
 }

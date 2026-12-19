@@ -51,8 +51,11 @@ export type NotifyChoices = z.infer<typeof NotifyChoicesSchema>;
 export const WatchProjectIdSchema = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/u);
 
 export const ProjectWatchSettingSchema = z.strictObject({
-  /** Off unless a person turned it on: a watch asks GitHub on a timer, with the account's token. */
-  watch: z.boolean().default(false),
+  /**
+   * A person's own choice. Absent (r11 S7): watched when the project has a linked GitHub reader, else off. A watch asks
+   * GitHub on a timer, with the account the owner already linked to that project and never another.
+   */
+  watch: z.boolean().optional(),
   notify: NotifyChoicesSchema.default({}),
 });
 export type ProjectWatchSetting = z.infer<typeof ProjectWatchSettingSchema>;
@@ -73,18 +76,49 @@ export const PullsConfigDef = defineConfig({
   loosens: neverLoosens,
 }) as unknown as ConfigFileDef<PullsConfig>;
 
-/** What a project's settings come to: absent reads as watch off and the default choices. */
+/** Who made a project's watch what it is: the daemon's default (a linked account), or the owner's own choice. */
+export type WatchedBy = 'default' | 'you';
+
+/** A project watched only by default tells the phone nothing until an event is ticked (no surprise pushes). */
+const NO_NOTIFY: Readonly<Record<WatchEvent, boolean>> = Object.freeze({
+  ciFailed: false,
+  reviewRequested: false,
+  changesRequested: false,
+  approved: false,
+  ciPassed: false,
+  comment: false,
+  closed: false,
+});
+
+/**
+ * What a project's settings come to. The watch is the owner's stored choice, else ON when the project has a GitHub
+ * reader (`linked`) and off when it has none. A project watched by default notifies nothing until the owner ticks an
+ * event; one the owner watched on purpose keeps the defaults. A person's own ticks sit on top either way.
+ */
 export function settingsOf(
   config: PullsConfig | undefined,
   project: string,
+  linked: boolean,
 ): {
   readonly watch: boolean;
+  readonly watchedBy: WatchedBy;
   readonly notify: Readonly<Record<WatchEvent, boolean>>;
 } {
   const own = config?.projects[project];
-  const notify = { ...DEFAULT_NOTIFY };
-  for (const event of WATCH_EVENTS) notify[event] = own?.notify[event] ?? DEFAULT_NOTIFY[event];
-  return { watch: own?.watch ?? false, notify };
+  const watchedBy: WatchedBy = own?.watch === undefined ? 'default' : 'you';
+  const base = watchedBy === 'you' ? DEFAULT_NOTIFY : NO_NOTIFY;
+  const notify = { ...base };
+  for (const event of WATCH_EVENTS) notify[event] = own?.notify[event] ?? base[event];
+  return { watch: own?.watch ?? linked, watchedBy, notify };
+}
+
+/**
+ * The stored setting after a PATCH: only what the patch names changes. A notify-only patch leaves `watch` exactly as it
+ * was stored (absent stays absent, so the default keeps applying and a tick never silently stops a watch).
+ */
+export function nextSetting(own: ProjectWatchSetting | undefined, patch: WatchPatch): ProjectWatchSetting {
+  const watch = patch.watch ?? own?.watch;
+  return { ...(watch === undefined ? {} : { watch }), notify: { ...(own?.notify ?? {}), ...(patch.notify ?? {}) } };
 }
 
 // ─── the last-seen snapshot (state/pulls/watch/<project>.json) ────────────────────────────────────────────────────
@@ -97,18 +131,22 @@ export const WatchedPullSchema = PullSummarySchema.extend({
   requestedMe: z.boolean(),
   /** Comments in the main conversation (kept for the account's own PRs only; 0 otherwise). */
   comments: z.number().int().nonnegative(),
+  /** A short fingerprint of the per-check data a PR page shows (each check's name, state and result): it moves when one check does. */
+  checks: z.string().max(40).optional(),
 });
 export type WatchedPull = z.infer<typeof WatchedPullSchema>;
 
 export const WatchedRepoSchema = z.strictObject({
   repo: RepoRefSchema,
-  /** A `gha_…` id: the account whose eyes these are. */
-  account: z.string().regex(/^gha_[0-9]{1,20}$/u),
+  /** A `github-…` id: the account whose eyes these are. */
+  account: z.string().regex(/^[a-z]{2,20}-[A-Za-z0-9_]{1,20}$/u),
   login: z.string().min(1).max(100),
   pulls: z.array(WatchedPullSchema).max(100),
   checkedAt: z.iso.datetime(),
   /** Why the last read of this repo did not answer, when it did not. A code of ours, never GitHub's text. */
   problem: z.string().max(60).optional(),
+  /** Workflow runs queued or running in this repository right now, with or without an open PR (a branch push starts CI first). */
+  activeRuns: z.number().int().nonnegative().max(1000).optional(),
 });
 export type WatchedRepo = z.infer<typeof WatchedRepoSchema>;
 
@@ -123,16 +161,37 @@ export const WATCH_STATE = defineState({
   store: 'json',
   format: 1,
   schema: WatchSnapshotSchema,
+  // 8 MiB. The 50 repos x 100 PRs bound is THIS schema's own (`max(50)`, `max(100)` above), not GitHub's. At those counts a snapshot
+  // is 6.4 MB with GitHub's own string limits (M, tests/unit/watch-size.test.ts); the reviewer's estimate with the longest real PR
+  // URLs (~171 chars) and refs (~255) is 8.43 MB (M, same test shape), 0.5% OVER 8 MiB (8.39 MB): a document no real account
+  // reaches (G). A real watch is ~0.25 MB (M). One past the cap is refused by the store, never truncated.
+  maxBytes: 8 * 1024 * 1024,
 });
 
 // ─── wake-up and what the status route answers ────────────────────────────────────────────────────────────────────
 
-/** A project's PRs or CI changed. A wake-up: read `GET /v1/pulls/watch` for the truth. */
-export const PullsChanged = defineEvent('pulls.changed', z.strictObject({ project: WatchProjectIdSchema }));
+/**
+ * A project's PRs or CI changed. A wake-up: read `GET /v1/pulls/watch` for the truth. When ONE repository changed it is
+ * named (`repo`, as `owner/name`) with the PR numbers that moved (`numbers`, which may be empty: only a problem moved), so
+ * a PR page re-reads only for its own PR. Without `repo` everything of the project may have moved.
+ */
+export const PullsChanged = defineEvent(
+  'pulls.changed',
+  z.strictObject({
+    project: WatchProjectIdSchema,
+    repo: z.string().max(200).optional(),
+    numbers: z.array(z.number().int().positive()).max(100).optional(),
+  }),
+);
 
 export const WatchProjectViewSchema = z.strictObject({
   project: WatchProjectIdSchema,
   watch: z.boolean(),
+  /**
+   * Who decided `watch`: `default` (no stored choice: on with a linked account, off without one) or `you` (the owner
+   * stopped or started it). With `watch: false`, `default` therefore reads "no GitHub account is linked".
+   */
+  watchedBy: z.enum(['default', 'you']),
   /** The effective choice per event (the defaults with the project's own on top). */
   notify: z.record(z.enum(WATCH_EVENTS), z.boolean()),
   repos: z.array(WatchedRepoSchema).max(50),
@@ -153,10 +212,14 @@ export const WatchPatchSchema = z.strictObject({
 });
 export type WatchPatch = z.infer<typeof WatchPatchSchema>;
 
-/** How often a watch looks, by what is going on. Seconds are what the cadence test reads. */
+/**
+ * How often a watch looks at ONE repository, by what is going on in it. Seconds are what the cadence test reads.
+ * `hot` is the level check (owner, 15 to 30 s): it runs only where a PR is open or CI is running, and every read is
+ * conditional, so a repository where nothing moved costs GitHub `304`s, which are free.
+ */
 export const WATCH_CADENCE_MS = {
-  /** A PR whose CI is running. */
-  running: 30_000,
+  /** A repository with an open PR or CI queued or running. */
+  hot: 20_000,
   /** Some device has the PRs screen open (it read the status within `viewedWithinMs`). */
   viewed: 60_000,
   idle: 300_000,

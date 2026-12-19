@@ -1,8 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeAsks, sourceKey } from '@ferretry/core-asks/contract/testing';
+import type { AskRow, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { findAll } from '../../daemon/ask-reads.ts';
+import { wardenAsks } from '../support/asks.ts';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
+import { StateListedNotices } from '../../daemon/adapters/state-store.ts';
+import { wardenState } from '../support/kernel.ts';
 import type { MachineRaise } from '../../daemon/lib/machine-notices.ts';
 import { conversationStuckInbox, conversationStuckInput } from '../../daemon/stuck-ports.ts';
 
@@ -254,20 +258,27 @@ describe('B187 a machine notice is one standing item on the machine board', () =
     context: '- nelly',
     howToResolve: 'press Enter',
   });
-  const open = async (asks: FakeAsks) => await asks.open({ source: sourceKey('daemon') });
+  const open = async (asks: AsksApiV2): Promise<readonly AskRow[]> =>
+    await findAll(asks, { in: 'machine', state: ['open'] });
+  const ownerCloses = async (store: ReturnType<typeof wardenAsks>['store'], ask: AskRow | undefined) =>
+    await store
+      .view('agenda')
+      .close(ask?.id as never, { reason: 'dismissed' }, { requestId: 'owner-close', by: 'host' });
 
   it('B187 raises it once, keeps it while the list stands, re-raises it only for a new member, and closes it empty', async () => {
-    const asks = new FakeAsks();
-    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices();
+    const { asks, store } = wardenAsks();
+    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(
+      new StateListedNotices(wardenState()),
+    );
 
     await notices.raiseOrUpdate('warden:input-stuck', request('one'), ['nelly']);
     await notices.raiseOrUpdate('warden:input-stuck', request('one'), ['nelly']);
     const raised = await open(asks);
     should(raised).have.length(1);
-    should(raised[0]?.subject).equal('nelly is stuck on an unsent message');
+    should(raised[0]?.title).equal('nelly is stuck on an unsent message');
 
     // The owner closed it; the same members do not bring it back, a new one does.
-    await asks.close({ ferret: raised[0]?.ferret as never, id: raised[0]?.id as never }, 'dismissed');
+    await ownerCloses(store, raised[0]);
     await notices.raiseOrUpdate('warden:input-stuck', request('one'), ['nelly']);
     should(await open(asks)).have.length(0);
     await notices.raiseOrUpdate('warden:input-stuck', request('two'), ['nelly', 'ryu']);
@@ -277,5 +288,26 @@ describe('B187 a machine notice is one standing item on the machine board', () =
     should(await open(asks)).have.length(0);
     // A refreshed, never-listed cause can be closed too.
     await notices.resolve('warden:inbox-stuck');
+  });
+
+  it('C-109 a notice the owner closed stays closed after the daemon restarts, and a new member still raises it', async () => {
+    const { asks, store } = wardenAsks();
+    const state = wardenState();
+    const boot = () => new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(new StateListedNotices(state));
+
+    await boot().raiseOrUpdate('warden:input-stuck', request('one'), ['nelly']);
+    const raised = await open(asks);
+    await ownerCloses(store, raised[0]);
+
+    // A new process: nothing is remembered in memory, the same member must not bring it back.
+    await boot().raiseOrUpdate('warden:input-stuck', request('one'), ['nelly']);
+    should(await open(asks)).have.length(0);
+    await boot().raiseOrUpdate('warden:input-stuck', request('two'), ['nelly', 'ryu']);
+    should(await open(asks)).have.length(1);
+
+    // Resolved, the cause is forgotten: the same member later is news again.
+    await boot().resolve('warden:input-stuck');
+    await boot().raiseOrUpdate('warden:input-stuck', request('one'), ['nelly']);
+    should(await open(asks)).have.length(1);
   });
 });

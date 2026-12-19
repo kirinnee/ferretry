@@ -8,7 +8,7 @@
  */
 
 import { ChoiceCards, daemonOfClient, type DaemonReach, useEveryDaemon } from '@ferretry/app';
-import { Loading, RadioChoices, SetupNote, SetupSection } from '@ferretry/app/ui';
+import { Loading, RadioChoices, SetupNote, SetupSection, useBusyAction } from '@ferretry/app/ui';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   type AccountChangeView,
@@ -22,7 +22,7 @@ import {
 } from '../../../../contract/index.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
 import { readConfigFile } from '../../../lib/config-files.ts';
-import { Button } from '../../../ui.ts';
+import { ActionRow, Button } from '../../../ui.ts';
 import { ChangeApplyPanel, type AccountChanges } from '../shell/apply-change-panel.tsx';
 import { changeRefusalSentence, readMachine } from '../shell/apply-change.ts';
 import {
@@ -70,13 +70,14 @@ export interface CopySettingsProps {
   /** The copy was applied (before the person continues): where a setup step marks itself done. */
   readonly onCopied?: () => void;
   readonly doneLabel?: string;
+  /** Drawn inline under the first run's cards (r11 O14): the source stage drops its explainer and keeps one short line. */
+  readonly compact?: boolean;
   /** The machines to copy from, where the shell is not the one to say (a suite); absent: every paired machine the shell lists. */
   readonly reaches?: readonly DaemonReach[];
 }
 
 type Phase =
   | { readonly kind: 'source' }
-  | { readonly kind: 'reading'; readonly source: string }
   | {
       readonly kind: 'review';
       readonly source: { readonly daemonId: string; readonly name: string };
@@ -149,6 +150,7 @@ export function CopySettings({
   onDone,
   onCopied,
   doneLabel,
+  compact = false,
   reaches,
 }: CopySettingsProps) {
   const own = daemonOfClient(client);
@@ -176,7 +178,6 @@ export function CopySettings({
     async (reach: DaemonReach): Promise<void> => {
       setProblem(null);
       lastReach.current = reach;
-      setPhase({ kind: 'reading', source: reach.machine });
       try {
         const { bundle, machine, files, stamps } = await readSource(reach);
         const { settings, leftOut } = settingsTexts(files, machine);
@@ -203,6 +204,8 @@ export function CopySettings({
     },
     [client, machineName],
   );
+
+  const reading = useBusyAction(read);
 
   if (phase.kind === 'done')
     return (
@@ -515,35 +518,46 @@ export function CopySettings({
             {changes.refusal}
           </p>
         )}
-        {changes.refusal === CLONE_REVIEW_STALE && lastReach.current !== null ? (
+        {(changes.refusal === CLONE_REVIEW_STALE || reading.pending) && lastReach.current !== null ? (
           <div>
             <Button
               type="button"
               data-copy-review-again=""
+              busy={reading.spinner}
+              busyLabel="Reading…"
+              disabled={reading.pending}
+              aria-busy={reading.pending || undefined}
               onClick={() => {
                 changes.clear();
-                if (lastReach.current !== null) void read(lastReach.current);
+                if (lastReach.current !== null) void reading.run(lastReach.current);
               }}
             >
               Review again
             </Button>
           </div>
         ) : null}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="primary"
-            className="disabled:!border-dashed disabled:!opacity-60"
-            data-copy-stage=""
-            disabled={changes.busy || nothing || undecided.length > 0}
-            onClick={stage}
-          >
-            {changes.busy ? 'Checking…' : 'Preview the copy'}
-          </Button>
-          <Button type="button" data-copy-back="" onClick={() => setPhase({ kind: 'source' })}>
-            Back
-          </Button>
-        </div>
+        {/* The shared answer row (C59 audit): Back at the left end and Preview at the right on a desktop, equal and full width on a phone. */}
+        <ActionRow
+          secondary={
+            <Button type="button" data-copy-back="" onClick={() => setPhase({ kind: 'source' })}>
+              Back
+            </Button>
+          }
+          primary={
+            <Button
+              type="button"
+              variant="primary"
+              className="disabled:!border-dashed disabled:!opacity-60"
+              data-copy-stage=""
+              busy={changes.busy}
+              busyLabel="Checking…"
+              disabled={changes.busy || reading.pending || nothing || undecided.length > 0}
+              onClick={stage}
+            >
+              Preview the copy
+            </Button>
+          }
+        />
         {undecided.length === 0 ? null : (
           <p className="m-0 text-meta leading-base text-warn [overflow-wrap:anywhere]" data-copy-undecided="">
             Decide first: {undecided.join(', ')}
@@ -555,14 +569,18 @@ export function CopySettings({
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-copy-source="">
-      <p className="m-0 text-cell leading-base text-muted">
-        {machineName} receives a copy of the instructions, skills, settings and hooks of the machine you pick, so only
-        pick one whose setup you’re happy for {machineName} to see. A sign-in never leaves it, and no API key is
-        carried.
-      </p>
+      {compact ? null : (
+        <p className="m-0 text-cell leading-base text-muted">
+          {machineName} receives a copy of the instructions, skills, settings and hooks of the machine you pick, so only
+          pick one whose setup you’re happy for {machineName} to see. A sign-in never leaves it, and no API key is
+          carried.
+        </p>
+      )}
       {sources.length === 0 ? (
         <p className="m-0 text-cell text-muted" data-copy-no-sources="">
-          Pair another machine first: a copy is made from a machine this browser is paired with.
+          {compact
+            ? 'Pair a machine first.'
+            : 'Pair another machine first: a copy is made from a machine this browser is paired with.'}
         </p>
       ) : (
         <ChoiceCards
@@ -588,13 +606,16 @@ export function CopySettings({
             type="button"
             variant="primary"
             data-copy-read=""
-            disabled={picked === null || phase.kind === 'reading'}
+            busy={reading.spinner}
+            busyLabel="Reading…"
+            disabled={picked === null || reading.pending}
+            aria-busy={reading.pending || undefined}
             onClick={() => {
               const row = sources.find(candidate => candidate.daemon === picked);
-              if (row !== undefined) void read(row);
+              if (row !== undefined) void reading.run(row);
             }}
           >
-            {phase.kind === 'reading' ? `Reading ${phase.source}…` : 'Review the copy'}
+            Review the copy
           </Button>
         </div>
       )}

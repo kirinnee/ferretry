@@ -30,7 +30,7 @@ import {
   fetchLessonsProposals,
   lessonsErrorMessage,
 } from './api.ts';
-import { Button } from '@ferretry/app/ui';
+import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   emptyTabSentence,
   LESSON_TABS,
@@ -50,6 +50,8 @@ export interface LessonsPageProps {
   readonly connection: LessonsConnection;
   /** This machine's ferrets: names for evidence and source chips, and the scan's "Specific ferrets". */
   readonly ferrets?: readonly LessonsFerret[] | null;
+  /** The machine on screen (its paired id): evidence links to a ferret's chat under it. */
+  readonly daemon?: string;
   readonly onNavigate?: (to: string) => void;
   /** Test and harness seam; production reads through the carrier router. */
   readonly scanPollMs?: number;
@@ -65,6 +67,7 @@ export function LessonsPage(props: LessonsPageProps) {
 function LessonsHub({
   connection,
   ferrets = null,
+  daemon,
   onNavigate,
   scanPollMs,
   estimateDelayMs,
@@ -182,19 +185,20 @@ function LessonsHub({
               <Button size="sm" className="min-h-[44px]" onClick={() => setScanScope({ kind: 'not-passive' })}>
                 Details
               </Button>
-              <Button
+              <ActionButton
                 size="sm"
                 variant="danger"
                 className="min-h-[44px]"
-                onClick={() =>
-                  void scanControl.cancel().then(
+                busyLabel="Cancelling…"
+                onAction={() =>
+                  scanControl.cancel().then(
                     () => setNotice('Scan cancelled.'),
                     (reason: unknown) => setNotice(lessonsErrorMessage(reason)),
                   )
                 }
               >
                 Cancel
-              </Button>
+              </ActionButton>
             </div>
             <ScanProgressBar percent={scanPercent(scan)} />
           </section>
@@ -218,7 +222,7 @@ function LessonsHub({
         {error !== null && (
           <p
             role="alert"
-            className="m-0 rounded-control border border-warn-border bg-warn-bg px-3 py-2 text-ui text-warn"
+            className="m-0 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui text-warn"
           >
             {error}
           </p>
@@ -246,6 +250,7 @@ function LessonsHub({
                   open={openId === proposal.id}
                   onToggle={() => setOpenId(current => (current === proposal.id ? null : proposal.id))}
                   ferrets={byId}
+                  {...(daemon === undefined ? {} : { daemon })}
                   act={act}
                   preview={preview}
                   apply={apply}

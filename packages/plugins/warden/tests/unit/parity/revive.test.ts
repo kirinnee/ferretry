@@ -19,7 +19,11 @@ async function resumesAfter(cause: FerretEndCause | undefined, config: unknown =
     stateAt: T0,
     ...(cause === undefined ? {} : { cause }),
   });
-  const ran = await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+  const ran = await host.request('POST', '/v1/warden/run', {
+    body: { spawn: false },
+    as: owner(),
+    headers: { 'x-fy-request-id': crypto.randomUUID() },
+  });
   expect(ran.status).toBe(200);
   return ferrets.resumes.filter(resume => resume.ferret === 'f1');
 }
@@ -73,7 +77,11 @@ describe('auto-revive when Conversation cannot type the notice (its send refuses
         cause: { kind: 'agent_crashed', exitCode: 2 },
       });
     const sweep = async () => {
-      const ran = await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+      const ran = await host.request('POST', '/v1/warden/run', {
+        body: { spawn: false },
+        as: owner(),
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+      });
       expect(ran.status).toBe(200);
     };
     const resumes = () => ferrets.resumes.filter(resume => resume.ferret === 'f1').length;
@@ -109,10 +117,18 @@ describe('auto-revive when Conversation cannot type the notice (its send refuses
 
     // Act
     died(epochMs(T0));
-    await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+    await host.request('POST', '/v1/warden/run', {
+      body: { spawn: false },
+      as: owner(),
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
     await clock.advance(60_000);
     died(epochMs(T0) + 30_000);
-    await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+    await host.request('POST', '/v1/warden/run', {
+      body: { spawn: false },
+      as: owner(),
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
 
     // Assert
     expect(ferrets.resumes.filter(resume => resume.ferret === 'f1').length).toBe(1);

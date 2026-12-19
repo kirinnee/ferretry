@@ -25,14 +25,13 @@ import { sentDraftClearer } from '../drafts/lib/mounts/shared-drafts.ts';
 import { StateQueueStore } from '../queue/adapters/index.ts';
 import { tryParseSessionId } from '../seams/ferret-id.ts';
 import { OwnerWordsReader } from '../turns/lib/index.ts';
-import { SessionOwnerChat } from '../turns/lib/owner-chat.ts';
 import { parseSessionId } from '../seams/ferret-id.ts';
 import { built, type ConversationFeature } from './types.ts';
 
 /**
  * What the owner says to a ferret and what happens to it: the queue (the Mailbox owns it, so every read and change goes
  * through its port), the send ledger and the Claude channel's files, the port's send, queue and composer members, the
- * owner's words as `fy agenda log` copies them, the sitrep lines, and the slot the Mailbox keeps its files through
+ * owner's words (a ferret puts them on an agenda item itself, in a `Conversation` tab, through `fy agenda patch`), the sitrep lines, and the slot the Mailbox keeps its files through
  * (`mailbox.host`: the queue log and send ledger stay in this plugin's folder).
  */
 export default {
@@ -88,6 +87,7 @@ export default {
       | 'resubmitStuck'
       | 'retractedDraft'
       | 'deliveryLook'
+      | 'passiveRead'
     > = {
       send: async (ferret, caller, request) => await mailbox.send(ferret, caller, request),
       ownerWords: async (ferret, options) => {
@@ -111,6 +111,7 @@ export default {
         err({ code: 'unavailable', message: 'the Mailbox cannot re-submit a stuck send' }),
       retractedDraft: async ferret => await mailbox.retractedDraft?.(ferret),
       deliveryLook: async ferret => await mailbox.deliveryLook?.(ferret),
+      passiveRead: async (ferret, sendId) => (await mailbox.passiveRead?.(ferret, sendId)) ?? 'absent',
       composer: async (ferret, action, draft) => await mailbox.composer(ferret, action, draft),
     };
 
@@ -188,13 +189,14 @@ export default {
           stamp: async (log, ferret) =>
             (await kernel.state.version(log === 'sends' ? SENDS_STATE : QUEUE_STATE, ferret))?.etag ?? 'absent',
           // The stored originals a send hands to the agent (the reading feature owns the store).
-          attachments: { download: (ferret, id) => built(f.late.reading, 'reading half').download(ferret, id) },
+          attachments: {
+            lookup: (ferret, id) => built(f.late.reading, 'reading half').lookupAttachment(ferret, id),
+            download: (ferret, id) => built(f.late.reading, 'reading half').download(ferret, id),
+          },
           clearSentDraft: sentDraftClearer(built(f.late.drafts, 'shared draft')),
         };
         return {
           'ask.delivery:ferret': askDeliveryOf(api),
-          // The owner's messages to a ferret as `fy agenda log` copies them: the queue and the send ledger, by message id.
-          'ask.owner-chat:conversation': new SessionOwnerChat(queue, ledger),
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
           'sitrep.lines': () => [{ id: 'conversation', item: sitrep }],

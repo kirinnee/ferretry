@@ -1,0 +1,13 @@
+import type { FerretId } from '../../../contract/index.ts';
+
+/**
+ * What the port that admitted a start tells the service about it (internal, not a contract; the route passes none):
+ * `notInWardenTree`: outside the Warden's tree, so the spawn stamp can refuse if lineage resolves true after all (the port's
+ * parent check and the stamp read it separately). `conversationInPool`: a fork's, already cut into the harness's own history.
+ * `ferret`: the id a reservation already minted for this start (`StartGate`); the service uses it instead of minting one.
+ */
+export interface StartAdmission {
+  readonly notInWardenTree?: true;
+  readonly conversationInPool?: true;
+  readonly ferret?: FerretId;
+}

@@ -17,9 +17,9 @@ describe('mcp contract', () => {
     expect((await mcpConformance(fakeMcp)).ok).toBe(true);
   });
 
-  test('the manifest declares 13 routes, 7 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
-    expect(manifest.actions.routes.length).toBe(13);
-    expect(manifest.actions.cli.length).toBe(7);
+  test('the manifest declares 25 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
+    expect(manifest.actions.routes.length).toBe(25);
+    expect(manifest.actions.cli.length).toBe(8);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'launch.parts',
       'runtimes.components.mcp',
@@ -33,6 +33,19 @@ describe('mcp contract', () => {
     expect(demand('POST /v1/ferrets/:ferretId/mcp/project')).toBe('filesystem.configure');
     expect(demand('POST /v1/ferrets/:ferretId/mcp/login')).toBe('fleet.configure');
     expect(route('POST /v1/ferrets/:ferretId/mcp/login')?.caller).toBe('person');
+  });
+
+  test('the machine add routes: the preview (it probes the address) and the add are both fleet.configure for a person, the add audited', () => {
+    expect(demand('POST /v1/mcp/servers/preview')).toBe('fleet.configure');
+    expect(route('POST /v1/mcp/servers/preview')?.caller).toBe('person');
+    expect(demand('POST /v1/mcp/servers')).toBe('fleet.configure');
+    expect(route('POST /v1/mcp/servers')?.caller).toBe('person');
+    expect(route('POST /v1/mcp/servers')?.audit as unknown).toEqual({
+      record: 'fleet.configured:mcp-add-machine',
+    });
+    expect(route('POST /v1/mcp/servers/preview')?.audit as unknown).toEqual({
+      skip: 'previews write nothing and are not logged (G179)',
+    });
   });
 
   test('G179 (declaration only) an add is logged as fleet.configured with a scope, a preview is not', () => {
@@ -49,6 +62,7 @@ describe('mcp contract', () => {
     for (const key of [
       'POST /v1/mcp/auth/:component',
       'DELETE /v1/mcp/auth/:component',
+      'POST /v1/mcp/auth/:component/refresh',
       'POST /v1/mcp/auth/flows/:flowId',
       'DELETE /v1/mcp/auth/flows/:flowId',
     ]) {
@@ -113,5 +127,16 @@ describe('mcp contract', () => {
     const server = { transport: 'url', url: 'https://a.example', oauth: false };
     expect(SessionMcpPreviewRequestSchema.safeParse({ name: 'a', server }).success).toBe(true);
     expect(SessionMcpPreviewRequestSchema.safeParse({ name: 'a', server, file: '.mcp.json' }).success).toBe(false);
+  });
+});
+
+describe('the repository-files routes (REG-W1d)', () => {
+  test('reading is a filesystem use by anyone; approving is a person’s FLEET configure (it runs repository code and starts ferrets), audited', () => {
+    expect(demand('GET /v1/ferrets/:ferretId/mcp/repo-files')).toBe('filesystem.use');
+    expect(demand('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')).toBe('fleet.configure');
+    expect(route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')?.caller).toBe('person');
+    expect(route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')?.audit as unknown).toEqual({
+      record: 'fleet.configured:mcp-approve-repo-files',
+    });
   });
 });

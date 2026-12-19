@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { useState } from 'react';
 import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { type DaemonlessPorts, registeredDaemonless } from '../../../src/connect/provides.ts';
@@ -10,9 +11,10 @@ import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
 import type { ShellWindow } from '../../../src/shell/context.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
-import { memoryStore } from '../../../src/storage/records.ts';
+import { type KeyValueStore, memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { NameThisMachine } from '../../../src/shell/name-machine.tsx';
 import { interact, must, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
@@ -37,14 +39,38 @@ const setupManifest = {
     screens: [
       { id: 'flow', path: 'flow', chrome: 'none' },
       { id: 'plain', path: 'plain' },
+      { id: 'name', path: 'name', chrome: 'none' },
     ],
   },
 } as unknown as Manifest;
+/** What the flow's footer holds for the name page: the save its Next runs (`step.commit`), as the page registered it. */
+const footer: { save: (() => Promise<void>) | null } = { save: null };
+/** A flow page for the step: Later leaves it (the page unmounts), as the setup flow does. */
+function NameFlowPage() {
+  const [left, setLeft] = useState(false);
+  return (
+    <>
+      <button type="button" data-testid="later" onClick={() => setLeft(true)}>
+        Later
+      </button>
+      {left ? null : (
+        <NameThisMachine
+          daemon="ws"
+          heading={false}
+          commit={save => {
+            footer.save = save;
+          }}
+        />
+      )}
+    </>
+  );
+}
 const setupApp = implementApp(setupManifest, {
   build: () => ({
     screens: {
       flow: () => <p data-testid="flow">the flow</p>,
       plain: () => <p data-testid="plain">a plain page</p>,
+      name: () => <NameFlowPage />,
     },
   }),
 });
@@ -77,6 +103,9 @@ const settle = async (): Promise<void> => {
 };
 
 interface Options {
+  /** A replacement document restores the pairing from the same device storage. */
+  readonly pairedStorage?: KeyValueStore;
+  readonly reloadAfterPairing?: boolean;
   /** What `host.yaml` holds on the machine; `undefined` is no file. */
   readonly hostFile?: string;
   /** What the machine answers the write with. */
@@ -90,13 +119,15 @@ interface Options {
   readonly path?: string;
   /** Reads of the file answer with no revision (a machine that could not read it) until the test says it recovered. */
   readonly unreadableAtFirst?: boolean;
+  /** How long the machine takes to answer the write, so a save can be caught while it is running. */
+  readonly writeDelayMs?: number;
 }
 
 async function boot(options: Options = {}) {
   window.history.replaceState(null, '', options.path ?? '/d/ws');
   // Until the test says the machine recovered, a machine set to `unreadableAtFirst` answers every read with no revision.
   const machine = { recovered: options.unreadableAtFirst !== true };
-  const transport = new FakeTransport((request: TransportRequest): TransportAnswer => {
+  const transport = new FakeTransport(async (request: TransportRequest): Promise<TransportAnswer> => {
     const path = request.path.split('?')[0];
     if (path === '/v1/plugins')
       return options.learned === undefined
@@ -112,20 +143,26 @@ async function boot(options: Options = {}) {
         etag: machine.recovered ? 'e1' : '',
       });
     }
-    if (path === '/v1/config/file' && request.method === 'PUT')
+    if (path === '/v1/config/file' && request.method === 'PUT') {
+      if (options.writeDelayMs !== undefined) await new Promise(resolve => setTimeout(resolve, options.writeDelayMs));
       return options.writeAnswer ?? json({ path: 'host.yaml', etag: 'e2', outcome: 'applied' });
+    }
     return json({ ok: true });
   });
-  const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
-  list.add({
-    daemon: 'ws',
-    machine: HOST,
-    deviceId: 'dev',
-    address: 'http://127.0.0.1:40245',
-    ...options.pairing,
-  });
+  const pairedStorage = options.pairedStorage ?? memoryStore();
+  let list = new DaemonList({ storage: pairedStorage, now: () => 1 });
+  if (options.pairedStorage === undefined)
+    list.add({
+      daemon: 'ws',
+      machine: HOST,
+      deviceId: 'dev',
+      address: 'http://127.0.0.1:40245',
+      ...options.pairing,
+    });
   // A second machine, so the switcher (hidden while one machine is paired) is drawn and carries the offer.
-  list.add({ daemon: 'other', machine: 'other-host', deviceId: 'dev2', address: 'http://127.0.0.1:40246' });
+  if (options.pairedStorage === undefined)
+    list.add({ daemon: 'other', machine: 'other-host', deviceId: 'dev2', address: 'http://127.0.0.1:40246' });
+  if (options.reloadAfterPairing) list = new DaemonList({ storage: pairedStorage, now: () => 2 });
   if (options.learned !== undefined) list.learnMachine('ws', options.learned);
   const runtime = new ShellRuntime({
     appVersion: '5.0.0',
@@ -169,7 +206,7 @@ async function boot(options: Options = {}) {
   const recover = (): void => {
     machine.recovered = true;
   };
-  return { view, list, transport, step, writes, press, typeName, recover };
+  return { view, list, transport, step, writes, press, typeName, recover, pairedStorage };
 }
 
 let open: Awaited<ReturnType<typeof boot>> | undefined;
@@ -180,6 +217,20 @@ afterEach(async () => {
 });
 
 describe('Name this machine', () => {
+  test('V-B20 the fresh post-pair shell keeps the machine and offers its name once', async () => {
+    open = await boot({ pairing: { askName: true }, reloadAfterPairing: true });
+    expect(open.list.get('ws')?.machine).toBe(HOST);
+    expect(open.step()?.textContent).toContain('Name this machine');
+    // First show consumes the handoff; the current form stays open, but another document must not ask again.
+    expect(new DaemonList({ storage: open.pairedStorage, now: () => 2 }).namePending('ws')).toBe(false);
+    await open.press('[data-name-machine-skip]');
+    expect(open.step()).toBeNull();
+    const { pairedStorage } = open;
+    await open.view.unmount();
+    open = await boot({ pairedStorage });
+    expect(open.list.get('ws')?.machine).toBe(HOST);
+    expect(open.step()).toBeNull();
+  });
   test('a pairing of a machine with no name offers one, prefilled with the host name', async () => {
     open = await boot({ pairing: { askName: true } });
     expect(open.step()?.textContent).toContain('Name this machine');
@@ -223,7 +274,12 @@ describe('Name this machine', () => {
     });
     await open.typeName('Studio box');
     await open.press('button[type="submit"]');
-    expect(open.step()?.querySelector('[data-name-machine-refused]')?.textContent).toContain(
+    // A refusal is ONE short sentence and the one way on; the daemon's own words wait behind "Why?".
+    expect(open.step()?.querySelector('[data-name-machine-refused]')?.textContent).toBe(
+      'This device may not name this machine.',
+    );
+    expect(open.step()?.querySelectorAll('button')).toHaveLength(1);
+    expect(open.step()?.querySelector('[data-name-machine-why]')?.textContent).toContain(
       'this device may not configure this machine',
     );
     expect(open.list.get('ws')?.machine).toBe(HOST);
@@ -304,6 +360,47 @@ describe('Name this machine', () => {
     expect(open.view.container.querySelectorAll('[data-name-machine]')).toHaveLength(1);
   });
 
+  test('on a flow page, Enter in the field while Next is saving writes the name once', async () => {
+    open = await boot({ path: '/d/ws/name', pairing: { askName: true }, writeDelayMs: 60 });
+    await open.typeName('Studio box');
+    const saving = must(footer.save, 'the footer save')();
+    await settle();
+    // The field stays enabled while Next saves: Enter submits its form.
+    await interact(() =>
+      must(open?.view.container.querySelector<HTMLFormElement>('[data-name-machine] form'), 'the form').requestSubmit(),
+    );
+    await saving;
+    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
+    await settle();
+    expect(open.writes().map(write => write.body)).toEqual([
+      { path: 'host.yaml', text: 'name: "Studio box"\n', etag: 'e1' },
+    ]);
+  });
+
+  test('on a flow page, Enter in the field saves through the same guarded save and the step is settled', async () => {
+    open = await boot({ path: '/d/ws/name', pairing: { askName: true } });
+    await open.typeName('Studio box');
+    await interact(() =>
+      must(open?.view.container.querySelector<HTMLFormElement>('[data-name-machine] form'), 'the form').requestSubmit(),
+    );
+    await settle();
+    expect(open.writes().map(write => write.body)).toEqual([
+      { path: 'host.yaml', text: 'name: "Studio box"\n', etag: 'e1' },
+    ]);
+    expect(open.list.get('ws')?.machine).toBe('Studio box');
+    expect(open.list.namePending('ws')).toBe(false);
+  });
+
+  test('on a flow page, leaving the step with Later clears the pending-name flag, so the machine home asks nothing', async () => {
+    open = await boot({ path: '/d/ws/name', pairing: { askName: true } });
+    expect(open.step()).not.toBeNull();
+    expect(open.list.namePending('ws')).toBe(true);
+    await open.press('[data-testid="later"]');
+    expect(open.step()).toBeNull();
+    expect(open.writes()).toEqual([]);
+    expect(open.list.namePending('ws')).toBe(false);
+  });
+
   test('a machine that already has a name of the owner’s is not asked', async () => {
     open = await boot({ pairing: { askName: true }, hostFile: 'name: "pebox"\n' });
     expect(open.step()).toBeNull();
@@ -351,10 +448,11 @@ describe('Name this machine', () => {
     expect(open.writes()).toHaveLength(1);
   });
 
-  test('the machine picker keeps the name it learned while the machine refuses its plugin list', async () => {
+  test('the page keeps the name it learned while the machine refuses its plugin list', async () => {
     open = await boot({ learned: 'pebox' });
-    const shown = open.view.container.querySelector('[data-daemon-picker] .fy-daemon-picker__name')?.textContent;
-    expect(shown).toBe('pebox');
-    expect(shown).not.toBe(HOST);
+    // The machine turned this browser away: the one full page names it by what this device learned, never by its host name.
+    const shown = open.view.container.querySelector('h1')?.textContent;
+    expect(shown).toBe('This browser was turned away by pebox');
+    expect(shown).not.toContain(HOST);
   });
 });

@@ -77,7 +77,7 @@ describe('dictationFailureCopy', () => {
     expect(dictationFailureCopy('model-not-installed').title).toBe('Parakeet is not installed');
     expect(dictationFailureCopy('model-not-installed').hint).toContain('Settings › Voice');
     expect(dictationFailureCopy('engine-not-chosen').title).toBe('Choose a voice engine');
-    expect(dictationFailureCopy('recognition-failed', 'parakeet').title).toBe('Transcription failed');
+    expect(dictationFailureCopy('recognition-failed', 'parakeet-tdt-110m').title).toBe('Transcription failed');
     expect(dictationFailureCopy('recognition-failed').title).toBe('Browser recognition failed');
   });
 
@@ -92,7 +92,9 @@ describe('dictationFailureCopy', () => {
     expect(dictationFailureCopy('recognition-failed').title).toBe('Browser recognition failed');
     expect(dictationFailureCopy('bad-audio').title).toBe("Didn't catch that");
     expect(dictationFailureCopy('bad-audio', 'browser').hint).toContain('Parakeet');
-    expect(dictationFailureCopy('bad-audio', 'parakeet').hint).toBe('No usable audio was captured. Try again.');
+    expect(dictationFailureCopy('bad-audio', 'parakeet-tdt-110m').hint).toBe(
+      'No usable audio was captured. Try again.',
+    );
     // The retired daemon vocabulary must not survive as unreachable copy.
     for (const retired of ['unauthorized', 'unavailable', 'busy', 'network']) {
       expect(dictationFailureCopy(retired).title).toBe('Dictation failed');
@@ -121,9 +123,9 @@ describe('dictationStripStatus', () => {
   const failure = { title: 'Dictation failed', hint: 'Try again.' };
 
   it('says the result goes straight into the draft only when that is the setting', () => {
-    const review = dictationStripStatus('transcribing', '', undefined, failure, 'parakeet');
+    const review = dictationStripStatus('transcribing', '', undefined, failure, 'parakeet-tdt-110m');
     expect(review).toContain('You will review the result before it reaches your draft.');
-    const insert = dictationStripStatus('transcribing', '', undefined, failure, 'parakeet', false, true);
+    const insert = dictationStripStatus('transcribing', '', undefined, failure, 'parakeet-tdt-110m', false, true);
     expect(insert).toContain('The result goes into your draft when it is ready.');
     expect(insert).not.toContain('You will review');
   });
@@ -145,9 +147,13 @@ describe('dictationStripStatus', () => {
   });
 
   it('promises the audio stays on this device only for Parakeet', () => {
-    expect(dictationStripStatus('recording', '', undefined, failure, 'parakeet')).toContain('audio never leaves it');
-    expect(dictationStripStatus('starting', '', undefined, failure, 'parakeet')).toBe('Opening the microphone…');
-    expect(dictationStripStatus('transcribing', '', undefined, failure, 'parakeet')).toContain(
+    expect(dictationStripStatus('recording', '', undefined, failure, 'parakeet-tdt-110m')).toContain(
+      'audio never leaves it',
+    );
+    expect(dictationStripStatus('starting', '', undefined, failure, 'parakeet-tdt-110m')).toBe(
+      'Opening the microphone…',
+    );
+    expect(dictationStripStatus('transcribing', '', undefined, failure, 'parakeet-tdt-110m')).toContain(
       'Transcribing on this device',
     );
     // Unchosen reads like the browser engine: no privacy promise is made for it.
@@ -284,7 +290,7 @@ describe('<DictationSheet>', () => {
 
     await view.render(
       <DictationSheet
-        {...sheetProps({ stage: 'error', errorCode: 'bad-audio', engine: 'parakeet', onSwitchEngine })}
+        {...sheetProps({ stage: 'error', errorCode: 'bad-audio', engine: 'parakeet-tdt-110m', onSwitchEngine })}
       />,
     );
     expect(switchButton(view.container)).toBeUndefined();
@@ -406,7 +412,7 @@ describe('<DictationSheet>', () => {
     expect(description.textContent).toContain('never sent automatically');
     expect(description.textContent).toContain('Nothing reaches your draft until you press Insert');
 
-    await view.render(<DictationSheet {...sheetProps({ engine: 'parakeet', stage: 'transcribing' })} />);
+    await view.render(<DictationSheet {...sheetProps({ engine: 'parakeet-tdt-110m', stage: 'transcribing' })} />);
     expect(view.container.textContent).toContain('audio never leaves it');
     expect(view.container.textContent).toContain('Transcribing on this device; you will review it');
     expect(view.container.textContent).not.toContain('vendor');
@@ -452,17 +458,17 @@ describe('Parakeet near-live words in the strip', () => {
   });
 
   it('names the pause in the strip’s full text only for Parakeet', () => {
-    expect(dictationStripStatus('recording', 'the quick', undefined, failure, 'parakeet', true)).toBe(
+    expect(dictationStripStatus('recording', 'the quick', undefined, failure, 'parakeet-tdt-110m', true)).toBe(
       'the quick · live words paused — device too slow',
     );
-    expect(dictationStripStatus('recording', '', undefined, failure, 'parakeet', true)).toContain(
+    expect(dictationStripStatus('recording', '', undefined, failure, 'parakeet-tdt-110m', true)).toContain(
       'audio never leaves it',
     );
     expect(dictationStripStatus('recording', 'hello', undefined, failure, 'browser', true)).toBe('hello');
   });
 
   it('keeps the words in view while Parakeet finishes the tail', () => {
-    expect(dictationStripStatus('transcribing', 'the quick', undefined, failure, 'parakeet')).toBe(
+    expect(dictationStripStatus('transcribing', 'the quick', undefined, failure, 'parakeet-tdt-110m')).toBe(
       'Finishing on this device and correcting once… Last heard: the quick',
     );
   });
@@ -470,7 +476,12 @@ describe('Parakeet near-live words in the strip', () => {
   it('renders committed words, then the greyed interim tail, and the pause on a row of its own', async () => {
     const view = await mount(
       <DictationSheet
-        {...sheetProps({ engine: 'parakeet', liveText: 'the quick brow', liveInterim: 'brow', livePaused: true })}
+        {...sheetProps({
+          engine: 'parakeet-tdt-110m',
+          liveText: 'the quick brow',
+          liveInterim: 'brow',
+          livePaused: true,
+        })}
       />,
     );
     const part = (name: string): HTMLElement =>
@@ -490,7 +501,7 @@ describe('Parakeet near-live words in the strip', () => {
 
   it('renders only what there is: interim alone, committed alone, and no pause notice for browser voice', async () => {
     const view = await mount(
-      <DictationSheet {...sheetProps({ engine: 'parakeet', liveText: 'brow', liveInterim: 'brow' })} />,
+      <DictationSheet {...sheetProps({ engine: 'parakeet-tdt-110m', liveText: 'brow', liveInterim: 'brow' })} />,
     );
     expect(view.container.querySelector('[data-live-words="committed"]')).toBeNull();
     expect(view.container.querySelector('[data-live-words="interim"]')?.textContent).toBe('brow');
@@ -502,7 +513,7 @@ describe('Parakeet near-live words in the strip', () => {
     // Outside recording the caption is the status line again, and the pause row goes with it.
     await view.render(
       <DictationSheet
-        {...sheetProps({ stage: 'transcribing', engine: 'parakeet', liveText: 'the quick', livePaused: true })}
+        {...sheetProps({ stage: 'transcribing', engine: 'parakeet-tdt-110m', liveText: 'the quick', livePaused: true })}
       />,
     );
     expect(view.container.querySelector('[data-live-words]')).toBeNull();

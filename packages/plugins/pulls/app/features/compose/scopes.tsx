@@ -25,24 +25,60 @@ const readProse = (root: HTMLElement, selection: Selection): { readonly text: st
   return text.trim() === '' ? undefined : { text };
 };
 
+/**
+ * **Send to ferret**: starts a message to a ferret with the selection quoted. The selection itself is copied before the
+ * toolbar lets it go, so the composer can keep the quoted text marked while it is open.
+ */
+function SendToFerretButton({
+  send,
+  text,
+  range,
+  done,
+}: {
+  readonly send: (selected: string, range?: DiffRange, kept?: Range) => void;
+  readonly text: string;
+  readonly range?: DiffRange | undefined;
+  readonly done: () => void;
+}) {
+  return (
+    <Button
+      data-selection-send-to-ferret=""
+      onClick={() => {
+        const selection = window.getSelection();
+        const kept = selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : undefined;
+        send(text, range, kept);
+        done();
+      }}
+      size="sm"
+      type="button"
+    >
+      Send to ferret
+    </Button>
+  );
+}
+
 /** Wraps the conversation: a selection in its texts offers **Quote**. Without a PR page around it, it is only a wrapper. */
 export function QuoteScope({ children }: { readonly children: ReactNode }) {
   const compose = useMaybeCompose();
   const quote = compose?.quote;
+  const sendToFerret = compose?.sendToFerret;
   const actions = useCallback(
     (found: { readonly text: string }, done: () => void) => (
-      <Button
-        onClick={() => {
-          quote?.(found.text);
-          done();
-        }}
-        size="sm"
-        type="button"
-      >
-        Quote
-      </Button>
+      <>
+        <Button
+          onClick={() => {
+            quote?.(found.text);
+            done();
+          }}
+          size="sm"
+          type="button"
+        >
+          Quote
+        </Button>
+        {sendToFerret !== undefined && <SendToFerretButton done={done} send={sendToFerret} text={found.text} />}
+      </>
     ),
-    [quote],
+    [quote, sendToFerret],
   );
   if (compose === undefined) return <>{children}</>;
   return (
@@ -114,6 +150,9 @@ export function DiffSelectionScope({ children }: { readonly children: ReactNode 
         >
           Quote
         </Button>
+        {compose?.sendToFerret !== undefined && (
+          <SendToFerretButton done={done} range={found.range} send={compose.sendToFerret} text={found.text} />
+        )}
         {found.range !== undefined && (
           <Button
             onClick={() => {

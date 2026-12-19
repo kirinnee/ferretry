@@ -63,30 +63,30 @@ describe('theme preference', () => {
     const store = memoryStore();
     const themes = new ThemePreferenceStore(store);
     expect(themes.snapshot()).toEqual(DEFAULT_THEME_PREFERENCE);
-    themes.setFamily('mission');
+    themes.setStyle('mission');
     themes.setMode('dark');
     expect(new ThemePreferenceStore(store).snapshot()).toEqual({
-      family: 'mission',
       style: 'mission',
       palette: 'mission',
+      keepPalette: false,
       mode: 'dark',
       textScale: 'default',
     });
-    // Only the axes are stored: `family` is derived on read.
+    // Exactly the axes are stored.
     expect(JSON.parse(store.entries()[APP_STORAGE.theme] ?? '')).toEqual({
       format: 1,
-      value: { style: 'mission', palette: 'mission', mode: 'dark', textScale: 'default' },
+      value: { style: 'mission', palette: 'mission', keepPalette: false, mode: 'dark', textScale: 'default' },
     });
   });
 
-  test('an unknown family falls back on its own and keeps the other fields', () => {
+  test('an unknown key is ignored, so a record with no style or palette reads as the default and keeps the other fields', () => {
     const store = memoryStore({
       [APP_STORAGE.theme]: JSON.stringify({ format: 1, value: { family: 'ember', mode: 'dark', textScale: 'large' } }),
     });
     expect(new ThemePreferenceStore(store).snapshot()).toEqual({
-      family: 'studio',
       style: 'studio',
       palette: 'studio',
+      keepPalette: false,
       mode: 'dark',
       textScale: 'large',
     });
@@ -147,26 +147,24 @@ describe('theme items', () => {
   });
 });
 
-test('the app theme reader uses the authoritative Layouts schema and accepts the same families and tokens', async () => {
-  const { ThemeSchema, THEME_FAMILY_IDS } = await import('@ferretry/plugin-layouts/contract');
+test('the app theme reader uses the authoritative Layouts schema and accepts the same tokens', async () => {
+  const { ThemeSchema } = await import('@ferretry/plugin-layouts/contract');
   expect(ThemeItemSchema).toBe(ThemeSchema);
   expect(
     ThemeItemSchema.safeParse({
       id: 'probe',
       label: 'Probe',
-      base: 'studio',
+      style: 'studio',
       light: { bg: 'url(https://example.invalid/probe)' },
     }).success,
   ).toBe(false);
-  for (const base of THEME_FAMILY_IDS) {
-    for (const light of [
-      { accent: '#123456', 'font-body': 'sans-serif', 'flow-1': '2rem' },
-      { accent: 'red' },
-      { unknown: '#123456' },
-      { accent: 'url(https://example.com)' },
-    ]) {
-      const theme = { id: 'dusk', label: 'Dusk', base, light };
-      expect(ThemeItemSchema.safeParse(theme).success).toBe(ThemeSchema.safeParse(theme).success);
-    }
+  for (const light of [
+    { accent: '#123456', 'font-body': 'sans-serif', 'flow-1': '2rem' },
+    { accent: 'red' },
+    { unknown: '#123456' },
+    { accent: 'url(https://example.com)' },
+  ]) {
+    const theme = { id: 'dusk', label: 'Dusk', style: 'studio', light };
+    expect(ThemeItemSchema.safeParse(theme).success).toBe(ThemeSchema.safeParse(theme).success);
   }
 });

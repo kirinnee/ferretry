@@ -24,6 +24,12 @@ export interface ReadFailure {
   readonly message: string;
   /** Set for `paused`: the instant (ms) polling resumes. */
   readonly pausedUntilMs?: number;
+  /**
+   * Set when GitHub's own message on a 404 said the BRANCH has no protection (`Branch not protected`) or no required
+   * status checks (`Required status checks not enabled`): that is an answer, unlike a 404 for something this account
+   * cannot see. The text itself is never passed on.
+   */
+  readonly unprotected?: true;
 }
 
 export interface ReadAnswer {
@@ -68,6 +74,15 @@ export interface Reading {
 const DEFAULT_MAX_PAGES = 10;
 const MAX_PAGES = 40;
 
+/** Whether a 404's own message says the branch has no protection or no required checks (read here, never passed on). */
+function saysUnprotected(body: unknown): boolean {
+  const message = typeof body === 'object' && body !== null ? (body as { message?: unknown }).message : undefined;
+  return (
+    typeof message === 'string' &&
+    /^(branch not protected|required status checks not enabled)\.?$/iu.test(message.trim())
+  );
+}
+
 /** Whether GitHub's own message says a rate or abuse limit was hit (the text is read here and never passed on). */
 function saysLimited(body: unknown): boolean {
   const message = typeof body === 'object' && body !== null ? (body as { message?: unknown }).message : undefined;
@@ -109,6 +124,9 @@ export class GithubClient {
       // A validator is only ever sent with a cached entry, so a 304 with none is a provider that answered wrongly.
       if (cached === undefined)
         return err({ code: PULLS_CODES.github, status: 304, message: 'GitHub answered with an error' });
+      // A purge that landed while the call was out removed what that validator was for: the entry read before it is not an answer.
+      if (stamp !== this.cache.stamp(reading.project, reading.account))
+        return err({ code: PULLS_CODES.github, status: 304, message: 'what was kept for this read was removed' });
       return ok({
         body: cached.body,
         fromCache: true,
@@ -116,7 +134,10 @@ export class GithubClient {
         ...(cached.link === undefined ? {} : { link: cached.link }),
       });
     }
-    if (answer.status !== 200) return err(this.#failure(reading.account, 'rest', answer.status));
+    if (answer.status !== 200) {
+      const failure = this.#failure(reading.account, 'rest', answer.status);
+      return err(answer.status === 404 && saysUnprotected(answer.body) ? { ...failure, unprotected: true } : failure);
+    }
     // The seam turns text it cannot parse into `null`; a 200 with no usable body is not an answer and is never kept.
     const body = GithubBodySchema.safeParse(answer.body);
     if (!body.success) return err({ code: PULLS_CODES.github, status: 200, message: 'GitHub answered with an error' });
@@ -184,13 +205,17 @@ export class GithubClient {
   async write(
     account: GitAccountId,
     resource: RateResource,
-    call: { readonly path: string; readonly body: unknown },
+    call: { readonly path: string; readonly body?: unknown; readonly method?: 'POST' | 'PATCH' | 'DELETE' },
   ): Promise<WriteOutcome> {
     const paused = this.#paused(account, resource);
     if (paused !== undefined) return { kind: 'unsent', failure: paused };
     let answer: GitApiAnswer;
     try {
-      answer = await this.accounts.api(account, { method: 'POST', path: call.path, body: call.body });
+      answer = await this.accounts.api(account, {
+        method: call.method ?? 'POST',
+        path: call.path,
+        ...(call.body === undefined ? {} : { body: call.body }),
+      });
     } catch (error) {
       // Only the seam's OWN refusals, made before it opens a connection (a path it does not allow, a body too large, an
       // account or token that is gone), prove nothing left. Anything else (a transport failure, a timeout, a reply that

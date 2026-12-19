@@ -2,14 +2,11 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   ARCHIVE_AFTER_MS_DEFAULT,
-  ARCHIVE_AFTER_VARIABLE,
   type ArchiveFacts,
   type ArchiveSession,
   childrenStaying,
   decideArchive,
-  parseArchiveAfter,
   selfKeepReason,
-  unknownLineageBlocks,
 } from '../../../../../daemon/lib/session/archive/policy.ts';
 
 const NOW = Date.parse('2026-11-06T12:00:00.000Z');
@@ -138,45 +135,6 @@ describe('session archive policy', () => {
   });
 });
 
-describe('a session whose lineage is unknown', () => {
-  it('should keep every lead live while a running session cannot say whose child it is', () => {
-    const decision = decideArchive(
-      [session('lead-1'), session('kid-1', { status: 'running', finishedAt: undefined, parentUnknown: true })],
-      facts(),
-    );
-
-    should(decision.archive).deepEqual([]);
-    should(decision.deferred).equal(1);
-  });
-
-  it('should keep every lead live while an unreadable session has no end time', () => {
-    should(
-      decideArchive(
-        [
-          session('lead-1'),
-          session('torn-1', { mode: undefined, status: 'unknown', finishedAt: undefined, parentUnknown: true }),
-        ],
-        facts(),
-      ).archive,
-    ).deepEqual([]);
-  });
-
-  it('should keep leads live while an unreadable session ended too recently to have aged out', () => {
-    should(unknownLineageBlocks([session('torn-1', { parentUnknown: true, finishedAt: ago(2) })])).be.true();
-  });
-
-  it('should keep possible leads while an unreadable ended session remains live', () => {
-    const torn = session('torn-1', { mode: undefined, parentUnknown: true, finishedAt: ago(100) });
-
-    should(unknownLineageBlocks([torn])).be.true();
-    should(decideArchive([session('lead-1'), torn], facts()).archive).deepEqual([]);
-  });
-
-  it('should not block when every lineage is known', () => {
-    should(unknownLineageBlocks([session('a'), session('b', { parent: 'a' })])).be.false();
-  });
-});
-
 describe('the sessions that keep a lead live at the commit boundary', () => {
   const live = [
     session('lead-1'),
@@ -198,23 +156,8 @@ describe('the sessions that keep a lead live at the commit boundary', () => {
   });
 });
 
-describe('the archive age setting', () => {
-  it('should default to off until explicitly enabled', () => {
-    should(parseArchiveAfter(undefined)).be.undefined();
-    should(parseArchiveAfter('  ')).be.undefined();
-  });
-
-  it('should take a whole number of hours', () => {
-    should(parseArchiveAfter('24')).equal(ARCHIVE_AFTER_MS_DEFAULT);
-    should(parseArchiveAfter('72')).equal(72 * HOUR);
-  });
-
-  it('should be switched off by "off"', () => {
-    should(parseArchiveAfter('OFF')).be.undefined();
-  });
-
-  it('should refuse anything else, naming the variable', () => {
-    for (const bad of ['0', '-3', '1.5', 'a day', '24h'])
-      should(() => parseArchiveAfter(bad)).throw(new RegExp(ARCHIVE_AFTER_VARIABLE));
+describe('the archive age', () => {
+  it('should default to 72 hours', () => {
+    should(ARCHIVE_AFTER_MS_DEFAULT).equal(72 * HOUR);
   });
 });

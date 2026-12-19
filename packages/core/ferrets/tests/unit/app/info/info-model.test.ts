@@ -1,25 +1,20 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  endCauseWord,
   harnessLabel,
   INFO_HINT,
-  INFO_TAB_LABEL,
-  INFO_TABS,
   lineage,
   loginScope,
   projectFact,
   readableReason,
   relativeTime,
-  scrollToShow,
   worktreeFact,
 } from '../../../../app/features/info/info-model.ts';
 import type { ManagedWorktree } from '../../../../app/features/info/info-wire.ts';
 import { ferretOf, NOW } from './fixtures.ts';
 
-describe('INFO_TABS', () => {
-  it('orders the tabs Ferrets owns and names each one', () => {
-    expect(INFO_TABS).toEqual(['overview', 'runtime']);
-    expect(INFO_TAB_LABEL.overview).toBe('Overview');
-    expect(INFO_TAB_LABEL.runtime).toBe('Runtime');
+describe('INFO_HINT', () => {
+  it('explains the worktree row', () => {
     expect(Object.keys(INFO_HINT)).toContain('worktree');
   });
 });
@@ -104,18 +99,18 @@ describe('relativeTime', () => {
   });
 });
 
-describe('scrollToShow', () => {
-  it('moves a tab row only as far as needed', () => {
-    expect(scrollToShow(100, 50, 40, 200)).toBe(50);
-    expect(scrollToShow(0, 180, 60, 200)).toBe(40);
-    expect(scrollToShow(10, 50, 40, 200)).toBe(10);
-  });
-});
-
 describe('readableReason', () => {
   it('keeps a short sentence and replaces a parse dump', () => {
     expect(readableReason('no ferret')).toBe('no ferret');
     expect(readableReason('{"issues":[]}')).toBe('the daemon answered with something this page cannot read');
     expect(readableReason('x'.repeat(200))).toBe('the daemon answered with something this page cannot read');
+  });
+});
+
+describe('endCauseWord on a vanished terminal', () => {
+  it("says the runner's own sentence when a daemon restart cut a turn off, and the generic one otherwise", () => {
+    const explained = 'the daemon restarted while this turn was running; it was not finished';
+    expect(endCauseWord({ kind: 'terminal_gone', explained })).toBe(explained);
+    expect(endCauseWord({ kind: 'terminal_gone' })).toBe('Its terminal vanished');
   });
 });

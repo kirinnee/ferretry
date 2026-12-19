@@ -370,3 +370,40 @@ describe("createReadAloud: the person's voice settings for one reading", () => {
     expect(createReadAloud({ speaker: broken.port }).voices()).toEqual([]);
   });
 });
+
+describe('a muted reply voice (voice mode)', () => {
+  test('a reading under way stops with no word to the ferret, and later readings finish at once with nothing said', () => {
+    const synth = new FakeSynth([voice('Samantha', 'en-US', { isDefault: true })]);
+    const controller = createReadAloud({ speaker: over(synth), language: () => 'en-US' });
+    controller.read('m1', 'Hello there.');
+    expect(controller.getState().status).toBe('reading');
+    const spokenBefore = synth.spoken.length;
+    controller.setSilent(true);
+    expect(controller.getState().status).toBe('stopped');
+    controller.read('m2', 'Another reply.');
+    // Counted as read (so nothing reads it later), and not one sound was asked for.
+    expect(controller.getState()).toMatchObject({ status: 'finished', key: 'm2' });
+    expect(synth.spoken).toHaveLength(spokenBefore);
+  });
+
+  test('also silences the voice-mode voice that is attached, and turning it off gives speech back', () => {
+    const machine = scripted();
+    const device = scripted();
+    const controller = createReadAloud({ speaker: device.port, language: () => 'en-US' });
+    controller.attach(machine.port);
+    controller.setSilent(true);
+    controller.read('m1', 'Hello there.');
+    expect(machine.requests).toEqual([]);
+    expect(device.requests).toEqual([]);
+    controller.setSilent(false);
+    controller.read('m2', 'Hello again.');
+    expect(machine.requests).toHaveLength(1);
+  });
+
+  test('is off by default, so nothing about ordinary Read aloud changes', () => {
+    const device = scripted();
+    const controller = createReadAloud({ speaker: device.port, language: () => 'en-US' });
+    controller.read('m1', 'Hello there.');
+    expect(device.requests).toHaveLength(1);
+  });
+});

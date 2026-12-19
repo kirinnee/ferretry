@@ -1,7 +1,7 @@
-import type { RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
+import { harnessFallbackDirectories, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { milliseconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import {
@@ -35,13 +35,31 @@ import {
   locateCodex,
 } from './lib/index.ts';
 import { codexDoctor } from './lib/doctor.ts';
-import { CATALOG_LOADING, CODEX_NOT_FOUND, fastStartDecision } from './lib/fast-mode.ts';
+import {
+  CATALOG_LOADING,
+  CODEX_NOT_FOUND,
+  fastLaunchVerified,
+  fastStartDecision,
+  openaiFallbackChoices,
+} from './lib/fast-mode.ts';
 import { codexHooksSource, codexSettingsSource } from './lib/profile-components.ts';
+import { pinIsStale, verifiedPinnedCodexPath } from './lib/pinned.ts';
+import { codexRuntimesKit } from './lib/runtimes-kit/index.ts';
+import { codexInstallKit } from './lib/runtimes-kit/install.ts';
 import { codexProjectApprovals } from './lib/project-approvals.ts';
 import { codexSettingsPut } from './features/host-import/index.ts';
 
 /** The one job that reads the held catalog: once at boot, then each time a fast start finds it missing or stale. */
 const CATALOG_JOB = 'codex-fast-catalog';
+/** The job that installs a newer pin over the earlier one a daemon update left in use, and when it starts after serve. */
+const PIN_REFRESH_JOB = 'codex-pin-refresh';
+const PIN_REFRESH_DELAY = seconds(30);
+/**
+ * When the boot read starts: a few seconds after serve, on the MAIN lane (O8-4). It used to wait for the worker lane, which
+ * opens two minutes after serve, so every fast Codex start in a boot's first two minutes was refused as "still loading".
+ * The read is one short child (about a second; the app-server exchange is capped at 10 s), so it does not need to wait.
+ */
+const CATALOG_BOOT_DELAY = seconds(5);
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -82,6 +100,12 @@ export default implementDaemon(manifest, {
         { binary: configured.binary, searchPaths: configured.searchPaths },
         host,
         await homeDirectory(),
+        harnessFallbackDirectories({
+          home: await homeDirectory(),
+          platform: await host.platform(),
+          xdgStateHome: await host.environment('XDG_STATE_HOME'),
+        }),
+        async () => await verifiedPinnedCodexPath(kernel),
       );
     };
 
@@ -90,7 +114,6 @@ export default implementDaemon(manifest, {
     const probe = new HostCodexProbe(kernel.spawn, host, probeHome.value);
 
     const service = new HarnessUpdateService({
-      product: 'ferretry',
       homeDirectory,
       locate,
       facts: new HostCodexFacts(host),
@@ -123,7 +146,7 @@ export default implementDaemon(manifest, {
     // The live model catalog a fast start is judged against, HELD so a start never waits for it. The last good read is
     // kept in this plugin's own state (the model list only) and loaded here, so a start right after a boot decides from it
     // at once. It is read at boot and then only when a fast start finds the held copy missing or older than five minutes
-    // (the job is kicked, fire and forget); the child runs on the worker lane, honours the stop signal, and lives in its own
+    // (the job is kicked, fire and forget); the child runs on the main lane a few seconds after serve, honours the stop signal, and lives in its own
     // created folder under `agent-homes` with a scrubbed environment and a throwaway HOME — never the daemon user's real
     // HOME, so never `~/.codex` (GAP(codex): it is the login-less catalog, declared in ports-pending.json).
     const appServer = new CodexAppServerCatalog({
@@ -139,6 +162,10 @@ export default implementDaemon(manifest, {
       read: async (binary, cwd, env, signal) => await appServer.models(binary, cwd, env, signal),
       nowMs: () => kernel.clock.nowMs(),
       now: () => kernel.clock.now(),
+      fallback: async () => {
+        const view = await ctx.uses.logins.current()?.models();
+        return view === undefined ? undefined : openaiFallbackChoices(view);
+      },
       load: async () => {
         const read = await kernel.state.read(CODEX_FAST_CATALOG);
         return read.ok ? read.value : undefined;
@@ -150,10 +177,23 @@ export default implementDaemon(manifest, {
       warn: message => kernel.log.warn(message),
     });
     void catalog.loaded();
+    // Ticking Codex on a machine that has none installs Ferretry's pinned copy (`lib/pinned.ts`).
+    const installKit = codexInstallKit(kernel, async path => {
+      const seen = await probe.version(path);
+      return seen.state === 'ok' ? seen.version : undefined;
+    });
+    // A daemon update that moves the pin leaves the earlier verified copy in use (discovery still finds it); this puts the new
+    // pin over it a little after boot. A machine that never installed the pinned copy has nothing stale and does nothing.
+    kernel.jobs.add({
+      id: PIN_REFRESH_JOB,
+      schedule: { onceAfterStart: true, delay: PIN_REFRESH_DELAY },
+      run: async () => {
+        if (await pinIsStale(kernel)) await installKit.installer.run();
+      },
+    });
     kernel.jobs.add({
       id: CATALOG_JOB,
-      schedule: { onceAfterStart: true },
-      lane: 'worker',
+      schedule: { onceAfterStart: true, delay: CATALOG_BOOT_DELAY },
       run: async signal => await catalog.refresh(signal),
     });
 
@@ -176,6 +216,11 @@ export default implementDaemon(manifest, {
 
     const harness = codexHarness({
       kernel,
+      // A pane draft's capture: the ferret's own pane through Ferrets' harness seam (read late: Ferrets takes this harness).
+      replyPane: async ferret => {
+        const read = await (await ctx.uses.ferrets.current()?.harness?.(ferret))?.replyPane?.();
+        return read?.ok === true ? read.value : undefined;
+      },
       // Changing a running ferret's model, effort or fast mode. The models are the held catalog's (the same list a fast
       // start is judged against), read without spawning anything; a catalog not yet held is a stated failure, never an
       // empty list. GAP(codex): that catalog is read without the ferret's login, so it is the list Codex advertises to
@@ -194,7 +239,19 @@ export default implementDaemon(manifest, {
         sleeper: { sleep: async delay => await kernel.clock.sleep(milliseconds(delay)) },
         binaryName: 'fy',
       }),
+      // The argv's paid tier is verified against the held catalog here, at the launch, not only when the start was judged.
+      fastVerified: async model => {
+        await catalog.loaded();
+        return fastLaunchVerified(model, catalog.held());
+      },
       selected: async runtime => await selectedComponents(ctx.uses.runtimes.current(), runtime),
+      // The channel the runtime resolves to NOW (its file's `channel`, Codex's measured protocol and the Live replies switch,
+      // `resolveChannel`), asked at every launch; anything unreadable is the plain TUI.
+      channel: async runtime => {
+        if (runtime === undefined) return 'typed';
+        const views = await ctx.uses.runtimes.current()?.catalog();
+        return views?.find(view => view.id === runtime || view.name === runtime)?.channel?.resolved ?? 'typed';
+      },
       locate,
       probe,
       permissionMode: () => paths().permissionMode,
@@ -221,6 +278,16 @@ export default implementDaemon(manifest, {
           ...codexSettingsSource(
             () => kernel.config.collection(CODEX_SETTINGS as ConfigCollectionDef<SettingsItem>),
             listener => kernel.config.watch(CODEX_SETTINGS, listener),
+            {
+              ...codexRuntimesKit,
+              // The mode Runtimes' launch facts show: the file a launch reads, live.
+              permissionMode: () =>
+                kernel.config.file(CODEX_CONFIG as ConfigFileDef<HarnessConfig>)?.permissionMode === 'auto'
+                  ? 'auto'
+                  : 'skip',
+              // Ticking Codex on a machine that has none installs Ferretry's pinned copy (`lib/pinned.ts`).
+              ...installKit,
+            },
           ),
           // The setup import's write of a Codex settings component: this plugin's own file, create only.
           put: codexSettingsPut(kernel.config),
@@ -238,6 +305,8 @@ export default implementDaemon(manifest, {
             input,
             () => catalog.held(),
             () => catalog.binaryMissing(),
+            () => catalog.fallbackChoices(),
+            () => catalog.retryInMs(),
           );
         },
         'harnesses:codex': harness,

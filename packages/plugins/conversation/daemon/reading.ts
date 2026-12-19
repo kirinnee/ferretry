@@ -1,25 +1,35 @@
-import type { AsksApi } from '@ferretry/core-asks/contract';
-import type { FerretId, FerretsApi, HarnessKey } from '@ferretry/core-ferrets/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import type { ConversationStageSource, FerretId, FerretsApi, HarnessKey } from '@ferretry/core-ferrets/contract';
 import { ApiError, type KernelPorts, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
-import type { ConversationApi, ConversationRefusal, RenderBody, RenderMeta } from '../contract/index.ts';
+import {
+  type ConversationApi,
+  type ConversationRefusal,
+  pendingToolUseIn,
+  type RenderBody,
+  type RenderMeta,
+} from '../contract/index.ts';
 import { buildAttachments } from './attachments/index.ts';
 import { AttachmentError } from './attachments/lib/index.ts';
 import { buildLinks, keepInSyncFrom } from './links/index.ts';
 import type { FerretConversationNames, IndexSource } from './links/index.ts';
+import { ferretConversationNames, startTitleSweep, titleOffer, titleWatch } from './links/lib/ferret-names.ts';
 import { indexSourcesOf } from './links/lib/history-groups.ts';
+import { readFromHandle } from './links/lib/title-follower.ts';
 import type { LinkKeeper } from './links/lib/service.ts';
 import type { TranscriptOpener } from './reader/adapters/file-reads.ts';
 import type { HarnessTranscripts } from './reader/adapters/entries-source.ts';
 import { registerReader } from './reader/index.ts';
 import { TranscriptReadError, type TranscriptReadRedactor } from './reader/lib/reads.ts';
+import type { TranscriptParser } from './reader/lib/transcript/types.ts';
 import { messageTokenCodec } from './reader/adapters/message-token-key.ts';
 import { buildRenders } from './renders/index.ts';
 import { RenderError } from './renders/lib/types.ts';
 import { buildSearch, WORK_SEARCH_WARM_DELAY_MS, type WorkSource } from './search/index.ts';
 import { QUESTION_TAIL_EVENTS } from './questions/lib/watch.ts';
 import { tryParseSessionId } from './seams/ferret-id.ts';
+import { pacedMask } from './seams/paced-mask.ts';
 import { harnessFamily } from './seams/harness-family.ts';
 import type { TranscriptEvent } from './seams/transcript-types.ts';
 
@@ -34,30 +44,48 @@ const HARNESS_PENDING =
 
 const KEEP_PENDING = HARNESS_PENDING;
 
+/**
+ * How many of the newest transcript RECORDS the pending tool call is looked for in. The count is of raw records (reasoning,
+ * usage and the rest are dropped after it), so the window is wider than it reads; the contract answers only when it holds the
+ * start of the assistant message that made the call (`pendingToolUseIn`: an earlier model message in view). Parser issues,
+ * trailing partial records and a read that did not reach the end refuse; a message that reaches further back than this
+ * window is simply refused.
+ */
+const PENDING_TOOL_TAIL = 200;
+
 /** How long after start the conversation index starts reading: after the daemon is answering, before anyone asks. */
 const INDEX_WARM_DELAY_MS = 2_000;
 
 /**
  * Structured data with every string masked — the NAMES of its properties too. A secret used as an object key is serialised
  * next, and one with a quote, backslash or newline is then spelled in a way the final text pass cannot match, so a key is
- * masked as the original string, before any serialising.
+ * masked as the original string, before any serialising. One string at a time, so a record of up to 64 MiB is never one
+ * hold of the main thread; a throw ends the walk and nothing unmasked leaves it.
  */
-const scrubData = (value: unknown, text: (s: string) => string): unknown => {
-  if (typeof value === 'string') return text(value);
-  if (Array.isArray(value)) return value.map(item => scrubData(item, text));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([name, each]) => [text(name), scrubData(each, text)]));
+const scrubData = async (value: unknown, text: (s: string) => Promise<string>): Promise<unknown> => {
+  if (typeof value === 'string') return await text(value);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) items.push(await scrubData(item, text));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const entries: [string, unknown][] = [];
+    for (const [name, each] of Object.entries(value)) entries.push([await text(name), await scrubData(each, text)]);
+    return Object.fromEntries(entries);
+  }
   return value;
 };
 
 /** Read-scoped masking: every answer is cut from masked text, the values opened for that read only. */
-function readRedactor(kernel: KernelPorts): TranscriptReadRedactor {
+export function readRedactor(kernel: KernelPorts): TranscriptReadRedactor {
   return {
-    redact: async text => await kernel.redaction.read(scope => scope.text(text)),
+    redact: async text => await kernel.redaction.read(async scope => await pacedMask(scope)(text)),
     batch: async work =>
-      await kernel.redaction.read(scope =>
-        work({ text: text => scope.text(text), data: v => scrubData(v, scope.text) }),
-      ),
+      await kernel.redaction.read(async scope => {
+        const text = pacedMask(scope);
+        return await work({ text, data: async v => await scrubData(v, text) });
+      }),
   };
 }
 
@@ -82,6 +110,8 @@ type ReadingApi = Pick<
   ConversationApi,
   | 'transcript'
   | 'transcriptEvents'
+  | 'transcriptStamp'
+  | 'pendingToolUse'
   | 'transcriptLog'
   | 'logPage'
   | 'logSearch'
@@ -106,9 +136,18 @@ export interface ReadingHalf {
    * pane is over): `'unreadable'` when it cannot be read, `undefined` for any other harness.
    */
   questionEvents(ferret: string, limit?: number): Promise<readonly TranscriptEvent[] | 'unreadable' | undefined>;
+  /** The harness's own id of the conversation the ferret's transcript holds now (a rename keeps it, another conversation has another); `undefined` when unknown. */
+  questionConversation(ferret: string): Promise<string | undefined>;
   readonly routes: Readonly<Record<string, RouteHandler>>;
   readonly tools: { readonly search_work: ToolHandler };
   readonly api: ReadingApi;
+  /** `conversation.stage` (Ferrets' start asks it): one indexed conversation's transcript staged where its harness resumes it. */
+  readonly stage: ConversationStageSource['stage'];
+  /** Manifest metadata only: no original bytes are read. */
+  lookupAttachment(
+    ferret: string,
+    id: string,
+  ): Promise<{ readonly id: string; readonly filename: string; readonly mime: string }>;
   /**
    * A stored original of THIS ferret, its digest re-checked: what a send hands to the agent. Rejects with an
    * {@link AttachmentError} for an id that is not this ferret's, a missing or altered original, or an unknown ferret.
@@ -120,6 +159,13 @@ export interface ReadingHalf {
     readonly attachment: { readonly id: string; readonly filename: string; readonly mime: string };
     readonly bytes: Uint8Array;
   }>;
+  /**
+   * A fork's selection, proved against the conversation as it reads now: the number of owner turns up to and including the
+   * chosen message. Rejects with a `TranscriptReadError` (`selection_stale`, `not_a_turn`) and writes nothing.
+   */
+  forkTurn(ferret: string, point: string, selectionBinding: string): Promise<number>;
+  /** A fork's attachments: every one `from` holds, copied into `to` with Conversation's own store; the number copied. */
+  copyAttachments(from: string, to: string): Promise<number>;
   /** A ferret stopped or is gone: its attachment plaintext is zeroed and forgotten, and its transcript handle is closed. */
   release(ferret: string): void;
   /** The daemon is stopping: nothing more is scheduled. */
@@ -135,10 +181,12 @@ export interface ReadingHalf {
 export function buildReading(deps: {
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
-  readonly asks: Pick<AsksApi, 'open'> & Partial<Pick<AsksApi, 'snapshots'>>;
+  readonly asks: Pick<AsksApiV2, 'find' | 'show'>;
   readonly onKept: (ferret: FerretId, link: string) => void;
   /** The work other plugins hand the work search through `search.sources` (Board's cards), asked on every use. */
   readonly workSources?: () => readonly WorkSource[];
+  /** The transcript parsers harness plugins declare (`transcript.parsers`), asked on the first read. */
+  readonly parsers?: () => readonly TranscriptParser[];
 }): ReadingHalf {
   const { kernel, ferrets, asks } = deps;
 
@@ -158,7 +206,11 @@ export function buildReading(deps: {
     const id = tryParseSessionId(ferret);
     const summary = id === undefined ? undefined : await ferrets.get(id);
     const harness = id === undefined ? undefined : await ferrets.harness?.(id);
-    const family = summary === undefined ? undefined : harnessFamily(summary.harness);
+    // The format the harness declares for its own entries: Claude Code and Codex by family, any other harness by its facts.
+    const family =
+      summary === undefined
+        ? undefined
+        : (harnessFamily(summary.harness) ?? ferrets.harnessFacts(summary.harness)?.transcriptFormat);
     if (family === undefined || harness === undefined) return undefined;
     // The seam's reader is bound to this ferret; the entries source names the ferret itself, so the binding drops it.
     const bound = harness.transcript;
@@ -174,6 +226,7 @@ export function buildReading(deps: {
   const reader = registerReader({
     bytes,
     transcripts: entries,
+    ...(deps.parsers === undefined ? {} : { parsers: deps.parsers }),
     exists: async ferret => {
       const id = tryParseSessionId(ferret);
       return id !== undefined && (await ferrets.get(id)) !== undefined;
@@ -193,19 +246,7 @@ export function buildReading(deps: {
     indexSourcesOf((await ferrets.historySources?.()) ?? [], harnessFamily);
   // Which ferret runs each harness conversation, and its name now (Ferrets' registry, not its files): a rename shows on the
   // next listing.
-  const ferretNames = async (): Promise<FerretConversationNames> =>
-    new Map(
-      (await ferrets.list()).flatMap(summary =>
-        summary.harnessConversation === undefined
-          ? []
-          : [
-              [
-                `${summary.harness}:${summary.harnessConversation}`,
-                { ferret: summary.id, name: summary.name },
-              ] as const,
-            ],
-      ),
-    );
+  const ferretNames = async (): Promise<FerretConversationNames> => ferretConversationNames(await ferrets.list());
   const keeper: LinkKeeper = {
     keep: async () => ({ ok: false, error: { code: 'unavailable', reason: KEEP_PENDING } }),
   };
@@ -213,6 +254,13 @@ export function buildReading(deps: {
     state: kernel.state,
     sources,
     ferretNames,
+    // A refresh clears a ferret's name or an owner's title only from a roster Ferrets says is whole (loaded, every record read);
+    // a Ferrets that cannot say is never taken as complete.
+    rosterComplete: async () => (await ferrets.rosterComplete?.()) ?? false,
+    // Every title is scrubbed with the vault's values before it is stored or offered to a ferret (one read per batch).
+    scrubbing: async work => await kernel.redaction.read(scope => work(text => scope.text(text))),
+    // r11 S11: a ferret's conversation title is offered to Ferrets (in-process; it keeps an owner's title).
+    adoptTitle: titleOffer(ferrets),
     importer: async (harness, input) =>
       (await ferrets.importConversation?.(harness as HarnessKey, input)) ??
       err({ reason: 'No harness is offering to keep a copy of that conversation.' }),
@@ -225,6 +273,18 @@ export function buildReading(deps: {
     kept: deps.onKept,
     // The version of conversation.yaml in effect, asked on every listing: an edit is live for the next one.
     keepInSync: keepInSyncFrom(kernel.config),
+    readFrom: readFromHandle(async ferret => {
+      const id = tryParseSessionId(ferret);
+      return id === undefined ? undefined : await bytes(id);
+    }),
+    // A ferret's first message reaches its CLI as a pointer to a turn file: its title is made from that file's words.
+    handoffDocument: async (ferret, pointer) => {
+      const id = tryParseSessionId(ferret);
+      const turns = id === undefined ? undefined : await ferrets.turns?.(id);
+      if (turns === undefined) return undefined;
+      if (pointer.kind === 'queued') return await turns.readQueued?.(pointer.sendId);
+      return (await turns.list()).find(document => document.turn === pointer.turn)?.text;
+    },
   });
 
   const attachments = buildAttachments({
@@ -245,6 +305,14 @@ export function buildReading(deps: {
   const cancelWarm = kernel.clock.after(milliseconds(WORK_SEARCH_WARM_DELAY_MS), () => search.service.warm());
   // The conversation index is read a little after start, in the background, so the first link listing finds most of it done.
   const cancelIndexWarm = kernel.clock.after(milliseconds(INDEX_WARM_DELAY_MS), () => void links.index.refresh());
+  // A title the CLI writes later (Claude Code's `ai-title` comes after the first exchange) reaches the drawer without anyone opening the
+  // Conversations list: while a ferret can still take one, its own transcript is followed forward (no tree is walked).
+  const cancelTitleSweep = startTitleSweep({
+    every: (intervalMs, tick) => kernel.clock.every(milliseconds(intervalMs), tick),
+    watching: async () => titleWatch(await ferrets.list()),
+    follow: async watching => await links.follower.follow(watching),
+    warn: message => kernel.log.warn(message),
+  });
 
   /** The ferret must exist, as the routes' `known` requires; the same 404 for every port member. */
   const knownFerret = async (ferret: FerretId): Promise<void> => {
@@ -267,6 +335,17 @@ export function buildReading(deps: {
         await knownFerret(ferret);
         return await reader.reads.transcriptEvents(ferret, options?.limit);
       }),
+    transcriptStamp: async ferret => await reader.stamp(ferret).catch(() => undefined),
+    // The one shell call a ferret waits on, from the masked tail of its own transcript; any failure is "none" (Warden refuses).
+    pendingToolUse: async ferret => {
+      try {
+        await knownFerret(ferret);
+        const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true);
+        return pendingToolUseIn(tail.events);
+      } catch {
+        return undefined;
+      }
+    },
     // Today's `operatorReads.logs`: every event kind, rendered and masked as the log is.
     transcriptLog: async (ferret, options) =>
       await guarded(async () => {
@@ -333,9 +412,14 @@ export function buildReading(deps: {
     const read = await reader.tail(ferret, limit).catch(() => undefined);
     return read?.kind === 'read' ? read.events : 'unreadable';
   };
+  const questionConversation: ReadingHalf['questionConversation'] = async ferret => {
+    const read = await reader.tail(ferret, QUESTION_TAIL_EVENTS).catch(() => undefined);
+    return read?.kind === 'read' ? read.conversation : undefined;
+  };
 
   return {
     questionEvents,
+    questionConversation,
     routes: {
       ...reader.routes,
       ...links.routes,
@@ -345,7 +429,11 @@ export function buildReading(deps: {
     },
     tools: search.tools,
     api,
+    stage: async ({ harness, conversation, source }) => await links.service.stage(harness, conversation, source),
+    lookupAttachment: async (ferret, id) => await attachments.scoped.lookup(ferret, id),
     download: async (ferret, id) => await attachments.scoped.download(ferret, id),
+    forkTurn: async (ferret, point, binding) => await reader.reads.forkTurn(ferret, point, binding),
+    copyAttachments: async (from, to) => await attachments.scoped.copy(from, to),
     release: ferret => {
       // Attachments first (their plaintext is the case worth failing closed for), then the ferret's transcript handle.
       try {
@@ -357,6 +445,7 @@ export function buildReading(deps: {
     stop: () => {
       cancelWarm();
       cancelIndexWarm();
+      cancelTitleSweep();
       // Every transcript handle the reader opened is closed with the daemon (a harness would close an idle one in a
       // minute; the one consumer does not wait for that).
       void reader.close();

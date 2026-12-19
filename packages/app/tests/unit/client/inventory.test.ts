@@ -13,6 +13,13 @@ describe('parseInventory', () => {
     expect(inventory.kind).toBe('read');
   });
 
+  test('a daemon in simple mode says so; one that does not, or says anything but true, is not in it', () => {
+    const body = inventoryOf(compiled) as object;
+    expect(parseInventory({ ...body, simpleMode: true })).toMatchObject({ kind: 'read', simpleMode: true });
+    expect('simpleMode' in parseInventory(body)).toBe(false);
+    expect(parseInventory({ ...body, simpleMode: false }).kind).toBe('unreadable');
+  });
+
   test('a different protocol is a protocol mismatch, not damage', () => {
     expect(parseInventory({ protocol: 2, plugins: [] })).toEqual({ kind: 'protocol-mismatch', daemonProtocol: 2 });
   });
@@ -97,10 +104,39 @@ describe('sentences', () => {
     expect(compareVersions('nonsense', '0.0.1')).toBe(-1);
   });
 
-  test('app newer: update the daemon; daemon newer or unknown: reload the app', () => {
-    expect(remedyFor('5.1.0', '5.0.0')).toBe('update-daemon');
-    expect(remedyFor('5.0.0', '5.1.0')).toBe('reload-app');
-    expect(remedyFor('5.0.0', undefined)).toBe('reload-app');
+  describe('remedyFor: the version first, then the build stamp', () => {
+    const app = (version: string, build: number) => ({ version, build });
+
+    test('a daemon that answered no health: reload the app', () => {
+      expect(remedyFor(app('5.0.0', 100), undefined)).toBe('reload-app');
+    });
+
+    test('a different version decides, whatever the stamps say', () => {
+      expect(remedyFor(app('5.1.0', 1), { version: '5.0.0', build: 999 })).toBe('update-daemon');
+      expect(remedyFor(app('5.0.0', 999), { version: '5.1.0', build: 1 })).toBe('reload-app');
+    });
+
+    test('one version, a daemon that says no stamp: it predates the stamp, update it', () => {
+      expect(remedyFor(app('5.0.0', 100), { version: '5.0.0' })).toBe('update-daemon');
+    });
+
+    test('one version: the bigger stamp is newer', () => {
+      expect(remedyFor(app('5.0.0', 200), { version: '5.0.0', build: 100 })).toBe('update-daemon');
+      expect(remedyFor(app('5.0.0', 100), { version: '5.0.0', build: 200 })).toBe('reload-app');
+    });
+
+    test('one version, equal stamps: the same build, which neither reload nor update fixes', () => {
+      expect(remedyFor(app('5.0.0', 100), { version: '5.0.0', build: 100 })).toBe('same-build');
+    });
+
+    test('one version, both stamps 0 (two source runs): cannot tell, so the cheap reload', () => {
+      expect(remedyFor(app('5.0.0', 0), { version: '5.0.0', build: 0 })).toBe('reload-app');
+    });
+  });
+
+  test('the whole-daemon sentence for the same build says it is a bug and names no command', () => {
+    expect(wholeDaemonSentence('same-build')).toContain('That is a bug');
+    expect(wholeDaemonSentence('same-build')).not.toContain('fy update');
   });
 
   test('the one line per blocked package', () => {
@@ -117,6 +153,16 @@ describe('sentences', () => {
     ).toBe('Agenda needs Board, which needs an update: `fy update`.');
     expect(blockedLine('Board', { state: 'blocked', reason: 'core' }, 'reload-app', titleOf)).toBe(
       wholeDaemonSentence('reload-app'),
+    );
+  });
+
+  test('a plugin an OLDER daemon does not list says to update it, with the command; otherwise it is plainly not available', () => {
+    const titleOf = (id: string) => id;
+    expect(blockedLine('Connector', { state: 'blocked', reason: 'missing' }, 'update-daemon', titleOf)).toBe(
+      'Connector is not on this daemon, which is older than this app: run `fy update` on that machine.',
+    );
+    expect(blockedLine('Connector', { state: 'blocked', reason: 'missing' }, 'reload-app', titleOf)).toBe(
+      'Connector is not available to this device on this daemon.',
     );
   });
 });

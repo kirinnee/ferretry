@@ -2,11 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import {
   currentDaemon,
   followInApp,
-  harnessHref,
   machineHash,
   MACHINES_SECTION,
   tabHref,
 } from '../../../../../../app/features/fleet/shell/machine-route.ts';
+// followInApp builds a PopStateEvent: a DOM must be registered even when this file runs alone.
+import '../../../../support/dom.ts';
 
 /** A click on an anchor, as the React handler sees it. */
 const click = (href: string, init: Partial<{ metaKey: boolean; button: number; defaultPrevented: boolean }> = {}) => {
@@ -54,11 +55,6 @@ describe('machine route', () => {
 
   it('is the hash alone outside the daemon pages, where there is no Settings page to name', () => {
     expect(tabHref(null, 'studio-mac', 'profiles', 'Default')).toBe('#machines/studio-mac/profiles/Default');
-  });
-
-  it('sends an Install link to the Settings tab of the harness plugin', () => {
-    expect(harnessHref('d1', 'codex')).toBe('/d/d1/settings/codex');
-    expect(harnessHref('d1', 'claude-code')).toBe('/d/d1/settings/claude-code');
   });
 
   it('reads the daemon from the page path, and none from any other page', () => {

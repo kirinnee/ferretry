@@ -2,16 +2,19 @@
  * One tool's page (Claude Code, then Codex): what is on this machine, install it, sign in, choose what to bring, name the
  * runtime, and import. After the import, the answer says each file written or refused (what the owners reported).
  */
-import { Badge, Button } from '../../ui.ts';
+import { ActionRow, Badge, Button } from '../../ui.ts';
+import { ActionButton } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { ImportItemId } from '../../../contract/index.ts';
 import { AddLoginSlot } from '../fleet/runtimes/add-runtime-login-slots.tsx';
 import { ChangeApplyPanel } from '../fleet/shell/apply-change-panel.tsx';
 import { FoundList } from '../import-kit/found-list.tsx';
+import { ImportPartialNote } from '../import-kit/import-partial.tsx';
 import { ImportResultList } from '../import-kit/import-results.tsx';
 import { counts, nameProblem, type ToolModel } from '../import-kit/model.ts';
 import { plural, toolHeadline } from '../import-kit/mapping-words.ts';
 import type { ImportWizard } from './use-import-wizard.ts';
+import { setOf } from './wizard-memory.ts';
 
 function Header({ model, hideState = false }: { readonly model: ToolModel; readonly hideState?: boolean }) {
   const signedInAs = !model.installed ? 'unknown' : model.stage === 'needs-sign-in' ? 'none' : { email: model.email };
@@ -49,28 +52,21 @@ function InstallBlock({ model, wizard }: { readonly model: ToolModel; readonly w
           >
             {model.install.command}
           </code>
-          <div>
-            <Button
-              type="button"
-              variant="primary"
-              disabled={busy}
-              data-install-run={model.harness}
-              onClick={() => void wizard.install(model.harness)}
-            >
-              {busy ? 'Installing…' : `Install ${model.label}`}
-            </Button>
-          </div>
         </>
       ) : model.install?.kind === 'no-package-manager' ? (
         <>
           <p className="m-0 text-cell text-muted">{model.install.reason}</p>
-          <p className="m-0 text-cell text-muted">Run this yourself, then check again:</p>
-          <code
-            className="block min-w-0 [overflow-wrap:anywhere] rounded-md bg-surface-2 p-2 text-cell"
-            data-install-command=""
-          >
-            {model.install.manualCommand}
-          </code>
+          {model.install.manualCommand === undefined ? null : (
+            <>
+              <p className="m-0 text-cell text-muted">Run this yourself, then check again:</p>
+              <code
+                className="block min-w-0 [overflow-wrap:anywhere] rounded-md bg-surface-2 p-2 text-cell"
+                data-install-command=""
+              >
+                {model.install.manualCommand}
+              </code>
+            </>
+          )}
         </>
       ) : null}
       {note === undefined ? null : (
@@ -82,11 +78,34 @@ function InstallBlock({ model, wizard }: { readonly model: ToolModel; readonly w
           {note}
         </p>
       )}
-      <div>
-        <Button type="button" size="sm" data-install-recheck={model.harness} onClick={() => void wizard.look()}>
-          Check again
-        </Button>
-      </div>
+      {/* ONE answer row (C59 audit): Check again at the left end, Install at the right on a desktop; both full width on a phone. */}
+      <ActionRow
+        secondary={
+          <ActionButton
+            type="button"
+            data-install-recheck={model.harness}
+            onAction={wizard.look}
+            busyLabel="Checking…"
+            disabled={busy}
+          >
+            Check again
+          </ActionButton>
+        }
+        primary={
+          model.install?.kind === 'runnable' ? (
+            <ActionButton
+              type="button"
+              variant="primary"
+              disabled={busy}
+              data-install-run={model.harness}
+              busyLabel="Installing…"
+              onAction={() => wizard.install(model.harness)}
+            >
+              {`Install ${model.label}`}
+            </ActionButton>
+          ) : undefined
+        }
+      />
     </section>
   );
 }
@@ -131,13 +150,13 @@ export interface ToolPageProps {
 export function ToolPage({ model, wizard, machineName, nextLabel, onNext }: ToolPageProps) {
   const [signedHere, setSignedHere] = useState(false);
   const harness = model.harness;
-  const left: ReadonlySet<ImportItemId> = wizard.left[harness];
+  const left: ReadonlySet<ImportItemId> = setOf(wizard.left, harness);
   const name = wizard.nameOf(harness);
   // A runtime this setup already made is carried through a retry: no new name is asked for, so none is checked.
   const invalid = model.duplicateOf === null ? nameProblem(name) : null;
   const end = wizard.ends[harness];
   const taking = counts(model, left);
-  const refreshing = model.updates.filter(update => !wizard.declined[harness].has(update.reference)).length;
+  const refreshing = model.updates.filter(update => !setOf(wizard.declined, harness).has(update.reference)).length;
   const stage = model.stage === 'needs-sign-in' && signedHere ? 'ready' : model.stage;
 
   if (end !== undefined)
@@ -210,26 +229,30 @@ export function ToolPage({ model, wizard, machineName, nextLabel, onNext }: Tool
           left={left}
           leftAlone={model.leftAlone}
           onToggle={(id, on) => wizard.toggle(harness, id, on)}
-          tickedEnv={wizard.tickedEnv[harness]}
+          tickedEnv={setOf(wizard.tickedEnv, harness)}
           onTickEnv={(name, on) => wizard.tickEnv(harness, name, on)}
           updates={model.updates}
-          declined={wizard.declined[harness]}
+          declined={setOf(wizard.declined, harness)}
           onTakeUpdate={(reference, on) => wizard.takeUpdate(harness, reference, on)}
         />
       </section>
       <section className="flex min-w-0 flex-col gap-2" data-tool-name="">
         {model.duplicateOf === null ? (
-          <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg">
-            Runtime name
-            <input
-              type="text"
-              className="min-h-control w-full min-w-0 max-w-[28rem] rounded-md border border-border bg-surface px-3 text-row text-fg"
-              value={name}
-              aria-invalid={invalid !== null}
-              data-runtime-name={harness}
-              onChange={event => wizard.setName(harness, event.currentTarget.value)}
-            />
-          </label>
+          // The stored name (`codex-default`) is an id the runtime is launched by, not a name to pick: it sits under "More".
+          <details className="min-w-0" data-runtime-name-more="" open={invalid !== null}>
+            <summary className="min-h-control cursor-pointer text-cell font-semibold text-fg">More</summary>
+            <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg">
+              Runtime id
+              <input
+                type="text"
+                className="min-h-control w-full min-w-0 max-w-[28rem] rounded-md border border-border bg-surface px-3 text-row text-fg"
+                value={name}
+                aria-invalid={invalid !== null}
+                data-runtime-name={harness}
+                onChange={event => wizard.setName(harness, event.currentTarget.value)}
+              />
+            </label>
+          </details>
         ) : null}
         {invalid === null ? null : (
           <p role="alert" className="m-0 text-cell text-warn">
@@ -238,7 +261,7 @@ export function ToolPage({ model, wizard, machineName, nextLabel, onNext }: Tool
         )}
         {model.duplicateOf === null ? null : (
           <p className="m-0 text-cell text-muted" data-duplicate-note="">
-            {`A runtime named ${model.duplicateOf} already uses this setup, so no second one is added.`}
+            A runtime already uses this setup, so no second one is added.
           </p>
         )}
       </section>
@@ -247,6 +270,9 @@ export function ToolPage({ model, wizard, machineName, nextLabel, onNext }: Tool
           {`Install ${model.label} first; the import needs it on this machine.`}
         </p>
       )}
+      {wizard.partial !== null && wizard.partial.label === model.label ? (
+        <ImportPartialNote partial={wizard.partial} />
+      ) : null}
       <ChangeApplyPanel
         machineName={machineName}
         authority={wizard.changes.authority}
@@ -256,6 +282,7 @@ export function ToolPage({ model, wizard, machineName, nextLabel, onNext }: Tool
         busyLabel="Importing…"
         disabled={invalid !== null || !model.installed}
         onSubmit={() => void wizard.bringIn(harness)}
+        answerRow
       >
         <Button type="button" data-tool-skip={harness} onClick={() => wizard.skip(harness)}>
           {`Skip ${model.label}`}

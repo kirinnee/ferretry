@@ -43,7 +43,13 @@ describe('the board gateway directory and merge gate', () => {
 
   it('should ask the merge gate for the pull request and parse the answer', async () => {
     const { client, calls } = clientAnswering({ pr: PR, unit: [], waits: [], unreadable: [] });
-    should(await new ClientBoardGateway(client).mergeGate(PR)).eql({ pr: PR, unit: [], waits: [], unreadable: [] });
+    should(await new ClientBoardGateway(client).mergeGate(PR)).eql({
+      pr: PR,
+      unit: [],
+      waits: [],
+      repoWaits: [],
+      unreadable: [],
+    });
     should(calls[0]).eql({ route: 'GET /v1/board/merge-gate', init: { query: { pr: PR } } });
   });
 

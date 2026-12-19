@@ -122,7 +122,20 @@ export const openSharedDraftStream = async (
   if (damaged) refuse();
   return {
     send: frame => {
-      if (!ended) socket.send(JSON.stringify(frame));
+      if (ended) return;
+      try {
+        socket.send(JSON.stringify(frame));
+      } catch {
+        // A carrier that died under the stream throws here (a relay session no longer carrying it). That is the stream
+        // ending, never the composer's failure: thrown into a keystroke it tore the composer down and its words with it
+        // (F8188). The edit stays unanswered and the next stream sends it again.
+        try {
+          socket.close();
+        } catch {
+          // already gone
+        }
+        end(1006, 'the stream could not carry a frame');
+      }
     },
     close: () => {
       if (ended) return;

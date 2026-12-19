@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { sourceKey } from '@ferretry/core-asks/contract/testing';
-import type { AskAnswer } from '@ferretry/core-asks/contract';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { as, boot, makeTask, NEW_TASK } from './harness.ts';
 
 describe('board daemon half', () => {
@@ -62,13 +61,10 @@ describe('board daemon half', () => {
     expect(first.id).not.toBe(second.id);
   });
 
-  test('a card is stored one file per card, format first', async () => {
-    const { host } = await boot();
+  test('a card is a row of board.sqlite, format first', async () => {
+    const { host, store } = await boot();
     const made = await makeTask(host);
-    const id = made.id;
-    const text = host.state('board').files.get(`cards/${id}.json`);
-    expect(text).toBeDefined();
-    expect(JSON.parse(text as string).format).toBe(1);
+    expect((await store.get(made.id as never))?.format).toBe(1);
   });
 
   test('a body that is not a card is a 400 and writes nothing', async () => {
@@ -154,8 +150,8 @@ describe('board daemon half', () => {
     expect(unknown.status).toBe(404);
   });
 
-  test('#1552 a card that reaches a gate lane raises ONE obligation through Asks, source card; a second write raises no more; leaving withdraws it', async () => {
-    const { asks, host } = await boot();
+  test('#1552 a card that reaches a gate lane raises ONE ask through Asks, keyed by its gate entry; a second write raises no more; leaving withdraws it', async () => {
+    const { openAsks, host } = await boot();
     const made = await makeTask(host, { howToTest: 'Open the badge and look at its colour.' });
     const move = async (to: string) =>
       await host.request('POST', `/v1/board/tasks/${made.id}`, {
@@ -166,10 +162,10 @@ describe('board daemon half', () => {
     expect(toTest.status).toBe(200);
     expect((await move('to-test')).status).toBe(200);
     await host.settle();
-    const open = await asks.open({ source: sourceKey('card') });
+    const open = openAsks();
     expect(open).toHaveLength(1);
-    expect(open[0]?.entry.startsWith(`gate:${made.id}:to-test:`)).toBe(true);
-    expect(open[0]?.kind).toBe('choice');
+    expect(open[0]?.raiseKey?.startsWith(`board.gate:${made.id}:to-test:`)).toBe(true);
+    expect(open[0]?.type).toBe('choice');
 
     // Another write of the same task, still at the gate, asks nothing new.
     await host.request('POST', `/v1/board/tasks/${made.id}`, {
@@ -177,16 +173,16 @@ describe('board daemon half', () => {
       headers: as('owner'),
     });
     await host.settle();
-    expect(await asks.open({ source: sourceKey('card') })).toHaveLength(1);
+    expect(openAsks()).toHaveLength(1);
 
     // The owner moving it on the board takes the question back, quietly.
     expect((await move('doing')).status).toBe(200);
     await host.settle();
-    expect(await asks.open({ source: sourceKey('card') })).toHaveLength(0);
+    expect(openAsks()).toHaveLength(0);
   });
 
   test('#1552 the owner Done moves the card FIRST (the source apply), and the same answer applied twice moves nothing more', async () => {
-    const { asks, host, apply } = await boot();
+    const { asks, host, openAsks, ownerAnswer } = await boot();
     const made = await makeTask(host, { howToTest: 'Open the badge and look at its colour.' });
     const move = async (to: string) =>
       await host.request('POST', `/v1/board/tasks/${made.id}`, {
@@ -196,35 +192,24 @@ describe('board daemon half', () => {
     await move('doing');
     await move('to-test');
     await host.settle();
-    const [ask] = await asks.open({ source: sourceKey('card') });
+    const [ask] = openAsks();
     if (ask === undefined) throw new Error('no ask was raised');
-    const answer = (id: string, choice: string, text?: string): AskAnswer =>
-      ({
-        id,
-        ferret: ask.ferret,
-        ask: ask.id,
-        source: 'card',
-        entry: ask.entry,
-        effect: 'choose',
-        choice,
-        ...(text === undefined ? {} : { text }),
-        by: { kind: 'host' },
-        at: '2026-11-07T09:00:00.000Z',
-      }) as unknown as AskAnswer;
 
-    expect(await apply(answer('an_000000000000000000000001', 'Done'))).toBe('applied');
+    await ownerAnswer(ask.id, 'Done');
     const after = await host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
     expect(after.json<{ task: { laneId: string } }>().task.laneId).toBe('closed');
     const history = after.json<{ task: { history: { type: string }[] } }>().task.history.length;
 
     // A replay of the same answer finds the task gone from that gate: nothing moves, nothing is written.
-    await apply(answer('an_000000000000000000000001', 'Done'));
+    // Asks delivers the same answer id again (its wake-up and answers feed).
+    host.emit(AskAnsweredV2, { ask: ask.id, answerId: asks.answers[0]!.answerId, raiser: 'board' });
+    await host.settle();
     const again = await host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
     expect(again.json<{ task: { history: unknown[] } }>().task.history.length).toBe(history);
   });
 
   test('#1552 an answer to a gate the card has left is refused in words, and the card is not moved', async () => {
-    const { asks, host, apply } = await boot();
+    const { asks, host, openAsks } = await boot();
     const made = await makeTask(host, { howToTest: 'Open the badge and look at its colour.' });
     const move = async (to: string) =>
       await host.request('POST', `/v1/board/tasks/${made.id}`, {
@@ -234,36 +219,48 @@ describe('board daemon half', () => {
     await move('doing');
     await move('to-test');
     await host.settle();
-    const [ask] = await asks.open({ source: sourceKey('card') });
+    const [ask] = openAsks();
     if (ask === undefined) throw new Error('no ask was raised');
     await move('doing');
-    const refused = await apply({
-      id: 'an_000000000000000000000002',
-      ferret: ask.ferret,
+    // The board took its ask back when the card left; an answer that still reaches `apply` (it was in flight) is refused.
+    const refused = await asks.sources.get('board')?.apply?.({
+      answerId: 'an_000000000000000000000002' as never,
       ask: ask.id,
-      source: 'card',
-      entry: ask.entry,
-      effect: 'choose',
-      choice: 'Done',
-      by: { kind: 'host' },
-      at: '2026-11-07T09:00:00.000Z',
-    } as unknown as AskAnswer);
+      by: 'host',
+      answer: { effect: 'choose', choice: 'Done' },
+      at: '2026-11-07T09:00:00.000Z' as never,
+      ...(ask.raiseKey === undefined ? {} : { raiseKey: ask.raiseKey }),
+    });
     expect(refused).toMatchObject({ refused: expect.stringContaining('no longer at that question') });
     const read = await host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
     expect(read.json<{ task: { laneId: string } }>().task.laneId).toBe('doing');
   });
 
-  test('a card survives a restart, and a damaged card file is quarantined: listed, never served, never overwritten', async () => {
-    const { host } = await boot();
+  test('a card survives a restart, and a damaged task row is quarantined: listed, never served, never overwritten', async () => {
+    const { host, db } = await boot();
     const kept = await makeTask(host);
-    host.state('board').files.set('cards/F77.json', '{ this is not a card');
+    const broken = await db.mutate({
+      request: { caller: 'test', requestId: 'break', digest: 'd', result: 'null' },
+      statements: [
+        {
+          sql: `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, version, body)
+                VALUES ('F77', 'F000000077', 'unfiled', NULL, 'todo', 2147483647, 'private', 'lead', NULL, 'lead', NULL, 0, 'broken', '', '', '', 1, '{ this is not a card')`,
+          expectChanges: 1,
+        },
+      ],
+    });
+    expect(broken.ok).toBe(true);
     const again = await host.restart();
     const board = await again.request('GET', '/v1/board', { headers: as('owner') });
     const body = board.json<{ tasks: { id: string }[]; quarantined: { id: string }[] }>();
     expect(body.tasks.map(each => each.id)).toContain(kept.id);
     expect(body.quarantined.map(each => each.id)).toEqual(['F77']);
-    expect(again.state('board').files.get('cards/F77.json')).toBe('{ this is not a card');
-    // The damaged task's number is skipped, never handed out again.
+    // The damaged row is left exactly where it is: a write to it is refused.
+    const refused = await again.request('POST', '/v1/board/tasks/F77', {
+      body: { action: 'note', text: 'x' },
+      headers: as('owner'),
+    });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
     const next = await again.request('POST', '/v1/board/tasks', { body: NEW_TASK, headers: as('owner') });
     expect(next.status).toBe(200);
     expect(next.json<{ task: { id: string } }>().task.id).not.toBe('F77');

@@ -124,8 +124,16 @@ const CatalogModelSchema = z
       .string()
       .regex(/^\[[a-z0-9]{1,8}\]$/u)
       .optional(),
-    /** The context window, in tokens. */
+    /**
+     * The context window of the MODEL, in tokens: its FULL window. The harness may let a conversation use less (Codex: 95 %,
+     * `usableOf` in the Ferrets contract), and a harness reports the usable number each turn.
+     */
     context: z.number().int().positive().max(100_000_000).optional(),
+    /**
+     * The OWNER's own number for this model, set in a machine's `config/models/<id>.yaml`. It wins over the list and over the
+     * harness's report (`windowOf`), and every reader uses it as it stands.
+     */
+    ownContext: z.number().int().positive().max(100_000_000).optional(),
     /** Whether the model reasons (thinks) at all, adjustable or not. Implied by a non-empty `efforts`. */
     reasoning: z.boolean().optional(),
     /** The efforts it takes, lowest first, in the CLI's own words. */
@@ -224,6 +232,21 @@ const CatalogHalfSchema = z
   });
 export type CatalogHalf = z.infer<typeof CatalogHalfSchema>;
 
+/** The halves a daemon older than U5 reads, and the ones added since: each is one harness's models. */
+const BASE_HALF_SHAPE = { claude: CatalogHalfSchema.optional(), codex: CatalogHalfSchema.optional() };
+export type BaseHalfKey = keyof typeof BASE_HALF_SHAPE;
+export const BASE_HALF_KEYS = Object.keys(BASE_HALF_SHAPE) as readonly BaseHalfKey[];
+export const NEW_HALF_KEYS = ['gemini', 'copilot', 'opencode', 'kiro'] as const;
+export type NewHalfKey = (typeof NEW_HALF_KEYS)[number];
+const HALF_KEYS = [...BASE_HALF_KEYS, ...NEW_HALF_KEYS] as const;
+const HARNESS_NAMES = {
+  codex: 'Codex',
+  gemini: 'Gemini',
+  copilot: 'Copilot',
+  opencode: 'OpenCode',
+  kiro: 'Kiro',
+} as const;
+
 /** A catalog file, as written. */
 export const ModelCatalogFileSchema = z
   .strictObject({
@@ -238,35 +261,45 @@ export const ModelCatalogFileSchema = z
     customIds: z.boolean().default(false),
     /** Where a picker may also read the models a local server reports it has. */
     detect: z.enum(['ollama']).optional(),
-    claude: CatalogHalfSchema.optional(),
-    codex: CatalogHalfSchema.optional(),
+    ...BASE_HALF_SHAPE,
+    /**
+     * The halves of harnesses added after `claude` and `codex` (U5). A daemon older than them reads a
+     * catalog with a strict schema, so these never ride in `catalogs` of the published document: they
+     * travel in `catalogsV2` (`./published.ts`).
+     */
+    gemini: CatalogHalfSchema.optional(),
+    copilot: CatalogHalfSchema.optional(),
+    kiro: CatalogHalfSchema.optional(),
+    opencode: CatalogHalfSchema.optional(),
   })
   .check(ctx => {
     const catalog = ctx.value;
-    if (catalog.claude === undefined && catalog.codex === undefined) {
+    if (HALF_KEYS.every(key => catalog[key] === undefined)) {
       ctx.issues.push({
         code: 'custom',
-        message: 'a catalog lists models for "claude:", "codex:" or both',
+        message: `a catalog lists models for at least one of ${HALF_KEYS.map(key => `"${key}:"`).join(', ')}`,
         input: catalog,
         path: [],
       });
     }
-    catalog.codex?.models.forEach((model, index) => {
-      if (model.suffix === undefined) return;
-      ctx.issues.push({
-        code: 'custom',
-        message: `"suffix" is Claude Code's context suffix; Codex takes ${model.id} as it is`,
-        input: model.suffix,
-        path: ['codex', 'models', index, 'suffix'],
+    for (const key of [...NEW_HALF_KEYS, 'codex'] as const) {
+      catalog[key]?.models.forEach((model, index) => {
+        if (model.suffix === undefined) return;
+        ctx.issues.push({
+          code: 'custom',
+          message: `"suffix" is Claude Code's context suffix; ${HARNESS_NAMES[key]} takes ${model.id} as it is`,
+          input: model.suffix,
+          path: [key, 'models', index, 'suffix'],
+        });
       });
-    });
-    if (catalog.codex?.tiers !== undefined) {
-      ctx.issues.push({
-        code: 'custom',
-        message: '"tiers" pins Claude Code\'s tier slots; Codex has none',
-        input: catalog.codex.tiers,
-        path: ['codex', 'tiers'],
-      });
+      if (catalog[key]?.tiers !== undefined) {
+        ctx.issues.push({
+          code: 'custom',
+          message: `"tiers" pins Claude Code's tier slots; ${HARNESS_NAMES[key]} has none`,
+          input: catalog[key]?.tiers,
+          path: [key, 'tiers'],
+        });
+      }
     }
   });
 export type ModelCatalogFile = z.infer<typeof ModelCatalogFileSchema>;

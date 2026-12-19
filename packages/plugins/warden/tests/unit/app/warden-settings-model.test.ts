@@ -117,7 +117,15 @@ describe('wardenSummary', () => {
     // Arrange
     const config = llm({
       accounts: [{ agent: 'claude-default', model: 'claude-sonnet-5-5' }, { agent: 'claude-spare' }],
-      mayActAlone: { nudge: true, resume: false, restart: false, failover: false, stop: true, closeLeftovers: true },
+      mayActAlone: {
+        nudge: true,
+        resume: false,
+        restart: false,
+        failover: false,
+        stop: true,
+        closeLeftovers: true,
+        kill: true,
+      },
     });
 
     // Act
@@ -143,7 +151,15 @@ describe('wardenSummary', () => {
   it('should say every verdict waits when nothing may act alone', () => {
     // Arrange
     const config = llm({
-      mayActAlone: { nudge: false, resume: false, restart: false, failover: false, stop: false, closeLeftovers: true },
+      mayActAlone: {
+        nudge: false,
+        resume: false,
+        restart: false,
+        failover: false,
+        stop: false,
+        closeLeftovers: true,
+        kill: true,
+      },
     });
 
     // Act / Assert
@@ -291,7 +307,6 @@ describe('wardenEfforts', () => {
     wrapper: 'claude-glm',
     displayName: 'claude-glm',
     kind: 'claude',
-    agent: true,
     credentialId: 'glm',
     defaultModel: 'glm-5.3',
     models: [
@@ -348,7 +363,7 @@ describe('moving a ferret that hit a limit', () => {
     // Assert
     expect(asked).toContain('No AI runs and nothing is spent.');
     expect(asked).toEndWith(
-      ' When its login hits a usage limit or its login passes its hard spend budget, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are never stopped by the Warden: it asks the ferret and waits 10 min, then tells you.',
+      ' When its login hits a usage limit or its login passes its hard spend budget or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are never stopped by the Warden: it asks the ferret and waits 10 min, then tells you.',
     );
     expect(forced).toContain('the first ready one of claude-b → glm-a');
     expect(forced).toContain('at most 2 times an hour');

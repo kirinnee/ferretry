@@ -56,15 +56,19 @@ export const conversationsQuery = (
 ): LinkQuery => ({
   source: 'synced',
   ...listingQuery(
-    { ...search, harness: source === 'claude-code' || source === 'codex' ? source : 'all' },
+    { ...search, harness: source === 'all' || source === 'ferretry' || source === 'computer' ? 'all' : source },
     now,
     // The computer's rows are picked out of the answer here, so read enough of it for them to be in it.
     source === 'computer' ? limit * COMPUTER_LIMIT_FACTOR : limit,
   ),
 });
 
-/** The listing the ferrets' rows are joined from: every kept conversation, newest first. */
-export const keptConversationsQuery = (limit: number): LinkQuery => ({ source: 'ferretry', limit });
+/** One page of the listing the ferrets' rows are joined from: the kept conversations, newest first. */
+export const keptConversationsQuery = (limit: number, cursor?: string): LinkQuery => ({
+  source: 'ferretry',
+  limit,
+  ...(cursor === undefined ? {} : { cursor }),
+});
 
 /** When a ferret last moved: the instant its state last changed (Ferrets' summary). */
 export const ferretActivityAt = (ferret: FerretSummary): string => ferret.stateAt;

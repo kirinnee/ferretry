@@ -1,16 +1,23 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
-import type { EventDef } from '@ferretry/kernel/contract';
+import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
+  type HeldStore,
   type PluginClient,
   type PluginConditionalAnswer,
   type PluginConditionalInit,
 } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import type { PairedDaemon } from '../daemons/daemon-list.ts';
+import { isFetchedMethod, ownPath } from '../loading/path-guard.ts';
+import type { FetchedPluginPort } from '../loading/wall.ts';
 import { type PasskeyHandler, type PasskeyNeed, type PromptOrigin, requestOrigin } from '../passkey/passkey.ts';
 import { backoffKey, StepUpBackoff } from './step-up-backoff.ts';
+import { confirmedSocket } from './confirmed-socket.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
+import { guardedHeldStore, keptRoutes } from './held-routes.ts';
+import { currentLinkClass, LINK_BUDGETS, type LinkClass } from './link-class.ts';
+import { fullJitter } from './link-patience.ts';
 import { untilAborted } from './machine-deadline.ts';
 import { DEVICE_NOT_ACCEPTED_SENTENCE } from './sentences.ts';
 import {
@@ -25,9 +32,13 @@ import {
   CARRIER_OUTAGE_CODE,
   DaemonCallError,
   type DaemonTransport,
+  DAEMON_REPLACED_CODE,
+  DAEMON_REPLACED_SENTENCE,
+  DEVICE_REFUSED_CLOSE_CODE,
   DEVICE_REFUSED_CODE,
   carrierFateOf,
   isCarrierGone,
+  isDaemonReplaced,
   isDeviceRefusal,
   type SocketListeners,
   type TransportAnswer,
@@ -39,21 +50,31 @@ import {
  * not at the view: it also blocks calls, subscriptions and sockets.
  *
  * 1. **The safe bootstrap read.** After the session principal exists, the first and only call is `GET /v1/plugins`;
- *    until it answers nothing else is sent and no plugin code starts (calls made meanwhile WAIT, unsent). Then
- *    `GET /v1/health` tells which side is newer, for the sentence.
+ *    until it answers nothing else is sent and no plugin code starts (calls made meanwhile WAIT, unsent).
+ *    `GET /v1/health` is sent beside it and tells which side is newer, for the sentence; it never holds a call.
  * 2. **Before every route call, event subscription and socket open** the owning package's entry is checked: present,
  *    `on`, and effective hash equal to the compiled one. Anything else fails `plugin_paused` without sending, the
  *    subscription is never made, and no decoder for that package is installed: an event for a package the client did
  *    not subscribe to, or one that is blocked, is dropped unparsed.
- * 3. **Re-checked on change.** On reconnect the inventory is re-read before anything resumes; on
- *    `kernel.plugins-changed` it is re-read, the sockets of every package now blocked are closed, and subscriptions of
- *    packages now allowed resume (their listeners simply start hearing again).
+ * 3. **Re-checked on change.** On a plain reconnect to the same daemon the inventory is re-read while the held LIVE one
+ *    keeps admitting CALLS (the daemon still decides every call); the answer replaces it, closes the sockets of every
+ *    package now blocked, and a refused or replaced daemon is never admitted on it. A SOCKET opened meanwhile waits for
+ *    that answer: a reconnect is how a restarted daemon of another build is met, and a socket's first frame goes straight
+ *    to that build's parser, so the hash is checked against the list read AFTER the reconnect before anything is sent. On `kernel.plugins-changed` the list is
+ *    known stale: it is dropped and calls wait for the new one, and subscriptions of packages now allowed resume (their
+ *    listeners simply start hearing again).
  * 4. **A passkey refusal is a pause, not a failure** (G105). A call the daemon refused for want of an unlock or a
  *    step-up is shown to Access's passkey handler (`passkey/passkey.ts`); once the person has confirmed it is sent
  *    again ONCE, through the same guard. Every plugin's call takes this path, so none of them asks for itself.
  */
 
-const HealthEnvelopeSchema = z.object({ protocol: z.number().int(), version: z.string().max(64) });
+const HealthEnvelopeSchema = z.object({
+  protocol: z.number().int(),
+  version: z.string().max(64),
+  build: z.number().int().nonnegative().optional(),
+  tryInstance: z.number().int().positive().optional(),
+  testInstance: z.enum(['try', 'preview']).optional(),
+});
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
 export const HEALTH_ROUTE = 'GET /v1/health';
@@ -64,6 +85,11 @@ const GATE_PACKAGE = 'gate';
 
 /** Said when a call died on the carrier, before any answer. */
 const CARRIER_OUTAGE_SENTENCE = 'The connection to this machine was lost before it answered.';
+
+/** Why this client stopped dialling the machine: it ended a session with `4403`, or the walk proved the daemon is another one. */
+export type RefusedWhy = 'refused' | 'replaced';
+const REFUSED: RefusedWhy = 'refused';
+const REPLACED: RefusedWhy = 'replaced';
 
 /**
  * What this client tells the shell's grants cache (shell contract S1) about the answers it sees, so a stale control
@@ -101,10 +127,19 @@ export interface DaemonClientOptions {
    */
   readonly rereadAfterMs?: readonly number[];
   /**
+   * The waits (ms) before the live event feed is dialled again after it closed or did not open in time, one per failed
+   * dial in a row (the last repeats), each a jittered part of its step. The feed is the machine's "Online": it must come
+   * back by itself, not wait for a request that happens to open a new session. Default: 1 s doubling to 15 s. An empty
+   * list never redials by itself.
+   */
+  readonly feedRedialMs?: readonly number[];
+  /** How long (ms) a feed dial may take to open before it is given up and dialled again. Default: the link class's deadline. */
+  readonly feedOpenDeadlineMs?: number;
+  /**
    * How long (ms) each bootstrap read (the plugin list, then the health read) may wait for its answer. A carrier that is
    * healthy but never answers one would otherwise leave every call and socket waiting on the list for ever. On timeout the
    * plugin list is told as unreadable (and asked again by the same re-read plan as any failed read) and the health read as
-   * absent. Default 15 s.
+   * absent. Default: the link class's deadline (10 s clean, 30 s A, 60 s B).
    */
   readonly bootstrapDeadlineMs?: number;
   /**
@@ -113,6 +148,12 @@ export interface DaemonClientOptions {
    * ask and every refusal is returned as it came.
    */
   readonly passkey?: { readonly daemon: PairedDaemon; readonly handler: PasskeyHandler };
+  /**
+   * The identity (the fingerprint the pairing pinned) of the daemon this client reaches. What the health answer said about
+   * its test-instance kind is kept ONLY for that identity: {@link DaemonClient.testInstanceFor} says nothing for another,
+   * so a different daemon never inherits a machine's warning. Absent, the client claims no identity and answers for any.
+   */
+  readonly identity?: string;
   /**
    * The plugin list this device remembered from the last LIVE read of this machine (`shell/shape-memory.ts`). It is only
    * what to DRAW until the live read answers: no route, tool, subscription or socket is admitted on it, and the live
@@ -123,6 +164,11 @@ export interface DaemonClientOptions {
   readonly onRead?: (inventory: Inventory) => void;
   /** Told what the daemon calls its machine, every time the plugin list is read: a rename reaches this device by it. */
   readonly learnName?: (name: string) => void;
+  /**
+   * This daemon's sealed device store (`storage/held-store.ts`), given to every package's client with the routes that may
+   * be held in it (`held-routes.ts`). Absent, every held read lives in memory for the page alone.
+   */
+  readonly heldStore?: HeldStore;
   /** The clock a background read's step-up backoff runs on ({@link StepUpBackoff}); the wall clock when absent. */
   readonly now?: () => number;
   /**
@@ -133,6 +179,10 @@ export interface DaemonClientOptions {
    * poll, an effect re-run by a re-render — never opens the prompt (A555 r7).
    */
   readonly personActing?: () => boolean;
+  /** The class of this device's link, which sets the bootstrap deadline when none is given. The device's own (`currentLinkClass`) when absent. */
+  readonly linkClass?: () => LinkClass;
+  /** The draw behind the re-read's jitter ({@link fullJitter}), in [0, 1). `Math.random` when absent. */
+  readonly random?: () => number;
 }
 
 /** The browser's transient user activation; `false` where there is none to read (a test, a worker). */
@@ -181,6 +231,10 @@ export function fillPath(template: string, params: Readonly<Record<string, strin
   });
 }
 
+function deviceRefused(): DaemonCallError {
+  return new DaemonCallError(0, DEVICE_REFUSED_CODE, DEVICE_NOT_ACCEPTED_SENTENCE);
+}
+
 function paused(owner: string, standing: Standing): DaemonCallError {
   const reason = standing.state === 'blocked' ? standing.reason : 'allowed';
   return new DaemonCallError(0, KERNEL_REFUSALS.pluginPaused.code, `${owner} is paused on this daemon (${reason}).`);
@@ -199,16 +253,29 @@ function refusal(answer: TransportAnswer): DaemonCallError {
 
 /** 1 s doubling to 30 s: a read that failed is asked again until it answers. */
 const DEFAULT_REREAD_AFTER_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
-const DEFAULT_BOOTSTRAP_DEADLINE_MS = 15_000;
+
+/**
+ * 1 s doubling to 15 s: a feed that closed or never opened is dialled again until it opens. The cap is what a machine
+ * that is truly down costs (one dial per ~8 s on average, full jitter); a link that came back is not waited for, because
+ * the browser's own `online` signal asks at once (`retryNow`).
+ */
+const DEFAULT_FEED_REDIAL_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000];
+
+/** A link signal replaces a dial in flight only when that dial is at least this old. */
+const FEED_SIGNAL_SPACING_MS = 1_000;
 
 /** `work`, or a rejection once `ms` has passed without it: the bootstrap reads never wait for ever. */
-async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`the daemon did not answer within ${Math.round(ms / 1000)} s`)), ms);
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`the daemon did not answer within ${Math.round(ms / 1000)} s`));
+    }, ms);
   });
   try {
-    return await Promise.race([work, late]);
+    return await Promise.race([work(controller.signal), late]);
   } finally {
     clearTimeout(timer);
   }
@@ -225,15 +292,31 @@ export class DaemonClient {
   readonly #subscriptions = new Map<string, Subscription>();
   readonly #sockets = new Set<OpenSocket>();
   readonly #changeListeners = new Set<() => void>();
+  readonly #versionListeners = new Set<() => void>();
   #inventory: Inventory | undefined;
   /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
   #provisional = false;
   readonly #onRead: DaemonClientOptions['onRead'];
+  readonly #heldStore: HeldStore | undefined;
+  readonly #kept: ReadonlySet<string>;
   #standings: ReadonlyMap<string, Standing>;
   #daemonVersion: string | undefined;
+  #daemonBuild: number | undefined;
+  #daemonTryInstance: number | undefined;
+  #daemonTestInstance: TestInstanceKind | undefined;
+  readonly #identity: string | undefined;
+  /** Which read is the latest, so a health answer that arrives after a newer read began is dropped. */
+  #readCount = 0;
   #ready: Promise<void>;
   #settle: () => void = () => {};
   #reading: Promise<void> | undefined;
+  /**
+   * Set by a reconnect: no socket opens until a read numbered ABOVE this one has answered (a read already in flight was
+   * sent before the reconnect and may describe the daemon that was there). Calls are not held by it.
+   */
+  #socketsAfterRead: number | undefined;
+  /** A reconnect arrived while a read was in flight: one more read follows it. */
+  #rereadAfterRead = false;
   #stopEvents: (() => void) | undefined;
   #feedLive = false;
   readonly #liveListeners = new Set<(live: boolean) => void>();
@@ -242,32 +325,69 @@ export class DaemonClient {
   /** Bumped by every passkey confirm the shell hears of (S1, R3 m2). */
   #generation = 0;
   readonly #authorityListeners = new Set<(signal: AuthoritySignal) => void>();
-  readonly #refusedListeners = new Set<() => void>();
+  readonly #refusedListeners = new Set<(why: RefusedWhy) => void>();
   #refused = false;
   readonly #rereadAfterMs: readonly number[];
-  readonly #bootstrapDeadlineMs: number;
+  readonly #feedRedialMs: readonly number[];
+  readonly #feedOpenDeadlineMs: number | undefined;
+  /** Feed dials that failed in a row (a close, or no open in time); reset when the feed opens. */
+  #feedFailures = 0;
+  /** Which dial is current: a stream this client cancelled can still report its close, and must not touch the dial that replaced it. */
+  #feedDial = 0;
+  /** When the feed was last dialled (`options.now`): a burst of link signals is one redial, not one per signal. */
+  #feedDialledAt = Number.NEGATIVE_INFINITY;
+  readonly #clock: () => number;
+  /** The pending redial, and the deadline of the dial in flight. */
+  #feedTimer: ReturnType<typeof setTimeout> | undefined;
+  #feedDeadline: ReturnType<typeof setTimeout> | undefined;
+  readonly #bootstrapDeadlineMs: number | undefined;
+  readonly #linkClass: () => LinkClass;
+  readonly #random: () => number;
   /** Sockets handed out before the live list answered: each is told once if this client stops first. */
   readonly #waitingSockets = new Set<() => void>();
   /** Failed reads in a row, and the pending re-read's timer; both reset by an answered read. */
   #failedReads = 0;
   #rereadTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The read in flight was started by a recovery signal (`retryNow`): a further signal is the same news. */
+  #recovering = false;
+  /** A recovery signal that arrived while another read was in flight: asked once when that read settles. */
+  #latched = false;
+  /** This backoff step has had its one immediate retry. Cleared when a read that was not a retry fails (a new step). */
+  #earlyUsed = false;
   /** Background reads refused for a step-up, answered with that refusal for a while rather than sent again. */
   readonly #backoff: StepUpBackoff;
+  /** The daemon's machine-wide unlock refusal; other passive routes wait on it without sending. */
+  #lockedAnswer: TransportAnswer | undefined;
   readonly #personActing: () => boolean;
   /** The passkey a read nobody caused was last refused for, until a confirm: what the shell offers a press for. */
   #unasked: PasskeyNeed | undefined;
   readonly #unaskedListeners = new Set<() => void>();
+  /**
+   * The ADDED plugins whose client half this app is running for this daemon (set by the plugin loader from the verified
+   * list), and who listens to each one's raw events. An added plugin is in no compiled manifest, so its standing here is
+   * "the daemon's signed list says it runs", never the contract-hash inventory's.
+   */
+  readonly #fetched = new Set<string>();
+  readonly #rawListeners = new Map<string, Set<(event: string, payload: unknown) => void>>();
 
   constructor(options: DaemonClientOptions) {
     this.#backoff = new StepUpBackoff(options.now);
     this.#personActing = options.personActing ?? browserActivation;
+    this.#identity = options.identity;
     this.#transport = options.transport;
     this.#surfaces = options.surfaces;
     this.#rereadAfterMs = options.rereadAfterMs ?? DEFAULT_REREAD_AFTER_MS;
-    this.#bootstrapDeadlineMs = options.bootstrapDeadlineMs ?? DEFAULT_BOOTSTRAP_DEADLINE_MS;
+    this.#bootstrapDeadlineMs = options.bootstrapDeadlineMs;
+    this.#feedRedialMs = options.feedRedialMs ?? DEFAULT_FEED_REDIAL_MS;
+    this.#feedOpenDeadlineMs = options.feedOpenDeadlineMs;
+    this.#clock = options.now ?? Date.now;
+    this.#linkClass = options.linkClass ?? currentLinkClass;
+    this.#random = options.random ?? Math.random;
     this.#passkey = options.passkey;
     this.#learnName = options.learnName;
     this.#onRead = options.onRead;
+    this.#heldStore = options.heldStore;
+    this.#kept = keptRoutes(options.surfaces);
     for (const entry of options.surfaces) {
       for (const route of entry.manifest.actions?.routes ?? []) this.#routeOwner.set(route.key, entry.id);
       for (const socket of entry.manifest.actions?.sockets ?? []) this.#socketOwner.set(socket.key, entry.id);
@@ -292,7 +412,7 @@ export class DaemonClient {
 
   /** The bootstrap read; resolves once the inventory answered (whatever it said). */
   start(): Promise<void> {
-    this.#stopReconnect ??= this.#transport.onReconnect(() => void this.refresh());
+    this.#stopReconnect ??= this.#transport.onReconnect(() => void this.#reread(true));
     this.#subscribeInternal(PluginsChanged, () => void this.refresh());
     return this.refresh();
   }
@@ -306,6 +426,7 @@ export class DaemonClient {
     this.#waitingSockets.clear();
     this.#stopEvents?.();
     this.#stopEvents = undefined;
+    this.#clearFeedTimers();
     this.#setFeedLive(false);
     this.#stopReconnect?.();
     if (this.#rereadTimer !== undefined) clearTimeout(this.#rereadTimer);
@@ -316,16 +437,86 @@ export class DaemonClient {
 
   /** Re-reads the inventory. Calls made meanwhile wait; nothing else is sent until it answers. */
   refresh(): Promise<void> {
-    if (this.#reading !== undefined) return this.#reading;
-    if (this.#inventory !== undefined && !this.#provisional) {
+    return this.#reread(false);
+  }
+
+  /**
+   * The re-read. A plain reconnect to the SAME daemon keeps the held LIVE list admitting while the new one is read (the
+   * daemon still decides every call, and a standing the answer narrows closes what it covered); the list is dropped, and
+   * calls wait for the new answer, when it is known stale (`kernel.plugins-changed`), was not a readable list, or this
+   * client was refused (`4403`) or found the daemon replaced.
+   */
+  #reread(reconnect: boolean): Promise<void> {
+    if (this.#reading !== undefined) {
+      if (reconnect) {
+        this.#holdSockets();
+        this.#rereadAfterRead = true;
+      }
+      return this.#reading;
+    }
+    const keep = reconnect && !this.#refused && this.#inventory?.kind === 'read' && !this.#provisional;
+    if (this.#inventory !== undefined && !this.#provisional && !keep) {
       this.#inventory = undefined;
       this.#standings = standings(undefined, this.#surfaces);
       this.#ready = this.#pending();
     }
+    if (reconnect) this.#holdSockets();
+    return this.#startRead(false);
+  }
+
+  /** Sockets wait for a read sent after now. Only a SETTLED wait is replaced, so nobody already waiting is orphaned. */
+  #holdSockets(): void {
+    if (this.#stopped) return;
+    if (this.#socketsAfterRead === undefined && this.#inventory !== undefined && !this.#provisional)
+      this.#ready = this.#pending();
+    this.#socketsAfterRead = this.#readCount;
+  }
+
+  /** Starts the one read in flight. Whatever signal arrived while it ran is answered the moment it settles. */
+  #startRead(recovery: boolean): Promise<void> {
+    this.#recovering = recovery;
     this.#reading = this.#read().finally(() => {
       this.#reading = undefined;
+      this.#recovering = false;
+      if (this.#rereadAfterRead && !this.#stopped) {
+        this.#rereadAfterRead = false;
+        this.#latched = false;
+        void this.#reread(true);
+      } else if (this.#latched) {
+        this.#latched = false;
+        this.retryNow();
+      }
     });
     return this.#reading;
+  }
+
+  /**
+   * The device came back online or the feed reopened: asks again NOW if the plugin list is unreadable, instead of waiting
+   * out the rest of the backoff. Bounded, so a burst of signals cannot become a burst of requests:
+   *
+   * - at most ONE immediate retry per backoff step (`#earlyUsed`); a retry that fails waits out the same step's
+   *   backoff again, and only a read the timer started moves to the next step;
+   * - a signal while a read is in flight is not lost: ONE is latched and answered when that read settles, if the list is
+   *   still unreadable. A signal while a retry is in flight is that retry's own news and is dropped;
+   * - a read that answers clears the pending retry (`#planReread`) and the latch (the list is no longer unreadable).
+   *
+   * The same signal also dials the LIVE FEED now when it is not live ({@link #redialFeed}), and replaces a dial that may be
+   * half-open on the old link; two signals within a second are one dial.
+   *
+   * A readable list and a stopped or refused client are left alone.
+   */
+  retryNow(): void {
+    if (this.#stopped || this.#refused) return;
+    this.#redialFeed();
+    if (this.#reading !== undefined) {
+      if (!this.#recovering) this.#latched = true;
+      return;
+    }
+    if (this.#inventory?.kind !== 'unreadable' || this.#earlyUsed) return;
+    this.#earlyUsed = true;
+    if (this.#rereadTimer !== undefined) clearTimeout(this.#rereadTimer);
+    this.#rereadTimer = undefined;
+    void this.#startRead(true);
   }
 
   get inventory(): Inventory | undefined {
@@ -334,6 +525,31 @@ export class DaemonClient {
 
   get daemonVersion(): string | undefined {
     return this.#daemonVersion;
+  }
+
+  /** The commit time the daemon says it was built from; `undefined` when it says none. */
+  get daemonBuild(): number | undefined {
+    return this.#daemonBuild;
+  }
+
+  /** The pull request the daemon says it is a TRY build for (`GET /v1/health`); `undefined` for every other daemon. */
+  get daemonTryInstance(): number | undefined {
+    return this.#daemonTryInstance;
+  }
+
+  /** Which kind of TEST instance the daemon says it is (`GET /v1/health`); `undefined` for every other daemon. */
+  get daemonTestInstance(): TestInstanceKind | undefined {
+    return this.#daemonTestInstance;
+  }
+
+  /** The test-instance kind this client learned for the daemon with this identity; nothing for any other identity. */
+  testInstanceFor(identity: string): TestInstanceKind | undefined {
+    return this.#identity === undefined || this.#identity === identity ? this.#daemonTestInstance : undefined;
+  }
+
+  /** The pull request this client learned for the daemon with this identity; nothing for any other identity. */
+  tryInstanceFor(identity: string): number | undefined {
+    return this.#identity === undefined || this.#identity === identity ? this.#daemonTryInstance : undefined;
   }
 
   standing(id: string): Standing {
@@ -391,6 +607,7 @@ export class DaemonClient {
    */
   noteConfirmed(): void {
     this.#backoff.clear();
+    this.#lockedAnswer = undefined;
     this.#setUnasked(undefined);
     this.#generation += 1;
     this.#signal({ kind: 'confirmed' });
@@ -413,6 +630,14 @@ export class DaemonClient {
     } catch {
       answer = undefined;
     }
+    if (generation === this.#generation && answer !== undefined) {
+      if (this.#need(answer)?.kind === 'unlock') this.#lockedAnswer = answer;
+      else if (answer.status < 400 && this.#lockedAnswer !== undefined) {
+        this.#lockedAnswer = undefined;
+        this.#backoff.clear();
+        if (this.#unasked?.kind === 'unlock') this.#setUnasked(undefined);
+      }
+    }
     return { generation, answer, need: answer === undefined ? undefined : this.#need(answer) };
   }
 
@@ -421,15 +646,106 @@ export class DaemonClient {
    * cleartext word a relay can forge (`docs/relay-protocol.md`), so it is NOT proof the pairing is gone: the shell
    * stops dialling this machine for this page and says so, and deletes nothing. Only the person's own removal unpairs.
    */
-  onRefused(listener: () => void): () => void {
+  onRefused(listener: (why: RefusedWhy) => void): () => void {
     this.#refusedListeners.add(listener);
     return () => this.#refusedListeners.delete(listener);
+  }
+
+  /**
+   * Fires when the health read lands a different version or build, which is after the plugin list in the usual case: it
+   * is told apart from {@link onChange} because a version moving is no change of any package's standing, so nothing that
+   * follows a standing (the grants re-read, held pages) should run for it.
+   */
+  onVersion(listener: () => void): () => void {
+    this.#versionListeners.add(listener);
+    return () => this.#versionListeners.delete(listener);
   }
 
   /** Fires after every inventory change; the shell re-renders from {@link standing}. */
   onChange(listener: () => void): () => void {
     this.#changeListeners.add(listener);
     return () => this.#changeListeners.delete(listener);
+  }
+
+  /**
+   * WHICH ADDED PLUGINS RUN HERE: the ids the verified plugin list says are running and whose client half the app loaded.
+   * Only these may send a request or hear an event through {@link fetchedPort}.
+   */
+  setFetched(ids: Iterable<string>): void {
+    this.#fetched.clear();
+    for (const id of ids) this.#fetched.add(id);
+  }
+
+  /** The body of `GET /v1/plugins/list` (the signed list), unparsed: the loader verifies it. Rejects on a refusal. */
+  async readPluginList(signal?: AbortSignal): Promise<unknown> {
+    const answer = await this.#sent({
+      method: 'GET',
+      path: '/v1/plugins/list',
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (answer.status >= 400) throw refusal(answer);
+    return answer.body;
+  }
+
+  /** One client half's bytes by its address on this daemon; `undefined` when it answered no. */
+  async readClientHalf(url: string, signal?: AbortSignal): Promise<Uint8Array | undefined> {
+    const answer = await this.#sent({ method: 'GET', path: url, ...(signal === undefined ? {} : { signal }) });
+    if (answer.status >= 400) return undefined;
+    if (answer.body instanceof Uint8Array) return answer.body;
+    return typeof answer.body === 'string' ? new TextEncoder().encode(answer.body) : undefined;
+  }
+
+  /**
+   * THE ONE DOOR A WALLED FRAME'S GATE USES to this daemon (`loading/wall.ts`). A request is sent only for a plugin the
+   * loader marked running here, only under that plugin's own `/v1/<id>/` prefix, and goes through the same unlock /
+   * step-up path as any call: the person is asked as for any other act, and a read nobody caused never opens a prompt.
+   */
+  fetchedPort(): FetchedPluginPort {
+    return {
+      request: async (pluginId, request) => {
+        const path = ownPath(pluginId, request.path);
+        if (path === undefined || !isFetchedMethod(request.method) || !this.#fetched.has(pluginId))
+          throw new DaemonCallError(0, KERNEL_REFUSALS.pluginPaused.code, `${pluginId} is not running on this daemon.`);
+        while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
+        if (this.#stopped) throw stopped();
+        if (this.#refused) throw deviceRefused();
+        const sent = {
+          method: request.method,
+          path,
+          ...(request.query === undefined ? {} : { query: request.query }),
+          ...(request.body === undefined ? {} : { body: request.body }),
+        };
+        // A frame is sealed code the person did not write, and a hidden describe frame can send a write nobody caused.
+        // A write counts as the person's own act ('explicit') only while a person is acting on the page; otherwise it
+        // is a background request, and no passkey prompt opens for it — its step-up refusal is its answer.
+        const acting = this.#personActing();
+        const origin: PromptOrigin =
+          requestOrigin(request.method) === 'background' || !acting ? 'background' : 'explicit';
+        const unasked = !acting;
+        const answer = await this.#confirmed(
+          origin,
+          await this.#sent(sent),
+          async () => await this.#sent(sent),
+          undefined,
+          unasked,
+          unasked,
+        );
+        return { status: answer.status, body: answer.body };
+      },
+      listen: (pluginId, listener) => {
+        let listeners = this.#rawListeners.get(pluginId);
+        if (listeners === undefined) {
+          listeners = new Set();
+          this.#rawListeners.set(pluginId, listeners);
+        }
+        listeners.add(listener);
+        this.#ensureEvents();
+        return () => {
+          listeners.delete(listener);
+          if (listeners.size === 0) this.#rawListeners.delete(pluginId);
+        };
+      },
+    };
   }
 
   /**
@@ -440,9 +756,17 @@ export class DaemonClient {
     const background = options.origin === 'background';
     return {
       call: (route, init) => this.#call(caller, route, init, background),
+      callWithStatus: (route, init) => this.#callWithStatus(caller, route, init, background),
       conditional: (route, params, init) => this.#conditional(caller, route, params, init, background),
+      ...(this.#heldStore === undefined
+        ? {}
+        : {
+            heldStore: guardedHeldStore(this.#heldStore, this.#kept),
+            keeps: (route: string) => this.#kept.has(route),
+          }),
       subscribe: (event, listener) => this.#subscribe(caller, event, listener),
-      socket: (key, params, listeners, query) => this.#socket(caller, key, params, listeners, query),
+      socket: (key, params, listeners, query) =>
+        this.#socket(caller, key, params, background ? { ...listeners, confirm: undefined } : listeners, query),
       feed: {
         isLive: () => this.#feedLive,
         subscribeLive: listener => {
@@ -456,6 +780,7 @@ export class DaemonClient {
   #setFeedLive(live: boolean): void {
     if (this.#feedLive === live) return;
     this.#feedLive = live;
+    if (live) this.retryNow(); // the feed is back: an unreadable list need not wait out its backoff
     for (const listener of [...this.#liveListeners]) listener(live);
   }
 
@@ -467,31 +792,66 @@ export class DaemonClient {
     });
   }
 
-  async #read(): Promise<void> {
-    let inventory: Inventory;
-    try {
-      const answer = await within(
-        this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path }),
-        this.#bootstrapDeadlineMs,
-      );
-      inventory = inventoryFromAnswer(answer);
-    } catch (error) {
-      if (isDeviceRefusal(error)) this.#refuse();
-      inventory = unreadableBecause(error);
-    }
+  #bootstrapDeadline(): number {
+    return this.#bootstrapDeadlineMs ?? LINK_BUDGETS[this.#linkClass()].deadlineMs;
+  }
+
+  /**
+   * The health read, started beside the plugin list: what it learns lands when it answers and never gates a call.
+   *
+   * Only a VALID answer changes what the client knows. A read that failed on the way (a 503, a dropped carrier, a
+   * deadline) or answered something this client cannot read says nothing about the daemon's mode, so the last known
+   * version, build and test-instance kind stay: a known test machine never loses its warning to a hiccup. A daemon that
+   * answers validly without a field does say it has none (an ordinary daemon), and a replaced daemon is a new client.
+   */
+  async #readHealth(read: number): Promise<void> {
+    let answer: z.infer<typeof HealthEnvelopeSchema> | undefined;
     try {
       const health = await within(
-        this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path }),
-        this.#bootstrapDeadlineMs,
+        signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
+        this.#bootstrapDeadline(),
       );
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
-      this.#daemonVersion = parsed.success ? parsed.data.version : undefined;
+      if (parsed.success) answer = parsed.data;
     } catch {
-      this.#daemonVersion = undefined;
+      // no answer: what was known stays, and the sentence for which side is newer is said only when it was
+    }
+    // A later read owns the answer; an earlier one that arrives late never replaces it.
+    if (this.#stopped || read !== this.#readCount || answer === undefined) return;
+    if (
+      answer.version === this.#daemonVersion &&
+      answer.build === this.#daemonBuild &&
+      answer.tryInstance === this.#daemonTryInstance &&
+      answer.testInstance === this.#daemonTestInstance
+    )
+      return;
+    this.#daemonVersion = answer.version;
+    this.#daemonBuild = answer.build;
+    this.#daemonTryInstance = answer.tryInstance;
+    this.#daemonTestInstance = answer.testInstance;
+    for (const listener of [...this.#versionListeners]) listener();
+  }
+
+  async #read(): Promise<void> {
+    const read = ++this.#readCount;
+    const listing = within(
+      signal => this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path, signal }),
+      this.#bootstrapDeadline(),
+    );
+    // Beside the plugin list, not after it: no call waits for it (`#admit` never reads it).
+    void this.#readHealth(read);
+    let inventory: Inventory;
+    try {
+      inventory = inventoryFromAnswer(await listing);
+    } catch (error) {
+      if (isDeviceRefusal(error)) this.#refuse();
+      else if (isDaemonReplaced(error)) this.#refuse(REPLACED);
+      inventory = unreadableBecause(error);
     }
     if (this.#stopped) return;
     this.#provisional = false;
     this.#inventory = inventory;
+    if (this.#socketsAfterRead !== undefined && read > this.#socketsAfterRead) this.#socketsAfterRead = undefined;
     try {
       this.#onRead?.(inventory);
     } catch {
@@ -502,6 +862,8 @@ export class DaemonClient {
     this.#closeBlockedSockets();
     this.#ensureEvents();
     this.#settle();
+    // A read sent before the reconnect answered: sockets still wait, now for the read that follows it.
+    if (this.#socketsAfterRead !== undefined) this.#ready = this.#pending();
     for (const listener of this.#changeListeners) listener();
     this.#planReread(inventory);
   }
@@ -516,18 +878,23 @@ export class DaemonClient {
     this.#rereadTimer = undefined;
     if (inventory.kind !== 'unreadable') {
       this.#failedReads = 0;
+      this.#earlyUsed = false;
+      this.#latched = false;
       return;
     }
     const waits = this.#rereadAfterMs;
     if (this.#stopped || this.#refused || waits.length === 0) return;
-    const wait = waits[Math.min(this.#failedReads, waits.length - 1)] as number;
-    this.#failedReads += 1;
+    // An immediate retry that failed does not move to the next step: it waits this step's backoff again.
+    const step = this.#recovering ? Math.max(this.#failedReads - 1, 0) : this.#failedReads;
+    const wait = fullJitter(waits[Math.min(step, waits.length - 1)] as number, this.#random);
+    if (!this.#recovering) {
+      this.#failedReads += 1;
+      this.#earlyUsed = false;
+    }
     this.#rereadTimer = setTimeout(() => {
       this.#rereadTimer = undefined;
       if (this.#reading !== undefined || this.#stopped) return;
-      this.#reading = this.#read().finally(() => {
-        this.#reading = undefined;
-      });
+      void this.#startRead(false);
     }, wait);
   }
 
@@ -540,6 +907,8 @@ export class DaemonClient {
     while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
+    // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
+    if (this.#refused) throw deviceRefused();
     for (const id of new Set([caller, owner])) if (!this.#allowed(id)) throw paused(id, this.standing(id));
   }
 
@@ -550,9 +919,19 @@ export class DaemonClient {
     background = false,
   ): Promise<Answer> {
     // Only the allow-listed headers cross (`allowedCallHeaders`); any other key a half passes is dropped.
+    return (await this.#callWithStatus<Answer>(caller, route, init, background)).body;
+  }
+
+  /** {@link #call}, keeping the status the daemon answered with (a `202` held for the owner is not a `200`). */
+  async #callWithStatus<Answer>(
+    caller: string,
+    route: string,
+    init: Parameters<PluginClient['call']>[1] = {},
+    background = false,
+  ): Promise<{ readonly status: number; readonly body: Answer }> {
     const answer = await this.#answered(caller, route, init, allowedCallHeaders(init.headers), background);
     if (answer.status >= 400) throw refusal(answer);
-    return answer.body as Answer;
+    return { status: answer.status, body: answer.body as Answer };
   }
 
   /**
@@ -623,9 +1002,12 @@ export class DaemonClient {
     const key = unasked ? backoffKey(request) : undefined;
     const held = key === undefined ? undefined : this.#backoff.held(key);
     if (held !== undefined) return held;
+    const exempt = this.#surfaces.some(surface =>
+      surface.manifest.actions?.routes?.some(def => def.key === route && def.unlockExempt === true),
+    );
     const answer = await this.#confirmed(
       origin,
-      await this.#sent(request),
+      unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await this.#sent(request),
       async () => {
         await this.#admit(caller, owner);
         return await this.#sent(request);
@@ -678,14 +1060,26 @@ export class DaemonClient {
     if (quiet || unasked) return answer;
     // Today's step-up wait is NOT abortable (only the unlock is), so the step-up prompt takes no signal.
     if (!(await this.#confirm(need, origin))) return answer;
-    return await resend();
+    answer = await resend();
+    const bound = this.#need(answer);
+    // Admission may ask for the act before its handler can name the staged change. Confirm that stricter subject once.
+    if (
+      need.subject === undefined &&
+      need.actId !== undefined &&
+      bound?.kind === 'step-up' &&
+      bound.actId === need.actId &&
+      bound.subject !== undefined &&
+      (await this.#confirm(bound, origin))
+    )
+      return await resend();
+    return answer;
   }
 
   /** One request, its answer told to the grants cache under the generation it was sent in. */
   async #sent(request: Parameters<DaemonTransport['request']>[0]): Promise<TransportAnswer> {
     // Once this machine has refused this device (`4403`) nothing more is dialled on this client: a call that captured
     // the client before the refusal gets the same answer without asking the daemon again.
-    if (this.#refused) throw new DaemonCallError(0, DEVICE_REFUSED_CODE, DEVICE_NOT_ACCEPTED_SENTENCE);
+    if (this.#refused) throw deviceRefused();
     const generation = this.#generation;
     let answer: TransportAnswer;
     try {
@@ -693,8 +1087,10 @@ export class DaemonClient {
     } catch (error) {
       throw this.#failed(error, request.signal);
     }
-    if (answer.status === 401 && this.#need(answer)?.kind === 'unlock') this.#signal({ kind: 'locked', generation });
-    else if (isCapabilityRefusal(answer)) this.#signal({ kind: 'refused', generation });
+    if (answer.status === 401 && this.#need(answer)?.kind === 'unlock') {
+      if (generation === this.#generation) this.#lockedAnswer = answer;
+      this.#signal({ kind: 'locked', generation });
+    } else if (isCapabilityRefusal(answer)) this.#signal({ kind: 'refused', generation });
     return answer;
   }
 
@@ -712,6 +1108,10 @@ export class DaemonClient {
       this.#refuse();
       return new DaemonCallError(0, DEVICE_REFUSED_CODE, DEVICE_NOT_ACCEPTED_SENTENCE, undefined, undefined, error);
     }
+    if (isDaemonReplaced(error)) {
+      this.#refuse(REPLACED);
+      return new DaemonCallError(0, DAEMON_REPLACED_CODE, DAEMON_REPLACED_SENTENCE, undefined, undefined, error);
+    }
     if (isCarrierGone(error))
       return new DaemonCallError(
         0,
@@ -725,10 +1125,10 @@ export class DaemonClient {
     return error;
   }
 
-  #refuse(): void {
+  #refuse(why: RefusedWhy = REFUSED): void {
     if (this.#refused || this.#stopped) return;
     this.#refused = true;
-    for (const listener of [...this.#refusedListeners]) listener();
+    for (const listener of [...this.#refusedListeners]) listener(why);
   }
 
   #signal(signal: AuthoritySignal): void {
@@ -738,7 +1138,7 @@ export class DaemonClient {
   /** The handler's reading of a refusal; a handler that throws reads it as no passkey need at all. */
   #need(answer: TransportAnswer): PasskeyNeed | undefined {
     try {
-      return this.#passkey?.handler.need({ status: answer.status, body: answer.body });
+      return this.#passkey?.handler.need({ status: answer.status, body: answer.body }, this.#passkey.daemon.daemon);
     } catch {
       return undefined;
     }
@@ -800,10 +1200,18 @@ export class DaemonClient {
   /** The event stream opens only after the bootstrap read, and only while something listens. */
   #ensureEvents(): void {
     if (this.#stopEvents !== undefined || this.#inventory === undefined || this.#provisional || this.#stopped) return;
-    if (this.#subscriptions.size === 0) return;
+    if (this.#subscriptions.size === 0 && this.#rawListeners.size === 0) return;
+    this.#clearFeedTimers();
+    const dial = ++this.#feedDial;
+    this.#feedDialledAt = this.#clock();
+    const current = (): boolean => dial === this.#feedDial;
+    const deadline = this.#feedOpenDeadlineMs ?? this.#bootstrapDeadline();
     this.#stopEvents = this.#transport.events(
       raw => {
         const owner = eventOwner(raw.name);
+        const heard = this.#rawListeners.get(owner);
+        if (heard !== undefined && this.#fetched.has(owner))
+          for (const listener of [...heard]) listener(raw.name, raw.payload);
         const subscription = this.#subscriptions.get(raw.name);
         // No decoder for an event nobody subscribed to, or whose package is blocked: dropped UNPARSED.
         if (subscription === undefined) return;
@@ -812,12 +1220,74 @@ export class DaemonClient {
         if (!parsed.success) return;
         for (const listener of subscription.listeners) listener(parsed.data);
       },
-      () => {
+      (_reason, code) => {
+        if (!current()) return;
         this.#stopEvents = undefined;
+        this.#clearFeedTimers();
         this.#setFeedLive(false);
+        // The daemon ends the live feed with `4403` the moment it removes this device. A page that only LISTENS (the setup
+        // rail holding the machine's page) sends no request that would meet the refusal, so the feed's own close says it.
+        if (code === DEVICE_REFUSED_CLOSE_CODE) this.#refuse();
+        else this.#planFeedRedial();
       },
-      () => this.#setFeedLive(true),
+      () => {
+        if (!current()) return;
+        this.#feedFailures = 0;
+        this.#clearFeedTimers();
+        this.#setFeedLive(true);
+      },
     );
+    // A dial that neither opens nor closes (a socket left half-open on a throttled link) is a failed dial, not a wait.
+    this.#feedDeadline = setTimeout(() => {
+      this.#feedDeadline = undefined;
+      if (!current() || this.#feedLive) return;
+      this.#feedDial += 1;
+      this.#stopEvents?.();
+      this.#stopEvents = undefined;
+      this.#planFeedRedial();
+    }, deadline);
+  }
+
+  #clearFeedTimers(): void {
+    if (this.#feedTimer !== undefined) clearTimeout(this.#feedTimer);
+    if (this.#feedDeadline !== undefined) clearTimeout(this.#feedDeadline);
+    this.#feedTimer = undefined;
+    this.#feedDeadline = undefined;
+  }
+
+  /**
+   * The feed is not live and nothing dials it: dial it again after this step's jittered wait. A refused device (`4403`)
+   * and a stopped client are never redialled; the steps grow with each failure in a row and start over once it opens.
+   */
+  #planFeedRedial(): void {
+    if (this.#feedTimer !== undefined) clearTimeout(this.#feedTimer);
+    this.#feedTimer = undefined;
+    const steps = this.#feedRedialMs;
+    if (this.#stopped || this.#refused || steps.length === 0 || this.#subscriptions.size === 0) return;
+    // A machine that wants its unlock refuses the feed until it is given: dialling it again would only be refused again,
+    // and `noteConfirmed` opens the feed the moment the unlock is confirmed.
+    if (this.#unasked?.kind === 'unlock') return;
+    const wait = fullJitter(steps[Math.min(this.#feedFailures, steps.length - 1)] as number, this.#random);
+    this.#feedFailures += 1;
+    this.#feedTimer = setTimeout(() => {
+      this.#feedTimer = undefined;
+      this.#ensureEvents();
+    }, wait);
+  }
+
+  /**
+   * The device says its link may have changed (`online`, `retryNow`): a feed that is not live is dialled NOW, and one
+   * still dialling (possibly half-open on the old link) is replaced. A live feed is left alone.
+   */
+  #redialFeed(): void {
+    if (this.#stopped || this.#refused || this.#feedLive) return;
+    // The same news from several signals at once (`online`, then the page coming back) is ONE dial.
+    if (this.#stopEvents !== undefined && this.#clock() - this.#feedDialledAt < FEED_SIGNAL_SPACING_MS) return;
+    this.#feedDial += 1;
+    this.#stopEvents?.();
+    this.#stopEvents = undefined;
+    this.#clearFeedTimers();
+    this.#ensureEvents();
   }
 
   #socket(
@@ -827,13 +1297,20 @@ export class DaemonClient {
     listeners: SocketListeners,
     query?: Readonly<Record<string, string>>,
   ): TransportSocket {
+    if (listeners.confirm === true)
+      return confirmedSocket(
+        next => this.#socket(caller, key, params, next, query),
+        (first, resend, signal) => this.#confirmed('explicit', first, resend, signal),
+        listeners,
+      );
     const owner = this.#socketOwner.get(key);
     if (owner === undefined) throw new TypeError(`${caller} opened ${key}, which no compiled manifest declares`);
     if (this.#stopped) throw stopped();
     // A remembered list only DRAWS: no socket opens on it. The handle is returned at once and the socket opens only when
     // the LIVE list has answered (or closes as paused if that list says no), so a view that opens its socket in an
     // effect on a reload is never thrown at while the live read is still on its way.
-    if (this.#provisional || this.#inventory === undefined || this.#inventory.kind === 'unreadable')
+    // A reconnect's re-read is waited for too (§3 above): the held list says nothing about the build now answering.
+    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable')
       return this.#deferSocket(caller, owner, key, params, listeners, query);
     return this.#openSocket(caller, owner, key, params, listeners, query);
   }
@@ -855,7 +1332,7 @@ export class DaemonClient {
     };
     this.#waitingSockets.add(abandon);
     void (async () => {
-      while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
+      while (this.#socketsHeld() && !this.#stopped) await this.#ready;
       this.#waitingSockets.delete(abandon);
       if (closed || this.#stopped) return;
       try {
@@ -882,6 +1359,11 @@ export class DaemonClient {
     };
   }
 
+  /** No live list yet, or a reconnect's re-read has not answered. */
+  #socketsHeld(): boolean {
+    return this.#inventory === undefined || this.#provisional || this.#socketsAfterRead !== undefined;
+  }
+
   #openSocket(
     caller: string,
     owner: string,
@@ -890,6 +1372,7 @@ export class DaemonClient {
     listeners: SocketListeners,
     query?: Readonly<Record<string, string>>,
   ): TransportSocket {
+    if (this.#refused) throw deviceRefused();
     for (const id of new Set([caller, owner])) if (!this.#allowed(id)) throw paused(id, this.standing(id));
     const { path } = parseRouteKey(key);
     const entry: { open?: OpenSocket } = {};
@@ -898,9 +1381,9 @@ export class DaemonClient {
     const socket = this.#transport.socket(queryString === '' ? opened : `${opened}?${queryString}`, {
       ...(listeners.onOpen === undefined ? {} : { onOpen: listeners.onOpen }),
       onFrame: listeners.onFrame,
-      onClose: (reason, code) => {
+      onClose: (reason, code, refusal) => {
         if (entry.open !== undefined) this.#sockets.delete(entry.open);
-        listeners.onClose(reason, code);
+        listeners.onClose(reason, code, refusal);
       },
     });
     entry.open = { ids: [caller, owner], socket, listeners };

@@ -18,6 +18,7 @@
 
 import { Check } from 'lucide-react';
 import './carrier-preference.css';
+import { ActionButton } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
 import {
   CARRIER_PREFERENCE_LABEL,
@@ -26,15 +27,22 @@ import {
   DEFAULT_SETTING_LABEL,
 } from '../../lib/carrier-preference.ts';
 import { cn } from '../../lib/class-names.ts';
-import type { TunnelStatusView } from '../../../contract/index.ts';
+import {
+  TUNNEL_APPROVE_AT_MACHINE,
+  TUNNEL_APPROVE_COMMAND,
+  TUNNEL_APPROVE_IN_APP,
+  TUNNEL_HELD_DETAIL,
+  TUNNEL_HELD_TITLE,
+  type TunnelStatusView,
+} from '../../../contract/index.ts';
 type TunnelSwitchState = { readonly kind: 'unknown' } | { readonly kind: 'known'; readonly view: TunnelStatusView };
 import { Button } from '../../shell/primitives.tsx';
 
 /** What each preference does, in one line. WebRTC's says the relay only introduces — §15's own words. */
 const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> = {
   default:
-    'Through a relay. If the relay can’t be reached, this device uses the direct connection it was paired over, and says so.',
-  auto: 'Direct first, then WebRTC, then a Cloudflare tunnel, then a relay — whichever answers.',
+    'Through the Cloudflare tunnel when this machine has one; if the tunnel is slow to answer, a relay is tried alongside it and the first to answer carries. If neither can be reached, this device uses the direct connection it was paired over, and says so.',
+  auto: 'Direct first, then WebRTC, then a Cloudflare tunnel raced against a relay — whichever answers.',
   webrtc: 'Peer to peer. The relay is used only to introduce the two ends.',
   tunnel: 'Through this machine’s Cloudflare tunnel, and nothing else.',
   relay:
@@ -50,6 +58,12 @@ export interface CarrierPreferenceAvailability {
    * machine has no tunnel yet." — or `undefined` when there is a tunnel to dial, or it is not known yet.
    */
   readonly tunnelNote?: string | undefined;
+  /**
+   * Whether the machine PUBLISHES a tunnel right now. `false` makes "Tunnel only" something this device cannot save: it
+   * would leave the device with no way to reach the machine at all, so it is greyed with the reason. `undefined` is
+   * "not known", which refuses nothing. A device already on "Tunnel only" keeps it ticked (and can change it).
+   */
+  readonly tunnelPublished?: boolean | undefined;
   /** What the machine says about its own tunnel switch, once it has said anything. */
   readonly tunnel?: TunnelSwitchOffer | undefined;
 }
@@ -60,8 +74,10 @@ interface TunnelSwitchOffer {
   readonly sentence: string;
   /** Whether the tunnel is switched off for this machine, which is the opt-in default. */
   readonly off: boolean;
-  /** Turns the tunnel on. Rejects with the daemon's own sentence when it refuses. */
-  readonly turnOn: () => Promise<void>;
+  /** Turns the tunnel on. Resolves `held` when it waits for the owner's approval; rejects with the daemon's own sentence when it refuses. */
+  readonly turnOn: () => Promise<'applied' | 'held'>;
+  /** Asks the machine again, once the owner has approved: resolves whether its tunnel is now on. */
+  readonly recheck: () => Promise<boolean>;
 }
 
 /**
@@ -70,14 +86,17 @@ interface TunnelSwitchOffer {
  */
 export const tunnelSwitchOffer = (
   state: TunnelSwitchState | undefined,
-  turnOn: () => Promise<unknown>,
+  turnOn: () => Promise<{ readonly kind: 'applied' | 'held' }>,
+  recheck: () => Promise<TunnelSwitchState | undefined>,
 ): TunnelSwitchOffer | undefined =>
   state?.kind === 'known'
     ? {
         sentence: state.view.sentence,
         off: !state.view.enabled,
-        turnOn: async () => {
-          await turnOn();
+        turnOn: async () => (await turnOn()).kind,
+        recheck: async () => {
+          const again = await recheck();
+          return again?.kind === 'known' && again.view.enabled;
         },
       }
     : undefined;
@@ -109,6 +128,23 @@ export interface CarrierPreferenceSelectorProps {
   readonly legendHidden?: boolean;
 }
 
+/**
+ * Why this preference cannot be SAVED right now, or `undefined` when it can: "Tunnel only" while the machine publishes
+ * no tunnel carries nothing, and a device that saved it could not even reach the machine to change it back.
+ */
+const refusalFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
+  if (preference !== 'tunnel' || availability.tunnelPublished !== false) return undefined;
+  return availability.tunnel?.off === true
+    ? TUNNEL_ONLY_OFF_REFUSAL
+    : (availability.tunnelNote ?? TUNNEL_ONLY_NONE_REFUSAL);
+};
+
+/** Said under the greyed "Tunnel only" when the machine’s tunnel is switched off. */
+const TUNNEL_ONLY_OFF_REFUSAL = 'Off for this machine — tunnels are opt-in. Choose Auto to turn one on.';
+
+/** Said under the greyed "Tunnel only" when the machine publishes no tunnel. */
+const TUNNEL_ONLY_NONE_REFUSAL = 'This machine has no tunnel yet.';
+
 const noteFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
   if (preference === 'webrtc' && !availability.webrtc) return WEBRTC_UNAVAILABLE_NOTE;
   if (preference === 'tunnel') return availability.tunnel?.off === true ? TUNNEL_OFF_NOTE : availability.tunnelNote;
@@ -121,24 +157,83 @@ const noteFor = (preference: CarrierSetting, availability: CarrierPreferenceAvai
  */
 function TunnelOffer({ offer }: { readonly offer: TunnelSwitchOffer }) {
   const id = useId();
-  const [phase, setPhase] = useState<'asking' | 'working' | 'dismissed'>('asking');
+  const [phase, setPhase] = useState<'asking' | 'working' | 'held' | 'dismissed'>('asking');
+  const [stillWaiting, setStillWaiting] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   if (phase === 'dismissed') return null;
   const turnOn = async (): Promise<void> => {
     setPhase('working');
     setError(undefined);
     try {
-      await offer.turnOn();
+      // A held switch is not a failure: the owner has to approve it, and the card says how.
+      setPhase((await offer.turnOn()) === 'held' ? 'held' : 'asking');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
       setPhase('asking');
     }
   };
+  const check = async (): Promise<void> => {
+    setStillWaiting(false);
+    try {
+      // Once the tunnel is on the offer goes away by itself; otherwise the approval has not arrived yet.
+      if (!(await offer.recheck())) setStillWaiting(true);
+    } catch {
+      setStillWaiting(true);
+    }
+  };
+  if (phase === 'held')
+    return (
+      <section
+        aria-labelledby={`${id}-question`}
+        data-tunnel-offer="held"
+        className="flex min-w-0 flex-col gap-1 rounded-panel border border-border bg-surface-2 px-panel py-2 fy-cp__wide"
+      >
+        <p id={`${id}-question`} role="status" className="m-0 text-ui font-semibold text-fg" data-tunnel-held="">
+          {TUNNEL_HELD_TITLE}
+        </p>
+        <p className="m-0 text-meta leading-tight text-muted" data-tunnel-held-detail="">
+          {TUNNEL_HELD_DETAIL}
+        </p>
+        <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-app="">
+          {TUNNEL_APPROVE_IN_APP}
+        </p>
+        <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-machine="">
+          {TUNNEL_APPROVE_AT_MACHINE}
+          <code className="mt-1 block overflow-x-auto whitespace-nowrap font-mono">{TUNNEL_APPROVE_COMMAND}</code>
+        </p>
+        {stillWaiting ? (
+          <p className="m-0 text-meta leading-tight text-warn" data-tunnel-still-waiting="">
+            Still waiting: it has not been approved yet.
+          </p>
+        ) : null}
+        <div className="mt-1 flex flex-wrap gap-2">
+          <ActionButton
+            type="button"
+            variant="primary"
+            size="sm"
+            className="min-h-[44px]"
+            busyLabel="Checking…"
+            onAction={check}
+          >
+            Check again
+          </ActionButton>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-[44px]"
+            onClick={() => setPhase('dismissed')}
+          >
+            Dismiss
+          </Button>
+        </div>
+      </section>
+    );
   return (
     <section
       aria-labelledby={`${id}-question`}
       data-tunnel-offer=""
-      className="flex min-w-0 flex-col gap-1 rounded-control border border-border bg-surface-2 px-control-x py-2 fy-cp__wide"
+      className="flex min-w-0 flex-col gap-1 rounded-panel border border-border bg-surface-2 px-panel py-2 fy-cp__wide"
     >
       <p id={`${id}-question`} className="m-0 text-ui font-semibold text-fg">
         {TUNNEL_OFFER_QUESTION}
@@ -150,16 +245,16 @@ function TunnelOffer({ offer }: { readonly offer: TunnelSwitchOffer }) {
         </p>
       )}
       <div className="mt-1 flex flex-wrap gap-2">
-        <Button
+        <ActionButton
           type="button"
           variant="primary"
           size="sm"
           className="min-h-[44px]"
-          disabled={phase === 'working'}
-          onClick={() => void turnOn()}
+          busyLabel="Turning on…"
+          onAction={turnOn}
         >
-          {phase === 'working' ? 'Turning on…' : 'Turn on'}
-        </Button>
+          Turn on
+        </ActionButton>
         <Button
           type="button"
           variant="ghost"
@@ -191,17 +286,21 @@ export function CarrierPreferenceSelector({
         <div className="fy-cp__grid">
           {CARRIER_SETTINGS.map(preference => {
             const checked = preference === value;
-            const note = noteFor(preference, availability);
+            // Refused (greyed) only while it is not the ticked one: a device already on it can still see it and leave it.
+            const refused = checked ? undefined : refusalFor(preference, availability);
+            const note = refused ?? noteFor(preference, availability);
             const noteId = `${name}-${preference}-note`;
             return (
               <label
                 key={preference}
                 data-carrier-preference-option={preference}
+                data-carrier-preference-refused={refused === undefined ? undefined : ''}
                 className={cn(
-                  'flex min-h-[52px] min-w-0 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-control border px-control-x py-2 text-left transition-colors has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-focus',
-                  checked
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-surface-2 text-fg hover:border-accent',
+                  'flex min-h-[52px] min-w-0 flex-col items-start justify-center gap-0.5 rounded-control border px-control-x py-2 text-left transition-colors has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-focus',
+                  refused !== undefined && 'cursor-not-allowed',
+                  refused === undefined && 'cursor-pointer',
+                  checked ? 'border-accent bg-accent-soft text-accent' : 'border-border bg-surface-2 text-fg',
+                  !checked && refused === undefined && 'hover:border-accent',
                 )}
               >
                 <input
@@ -209,15 +308,23 @@ export function CarrierPreferenceSelector({
                   name={name}
                   value={preference}
                   checked={checked}
-                  onChange={() => onChange(preference)}
+                  disabled={refused !== undefined}
+                  onChange={() => (refused === undefined ? onChange(preference) : undefined)}
                   className="sr-only"
                   {...(note === undefined ? {} : { 'aria-describedby': noteId })}
                 />
-                <span className="flex w-full items-center gap-2 text-ui font-semibold">
+                <span
+                  className={cn(
+                    'flex w-full items-center gap-2 text-ui font-semibold',
+                    refused !== undefined && 'opacity-60',
+                  )}
+                >
                   {preference === 'default' ? DEFAULT_SETTING_LABEL : CARRIER_PREFERENCE_LABEL[preference]}
                   {checked ? <Check size={14} className="ml-auto shrink-0" aria-hidden="true" /> : null}
                 </span>
-                <span className="text-meta leading-tight text-muted">{CARRIER_PREFERENCE_DESCRIPTION[preference]}</span>
+                <span className={cn('text-meta leading-tight text-muted', refused !== undefined && 'opacity-60')}>
+                  {CARRIER_PREFERENCE_DESCRIPTION[preference]}
+                </span>
                 {note === undefined ? null : (
                   <span id={noteId} className="text-meta leading-tight text-warn" data-carrier-preference-note="">
                     {note}

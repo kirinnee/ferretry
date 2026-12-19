@@ -15,6 +15,7 @@
  * edit keeps it with `{ keep: true, at }` against the list's etag.
  * Every object is strict. Shapes owned by other subsystems come from `./shared.ts`.
  */
+import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { HIDDEN_VALUE_TEXT } from '@ferretry/std/secret-reference';
 import { z } from 'zod';
 import { ApplyOutcomeSchema, DocumentSummarySchema, ProposalIdSchema, WriteOperationSchema } from './changes.ts';
@@ -29,9 +30,7 @@ import { ImportItemIdSchema } from './import-items.ts';
 import {
   AutoResumeSummarySchema,
   BrowserFirewallFailureSchema,
-  BrowserModeSchema,
   BrowserPortsSettingSchema,
-  BrowserProxySettingSchema,
   CatalogProvenanceSchema,
   CredentialStatusWordSchema,
   CredentialStoreSchema,
@@ -41,16 +40,13 @@ import {
   HarnessKeySchema,
   InstantSchema,
   LocalModelsSchema,
+  MAX_HARNESSES,
   NonEmptyStringSchema,
   NonNegativeIntegerSchema,
 } from './shared.ts';
 
-/**
- * Which harnesses a component or a profile can be used with (§3.4 P7): both, or one. DERIVED by the
- * daemon — a component from its harness or its model ids, a profile from the union of its layers —
- * and never sent by a caller.
- */
-export const HarnessScopeSchema = z.enum(['generic', 'claude-code', 'codex']);
+/** Derived scope: generic or a registered harness key, validated by the daemon against its registry. */
+export const HarnessScopeSchema = HarnessKeySchema;
 export type HarnessScope = z.infer<typeof HarnessScopeSchema>;
 
 /**
@@ -103,8 +99,21 @@ export const MachineToolSchema = z.strictObject({
   installed: z.boolean(),
   /** The absolute command this machine resolves, when it is installed. Nothing was run to find it. */
   command: NonEmptyStringSchema.optional(),
+  /** `'machine'`: the tool's own CLI holds its sign-in for the whole machine, so a runtime of it names no login record. */
+  signIn: z.literal('machine').optional(),
 });
 export type MachineTool = z.infer<typeof MachineToolSchema>;
+
+/**
+ * The models a registered tool's own runtime reports for one login: the list the daemon checks a profile's model pin
+ * against, read for a login that has no runtime yet. Ids only; a login the tool cannot read is left out.
+ */
+export const MachineNativeModelsSchema = z.strictObject({
+  login: NonEmptyStringSchema,
+  harness: HarnessKeySchema,
+  models: z.array(NonEmptyStringSchema).readonly(),
+});
+export type MachineNativeModels = z.infer<typeof MachineNativeModelsSchema>;
 
 /**
  * What THIS caller may do to this machine, read before a surface offers a control it cannot use.
@@ -147,24 +156,15 @@ export const MachineViewSchema = z.strictObject({
   format: CatalogFormatSchema,
   /** At least one runtime exists. A machine that is not set up opens the first run (M3). */
   setUp: z.boolean(),
-  agentPermissions: z.enum(['auto', 'skip']),
   /**
    * "Default runtime for new agents" (T), RESOLVED: the machine's own setting, or the
    * `claude-default` fallback when that is an agent runtime here, or `null` when neither resolves —
    * there is nothing yet to pick, and a start with no runtime named would be refused too.
    */
   defaultRuntime: NonEmptyStringSchema.nullable(),
+  /** What this machine read as unset or stood in for, in words (a saved default runtime that is no longer here); absent when nothing. */
+  notices: z.array(NonEmptyStringSchema).optional(),
   agentControl: AgentControlSchema,
-  /**
-   * "Browser mode": how this machine runs its agent browser — `headless`, or a real `window` an owner
-   * browses through themselves (docs/browser-mode.md).
-   */
-  browserMode: BrowserModeSchema,
-  /**
-   * "Browser proxy": where the agent browser sends its traffic (docs/browser-proxy.md), or `null` for direct.
-   * Credentials are only ever `${secret:NAME}` references here.
-   */
-  browserProxy: BrowserProxySettingSchema.nullable(),
   /**
    * "Browser ports": `random`, `per-user` or explicit loopback ports for the agent browser, its sign-in relay and
    * the login window.
@@ -179,18 +179,11 @@ export const MachineViewSchema = z.strictObject({
    * went down, it resumes them with their conversation intact.
    */
   autoResume: z.boolean(),
-  /**
-   * "Agenda mode for new ferrets" (docs/agenda.md): whether a ferret started from now on is told to keep an agenda.
-   */
-  agendaMode: z.boolean(),
-  /**
-   * "Public usage feed" (docs/multi-user-host.md): whether `GET /usage` and `GET /metrics` answer a caller with no
-   * credential.
-   */
-  publicUsageFeed: z.boolean(),
   /** What the last auto-resume pass did, or `null` when none has run. */
   lastAutoResume: AutoResumeSummarySchema.nullable(),
   tools: z.array(MachineToolSchema).readonly(),
+  /** What each login offers a registered tool that has no built-in behaviour, so a first runtime sees the same models the daemon will. */
+  nativeModels: z.array(MachineNativeModelsSchema).readonly().optional(),
   runtimeCount: NonNegativeIntegerSchema,
   runningSessions: NonNegativeIntegerSchema,
   /** What this caller may do here, step-up included. */
@@ -511,6 +504,8 @@ export const RuntimeModelChoiceSchema = z.strictObject({
   tier: z.enum(['best', 'balanced', 'fast']).optional(),
   /** The context window, in tokens. */
   context: z.number().int().positive().optional(),
+  /** `context` is the owner's own number (`ownContext`): it beats a harness's report. */
+  contextOwn: z.literal(true).optional(),
   /** Whether it reasons at all; `efforts` lists the levels it takes, empty when it cannot be adjusted. */
   reasoning: z.boolean().optional(),
   efforts: z.array(NonEmptyStringSchema).readonly(),
@@ -524,11 +519,7 @@ export const RuntimeModelChoiceSchema = z.strictObject({
 });
 export type RuntimeModelChoice = z.infer<typeof RuntimeModelChoiceSchema>;
 
-/**
- * What a runtime offers when its login reads a model catalog: exactly that catalog's models for the
- * runtime's CLI, and the one it launches with. Absent for a login with no catalog, whose runtimes offer
- * their profile's model set (`modelSet`).
- */
+/** The reviewed catalog a runtime reads; plugin discovery is carried separately. */
 export const RuntimeModelsSchema = z.strictObject({
   catalog: z.strictObject({
     id: NonEmptyStringSchema,
@@ -565,6 +556,30 @@ export const FixedLayerViewSchema = z.strictObject({
 });
 export type FixedLayerView = z.infer<typeof FixedLayerViewSchema>;
 
+/**
+ * How a runtime's ferrets are talked to and what the Replies control shows (contract/channel.ts). `asked` is the file's word
+ * (`default` when left out), `resolved` the channel a ferret launches on now, `why` the sentence when that is not the one asked
+ * for. `replies` is a `choice` ONLY for a measured streaming protocol with a typed route; every other harness gets one plain
+ * `line` saying why there is nothing to switch.
+ */
+export const ChannelViewSchema = z.strictObject({
+  asked: z.enum(RUNTIME_CHANNELS),
+  resolved: z.enum(['typed', 'protocol']),
+  why: NonEmptyStringSchema.optional(),
+  replies: z.discriminatedUnion('control', [
+    z.strictObject({
+      control: z.literal('choice'),
+      protocol: z.enum(['app-server', 'acp']),
+      /** What `default` means for this runtime now (it follows the Live replies switch). */
+      defaultsTo: z.enum(['typed', 'protocol']),
+      /** The machine's Live replies switch: off, the Live row is shown but cannot be chosen by default. */
+      liveRepliesOn: z.boolean(),
+    }),
+    z.strictObject({ control: z.literal('line'), line: NonEmptyStringSchema }),
+  ]),
+});
+export type ChannelView = z.infer<typeof ChannelViewSchema>;
+
 export const RuntimeViewSchema = z.strictObject({
   /** The runtime's stable id: the same id the manifest's account row and a session's account carry. */
   id: NonEmptyStringSchema,
@@ -572,22 +587,29 @@ export const RuntimeViewSchema = z.strictObject({
   /** The command name `fy start --agent` takes: the manifest account row's `wrapper`. */
   wrapper: NonEmptyStringSchema,
   harness: HarnessKeySchema,
+  harnessDisplayName: NonEmptyStringSchema.optional(),
   credential: z.strictObject({
     id: NonEmptyStringSchema,
     store: CredentialStoreSchema,
     label: NonEmptyStringSchema.optional(),
     status: CredentialStatusWordSchema.optional(),
   }),
+  /** True when the owner typed the name: it is shown as typed, never as the words a generated name gets. */
+  namedByOwner: z.literal(true).optional(),
   profile: NonEmptyStringSchema,
-  agent: z.boolean(),
   stack: StackViewSchema,
   modelSet: RuntimeModelSetSchema,
   /** What the runtime offers from its login's model catalog, when the login reads one. Wins over `modelSet`. */
   models: RuntimeModelsSchema.optional(),
+  discovery: z
+    .strictObject({ choices: z.array(RuntimeModelChoiceSchema).readonly(), default: NonEmptyStringSchema.optional() })
+    .optional(),
   /** Agent runtimes only. */
   fixedLayer: FixedLayerViewSchema.optional(),
   /** Whether it can launch now; when not, `reason` is the button's words ("Sign in to launch"). */
   launch: CatalogActSchema,
+  /** How its ferrets are talked to, and what the Replies control shows. Absent on a daemon that does not say. */
+  channel: ChannelViewSchema.optional(),
   /** Switched off — by its own switch or its login's. Running ferrets are untouched; new starts refuse. */
   disabled: DisabledSchema.optional(),
   /** Other runtimes on the same login and profile (R4). */
@@ -694,18 +716,18 @@ export const MAX_COMPONENT_CONTENT_BYTES = 256 * 1024;
 export const AccountChangeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('runtime.put'),
+    /** Native runtime only: create the named empty profile in the same reviewed, atomic write. */
+    createPlainProfile: z.literal(true).optional(),
     name: TypedNameSchema,
     credential: NonEmptyStringSchema,
     profile: ComponentNameSchema,
-    /**
-     * Which CLI it runs, for a login that drives both (docs/provider-presets.md). Absent: the one its
-     * profile is scoped to, else the login's own.
-     */
+    /** CLI for a multi-tool login; absent: the profile's scope, else the login's own (docs/provider-presets.md). */
     harness: HarnessKeySchema.optional(),
-    agent: z.boolean(),
     create: z.boolean(),
     /** E15: the person saw "already uses this login and profile" and chose to add another anyway. */
     addAnother: z.boolean().optional(),
+    /** The person typed the name (`fy runtime add`, a rename); absent: the app or an import made it. */
+    namedByOwner: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal('runtime.remove'), name: NonEmptyStringSchema }),
   /**
@@ -819,31 +841,26 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
     until: InstantSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('runtime.enable'), name: NonEmptyStringSchema }),
+  /** The Replies control: `default` removes the key, `typed` and `protocol` write it. Nothing else in the file moves. */
+  z.strictObject({ kind: z.literal('runtime.channel'), name: NonEmptyStringSchema, channel: z.enum(RUNTIME_CHANNELS) }),
   z.strictObject({
     kind: z.literal('machine.settings'),
-    agentPermissions: z.enum(['auto', 'skip']),
     /**
-     * A caller always sends all three machine settings together — never only the one it means to
+     * A caller always sends every machine setting Runtimes holds (`runtimes.yaml`) together — never only the one it means to
      * change — so one `machine.settings` change can never clobber a field it was not shown. `null`
      * unsets the explicit "Default runtime" override and falls back to the machine's own resolution.
      */
     defaultRuntime: NonEmptyStringSchema.nullable(),
-    agentControl: AgentControlSchema,
-    browserMode: BrowserModeSchema,
-    /** `null` turns the proxy off. */
-    browserProxy: BrowserProxySettingSchema.nullable(),
     browserPorts: BrowserPortsSettingSchema,
     browserFirewallFailure: BrowserFirewallFailureSchema,
     autoResume: z.boolean(),
-    agendaMode: z.boolean(),
-    publicUsageFeed: z.boolean(),
   }),
   z.strictObject({
     kind: z.literal('setup.import'),
     /** The harnesses the person chose to import ("Skip Claude Code"). Default: every installed one. */
-    include: z.array(HarnessKeySchema).max(2).optional(),
+    include: z.array(HarnessKeySchema).max(MAX_HARNESSES).optional(),
     /** The runtime name the person gave each imported harness (§4.3 step 4). Default: the suggestion. */
-    names: z.strictObject({ 'claude-code': TypedNameSchema.optional(), codex: TypedNameSchema.optional() }).optional(),
+    names: z.record(HarnessKeySchema, TypedNameSchema).optional(),
     /**
      * Things the person chose NOT to import (`claude-code:mcp:notes`, `codex:skill:review`): one id per item, in the
      * grammar of `import-items.ts`. Each is left out of the plan, and so is everything only it would have brought
@@ -859,6 +876,11 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
     acceptedUpdates: z.array(NonEmptyStringSchema).optional(),
     /** Add a runtime even where an identical one exists (E15 during Import again). */
     addDuplicates: z.boolean().optional(),
+    /**
+     * `skills`: a repeat import that takes ONLY the skills the host holds and adds their layer to each profile a runtime
+     * of the harness uses (`fy runtime link claude --only skills`). Nothing else is imported, and it says what it left out.
+     */
+    only: z.literal('skills').optional(),
   }),
   z.strictObject({
     kind: z.literal('clone.import'),
@@ -916,7 +938,6 @@ export type AccountChangeRequest = z.infer<typeof AccountChangeRequestSchema>;
 export const ChangedRuntimeSchema = z.strictObject({
   name: NonEmptyStringSchema,
   harness: HarnessKeySchema,
-  agent: z.boolean(),
   launch: CatalogActSchema,
 });
 
@@ -1004,7 +1025,7 @@ export const AccountChangeOutcomeSchema = z.discriminatedUnion('outcome', [
   }),
   z.strictObject({
     outcome: z.literal('executed'),
-    executor: z.enum(['setup', 'clone']),
+    executor: z.enum(['setup', 'clone', 'runtime']),
     summary: NonEmptyStringSchema,
   }),
 ]);

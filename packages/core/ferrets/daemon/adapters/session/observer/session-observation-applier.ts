@@ -7,6 +7,7 @@ import {
   questionDocumentPatch,
   questionReceipts,
 } from '../../../lib/session/observer/question.ts';
+import { observedModelStatePatch, type RuntimePatch } from '../../../lib/session/observer/observed-runtime.ts';
 import type { TurnStateChange } from '../../../lib/session/observer/turn.ts';
 import type { AnswerLedger } from '../../../lib/session/peers/question.ts';
 import { isTurnStatus, limitPatch } from '../../../lib/session/peers/turn.ts';
@@ -28,6 +29,13 @@ export async function recordTurnChange(
   id: SessionId,
   change: TurnStateChange,
   at: string,
+  /** Keep the date the last turn changed when the turn is cleared: a pane-less ferret's Agent process card still says it. A tmux ferret's date goes with its turn. */
+  keepLastTurnDate = false,
+  /**
+   * Called (never awaited, never throwing out) once a change that carries the `login-ended` hint was written: the hint
+   * that Logins should read the session's login file soon. It sets no status; only that file read decides.
+   */
+  loginEndedHint?: (id: SessionId) => void,
 ): Promise<boolean> {
   let written = false;
   await storage.updateState(id, raw => {
@@ -38,7 +46,7 @@ export async function recordTurnChange(
     const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
     if (change.to === undefined) {
       delete next.turnState;
-      delete next.turnStateAt;
+      if (!keepLastTurnDate) delete next.turnStateAt;
     } else if (change.to !== change.from) {
       // Only a CHANGED turn moves the boundary: a new dialog on the same `needs-input` is not one.
       next.turnState = change.to;
@@ -65,6 +73,13 @@ export async function recordTurnChange(
     return next as typeof raw;
   });
   if (!written) return false;
+  if (change.loginEndedHint === true) {
+    try {
+      loginEndedHint?.(id);
+    } catch {
+      // A hint that cannot be passed on changes nothing: Logins' own health pass reads the file anyway.
+    }
+  }
   // Journaled, so the event stream wakes every open page at once rather than on its next poll.
   // A new dialog on the same 'needs-input' is its own event: 'turn.state' is a turn boundary, and
   // what reacts to one (the Warden, a notification) must not fire twice for the same boundary.
@@ -102,15 +117,49 @@ export class SessionObservationApplier {
     private readonly serial: SerialExecutor,
     /** The question part's foreign behaviour, the same one the observer folds through (handed in by the host). */
     private readonly questions: QuestionStepPolicy,
+    /** Whether a ferret keeps the date of its last turn when its turn is cleared (a pane-less one does; a tmux one never has). */
+    private readonly keepsLastTurnDate: (id: SessionId) => boolean = () => false,
+    /** Passes a `login-ended` dialog on to Logins (`LoginKind.hintEnded` of the ferret's login); absent: no hint is passed. */
+    private readonly loginEndedHint?: (id: SessionId) => void,
   ) {}
 
   /** Applies one patch; answers whether the state document was written. */
   async apply(id: SessionId, patch: ObserverPatch, at: string): Promise<boolean> {
-    return await this.serial.run(id, async () =>
-      patch.kind === 'turn'
-        ? await recordTurnChange(this.storage, id, patch.change, at)
-        : await this.question(id, patch),
-    );
+    return await this.serial.run(id, async () => {
+      if (patch.kind === 'turn')
+        return await recordTurnChange(
+          this.storage,
+          id,
+          patch.change,
+          at,
+          this.keepsLastTurnDate(id),
+          this.loginEndedHint,
+        );
+      if (patch.kind === 'runtime') return await this.runtime(id, patch);
+      return await this.question(id, patch);
+    });
+  }
+
+  /**
+   * The model the harness reported, merged into the document under the lock and only when something changed:
+   * it is decided against the document as it is NOW, so a worker's copy one write behind cannot undo a newer one.
+   */
+  private async runtime(id: SessionId, patch: RuntimePatch): Promise<boolean> {
+    let written = false;
+    try {
+      await this.storage.updateState(id, raw => {
+        const verified = SessionStateSchema.safeParse(raw);
+        if (!verified.success) return raw;
+        const decided = observedModelStatePatch(verified.data, patch.observed);
+        if (Object.keys(decided).length === 0) return raw;
+        written = true;
+        return { ...(raw as Record<string, unknown>), ...decided } as typeof raw;
+      });
+    } catch (error) {
+      if (error instanceof InvalidStateDocumentError) return false;
+      throw error;
+    }
+    return written;
   }
 
   /**

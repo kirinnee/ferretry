@@ -75,7 +75,7 @@ const transcript = (
   };
 };
 
-const says = (word: string) => (event: TranscriptEvent) => event.kind === 'message' && event.text.includes(word);
+const says = (word: string) => async (event: TranscriptEvent) => event.kind === 'message' && event.text.includes(word);
 
 describe('prefilterNeedle', () => {
   it('keeps the whole query when JSON writes it as it is, lower-cased', () => {

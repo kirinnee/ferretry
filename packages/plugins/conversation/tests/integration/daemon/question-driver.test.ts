@@ -833,6 +833,27 @@ describe('a tabbed four-question form (Claude Code 2.1.281)', () => {
     }
   });
 
+  it('walks back past a tab it typed a free-form answer into, naming the text the review lists for it', async () => {
+    // The fresh form is answered with a typed row on the third tab. The review lists the first tab as Lunch only, not
+    // what this drive asked for, so it goes back there: each Left names the tab it starts from, and the tab the drive
+    // typed into is a known row because the review lists exactly that text.
+    const pane = new ScriptedPane(run('fresh'));
+    const { drive } = journalled(pane);
+
+    const failure = await drive
+      .drive(ID, pending, [
+        ...pick('Decline all 3', 'Decline'),
+        { kind: 'other', text: 'Only if it is on Zoom' },
+        ...pick('Maybe'),
+      ])
+      .catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(StructuredQuestionDriveError);
+    should(pane.keys).containEql('Left');
+    should(pane.expected).containEql({ kind: 'review' });
+    should(pane.expected).containEql({ kind: 'question', index: 2, held: 'Only if it is on Zoom' });
+  });
+
   it('gives up, paused, when the review keeps listing an answer that its tab says it holds', async () => {
     const strip = '←  ☒ Deploy  ✔ Submit  →';
     const tab = [RULE, strip, '', 'Deploy?', '', '❯ 1. Yes ✔', '  2. No', RULE, '  3. Chat about this'].join('\n');

@@ -80,6 +80,18 @@ export interface SecretVaultDocument {
 export interface SecretDocumentStore {
   read(): Promise<SecretVaultDocument | undefined>;
   write(document: SecretVaultDocument): Promise<void>;
+  /**
+   * A number that moves whenever the document may have changed (counted by the store itself, around each write), so a
+   * holder of something derived from the document can keep it without reading the document again. A store that cannot
+   * say leaves this out and is read and compared instead.
+   */
+  version?(): number;
+  /**
+   * The durable identity of the saved secrets ({@link sealedIdentity}): a digest of the sorted sealed entries, kept from the one time the
+   * document was loaded or written, the same after a restart and moved by ANY writer's add, change or delete. A store that cannot say
+   * leaves this out and the vault computes it from a read.
+   */
+  identity?(): Promise<string>;
 }
 
 /**

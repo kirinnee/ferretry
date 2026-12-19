@@ -19,7 +19,7 @@ import { fingerprintHead, type MemberSubscription } from '../../../../app/lib/me
 import { installRecord } from '../support/catalog-views.ts';
 import { testSubscription } from '../support/member-keys.ts';
 import { click, settle, typeInto } from '../support/dom-form.ts';
-import { mount } from '@ferretry/app/testing';
+import { interact, mount } from '@ferretry/app/testing';
 import {
   deferred,
   failedAttempt,
@@ -663,6 +663,126 @@ describe('the store page', () => {
     expect(row?.querySelector('[data-shared-item-installed]')?.textContent).toBe('v1 installed');
     expect(row?.querySelector('[data-shared-item-version]')).toBeNull();
     expect(row?.querySelector('[data-shared-item-install]')).toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('waiting actions show a spinner (B5-24)', () => {
+  /** A spinner draws only after 150 ms, so an action that answers at once never flickers one. */
+  const pastSpinnerDelay = async (): Promise<void> => {
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 200));
+    });
+  };
+  const opened = async () => {
+    const entry = shared.entries.find(candidate => candidate.itemId === shared.skill.itemId);
+    if (entry === undefined) throw new Error('no entry');
+    return okAttempt({ item: shared.skill, opened: shared.opened, entry });
+  };
+
+  it('Leave spins on the confirm only, sends once, and stops with the reason when it fails', async () => {
+    const gate = deferred<ReturnType<typeof failedAttempt<void>>>();
+    const { view, calls } = await open({ ...two(), leave: async () => await gate.promise });
+    await click(all('[data-publisher-leave]')[0] ?? null);
+    await click(q('[data-publisher-leave-yes]'));
+    await click(q('[data-publisher-leave-yes]'));
+    expect(q('[data-publisher-leave-yes]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-publisher-leave-yes]')?.textContent).toContain('Working…');
+    expect(q('[data-publisher-leave-keep]')?.getAttribute('aria-busy')).toBeNull();
+    expect(calls.filter(call => call === 'leave')).toHaveLength(1);
+    gate.resolve(failedAttempt('unreachable', 'Could not reach Studio.'));
+    await settle();
+    expect(q('[aria-busy="true"]')).toBeNull();
+    expect(text()).toContain('Could not reach Studio.');
+    await view.unmount();
+  });
+
+  it('Save name spins while it saves, saves once, and stops when the save is refused', async () => {
+    const gate = deferred<void>();
+    const { view, calls } = await open({
+      ...two(),
+      rename: async () => {
+        await gate.promise;
+        throw new Error('The machine said no.');
+      },
+    });
+    gate.promise.catch(() => undefined);
+    await click(q('[data-publisher-rename]'));
+    await typeInto(q('[data-publisher-rename-input]'), 'Work');
+    await click(q('[data-publisher-rename-save]'));
+    await click(q('[data-publisher-rename-save]'));
+    expect(q('[data-publisher-rename-save]')?.hasAttribute('disabled')).toBe(true);
+    await pastSpinnerDelay();
+    expect(q('[data-publisher-rename-save]')?.getAttribute('aria-busy')).toBe('true');
+    expect(calls.filter(call => call === 'rename')).toHaveLength(1);
+    gate.resolve();
+    await settle();
+    expect(q('[data-publisher-rename-save]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-publisher-rename-save]')?.hasAttribute('disabled')).toBe(false);
+    expect(q('[data-publisher-rename-form] [role="alert"]')?.textContent).toBe('The machine said no.');
+    await view.unmount();
+  });
+
+  it('opening an item spins on the row and its Install button, and reads it once', async () => {
+    const gate = deferred<Awaited<ReturnType<typeof opened>>>();
+    const { view, calls } = await open(
+      { list: async () => [studio], browse: browseOk, openItem: async () => await gate.promise },
+      { machines: true },
+    );
+    await click(q('[data-shared-item]'));
+    await click(q('[data-shared-item-install]'));
+    await pastSpinnerDelay();
+    expect(q('[data-shared-item]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-shared-item-install]')?.getAttribute('aria-busy')).toBe('true');
+    expect(calls.filter(call => call === 'openItem')).toHaveLength(1);
+    gate.resolve(await opened());
+    await settle();
+    expect(q('[data-shared-item]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-catalog-sheet="shared-item"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('the sheet’s Install button spins while the machine question is open, and asks once', async () => {
+    const gate = deferred<undefined>();
+    let asked = 0;
+    const { view } = await open(
+      { list: async () => [studio], browse: browseOk, openItem: opened },
+      {
+        chooseInstall: async () => {
+          asked += 1;
+          return await gate.promise;
+        },
+      },
+    );
+    await click(q('[data-shared-item]'));
+    await click(q('[data-shared-install-button]'));
+    await click(q('[data-shared-install-button]'));
+    await pastSpinnerDelay();
+    expect(q('[data-shared-install-button]')?.getAttribute('aria-busy')).toBe('true');
+    expect(asked).toBe(1);
+    gate.resolve(undefined);
+    await settle();
+    expect(q('[data-shared-install-button]')?.getAttribute('aria-busy')).toBeNull();
+    await view.unmount();
+  });
+
+  it('Forget spins, sends once, and a refusal shows its reason instead of vanishing', async () => {
+    const gate = deferred<void>();
+    gate.promise.catch(() => undefined);
+    const { view, calls } = await open({
+      list: async () => [await testSubscription(studioId, { ownLabel: 'Studio', status: 'refused' })],
+      forget: async () => await gate.promise,
+    });
+    await click(q('[data-refused-forget]'));
+    await click(q('[data-refused-forget-yes]'));
+    await click(q('[data-refused-forget-yes]'));
+    expect(q('[data-refused-forget-yes]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-refused-keep]')?.hasAttribute('disabled')).toBe(true);
+    expect(calls.filter(call => call === 'forget')).toHaveLength(1);
+    gate.reject(new Error('The machine is offline.'));
+    await settle();
+    expect(q('[aria-busy="true"]')).toBeNull();
+    expect(q('[data-access-refused] [data-catalog-failure]')).not.toBeNull();
     await view.unmount();
   });
 });

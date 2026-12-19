@@ -10,7 +10,8 @@ import type {
   SignInId,
   TwoFactorId,
 } from '../../../contract/routes/index.ts';
-import type { ReactNode } from 'react';
+import { type FormEvent, type ReactNode, useId } from 'react';
+import { useBusyAction } from '@ferretry/app/ui';
 
 /** A write reports whether the daemon took it, so a form clears only then. */
 type Took = Promise<boolean>;
@@ -74,4 +75,47 @@ export function Refusal({ error }: { readonly error: string | null }): ReactNode
       {error}
     </p>
   );
+}
+
+/**
+ * A visible label tied to a select box by id: a label that WRAPS a button is not a labelled control to a screen reader or the
+ * linter, so the label and the box are siblings and `children` receives the id the box takes.
+ */
+export function SelectField({
+  label,
+  className,
+  children,
+}: {
+  readonly label: string;
+  readonly className: string;
+  readonly children: (id: string) => ReactNode;
+}): ReactNode {
+  const id = useId();
+  return (
+    <div className={className}>
+      <label htmlFor={id}>{label}</label>
+      {children(id)}
+    </div>
+  );
+}
+
+/**
+ * A form whose Save waits (B5-24): the submit runs through the shared busy action, so the Save button shows a spinner
+ * while the daemon works and a second press (or Enter) sends once. A write here never rejects (the screen shows the
+ * daemon's refusal in its own line), and a surprise failure still ends the wait.
+ */
+export function useSubmitAction(action: () => unknown): {
+  readonly onSubmit: (event: FormEvent) => void;
+  readonly pending: boolean;
+  readonly spinner: boolean;
+} {
+  const work = useBusyAction(action);
+  return {
+    onSubmit: event => {
+      event.preventDefault();
+      void work.run();
+    },
+    pending: work.pending,
+    spinner: work.spinner,
+  };
 }

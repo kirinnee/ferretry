@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { AgendaItemSchema, MAX_AGENDA_TASKS } from '../../../../daemon/lib/protocol/agenda.ts';
+import { AgendaItemSchema, MAX_AGENDA_TASKS } from '../../../../contract/snapshot/agenda.ts';
 
 const NOTICE = {
   id: 'A7',

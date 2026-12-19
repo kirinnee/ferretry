@@ -26,7 +26,8 @@
  * A SCOPE NAME CARRIES A NONCE, so a relaunch cannot collide with a previous transient scope that is
  * still deactivating. `--collect` removes a scope once its agent exits. Nothing ever RECONSTRUCTS a
  * scope name to find a running agent — the nonce makes that impossible on purpose, and
- * {@link agentScopeInPlacement} reads the real one out of the pid's own placement instead.
+ * {@link agentScopeInPlacement} reads the real one out of the pid's own placement for attribution instead. Stop keeps
+ * the launch wrapper's unit identity independently: a reused or vanished PID must never choose what stop owns.
  *
  * BOTH NAMES DERIVE FROM THE PRODUCT SCOPE rather than being written out. `scripts/local/rename.sh
  * --product` rewrites package scopes and manifests but not a literal inside a `.ts` file, so a
@@ -102,6 +103,42 @@ export function agentScopeName(sessionId: string, nonce: string): string {
   return `${AGENT_SCOPE_PREFIX}${safeUnitPart(sessionId)}-${safeUnitPart(nonce)}.scope`;
 }
 
+/** Only the unit names our launch builder emits, never a path or a systemctl pattern. */
+export function isAgentScope(unit: string): boolean {
+  return unit.startsWith(AGENT_SCOPE_PREFIX) && /^[A-Za-z0-9_-]+\.scope$/u.test(unit);
+}
+
+/** The launch wrapper's unit, recorded BEFORE launch. Never inferred later from a possibly recycled pane PID. */
+export function agentScopeInCommand(command: readonly string[]): string | undefined {
+  const at =
+    command[0] === 'env' ? command.findIndex((word, index) => index > 0 && !/^[A-Za-z_][A-Za-z0-9_]*=/u.test(word)) : 0;
+  if (command[at] !== 'systemd-run') return undefined;
+  const end = command.indexOf('--', at + 1);
+  if (end < 0) return undefined;
+  const options = command.slice(at + 1, end);
+  if (!options.includes('--user') || !options.includes('--scope')) return undefined;
+  const unit = options.find(word => word.startsWith('--unit='))?.slice('--unit='.length);
+  return unit !== undefined && isAgentScope(unit) ? unit : undefined;
+}
+
+/** One exact unified cgroup path; reject traversal and ambiguous spellings rather than normalising them. */
+export function unifiedCgroupPath(placement: string): string | undefined {
+  const path = placement
+    .split('\n')
+    .find(line => line.startsWith('0::/'))
+    ?.slice(3);
+  if (
+    path === undefined ||
+    path === '/' ||
+    path
+      .split('/')
+      .slice(1)
+      .some(part => part === '' || part === '.' || part === '..')
+  )
+    return undefined;
+  return path;
+}
+
 /** Browser scopes are deliberately outside agent-session attribution. */
 export function browserScopeName(nonce: string): string {
   return `${productName}-browser-${safeUnitPart(nonce)}.scope`;
@@ -166,6 +203,32 @@ export const MACOS_PROBE: readonly string[] = [...MACOS_PREFIX, 'true'];
 export const MACOS_NICE_PREFIX: readonly string[] = ['nice', '-n', '10'];
 export const MACOS_NICE_PROBE: readonly string[] = [...MACOS_NICE_PREFIX, 'true'];
 
+/** The programs the scope wrapper itself names, so what the planner emits and what is recognised are one fact. */
+const ENV_PROGRAM = 'env';
+const SCOPE_PROGRAM = 'systemd-run';
+
+/**
+ * Every program a planned launch may exec through at the pane's one pid before the harness takes over (the argv
+ * {@link agentScopeCommand} and the priority prefixes build), by the name the kernel reports for it. A pane reading as
+ * one of these is a launch still on its way, not a program of its own.
+ */
+export const LAUNCH_WRAPPER_PROGRAMS: readonly string[] = Object.freeze([
+  ...new Set(
+    [ENV_PROGRAM, SCOPE_PROGRAM, IONICE_PREFIX[0], MACOS_PREFIX[0], MACOS_NICE_PREFIX[0]].filter(
+      name => name !== undefined,
+    ),
+  ),
+]);
+
+/**
+ * The two names by which a `--user` manager is found. The kernel gives the same two to every `systemctl`, `systemd-run`
+ * and `tmux` child it spawns (its `MANAGER_ENVIRONMENT_NAMES`; a test holds the lists equal).
+ */
+export const MANAGER_ENVIRONMENT_NAMES: readonly string[] = Object.freeze([
+  'XDG_RUNTIME_DIR',
+  'DBUS_SESSION_BUS_ADDRESS',
+]);
+
 /**
  * The exact argv a managed pane execs: the harness (with its priority prefix, if any), inside a
  * transient scope, inside the fleet slice.
@@ -179,9 +242,17 @@ export function agentScopeCommand(input: {
   readonly slice: string;
   readonly properties: readonly string[];
   readonly command: readonly string[];
+  /**
+   * The user-manager names the wrapper itself is started with (`env NAME=value … systemd-run`), so the pane around it,
+   * a tmux server an older build started or a stale caller value, can never decide where the manager is. Only the
+   * names of {@link MANAGER_ENVIRONMENT_NAMES} are ever written; absent or empty, the wrapper is as before.
+   */
+  readonly environment?: Readonly<Record<string, string>>;
 }): readonly string[] {
+  const names = MANAGER_ENVIRONMENT_NAMES.filter(name => (input.environment?.[name] ?? '') !== '');
   return [
-    'systemd-run',
+    ...(names.length === 0 ? [] : [ENV_PROGRAM, ...names.map(name => `${name}=${input.environment?.[name] ?? ''}`)]),
+    SCOPE_PROGRAM,
     '--user',
     '--scope',
     '--quiet',

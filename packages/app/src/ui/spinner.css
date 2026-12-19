@@ -20,67 +20,15 @@
 [data-swatch] {
   --spinner-arc: var(--accent);
   --spinner-track: color-mix(in srgb, var(--fg) 24%, transparent);
-  --spinner-stroke: 2;
-  --spinner-cap: round;
-  --spinner-sweep: 32;
-  --spinner-speed: 0.9s;
-  --spinner-timing: cubic-bezier(0.45, 0.15, 0.55, 0.85);
-  --spinner-glow: none;
-  --spinner-track-dash: none;
+  /* stroke, cap, sweep, speed, timing, glow and track-dash defaults: tokens/base-style.css (their single owner). */
 }
 
 /* ---- each style's hand (the six compact palettes have none: a palette is colour only)  --------------------------------------------------------------------------
-   Colour is the family's own accent (the sweep proves it holds 3:1 in both modes) except in Neo, whose
-   busy marks are ink like its status dots and edges, so a working row never reads as a link; what
-   changes otherwise is the stroke — the same reason a Neo button is a hard block and a Geist one a hairline. */
+   Colour is the family's own accent (the sweep proves it holds 3:1 in both modes); what
+   changes otherwise is the stroke and the figure — the same reason a Neo button is a hard block and a Geist one a hairline. A style
+   that draws the parts instead of the ring (Neo, Raw, Mission, HUD, Geist) shapes them in its own stylesheet. */
 
-/* Mission Control: an instrument dial — a hairline square-cap needle over a ticked bezel. */
-:root[data-style='mission'],
-[data-swatch][data-style='mission'] {
-  --spinner-stroke: 1.5;
-  --spinner-cap: square;
-  --spinner-sweep: 22;
-  --spinner-speed: 1.2s;
-  --spinner-timing: linear;
-  --spinner-track-dash: 1.6 1.54;
-}
-/* Neo-Brutalism: a thick square-cap ink arc on a hard ink track. */
-:root[data-style='neo'],
-[data-swatch][data-style='neo'] {
-  --spinner-arc: var(--fg);
-  --spinner-track: color-mix(in srgb, var(--fg) 30%, transparent);
-  --spinner-stroke: 3.25;
-  --spinner-cap: square;
-  --spinner-sweep: 28;
-  --spinner-speed: 0.8s;
-  --spinner-timing: linear;
-}
-/* Geist: a hairline, precise and quick. */
-:root[data-style='geist'],
-[data-swatch][data-style='geist'] {
-  --spinner-stroke: 1.5;
-  --spinner-sweep: 25;
-  --spinner-speed: 0.75s;
-  --spinner-timing: linear;
-}
-/* Pixel art: a chunky square-cap arc that advances in whole frames, like a bitmap loader. */
-:root[data-style='pixel'],
-[data-swatch][data-style='pixel'] {
-  --spinner-stroke: 3.25;
-  --spinner-cap: square;
-  --spinner-sweep: 28;
-  --spinner-speed: 0.8s;
-  --spinner-timing: steps(8, end);
-}
-/* High Contrast: a wide butt-ended arc on a track you cannot miss, and no easing to lose it in. */
-:root[data-style='contrast'],
-[data-swatch][data-style='contrast'] {
-  --spinner-track: color-mix(in srgb, var(--fg) 38%, transparent);
-  --spinner-stroke: 2.75;
-  --spinner-cap: butt;
-  --spinner-sweep: 30;
-  --spinner-timing: linear;
-}
+/* Pixel art draws its mark from the generic parts (four blocks lit in turn): styles/style/pixel.css. */
 
 .fy-spinner {
   animation: fy-spinner-turn var(--spinner-speed) var(--spinner-timing) infinite;
@@ -90,6 +38,35 @@
   overflow: visible;
   transform-origin: 50% 50%;
   vertical-align: middle;
+}
+/* THE RING and THE PARTS (r11 T2). Studio draws the ring only; a style swaps it for the parts, or draws both. Each part
+   is a square in the 16-unit box, filled with the arc colour, and steps through opacity on `--spinner-parts-speed` in
+   quarter-turn phases so the four read as one moving figure. A style restyles shape/position/animation in its own file. */
+.fy-spinner-ring {
+  display: var(--spinner-ring);
+}
+.fy-spinner [class*='fy-spinner__p'] {
+  animation: fy-spinner-part var(--spinner-parts-speed) var(--spinner-parts-timing) infinite;
+  display: var(--spinner-parts);
+  fill: var(--spinner-arc);
+  opacity: 0.25;
+}
+.fy-spinner__p2 {
+  animation-delay: calc(var(--spinner-parts-speed) * 0.25);
+}
+.fy-spinner__p4 {
+  animation-delay: calc(var(--spinner-parts-speed) * 0.5);
+}
+.fy-spinner__p3 {
+  animation-delay: calc(var(--spinner-parts-speed) * 0.75);
+}
+@keyframes fy-spinner-part {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.25;
+  }
 }
 .fy-spinner-track {
   stroke: var(--spinner-track);
@@ -128,6 +105,14 @@
   .fy-spinner .fy-spinner-arc {
     stroke-dasharray: 100 0;
   }
+  .fy-spinner [class*='fy-spinner__p'] {
+    animation: none !important;
+    opacity: 1;
+  }
+}
+:root[data-motion='reduced'] .fy-spinner [class*='fy-spinner__p'] {
+  animation: none !important;
+  opacity: 1;
 }
 :root[data-motion='reduced'] .fy-spinner.fy-spinner {
   animation: fy-spinner-pulse 1.6s ease-in-out infinite !important;
@@ -147,4 +132,29 @@
 }
 .fy-composer-send[data-sending]:disabled {
   opacity: 1;
+}
+
+/* A BUTTON THAT WORKS (primitives.tsx `Button` with `busy`): the mark takes the icon's own 16px slot and the label that is not showing is kept as a ghost,
+   so the button is exactly as big busy as idle. Layout only. */
+.kt-btn__lead {
+  align-items: center;
+  block-size: 16px;
+  display: inline-flex;
+  flex: 0 0 16px;
+  inline-size: 16px;
+  justify-content: center;
+}
+.kt-btn__label {
+  align-items: center;
+  display: inline-flex;
+  flex-direction: column;
+}
+/* The other label, unseen and no taller than a hairline: it only keeps the width of the longer of the two. */
+.kt-btn__label::after {
+  block-size: 0;
+  content: attr(data-ghost);
+  display: block;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: nowrap;
 }

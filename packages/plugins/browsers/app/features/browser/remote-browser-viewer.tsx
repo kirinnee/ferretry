@@ -35,6 +35,7 @@ import {
   remoteKeyInput,
   remoteKeyRelease,
   remotePointerButton,
+  streamWantsConfirmation,
 } from '../../lib/remote-browser.ts';
 
 export type { RemoteBrowserSocket, RemoteBrowserSocketFactory };
@@ -170,12 +171,20 @@ export function RemoteBrowserViewer({
   const [error, setError] = useState<string | null>(null);
   const [frameRevision, setFrameRevision] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [confirmable, setConfirmable] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const confirmationRef = useRef(false);
+  const confirmNextRef = useRef(false);
   const previousUrlRef = useRef<string | null>(null);
   const previousTransportRef = useRef(0);
   const previousPageRef = useRef<string | undefined>(undefined);
   const identityRef = useRef(0);
   const transportRef = useRef<{ readonly identity: ViewerTransport; readonly generation: number } | null>(null);
   const activePageRef = useRef<string | undefined>(undefined);
+  /** The page whose frame is painted right now: what every input says it is meant for. None while nothing is painted. */
+  const paintedPageRef = useRef<string | undefined>(undefined);
+  /** Each frame that has arrived but may not be painted yet, by its object URL: it counts as painted only once the image has loaded it. */
+  const arrivedFramesRef = useRef(new Map<string, string>());
   const frameContainerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
@@ -225,6 +234,8 @@ export function RemoteBrowserViewer({
     setFrameRevision(0);
     setDisplayState('idle');
     setError(null);
+    setConfirmable(false);
+    paintedPageRef.current = undefined;
   } else if (renderedPageId !== currentPageId) {
     // A status commit naming page B must never retain page A's already-painted
     // pixels. Doing this during render prevents that stale frame from reaching
@@ -232,6 +243,7 @@ export function RemoteBrowserViewer({
     setRenderedPageId(currentPageId);
     setFrameUrl(null);
     setFrameRevision(0);
+    paintedPageRef.current = undefined;
   }
   // Read by the socket listeners: a message, close or error that a superseded
   // transport delivers between this render and its own teardown must not be
@@ -242,11 +254,17 @@ export function RemoteBrowserViewer({
   const viewport = status?.viewport;
   const canInteract = interactive && running && displayState !== 'idle';
 
-  /** Answers whether the live transport actually accepted the input. */
+  /**
+   * Answers whether the live transport actually accepted the input. Every input names the page whose frame it was made over, so
+   * the daemon can drop what is for a page the screen has just been moved off (another page, or another identity's Chrome)
+   * instead of landing it on the new one; and nothing is sent while no frame is painted, e.g. between a page change and
+   * the first frame of the new page.
+   */
   const sendInput = useCallback((input: BrowserInputEvent): boolean => {
     const socket = socketRef.current;
-    if (socket === null || socket.readyState !== 1) return false;
-    socket.send(JSON.stringify(input));
+    const page = paintedPageRef.current;
+    if (socket === null || socket.readyState !== 1 || page === undefined) return false;
+    socket.send(JSON.stringify({ ...input, pageId: page }));
     return true;
   }, []);
 
@@ -416,7 +434,9 @@ export function RemoteBrowserViewer({
     // event can still arrive in between, and it must be judged against the live
     // scope rather than the one that attached the listener.
     const superseded = (): boolean => disposed || identityRef.current !== transportIdentity;
-    const socket = socketFactory(daemonRef.current, scopeRef.current);
+    const confirm = confirmNextRef.current;
+    confirmNextRef.current = false;
+    const socket = socketFactory(daemonRef.current, scopeRef.current, confirm ? { confirm: true } : undefined);
     socket.binaryType = 'arraybuffer';
     socketRef.current = socket;
     setDisplayState('connecting');
@@ -424,6 +444,9 @@ export function RemoteBrowserViewer({
 
     socket.addEventListener('open', () => {
       if (!superseded()) {
+        confirmationRef.current = false;
+        setConfirming(false);
+        setConfirmable(false);
         releasePressedKeys();
         setDisplayState('live');
         setError(null);
@@ -440,8 +463,13 @@ export function RemoteBrowserViewer({
       const previousUrl = previousUrlRef.current;
       previousUrlRef.current = nextUrl;
       previousPageRef.current = livePageId;
+      // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
+      arrivedFramesRef.current.set(nextUrl, frame.pageId);
       setFrameUrl(nextUrl);
-      if (previousUrl !== null) revokeObjectUrl(previousUrl);
+      if (previousUrl !== null) {
+        arrivedFramesRef.current.delete(previousUrl);
+        revokeObjectUrl(previousUrl);
+      }
       setFrameRevision(value => value + 1);
       setDisplayState('live');
       setError(null);
@@ -451,13 +479,23 @@ export function RemoteBrowserViewer({
     });
     socket.addEventListener('close', event => {
       if (superseded()) return;
+      confirmationRef.current = false;
+      setConfirming(false);
       setDisplayState('disconnected');
       if (event instanceof CloseEvent && event.code === 1000) return;
       // A refusal asking again cannot change: say so, and leave the retry to the person.
       if (event instanceof CloseEvent && event.code === 1008) {
-        setError(event.reason === '' ? 'The daemon refused the remote display.' : event.reason);
+        setConfirmable(streamWantsConfirmation(event.reason));
+        setError(
+          streamWantsConfirmation(event.reason)
+            ? 'Confirm it’s you to show the remote display.'
+            : event.reason === ''
+              ? 'The daemon refused the remote display.'
+              : event.reason,
+        );
         return;
       }
+      setConfirmable(false);
       setError('Remote display disconnected; reconnecting…');
       reconnectTimer = setTimeout(() => {
         if (!disposed) setRetry(value => value + 1);
@@ -661,7 +699,12 @@ export function RemoteBrowserViewer({
             ref={imageRef}
             src={frameUrl}
             alt="Live remote browser frame"
-            onLoad={measureInputSurface}
+            onLoad={event => {
+              // The frame is on screen now, not when it arrived: only from here does input name its page.
+              const painted = arrivedFramesRef.current.get(event.currentTarget.getAttribute('src') ?? '');
+              if (painted !== undefined) paintedPageRef.current = painted;
+              measureInputSurface();
+            }}
             style={
               fit
                 ? { flex: '0 1 auto', minHeight: 0, minWidth: 0 }
@@ -745,9 +788,31 @@ export function RemoteBrowserViewer({
       {error && (
         <div className="fy-remote-browser-error" role="status">
           <span>{error}</span>
-          <button type="button" onClick={() => setRetry(value => value + 1)}>
+          <button
+            type="button"
+            disabled={confirming}
+            onClick={() => {
+              if (!confirmationRef.current) setRetry(value => value + 1);
+            }}
+          >
             Retry display
           </button>
+          {confirmable && (
+            <button
+              type="button"
+              data-remote-browser-confirm=""
+              disabled={confirming}
+              onClick={() => {
+                if (confirmationRef.current) return;
+                confirmationRef.current = true;
+                confirmNextRef.current = true;
+                setConfirming(true);
+                setRetry(value => value + 1);
+              }}
+            >
+              Confirm with passkey
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -11,9 +11,9 @@ import {
 import should from 'should';
 import { MAX_SECRET_VALUE_LENGTH } from '../../../../../contract/index.ts';
 import manifest from '../../../../../manifest.ts';
-import { WebCryptoCloneCrypto } from '../../../../../daemon/adapters/secrets/webcrypto-clone-crypto.ts';
+import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import { MAX_REQUEST_BODY_BYTES } from '../../../../../daemon/lib/api/body.ts';
-import type { DaemonIdentity } from '../../../../../daemon/lib/secrets/clone-crypto.ts';
+import type { DaemonIdentity } from '@ferretry/std/sealing';
 import { secretRouteHandlers } from '../../../../../daemon/lib/runtime/mounts/secrets.ts';
 import { ChildEnvironments } from '../../../../../daemon/lib/secrets/child-environments.ts';
 import { NO_REFERENCES } from '../../../../../daemon/lib/secrets/view.ts';
@@ -379,6 +379,41 @@ describe('the secret routes', () => {
         );
       return { source, seal };
     }
+
+    it('claims the passkey proof for clone-secrets by name: a proof for another act, or for none, seals nothing', async () => {
+      // Arrange
+      const { seal } = await sourceAndOffer();
+      const asked: unknown[] = [];
+      const claim = ((act?: unknown) => {
+        asked.push(act);
+        return act === 'clone-secrets';
+      }) as NonNullable<ReturnType<typeof ownerStanding>['claimFreshStepUp']>;
+
+      // Act
+      const answer = await seal(governedOn(claim));
+
+      // Assert
+      should(answer.status).equal(200);
+      should(asked).deepEqual(['clone-secrets']);
+    });
+
+    it('claims the passkey proof for clone-secrets by name: a proof for another act, or for none, seals nothing', async () => {
+      // Arrange: Access answers `true` only to an act-less claim (the proof was given for no act, or the worker's)
+      const { seal } = await sourceAndOffer();
+      const asked: unknown[] = [];
+      const claim = ((act?: unknown) => {
+        asked.push(act);
+        return act === undefined;
+      }) as NonNullable<ReturnType<typeof ownerStanding>['claimFreshStepUp']>;
+
+      // Act
+      const answer = await seal(governedOn(claim));
+
+      // Assert
+      should(answer.status).equal(403);
+      should(JSON.parse(answer.body)).match({ code: 'grant_step_up_required', demand: { act: 'clone-secrets' } });
+      should(asked).deepEqual(['clone-secrets']);
+    });
 
     it('S159 two seals admitted on ONE fresh proof, both snapshotted fresh before either runs: exactly one seals, nothing is sealed for the other', async () => {
       // Arrange

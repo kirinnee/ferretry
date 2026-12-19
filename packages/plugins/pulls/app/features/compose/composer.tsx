@@ -1,5 +1,5 @@
-import { Button } from '@ferretry/app/ui';
-import { TriangleAlert } from 'lucide-react';
+import { ActionButton, Button, ExternalLink } from '@ferretry/app/ui';
+import { Send, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { MAX_POST_BODY, SECRET_SHAPED_SENTENCE } from '../../../contract/index.ts';
 import { SafeProse } from '../pr-page/safe-prose.tsx';
@@ -26,6 +26,7 @@ export function Composer({
   onClose,
   closeLabel = 'Close',
   blocked,
+  onAddToReview,
 }: {
   readonly payload: PostPayload;
   readonly value: string;
@@ -39,6 +40,8 @@ export function Composer({
   readonly closeLabel?: string;
   /** Why this cannot be posted as it stands (the lines were picked on an older commit): said, and the button is off. */
   readonly blocked?: string | undefined;
+  /** Holds this comment for the next review instead of posting it now. Only a comment on diff lines can wait for a review. */
+  readonly onAddToReview?: ((text: string) => void) | undefined;
 }) {
   const { client, address, poster, recheckPoster, pullUrl, changed, reloadThreads } = useCompose();
   const login = poster === undefined || poster === null ? poster : poster.login;
@@ -101,7 +104,7 @@ export function Composer({
         </span>
       </header>
       {preview ? (
-        <div className="min-h-[7.5rem] rounded-control border border-border-soft p-sm" data-compose-preview="">
+        <div className="min-h-[7.5rem] rounded-panel border border-border-soft p-panel" data-compose-preview="">
           {blank ? (
             <p className="m-0 text-meta text-faint">Nothing to preview yet.</p>
           ) : (
@@ -131,7 +134,7 @@ export function Composer({
       </p>
       {phase.status === 'secret' && (
         <div
-          className="grid gap-xs rounded-control border-2 border-warn bg-warn/10 p-sm text-ui text-fg"
+          className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
           data-compose-secret=""
           role="alert"
         >
@@ -144,6 +147,7 @@ export function Composer({
               Edit the text
             </Button>
             <Button
+              busy={busy}
               disabled={blocked !== undefined}
               onClick={() => void post(value, true)}
               size="sm"
@@ -157,7 +161,7 @@ export function Composer({
       )}
       {phase.status === 'unknown' && (
         <div
-          className="grid gap-xs rounded-control border-2 border-warn bg-warn/10 p-sm text-ui text-fg"
+          className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
           data-compose-unknown=""
           role="status"
         >
@@ -178,9 +182,9 @@ export function Composer({
               </Button>
             )}
             {phase.check === 'unread' && (
-              <Button onClick={() => void check()} size="sm" type="button">
+              <ActionButton onAction={check} size="sm" type="button">
                 Read the thread again
-              </Button>
+              </ActionButton>
             )}
           </span>
         </div>
@@ -200,11 +204,7 @@ export function Composer({
         {phase.status === 'posted' && (
           <p className="m-0 font-semibold text-ok" data-compose-posted={phase.answer.id}>
             Posted{phase.answer.replayed ? ' (this was already posted)' : ''}.{' '}
-            {posted !== undefined && (
-              <a href={posted} rel="noopener noreferrer" target="_blank">
-                Open on GitHub
-              </a>
-            )}
+            {posted !== undefined && <ExternalLink href={posted}>Open on GitHub</ExternalLink>}
           </p>
         )}
       </div>
@@ -221,16 +221,37 @@ export function Composer({
             </>
           )}
         </span>
-        <Button disabled={!ready} onClick={() => void post(value)} size="sm" type="button" variant="primary">
-          {login === undefined || login === null ? (
-            'Post'
-          ) : (
-            // One element: a button lays its children out in a row, which would split the words from the name.
-            <span>
-              Post as @<bdi>{login}</bdi>
-            </span>
+        <span className="flex flex-wrap items-center gap-xs">
+          {onAddToReview !== undefined && (
+            <Button
+              data-compose-add-to-review=""
+              disabled={blank || over || busy}
+              onClick={() => onAddToReview(value)}
+              size="sm"
+              type="button"
+            >
+              Add to review
+            </Button>
           )}
-        </Button>
+          <Button
+            busy={busy}
+            disabled={!ready}
+            icon={<Send aria-hidden="true" size={16} />}
+            onClick={() => void post(value)}
+            size="sm"
+            type="button"
+            variant="primary"
+          >
+            {login === undefined || login === null ? (
+              'Post'
+            ) : (
+              // One element: a button lays its children out in a row, which would split the words from the name.
+              <span>
+                Post as @<bdi>{login}</bdi>
+              </span>
+            )}
+          </Button>
+        </span>
       </div>
     </section>
   );

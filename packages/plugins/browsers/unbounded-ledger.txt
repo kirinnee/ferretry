@@ -1,0 +1,9 @@
+# packages/plugins/browsers: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+1 packages/plugins/browsers/contract/wire.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+1 packages/plugins/browsers/daemon/proxy/firewall/marker-reader.ts::whole-read  # today: whole file read
+1 packages/plugins/browsers/daemon/tools/adapters/staged-files.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+5 packages/plugins/browsers/daemon/worker/control/adapters/profile-store.ts::whole-read  # today: whole file read
+1 packages/plugins/browsers/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+7 packages/plugins/browsers/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)

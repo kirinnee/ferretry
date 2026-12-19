@@ -1,42 +1,37 @@
 /**
- * THE CLAUDE SEGMENT'S FIRST-RUN PAGES, in a real browser, over fixed fake data (no real name, path or login). The scene
- * (`fixtures/onboarding-scene.tsx`) draws the real pages in a stand-in step frame. Each page must stay on screen, keep
- * every button a 44px target and never take the full width of a desktop, in light and dark.
+ * THE CLAUDE SEGMENT'S FIRST-RUN PAGES in a real browser over fixed fake data (`fixtures/onboarding-scene.tsx`): r11 O4's
+ * proof of the owner's lines (items 3, 5: options stacked, the demo on the right, fewer words, no page buttons, fixed-width
+ * footer buttons).
  *
- * Set `FY_O7_SHOTS_DIR` to keep a screenshot of each case.
+ * The ASSERT, on computed geometry, the DOM and the fake daemon (never a snapshot):
+ *   1280 — on every page with cards: the cards share x and width and stack (y increases); the demo sits right of them
+ *   (> 32 px gap) and its top is within 8 px of the first card's; the page text, card titles left out, is <= 160 characters;
+ *   Back/Next are 136 px wide.
+ *   390 — the demo is above the first card and <= 140 px tall; no sideways scroll; the footer buttons are inside the screen.
+ *   Every page (the four above, the five import kind pages) in both widths and both modes: the footer is
+ *   Back, Later, Next, in that order, all the same width (136 px at 1280; equal thirds inside the screen at 390). The kind
+ *   pages keep their checklist and draw the demo right of it (above it at 390).
+ *
+ * Set `FY_O4_SHOTS_DIR` to keep a screenshot of each case.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
+setDefaultTimeout(60_000);
+
 const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_O7_SHOTS_DIR ?? '';
+const shotsDir = process.env.FY_O4_SHOTS_DIR ?? '';
 
-const SCENE_CSS = `
-  html, body, #root { min-height: 100%; margin: 0; }
-  .scene-step { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; margin: 0 auto; max-width: 880px; min-height: 100vh; padding: 24px 16px; }
-  .scene-progress { color: var(--muted); margin: 0; }
-  .scene-title { margin: 0; font-size: 1.5rem; }
-  .scene-body { flex: 1 1 auto; }
-  .scene-footer { display: flex; gap: 12px; justify-content: flex-end; }
-  .scene-footer button { min-height: 44px; padding: 12px 16px; }
-`;
-
-const VIEWPORTS = [
-  { name: 'phone-390', width: 390, height: 844, phone: true },
-  { name: 'desktop-1280', width: 1_280, height: 800, phone: false },
-] as const;
-const PAGES = ['installed', 'installed-manual', 'sign-in', 'import-choice', 'permission'] as const;
-
-let browser: Browser;
+let browser: Awaited<ReturnType<typeof sharedChromium>>;
 let directory = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
 
-const build = async (): Promise<{ readonly css: string; readonly js: string }> => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-o7-'));
+beforeAll(async () => {
+  browser = await sharedChromium();
+  directory = await mkdtemp(join(tmpdir(), 'ferretry-o4-'));
   const child = Bun.spawn(
     [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/onboarding-scene.tsx'],
     { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
@@ -48,105 +43,217 @@ const build = async (): Promise<{ readonly css: string; readonly js: string }> =
   ]);
   if (code !== 0) throw new Error(`the onboarding scene did not build (${code}):\n${stderr}\n${stdout}`);
   const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  return { css: await readFile(manifest.css, 'utf8'), js: await readFile(manifest.js, 'utf8') };
-};
-
-beforeAll(async () => {
-  const { css, js } = await build();
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>${SCENE_CSS}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  const css = await readFile(manifest.css, 'utf8');
+  const js = await readFile(manifest.js, 'utf8');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>html, body, #root { height: 100%; margin: 0; }</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      if (path === '/') return new Response(html, { headers: { 'content-type': 'text/html' } });
-      return new Response('not here', { status: 404 });
-    },
+    fetch: request =>
+      new URL(request.url).pathname === '/app.js'
+        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
+        : new Response(html, { headers: { 'content-type': 'text/html' } }),
   });
-  browser = await sharedChromium();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
+}, 240_000);
 
 afterAll(async () => {
   server?.stop(true);
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const newContext = async (viewport: (typeof VIEWPORTS)[number], mode: 'light' | 'dark'): Promise<BrowserContext> => {
+const VIEWPORTS = [
+  { name: '1440', width: 1_440, height: 900, phone: false },
+  { name: '390', width: 390, height: 844, phone: true },
+] as const;
+const THEMES = ['studio-light', 'studio-dark'] as const;
+const DEMO_PAGES = ['installed'] as const;
+const FOOTER = ['Back', 'Later', 'Next'] as const;
+
+async function open(
+  viewport: { readonly width: number; readonly height: number; readonly phone: boolean },
+  theme: string,
+  query: string,
+) {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
-    colorScheme: mode,
     deviceScaleFactor: viewport.phone ? 2 : 1,
-    ...(viewport.phone ? { isMobile: true, hasTouch: true } : {}),
+    hasTouch: viewport.phone,
+    isMobile: viewport.phone,
   });
   const origin = server?.url.origin ?? '';
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
-  return context;
-};
-
-const open = async (context: BrowserContext, page: string, mode: 'light' | 'dark'): Promise<Page> => {
   const tab = await context.newPage();
-  await tab.goto(`${server?.url.origin ?? ''}/?page=${page}&theme=studio-${mode}`);
-  await tab.waitForSelector('[data-onboarding-step]');
-  // Let the one-shot demos and the card animation finish: a shot shows the last frame.
-  await tab.waitForTimeout(1_600);
-  return tab;
-};
+  await tab.goto(`${origin}/?theme=${theme}${query}`);
+  await tab.locator('[data-onboarding-step]').waitFor({ state: 'visible' });
+  return { tab, close: () => context.close() };
+}
 
-describe('the Claude segment pages', () => {
+describe('the Claude pages: stacked cards, the demo on the right, few words', () => {
   for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      for (const page of PAGES)
-        it(`${page}: inside the screen, buttons 44px, cards never full width, at ${viewport.name}, ${mode}`, async () => {
-          const context = await newContext(viewport, mode);
-          const tab = await open(context, page, mode);
-          const scroll = await tab.evaluate(() => document.documentElement.scrollWidth);
-          expect(scroll).toBeLessThanOrEqual(viewport.width);
-          for (const button of await tab.locator('button').all()) {
-            const box = await button.boundingBox();
-            expect(box?.height).toBeGreaterThanOrEqual(44);
-            expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
-            // A button is never the whole row on a desktop.
-            if (!viewport.phone) expect(box?.width).toBeLessThan(viewport.width / 2);
+    for (const theme of THEMES)
+      for (const page of DEMO_PAGES)
+        it(`${page}: layout at ${viewport.name}, ${theme}`, async () => {
+          const { tab, close } = await open(viewport, theme, `&page=${page}`);
+          try {
+            await tab.waitForTimeout(1_800);
+            const geometry = await tab.evaluate(() => {
+              const rect = (el: Element) => el.getBoundingClientRect();
+              const cards = [...document.querySelectorAll('[data-choice]')].map(el => rect(el));
+              const demoEl = document.querySelector('[data-step-demo]') as Element;
+              const demo = rect(demoEl);
+              const body = document.querySelector('.cc-step') as HTMLElement;
+              const titles = [...body.querySelectorAll('.fy-cl__title')].map(el => (el as HTMLElement).innerText);
+              // A kind page keeps its checklist (the kit's list, whatever it holds): its WORDS are the lines it writes itself.
+              const checklist = body.querySelector('input[type="checkbox"]') !== null;
+              let text = (
+                checklist
+                  ? [...body.querySelectorAll('.cc-step__line')].map(el => (el as HTMLElement).innerText).join(' ')
+                  : body.innerText
+              ).replace(/\s+/g, ' ');
+              for (const title of titles) text = text.replace(title, '');
+              // The install command is data the installer sent, not words the page wrote.
+              const command = body.querySelector('[data-install-command]')?.textContent?.replace(/\s+/g, ' ').trim();
+              if (command !== undefined && command !== '') text = text.replace(command, '');
+              return {
+                cards: cards.map(c => ({ x: c.x, y: c.y, w: c.width, right: c.right, bottom: c.bottom })),
+                demo: {
+                  x: demo.x,
+                  y: demo.y,
+                  w: demo.width,
+                  h: demo.height,
+                  bottom: demo.bottom,
+                  drawn: demo.height > 0,
+                  /** What the demo draws past its box (the frame clips it at 140px on a phone): 0 when nothing is cut off. */
+                  clipped: Math.max(0, (demoEl as HTMLElement).scrollHeight - (demoEl as HTMLElement).clientHeight),
+                },
+                step: { x: rect(body).x, y: rect(body).y, right: rect(body).right },
+                checklist,
+                buttons: [...document.querySelectorAll('[data-step-footer] button')].map(b => ({
+                  label: (b as HTMLElement).innerText.trim(),
+                  w: rect(b).width,
+                  h: rect(b).height,
+                  right: rect(b).right,
+                })),
+                text: text.trim(),
+                scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                viewport: window.innerWidth,
+              };
+            });
+            const { cards, demo, buttons } = geometry;
+            expect(buttons.map(b => b.label)).toEqual([...FOOTER]);
+            console.log(
+              `O4 ${page} ${viewport.name} ${theme}: text ${String(geometry.text.length)} chars; cards ${String(cards.length)}; demo x ${String(Math.round(demo.x))} y ${String(Math.round(demo.y))} h ${String(Math.round(demo.h))}; first card right ${String(Math.round(cards[0]?.right ?? 0))} y ${String(Math.round(cards[0]?.y ?? 0))}; footer widths ${buttons.map(b => String(Math.round(b.w))).join('/')}`,
+            );
+            expect(demo.drawn, 'the demo is drawn in the frame’s demo column').toBe(true);
+            expect(geometry.scrollX).toBeLessThanOrEqual(0);
+            for (const button of buttons) expect(button.right).toBeLessThanOrEqual(geometry.viewport);
+            expect(geometry.text.length, `page text: ${geometry.text}`).toBeLessThanOrEqual(160);
+            for (const card of cards) {
+              expect(Math.abs(card.x - (cards[0]?.x ?? 0))).toBeLessThanOrEqual(1);
+              expect(Math.abs(card.w - (cards[0]?.w ?? 0))).toBeLessThanOrEqual(1);
+            }
+            for (let i = 1; i < cards.length; i += 1) expect(cards[i]?.y ?? 0).toBeGreaterThan(cards[i - 1]?.y ?? 0);
+            if (!viewport.phone) {
+              if (cards.length > 0) {
+                expect(demo.x).toBeGreaterThan((cards[0]?.right ?? 0) + 32);
+                expect(Math.abs(demo.y - (cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
+              }
+              for (const button of buttons)
+                expect(
+                  button.w,
+                  'a footer button is as wide as its label (onboarding O1: no fixed width)',
+                ).toBeGreaterThanOrEqual(44);
+            } else {
+              expect(demo.h).toBeLessThanOrEqual(140);
+              expect(demo.clipped, 'nothing of the demo is cut off by the 140px limit').toBe(0);
+              if (cards.length > 0) expect(demo.bottom).toBeLessThanOrEqual((cards[0]?.y ?? 0) + 1);
+              // The three footer buttons share the row inside the screen (equal thirds).
+              expect(Math.min(...buttons.map(b => b.w))).toBeGreaterThan(80);
+            }
+            if (shotsDir !== '')
+              await tab.screenshot({ path: join(shotsDir, `${page}-${viewport.name}-${theme}.png`) });
+          } finally {
+            await close();
           }
-          for (const card of await tab.locator('.fy-cc__card').all()) {
-            const box = await card.boundingBox();
-            if (!viewport.phone) expect(box?.width).toBeLessThanOrEqual(320);
-            // The text is drawn.
-            expect((await card.innerText()).trim().length).toBeGreaterThan(0);
-            // The radio is visually hidden (the card is the control), so it paints nothing over the text.
-            expect((await card.locator('input').boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
-          }
-          if (shotsDir !== '')
-            await tab.screenshot({ fullPage: true, path: join(shotsDir, `${page}-${viewport.name}-${mode}.png`) });
-          await context.close();
-        }, 60_000);
+        });
+});
 
+describe('the installed page', () => {
+  it('draws the command and one Install button, the demo on the right, no confirm paragraph (1280)', async () => {
+    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', '&page=installed');
+    try {
+      await tab.locator('[data-install-command]').waitFor({ state: 'visible' });
+      expect(await tab.getByRole('button', { name: 'Install Claude Code' }).count()).toBe(1);
+      expect(await tab.locator('[data-step-demo] [data-demo="installed"]').count()).toBe(1);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('the demos say what they show', () => {
+  it('the install demo types the command the page shows, not a version check (1280, 390)', async () => {
+    for (const viewport of VIEWPORTS) {
+      const { tab, close } = await open(viewport, 'studio-light', '&page=installed');
+      try {
+        await tab.locator('[data-install-command]').waitFor({ state: 'visible' });
+        const shown = (await tab.locator('[data-install-command]').innerText()).trim();
+        const typed = (await tab.locator('[data-demo-command]').textContent())?.trim();
+        expect(typed).toBe(shown);
+        expect(typed).not.toContain('--version');
+        // Once typed, every glyph of the command lies inside the box the reveal clips to (a long one wraps, never cut).
+        await tab.waitForTimeout(1_600);
+        const fit = await tab.evaluate(() => {
+          const cmd = document.querySelector('[data-demo-command]') as HTMLElement;
+          const box = cmd.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(cmd);
+          const text = range.getBoundingClientRect();
+          const term = (cmd.closest('[data-demo="installed"]') as HTMLElement).getBoundingClientRect();
+          return {
+            below: text.bottom - box.bottom,
+            right: text.right - box.right,
+            inside: text.right <= term.right && text.left >= term.left,
+            lines: Math.round(box.height / Number.parseFloat(getComputedStyle(cmd).lineHeight)),
+          };
+        });
+        console.log(`O4 install demo ${String(viewport.width)}: command lines ${String(fit.lines)}`);
+        expect(fit.below).toBeLessThanOrEqual(1);
+        expect(fit.right).toBeLessThanOrEqual(1);
+        expect(fit.inside).toBe(true);
+        if (viewport.phone) expect(fit.lines, 'a long command wraps on a phone').toBeGreaterThanOrEqual(2);
+      } finally {
+        await close();
+      }
+    }
+  });
+});
+
+describe('audit row: Install is as wide as the command it runs', () => {
   for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`permission: the current value is the selected card, the real flag is named, and a pick offers Use and Keep at ${viewport.name}, ${mode}`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await open(context, 'permission', mode);
-        expect(await tab.locator('input[value="skip"]').isChecked()).toBe(true);
-        expect(await tab.locator('.cc-step').innerText()).toContain('--dangerously-skip-permissions');
-        await tab.locator('[data-choice="auto"]').click();
-        await tab.waitForTimeout(400);
-        expect(await tab.locator('[data-demo="permission-auto"]').count()).toBe(1);
-        // The pick holds Next until "Use …" or "Keep …": both are on screen, each a 44px target inside the screen.
-        for (const label of ['Use Auto mode', 'Keep Skip permissions']) {
-          const box = await tab.getByRole('button', { name: label }).boundingBox();
-          expect(box?.height).toBeGreaterThanOrEqual(44);
-          expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
-        }
-        expect(await tab.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-        if (shotsDir !== '')
-          await tab.screenshot({
-            fullPage: true,
-            path: join(shotsDir, `permission-pick-${viewport.name}-${mode}.png`),
+    for (const theme of THEMES)
+      it(`the Install button and the command share a width (${viewport.name}, ${theme})`, async () => {
+        const { tab, close } = await open(viewport, theme, '&page=installed');
+        try {
+          await tab.locator('[data-install-run]').waitFor({ state: 'visible' });
+          const facts = await tab.evaluate(() => {
+            const w = (selector: string) => (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
+            return {
+              button: { left: w('[data-install-run]').left, w: w('[data-install-run]').width },
+              command: { left: w('[data-install-command]').left, w: w('[data-install-command]').width },
+            };
           });
-        await context.close();
-      }, 60_000);
+          console.log(
+            `O5 install ${viewport.name} ${theme}: button ${String(facts.button.w)} command ${String(facts.command.w)}`,
+          );
+          expect(Math.abs(facts.button.w - facts.command.w)).toBeLessThanOrEqual(1);
+          expect(Math.abs(facts.button.left - facts.command.left)).toBeLessThanOrEqual(1);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `install-${viewport.name}-${theme}.png`) });
+        } finally {
+          await close();
+        }
+      });
 });

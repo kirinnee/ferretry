@@ -363,7 +363,7 @@ describe('the app shell', () => {
       />,
     );
     await settle();
-    expect(view.container.querySelector('main')?.textContent).toContain('This daemon needs an update');
+    expect(view.container.querySelector('h1')?.textContent).toBe('Update laptop to keep using it');
     await view.unmount();
   });
 
@@ -392,9 +392,11 @@ describe('the app shell', () => {
       await settle();
       drawn[path] = view.container.querySelector('[data-testid="tab"]')?.textContent ?? '(nothing)';
       expect(drawn[path]).toBe(want);
-      // (This device sits first in the list; only the plugin tabs are meant here.)
+      // (The shell's own pages, Look and feel and This device, sit first in the list; only the plugin tabs are meant here.)
       const links = [...view.container.querySelectorAll('nav[aria-label="Plugin settings"] .fy-tab-group a')];
       expect(links.map(link => link.getAttribute('href'))).toEqual([
+        '/d/d1/settings/appearance',
+        '/d/d1/settings/device',
         '/d/d1/settings/multi/first',
         '/d/d1/settings/multi/second',
         '/d/d1/settings/multi/third',
@@ -478,7 +480,7 @@ describe('the app shell', () => {
     go('/d/d1/board');
     const { runtime, storage } = setup({});
     const themes = new ThemePreferenceStore(storage);
-    themes.setFamily('mission');
+    themes.setStyle('mission');
     const view = await mount(
       <App
         runtime={runtime}
@@ -490,7 +492,7 @@ describe('the app shell', () => {
     );
     await settle();
     const nav = view.container.querySelector('nav[data-slot="nav"]');
-    expect(nav?.className).toContain('fy-nav--drawer');
+    expect(nav?.className).toContain('fy-nav--dock');
     expect([...(nav?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href'))).toContain('/d/d1/board');
     expect(document.documentElement.dataset.theme).toBe('mission-light');
     await view.unmount();

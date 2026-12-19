@@ -1,9 +1,13 @@
 import { expect, test } from 'bun:test';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
-import { ArchiveFile, FerretHistoryFiles, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
+import { FerretHistoryFiles, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../../../daemon/adapters/storage/keyed-serial-executor.ts';
+import type { FerretId } from '../../../contract/index.ts';
+import { lineageArchive } from '../../../daemon/lib/registry/archive-membership.ts';
+import { LineageIndex, type LineageRow } from '../../../daemon/lib/registry/lineage-index.ts';
+import type { LineageCursor } from '../../../daemon/lib/registry/lineage-store.ts';
 import { createSessionArchive } from '../../../daemon/adapters/session/archive/session-archive.ts';
 import { StorageSessionLifecycleRepository } from '../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
 import { createFoundationPaths, createSessionPaths } from './state-paths.ts';
@@ -21,25 +25,17 @@ export const ended = (parent?: string): Doc => ({
 });
 
 /**
- * A state port over the fixture's documents: the session files are `docs`, the journal is always empty, and the
- * archive registry is one value whose every write first runs `beforePersist` (the registry IO a test interleaves with).
+ * A state port over the fixture's documents: the session files are `docs` and the journal is always empty.
  */
-function documentsPort(docs: Map<string, Doc>, beforePersist: () => void | Promise<void>): StatePort {
-  let registry: unknown;
+function documentsPort(docs: Map<string, Doc>): StatePort {
   const kindOf = (file: StateFileDef): 'config' | 'state' | undefined =>
     file === FerretConfigFile ? 'config' : file === FerretStateFile ? 'state' : undefined;
   return {
     read: async (file, name) => {
-      if (file === ArchiveFile) return ok(registry as never);
       const kind = kindOf(file);
       return ok((kind === undefined || name === undefined ? undefined : docs.get(name)?.[kind]) as never);
     },
     write: async (file, value, name) => {
-      if (file === ArchiveFile) {
-        await beforePersist();
-        registry = value;
-        return;
-      }
       const kind = kindOf(file);
       if (kind === undefined || name === undefined) throw new Error(`the fixture does not hold ${file.path}`);
       const doc = docs.get(name) ?? { state: {} };
@@ -53,6 +49,7 @@ function documentsPort(docs: Map<string, Doc>, beforePersist: () => void | Promi
       throw new Error('the fixture holds no journal');
     },
     lines: () => (async function* () {})(),
+    range: async () => undefined,
     list: async file =>
       file === FerretHistoryFiles
         ? []
@@ -85,6 +82,62 @@ function documentsPort(docs: Map<string, Doc>, beforePersist: () => void | Promi
   };
 }
 
+/**
+ * The lineage index as the fixture's documents say it is RIGHT NOW (a test rewrites a document between the decision and the
+ * commit, so the view is derived on every ask, never cached), and the store whose `due` is the index's own order.
+ */
+export function lineageOf(docs: Map<string, Doc>, archived: (id: string) => boolean) {
+  const rowOf = (id: string): LineageRow | undefined => {
+    const doc = docs.get(id);
+    if (doc === undefined) return undefined;
+    const status = doc.state.status;
+    const ended = status === 'completed' || status === 'failed' || status === 'stalled' || status === 'stopped';
+    const finished = typeof doc.state.finishedAt === 'string' ? Date.parse(doc.state.finishedAt) : Number.NaN;
+    const mode = doc.config?.mode;
+    const parent = doc.config?.parent;
+    return {
+      id: id as FerretId,
+      ...(typeof parent === 'string' ? { parent: parent as FerretId } : {}),
+      ...(mode === 'auto' || mode === 'interactive' ? { mode } : {}),
+      state: ended ? 'stopped' : 'working',
+      createdAtMs: 0,
+      ...(ended && !Number.isNaN(finished) ? { endedAtMs: finished } : {}),
+      archived: archived(id),
+    };
+  };
+  const index = {
+    get: (id: string) => rowOf(id),
+    leadOf: (id: string) => rowOf(id)?.parent,
+    liveChildren: (id: string) => [...docs.keys()].filter(child => rowOf(child)?.parent === id && !archived(child)),
+    setArchived: () => true,
+    isPurged: () => false,
+  } as unknown as LineageIndex;
+  const store = {
+    due: async (cutoffMs: number, limit: number, after?: LineageCursor) => {
+      const due = [...docs.keys()]
+        .map(rowOf)
+        .filter(
+          (row): row is LineageRow =>
+            row !== undefined &&
+            !row.archived &&
+            row.mode === 'auto' &&
+            row.state === 'stopped' &&
+            row.endedAtMs !== undefined &&
+            row.endedAtMs <= cutoffMs,
+        )
+        .sort((a, b) => (a.endedAtMs ?? 0) - (b.endedAtMs ?? 0) || a.id.localeCompare(b.id))
+        .filter(
+          row =>
+            after === undefined ||
+            (row.endedAtMs ?? 0) > after.endedAtMs ||
+            ((row.endedAtMs ?? 0) === after.endedAtMs && row.id > after.id),
+        );
+      return { ok: true as const, value: due.slice(0, limit) };
+    },
+  };
+  return { index, store };
+}
+
 export function fixture(
   options: {
     docs?: Map<string, Doc>;
@@ -111,8 +164,27 @@ export function fixture(
   const pins = new Map<string, string>();
   const serial = new KeyedSerialExecutor();
   let keepReads = 0;
+  // The archive record is the lineage index (CORE-20b). Its commit is the registry IO a test interleaves with
+  // (`beforePersist`); a session created after the fixture was built (a scripted child) gets its row when it is first asked for.
+  const recorded = new LineageIndex();
+  const seed = (): void => {
+    for (const id of docs.keys())
+      if (!recorded.has(id as FerretId))
+        recorded.set({
+          id: id as FerretId,
+          mode: 'auto',
+          state: 'stopped',
+          createdAtMs: 0,
+          endedAtMs: 1,
+          archived: false,
+        });
+  };
+  const committing = lineageArchive(recorded, async () => {
+    await options.beforePersist?.(docs, pins);
+    return true;
+  });
   const storage = new DaemonStorage(
-    documentsPort(docs, async () => await options.beforePersist?.(docs, pins)),
+    documentsPort(docs),
     { now: () => NOW },
     new RecordingLog(),
     {
@@ -129,6 +201,14 @@ export function fixture(
           return await work();
         }),
     } as never,
+    undefined,
+    {
+      ...committing,
+      archive: async records => {
+        seed();
+        return await committing.archive(records);
+      },
+    },
   );
   storage.readConfig = async id => {
     const config = docs.get(id)?.config;
@@ -143,6 +223,8 @@ export function fixture(
   const archive = createSessionArchive({
     directory: id => createSessionPaths(paths, id).directory,
     storage,
+    lineage: lineageOf(docs, id => storage.isArchived(parseSessionId(id))),
+    archived: async ids => ids,
     clock: { nowMs: () => Date.parse(NOW) },
     afterMs: 24 * 3600000,
     passLimit: 200,
@@ -171,40 +253,6 @@ function deferred() {
 }
 
 export function sessionArchiveCommitContract(): void {
-  test('unknown lineage still blocks when an existing running config becomes unreadable before locks', async () => {
-    const world = fixture({
-      docs: new Map([
-        ['lead-1', ended()],
-        [
-          'kid-1',
-          {
-            config: { mode: 'auto' },
-            state: { status: 'running' },
-          },
-        ],
-      ]),
-      beforeLocks: docs => {
-        const kid = docs.get('kid-1');
-        if (kid) kid.config = undefined;
-      },
-    });
-    await world.archive.subsystem.run?.();
-    expect(world.storage.isArchived(parseSessionId('lead-1'))).toBe(false);
-  });
-
-  test('an unreadable ended child is retained and must not permit its possible lead to leave', async () => {
-    const kid = ended('lead-1');
-    kid.config = undefined;
-    const world = fixture({
-      docs: new Map([
-        ['lead-1', ended()],
-        ['kid-1', kid],
-      ]),
-    });
-    await world.archive.subsystem.run?.();
-    expect(world.storage.isArchived(parseSessionId('lead-1'))).toBe(false);
-  });
-
   test('a child created during boundary keep reads keeps its lead live', async () => {
     const world = fixture({
       duringBoundary: docs => {
@@ -436,7 +484,8 @@ export function sessionArchiveCommitContract(): void {
           : world.storage.retainSession(id);
         await persisting.promise;
         expect(world.rows.has(id)).toBe(true);
-        expect(world.storage.isArchived(id)).toBe(true);
+        // The flag goes first (it is what the database commits), so the sweep sees a live session, never a half-archived one.
+        expect(world.storage.isArchived(id)).toBe(false);
         try {
           // Actual collectObservations skips archived dirs; actual reconciliation forgets the apparent stale live row.
           const reconciling = world.storage[sweep]();

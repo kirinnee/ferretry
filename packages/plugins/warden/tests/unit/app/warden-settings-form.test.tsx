@@ -10,7 +10,11 @@ import {
 } from '../../../app/features/warden/warden-settings-model.ts';
 import type { PickerAccount } from '../../../app/lib/account-picker.ts';
 import { render, run } from '@ferretry/app/testing';
+import { SelectBox } from '@ferretry/app/ui';
 import { wardenConfig } from '../../support/app/warden.ts';
+
+/** The form's on/off boxes are checkboxes (held until Save): flipping one is a change event carrying the opposite of what it shows. */
+const flip = (box: ReactTestInstance): void => box.props.onChange({ target: { checked: !box.props.checked } });
 
 interface HarnessProps {
   readonly initial: WardenConfig;
@@ -67,6 +71,13 @@ const control = (renderer: ReactTestRenderer, label: string, type: string): Reac
   return host.find(node => node.type === type);
 };
 
+/** The Login picker: the app's SelectBox (its props are the list and the write), named by the words it carries. */
+const loginBox = (renderer: ReactTestRenderer): ReactTestInstance =>
+  renderer.root.find(node => node.type === SelectBox && node.props.label === 'Login');
+/** The labels of the Login picker's options, in order. */
+const loginLabels = (renderer: ReactTestRenderer): string[] =>
+  (loginBox(renderer).props.options as readonly { label: string }[]).map(option => option.label);
+
 /** Every string under a node, in order. */
 const flat = (node: ReactTestInstance | string): string =>
   typeof node === 'string' ? node : node.children.map(flat).join('');
@@ -110,8 +121,8 @@ describe('WardenSettingsForm', () => {
     expect(json).not.toContain('stays quiet for (min)');
     expect(json).not.toContain('May act alone on a verdict');
     expect(json).toContain('No AI runs and nothing is spent.');
-    expect(renderer.root.findByProps({ 'aria-label': 'Jev on' }).props['aria-checked']).toBe(false);
-    expect(renderer.root.findByProps({ 'aria-label': 'LLM investigation on' }).props['aria-checked']).toBe(false);
+    expect(renderer.root.findByProps({ 'aria-label': 'Jev on' }).props.checked).toBe(false);
+    expect(renderer.root.findByProps({ 'aria-label': 'LLM investigation on' }).props.checked).toBe(false);
     run(() => renderer.unmount());
   });
 
@@ -122,14 +133,14 @@ describe('WardenSettingsForm', () => {
     const toggle = () => renderer.root.findByProps({ 'aria-label': 'Warden on' });
 
     // Act
-    run(() => toggle().props.onClick());
+    run(() => flip(toggle()));
 
     // Assert
     expect(last(changes).enabled).toBe(false);
-    expect(toggle().props['aria-checked']).toBe(false);
+    expect(toggle().props.checked).toBe(false);
     expect(renderer.root.find(node => node.type === 'fieldset' && node.props.disabled === true)).toBeDefined();
     expect(text(renderer)).toContain('The Warden is off.');
-    run(() => toggle().props.onClick());
+    run(() => flip(toggle()));
     expect(last(changes).enabled).toBe(true);
     run(() => renderer.unmount());
   });
@@ -207,7 +218,7 @@ describe('WardenSettingsForm', () => {
     const toggle = (label: string) => renderer.root.findByProps({ 'aria-label': label });
 
     // Act
-    run(() => toggle('Jev on').props.onClick());
+    run(() => flip(toggle('Jev on')));
     const slider = control(renderer, 'Leaves a flag alone only when at least this sure it is healthy', 'input');
     run(() => slider.props.onChange({ target: { value: '0.9' } }));
 
@@ -221,11 +232,11 @@ describe('WardenSettingsForm', () => {
     expect(text(renderer)).toContain('Jev cap ($/day)');
     expect(text(renderer)).toContain('stays quiet for (min)');
     expect(text(renderer)).not.toContain('Investigations run on your own login');
-    run(() => toggle('LLM investigation on').props.onClick());
+    run(() => flip(toggle('LLM investigation on')));
     expect(last(changes).layers).toEqual({ jev: true, llm: true });
     expect(text(renderer)).toContain('LLM cap ($/day)');
     expect(text(renderer)).toContain('each flag Jev did not clear');
-    run(() => toggle('Jev on').props.onClick());
+    run(() => flip(toggle('Jev on')));
     expect(last(changes).layers).toEqual({ jev: false, llm: true });
     expect(renderer.root.findAll(node => node.type === 'input' && node.props.type === 'range')).toHaveLength(0);
     expect(text(renderer)).toContain('looks at every flag');
@@ -259,14 +270,14 @@ describe('WardenSettingsForm', () => {
     );
 
     // Act + Assert: a login from the options moves to the head of the failover order.
-    run(() => control(renderer, 'Login', 'select').props.onChange({ target: { value: 'codex-auto-c' } }));
+    run(() => loginBox(renderer).props.onChange('codex-auto-c'));
     expect(last(changes).accounts).toEqual([
       { agent: 'codex-auto-c', model: 'gpt' },
       { agent: 'claude-auto-a' },
       { agent: 'claude-auto-b' },
     ]);
     const count = changes.length;
-    run(() => control(renderer, 'Login', 'select').props.onChange({ target: { value: 'nobody' } }));
+    run(() => loginBox(renderer).props.onChange('nobody'));
     expect(changes).toHaveLength(count);
 
     run(() => control(renderer, 'Model', 'input').props.onChange({ target: { value: '  ' } }));
@@ -290,14 +301,13 @@ describe('WardenSettingsForm', () => {
     run(() => renderer.unmount());
   });
 
-  it('should offer each login as its name, then its harness and the label the Runtimes tab shows', () => {
+  it('should offer each login by the label the Runtimes tab shows, and by its stored name only when the runtime is gone', () => {
     // Arrange
     const runtime = (wrapper: string, displayName: string, kind: PickerAccount['kind']): PickerAccount => ({
       id: '0b6f6b5e-5d7c-4f4e-9d0a-1d1f2a3b4c5d',
       wrapper,
       displayName,
       kind,
-      agent: true,
       credentialId: wrapper,
       defaultModel: null,
       models: [],
@@ -317,13 +327,15 @@ describe('WardenSettingsForm', () => {
     );
 
     // Act
-    const picker = control(renderer, 'Login', 'select');
-    const options = picker.findAllByType('option').map(node => [node.props.value, flat(node)]);
+    const options = (loginBox(renderer).props.options as readonly { value: string; label: string }[]).map(option => [
+      option.value,
+      option.label,
+    ]);
 
-    // Assert: the stored value is the name; the words beside it are for the person choosing.
+    // Assert: the stored value is the name; the words shown are for the person choosing.
     expect(options.slice(1)).toEqual([
-      ['claude-default', 'claude-default · claude · Personal Claude'],
-      ['codex-review', 'codex-review · codex'],
+      ['claude-default', 'Personal Claude'],
+      ['codex-review', 'codex-review'],
       ['claude-bare', 'claude-bare'],
     ]);
     run(() => renderer.unmount());
@@ -509,10 +521,7 @@ describe('wardenPrivacyNote', () => {
 
 describe('WardenSettingsForm, when the owner chose no login', () => {
   const unset = wardenConfig({ ...LLM, accounts: [] });
-  const options = (renderer: ReactTestRenderer): string[] =>
-    control(renderer, 'Login', 'select')
-      .findAllByType('option')
-      .map(node => String(node.children.join('')));
+  const options = (renderer: ReactTestRenderer): string[] => loginLabels(renderer);
 
   it("should list the chosen login's catalog for its model, and offer only the efforts that model takes", () => {
     // Arrange — a GLM login (docs/model-catalog.md): GLM-5.3 takes low and high of the Warden's levels
@@ -521,7 +530,6 @@ describe('WardenSettingsForm, when the owner chose no login', () => {
       wrapper: 'claude-glm',
       displayName: 'claude-glm',
       kind: 'claude',
-      agent: true,
       credentialId: 'glm',
       defaultModel: 'glm-5.3',
       models: [
@@ -541,10 +549,13 @@ describe('WardenSettingsForm, when the owner chose no login', () => {
       />,
     );
 
-    // Assert — the model is a select of the catalog, and medium is not offered
-    const select = renderer.root.find(node => node.type === 'select' && String(node.props.id).endsWith('-model'));
+    // Assert — the model is a select box of the catalog (`SelectBox`: its props are the list and the write), and medium is not offered
+    const select = renderer.root.find(
+      node =>
+        typeof node.type !== 'string' && String(node.props.id).endsWith('-model') && Array.isArray(node.props.options),
+    );
     expect(() => option(renderer, 'medium')).toThrow();
-    run(() => select.props.onChange({ target: { value: 'glm-5.3-flash' } }));
+    run(() => select.props.onChange('glm-5.3-flash'));
     expect(last(changes).accounts[0]).toEqual({ agent: 'claude-glm', model: 'glm-5.3-flash' });
     expect(text(renderer)).toContain('takes no reasoning effort, so the investigation');
     run(() => renderer.unmount());
@@ -607,7 +618,7 @@ describe('WardenSettingsForm, when the owner chose no login', () => {
     );
 
     // Act
-    run(() => control(renderer, 'Login', 'select').props.onChange({ target: { value: '' } }));
+    run(() => loginBox(renderer).props.onChange(''));
 
     // Assert
     expect(last(changes).accounts).toEqual([]);
@@ -635,7 +646,7 @@ describe('WardenSettingsForm, when the owner chose no login', () => {
     // Act / Assert
     expect(chosen.root.findAll(node => node.props['data-warden-unknown-login'] === '')).toHaveLength(1);
     expect(text(chosen)).toContain('legacy-wrapper');
-    expect(control(chosen, 'Login', 'select').props.value).toBe('legacy-wrapper');
+    expect(loginBox(chosen).props.value).toBe('legacy-wrapper');
     expect(standIn.root.findAll(node => node.props['data-warden-unknown-login'] === '')).toHaveLength(1);
     expect(text(standIn)).toContain('gone-runtime');
     for (const renderer of [chosen, standIn]) run(() => renderer.unmount());
@@ -648,7 +659,6 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     wrapper,
     displayName: wrapper,
     kind: 'claude',
-    agent: true,
     credentialId: wrapper,
     defaultModel: null,
     models: [],
@@ -663,9 +673,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     const renderer = render(<Harness initial={wardenConfig()} changes={[]} />);
 
     // Act
-    const checked = renderer.root.findByProps({ 'aria-label': 'Move the ferret to another login on' }).props[
-      'aria-checked'
-    ];
+    const checked = renderer.root.findByProps({ 'aria-label': 'Move the ferret to another login on' }).props.checked;
 
     // Assert
     expect(checked).toBe(true);
@@ -680,8 +688,8 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     const toggle = () => renderer.root.findByProps({ 'aria-label': 'Move the ferret to another login on' });
 
     // Act
-    const before = toggle().props['aria-checked'];
-    run(() => toggle().props.onClick());
+    const before = toggle().props.checked;
+    run(() => flip(toggle()));
 
     // Assert
     expect(before).toBe(false);

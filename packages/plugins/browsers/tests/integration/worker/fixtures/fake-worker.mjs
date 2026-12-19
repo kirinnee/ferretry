@@ -236,7 +236,13 @@ function inputReply(id, method, params) {
       page === 'missing'
         ? { observation: { ok: false, missing: 'password' } }
         : page === 'ambiguous'
-          ? { observation: { ok: false, ambiguous: 'password' } }
+          ? {
+              observation: {
+                ok: true,
+                ambiguous: true,
+                facts: { ...facts, fields: [{ ...facts.fields[0], backendNodeId: 9 }] },
+              },
+            }
           : page === 'garbled'
             ? { observation: { ok: true, facts: { kind: 'page' } } }
             : { observation: { ok: true, facts: { ...facts, fields: [{ ...facts.fields[0], backendNodeId: 9 }] } } },
@@ -336,6 +342,10 @@ function handle({ id, method, params }) {
     case 'crashes':
       process.exit(3);
       return;
+    case 'chrome-closes-page':
+      emit({ type: 'page-closed', pageId: params.pageId });
+      reply(id, true, snapshot(method, params));
+      return;
     case 'cdp-round-trip':
       // One more request over the pipe AFTER launch: the daemon has closed its copies by now, so an answer
       // proves the pipe runs from this worker to Chrome and through nobody else.
@@ -347,7 +357,11 @@ function handle({ id, method, params }) {
     case 'startScreencast':
       // A real worker refuses a viewport it cannot capture.
       if (!params?.width || !params?.height) reply(id, false, 'invalid screencast viewport');
-      else reply(id, true, {});
+      else {
+        reply(id, true, {});
+        // Chrome's own first frame of a cast, and the only one a page that is not moving ever sends.
+        if (endpoint === 'frame-on-start') emit(frame());
+      }
       return;
     case 'ackFrame':
       acknowledged.push(params.ackId);

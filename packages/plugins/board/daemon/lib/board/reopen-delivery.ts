@@ -16,6 +16,7 @@
  */
 import type { BoardReopenAttachments, Task } from '../../../contract/index.ts';
 import { effectiveAssignee } from './authority.ts';
+import { reopenEffectId } from './effect-ids.ts';
 import type { ReopenNotice, ReopenNotifier } from './ports.ts';
 import { reopenMessage } from './service.ts';
 
@@ -40,8 +41,8 @@ export interface ReopenMessenger {
 }
 
 /** The idempotency key of one reopen: the task and the history event that reopened it. */
-export const reopenKey = (notice: Pick<ReopenNotice, 'task'>): string =>
-  `board-reopen-${notice.task.id}-${notice.task.history.at(-1)?.seq ?? 0}`;
+export const reopenKey = (notice: Pick<ReopenNotice, 'task' | 'seq'>): string =>
+  reopenEffectId(notice.task.id, notice.seq ?? notice.task.history.at(-1)?.seq ?? 0);
 
 /** Who ended up being told, for the diagnostics and the tests. */
 export interface ReopenDelivered {

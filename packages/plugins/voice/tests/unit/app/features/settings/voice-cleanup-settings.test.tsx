@@ -191,23 +191,97 @@ describe('<VoiceCleanupSettings>', () => {
 
     const on = fakeState({ ...DEFAULT_VOICE_CLEANUP, useConversation: true, conversationMessages: 6 });
     await shown?.render(<VoiceCleanupSettings state={on.state} />);
-    const count = must(c.querySelector<HTMLInputElement>('#stt-cleanup-messages'), 'the count');
-    expect(count.value).toBe('6');
-    // Typed as a draft and saved when the field is left — never per keystroke, which saved "1" of "10".
-    await typeInto(count, '1');
-    await typeInto(count, '10');
-    expect(on.saved).toEqual([]);
-    expect(count.disabled).toBe(false);
-    await interact(() => {
-      count.focus();
-      count.blur();
-    });
+    // The count is a CHOICE (it saves at once, like the switch): the saved 6 is offered beside the usual counts and is the one picked.
+    const radios = [
+      ...c.querySelectorAll<HTMLInputElement>('[role="radiogroup"][aria-label="Latest messages to include"] input'),
+    ];
+    expect(radios.map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
+    expect(radios.find(radio => radio.checked)?.value).toBe('6');
+    expect(c.querySelector('#stt-cleanup-messages')).toBeNull();
+    await interact(() => radios.find(radio => radio.value === '10')?.click());
     expect(on.saved).toEqual([{ conversationMessages: 10 }]);
-    // A value no machine would take is put back rather than sent.
-    await typeInto(count, '');
-    await interact(() => count.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-    expect(on.saved).toHaveLength(1);
-    expect(count.value).toBe('6');
+  });
+
+  it('keeps the last custom count after a preset is saved, and restores it when it is picked again (V-B44)', async () => {
+    const countRadios = (c: HTMLElement): HTMLInputElement[] => [
+      ...c.querySelectorAll<HTMLInputElement>('[role="radiogroup"][aria-label="Latest messages to include"] input'),
+    ];
+    const held = (count: number): VoiceCleanup => ({
+      ...DEFAULT_VOICE_CLEANUP,
+      useConversation: true,
+      conversationMessages: count,
+    });
+    const first = fakeState(held(6));
+    const c = await show(first.state);
+    expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
+
+    // The person picks the preset 5; the machine now holds 5 — the 6 they had is still on offer.
+    await interact(() =>
+      countRadios(c)
+        .find(radio => radio.value === '5')
+        ?.click(),
+    );
+    expect(first.saved).toEqual([{ conversationMessages: 5 }]);
+    const second = fakeState(held(5));
+    await shown?.render(<VoiceCleanupSettings state={second.state} />);
+    expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
+    expect(countRadios(c).find(radio => radio.checked)?.value).toBe('5');
+
+    // Going back to it saves the 6 again.
+    await interact(() =>
+      countRadios(c)
+        .find(radio => radio.value === '6')
+        ?.click(),
+    );
+    expect(second.saved).toEqual([{ conversationMessages: 6 }]);
+  });
+
+  describe('the remembered custom count comes only from what the machine held (V-B44)', () => {
+    const countRadios = (c: HTMLElement): HTMLInputElement[] => [
+      ...c.querySelectorAll<HTMLInputElement>('[role="radiogroup"][aria-label="Latest messages to include"] input'),
+    ];
+    const held = (count: number): VoiceCleanup => ({
+      ...DEFAULT_VOICE_CLEANUP,
+      useConversation: true,
+      conversationMessages: count,
+    });
+    /** The machine not read (or unreadable): the app shows the fallback defaults, as the hook does. */
+    const unread = (): MachineVoiceCleanup => ({
+      ...fakeState({ ...DEFAULT_VOICE_CLEANUP, useConversation: true }).state,
+      loaded: false,
+    });
+
+    it('offers no count the machine never held: a preset-only machine saved at 5 shows no fallback chip', async () => {
+      const c = await show(unread());
+      await shown?.render(<VoiceCleanupSettings state={fakeState(held(5)).state} />);
+      expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '10']);
+      expect(countRadios(c).find(radio => radio.checked)?.value).toBe('5');
+    });
+
+    it('keeps the remembered count through a failed read, and still offers it once the read recovers', async () => {
+      const first = fakeState(held(6));
+      const c = await show(first.state);
+      await interact(() =>
+        countRadios(c)
+          .find(radio => radio.value === '5')
+          ?.click(),
+      );
+      expect(first.saved).toEqual([{ conversationMessages: 5 }]);
+      await shown?.render(<VoiceCleanupSettings state={fakeState(held(5)).state} />);
+      // The refresh fails: the fallback shows while unread, then the read recovers at 5.
+      await shown?.render(<VoiceCleanupSettings state={unread()} />);
+      // Unread, the row shows only the usual choices and the fallback, never a seventh chip.
+      expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '8', '10']);
+      const recovered = fakeState(held(5));
+      await shown?.render(<VoiceCleanupSettings state={recovered.state} />);
+      expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
+      await interact(() =>
+        countRadios(c)
+          .find(radio => radio.value === '6')
+          ?.click(),
+      );
+      expect(recovered.saved).toEqual([{ conversationMessages: 6 }]);
+    });
   });
 
   it('keeps a prompt being typed when the machine’s copy is read again, and offers the new one', async () => {
@@ -254,7 +328,7 @@ describe('<VoiceCleanupSettings>', () => {
     await interact(async () => {
       await Promise.resolve();
     });
-    expect(c.querySelector('[role="status"]')?.textContent).toBe('Saved, but not in effect yet.');
+    expect(c.querySelector('[data-cleanup-outcome]')?.textContent).toBe('Saved, but not in effect yet.');
 
     const refused = fakeState(DEFAULT_VOICE_CLEANUP, { kind: 'refused', message: 'Nope.' });
     await shown?.render(<VoiceCleanupSettings state={refused.state} />);
@@ -262,7 +336,7 @@ describe('<VoiceCleanupSettings>', () => {
     await interact(async () => {
       await Promise.resolve();
     });
-    expect(c.querySelector('[role="status"]')?.textContent).toBe('Nope.');
+    expect(c.querySelector('[data-cleanup-outcome]')?.textContent).toBe('Nope.');
   });
 
   it('renders nothing connected without a machine', async () => {
@@ -273,5 +347,12 @@ describe('<VoiceCleanupSettings>', () => {
   it('keeps the daemon prop optional for the connected form', async () => {
     shown = await mount(<VoiceCleanupSettings daemon={alpha} state={undefined} />);
     expect(shown).not.toBeNull();
+  });
+});
+
+describe('Voice clean-up is filed in Audio · machine and says so in one plain line', () => {
+  it('opens with "Shared by every device."', async () => {
+    const container = await show(fakeState(DEFAULT_VOICE_CLEANUP).state);
+    expect(container.querySelector('[data-voice-cleanup-shared]')?.textContent).toBe('Shared by every device.');
   });
 });

@@ -3,6 +3,7 @@ import {
   HarnessTranscriptReplaced,
   type LaunchSpec,
   type Runner,
+  type RunnerReplyPane,
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
 import { FakeRunner, harnessConformance } from '@ferretry/core-ferrets/contract/testing';
@@ -22,6 +23,13 @@ import { type Instant, ok } from '@ferretry/std';
 import { defineState } from '@ferretry/kernel/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
 import { ClaudeHarness } from '../../daemon/adapters/claude-harness.ts';
+import {
+  CLAUDE_TOKEN_HANDOFF_ENV,
+  HOME_FILES,
+  TOKEN_FD_SCRIPT,
+  TOKEN_LAUNCH_SETTINGS_ENV,
+  TOKEN_LAUNCH_SETTINGS_KEYS,
+} from '../../daemon/lib/harness/launch.ts';
 import { API_KEY_SEED_NAME, API_KEY_SEED_SCRIPT, API_KEY_SEED_SHELL } from '../../daemon/lib/harness/api-key-seed.ts';
 import { CLAUDE_RUNTIME_SWITCH } from '../../daemon/lib/harness/runtime-switch.ts';
 import { PaneDirectory } from '../../daemon/adapters/tmux-pane.ts';
@@ -43,6 +51,7 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import { ensureInternalRootBases, rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 
@@ -104,6 +113,12 @@ function build(
     roots?: ReturnType<typeof rootsPortFor>;
     /** The clock's milliseconds; default: every ask is a long time after the last (no memory of a conversation's file). */
     nowMs?: () => number;
+    /** Whether the host has `/proc` (a token launch is refused when it is not known to). */
+    hasProc?: () => Promise<boolean>;
+    /** The redaction in place of the stand-in that masks the word SECRET. */
+    redaction?: unknown;
+    /** The ferret's pane as a pane draft reads it (the harness seam's `replyPane`); absent: the harness offers no draft. */
+    replyPane?: (ferret: FerretId) => Promise<RunnerReplyPane | undefined>;
   } = {},
 ) {
   /** The roots the harness is built on; default: the kernel's own over the fixture home. */
@@ -154,14 +169,14 @@ function build(
       after: () => () => {},
       nowMs: options.nowMs ?? (() => (elapsed += 60_000)),
     } as never,
-    redaction: {
+    redaction: (options.redaction ?? {
       read: async (fn: (scope: unknown) => unknown) =>
         await fn({
           text: (s: string) => s.replaceAll('SECRET', '******'),
           lines: (l: unknown) => l,
           cells: (g: unknown) => g,
         }),
-    } as never,
+    }) as never,
     location: (options.location ?? {
       locate: async () =>
         options.located === false
@@ -175,6 +190,8 @@ function build(
     dialog: (options.dialog ?? {}) as never,
     newConversationId: () => 'conv-1',
     historyHome: async () => HISTORY,
+    ...(options.hasProc === undefined ? {} : { hasProc: options.hasProc }),
+    ...(options.replyPane === undefined ? {} : { replyPane: options.replyPane }),
   });
   const openBytes = harness.transcriptBytes.bind(harness);
   harness.transcriptBytes = async ferret => {
@@ -201,11 +218,12 @@ const spec = (more: Record<string, unknown> = {}): LaunchSpec =>
     ...more,
   }) as unknown as LaunchSpec;
 
-const runner = (started: { command?: readonly string[]; cwd?: string }): Runner =>
+const runner = (started: { command?: readonly string[]; cwd?: string; execChain?: readonly string[] }): Runner =>
   ({
     key: 'tmux',
-    start: async (run: { command: readonly string[]; cwd: string }) => {
+    start: async (run: { command: readonly string[]; cwd: string; execChain?: readonly string[] }) => {
       started.command = run.command;
+      started.execChain = run.execChain;
       started.cwd = run.cwd;
       return ok({ handle: '%7', startedAt: T });
     },
@@ -244,7 +262,7 @@ describe('ClaudeHarness', () => {
       await symlink(destination, linked);
       const f3 = spec({ ferret: 'f3', home: linked });
       await expect(harness.prepareHome(f3)).rejects.toThrow('root refused');
-      await expect(harness.start(f3, runner({}), {} as never)).rejects.toThrow('root refused');
+      await expect(harness.start(f3, runner({}), { names: [] } as never)).rejects.toThrow('root refused');
       expect(await listing(destination)).toEqual(['CLAUDE.md']);
       expect(await readFile(join(destination, 'CLAUDE.md'), 'utf8')).toBe('other-home-fixture');
       expect((await lstat(linked)).isSymbolicLink()).toBe(true);
@@ -266,7 +284,7 @@ describe('ClaudeHarness', () => {
   test('S42 a home swapped for a sibling link after launch is refused at read time', async () => {
     const { harness, writeHome } = build();
     const record = JSON.stringify({ type: 'assistant', uuid: 'theirs', timestamp: T, message: { content: [] } });
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     // f2 holds a conversation association and transcript of its own, under f1's assigned id.
     const f2 = join(AGENT_HOMES(), 'f2');
     await writeFile(join(f2, 'conversation.json'), JSON.stringify({ format: 1, id: 'conv-1', cwd: '/work' }));
@@ -300,8 +318,8 @@ describe('ClaudeHarness', () => {
 
         const result =
           method === 'start'
-            ? await harness.start(input, runner(started), {} as never)
-            : await harness.resume(input, runner(started), {} as never, 'conv-resume');
+            ? await harness.start(input, runner(started), { names: [] } as never)
+            : await harness.resume(input, runner(started), { names: [] } as never, 'conv-resume');
 
         expect(result.ok).toBe(true);
         const file = join(HOME, 'launch-settings.json');
@@ -324,8 +342,8 @@ describe('ClaudeHarness', () => {
 
         const result =
           method === 'start'
-            ? await harness.start(stale, runner(started), {} as never)
-            : await harness.resume(stale, runner(started), {} as never, 'conv-resume');
+            ? await harness.start(stale, runner(started), { names: [] } as never)
+            : await harness.resume(stale, runner(started), { names: [] } as never, 'conv-resume');
 
         expect(result.ok).toBe(true);
         const file = join(HOME, 'launch-settings.json');
@@ -337,7 +355,7 @@ describe('ClaudeHarness', () => {
         const { harness } = build();
         const started: { command?: readonly string[] } = {};
 
-        await harness.start(spec({ parts: [] }), runner(started), {} as never);
+        await harness.start(spec({ parts: [] }), runner(started), { names: [] } as never);
 
         expect(JSON.parse(await readFile(join(HOME, 'launch-settings.json'), 'utf8')).env).toBeUndefined();
       });
@@ -360,7 +378,9 @@ describe('ClaudeHarness', () => {
         const started: { command?: readonly string[] } = {};
 
         await expect(
-          harness.start(spec({ parts: [{ kind: 'env', env: { A: 'fixture' } }] }), runner(started), {} as never),
+          harness.start(spec({ parts: [{ kind: 'env', env: { A: 'fixture' } }] }), runner(started), {
+            names: [],
+          } as never),
         ).rejects.toThrow(/writable by its group or by everyone/u);
 
         expect(started.command).toBeUndefined();
@@ -391,7 +411,7 @@ describe('ClaudeHarness', () => {
       const { harness } = build({ state });
       const started: { command?: readonly string[] } = {};
 
-      await expect(harness.start(spec(), runner(started), {} as never)).rejects.toThrow(
+      await expect(harness.start(spec(), runner(started), { names: [] } as never)).rejects.toThrow(
         /agent-homes is writable by its group or by everyone/u,
       );
 
@@ -402,18 +422,32 @@ describe('ClaudeHarness', () => {
       const { harness } = build();
       const started: { command?: readonly string[] } = {};
 
-      const result = await harness.start(spec(), runner(started), {} as never);
+      const result = await harness.start(spec(), runner(started), { names: [] } as never);
 
       expect(result.ok).toBe(true);
       expect(started.command).toBeDefined();
     });
   });
 
+  test('a start names the programs the pane execs through, ending in Claude itself, for the runner to bind a first turn to', async () => {
+    const { harness } = build();
+    const started: { command?: readonly string[]; execChain?: readonly string[] } = {};
+
+    const result = await harness.start(spec(), runner(started), { names: [] } as never);
+
+    expect(result.ok).toBe(true);
+    // `env`, the seed shell (`/bin/sh -c`), then the located claude binary: the argv's own order, by the names the kernel reports.
+    expect(started.execChain?.slice(0, 2)).toEqual(['env', 'sh']);
+    expect(started.execChain).toHaveLength(3);
+    expect(started.command?.[0]).toBe('env');
+    expect(started.command?.some(word => word.endsWith(`/${started.execChain?.[2]}`))).toBe(true);
+  });
+
   test('S42 a fresh ferret with only the agent-homes parent gets a private home made by the kernel and launches', async () => {
     const { harness } = build();
     const fresh = join(AGENT_HOMES(), 'fresh');
     const started: { command?: readonly string[] } = {};
-    const result = await harness.start(spec({ ferret: 'fresh', home: fresh }), runner(started), {} as never);
+    const result = await harness.start(spec({ ferret: 'fresh', home: fresh }), runner(started), { names: [] } as never);
     expect(result.ok).toBe(true);
     expect((await lstat(fresh)).isDirectory()).toBe(true);
     expect((await lstat(fresh)).mode & 0o777).toBe(0o700);
@@ -447,7 +481,7 @@ describe('ClaudeHarness', () => {
     expect(await readdir(AGENT_HOMES())).toEqual([]);
     const { harness } = build();
     const started: { command?: readonly string[] } = {};
-    expect((await harness.start(spec(), runner(started), {} as never)).ok).toBe(true);
+    expect((await harness.start(spec(), runner(started), { names: [] } as never)).ok).toBe(true);
     expect((await lstat(HOME)).mode & 0o777).toBe(0o700);
     expect(await readdir(AGENT_HOMES())).toEqual(['f1']);
     expect(started.command).toContain(`CLAUDE_CONFIG_DIR=${HOME}`);
@@ -459,7 +493,7 @@ describe('ClaudeHarness', () => {
     await mkdir(fy, { mode: 0o700 });
     const { harness } = build();
     const started: { command?: readonly string[] } = {};
-    await expect(harness.start(spec(), runner(started), {} as never)).rejects.toThrow('root refused');
+    await expect(harness.start(spec(), runner(started), { names: [] } as never)).rejects.toThrow('root refused');
     expect(started.command).toBeUndefined();
     expect(await readdir(fy)).toEqual([]);
   });
@@ -478,7 +512,9 @@ describe('ClaudeHarness', () => {
     const home = await harness.homeFor('fresh' as FerretId);
     await harness.prepareHome(spec({ ferret: 'fresh', home }));
     const started: { command?: readonly string[] } = {};
-    expect((await harness.start(spec({ ferret: 'fresh', home }), runner(started), {} as never)).ok).toBe(true);
+    expect((await harness.start(spec({ ferret: 'fresh', home }), runner(started), { names: [] } as never)).ok).toBe(
+      true,
+    );
     expect((await lstat(home)).mode & 0o777).toBe(0o700);
     expect(started.command).toContain(`CLAUDE_CONFIG_DIR=${home}`);
   });
@@ -723,12 +759,12 @@ describe('ClaudeHarness', () => {
     await utimes(join(HOME, 'projects/-work-repo-a/older.jsonl'), 1, 1);
     await writeHome('projects/-work-repo-a/newer.jsonl', record('other-id'));
     await writeHome('projects/wrong-cwd/older.jsonl', record('wrong-cwd'));
-    await harness.resume(spec({ folder: '/work/repo.a' }), runner({}), {} as never, 'older');
+    await harness.resume(spec({ folder: '/work/repo.a' }), runner({}), { names: [] } as never, 'older');
     expect((await harness.transcript.read(FERRET)).map(entry => entry.id)).toEqual(['ours']);
     const restarted = build().harness;
     expect((await restarted.transcript.read(FERRET)).map(entry => entry.id)).toEqual(['ours']);
     expect((await restarted.usage.turns(FERRET)).map(turn => turn.inputTokens)).toEqual([7]);
-    await restarted.start(spec({ folder: '/work/repo.a' }), runner({}), {} as never);
+    await restarted.start(spec({ folder: '/work/repo.a' }), runner({}), { names: [] } as never);
     expect(await restarted.transcript.read(FERRET)).toEqual([]);
     expect(await restarted.usage.turns(FERRET)).toEqual([]);
   });
@@ -736,7 +772,7 @@ describe('ClaudeHarness', () => {
   test('S45 refuses invalid conversation ids at resume and when recovering a persisted association', async () => {
     const { harness, writeHome } = build();
     for (const id of ['../other', '/other', '_first', 'a'.repeat(129), '']) {
-      await expect(harness.resume(spec(), runner({}), {} as never, id)).rejects.toThrow('S45');
+      await expect(harness.resume(spec(), runner({}), { names: [] } as never, id)).rejects.toThrow('S45');
       await writeHome('conversation.json', JSON.stringify({ format: 1, id, cwd: '/work' }));
       expect(await harness.transcript.read(FERRET)).toEqual([]);
     }
@@ -929,17 +965,18 @@ describe('ClaudeHarness', () => {
     const { harness, panes } = build();
     const started: { command?: readonly string[]; cwd?: string } = {};
 
-    const result = await harness.start(spec({ model: 'claude-opus-5-5' }), runner(started), {} as never);
+    const result = await harness.start(spec({ model: 'claude-opus-5-5' }), runner(started), { names: [] } as never);
 
     expect(result.ok && result.value.harnessConversation).toBe('conv-1');
     expect(started.cwd).toBe('/work');
-    expect(started.command?.slice(0, 11)).toEqual([
+    expect(started.command?.slice(0, 12)).toEqual([
       'env',
       '-u',
       'CLAUDE_CODE_CHILD_SESSION',
       `CLAUDE_CONFIG_DIR=${HOME}`,
       'DISABLE_AUTOUPDATER=1',
       'CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1',
+      'CLAUDE_CODE_AUTH_FAIL_EXIT_MS=120000',
       API_KEY_SEED_SHELL,
       '-c',
       API_KEY_SEED_SCRIPT,
@@ -949,6 +986,73 @@ describe('ClaudeHarness', () => {
     expect(started.command).toContain('--session-id');
     expect(started.command?.slice(-2)).toEqual(['--model', 'claude-opus-5-5']);
     expect(panes.require(FERRET)).toBe('%7');
+  });
+
+  describe('a Claude 1-year token login, through the real lifecycle start (security review 2, MED 1 + LOW 1)', () => {
+    /** A runner that keeps the WHOLE spec it was asked to start. */
+    const recording = () => {
+      const specs: Record<string, any>[] = [];
+      const recorder = {
+        key: 'tmux',
+        start: async (run: Record<string, any>) => {
+          specs.push(run);
+          return ok({ handle: '%7', startedAt: T });
+        },
+        stop: async () => {},
+      } as unknown as Runner;
+      return { specs, recorder };
+    };
+    const overlayOf = async () => JSON.parse(await readFile(join(HOME, HOME_FILES.overlay), 'utf8'));
+
+    test('the hand-off name in the launch environment gives the scrub, the fd script and the full overlay pins', async () => {
+      const { harness } = build({ hasProc: async () => true });
+      const { specs, recorder } = recording();
+      const result = await harness.start(spec(), recorder, { names: [CLAUDE_TOKEN_HANDOFF_ENV] } as never);
+      expect(result.ok).toBe(true);
+      expect(specs).toHaveLength(1);
+      expect(specs[0]?.sessionScrub).toEqual([CLAUDE_TOKEN_HANDOFF_ENV]);
+      expect(specs[0]?.command.join('\n')).toContain(TOKEN_FD_SCRIPT);
+      const overlay = await overlayOf();
+      expect(overlay.env).toEqual(TOKEN_LAUNCH_SETTINGS_ENV);
+      expect(overlay.apiKeyHelper).toBe('');
+      expect(overlay).toMatchObject(TOKEN_LAUNCH_SETTINGS_KEYS);
+    });
+
+    test('with no hand-off name none of the three is present', async () => {
+      const { harness } = build({ hasProc: async () => true });
+      const { specs, recorder } = recording();
+      const result = await harness.start(spec(), recorder, { names: [] } as never);
+      expect(result.ok).toBe(true);
+      expect(specs[0]).not.toHaveProperty('sessionScrub');
+      expect(specs[0]?.command.join('\n')).not.toContain(TOKEN_FD_SCRIPT);
+      const overlay = await overlayOf();
+      expect(overlay.env).toBeUndefined();
+      expect(overlay.apiKeyHelper).toBeUndefined();
+    });
+
+    for (const [label, hasProc] of [
+      ['a host that says it has no /proc', async () => false],
+      ['a harness that was never told', undefined],
+    ] as const) {
+      test(`${label}: the token launch is refused before the runner starts and before any file is written`, async () => {
+        const { harness } = build(hasProc === undefined ? {} : { hasProc });
+        const { specs, recorder } = recording();
+        const result = await harness.start(spec(), recorder, { names: [CLAUDE_TOKEN_HANDOFF_ENV] } as never);
+        expect(result).toEqual({ ok: false, error: 'unavailable' });
+        expect(specs).toEqual([]);
+        expect(await readdir(HOME)).toEqual([]);
+      });
+    }
+
+    test('a launch without the hand-off name never asks about /proc', async () => {
+      const { harness } = build({
+        hasProc: async () => {
+          throw new Error('asked');
+        },
+      });
+      const { recorder } = recording();
+      expect((await harness.start(spec(), recorder, { names: [] } as never)).ok).toBe(true);
+    });
   });
 
   test('stop forgets only this ferret’s pane, even when the runner refuses to stop', async () => {
@@ -984,8 +1088,8 @@ describe('ClaudeHarness', () => {
       const started: { command?: readonly string[] } = {};
       const resumed: { command?: readonly string[] } = {};
 
-      await harness.start(spec({ model: 'claude-opus-5-5' }), runner(started), {} as never);
-      await harness.resume(spec(), runner(resumed), {} as never, 'conv-9');
+      await harness.start(spec({ model: 'claude-opus-5-5' }), runner(started), { names: [] } as never);
+      await harness.resume(spec(), runner(resumed), { names: [] } as never, 'conv-9');
 
       for (const command of [started.command ?? [], resumed.command ?? []]) {
         const at = command.indexOf('/opt/bin/claude');
@@ -998,7 +1102,7 @@ describe('ClaudeHarness', () => {
       const { harness } = withItems(items);
       const started: { command?: readonly string[] } = {};
 
-      await harness.start(spec(), runner(started), {} as never);
+      await harness.start(spec(), runner(started), { names: [] } as never);
       const command = started.command ?? [];
 
       expect(command).not.toContain('--dangerously-skip-permissions');
@@ -1011,7 +1115,7 @@ describe('ClaudeHarness', () => {
     test('change the launch record, so a ferret launched before the flag was added reads as drifted', async () => {
       const live = new Map<string, unknown>([['b-tools', { settings: {}, flags: ['--verbose'] }]]);
       const { harness } = withItems(live);
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
 
       live.set('b-tools', { settings: {}, flags: ['--verbose', '--debug'] });
@@ -1029,9 +1133,9 @@ describe('ClaudeHarness', () => {
     const resumed: { command?: readonly string[] } = {};
 
     // Act
-    await harness.start(spec({ readable }), runner(started), {} as never);
+    await harness.start(spec({ readable }), runner(started), { names: [] } as never);
     // A resume launches through the runner's start too, with `--resume`.
-    await harness.resume(spec({ readable }), runner(resumed), {} as never, 'conv-1');
+    await harness.resume(spec({ readable }), runner(resumed), { names: [] } as never, 'conv-1');
 
     // Assert: today's spelling, one per folder, on both; never the session folder itself (environment.json).
     const expected = readable.map(folder => `--allowedTools=Read(/${folder}/**)`);
@@ -1063,7 +1167,7 @@ describe('ClaudeHarness', () => {
     const { harness } = build();
     const started: { command?: readonly string[] } = {};
 
-    await harness.resume(spec(), runner(started), {} as never, 'older-conversation');
+    await harness.resume(spec(), runner(started), { names: [] } as never, 'older-conversation');
 
     expect(started.command).toContain('--resume');
     expect(started.command).toContain('older-conversation');
@@ -1157,7 +1261,7 @@ describe('ClaudeHarness', () => {
   test('start says unavailable, and starts nothing, when claude is not there', async () => {
     const started: { command?: readonly string[] } = {};
 
-    const result = await build({ located: false }).harness.start(spec(), runner(started), {} as never);
+    const result = await build({ located: false }).harness.start(spec(), runner(started), { names: [] } as never);
 
     expect(result.ok).toBe(false);
     expect(started.command).toBeUndefined();
@@ -1191,7 +1295,7 @@ describe('ClaudeHarness', () => {
 
   test('the transcript is read from its assigned conversation in the home, masked as it leaves', async () => {
     const { harness, writeHome } = build();
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     await writeHome(
       'projects/-work/conv-1.jsonl',
       `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: T, message: { content: 'my SECRET here' } })}\n${JSON.stringify(
@@ -1210,9 +1314,43 @@ describe('ClaudeHarness', () => {
     expect(entries.length).toBe(2);
   });
 
+  test('CORE-4c-3: the transcript through textAsync equals the sync text on a planted secret, and the 8 MiB window never asks the sync text for a large one (cap MAX_TRANSCRIPT_BYTES 8 MiB, transcript.ts)', async () => {
+    const records = (filler: string) =>
+      [
+        JSON.stringify({ type: 'user', uuid: 'u1', timestamp: T, message: { content: `my ${SECRET} here ${filler}` } }),
+        JSON.stringify({
+          type: 'assistant',
+          uuid: 'a1',
+          timestamp: T,
+          message: {
+            content: [{ type: 'text', text: `${SECRET} again` }],
+            usage: { input_tokens: 3, output_tokens: 1 },
+          },
+        }),
+      ].join('\n');
+    const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+    const small = build({ redaction: standIn(gauges.sync, false) });
+    const sliced = build({ redaction: standIn(gauges.sliced, true) });
+    for (const w of [small, sliced]) {
+      await w.harness.start(spec(), runner({}), { names: [] } as never);
+      await w.writeHome('projects/-work/conv-1.jsonl', records('plain words'));
+    }
+    const old = await small.harness.transcript.read(FERRET);
+    const entries = await sliced.harness.transcript.read(FERRET);
+    expect(entries).toEqual(old);
+    expect(JSON.stringify(entries)).not.toContain(SECRET);
+    expect(JSON.stringify(entries)).toContain(MASKED);
+    expect(gauges.sliced.sliced).toBeGreaterThan(0);
+
+    // The window's worst case: one 7 MiB text in a window that is cut at 8 MiB.
+    await sliced.writeHome('projects/-work/conv-1.jsonl', records('y'.repeat(7 * 1024 * 1024)));
+    await sliced.harness.transcript.read(FERRET);
+    expect(gauges.sliced.big).toBe(0);
+  }, 60_000);
+
   test('E4 a read after an entry id the transcript no longer holds returns nothing, never the whole conversation', async () => {
     const { harness, writeHome } = build();
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     const record = (id: string) =>
       JSON.stringify({ type: 'assistant', uuid: id, timestamp: T, message: { content: [{ type: 'text', text: id }] } });
     await writeHome('projects/-work/conv-1.jsonl', ['a1', 'a2', 'a3'].map(record).join('\n'));
@@ -1229,7 +1367,7 @@ describe('ClaudeHarness', () => {
     expect(await harness.transcriptStamp(FERRET)).toBeUndefined();
     expect(await harness.transcriptTail(FERRET, 10)).toEqual({ kind: 'unresolved' });
 
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     await writeHome(
       'projects/-work/conv-1.jsonl',
       `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: T, message: { content: 'my SECRET here' } })}\n${JSON.stringify(
@@ -1258,7 +1396,7 @@ describe('ClaudeHarness', () => {
 
   test('the tail follows a transcript that is appended to in place, and starts over for a cut or a swapped file', async () => {
     const { harness, writeHome } = build();
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     const file = join(HOME, 'projects/-work/conv-1.jsonl');
     const message = (id: string) => JSON.stringify({ type: 'user', uuid: id, timestamp: T, message: { content: id } });
     const work = JSON.stringify({
@@ -1297,7 +1435,7 @@ describe('ClaudeHarness', () => {
   test('the conversation a home names is remembered briefly, but the transcript is looked at on every ask', async () => {
     let at = 1_000;
     const { harness, writeHome } = build({ nowMs: () => at });
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     const message = (id: string) => JSON.stringify({ type: 'user', uuid: id, timestamp: T, message: { content: id } });
     await writeHome('projects/-work/conv-1.jsonl', `${message('u1')}\n`);
     const first = await harness.transcriptStamp(FERRET);
@@ -1322,7 +1460,7 @@ describe('ClaudeHarness', () => {
 
   test('U5 a newest record larger than the tail window reads as a turn at work, with no wider read', async () => {
     const { harness, writeHome } = build();
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     const done = JSON.stringify({
       type: 'assistant',
       uuid: 'a0',
@@ -1350,7 +1488,7 @@ describe('ClaudeHarness', () => {
 
   test('BG-041 a cut record followed by a bookkeeping line or an unfinished one still reads as a turn at work', async () => {
     const { harness, writeHome } = build();
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     const bigResult = JSON.stringify({
       type: 'user',
       uuid: 'u9',
@@ -1397,7 +1535,7 @@ describe('ClaudeHarness', () => {
       `${JSON.stringify({ type: 'user', uuid: `u${n}`, timestamp: T, message: { content: `m${n}` } })}\n`;
     const open = async (text = `${line(1)}${line(2)}`) => {
       const built = build();
-      await built.harness.start(spec(), runner({}), {} as never);
+      await built.harness.start(spec(), runner({}), { names: [] } as never);
       await built.writeHome(TRANSCRIPT, text);
       const handle = await built.harness.transcriptBytes(FERRET);
       if (handle === undefined) throw new Error('the transcript is proved');
@@ -1519,7 +1657,7 @@ describe('ClaudeHarness', () => {
 
     test('a delivered input after 9 MiB is in the entries, and the cut-off oldest one is not', async () => {
       const { harness, writeHome } = build();
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       await writeHome(
         'projects/-work/conv-1.jsonl',
         user('u1', OLD_AT, 'OLDEST') + pad(9) + user('u2', NEW_AT, 'NEWEST'),
@@ -1531,7 +1669,7 @@ describe('ClaudeHarness', () => {
 
     test('the first line of a cut window is the end of a record and is dropped; a record that begins ON the window start is kept', async () => {
       const { harness, writeHome } = build();
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       const last = user('u3', NEW_AT, 'THIRD');
       const first = user('u1', OLD_AT, 'OLDEST');
       const middleOf = (text: number): string => user('u2', NEW_AT, 'M'.repeat(text));
@@ -1547,7 +1685,7 @@ describe('ClaudeHarness', () => {
 
     test('a window that does not reach back to the asked instant is NOT covered; a whole small file always is', async () => {
       const { harness, writeHome } = build();
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       await writeHome(
         'projects/-work/conv-1.jsonl',
         user('u1', OLD_AT, 'OLDEST') + pad(9) + user('u2', NEW_AT, 'NEWEST'),
@@ -1569,7 +1707,7 @@ describe('ClaudeHarness', () => {
 
     test('a cut window whose only record is partial reads no entry and is not covered', async () => {
       const { harness, writeHome } = build();
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       await writeHome('projects/-work/conv-1.jsonl', pad(9));
       const cut = await harness.transcript.readCovering!(FERRET, NEW_AT as Instant);
       expect(cut.entries).toEqual([]);
@@ -1590,7 +1728,7 @@ describe('ClaudeHarness', () => {
 
       test('a drain and a queue record keep their ids when an append first pushes the file past 8 MiB', async () => {
         const { harness, writeHome } = build();
-        await harness.start(spec(), runner({}), {} as never);
+        await harness.start(spec(), runner({}), { names: [] } as never);
         const path = 'projects/-work/conv-1.jsonl';
         // 7 MiB in front of the records (a whole read), then 2 MiB more after them (a cut read that still holds them).
         const head = pad(7) + queueOp() + drain('DRAINED PROMPT');
@@ -1604,7 +1742,7 @@ describe('ClaudeHarness', () => {
 
       test('the ids do not depend on where the window starts: two cut windows of one growing file agree', async () => {
         const { harness, writeHome } = build();
-        await harness.start(spec(), runner({}), {} as never);
+        await harness.start(spec(), runner({}), { names: [] } as never);
         const path = 'projects/-work/conv-1.jsonl';
         const head = pad(5) + drain('DRAINED PROMPT') + pad(2) + queueOp();
         await writeHome(path, head + pad(2));
@@ -1618,7 +1756,7 @@ describe('ClaudeHarness', () => {
 
       test('a drain without a uuid is named `queued-prompt:<byte offset of its line>`, the key the v4 converter rewrites a claim to', async () => {
         const { harness, writeHome } = build();
-        await harness.start(spec(), runner({}), {} as never);
+        await harness.start(spec(), runner({}), { names: [] } as never);
         const prefix = `${JSON.stringify({ type: 'system', pad: 'p'.repeat(200) })}\n`;
         await writeHome('projects/-work/conv-1.jsonl', prefix + drain('ONE DRAIN'));
         const entry = (await harness.transcript.read(FERRET)).find(each => each.text === 'ONE DRAIN');
@@ -1628,7 +1766,7 @@ describe('ClaudeHarness', () => {
 
       test('two identical drains stay two records', async () => {
         const { harness, writeHome } = build();
-        await harness.start(spec(), runner({}), {} as never);
+        await harness.start(spec(), runner({}), { names: [] } as never);
         await writeHome('projects/-work/conv-1.jsonl', drain('SAME') + drain('SAME'));
         const ids = (await harness.transcript.read(FERRET)).map(entry => entry.id);
         expect(new Set(ids).size).toBe(2);
@@ -1636,7 +1774,7 @@ describe('ClaudeHarness', () => {
 
       test('one delivered input confirms at most ONE send, across the 8 MiB transition (positive control)', async () => {
         const { harness, writeHome } = build();
-        await harness.start(spec(), runner({}), {} as never);
+        await harness.start(spec(), runner({}), { names: [] } as never);
         const path = 'projects/-work/conv-1.jsonl';
         const message = 'repeat this exact queued message';
         const head = pad(7) + drain(message);
@@ -1854,7 +1992,7 @@ describe('ClaudeHarness: the history folder and the transcript follower', () => 
 
   test('follow yields each record once, however often the transcript is read again, and stops when told to', async () => {
     const { harness, writeHome } = build();
-    await harness.start(spec(), runner({}), {} as never);
+    await harness.start(spec(), runner({}), { names: [] } as never);
     const record = (id: string) =>
       JSON.stringify({ type: 'assistant', uuid: id, timestamp: T, message: { content: [] } });
     await writeHome('projects/-work/conv-1.jsonl', `${record('one')}\n`);
@@ -1916,9 +2054,6 @@ async function realPortWithBadRecord(shape: keyof typeof damagedShapes, healthy:
     pluginId: 'claude-code',
     files: [CLAUDE_CODE_LAUNCH_SETTINGS],
     fs,
-    clock: { now: () => 0 as never },
-    kind: 'plugin',
-    liveTargets: true,
   });
   const changed: unknown[] = [];
   const port = kernelState.createStatePort({
@@ -1959,7 +2094,7 @@ describe('F-0422 one bad launch-settings record is that ferret’s nothing-to-sa
       const { port, changed, memory } = await realPortWithBadRecord(shape, HEALTHY_RECORD);
       const { harness } = build({ state: port });
 
-      const started = await harness.start(spec(), runner({}), {} as never);
+      const started = await harness.start(spec(), runner({}), { names: [] } as never);
 
       expect(started.ok).toBe(true);
       expect(port.damaged()).toEqual([]);
@@ -1987,7 +2122,7 @@ describe('F-0422 one bad launch-settings record is that ferret’s nothing-to-sa
       fs,
       clock: { now: () => 0 as never },
     };
-    const opening = await kernelState.openPluginState({ ...options, kind: 'plugin', liveTargets: true });
+    const opening = await kernelState.openPluginState(options);
     const changed: unknown[] = [];
     const port = kernelState.createStatePort({
       ...options,
@@ -1999,7 +2134,7 @@ describe('F-0422 one bad launch-settings record is that ferret’s nothing-to-sa
 
     // Act
     const before = await harness.launchSettings(FERRET);
-    const started = await harness.start(spec(), runner({}), {} as never);
+    const started = await harness.start(spec(), runner({}), { names: [] } as never);
     const after = await harness.launchSettings(FERRET);
 
     // Assert
@@ -2038,7 +2173,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
   const launchOf = async (config: Config, folder = new MemoryStateFolder()) => {
     const state = folder.port([CLAUDE_CODE_LAUNCH_SETTINGS]);
     const built = over(config, state);
-    expect((await built.harness.start(spec(), runner({}), {} as never)).ok).toBe(true);
+    expect((await built.harness.start(spec(), runner({}), { names: [] } as never)).ok).toBe(true);
     return { ...built, folder, state };
   };
 
@@ -2070,9 +2205,9 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
       },
     });
 
-    expect((await harness.start(spec(), runner({}), {} as never)).ok).toBe(true);
+    expect((await harness.start(spec(), runner({}), { names: [] } as never)).ok).toBe(true);
     expect(reads).toEqual({ file: 1, settings: 1, hooks: 1 });
-    expect((await harness.resume(spec(), runner({}), {} as never, 'a-conversation-1')).ok).toBe(true);
+    expect((await harness.resume(spec(), runner({}), { names: [] } as never, 'a-conversation-1')).ok).toBe(true);
     expect(reads).toEqual({ file: 2, settings: 2, hooks: 2 });
   });
 
@@ -2081,7 +2216,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
     const folder = new MemoryStateFolder();
     const state = folder.port([CLAUDE_CODE_LAUNCH_SETTINGS]);
     const { harness } = over(config, state);
-    await harness.start(spec({ effort: 'high' }), runner({}), {} as never);
+    await harness.start(spec({ effort: 'high' }), runner({}), { names: [] } as never);
 
     expect(await harness.launchSettings(FERRET)).toEqual({ kind: 'current' });
   });
@@ -2095,8 +2230,8 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
       const started: { command?: readonly string[] } = {};
       const result =
         call === 'start'
-          ? await harness.start(spec(), runner(started), {} as never)
-          : await harness.resume(spec(), runner(started), {} as never, 'a-conversation-1');
+          ? await harness.start(spec(), runner(started), { names: [] } as never)
+          : await harness.resume(spec(), runner(started), { names: [] } as never, 'a-conversation-1');
       expect(result.ok).toBe(true);
       return { harness, command: started.command };
     };
@@ -2128,7 +2263,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
           collection: () => new Map(),
         },
       });
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       drifting.mode = 'auto';
       expect(await harness.launchSettings(FERRET)).toEqual({
         kind: 'drifted',
@@ -2145,7 +2280,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
     });
     const command = async (options: Parameters<typeof build>[0]): Promise<readonly string[]> => {
       const started: { command?: readonly string[] } = {};
-      expect((await build(options).harness.start(spec(), runner(started), {} as never)).ok).toBe(true);
+      expect((await build(options).harness.start(spec(), runner(started), { names: [] } as never)).ok).toBe(true);
       return started.command ?? [];
     };
 
@@ -2162,7 +2297,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
       const older = JSON.parse(await readFile(join(HOME, '.claude.json'), 'utf8')) as Record<string, unknown>;
       await writeFile(join(HOME, '.claude.json'), JSON.stringify({ ...older, lastReleaseNotesSeen: '2.1.100' }));
 
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
 
       const now = JSON.parse(await readFile(join(HOME, '.claude.json'), 'utf8')) as Record<string, unknown>;
       expect(now.lastReleaseNotesSeen).toBe('2.1.220');
@@ -2178,7 +2313,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
         collection: () => new Map(),
       };
       const { harness } = build({ state, config: live });
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       waiver = true;
       expect(await harness.launchSettings(FERRET)).toEqual({ kind: 'drifted', sections: ['fixed-layer'] });
     });
@@ -2191,7 +2326,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
         collection: () => new Map(),
       };
       const { harness } = build({ state, config: live });
-      await harness.start(spec(), runner({}), {} as never);
+      await harness.start(spec(), runner({}), { names: [] } as never);
       expect(await harness.launchSettings(FERRET)).toEqual({ kind: 'current' });
       waiver = false;
       expect(await harness.launchSettings(FERRET)).toEqual({ kind: 'drifted', sections: ['fixed-layer'] });
@@ -2215,8 +2350,8 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
       const more = mode === undefined ? {} : { mode };
       const result =
         call === 'start'
-          ? await harness.start(spec(more), runner(started), {} as never)
-          : await harness.resume(spec(more), runner(started), {} as never, 'a-conversation-1');
+          ? await harness.start(spec(more), runner(started), { names: [] } as never)
+          : await harness.resume(spec(more), runner(started), { names: [] } as never, 'a-conversation-1');
       expect(result.ok).toBe(true);
       return started.command ?? [];
     };
@@ -2239,9 +2374,9 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
       for (const mode of ['interactive', 'auto'] as const) {
         const state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS]);
         const { harness } = build({ state });
-        await harness.start(spec({ mode }), runner({}), {} as never);
+        await harness.start(spec({ mode }), runner({}), { names: [] } as never);
         expect(await harness.launchSettings(FERRET)).toEqual({ kind: 'current' });
-        await harness.resume(spec({ mode }), runner({}), {} as never, 'a-conversation-1');
+        await harness.resume(spec({ mode }), runner({}), { names: [] } as never, 'a-conversation-1');
         expect(await harness.launchSettings(FERRET)).toEqual({ kind: 'current' });
       }
     });
@@ -2272,7 +2407,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
     config.permissionMode = 'skip';
     expect((await harness.launchSettings(FERRET)).kind).toBe('drifted');
 
-    await harness.resume(spec(), runner({}), {} as never, 'conv-1');
+    await harness.resume(spec(), runner({}), { names: [] } as never, 'conv-1');
 
     expect(await harness.launchSettings(FERRET)).toEqual({ kind: 'current' });
   });
@@ -2328,7 +2463,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
       },
     });
 
-    const started = await failing.harness.start(spec(), runner({}), {} as never);
+    const started = await failing.harness.start(spec(), runner({}), { names: [] } as never);
 
     expect(started.ok).toBe(true);
     expect(folder.raw(CLAUDE_CODE_LAUNCH_SETTINGS, FERRET)).toBeUndefined();
@@ -2349,7 +2484,7 @@ describe('F-0422 Claude Code records what a launch ran under and compares it wit
       },
     });
 
-    const started = await failing.harness.start(spec(), runner({}), {} as never);
+    const started = await failing.harness.start(spec(), runner({}), { names: [] } as never);
 
     expect(started.ok).toBe(true);
   });
@@ -2472,13 +2607,17 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
     const input = spec({ parts: options.parts ?? [account('claude_max')] });
     const result =
       options.method === 'resume'
-        ? await harness.resume(input, runner(started), {} as never, 'conv-resume')
-        : await harness.start(input, runner(started), {} as never);
+        ? await harness.resume(input, runner(started), { names: [] } as never, 'conv-resume')
+        : await harness.start(input, runner(started), { names: [] } as never);
     expect(result.ok).toBe(true);
     const memory = await readFile(join(HOME, 'CLAUDE.md'), 'utf8');
     const mcp = await readFile(join(HOME, 'mcp.json'), 'utf8').catch(() => undefined);
     return { argv: started.command ?? [], memory, mcp };
   };
+
+  /** The servers the launch's MCP file holds, in file order. */
+  const toolsServers = (mcp: string | undefined): unknown[] =>
+    Object.values((JSON.parse(mcp ?? '{}') as { mcpServers: Record<string, unknown> }).mcpServers);
 
   for (const method of ['start', 'resume'] as const)
     test(`a claude_max login is launched (${method}) with the channel flag, the tools server on the MCP file and the instruction`, async () => {
@@ -2511,8 +2650,11 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
       const { argv, memory, mcp } = await launched({ parts });
 
       expect(argv.some(word => word.includes('development-channels'))).toBe(false);
-      expect(argv).not.toContain('--mcp-config');
-      expect(mcp).toBeUndefined();
+      // The tools server is there with no channel: the MCP file is named, and carries no channel marker.
+      expect(argv).toContain('--mcp-config');
+      expect(toolsServers(mcp)).toEqual([
+        { command: 'fy', args: ['mcp', 'serve'], env: { FY_TOKEN: '' }, type: 'stdio' },
+      ]);
       expect(memory).not.toContain('<channel source="ferretry">');
     }
   });
@@ -2521,7 +2663,9 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
     const { argv, memory, mcp } = await launched({ channels: false });
 
     expect(argv.some(word => word.includes('development-channels'))).toBe(false);
-    expect(mcp).toBeUndefined();
+    expect(toolsServers(mcp)).toEqual([
+      { command: 'fy', args: ['mcp', 'serve'], env: { FY_TOKEN: '' }, type: 'stdio' },
+    ]);
     expect(memory).not.toContain('<channel source="ferretry">');
   });
 
@@ -2552,5 +2696,220 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
 
     expect(await readFile(join(HOME, 'mcp.json'), 'utf8')).toContain('FERRETRY_CHANNEL');
     expect(await readFile(join(HOME, 'CLAUDE.md'), 'utf8')).toContain('<channel source="ferretry">');
+  });
+});
+
+/**
+ * P0: loading Ferretry's channel makes Claude Code ask "Loading development channels" on every launch, and only a first
+ * turn's delivery answered it, so a ferret started with no prompt (the app's New ferret) sat at that confirm with every
+ * message held behind it. The launch itself asks the runner to answer THAT confirm before the start is reported.
+ */
+describe('the development-channels confirm is answered by the launch (ClaudeHarness.start)', () => {
+  const launch = async (options: {
+    readonly channels: boolean;
+    readonly answer?: () => Promise<'answered' | 'absent'>;
+    readonly method?: 'start' | 'resume';
+  }) => {
+    const { harness } = build({
+      config: {
+        file: () => ({ searchPaths: [], permissionMode: 'auto', channels: options.channels }),
+        collection: () => new Map(),
+      },
+    });
+    const asked: Array<readonly [string, string | undefined]> = [];
+    const answering = {
+      ...(runner({}) as unknown as Record<string, unknown>),
+      answerDevChannels: async (handle: string, ferret?: string) => {
+        asked.push([handle, ferret]);
+        return await (options.answer ?? (async () => 'answered' as const))();
+      },
+    } as unknown as Runner;
+    const input = spec({ parts: [{ kind: 'account', organizationType: 'claude_max' }] });
+    const result =
+      options.method === 'resume'
+        ? await harness.resume(input, answering, { names: [] } as never, 'conv-resume')
+        : await harness.start(input, answering, { names: [] } as never);
+    return { result, asked };
+  };
+
+  for (const method of ['start', 'resume'] as const)
+    test(`a launch (${method}) that loads the channel asks the runner to answer the confirm on its own pane, once`, async () => {
+      const { result, asked } = await launch({ channels: true, method });
+
+      expect(result.ok).toBe(true);
+      expect(asked).toEqual([['%7', spec().ferret]]);
+    });
+
+  test('a launch with no channel never asks: there is no confirm to answer', async () => {
+    const { result, asked } = await launch({ channels: false });
+
+    expect(result.ok).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
+  test('a runner that cannot answer (the pane went, the bound passed) never fails the start', async () => {
+    const { result, asked } = await launch({
+      channels: true,
+      answer: async () => {
+        throw new Error('the ferret pane is no longer live');
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(asked).toHaveLength(1);
+  });
+});
+
+describe('ClaudeHarness replyDraft (reply streaming)', () => {
+  const RULE = '─'.repeat(100);
+  const screen = (...block: string[]) =>
+    ['❯ go', '', ...block, '', RULE, '❯ ', RULE, '  ⏸ manual mode on · esc to interrupt'].join('\n');
+  const pane = (text: string, more: Partial<RunnerReplyPane> = {}): RunnerReplyPane => ({
+    alive: true,
+    dead: false,
+    activeWork: true,
+    columns: 100,
+    screen: text,
+    ...more,
+  });
+  const user = (at: string) =>
+    JSON.stringify({ type: 'user', uuid: `u-${at}`, timestamp: at, message: { content: 'go' } });
+  const assistant = (at: string, text: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: `a-${at}`,
+      timestamp: at,
+      message: { content: [{ type: 'text', text }] },
+    });
+  const TRANSCRIPT = 'projects/-work/conv-1.jsonl';
+  const live = new AbortController().signal;
+
+  test('offers no draft without a pane to read, at an idle or dead pane, or for an aborted ask', async () => {
+    const without = build();
+    expect(await without.harness.replyDraft(FERRET, live)).toBeUndefined();
+    let shown: RunnerReplyPane | undefined = pane(screen('● hello'), { activeWork: false });
+    const { harness } = build({ replyPane: async () => shown });
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● hello'), { dead: true });
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● hello'), { alive: false });
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● hello'));
+    expect(await harness.replyDraft(FERRET, AbortSignal.abort())).toBeUndefined();
+    shown = undefined;
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane('no composer, no block');
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+  });
+
+  test('drafts the block the pane paints, under an id of the turn and the replies it already holds', async () => {
+    let shown = pane(screen('● Let me look around first.'));
+    const { harness, writeHome } = build({ replyPane: async () => shown });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    // No transcript yet: nothing proves a turn, so there is no id for the block and nothing to tell it from a landed one.
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    await writeHome(TRANSCRIPT, `${user('2026-12-17T10:00:00.000Z')}\n`);
+    expect(await harness.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:00:00.000Z:0',
+      turn: '2026-12-17T10:00:00.000Z',
+      text: 'Let me look around first.',
+    });
+    // The first block lands; the pane now paints the next one, which gets the next id.
+    await writeHome(
+      TRANSCRIPT,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', 'Let me look around first.')}\n`,
+    );
+    shown = pane(
+      screen(
+        '● Let me look around first.',
+        '',
+        '● Bash(ls)',
+        '  ⎿  (No output)',
+        '',
+        '● <voice>Found it.</voice>',
+        '',
+        '  Two files.',
+      ),
+    );
+    expect(await harness.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:00:00.000Z:1',
+      turn: '2026-12-17T10:00:00.000Z',
+      text: '<voice>Found it.</voice>\n\nTwo files.',
+    });
+  });
+
+  test('a block the transcript already opens has landed, even through the mask, and is not drafted again', async () => {
+    const { harness, writeHome } = build({
+      replyPane: async () => pane(screen('● the key is ******, noted', '', '  and more words')),
+    });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    await writeHome(
+      TRANSCRIPT,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', 'The key is SECRET, noted\n\nand more words')}\n`,
+    );
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+  });
+
+  test('reads the transcript again only when its stamp moved, and a transcript it cannot read is no proof', async () => {
+    const { harness, writeHome } = build({ replyPane: async () => pane(screen('● fresh words')) });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    await writeHome(TRANSCRIPT, `${user('2026-12-17T10:00:00.000Z')}\n`);
+    const first = await harness.replyDraft(FERRET, live);
+    expect(await harness.replyDraft(FERRET, live)).toEqual(first);
+    await writeHome(
+      TRANSCRIPT,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:05.000Z', 'fresh words')}\n`,
+    );
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    // A transcript whose newest window holds no user words (a long turn's start is behind the tail) names no turn: no draft,
+    // never a shared id nor the last landed block drafted again.
+    await writeHome(TRANSCRIPT, `${assistant('2026-12-17T10:00:05.000Z', 'something else')}\n`);
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+  });
+
+  test('a record the harness wrote (the summary after a mid-turn compaction, a meta record) is not a turn start', async () => {
+    const harnessUser = (at: string, flags: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'user',
+        uuid: `h-${at}`,
+        timestamp: at,
+        ...flags,
+        message: { content: 'This session is being continued from a previous conversation.' },
+      });
+    // The pane still paints the block that already landed (the screen is not repainted by a compaction).
+    const { harness, writeHome } = build({ replyPane: async () => pane(screen('● Let me look around first.')) });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    const landed = `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', 'Let me look around first.')}\n`;
+    await writeHome(TRANSCRIPT, landed);
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    for (const flags of [
+      { isCompactSummary: true },
+      { isMeta: true },
+      { isSidechain: true },
+      { isVisibleInTranscriptOnly: true },
+      { origin: { kind: 'task-notification' } },
+    ]) {
+      await writeHome(TRANSCRIPT, `${landed}${harnessUser('2026-12-17T10:00:05.000Z', flags)}\n`);
+      // Still the same turn and the same landed block: it is not drafted again.
+      expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    }
+    // The next block of the same turn is drafted under the turn's own id, with the landed count unchanged by the summary.
+    const { harness: next, writeHome: writeNext } = build({
+      replyPane: async () => pane(screen('● Two files found.')),
+    });
+    await next.start(spec(), runner({}), { names: [] } as never);
+    await writeNext(TRANSCRIPT, `${landed}${harnessUser('2026-12-17T10:00:05.000Z', { isCompactSummary: true })}\n`);
+    expect(await next.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:00:00.000Z:1',
+      turn: '2026-12-17T10:00:00.000Z',
+      text: 'Two files found.',
+    });
+    // A person's message after the compaction starts the next turn as ever.
+    await writeNext(TRANSCRIPT, `${landed}${user('2026-12-17T10:01:00.000Z')}\n`);
+    expect(await next.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:01:00.000Z:0',
+      turn: '2026-12-17T10:01:00.000Z',
+      text: 'Two files found.',
+    });
   });
 });

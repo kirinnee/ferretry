@@ -2,7 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { isSlotName } from '@ferretry/app';
 import { contributedSlots, panelsInSlot } from '@ferretry/app/testing';
 import { INPUT_CARD_CODES_SLOT, INPUT_SETTLED_SLOT } from '@ferretry/core-vault/contract';
-import { ACCESS_DEVICE_NOTE_SLOT, ACCOUNTS_CONTRIBUTED_SLOTS } from '../../../contract/index.ts';
+import {
+  ACCESS_DEVICE_NOTE_SLOT,
+  ACCOUNTS_CONTRIBUTED_SLOTS,
+  BROWSER_IDENTITY_ACCOUNTS_SLOT,
+} from '../../../contract/index.ts';
 
 describe('the slot Access’s Add device page offers under each device’s Revoke and Accounts fills', () => {
   test('Accounts writes the name Access owns, and puts its one panel there', () => {
@@ -10,6 +14,7 @@ describe('the slot Access’s Add device page offers under each device’s Revok
       ACCESS_DEVICE_NOTE_SLOT,
       INPUT_SETTLED_SLOT,
       INPUT_CARD_CODES_SLOT,
+      BROWSER_IDENTITY_ACCOUNTS_SLOT,
     ]);
     // The name Access's app half offers (its own test pins `DEVICE_NOTE_SLOT` to the same literal): a shell test may not
     // import a half, so the agreed name is written here too.
@@ -40,5 +45,17 @@ describe('the slot the Vault’s input card offers while it asks for a code, and
 
   test('Accounts places nothing else in any vault.* slot', () => {
     expect([...new Set(contributedSlots('vault.'))].sort()).toEqual(['vault.input-card-codes', 'vault.input-settled']);
+  });
+});
+
+describe('the slot Browsers offers under each identity, and Accounts fills', () => {
+  test('Accounts writes the name Browsers owns (its contract/slots.ts), and puts its one panel there', () => {
+    expect(BROWSER_IDENTITY_ACCOUNTS_SLOT).toBe('browsers.identity-accounts');
+    expect(isSlotName(BROWSER_IDENTITY_ACCOUNTS_SLOT)).toBe(true);
+    expect(panelsInSlot(BROWSER_IDENTITY_ACCOUNTS_SLOT)).toEqual(['accounts.identity-accounts']);
+  });
+
+  test('Accounts places no panel in any other browsers.* slot', () => {
+    expect(contributedSlots('browsers.')).toEqual(['browsers.identity-accounts']);
   });
 });

@@ -194,7 +194,7 @@ class FleetHomeReader implements RuntimeHomeReader {
         if (entry.size > limitBytes)
           throw unreadable(`${file} is larger than the ${limitBytes} bytes that may be read.`);
         // One byte more than the bound: a file that grew after the listing comes back longer and is refused, not cut short.
-        const bytes = await root.readBytes(fenced(root, file), limitBytes + 1);
+        const bytes = await root.readBytes(fenced(root, file), limitBytes + 1, { allowTruncated: true });
         if (bytes.length > limitBytes)
           throw unreadable(`${file} is larger than the ${limitBytes} bytes that may be read.`);
         return new TextDecoder().decode(bytes);
@@ -359,7 +359,7 @@ class FleetHomeReader implements RuntimeHomeReader {
           return { ok: false, reason: 'unreadable' };
         if (found.entry.size > maxBytes) return { ok: false, reason: 'too_big' };
         // One byte more than the bound, so a file that grew after the listing is told from one that fits.
-        const bytes = await folder.readBytes(fenced(folder, found.path), maxBytes + 1);
+        const bytes = await folder.readBytes(fenced(folder, found.path), maxBytes + 1, { allowTruncated: true });
         return bytes.length > maxBytes ? { ok: false, reason: 'too_big' } : { ok: true, bytes };
       });
     } catch {

@@ -3,27 +3,49 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   GIT_ACCOUNT_CODES,
-  GITHUB_API_QUERY,
-  GITHUB_API_RULES,
-  GITHUB_REVOKE_URL,
+  GIT_JOB_LOG_DEFAULT_BYTES,
+  GIT_JOB_LOG_MAX_BYTES,
+  GITHUB_TOKENS_URL,
   MAX_GH_OUTPUT_BYTES,
   type GitAccount,
   type GitAccountId,
   type GitAccountKeys,
   type GitAccountRemoved,
+  GitProviderSchema,
+  type GitPullEnqueue,
+  type GitPullMerge,
+  MergeMethodSchema,
+  type GitProvider,
   type GitApiAnswer,
   type GitApiCall,
+  type GitJobLog,
+  type GitJobRef,
   type GitRunResult,
   type GitRunSpec,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
+import { forgeFor } from '../forges/index.ts';
 import { checkGhArgs, scrubCut, scrubToken } from './gh-guard.ts';
+import { ENQUEUE_MUTATION, mergeMutation, mergeShaped } from './merge-shape.ts';
 import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
+import type { GhLaunch } from './gh-locator.ts';
+import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
+import { fitLeftOnProvider } from './left-on-provider.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+/** The provider an id names (`github-1` is GitHub's): all a stranded token has to say where it came from. */
+const providerOfId = (id: GitAccountId): GitProvider => {
+  const named = GitProviderSchema.safeParse(id.slice(0, id.indexOf('-')));
+  if (!named.success) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
+  return named.data;
+};
+
 export class GitAccountsService {
+  /** Accounts GitHub answered 401 to since they were last connected: read live, never stored. */
+  readonly #refused = new Set<GitAccountId>();
+
   constructor(
     private readonly book: AccountBook,
     private readonly http: GithubHttp,
@@ -31,14 +53,30 @@ export class GitAccountsService {
     private readonly scratch: ScratchPort,
     /** Tells the rest of the daemon an account is gone, once its token and record are. */
     private readonly removed: (id: GitAccountId) => unknown,
-    /** Runs once an account is on its way out, after its keys are off GitHub and before its token goes (B3: stops its agent, drops its private key). */
-    private readonly beforeForget: (id: GitAccountId) => Promise<void>,
-    /** The `gh` program to run with a token: an absolute path that is not in the state home (`gh-locator.ts`), or a refusal. */
-    private readonly ghProgram: () => Promise<string>,
+    /**
+     * Runs once an account is on its way out, before its token goes: stops its agents and signers, drops every private key, and
+     * deletes project registrations with the token, and answers titles still waiting for deletion in their durable records.
+     */
+    private readonly beforeForget: (id: GitAccountId) => Promise<readonly string[]>,
+    /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
+    private readonly ghProgram: () => Promise<GhLaunch>,
+    private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
   ) {}
 
-  list(): Promise<readonly GitAccount[]> {
-    return this.book.list();
+  async list(): Promise<readonly GitAccount[]> {
+    return (await this.book.list()).map(account =>
+      this.#refused.has(account.id) ? { ...account, needsReconnect: true as const } : account,
+    );
+  }
+
+  /** A new token or sign-in was stored for this account: forget that GitHub refused the old one. */
+  accepted(id: GitAccountId): void {
+    this.#refused.delete(id);
+  }
+
+  #noteStatus(id: GitAccountId, status: number): void {
+    if (status === 401) this.#refused.add(id);
+    else if (status < 400) this.#refused.delete(id);
   }
 
   find(id: GitAccountId): Promise<GitAccount | undefined> {
@@ -53,20 +91,115 @@ export class GitAccountsService {
     const at = call.path.search(/[?#]/u);
     const path = at < 0 ? call.path : call.path.slice(0, at);
     const query = at < 0 ? '' : call.path.slice(at);
-    const rules: readonly RegExp[] = GITHUB_API_RULES[call.method] ?? [];
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    const rules: readonly RegExp[] = forge.apiRules[call.method] ?? [];
     const plain = !path.includes('..') && !path.includes('//');
-    if (!plain || !rules.some(pattern => pattern.test(path)) || (query !== '' && !GITHUB_API_QUERY.test(query)))
+    if (!plain || !rules.some(pattern => pattern.test(path)) || (query !== '' && !forge.apiQuery.test(query)))
+      throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    // No merge, queued or not, goes through the generic seam: a merge is `mergePull`, the one PUT, and nothing else.
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(path);
+      } catch {
+        return path;
+      }
+    })();
+    if (
+      call.method !== 'GET' &&
+      (mergeShaped(decoded.replace(/^\//u, '')) ||
+        (path === '/graphql' && mergeMutation(JSON.stringify(call.body ?? ''))))
+    )
       throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
     if (call.body !== undefined && JSON.stringify(call.body).length > MAX_BODY_BYTES)
       throw new ApiError(413, 'that request body is too large', GIT_ACCOUNT_CODES.invalidRequest);
     const token = await this.#tokenOf(id);
     const response = await this.http.request({
       method: call.method,
-      url: `https://api.github.com${path}${query}`,
+      url: `${forge.apiBase}${path}${query}`,
       bearer: token,
       ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
       ...(call.body === undefined ? {} : { json: call.body }),
     });
+    this.#noteStatus(id, response.status);
+    return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /** A job's log (see `GitAccountsApi.jobLog`): the token reaches `api.github.com` only, never the blob host. */
+  async jobLog(id: GitAccountId, job: GitJobRef, options?: { readonly maxBytes?: number }): Promise<GitJobLog> {
+    const plain = /^[A-Za-z0-9._-]{1,100}$/u;
+    if (
+      !plain.test(job.owner) ||
+      !plain.test(job.repo) ||
+      job.owner === '..' ||
+      job.repo === '..' ||
+      !Number.isSafeInteger(job.jobId) ||
+      job.jobId < 1
+    )
+      throw new ApiError(403, 'that is not a job log Git accounts reads', GIT_ACCOUNT_CODES.invalidRequest);
+    const asked = options?.maxBytes ?? GIT_JOB_LOG_DEFAULT_BYTES;
+    const maxBytes = Math.min(
+      Math.max(Math.floor(Number.isFinite(asked) ? asked : GIT_JOB_LOG_DEFAULT_BYTES), 1024),
+      GIT_JOB_LOG_MAX_BYTES,
+    );
+    const token = await this.#tokenOf(id);
+    const answer = await this.http.logText({
+      url: `https://api.github.com/repos/${job.owner}/${job.repo}/actions/jobs/${job.jobId}/logs`,
+      bearer: token,
+      maxBytes,
+    });
+    this.#noteStatus(id, answer.status);
+    if (answer.status === 200 && answer.log !== undefined) return answer.log;
+    if (answer.status === 404 || answer.status === 410)
+      throw new ApiError(
+        404,
+        'GitHub has no log for that job (it may have expired)',
+        GIT_ACCOUNT_CODES.providerRefused,
+      );
+    if (answer.status === 401 || answer.status === 403)
+      throw new ApiError(403, 'GitHub would not show that log to this account', GIT_ACCOUNT_CODES.providerRefused);
+    throw new ApiError(502, 'GitHub could not give that log', GIT_ACCOUNT_CODES.providerRefused);
+  }
+
+  /** The one PUT there is: a pull request's merge. Owner, name and sha are checked here, so no other path can be built. */
+  async mergePull(id: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer> {
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    const named = /^[A-Za-z0-9._-]{1,100}$/u;
+    if (
+      !named.test(merge.owner) ||
+      !named.test(merge.name) ||
+      merge.owner === '.' ||
+      merge.owner === '..' ||
+      merge.name === '.' ||
+      merge.name === '..' ||
+      !Number.isSafeInteger(merge.number) ||
+      merge.number < 1 ||
+      !/^[0-9a-f]{7,64}$/u.test(merge.sha) ||
+      !MergeMethodSchema.safeParse(merge.method).success
+    )
+      throw new ApiError(403, 'that is not a merge Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const token = await this.#tokenOf(id);
+    const response = await this.http.request({
+      method: 'PUT',
+      url: `${forge.apiBase}/repos/${merge.owner}/${merge.name}/pulls/${merge.number}/merge`,
+      bearer: token,
+      json: { merge_method: merge.method, sha: merge.sha },
+    });
+    return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /** The one GraphQL write there is: joining a merge queue. The mutation text is fixed here; only the id and the head vary. */
+  async enqueuePull(id: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer> {
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    if (!/^[A-Za-z0-9_=-]{4,100}$/u.test(enqueue.pullRequestId) || !/^[0-9a-f]{7,64}$/u.test(enqueue.sha))
+      throw new ApiError(403, 'that is not a queue join Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const token = await this.#tokenOf(id);
+    const response = await this.http.request({
+      method: 'POST',
+      url: `${forge.apiBase}/graphql`,
+      bearer: token,
+      json: { query: ENQUEUE_MUTATION, variables: { id: enqueue.pullRequestId, sha: enqueue.sha } },
+    });
+    this.#noteStatus(id, response.status);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
@@ -80,22 +213,48 @@ export class GitAccountsService {
    * was cut ends with `[output cut]` and loses any tail that could be the start of a token.
    */
   async run(id: GitAccountId, spec: GitRunSpec): Promise<GitRunResult> {
+    return this.#run(id, spec);
+  }
+
+  /** Local documentation needs neither an account nor a token. */
+  async help(args: readonly string[]): Promise<GitRunResult> {
+    if (ghHelpArgs(args) === undefined)
+      throw new ApiError(403, 'Only gh help or --version runs without an account.', GIT_ACCOUNT_CODES.invalidRequest);
+    return this.#run(undefined, { program: 'gh', args });
+  }
+
+  async #run(id: GitAccountId | undefined, spec: GitRunSpec): Promise<GitRunResult> {
     if (spec.program !== 'gh')
       throw new ApiError(403, 'only gh runs with an account', GIT_ACCOUNT_CODES.invalidRequest);
-    checkGhArgs(spec.args);
+    const help = ghHelpArgs(spec.args);
+    const { argv, filter } = splitGhFormat(help ?? spec.args);
+    if (help === undefined) checkGhArgs(argv);
     // Which program runs is settled BEFORE the token is read: a `gh` that cannot be trusted never sees one.
-    const program = await this.ghProgram();
-    const token = await this.#tokenOf(id);
+    const launch = await this.ghProgram();
+    const { program, path, verify } = launch;
+    const formatter = filter === undefined ? undefined : await launch.formatter();
+    const token = help !== undefined || id === undefined ? undefined : await this.#tokenOf(id);
     const timeout = milliseconds(Math.min(Math.max(spec.timeoutMs ?? 60_000, 1_000), 300_000));
     const folder = await this.scratch.open();
     try {
+      // `GIT_CEILING_DIRECTORIES` is a colon-separated list and has no way to escape a `:`: a scratch parent holding one
+      // would be cut in two and the fence lost. Refuse BEFORE a child that holds the token is started.
+      const ceiling = folder.path.slice(0, folder.path.lastIndexOf('/')) || '/';
+      if (ceiling.includes(':'))
+        throw new ApiError(
+          503,
+          "gh cannot run here: the daemon's scratch folder is under a path with a ':' in it; set TMPDIR to one without",
+          GIT_ACCOUNT_CODES.scratchUnusable,
+        );
       await folder.makeDirectory('home');
       await folder.makeDirectory('home/config');
       await folder.writeFile('refuse', '#!/bin/sh\nexit 1\n', 0o700);
       const home = `${folder.path}/home`;
       const refuse = `${folder.path}/refuse`;
       const env: Record<string, string> = {
-        GH_TOKEN: token,
+        // Fixed system folders, independent of the daemon's or pane's search path.
+        PATH: path,
+        ...(token === undefined ? {} : { GH_TOKEN: token }),
         GH_HOST: 'github.com',
         GH_CONFIG_DIR: `${home}/config`,
         HOME: home,
@@ -120,9 +279,18 @@ export class GitAccountsService {
         GH_SPINNER_DISABLED: '1',
         GIT_TERMINAL_PROMPT: '0',
         GIT_CONFIG_NOSYSTEM: '1',
+        // `git` (a `pr merge --delete-branch` may start one) looks upward for a repository: stop at this scratch
+        // folder, so a `.git` in a parent folder is never found.
+        GIT_CEILING_DIRECTORIES: ceiling,
         NO_COLOR: '1',
       };
-      const result = await this.spawn.runBytes(program, [...spec.args], {
+      if (!(await verify()))
+        throw new ApiError(
+          403,
+          'GitHub client unavailable: gh or git changed since selection.',
+          GIT_ACCOUNT_CODES.invalidRequest,
+        );
+      const result = await this.spawn.runBytes(program, [...argv], {
         env,
         sealed: true,
         timeout,
@@ -130,7 +298,54 @@ export class GitAccountsService {
         maxStdoutBytes: MAX_GH_OUTPUT_BYTES,
         maxStderrBytes: MAX_GH_OUTPUT_BYTES,
       });
-      const scrub = (text: string, cut: boolean) => (cut ? scrubCut(text, token) : scrubToken(text, token));
+      const scrub = (text: string, cut: boolean) => (cut ? scrubCut(text, token ?? '') : scrubToken(text, token ?? ''));
+      if (result.exitCode === 0 && result.stdoutTruncated && filter !== undefined)
+        throw new ApiError(
+          403,
+          'GitHub JSON output is too large to filter: narrow the request and try again.',
+          GIT_ACCOUNT_CODES.invalidRequest,
+        );
+      if (result.exitCode === 0 && !result.stdoutTruncated && formatter !== undefined && filter !== undefined) {
+        if (!(await formatter.verify()))
+          throw new ApiError(
+            403,
+            'GitHub formatter unavailable: formatter changed since selection.',
+            GIT_ACCOUNT_CODES.invalidRequest,
+          );
+        // A separate empty cwd and explicit library path close both formatters' default module search paths.
+        const evaluator = await this.scratch.open();
+        try {
+          const formatted = await this.spawn.runBytes(formatter.program, ['-L', evaluator.path, '-r', '--', filter], {
+            env: {},
+            inheritEnv: false,
+            stdin: scrub(new TextDecoder().decode(result.stdout), false),
+            cwd: evaluator.path,
+            timeout,
+            maxStdoutBytes: MAX_GH_OUTPUT_BYTES,
+            maxStderrBytes: MAX_GH_OUTPUT_BYTES,
+          });
+          const joined =
+            scrub(result.stderr, result.stderrTruncated) + scrub(formatted.stderr, formatted.stderrTruncated);
+          const stderrBytes = new TextEncoder().encode(joined);
+          // Reserve the cut note and drop an incomplete UTF-8 character or token at the new boundary.
+          const stderr =
+            stderrBytes.byteLength > MAX_GH_OUTPUT_BYTES
+              ? scrubCut(
+                  new TextDecoder().decode(stderrBytes.subarray(0, MAX_GH_OUTPUT_BYTES - scrubCut('', '').length), {
+                    stream: true,
+                  }),
+                  token ?? '',
+                )
+              : joined;
+          return {
+            exitCode: formatted.exitCode < 0 ? null : formatted.exitCode,
+            stdout: scrub(new TextDecoder().decode(formatted.stdout), formatted.stdoutTruncated),
+            stderr,
+          };
+        } finally {
+          await evaluator.close().catch(() => undefined);
+        }
+      }
       return {
         // `runBytes` answers -1 for a child it had to kill (or one a signal ended): no exit code of its own.
         exitCode: result.exitCode < 0 ? null : result.exitCode,
@@ -147,26 +362,42 @@ export class GitAccountsService {
    * then the record. A key GitHub will not delete is named in the answer for the person to remove there; it does not
    * keep the account connected. Revoking the app's grant needs the client secret we deliberately do not have.
    */
-  async remove(id: GitAccountId): Promise<GitAccountRemoved> {
+  remove(id: GitAccountId): Promise<GitAccountRemoved> {
+    return this.exclusive(id, () => this.#removeLocked(id));
+  }
+
+  async #removeLocked(id: GitAccountId): Promise<GitAccountRemoved> {
+    // Storage reads can fail too: first close every local capability, independently of metadata/token availability.
+    const projectKeys = await this.beforeForget(id);
     const account = await this.book.find(id);
     if (account === undefined) {
       // A token with no record (a connect whose record never landed) must still be removable, or it is stranded.
       if ((await this.book.token(id)) === undefined)
         throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
-      await this.beforeForget(id);
       await this.book.forget(id);
       await this.removed(id);
-      return { id, removed: true, keysLeftOnProvider: [], revokeAt: GITHUB_REVOKE_URL };
+      return {
+        id,
+        removed: true,
+        keysLeftOnProvider: fitLeftOnProvider(projectKeys),
+        gpgUploadsToCheck: [],
+        revokeAt: forgeFor(providerOfId(id)).revokeUrl,
+      };
     }
-    const left: string[] = [];
+    const left: string[] = [...projectKeys];
+    this.#refused.delete(id);
+    const gpgUploadsToCheck: string[] = [];
+    const forge = forgeFor(account.provider);
+    const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
+    // Stop local signing before remote I/O. The lock keeps the snapshot and the capability consistent with creates.
     const token = await this.book.token(id);
-    const registered = [
-      { key: account.keys.ssh, base: '/user/keys' },
-      { key: account.keys.signing, base: '/user/ssh_signing_keys' },
-    ];
     for (const { key, base } of registered) {
-      // A key the person already had (`source: own`) was never ours to delete.
-      if (key === undefined || key.source === 'own' || key.githubKeyId === undefined) continue;
+      if (key === undefined) continue;
+      if (key.hostKeyId === undefined) {
+        if (key.registrationPending === true && key.openpgpFingerprint !== undefined)
+          gpgUploadsToCheck.push(key.openpgpFingerprint);
+        continue;
+      }
       if (token === undefined) {
         left.push(key.title);
         continue;
@@ -174,7 +405,7 @@ export class GitAccountsService {
       try {
         const answer = await this.http.request({
           method: 'DELETE',
-          url: `https://api.github.com${base}/${key.githubKeyId}`,
+          url: `${forge.apiBase}${base}/${key.hostKeyId}`,
           bearer: token,
         });
         if (answer.status !== 204 && answer.status !== 404) left.push(key.title);
@@ -182,15 +413,27 @@ export class GitAccountsService {
         left.push(key.title);
       }
     }
-    await this.beforeForget(id);
     await this.book.forget(id);
     await this.removed(id);
-    return { id, removed: true, keysLeftOnProvider: left, revokeAt: GITHUB_REVOKE_URL };
+    return {
+      id,
+      removed: true,
+      keysLeftOnProvider: fitLeftOnProvider(left),
+      gpgUploadsToCheck,
+      // A token has no revoke call Ferretry may make (and the OAuth app one is not it): point at the token list.
+      revokeAt: account.connectedBy === 'token' ? GITHUB_TOKENS_URL : forge.revokeUrl,
+      ...(account.connectedBy === undefined ? {} : { connectedBy: account.connectedBy }),
+    };
+  }
+
+  async #accountOf(id: GitAccountId): Promise<GitAccount> {
+    const account = await this.book.find(id);
+    if (account === undefined) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
+    return account;
   }
 
   async #tokenOf(id: GitAccountId): Promise<string> {
-    if ((await this.book.find(id)) === undefined)
-      throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
+    await this.#accountOf(id);
     const token = await this.book.token(id);
     if (token === undefined)
       throw new ApiError(

@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../support/asks.ts';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
@@ -28,7 +28,7 @@ async function sweepWith(runtimes: (() => RuntimesApi | undefined) | undefined):
     kernel: fake.kernel,
     ferrets,
     conversation: fakeConversation(),
-    asks: new FakeAsks(),
+    asks: fakeAsks(),
     usage: () => undefined,
     board: () => undefined,
     ...(runtimes === undefined ? {} : { runtimes }),

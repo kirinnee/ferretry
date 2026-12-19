@@ -150,6 +150,21 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('rule-suspended'), rule: SignInRuleIdSchema }),
   z.strictObject({ kind: z.literal('phone-approval'), id: PhoneApprovalIdSchema }),
   z.strictObject({ kind: z.literal('recipe-proposal'), signIn: SignInIdSchema, proposal: LoginRecipeProposalIdSchema }),
+  /** A forgotten account<->identity link a fresh fill would have restored: yes links it again, no keeps it forgotten. */
+  z.strictObject({
+    kind: z.literal('identity-relink'),
+    signIn: SignInIdSchema,
+    identity: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
+  }),
+  /**
+   * ONE approval for a whole sign-in chain, asked under the chain's ROOT (W1-6): the profile and the root sign-in. The
+   * children it covers never raise their own, and a root that expired is one ask however many sites hang off it.
+   */
+  z.strictObject({
+    kind: z.literal('sign-in-chain'),
+    profile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
+    root: SignInIdSchema,
+  }),
   /** A staged 2FA seed waiting for the owner's passkey (S101): the stage alone, never the account. */
   z.strictObject({ kind: z.literal('two-factor-seed'), stage: TwoFactorStageIdSchema }),
 ]);

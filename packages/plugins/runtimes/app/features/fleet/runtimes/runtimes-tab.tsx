@@ -12,25 +12,33 @@
 
 import { Loading } from '@ferretry/app/ui';
 import { daemonHomeHref } from '@ferretry/app';
-import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
+import {
+  type MachineView,
+  type RuntimeView,
+  profileDisplayName,
+  runtimeAccounts,
+  runtimeDisplayName,
+  terminalSignInWords,
+} from '../../../../contract/index.ts';
 import { ChevronLeft, ChevronRight, Lock, Plus, TriangleAlert } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { cn } from '../../../ui.ts';
 import { Badge, Button } from '../../../ui.ts';
-import { HARNESS_NAMES } from '../components/component-model.ts';
+
 import { credentialEmail } from '../../../lib/logins-view.ts';
 import { conversationsHref } from '../../../lib/conversations-link.ts';
 import { type MoveFerret, moveFerretWith } from '../../../lib/move-ferret.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, useAccountChanges } from '../shell/apply-change-panel.tsx';
 import { DisableSwitch, type DisableSwitchParts } from '../shell/disable-switch.tsx';
-import { currentDaemon, followInApp, harnessHref, tabHref } from '../shell/machine-route.ts';
+import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
 import type { MachineTabProps } from '../shell/machine-tab.ts';
 import { skippedItems } from '../shell/skipped-model.ts';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
+import { InstallHarness, type InstallHarnessProps } from './install-harness.tsx';
 import { isDefaultRuntime } from './default-runtime-model.ts';
-import { type MachineData, machineDetailHash, useMachineData, useMachineDetail } from './machine-data.ts';
+import { addRuntimeOf, type MachineData, machineDetailHash, useMachineData, useMachineDetail } from './machine-data.ts';
 import {
   RemoveRuntimeDialog,
   RenameRuntimeDialog,
@@ -47,7 +55,9 @@ import {
   runtimeDefaultModel,
   runtimeProfileLine,
 } from './runtimes-model.ts';
+import { RepliesSection } from './replies-section.tsx';
 import { SkippedLine } from './skipped-line.tsx';
+import { harnessName } from '../../../../contract/harness-words.ts';
 
 /** The status shape a runtime shows: its login's. */
 const runtimeWord = (runtime: RuntimeView) => runtime.credential.status ?? 'checking';
@@ -66,19 +76,18 @@ const loginLine = (runtime: RuntimeView, data: MachineData): string => {
 export const launchHref = (daemon: string | null, wrapper: string): string =>
   `${daemon === null ? '' : daemonHomeHref(daemon)}/new?agent=${encodeURIComponent(wrapper)}`;
 
-function MissingHarness({ runtime }: { readonly runtime: RuntimeView }) {
+/** What the Install of a missing tool needs: the machine's client, and what to do once it is installed. */
+type InstallHere = Pick<InstallHarnessProps, 'client' | 'onInstalled'>;
+
+function MissingHarness({ runtime, install }: { readonly runtime: RuntimeView; readonly install: InstallHere }) {
   return (
-    <p className="m-0 flex flex-wrap items-center gap-1 text-cell text-warn" data-runtime-missing-harness="">
-      <TriangleAlert size={14} aria-hidden="true" />
-      <span>{HARNESS_NAMES[runtime.harness]} isn’t installed here</span> ·{' '}
-      <a
-        href={harnessHref(currentDaemon(), runtime.harness)}
-        onClick={followInApp}
-        className="font-semibold text-accent underline"
-      >
-        Install
-      </a>
-    </p>
+    <div className="flex min-w-0 flex-col gap-2">
+      <p className="m-0 flex flex-wrap items-center gap-1 text-cell text-warn" data-runtime-missing-harness="">
+        <TriangleAlert size={14} aria-hidden="true" />
+        <span>{harnessName(runtime.harness)} isn’t installed here</span> ·{' '}
+        <InstallHarness {...install} harness={runtime.harness} label={harnessName(runtime.harness)} />
+      </p>
+    </div>
   );
 }
 
@@ -103,6 +112,7 @@ interface RuntimePageProps {
   readonly onAct: (act: RuntimeAct) => void;
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
+  readonly install: InstallHere;
 }
 
 /** A card's second and later lines start under the name: the status glyph's width (w-4) plus the gap (gap-2). */
@@ -158,6 +168,7 @@ function RuntimePage({
   onAct,
   changes,
   reload,
+  install,
 }: RuntimePageProps) {
   const installed = harnessInstalled(machine, runtime.harness);
   const word = runtimeWord(runtime);
@@ -165,6 +176,8 @@ function RuntimePage({
   const layers = profile === undefined ? [] : layerRows(profile, data.components, runtime.harness);
   const models = modelRows(runtime);
   const canLaunch = online && runtime.launch.available;
+  const signInWords = terminalSignInWords(runtime.credential.store, word);
+  const shownName = runtimeDisplayName(runtime, data.runtimes.runtimes, runtimeAccounts(data.credentials.logins));
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtime-page={runtime.name}>
       <div>
@@ -179,11 +192,17 @@ function RuntimePage({
           <ChevronLeft size={16} aria-hidden="true" />
           Runtimes
         </Button>
-        <h3 className="m-0 mt-2 break-all font-mono text-title font-semibold text-fg">{runtime.name}</h3>
+        <h3 className="m-0 mt-2 break-words text-title font-semibold text-fg" data-runtime-title="">
+          {shownName}
+        </h3>
         <p className="m-0 mt-1 flex items-center gap-2 text-cell text-muted">
-          <AccountStatus word={word} showLabel />
-          {runtime.agent ? <span>· Agent runtime</span> : null}
+          <AccountStatus word={word} showLabel {...(signInWords === undefined ? {} : { label: signInWords })} />
         </p>
+        {shownName === runtime.name ? null : (
+          <p className="m-0 mt-1 text-meta text-muted" data-runtime-stored-name="">
+            Command name: <span className="font-mono break-all">{runtime.name}</span>
+          </p>
+        )}
         <div className="mt-3 flex flex-col gap-1">
           <RuntimeActionButtons
             runtime={runtime}
@@ -205,15 +224,14 @@ function RuntimePage({
 
       {installed ? null : (
         <div role="status" className="kt-panel flex flex-col gap-1 p-panel" data-runtime-note="missing">
-          <p className="m-0 text-row font-semibold text-fg">{HARNESS_NAMES[runtime.harness]} isn’t installed here</p>
+          <p className="m-0 text-row font-semibold text-fg">{harnessName(runtime.harness)} isn’t installed here</p>
           <p className="m-0 text-cell text-muted">Install it on {machineName} to launch this runtime.</p>
-          <a
-            href={harnessHref(currentDaemon(), runtime.harness)}
-            onClick={followInApp}
-            className="text-cell font-semibold text-accent underline"
-          >
-            Install {HARNESS_NAMES[runtime.harness]}
-          </a>
+          <InstallHarness
+            {...install}
+            harness={runtime.harness}
+            label={harnessName(runtime.harness)}
+            className="w-fit cursor-pointer border-0 bg-transparent p-0 text-cell font-semibold text-accent underline"
+          />
         </div>
       )}
       {word === 'needs_sign_in' ? (
@@ -248,10 +266,10 @@ function RuntimePage({
           className="kt-panel flex min-h-control min-w-0 items-center gap-3 p-panel no-underline hover:border-accent hover:no-underline"
           data-runtime-credential={runtime.credential.id}
         >
-          <AccountStatus word={word} />
+          <AccountStatus word={word} {...(signInWords === undefined ? {} : { label: signInWords })} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate font-mono text-row text-fg">{loginLine(runtime, data)}</span>
-            <span className="text-cell text-muted">{HARNESS_NAMES[runtime.harness]}</span>
+            <span className="text-cell text-muted">{harnessName(runtime.harness)}</span>
           </span>
           <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
         </a>
@@ -265,7 +283,7 @@ function RuntimePage({
           data-runtime-profile={runtime.profile}
         >
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-row font-semibold text-fg">{runtime.profile}</span>
+            <span className="truncate text-row font-semibold text-fg">{profileDisplayName(runtime.profile)}</span>
             <span className="text-cell text-muted">{runtimeProfileLine(runtime, profile)}</span>
           </span>
           <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
@@ -288,7 +306,7 @@ function RuntimePage({
                     <span className="break-words text-cell font-semibold text-fg">{layer.title}</span>
                     {layer.notes.length === 0 && !layer.skipped ? null : (
                       <span className="flex flex-wrap gap-1">
-                        {layer.skipped ? <Badge>Skipped on {HARNESS_NAMES[runtime.harness]}</Badge> : null}
+                        {layer.skipped ? <Badge>Skipped on {harnessName(runtime.harness)}</Badge> : null}
                         {layer.notes.map(note => (
                           <Badge
                             key={note}
@@ -314,9 +332,9 @@ function RuntimePage({
             {models.map(model => (
               <li key={model.id} className="flex min-w-0 items-center justify-between gap-2 text-cell">
                 {model.available ? (
-                  <span className="min-w-0 truncate text-fg">{model.id}</span>
+                  <span className="min-w-0 truncate text-fg">{model.name}</span>
                 ) : (
-                  <s className="min-w-0 truncate text-muted">{model.id}</s>
+                  <s className="min-w-0 truncate text-muted">{model.name}</s>
                 )}
                 <span className={model.available ? 'text-muted' : 'text-err'}>
                   {model.available ? (model.isDefault ? 'Default' : '') : 'Not available on this login'}
@@ -330,6 +348,12 @@ function RuntimePage({
         </p>
       </Section>
 
+      {runtime.channel === undefined ? null : (
+        <Section title="Replies">
+          <RepliesSection runtime={runtime} online={online} changes={changes} reload={reload} />
+        </Section>
+      )}
+
       {runtime.fixedLayer === undefined ? null : (
         <Section
           title={
@@ -340,8 +364,8 @@ function RuntimePage({
         >
           <div data-runtime-fixed-layer="" className="flex flex-col gap-2">
             <p className="m-0 text-cell leading-base text-fg">
-              Ferretry launches <span className="font-mono">{runtime.name}</span> as an agent, so it adds a locked layer
-              last. You can’t edit it here.
+              When Ferretry launches <span className="font-mono">{runtime.name}</span> it adds a locked layer last. You
+              can’t edit it here.
             </p>
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
               {runtime.fixedLayer.entries.map(entry => (
@@ -379,11 +403,11 @@ function RuntimePage({
             data-variant="primary"
             data-runtime-launch=""
           >
-            {launchLabel(runtime, machineName, online)}
+            {launchLabel(runtime, machineName, online, shownName)}
           </a>
         ) : (
           <Button type="button" variant="primary" className="w-full" disabled data-runtime-launch="">
-            {launchLabel(runtime, machineName, online)}
+            {launchLabel(runtime, machineName, online, shownName)}
           </Button>
         )}
       </div>
@@ -402,6 +426,7 @@ function RuntimeRow({
   onMakeDefault,
   changes,
   reload,
+  install,
 }: {
   readonly runtime: RuntimeView;
   readonly data: MachineData;
@@ -414,13 +439,12 @@ function RuntimeRow({
   readonly onMakeDefault?: (name: string) => void;
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
+  readonly install: InstallHere;
 }) {
   const showMakeDefault =
-    onMakeDefault !== undefined &&
-    runtime.agent &&
-    runtime.disabled === undefined &&
-    !isDefaultRuntime(machine, runtime);
-  const detailsLine = `${loginLine(runtime, data)} · ${runtime.profile} profile · ${runtimeDefaultModel(runtime)}`;
+    onMakeDefault !== undefined && runtime.disabled === undefined && !isDefaultRuntime(machine, runtime);
+  const rowWords = terminalSignInWords(runtime.credential.store, runtimeWord(runtime));
+  const detailsLine = `${loginLine(runtime, data)} · ${profileDisplayName(runtime.profile)} profile · ${runtimeDefaultModel(runtime)}`;
   return (
     <div className="flex flex-col gap-1">
       <div
@@ -441,33 +465,32 @@ function RuntimeRow({
               <div className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <a
                   href={machineDetailHash(machineName, 'runtimes', runtime.name)}
-                  className="flex min-h-control min-w-[min(11rem,100%)] flex-1 items-start gap-2 py-1 text-left no-underline after:absolute after:inset-0 after:content-[''] hover:no-underline"
+                  className="flex min-h-control basis-[min(18rem,100%)] grow items-start gap-2 py-1 text-left no-underline after:absolute after:inset-0 after:content-[''] hover:no-underline"
                   data-runtime-row={runtime.name}
                 >
+                  {/* A hollow ring alone says nothing: a runtime that needs sign-in says so in words, on the row. */}
                   <AccountStatus
                     word={runtimeWord(runtime)}
-                    className="min-h-[calc(var(--control-h)-0.5rem)] w-4 shrink-0 justify-center"
+                    {...(rowWords === undefined ? {} : { label: rowWords })}
+                    {...(runtimeWord(runtime) === 'needs_sign_in' ? { showLabel: true } : {})}
+                    className={`min-h-[calc(var(--control-h)-0.5rem)] shrink-0 ${runtimeWord(runtime) === 'needs_sign_in' ? 'items-start py-1 text-meta text-err' : 'w-4 justify-center'}`}
                   />
                   <span
                     className="flex min-h-[calc(var(--control-h)-0.5rem)] min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1"
                     data-runtime-name-row=""
                   >
                     <span
-                      className="max-w-full shrink-0 break-words font-mono text-row font-semibold text-fg"
+                      className="max-w-full shrink-0 break-words text-row font-semibold text-fg"
                       data-runtime-name=""
+                      title={runtime.name}
                     >
-                      {runtime.name}
+                      {runtimeDisplayName(runtime, data.runtimes.runtimes, runtimeAccounts(data.credentials.logins))}
                     </span>
                     {isDefaultRuntime(machine, runtime) ? (
                       <Badge tone="ok" className="shrink-0" data-runtime-default-badge="">
                         Default
                       </Badge>
                     ) : null}
-                    {runtime.agent ? null : (
-                      <Badge className="shrink-0" data-runtime-kind-badge="">
-                        Not agent
-                      </Badge>
-                    )}
                   </span>
                 </a>
                 <span className="ml-auto flex items-center gap-2">
@@ -486,8 +509,8 @@ function RuntimeRow({
                 title={detailsLine}
                 data-runtime-details=""
               >
-                <span className="font-mono">{loginLine(runtime, data)}</span> · {runtime.profile} profile ·{' '}
-                {runtimeDefaultModel(runtime)}
+                <span className="font-mono">{loginLine(runtime, data)}</span> · {profileDisplayName(runtime.profile)}{' '}
+                profile · {runtimeDefaultModel(runtime)}
               </span>
               {details}
             </>
@@ -495,7 +518,7 @@ function RuntimeRow({
         </RuntimeSwitch>
         <SkippedLine name={runtime.name} items={skippedItems(runtime)} className={ROW_INDENT} />
       </div>
-      {harnessInstalled(machine, runtime.harness) ? null : <MissingHarness runtime={runtime} />}
+      {harnessInstalled(machine, runtime.harness) ? null : <MissingHarness runtime={runtime} install={install} />}
     </div>
   );
 }
@@ -529,8 +552,19 @@ export function RuntimesTab({
   const moveFerret = useMemo(() => suppliedMove ?? moveFerretWith(client), [suppliedMove, client]);
   const { state, data, reload } = useMachineData(client);
   const changes = useAccountChanges({ client });
+  // The Install of a missing tool: afterwards the machine and the runtimes are read again, so the "isn’t installed" notes go.
+  const install: InstallHere = {
+    client,
+    onInstalled: () => {
+      (onRefresh ?? onRetry)();
+      void reload();
+    },
+  };
   const [detail, openDetail] = useMachineDetail(machineName, 'runtimes');
-  const [adding, setAdding] = useState(false);
+  const [addingByHand, setAdding] = useState(false);
+  // A link to `add:<tool>` opens the add form with that tool picked (Add a login leads here for a tool with no login).
+  const addFor = addRuntimeOf(detail);
+  const adding = addingByHand || addFor !== undefined;
   const [act, setAct] = useState<RuntimeAct | null>(null);
   const [pickedDefault, setPickedDefault] = useState<string | null>(null);
   const defaultRef = useRef<HTMLDivElement | null>(null);
@@ -548,10 +582,11 @@ export function RuntimesTab({
       <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-not-set-up="">
         <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
         <p className="m-0 text-cell leading-base text-muted">
-          Finish setting it up above to bring in your Claude Code and Codex setup, or add a runtime yourself.
+          Finish setting it up above to bring in your Claude Code and Codex setup. Every ready login gets a runtime by
+          itself.
         </p>
         <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-          Add a runtime
+          Advanced: add a runtime
         </Button>
       </div>
     );
@@ -574,6 +609,7 @@ export function RuntimesTab({
         machine={machine}
         machineName={machineName}
         online={online}
+        {...(addFor === undefined ? {} : { tool: addFor })}
         {...(pollMs === undefined ? {} : { pollMs })}
         onFinish={open => {
           setAdding(false);
@@ -593,6 +629,7 @@ export function RuntimesTab({
       <RenameRuntimeDialog
         runtime={acting}
         runtimes={data.runtimes.runtimes}
+        accounts={runtimeAccounts(data.credentials.logins)}
         machineName={machineName}
         changes={changes}
         onClose={() => setAct(null)}
@@ -607,6 +644,7 @@ export function RuntimesTab({
       <RemoveRuntimeDialog
         runtime={acting}
         runtimes={data.runtimes.runtimes}
+        accounts={runtimeAccounts(data.credentials.logins)}
         machine={machine}
         machineName={machineName}
         changes={changes}
@@ -636,6 +674,7 @@ export function RuntimesTab({
           onAct={open}
           changes={changes}
           reload={reload}
+          install={install}
         />
         {dialog}
       </>
@@ -664,10 +703,10 @@ export function RuntimesTab({
         <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-empty="">
           <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
           <p className="m-0 text-cell leading-base text-muted">
-            A runtime is a login plus a profile. It’s the thing you launch.
+            Add a login and its runtime appears here by itself. Or build one by hand under Advanced.
           </p>
           <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-            Add your first runtime
+            Advanced: add a runtime
           </Button>
         </div>
       ) : (
@@ -678,6 +717,7 @@ export function RuntimesTab({
                 machine={machine}
                 machineName={machineName}
                 runtimes={runtimes}
+                accounts={runtimeAccounts(data.credentials.logins)}
                 changes={changes}
                 picked={pickedDefault}
                 onPick={setPickedDefault}
@@ -693,9 +733,9 @@ export function RuntimesTab({
               {runtimes.length} {runtimes.length === 1 ? 'runtime' : 'runtimes'} on {machineName}
             </p>
             <span className="flex flex-wrap gap-2">
-              <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
+              <Button type="button" variant="ghost" data-add-runtime="" onClick={start}>
                 <Plus size={16} aria-hidden="true" />
-                Add runtime
+                Advanced
               </Button>
               <a
                 className="inline-flex min-h-control items-center text-cell font-semibold text-accent underline"
@@ -721,6 +761,7 @@ export function RuntimesTab({
                   {...(machine === null ? {} : { onMakeDefault: makeDefault })}
                   changes={changes}
                   reload={reload}
+                  install={install}
                 />
               </li>
             ))}

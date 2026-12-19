@@ -211,7 +211,16 @@ test('a sitrep carries the ferret, every source’s lines in order, and the ids 
     { lines: async () => [{ kind: 'doing', text: 'reading the brief' }] },
     { lines: async () => [{ kind: 'note', text: 'waiting on review' }] },
   ];
-  f.ports.asks = { open: async () => [{ id: 'A3' }, { id: 'A9' }] as never };
+  f.ports.asks = {
+    find: async () => ({
+      v: 1,
+      entity: 'ask',
+      rows: [{ id: 'A3' }, { id: 'A9' }] as never,
+      next: null,
+      version: 1,
+      indexedAt: '',
+    }),
+  };
 
   const sitrep = await f.service.sitrep(f.id);
 
@@ -234,7 +243,7 @@ test('a sitrep still answers when a source or the asks cannot be read: that part
     { lines: async () => [{ kind: 'note', text: 'still here' }] },
   ];
   f.ports.asks = {
-    open: async () => {
+    find: async () => {
       throw new Error('asks is down');
     },
   };

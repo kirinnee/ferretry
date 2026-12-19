@@ -16,3 +16,22 @@ export function linkStoreSiteProblem(address: string): string | null {
   if (url.protocol === 'http:' && isLoopbackHost(url.hostname)) return null;
   return linkStoreOriginProblem(url.origin);
 }
+
+/**
+ * The hosts the link-store network resolver answers: the configured store, the directory origin (when Connections is
+ * on) and every remembered link's store origin. An address that is not a link store answers nothing, so a bad setting
+ * never widens the gate. Each host keeps its port (`host`), matching what `kernel.fetch` checks.
+ */
+export function linkStoreHosts(sources: {
+  readonly configured: string | undefined;
+  readonly directory: string | undefined;
+  readonly remembered: readonly string[];
+}): readonly string[] {
+  const candidates = [sources.configured, sources.directory, ...sources.remembered];
+  const hosts = new Set<string>();
+  for (const address of candidates) {
+    if (address === undefined || linkStoreSiteProblem(address) !== null) continue;
+    hosts.add(new URL(address).host);
+  }
+  return [...hosts];
+}

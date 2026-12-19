@@ -15,6 +15,9 @@ export interface CommandSource {
 /** How long a lookup is trusted before the next prime asks again. */
 const COMMAND_LOOKUP_WINDOW_MS = 10_000;
 
+/** How many lookups the cache keeps; past it the least recently used is forgotten. */
+const COMMAND_LOOKUP_LIMIT = 256;
+
 export class CommandCache {
   readonly #found = new Map<string, { readonly path: string | undefined; readonly at: number }>();
 
@@ -26,7 +29,9 @@ export class CommandCache {
 
   /** The path `name` resolved to at the last prime, or `undefined` when it was not found (or never looked up). */
   which(name: string): string | undefined {
-    return this.#found.get(name)?.path;
+    const known = this.#found.get(name);
+    if (known !== undefined) this.#remember(name, known);
+    return known?.path;
   }
 
   /** Looks every name up whose answer is older than the window. A lookup that throws counts as not found. */
@@ -53,8 +58,18 @@ export class CommandCache {
     await Promise.all(
       names.map(async name => {
         const path = await this.source.which(name).catch(() => undefined);
-        this.#found.set(name, { path, at: now });
+        this.#remember(name, { path, at: now });
       }),
     );
+  }
+
+  // Insert-or-move to the newest slot, then forget the oldest past the limit.
+  #remember(name: string, value: { readonly path: string | undefined; readonly at: number }): void {
+    this.#found.delete(name);
+    this.#found.set(name, value);
+    for (const oldest of this.#found.keys()) {
+      if (this.#found.size <= COMMAND_LOOKUP_LIMIT) break;
+      this.#found.delete(oldest);
+    }
   }
 }

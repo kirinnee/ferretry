@@ -43,18 +43,23 @@ export const runtimeControlApi = (client: RuntimesClient): RuntimeControlApi => 
  * `FerretSummarySchema`: top-level `id`/`harness`/`model`, and `state` is one of four words). Today's whole session
  * document (`{ config, state }`) is not served by any 5.0 route.
  *
- * A field the summary does not carry (the model the pane OBSERVED, its prompt, the launch flags) is ABSENT, never
+ * A field the summary does not carry (its prompt, the launch flags) is ABSENT, never
  * invented: the pickers already read each as "not known".
  */
 const runtimeSessionViewOf = (summary: FerretSummary): RuntimeSessionView => ({
   config: {
     id: summary.id,
     harness: summary.harness,
+    runtime: summary.runtime,
     model: summary.model,
     launchReasoningEffort: summary.effort,
     launchFast: summary.fast,
   },
-  state: stateOf(summary),
+  // The model the harness REPORTED running (the summary's `observedModel`) is the one in force, ahead of what was launched.
+  state: {
+    ...stateOf(summary),
+    ...(summary.observedModel === undefined ? {} : { observedModel: summary.observedModel }),
+  },
 });
 
 /** Ferrets' four states in the pickers' words: a live ferret is `running`, its turn decided by the daemon's turn watch. */
@@ -74,6 +79,8 @@ const stateOf = (summary: FerretSummary): RuntimeSessionView['state'] => {
 /** What the daemon answered, read with the schema of the route that serves it (parse, don't validate). */
 export const parseRuntimeSessionView = (value: unknown): RuntimeSessionView => {
   const parsed = FerretSummarySchema.safeParse(value);
+  // The harness stays an OPEN key: a ferret on one this build has no behaviour for is carried to the controls, which show it
+  // as unusable with the shared sentence and never give it Claude's controls.
   if (!parsed.success) throw new Error('the daemon answered with something the runtime picker cannot read as a ferret');
   return runtimeSessionViewOf(parsed.data);
 };

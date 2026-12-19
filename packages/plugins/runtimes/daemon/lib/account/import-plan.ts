@@ -4,8 +4,11 @@
  * (the scan, the plan's shapes, the harvest of each document) this planner reads. Pure: documents in, a plan out.
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
+import type { RuntimesHarnessKit } from '../../../contract/index.ts';
 import { harnessNamed, keepScope, ownMcpItem } from './import-scope.ts';
+import { displayNameOf, supportedKinds, UnsupportedHarnessError } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
+import { NO_STARTERS } from '../models/catalog.ts';
 import {
   type Candidate,
   credentialOf,
@@ -15,7 +18,6 @@ import {
   type HarnessImportPreview,
   harnessCandidates,
   harvest,
-  HOST_INSTRUCTIONS_NAME,
   type HostHarnessScan,
   IMPORT_NAMES,
   type ImportDuplicate,
@@ -39,8 +41,8 @@ import {
   SecretNames,
   skillsCandidates,
 } from './import.ts';
-import { HARNESS_DISPLAY_NAMES } from './layering.ts';
-import { componentScope, scopeFits } from './scope.ts';
+import { type BuiltinKits, builtinDocument, builtinProfileName } from './builtin-autonomous.ts';
+import { componentScope, runtimeHarness, scopeFits } from './scope.ts';
 import {
   type AccountModel,
   type AccountModelDocument,
@@ -54,15 +56,33 @@ import {
   type Runtime,
 } from './schema.ts';
 
+/** The digest of the instructions text held here, in the form an import records (scope, then text). */
+function localInstructionsDigest(
+  existing: AccountModel | undefined,
+  name: string,
+  digest: (text: string) => string,
+): string | undefined {
+  const local = existing?.components.instructions[name];
+  if (local === undefined) return undefined;
+  return digest(`${JSON.stringify(local.harness === undefined ? {} : { harness: local.harness })}\n${local.text}`);
+}
+
+/** The harness Runtimes lists first: the one a note about shared text is attributed to when the text belongs to none. */
+const FIRST_HARNESS = supportedKinds()[0] as HarnessKind;
+
 /** The installed harnesses a scan list should import, in a stable order. */
 const importedHarnesses = (scans: readonly HostHarnessScan[], include?: readonly HarnessKind[]): HarnessKind[] =>
-  (['claude', 'codex'] as const).filter(
+  supportedKinds().filter(
     harness =>
       scans.some(scan => scan.harness === harness && scan.command !== undefined) &&
       (include === undefined || include.includes(harness)),
   );
 
-function previewOf(scan: HostHarnessScan, entry: HarnessHarvest | undefined): HarnessImportPreview {
+function previewOf(
+  scan: HostHarnessScan,
+  entry: HarnessHarvest | undefined,
+  kit: RuntimesHarnessKit | undefined,
+): HarnessImportPreview {
   const base = {
     harness: scan.harness,
     installed: scan.command !== undefined,
@@ -85,7 +105,7 @@ function previewOf(scan: HostHarnessScan, entry: HarnessHarvest | undefined): Ha
     ...(scan.instructions.kind === 'text' && entry.instructions !== undefined
       ? {
           instructions: {
-            name: HOST_INSTRUCTIONS_NAME[scan.harness],
+            name: kit?.importSetup?.instructionsName ?? '',
             source: scan.instructions.source,
             bytes: scan.instructions.bytes,
           },
@@ -110,6 +130,62 @@ function previewOf(scan: HostHarnessScan, entry: HarnessHarvest | undefined): Ha
 }
 
 /**
+ * Holds, before any harvest starts, the kit of every requested harness, refusing one whose plugin lacks what planning
+ * needs: a refused plan then has run no harvest for the harnesses that were fine.
+ */
+function requireImportKits(
+  harnesses: readonly HarnessKind[],
+  kits: ImportOptions['kits'],
+): ReadonlyMap<HarnessKind, RuntimesHarnessKit> {
+  const held = new Map<HarnessKind, RuntimesHarnessKit>();
+  for (const harness of harnesses) {
+    const kit = kits?.get(harness);
+    if (kit?.importSetup === undefined || kit.harvest === undefined || kit.loginNote === undefined) {
+      throw new UnsupportedHarnessError(harness);
+    }
+    held.set(harness, kit);
+  }
+  return held;
+}
+
+/**
+ * Reads the host scans, a harness whose plugin offers no scan refused in the typed refusal of the route that asked (a 409,
+ * like {@link planImportRefusing}) and any other failure as `unreadable`.
+ */
+export async function scansRefusing(
+  scan: () => Promise<readonly HostHarnessScan[]>,
+  refuse: (sentence: string) => Error,
+  unreadable: (error: unknown) => Error,
+): Promise<readonly HostHarnessScan[]> {
+  try {
+    return await scan();
+  } catch (error) {
+    throw error instanceof UnsupportedHarnessError ? refuse(error.message) : unreadable(error);
+  }
+}
+
+/**
+ * {@link planImport}, with a harness whose plugin gave no import kit refused in the typed refusal of the route that asked
+ * (a 409): that is a plugin absent or partial, not a fault of this machine, so it is never an internal error.
+ */
+export function planImportRefusing(
+  refuse: (sentence: string) => Error,
+  scans: readonly HostHarnessScan[],
+  options: ImportOptions,
+): ImportPlan {
+  // Held for every caller of the route, not only the command line: `only` adds to a machine that is already set up.
+  if (options.only !== undefined && options.existing === undefined) {
+    throw refuse(`--only ${options.only} adds to a machine that is already set up, and this one is not set up yet.`);
+  }
+  try {
+    return planImport(scans, options);
+  } catch (error) {
+    if (error instanceof UnsupportedHarnessError) throw refuse(error.message);
+    throw error;
+  }
+}
+
+/**
  * Plan an import of the given harnesses' setups (§4.3 steps 2–4, Import again).
  *
  * Total: a document that cannot be read becomes a problem sentence in the preview and the rest of
@@ -123,8 +199,17 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   const imported = importedHarnesses(scans, options.include);
   const skip = new Set(options.skip ?? []);
   const ticked = new Set(options.tickedEnv ?? []);
+  const kits = requireImportKits(imported, options.kits);
   const harvests = imported.map(harness =>
-    harvest(scans.find(scan => scan.harness === harness) as HostHarnessScan, names, secrets, skip, ticked),
+    harvest(
+      scans.find(scan => scan.harness === harness) as HostHarnessScan,
+      names,
+      secrets,
+      skip,
+      ticked,
+      options.starters ?? NO_STARTERS,
+      kits.get(harness),
+    ),
   );
   const harvestOf = (harness: HarnessKind) => harvests.find(entry => entry.harness === harness);
 
@@ -141,7 +226,10 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   const notes: ImportNote[] = [];
   for (const entry of harvests) {
     const scan = scans.find(each => each.harness === entry.harness) as HostHarnessScan;
-    notes.push({ harness: entry.harness, text: loginNote(entry.harness, scan.login) });
+    notes.push({
+      harness: entry.harness,
+      text: loginNote(entry.harness, scan.login, kits.get(entry.harness)),
+    });
     if (entry.secretKeys.length > 0) {
       notes.push({
         harness: entry.harness,
@@ -153,19 +241,46 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     if (scan.command === undefined) {
       notes.push({
         harness: scan.harness,
-        text: `${HARNESS_DISPLAY_NAMES[scan.harness]} isn't installed · Install later in Settings.`,
+        text: `${displayNameOf(scan.harness)} isn't installed · Install later in Settings.`,
       });
     }
   }
-  if (instructions.identical !== undefined) {
+  if (instructions.identical !== undefined && instructions.compared !== undefined) {
+    // The second harness's instructions, said against the first's own file.
+    const first = kits.get(instructions.compared.first)?.importSetup?.instructionsName ?? '';
     notes.push({
-      harness: 'codex',
+      harness: instructions.compared.second,
       text: instructions.identical
-        ? 'Instructions: same as your CLAUDE.md · one shared copy.'
-        : 'Instructions: different from your CLAUDE.md · kept separately.',
+        ? `Instructions: same as your ${first} · one shared copy.`
+        : `Instructions: different from your ${first} · kept separately.`,
     });
   }
   notes.push(...mcp.notes, ...skills.notes);
+
+  const profileOf: Partial<Record<HarnessKind, string>> = {};
+  // A harness an earlier import already brought in: its login has had its `env` already, so a repeat adds none (r9 A8).
+  const importedBefore = new Set<HarnessKind>();
+  for (const harness of imported) {
+    const known = record.profiles?.[harness] ?? record.profile;
+    if (known !== undefined && existing?.profiles[known] !== undefined) {
+      profileOf[harness] = known;
+      importedBefore.add(harness);
+    }
+  }
+  // `--only skills`: the plan holds the skills and the skills layer on each profile a runtime of the harness uses, and
+  // nothing else (no other part, no login, no runtime, no profile of its own); what it leaves out is told.
+  const skillsOnly = options.only === 'skills';
+  // The CLI a runtime RUNS (its own `harness`, else what its profile is scoped to on a login that drives both), never the
+  // login's primary harness. A runtime names a login that exists: the model is parsed before it is planned against.
+  const runsOn = (runtime: Runtime): HarnessKind => runtimeHarness(existing as AccountModel, runtime) as HarnessKind;
+  const profilesInUse = (harness: HarnessKind): string[] => [
+    ...new Set(
+      Object.values(existing?.runtimes ?? {})
+        .filter(runtime => runsOn(runtime) === harness)
+        .map(runtime => runtime.profile),
+    ),
+  ];
+  const leftByFlag: string[] = [];
 
   // Import again: keep what is new, offer what changed, leave what the person made alone.
   const components: ImportedComponent[] = [];
@@ -194,6 +309,19 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     const digest = options.digest(comparable.digestText);
     if (existing?.components[kind][name] !== undefined && previous !== undefined) {
       if (previous.digest !== digest) {
+        if (skillsOnly && kind !== 'skills') {
+          leftByFlag.push(reference);
+          continue;
+        }
+        // Instructions are Runtimes' own text: an update replaces them only while the text here is still what the last
+        // import wrote (its digest is the recorded one). Text the person changed here is theirs and is left as it is.
+        if (kind === 'instructions' && localInstructionsDigest(existing, name, options.digest) !== previous.digest) {
+          notes.push({
+            harness: existing.components.instructions[name]?.harness ?? FIRST_HARNESS,
+            text: `Instructions "${name}": the host's file changed, but you changed them here, so they were left as they are.`,
+          });
+          continue;
+        }
         const left = [...new Set([...(previous.left ?? []), ...(candidate.left ?? [])])];
         updates.push({
           reference,
@@ -205,6 +333,10 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
           digest,
         });
       }
+      continue;
+    }
+    if (skillsOnly && kind !== 'skills') {
+      leftByFlag.push(reference);
       continue;
     }
     // A name the person already used for something of their own: the import takes the next free one.
@@ -261,17 +393,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       componentScope(reference.slice(0, reference.indexOf('/')) as ComponentKind, componentAt(reference)),
       harness,
     );
-  const profileOf: Partial<Record<HarnessKind, string>> = {};
-  // A harness an earlier import already brought in: its login has had its `env` already, so a repeat adds none (r9 A8).
-  const importedBefore = new Set<HarnessKind>();
-  for (const harness of imported) {
-    const known = record.profiles?.[harness] ?? record.profile;
-    if (known !== undefined && existing?.profiles[known] !== undefined) {
-      profileOf[harness] = known;
-      importedBefore.add(harness);
-    }
-  }
-  for (const known of new Set(Object.values(profileOf))) {
+  for (const known of skillsOnly ? [] : new Set(Object.values(profileOf))) {
     const on = imported.filter(harness => profileOf[harness] === known);
     const current = (existing as AccountModel).profiles[known];
     const before = current?.layers ?? [];
@@ -280,8 +402,43 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     );
     if (fresh.length > 0) profiles[known] = { ...current, layers: [...before, ...ordered(fresh)] };
   }
+  // The skills of a repeat import reach EVERY profile a runtime of the harness uses, not only the one an import made: a
+  // profile the person built by hand is as much in use. Only the skills layer is added to such a profile.
+  // The layer is every skills selection the harness can use, installed now or by an earlier import: a profile made since
+  // gains an already-installed selection without anything being installed again.
+  const skillLayers = [
+    ...added.filter(reference => reference.startsWith('skills/')),
+    ...Object.keys(record.components).filter(
+      reference =>
+        reference.startsWith('skills/') &&
+        !added.includes(reference as LayerReferenceText) &&
+        existing?.components.skills[reference.slice('skills/'.length)] !== undefined,
+    ),
+  ] as LayerReferenceText[];
+  for (const harness of skillsOnly ? imported : []) {
+    for (const used of profilesInUse(harness)) {
+      // A runtime names a profile that exists: the model is parsed before it is planned against.
+      const current = (profiles[used] ?? existing?.profiles[used]) as LayeredProfile;
+      const fresh = skillLayers.filter(reference => !current.layers.includes(reference) && fitsOn(harness)(reference));
+      if (fresh.length === 0) continue;
+      // A profile other runtimes use too must stay usable by each of them: a layer scoped to one harness would make it
+      // that harness's only, so it is left as it is and said so.
+      const misfit = Object.entries(existing?.runtimes ?? {}).find(
+        ([, runtime]) => runtime.profile === used && fresh.some(reference => !fitsOn(runsOn(runtime))(reference)),
+      );
+      if (misfit !== undefined) {
+        notes.push({
+          harness,
+          text: `Profile ${used} was left as it is: ${displayNameOf(runsOn(misfit[1]))} runtime ${misfit[0]} uses it too, and the skills layer would make it ${displayNameOf(harness)} only. Give ${misfit[0]} a profile of its own, or ${displayNameOf(harness)}'s runtimes one, then link again.`,
+          leftAlone: true,
+        });
+        continue;
+      }
+      profiles[used] = { ...current, layers: [...current.layers, ...ordered(fresh)] };
+    }
+  }
   for (const harness of imported) {
-    if (profileOf[harness] !== undefined) continue;
+    if (profileOf[harness] !== undefined || skillsOnly) continue;
     // A harness imported for the first time: what an earlier import made that fits it, then what is new.
     const earlier = Object.keys(record.components).filter(
       reference => !added.includes(reference as LayerReferenceText) && componentAt(reference) !== undefined,
@@ -290,7 +447,8 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     // Something found now, or something an earlier import found, is a Default; only model sets is a
     // Starter. Never empty: the harness's model set is always new or recorded.
     const found = anyFound || fitting.some(reference => !reference.startsWith('modelSets/'));
-    const layers = ordered(fitting);
+    // The built-in profile of the harness is the OLDEST layer, so whatever was found (or the starter model set) wins over it.
+    const layers = [`profile/${builtinProfileName(harness)}` as LayerReferenceText, ...ordered(fitting)];
     const wanted = importedRuntimeName(harness, found ? IMPORT_NAMES.defaultProfile : IMPORT_NAMES.starterProfile);
     const name = freeName(
       wanted,
@@ -301,7 +459,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     if (!found) {
       notes.push({
         harness,
-        text: 'Nothing found. A plain Starter profile with only a model set. You can add to it later.',
+        text: "Nothing found. A plain Starter profile: Ferretry's autonomous defaults and a model set. You can add to it later.",
       });
     }
   }
@@ -312,6 +470,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   const duplicates: ImportDuplicate[] = [];
   const loginEnvs: ImportedLoginEnv[] = [];
   for (const harness of imported) {
+    if (skillsOnly) continue;
     const scan = scans.find(each => each.harness === harness) as HostHarnessScan;
     const wanted = credentialOf(harness, scan.login);
     const reuse =
@@ -353,13 +512,24 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       continue;
     }
     if (!isRuntimeName(suggested)) continue;
-    runtimes[suggested] = { credential: credentialId, profile: profileName, agent: true };
+    runtimes[suggested] = { credential: credentialId, profile: profileName };
   }
 
-  const recordedProfiles: Partial<Record<HarnessKind, string>> = { ...record.profiles, ...profileOf };
+  if (leftByFlag.length > 0) {
+    notes.push({
+      harness: imported[0] as HarnessKind,
+      text: `Not imported (--only skills): ${[...new Set(leftByFlag)].join(', ')}.`,
+    });
+  }
+
+  // `--only skills` makes and chooses no profile: the record keeps the shape it has (a legacy top-level `profile` stays
+  // as it is, with no `profiles` map beside it) and only gains the skills entry.
+  const recordedProfiles: Partial<Record<HarnessKind, string>> = skillsOnly
+    ? { ...record.profiles }
+    : { ...record.profiles, ...profileOf };
 
   const preview: ImportPreview = {
-    harnesses: scans.map(scan => previewOf(scan, harvestOf(scan.harness))),
+    harnesses: scans.map(scan => previewOf(scan, harvestOf(scan.harness), kits.get(scan.harness))),
     ...(instructions.identical === undefined ? {} : { instructionsIdentical: instructions.identical }),
   };
 
@@ -377,6 +547,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     notes,
     updates,
     duplicates,
+    starters: options.starters ?? NO_STARTERS,
     record: {
       version: 1,
       components: recordEntries,
@@ -398,8 +569,11 @@ export function mergeImport(
   existing: AccountModel | undefined,
   plan: ImportPlan,
   acceptedUpdates: readonly LayerReferenceText[] = [],
+  kits?: BuiltinKits,
 ): AccountModel {
-  const base = (existing ?? parseAccountModel(EMPTY_MODEL)) as AccountModel;
+  // A machine with no files has no model to read the built-in profiles from, and an imported profile names one as its base.
+  const base = (existing ??
+    parseAccountModel({ ...EMPTY_MODEL, ...builtinDocument(plan.starters, kits) })) as AccountModel;
   const components = Object.fromEntries(
     Object.entries(base.components).map(([kind, entries]) => [kind, { ...entries }]),
   ) as Record<ComponentKind, Record<string, unknown>>;
@@ -428,6 +602,9 @@ export function mergeImportRecord(plan: ImportPlan, acceptedUpdates: readonly La
         ...(plan.record.components[update.reference]?.owned === undefined
           ? {}
           : { owned: plan.record.components[update.reference]?.owned }),
+        ...(plan.record.components[update.reference]?.etags === undefined
+          ? {}
+          : { etags: plan.record.components[update.reference]?.etags }),
       };
     }
   }

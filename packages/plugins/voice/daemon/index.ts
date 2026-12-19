@@ -1,50 +1,62 @@
-import { implementDaemon } from '@ferretry/kernel/manifest';
-import { type VoiceApi, VOICE_CONFIG } from '../contract/index.ts';
+import { type DaemonHalf, implementDaemon } from '@ferretry/kernel/manifest';
+import { composeFeatures } from '@ferretry/kernel/manifest';
+import type { VoiceApi } from '../contract/index.ts';
 import manifest from '../manifest.ts';
+import { voiceNativeSelftest } from './adapters/native-selftest.ts';
 import { OutboundProviderAuthorizer } from './adapters/outbound-provider-authorizer.ts';
-import { StateSpeedupTestLedger } from './adapters/state-speedup-test-ledger.ts';
-import { JevProbe } from './lib/speedups/jev-probe.ts';
-import { SpeedupsService } from './lib/speedups/service.ts';
-import { type CleanupSettings, DEFAULT_CLEANUP_SETTINGS } from './lib/stt/enhancement.ts';
-import { SttEnhancementService } from './lib/stt/enhancer.ts';
-import { voiceRoutes } from './routes.ts';
+import {
+  BULK_WORKER_URL,
+  GOOGLE_WORKER_URL,
+  OPUS_WORKER_URL,
+  REPLY_WORKER_URL,
+  SPEAKER_WORKER_URL,
+  SPEECH_WORKER_URL,
+  VOICE_HOST_URL,
+} from './adapters/voice-host-client.ts';
+import type { VoiceContext } from './features/types.ts';
+import features from './generated/features.ts';
+
+type Half = DaemonHalf<typeof manifest>;
 
 /**
- * Voice (§2.3), daemon half: the dictation enhancer (`POST /v1/stt/enhance`) and the speed-up keys' status and Test.
+ * Voice (§2.3), daemon half: the dictation enhancer (`POST /v1/stt/enhance`), the speed-up keys' status and Test, the speech
+ * engine and the reply voice, and the voice stream.
  *
- * It holds no credential. The provider key is spent only through the Vault's outbound holder, named by secret and
- * allowed hosts (`OutboundProviderAuthorizer`); the cleanup settings are `voice.yaml`, read per call so an edit takes
- * effect at once; one log line per call carries sizes and reasons only, because the report type has no field a
- * transcript could ride in.
+ * Each feature lives in its own file under `./features/` (`NN-<feature>.feature.ts`, listed by the generator into
+ * `./generated/features.ts`) and adds its own routes, sockets and members of the `voice` port; this file composes them and
+ * keeps what is shared by all: the Vault's outbound holder and the clock reading. It holds no credential: a provider key is
+ * spent only through that holder, named by secret and allowed hosts.
  */
 export default implementDaemon(manifest, {
+  // The voice host's program and the programs it runs on its threads: `fyd --check` starts and stops each, and a compiled binary embeds them.
+  workers: {
+    speech: SPEECH_WORKER_URL,
+    reply: REPLY_WORKER_URL,
+    google: GOOGLE_WORKER_URL,
+    opus: OPUS_WORKER_URL,
+    speaker: SPEAKER_WORKER_URL,
+    bulk: BULK_WORKER_URL,
+    'voice-host': VOICE_HOST_URL,
+  },
+  selftest: { voice: voiceNativeSelftest() },
   build(ctx) {
     const { kernel } = ctx;
-    const { vault } = ctx.needs;
-    const authorizer = new OutboundProviderAuthorizer(vault);
-    const stopwatch = { monotonicMs: () => kernel.clock.nowMs() };
-    const log = kernel.log.child('stt');
-
-    const cleanup = (): CleanupSettings => kernel.config.file(VOICE_CONFIG)?.postProcessing ?? DEFAULT_CLEANUP_SETTINGS;
-    const enhancement = new SttEnhancementService(authorizer, stopwatch, {
-      cleanup,
-      report: report => log.info('stt.enhance', { ...report }),
-    });
-    const speedups = new SpeedupsService({
-      authorizer,
-      secrets: { list: async () => await vault.names() },
-      ledger: new StateSpeedupTestLedger(kernel.state),
-      clock: { monotonicMs: stopwatch.monotonicMs, now: () => kernel.clock.now() },
-      guard: new JevProbe(authorizer),
-    });
-
-    const voice: VoiceApi = {
-      enhance: async input => await enhancement.enhance(input),
-      speedups: async () => await speedups.view(),
-      testSpeedup: async provider => await speedups.test(provider),
-      settings: () => kernel.config.file(VOICE_CONFIG) ?? { postProcessing: DEFAULT_CLEANUP_SETTINGS },
+    const f: VoiceContext = {
+      daemon: ctx,
+      kernel,
+      vault: ctx.needs.vault,
+      gate: ctx.needs.gate,
+      ferrets: ctx.needs.ferrets,
+      authorizer: new OutboundProviderAuthorizer(ctx.needs.vault),
+      stopwatch: { monotonicMs: () => kernel.clock.nowMs() },
+      late: {},
     };
-
-    return { routes: voiceRoutes(enhancement, speedups), provides: { voice } };
+    const served = composeFeatures<VoiceContext, VoiceApi>('voice', features, f);
+    return {
+      routes: served.routes as Half['routes'],
+      sockets: served.sockets as Half['sockets'],
+      // Every member of the port is some feature's.
+      provides: { voice: served.port as VoiceApi },
+    };
   },
 });

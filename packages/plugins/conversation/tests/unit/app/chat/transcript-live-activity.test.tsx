@@ -34,14 +34,14 @@ describe('Transcript live line', () => {
     );
     const figures = detail(mounted);
     expect(Number(figures.getAttribute('data-live-elapsed'))).toBeGreaterThanOrEqual(7);
-    expect(figures.textContent).toContain('↓ 3.1k · ↑ 48k');
-    expect(mounted.container.textContent).toContain('Pontificating…');
+    expect(figures.textContent).toContain('48k tokens in · 3.1k tokens out');
+    expect(mounted.container.textContent).toContain('Pontificating');
   });
 
   test('without a turn start it prints the pane’s own figures, as an older daemon would', async () => {
     const pane: PaneActivity = { harness: 'claude', verb: 'Pontificating…', elapsed: '42s', tokens: '↓ 3.1k tokens' };
     mounted = await mount(<Transcript activity={pane} busy daemonId="d" entries={entries} sessionId="s" />);
-    expect(detail(mounted).textContent).toContain('42s · ↓ 3.1k tokens');
+    expect(detail(mounted).textContent).toContain('42 s · 3.1k tokens out');
     expect(detail(mounted).getAttribute('data-live-elapsed')).toBeNull();
   });
 

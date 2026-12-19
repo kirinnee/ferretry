@@ -1,0 +1,41 @@
+{
+  "name": "@ferretry/plugin-connector",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Connector (plugins piece of Ferretry 5)",
+  "type": "module",
+  "ferretry": {
+    "id": "connector",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/app": "workspace:*",
+    "@ferretry/core-asks": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/core-mailbox": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-agenda": "workspace:*",
+    "@ferretry/plugin-connections": "workspace:*",
+    "@ferretry/plugin-projects": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "zod": "4.4.3"
+  },
+  "sideEffects": false,
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^20.11.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

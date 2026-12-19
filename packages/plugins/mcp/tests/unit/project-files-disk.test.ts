@@ -66,6 +66,7 @@ async function world() {
       removeItem: async () => true,
       layerProfile: async () => undefined,
     },
+    probe: { challenge: async () => 'open' },
   });
   // As the daemon opens it: anchored at the project itself (`within`), which lets the kernel treat the anchor as a link.
   const imports = projectRootMcpFile(folder => roots.root('imports', { subfolder: folder, within: folder }));

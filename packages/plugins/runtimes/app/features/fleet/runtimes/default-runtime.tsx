@@ -8,15 +8,16 @@
  * default" fills the same pick, so there is one way to apply it.
  */
 
-import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
+import type { MachineView, RuntimeAccounts, RuntimeView } from '../../../../contract/index.ts';
+import { UnsavedHint } from '@ferretry/app';
 import { useId } from 'react';
-import { Badge, Button } from '../../../ui.ts';
+import { WRAPPING_SELECT } from '../../../components/runtime-select.tsx';
+import { Badge, Button, SelectBox } from '../../../ui.ts';
 import { machineSettings } from '../machine/machine-settings.ts';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
 import { Block, FleetGroup } from '../shell/fleet-group.tsx';
 import {
   AUTOMATIC_DEFAULT,
-  agentRuntimes,
   DEFAULT_RUNTIME_HINT,
   DEFAULT_RUNTIME_LABEL,
   defaultOptionLabel,
@@ -28,6 +29,8 @@ export interface DefaultRuntimeControlProps {
   readonly machine: MachineView;
   readonly machineName: string;
   readonly runtimes: readonly RuntimeView[];
+  /** Who each login is: what tells two runtimes of one kind apart in the words a person reads. */
+  readonly accounts: RuntimeAccounts;
   readonly changes: AccountChanges;
   /** The runtime picked but not saved, or `null` while the select shows what is saved. */
   readonly picked: string | null;
@@ -40,17 +43,22 @@ export function DefaultRuntimeControl({
   machine,
   machineName,
   runtimes,
+  accounts,
   changes,
   picked,
   onPick,
   onSaved,
 }: DefaultRuntimeControlProps) {
   const id = useId();
-  const candidates = agentRuntimes(runtimes);
+  const candidates = runtimes;
   const current = machine.defaultRuntime;
   const shown = picked ?? current ?? '';
   const pending = picked !== null && picked !== current;
   const shownRuntime = candidates.find(runtime => runtime.name === shown);
+  const currentRuntime = candidates.find(runtime => runtime.name === current);
+  // "Keep" says the runtime in the words the list shows it in; a default the roster no longer holds is named as stored.
+  const currentWords =
+    currentRuntime === undefined ? current : defaultOptionLabel(currentRuntime, candidates, accounts);
   const stateWords = shownRuntime === undefined ? null : runtimeStateWords(shownRuntime, machine);
   const save = (): void => {
     if (picked === null) return;
@@ -64,7 +72,7 @@ export function DefaultRuntimeControl({
   if (candidates.length === 0)
     return (
       <p className="m-0 text-cell text-muted" data-default-runtime-empty="">
-        {machineName} has no agent runtime yet. Add an agent runtime, then pick it here.
+        {machineName} has no runtime yet. Add a login, then pick its runtime here.
       </p>
     );
 
@@ -74,36 +82,35 @@ export function DefaultRuntimeControl({
         <Block>
           {/* The select is as wide as its longest option up to 24rem, and never wider than the panel it sits in; the picked runtime's state is a badge beside it, never part of an option's name. */}
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            <select
-              id={id}
-              aria-label={DEFAULT_RUNTIME_LABEL}
-              aria-describedby={`${id}-hint`}
-              className="kt-input min-w-0 w-full max-w-sm"
-              data-default-runtime-select=""
-              value={shown}
-              onChange={event => {
-                changes.clear();
-                const value = event.target.value;
-                onPick(value === '' || value === current ? null : value);
-              }}
-            >
-              {current === null ? <option value="">{AUTOMATIC_DEFAULT}</option> : null}
-              {candidates.map(runtime => (
-                <option
-                  key={runtime.name}
-                  value={runtime.name}
-                  disabled={runtime.disabled !== undefined && runtime.name !== shown}
-                >
-                  {defaultOptionLabel(runtime)}
-                </option>
-              ))}
-            </select>
+            <span className="contents" data-default-runtime-select="">
+              <SelectBox
+                id={id}
+                label={DEFAULT_RUNTIME_LABEL}
+                aria-describedby={`${id}-hint`}
+                className={`min-w-0 w-full max-w-sm ${WRAPPING_SELECT}`}
+                value={shown}
+                onChange={value => {
+                  changes.clear();
+                  onPick(value === '' || value === current ? null : value);
+                }}
+                options={[
+                  ...(current === null ? [{ value: '', label: AUTOMATIC_DEFAULT }] : []),
+                  ...candidates.map(runtime => ({
+                    value: runtime.name,
+                    label: defaultOptionLabel(runtime, candidates, accounts),
+                    disabled: runtime.disabled !== undefined && runtime.name !== shown,
+                  })),
+                ]}
+              />
+            </span>
             {stateWords === null ? null : (
               <Badge
                 tone={
                   stateWords === 'ready'
                     ? 'ok'
-                    : stateWords === 'checking' || stateWords === 'refresh due'
+                    : stateWords === 'checking' ||
+                        stateWords === 'refresh due' ||
+                        stateWords === 'uses the sign-in on this machine'
                       ? 'pend'
                       : 'warn'
                 }
@@ -116,6 +123,11 @@ export function DefaultRuntimeControl({
           <p className="m-0 text-meta leading-base text-muted" data-default-runtime-hint="" id={`${id}-hint`}>
             {DEFAULT_RUNTIME_HINT}
           </p>
+          {(machine.notices ?? []).map(notice => (
+            <p className="m-0 text-meta leading-base text-warn" data-default-runtime-notice="" key={notice}>
+              {notice}
+            </p>
+          ))}
           {pending ? (
             <ChangeApplyPanel
               machineName={machineName}
@@ -125,6 +137,7 @@ export function DefaultRuntimeControl({
               submitLabel="Save default runtime"
               onSubmit={save}
             >
+              <UnsavedHint dirty />
               <Button
                 type="button"
                 data-default-runtime-undo=""
@@ -133,7 +146,7 @@ export function DefaultRuntimeControl({
                   onPick(null);
                 }}
               >
-                {keepDefaultLabel(current)}
+                {keepDefaultLabel(currentWords)}
               </Button>
             </ChangeApplyPanel>
           ) : null}

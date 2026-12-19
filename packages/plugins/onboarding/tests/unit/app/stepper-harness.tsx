@@ -27,6 +27,7 @@ const answersFor = (held: Held): Record<string, unknown> => {
         { plugin: 'claude-code', id: 'harness', state: has('setup') ? 'done' : 'pending' },
         { plugin: 'codex', id: 'harness', state: has('setup') ? 'found' : 'pending' },
       ],
+      complete: has('setup'),
     },
     'GET /v1/projects': has('project') ? [{ id: 'p' }] : [],
     'GET /v1/ferrets': held.conversation === true && held.archivedFerret !== true ? [{ id: 'f' }] : [],
@@ -109,8 +110,26 @@ export class StepperHarness {
     }) as never,
   };
 
-  readonly Component = ({ locked = false }: { readonly locked?: boolean }): React.ReactNode => {
-    const reading = useStepper(this.#client, 'd1', locked, () => this.storage);
+  /** The stepper as the machine's page draws it: with "Skip for now", and a marker saying whether it HOLDS the page. */
+  readonly WithSkip = (): React.ReactNode => {
+    const reading = useStepper(this.#client, 'd1', false, () => this.storage);
+    return (
+      <div data-holding={String(reading.open)}>
+        {reading.visible && reading.steps !== undefined ? (
+          <StepperView onDismiss={reading.dismiss} onSkip={reading.skip} steps={reading.steps} />
+        ) : null}
+      </div>
+    );
+  };
+
+  readonly Component = ({
+    locked = false,
+    skipsPasskey = false,
+  }: {
+    readonly locked?: boolean;
+    readonly skipsPasskey?: boolean;
+  }): React.ReactNode => {
+    const reading = useStepper(this.#client, 'd1', locked, () => this.storage, skipsPasskey);
     return reading.visible && reading.steps !== undefined ? (
       <StepperView onDismiss={reading.dismiss} steps={reading.steps} />
     ) : null;

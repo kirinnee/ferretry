@@ -14,8 +14,8 @@ import { useMemo, useRef, useSyncExternalStore } from 'react';
 import { type NotificationWatchHost, useNotificationWatch } from '../hooks/use-notifications.ts';
 import { browserNotificationSurface, subscribeNotificationPermission } from '../lib/browser-notification-surface.ts';
 import { deviceFilterStore } from '../lib/device-filter-store.ts';
-import { createAgendaRuntime, type RuntimeClient } from '../lib/agenda-runtime.ts';
-import { daemonId, daemonSessionScope } from '../lib/machine.ts';
+import { AgendaFerretStore } from '../lib/ferret-store.ts';
+import { daemonConnection, daemonId, daemonSessionScope } from '../lib/machine.ts';
 import type { NotifiedFleet } from '../lib/notification-ledger.ts';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -62,15 +62,16 @@ const livePreferences = (): NotificationWatchHost['preferences'] => ({
 /** The browser's wiring for one daemon's background client. */
 export const browserNotificationWatchWiring = ({
   client,
+  daemon,
   navigate,
 }: NotificationWatchInput): NotificationWatchWiring => {
-  const runtime = createAgendaRuntime(client as unknown as RuntimeClient);
+  const ferrets = new AgendaFerretStore(client, daemonConnection({ daemonId: daemon }));
   const surface = browserNotificationSurface(navigate);
   return {
     host: {
       sessions: {
-        subscribe: listener => runtime.ferrets.subscribe(listener),
-        snapshot: () => runtime.ferrets.getSnapshot() as NotifiedFleet,
+        subscribe: listener => ferrets.subscribe(listener),
+        snapshot: () => ferrets.getSnapshot() as NotifiedFleet,
       },
       preferences: livePreferences(),
       filter: deviceFilterStore(),

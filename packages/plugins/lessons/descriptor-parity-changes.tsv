@@ -1,0 +1,21 @@
+# Descriptor-parity changes for packages/plugins/lessons. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/learning/config	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	PATCH /v1/learning/config	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	GET /v1/learning/status	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	GET /v1/learning/proposals	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	POST /v1/learning/proposals/:id	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	GET /v1/learning/proposals/:id/patch	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	GET /v1/learning/proposals/:id/apply-preview	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	POST /v1/learning/proposals/:id/apply	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	POST /v1/learning/run	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	POST /v1/lessons/run	moved-changed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; 5.0 adds the fleet configure capability (c58-sec3 r1): with spawn it starts a miner ferret, so it asks what POST /v1/ferrets asks; a tightening only: a device holding fleet use only (--limited) can no longer do it and a governed caller needs the live step-up; a ferret's own credential is never grant-governed and the owner's loopback admin token is ungoverned
+route	GET /v1/learning/sessions	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged; sessions are ferrets (design §1.4)
+route	PATCH /v1/sessions/:sessionId/learning	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged; session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/…
+route	PATCH /v1/ferrets/:ferretId/lessons	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged; session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/…
+route	POST /v1/learning/scan/estimate	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	GET /v1/learning/scan	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	POST /v1/learning/scan/cancel	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	POST /v1/learning/scan	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
+route	POST /v1/lessons/scan	moved-changed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; 5.0 adds the fleet configure capability (c58-sec3 r1): a scan starts a miner ferret per batch, so it asks what POST /v1/ferrets asks; a tightening only: a device holding fleet use only (--limited) can no longer do it and a governed caller needs the live step-up; a ferret's own credential is never grant-governed and the owner's loopback admin token is ungoverned

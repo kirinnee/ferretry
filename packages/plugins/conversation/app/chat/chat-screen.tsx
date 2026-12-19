@@ -21,7 +21,7 @@
  */
 
 import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useOptionalRouter } from '@ferretry/app';
-import { useLayoutMode } from '@ferretry/app/ui';
+import { StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -45,10 +45,14 @@ import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
 import { chatReadApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
+import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
+import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
+import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import {
   type ChatRefreshControl,
   type ChatRefreshEnvironment,
+  type HeldPaint,
   queueWatcher,
   sendCanceller,
   sendRetrier,
@@ -56,8 +60,8 @@ import {
   startChatRefresh,
 } from './chat-refresh.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
-import { placeLedgerRows } from './ledger-placement.ts';
-import { type LedgerSendRecord, ledgerFeed, parseLedgerSendsResponse } from './send-ledger.ts';
+import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
+import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import type { TranscriptEntry } from './transcript-entries.ts';
@@ -142,6 +146,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>([]);
+  /** Whether a live read of the transcript has landed: until it has, the copy this device held (if any) is what is drawn. */
+  const [landed, setLanded] = useState(false);
+  /** The chat as the device store held it from the last visit: drawn until the first live read lands, never sent again. */
+  const [held, setHeld] = useState<HeldPaint | null>(null);
+  const heldEntries = landed || held === null ? null : held.entries;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
   /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
@@ -167,8 +176,31 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       api: chatReadApi(client),
       ferretId,
       environment: browserChatRefreshEnvironment,
-      onTranscript: setEntries,
+      onTranscript: rows => {
+        setEntries(rows);
+        setLanded(true);
+      },
       onHistory: setHistoryStatus,
+      // DISPLAY ONLY: the held tail, ledger and queue are drawn and nothing is sent for them. The held ledger's open
+      // rows are marked unread from the moment the store saw them, so none claims the daemon's current word.
+      onHeld: copy => {
+        setHeld(copy);
+        if (copy.sends !== undefined)
+          setSends(
+            markLedgerUnread(parseLedgerSendsResponse(copy.sends), {
+              reason: 'this is the copy held on this device',
+              lastReadAt: copy.savedAt,
+              nowMs: Date.now(),
+            }),
+          );
+        if (copy.queue !== undefined) setQueue(copy.queue);
+      },
+      // A grant refusal: the chat stops drawing the copy it held, and the ledger and queue rows drawn from it go too.
+      onHeldDropped: drawn => {
+        setHeld(null);
+        if (drawn.sends) setSends([]);
+        if (drawn.queue) setQueue([]);
+      },
       onSends: rows => ledger.onSends(parseLedgerSendsResponse(rows)),
       onSendsFailed: ledger.onSendsFailed,
       onQueue: setQueue,
@@ -180,6 +212,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       onError: setError,
       onTranscriptUnbound: setTranscriptUnbound,
       // A lost carrier is said once by the connection model: the last good view stays, and this says nothing.
+      // A device refusal (`4403`) is said out loud (not quiet); the shell wipes what this device held, the outbox stays.
       quiet: isCarrierOutage,
     });
     refreshControl.current = control;
@@ -190,7 +223,16 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   }, [client, ferretId]);
 
   /** The ferret's live stream: `live` frames feed the page, `transcript` frames nudge the refresh like any wake-up. */
-  const liveActivity = useLiveFerretStream(client, ferretId, () => refreshControl.current?.nudge());
+  const [draft, setDraft] = useState<HeldDraft | null>(null);
+  const liveActivity = useLiveFerretStream(client, ferretId, () => refreshControl.current?.nudge(), setDraft);
+  // An ended draft that nothing covered (an interrupted turn) leaves after its linger: a clock tick draws the page again then.
+  const [draftClock, setDraftClock] = useState(() => Date.now());
+  const endedAt = draft?.endedAt;
+  useEffect(() => {
+    if (endedAt === undefined) return;
+    const timer = setTimeout(() => setDraftClock(Date.now()), Math.max(0, endedAt + DRAFT_LINGER_MS - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [endedAt]);
 
   /**
    * THE WAKE-UPS. A send landing, the queue moving, a question asked or answered, the ferret changing state: each
@@ -264,18 +306,46 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => outboxAll.filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId),
     [outboxAll, daemonId, ferretId],
   );
-  const joinedSends = useMemo(() => joinOutbox(joinQueue(sends, queue), outboxEntries), [sends, queue, outboxEntries]);
+  const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
+  // What the machine's rows alone would show: this device's row stays, under the send id, until then.
+  const machineShown = useMemo(
+    () => machineShownIds(heldEntries ?? entries, machineSends, Date.now()),
+    [heldEntries, entries, machineSends],
+  );
+  const joinedSends = useMemo(
+    () => joinOutbox(machineSends, outboxEntries, machineShown),
+    [machineSends, outboxEntries, machineShown],
+  );
+  useEffect(() => {
+    const landed = landedIdsShown(machineShown, outboxEntries);
+    if (landed.length > 0) outbox?.confirm(landed);
+  }, [machineShown, outboxEntries, outbox]);
   const {
     view: sendViewState,
     tick: settledTick,
     dismiss: dismissSends,
     setExpanded: expandSend,
   } = useSendView(joinedSends);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `settledTick` re-places the rows when one folds on its own.
-  const placedEntries = useMemo(
-    () => placeLedgerRows(entries, joinedSends, Date.now(), sendViewState),
-    [entries, joinedSends, sendViewState, settledTick],
-  );
+  /**
+   * THE GROWING REPLY: the transcript's rows with the reply draft as the last assistant row while the transcript does not
+   * cover it, and the message that covered it stamped with the draft's row id (`reply-draft.ts`). One call decides both, so the
+   * draft is gone in the very render its message appears. What covered which draft is remembered per ferret, so the stamp
+   * survives every re-read.
+   */
+  const drawMemory = useRef<{ readonly scope: string; readonly memory: ConversationDrawMemory } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ticks only fold settled notes and expire ended drafts.
+  const conversationRows = useMemo(() => {
+    const scope = `${daemonId}:${ferretId}`;
+    const known =
+      drawMemory.current?.scope === scope ? drawMemory.current.memory : emptyDrawMemory(readSendAnchors(scope));
+    const drawn = drawConversation(heldEntries ?? entries, joinedSends, draft, known, Date.now(), sendViewState);
+    drawMemory.current = { scope, memory: drawn.memory };
+    return drawn;
+  }, [heldEntries, entries, joinedSends, sendViewState, settledTick, draft, draftClock, daemonId, ferretId]);
+  useEffect(() => {
+    writeSendAnchors(`${daemonId}:${ferretId}`, conversationRows.memory.anchors);
+  }, [daemonId, ferretId, conversationRows.memory.anchors]);
+  const drawnEntries = conversationRows.entries;
   /** A row's × — puts one undelivered send away on this device; the daemon's ledger is never told. */
   const dismissSend = useCallback<SendDismiss>(record => dismissSends([record.sendId]), [dismissSends]);
   const toggleSend = useCallback<SendExpand>((record, open) => expandSend(record.sendId, open), [expandSend]);
@@ -322,7 +392,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
    * its own route) and the composer, with the issue line naming what failed. Only the very first read is waited on.
    */
   const unread = useMemo(() => unreadChatSession(ferretId), [ferretId]);
-  const drawn = view ?? (error === null ? null : unread);
+  const drawn = view ?? (error === null && heldEntries === null ? null : unread);
   // What this chat last read of the ferret's turn, for the toolbar's turn word (`toolbar/turn-panel.tsx`): one reading,
   // the refresh's own, so the word follows every turn change the conversation does and never draws an older read.
   const drawnTurn = drawn?.state.turnState;
@@ -337,6 +407,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       <p className="sr-only" data-session-error="" role="alert">
         {issue ?? ''}
       </p>
+      {heldEntries === null || held === null ? null : (
+        <StaleMark className="px-3 py-1" now={Date.now()} refreshed={landed} savedAt={held.savedAt} />
+      )}
       {drawn !== null ? (
         <QueueActionsContext.Provider value={queueActionsValue}>
           <ChatTurnContext.Provider value={chatTurn}>
@@ -348,7 +421,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
               daemonId={daemonId}
               embedded={embedded}
               {...(ask === undefined ? {} : { ask })}
-              entries={placedEntries}
+              entries={drawnEntries}
               history={history}
               liveActivity={liveActivity}
               onCancel={cancelSend}
@@ -380,12 +453,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 function useSyncOutbox(
   outbox: ReturnType<typeof useSendOutbox>,
   none: (listener: () => void) => () => void,
-): ReturnType<NonNullable<ReturnType<typeof useSendOutbox>>['snapshot']> {
-  return useSyncExternalStore(
-    outbox?.subscribe ?? none,
-    outbox?.snapshot ?? emptyOutbox,
-    outbox?.snapshot ?? emptyOutbox,
-  );
+): ReturnType<NonNullable<ReturnType<typeof useSendOutbox>>['shown']> {
+  return useSyncExternalStore(outbox?.subscribe ?? none, outbox?.shown ?? emptyOutbox, outbox?.shown ?? emptyOutbox);
 }
 
 const NO_ENTRIES: readonly never[] = [];

@@ -19,9 +19,17 @@ import {
   FerretWorkspace,
   LiveStreamIndicator,
   type LiveStreamIndicatorProps,
+  PanelReplace,
   PanelSlot,
 } from '@ferretry/app';
-import { ReferenceSurfaceProvider, TERMINAL_STATUSES, statusMark, useAppHook, useLiveActivity } from '@ferretry/app';
+import {
+  ReferenceSurfaceProvider,
+  SidePaneToggle,
+  TERMINAL_STATUSES,
+  statusMark,
+  useAppHook,
+  useLiveActivity,
+} from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
 import {
   FERRETS_FILE_OPEN_HOOK,
@@ -32,9 +40,13 @@ import {
 import { useChatFleet } from './chat-fleet.ts';
 import { FilesPanelBridge } from './files-panel-bridge.tsx';
 import { type ChatSession, isUnread } from './chat-session.ts';
-import { CONVERSATION_ABOVE_COMPOSER_SLOT, type ComposerAccount } from '../../contract/index.ts';
+import {
+  CONVERSATION_ABOVE_COMPOSER_SLOT,
+  CONVERSATION_COMPOSER_SLOT,
+  type ComposerAccount,
+} from '../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AttachmentGalleryProvider } from '../composer/attachment-gallery.tsx';
 import { composerApi } from '../composer/composer-api.ts';
 import { Composer, type ComposerSent } from '../composer/composer.tsx';
@@ -48,12 +60,13 @@ import {
 } from '../questions/question-form.tsx';
 import { QuestionDrawer, questionTopic } from '../questions/question-drawer.tsx';
 import { ChatSearch, type ChatSearchPort } from '../search/chat-search.tsx';
-import { displayCallsign } from '@ferretry/core-ferrets/contract';
+import { displayCallsign, isRecordedHarness } from '@ferretry/core-ferrets/contract';
 import { usePaneActivity } from '../transcript/live-activity.tsx';
 import { paneFrameReader } from '../transcript/pane-frame-reader.ts';
 import { sessionTurn } from '../transcript/session-activity.ts';
 import { ChatTurnContext, useChatTurnReading } from './chat-turn-context.ts';
 import { aboveComposerProps } from './above-composer-props.ts';
+import { agentProcessFacts, isPaneless } from './agent-process.ts';
 import { readHandoff } from './chat-reads.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { ChatWidthPreference } from '@ferretry/app';
@@ -70,6 +83,8 @@ import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 import { TranscriptUnboundNotice } from './transcript-unbound-notice.tsx';
 import { useChatScrollbarGutter } from './use-chat-scrollbar-gutter.ts';
 import { hideWaiting } from './waiting-fold.ts';
+import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
+import { useMcpAppScope } from './mcp-app-scope.ts';
 
 /**
  * The ask this conversation is drawn under (Agenda's `agenda.conversation` slot): what the owner types here is a reply
@@ -158,11 +173,10 @@ export interface SessionChatPageProps {
 
 /**
  * The account a ferret runs on, as the composer's tools may read it: its name and the usage its monitor stamped. None while
- * the runtime is not known (a ferret the chat could not read).
+ * the login is not known (a ferret the chat could not read, or one with no login).
  */
 const composerAccountOf = (session: ChatSession): ComposerAccount | undefined => {
-  const agent = session.config.agent;
-  if (agent === undefined) return undefined;
+  const login = session.config.login;
   const { state } = session;
   const usage = {
     ...(state.usageAuthOk === undefined ? {} : { usageAuthOk: state.usageAuthOk }),
@@ -172,7 +186,8 @@ const composerAccountOf = (session: ChatSession): ComposerAccount | undefined =>
     ...(state.usage5hResetAt === undefined ? {} : { usage5hResetAt: state.usage5hResetAt }),
     ...(state.usageWeeklyResetAt === undefined ? {} : { usageWeeklyResetAt: state.usageWeeklyResetAt }),
   };
-  return { agent, ...(Object.keys(usage).length === 0 ? {} : { usage }) };
+  if (login === undefined && Object.keys(usage).length === 0) return undefined;
+  return { ...(login === undefined ? {} : { agent: login }), ...(Object.keys(usage).length === 0 ? {} : { usage }) };
 };
 
 /** A ferret as its words name it: the callsign, else the task's name, else the id (today's `sessionDisplayName`). */
@@ -221,8 +236,11 @@ export function SessionChatPage({
   liveStream,
   liveActivity,
 }: SessionChatPageProps) {
+  canControl = canControl && session.movedTo === undefined;
   const ferretId = session.config.id;
   const agentName = ferretDisplayName(session);
+  // What an MCP App under a tool row needs from the ferret's own store (its run, its grants, the switch); see `mcp-app-scope.ts`.
+  const mcpApps = useMcpAppScope({ client, daemonId, ferretId, status: session.state.status });
   const account = composerAccountOf(session);
   // This device's Enter-key choices, Vim mode and suggestion families, from the one device-controls store.
   const composerPreferences = useComposerPreferences(daemonId);
@@ -292,15 +310,18 @@ export function SessionChatPage({
   // what the harness itself says on it, so the page reads one visible frame through Terminals' snapshot route while the
   // ferret works. A page drawn under an agenda item reads none: viewing an item must not open a terminal.
   const working = session.state.turnState === 'working';
+  // A ferret with no pane (dsh, on the ACP runner) has no screen to read: its line comes from the live feed alone.
+  const paneless = isPaneless(session);
   const readPane = useMemo(
-    () => (embedded ? undefined : paneFrameReader(client, ferretId)),
-    [client, ferretId, embedded],
+    () => (embedded || paneless ? undefined : paneFrameReader(client, ferretId)),
+    [client, ferretId, embedded, paneless],
   );
-  const pane = usePaneActivity(readPane, working);
+  const pane = usePaneActivity(readPane, working, undefined, session.config.harness);
   // A ferret the chat could not read claims nothing: no spinner over a turn nobody saw start.
   const statusLive =
     !isUnread(session) && session.state.turnState === undefined && statusMark(session).klass === 'active';
   const liveSample = useLiveActivity(liveActivity);
+  const agentProcess = agentProcessFacts(session, liveSample);
   const turn = sessionTurn(session, pane);
   const compacting = liveSample?.compaction?.phase === 'running';
   const outerTurn = useChatTurnReading();
@@ -329,7 +350,7 @@ export function SessionChatPage({
   // The ferret's own chat box gives way to the question's form (a typed message would not answer it). An agenda item's
   // reply box is not that box: it answers THE ITEM, through the Agenda's answer route, so a question the ferret is
   // waiting on never takes it away (the item is a card of that very question as often as not).
-  const showComposer = askId !== undefined || !awaitingAnswer;
+  const showComposer = session.movedTo === undefined && (askId !== undefined || !awaitingAnswer);
   // The answer goes through the question form's own route reader; the chat re-reads once it lands.
   const questionApi = useMemo<QuestionAnswerApi>(() => {
     const api = questionAnswerApi(client);
@@ -370,6 +391,21 @@ export function SessionChatPage({
   const chatSurface = useRef<HTMLDivElement | null>(null);
   useChatScrollbarGutter(chatSurface, ferretId);
 
+  // The composer, or whatever stands in front of it (`conversation.composer`: Voice's voice mode). Never under an agenda item's
+  // reply box: that box answers the item, not the ferret, so voice mode (which sends to the ferret) has no place there.
+  const composerSlot = (composer: ReactNode) =>
+    askId !== undefined ? (
+      composer
+    ) : (
+      <PanelReplace
+        daemon={daemonId}
+        fallback={composer}
+        props={{ turn: aboveComposer.turn }}
+        slot={CONVERSATION_COMPOSER_SLOT}
+        subject={ferretId}
+      />
+    );
+
   const header = (
     <>
       {embedded ? null : (
@@ -381,7 +417,13 @@ export function SessionChatPage({
               <PanelSlot daemon={daemonId} slot="ferret.toolbar" subject={ferretId} />
             </ChatTurnContext.Provider>
           </div>
-          <ModesMenu daemon={daemonId} ferret={ferretId} />
+          {session.movedTo === undefined ? <ModesMenu daemon={daemonId} ferret={ferretId} /> : null}
+          {/* The side column's open/close button lives here, in the top bar, so a closed column takes no room of its own. */}
+          {session.movedTo === undefined ? (
+            <div className="flex shrink-0 items-center pr-2">
+              <SidePaneToggle daemon={daemonId} paneless={paneless} subject={ferretId} />
+            </div>
+          ) : null}
         </div>
       )}
       {liveSample?.compaction?.phase === 'running' || liveStream !== undefined ? (
@@ -410,25 +452,27 @@ export function SessionChatPage({
       ) : null}
       <div className="fy-chat-log">
         <div className="fy-chat-log__messages" data-chat-messages="" ref={messagesRef}>
-          <Transcript
-            activity={pane.activity}
-            activityFallback={session.state.activity ?? null}
-            live={liveSample}
-            turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
-            agentName={agentName}
-            busy={busy}
-            daemonId={daemonId}
-            entries={shownEntries}
-            {...(onRetry === undefined ? {} : { onRetry })}
-            {...(onCancel === undefined ? {} : { onCancel })}
-            {...(onSubmit === undefined ? {} : { onSubmit })}
-            {...(onDismiss === undefined ? {} : { onDismiss })}
-            {...(onExpand === undefined ? {} : { onExpand })}
-            pinSignal={pinSignal}
-            {...(readingPosition === undefined ? {} : { readingPosition })}
-            {...(history === undefined ? {} : { history })}
-            sessionId={ferretId}
-          />
+          <McpAppMountScope.Provider value={mcpApps}>
+            <Transcript
+              activity={pane.activity}
+              activityFallback={session.state.activity ?? null}
+              live={liveSample}
+              turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
+              agentName={agentName}
+              busy={busy}
+              daemonId={daemonId}
+              entries={shownEntries}
+              {...(onRetry === undefined ? {} : { onRetry })}
+              {...(onCancel === undefined ? {} : { onCancel })}
+              {...(onSubmit === undefined ? {} : { onSubmit })}
+              {...(onDismiss === undefined ? {} : { onDismiss })}
+              {...(onExpand === undefined ? {} : { onExpand })}
+              pinSignal={pinSignal}
+              {...(readingPosition === undefined ? {} : { readingPosition })}
+              {...(history === undefined ? {} : { history })}
+              sessionId={ferretId}
+            />
+          </McpAppMountScope.Provider>
         </div>
       </div>
       <div className="fy-chat-input" data-safe-bottom="" data-session-input="">
@@ -497,31 +541,37 @@ export function SessionChatPage({
                   This ferret could not be read, so nothing can be sent to it until it can.
                 </p>
               ) : null}
-              <Composer
-                busy={busy}
-                compact={compact}
-                compacting={liveSample?.compaction?.phase === 'running'}
-                {...(session.context === undefined ? {} : { context: session.context })}
-                daemon={daemonConnection(daemonId)}
-                {...composerPreferences}
-                disabled={TERMINAL_STATUSES.has(session.state.status) || !canControl || isUnread(session)}
-                ferretId={ferretId}
-                {...(account === undefined ? {} : { account })}
-                {...(askApi === undefined ? {} : { api: askApi })}
-                {...(session.config.harness === undefined ? {} : { harness: session.config.harness })}
-                {...(askId === undefined ? {} : { draftSlot: askId })}
-                {...(forForm
-                  ? {
-                      allowEmptySend: true,
-                      // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
-                      onFormSend: answerForm,
-                      ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
-                    }
-                  : {})}
-                {...(ask?.restore === undefined ? {} : { restore: ask.restore })}
-                {...(ask?.onRestored === undefined ? {} : { onRestored: ask.onRestored })}
-                onSent={onSent}
-              />
+              {composerSlot(
+                <Composer
+                  busy={busy}
+                  compact={compact}
+                  compacting={liveSample?.compaction?.phase === 'running'}
+                  {...(session.context === undefined ? {} : { context: session.context })}
+                  daemon={daemonConnection(daemonId)}
+                  {...composerPreferences}
+                  disabled={TERMINAL_STATUSES.has(session.state.status) || !canControl || isUnread(session)}
+                  ferretId={ferretId}
+                  {...(account === undefined ? {} : { account })}
+                  {...(askApi === undefined ? {} : { api: askApi })}
+                  {...(session.config.harness === undefined
+                    ? {}
+                    : isRecordedHarness(session.config.harness)
+                      ? { harness: session.config.harness }
+                      : { harness: { unreadable: session.config.harness } })}
+                  {...(askId === undefined ? {} : { draftSlot: askId })}
+                  {...(forForm
+                    ? {
+                        allowEmptySend: true,
+                        // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
+                        onFormSend: answerForm,
+                        ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
+                      }
+                    : {})}
+                  {...(ask?.restore === undefined ? {} : { restore: ask.restore })}
+                  {...(ask?.onRestored === undefined ? {} : { onRestored: ask.onRestored })}
+                  onSent={onSent}
+                />,
+              )}
             </>
           ) : null}
         </div>
@@ -545,10 +595,12 @@ export function SessionChatPage({
             >
               {header}
               {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
-              {embedded ? (
+              {embedded || session.movedTo !== undefined ? (
                 chat
               ) : (
                 <FerretWorkspace
+                  {...(paneless ? { paneless: true } : {})}
+                  {...(agentProcess === undefined ? {} : { agentProcess })}
                   canControl={canControl}
                   chat={
                     <>

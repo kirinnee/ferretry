@@ -185,6 +185,9 @@ export async function makeSandbox(options: SandboxOptions = {}): Promise<Sandbox
   await cp(SCRIPT, join(repo, 'migration', 'v4-to-v5', 'migrate.sh'));
   await cp(join(dirname(SCRIPT), 'left-behind.txt'), join(repo, 'migration', 'v4-to-v5', 'left-behind.txt'));
   await cp(join(dirname(SCRIPT), 'bun-version'), join(repo, 'migration', 'v4-to-v5', 'bun-version'));
+  await mkdir(join(repo, 'migration/v4-to-v5/src'), { recursive: true });
+  for (const helper of ['cutover-lease.ts', 'cutover-home.ts', 'recovery-copy.ts'])
+    await cp(join(import.meta.dir, '../../src', helper), join(repo, 'migration/v4-to-v5/src', helper));
   await writeFile(join(repo, '.gitignore'), 'node_modules\n');
   await git(repo, 'init', '-q', '-b', 'main');
   await git(repo, 'add', '-A');
@@ -321,6 +324,17 @@ export async function makeSandbox(options: SandboxOptions = {}): Promise<Sandbox
       return text.split('\n').sort().join('\n');
     },
     async cleanup() {
+      const lease = join(home, 'v4-v5-lease-2026-11-13-1200');
+      try {
+        await fetch('http://localhost/release', {
+          unix: join(lease, 'lease.sock'),
+          method: 'POST',
+          signal: AbortSignal.timeout(500),
+        });
+        await Bun.sleep(75);
+      } catch {
+        /* no lease, or already released */
+      }
       await killFixtures();
       listener?.stop(true);
       await rm(root, { recursive: true, force: true });
@@ -341,6 +355,7 @@ export async function makeSandbox(options: SandboxOptions = {}): Promise<Sandbox
   await sandbox.state('board-open.json', BOARD_OPEN);
   await sandbox.state('board-closed.json', BOARD_EMPTY);
   await sandbox.state('board-dropped.json', BOARD_EMPTY);
+  await sandbox.state('connector.v5.json', '{"enabled":false,"switchedOn":false,"grants":[]}\n');
   await sandbox.state('brew.casks', options.casks ?? 'ferretry@4\n');
   await sandbox.state('nix.profile', '');
   await sandbox.state('ps.out', '');
@@ -363,6 +378,7 @@ async function installDefaults(sb: Sandbox): Promise<void> {
     { match: 'board --project all --state closed --all --json', run: `cat ${D}/board-closed.json` },
     { match: 'board --project all --state dropped --all --json', run: `cat ${D}/board-dropped.json` },
     { match: 'secret ls --json', out: SECRET_LS },
+    { match: 'connector --json', run: `cat ${D}/connector.v5.json` },
     { match: 'daemon stop', run: DAEMON_DOWN_SH },
     { match: 'daemon start', run: DAEMON_UP_SH },
     { match: 'daemon update --major --yes --to *', run: `echo 5.0.0 > ${D}/fy.version; echo 5.0.0 > ${D}/fyd.version` },
@@ -388,6 +404,13 @@ async function installDefaults(sb: Sandbox): Promise<void> {
   ]);
   await sb.fake('xattr', [{ match: '-p com.apple.quarantine *', code: 1 }, { match: '-d com.apple.quarantine *' }]);
   await sb.fake('bun', [
+    { match: 'src/cutover-lease.ts*', run: `exec ${quote(process.execPath)} "$@"` },
+    { match: 'src/recovery-copy.ts*', run: `exec ${quote(process.execPath)} "$@"` },
+    // The real card check, run from this checkout (the sandbox copy has no node_modules to resolve the Board schema).
+    {
+      match: 'src/verify-cards.ts*',
+      run: `shift; exec ${quote(process.execPath)} ${quote(join(import.meta.dir, '../../src/verify-cards.ts'))} "$@"`,
+    },
     { match: '--version', run: `cat ${D}/bun.version` },
     { match: 'install --frozen-lockfile' },
     {

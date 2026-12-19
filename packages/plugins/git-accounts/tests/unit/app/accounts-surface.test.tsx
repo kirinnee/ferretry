@@ -31,24 +31,107 @@ async function open(options: ScriptOptions = {}) {
   return { ...script, root: mounted.container };
 }
 
-const posted = (calls: readonly { route: string }[]) =>
-  calls.filter(c => c.route === 'POST /v1/git-accounts/github/device');
+const posted = (calls: readonly Call[]) => calls.filter(c => c.route === 'POST /v1/git-accounts/:provider/device');
 
 describe('the accounts list', () => {
+  it('security 2: creates a GPG signing key and removes it through the account routes', async () => {
+    const format = 'gpg';
+    const { root, calls } = await open({ accounts: [{ ...hubot, scopes: ['admin:gpg_key'] }] });
+    await click(buttonNamed(root, 'Create a GPG signing key'));
+    await settle();
+    expect(calls.find(call => call.route === 'POST /v1/git-accounts/:id/keys')?.init).toEqual({
+      params: { id: hubot.id },
+      body: { purpose: 'signing', format },
+    });
+    expect(root.textContent).toContain('Signing with GPG');
+    await click(buttonNamed(root, 'Change signing key'));
+    expect(calls.some(call => call.route === 'DELETE /v1/git-accounts/:id/keys/:purpose')).toBe(false);
+    await click(buttonNamed(root, 'Remove signing key'));
+    await settle();
+    expect(calls.find(call => call.route === 'DELETE /v1/git-accounts/:id/keys/:purpose')?.init?.params).toEqual({
+      id: hubot.id,
+      purpose: 'signing',
+    });
+    expect(root.textContent).toContain('Create a GPG signing key');
+  });
+
+  it('spins the Create button while the key is being made, presses once, and stops on a refusal (B5-24)', async () => {
+    const script = scriptedGithub({ accounts: [{ ...hubot, scopes: ['admin:gpg_key'] }] });
+    const real = script.client.call.bind(script.client);
+    let fail: (reason: Error) => void = () => undefined;
+    let creates = 0;
+    (script.client as { call: unknown }).call = (route: string, init?: unknown) => {
+      if (route !== 'POST /v1/git-accounts/:id/keys') return (real as (r: string, i?: unknown) => unknown)(route, init);
+      creates += 1;
+      return new Promise((_resolve, reject) => {
+        fail = reject;
+      });
+    };
+    const mounted = await mount(<AccountsSurface client={script.client} pollDelay={() => 5} now={() => NOW} />);
+    mounts.push(mounted);
+    await settle();
+    const root = mounted.container;
+    const create = () => buttonNamed(root, 'Create a GPG signing key');
+    expect(create().getAttribute('aria-busy')).toBeNull();
+    await interact(() => {
+      create().click();
+      create().click();
+    });
+    await settle();
+    expect(creates).toBe(1);
+    expect(create().getAttribute('aria-busy')).toBe('true');
+    expect(create().getAttribute('aria-disabled')).toBe('true');
+    expect(create().querySelector('.kt-btn__lead')).not.toBeNull();
+    await interact(() => fail(new Error('GitHub did not take the key.')));
+    await settle();
+    expect(create().getAttribute('aria-busy')).toBeNull();
+    expect(create().disabled).toBe(false);
+    expect(root.textContent).toContain('GitHub did not take the key.');
+  });
+
+  it('requires a new GPG consent before allowing an SSH-only account to create a GPG key', async () => {
+    const { root, calls } = await open({ accounts: [hubot] });
+    expect(buttonNamed(root, 'Create a GPG signing key').disabled).toBe(true);
+    expect(root.textContent).toContain('Connect @hubot-fake again below and choose GPG');
+    expect(calls.some(call => call.route === 'POST /v1/git-accounts/:id/keys')).toBe(false);
+  });
+
   it('says there are none, with a Connect button', async () => {
     const { root } = await open();
     expect(q(root, '[data-testid="git-accounts-empty"]').textContent).toContain('No GitHub account');
     expect(buttonNamed(root, 'Connect a GitHub account')).toBeTruthy();
   });
 
-  it('lists each account by login with which keys it has, and offers another connection', async () => {
-    const { root } = await open({ accounts: [octo, hubot] });
+  it('lists each account by login with its project keys and signing key, and offers another connection', async () => {
+    const key = {
+      projectId: '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc',
+      projectName: 'App',
+      accountId: octo.id,
+      title: 'Ferretry box · App',
+      publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLIC',
+      fingerprint: `SHA256:${'A'.repeat(43)}`,
+      authKeyId: '1',
+      signingKeyId: '2',
+      complete: true,
+      createdAt: '2026-12-14T00:00:00.000Z',
+    };
+    const { root } = await open({
+      accounts: [octo, hubot],
+      projectKeys: { keys: [key], pending: [], problems: [] },
+    });
     const first = q(root, `[data-account="${octo.id}"]`);
     expect(first.textContent).toContain('@octo-fake');
-    expect(first.querySelector('[data-key-chip="SSH key"]')?.getAttribute('data-on')).toBe('yes');
-    expect(first.querySelector('[data-key-chip="Signing key"]')?.getAttribute('data-on')).toBe('yes');
+    expect(first.querySelector('[data-project-keys]')?.getAttribute('data-project-keys')).toBe('1');
+    expect(first.querySelector('[data-key-chip="GPG signing key"]')?.getAttribute('data-on')).toBe('yes');
+    // The words the setup screen uses: what was made, and the one manual step on SAML-SSO organisations.
+    expect(first.querySelector('[data-project-key-sentence]')?.textContent).toContain(
+      'Ferretry made a key for this project on @octo-fake. On SAML-SSO orgs, authorise it once: github.com/settings/keys.',
+    );
+    expect(first.textContent).toContain('Projects: App.');
     const second = q(root, `[data-account="${hubot.id}"]`);
-    expect(second.querySelector('[data-key-chip="SSH key"]')?.getAttribute('data-on')).toBe('no');
+    expect(second.querySelector('[data-project-keys]')?.getAttribute('data-project-keys')).toBe('0');
+    expect(second.querySelector('[data-project-key-sentence]')).toBeNull();
+    expect(second.querySelector('[data-key-chip="GPG signing key"]')?.getAttribute('data-on')).toBe('no');
     expect(buttonNamed(root, 'Connect another GitHub account')).toBeTruthy();
     // No remote image is drawn (the app's CSP allows none), only a letter.
     expect(root.querySelector('img')).toBeNull();
@@ -78,6 +161,30 @@ describe('the accounts list', () => {
 });
 
 describe('connecting an account', () => {
+  for (const format of ['ssh', 'gpg'] as const)
+    it(`security 2: ${format} consent sends only the chosen signing format`, async () => {
+      const { root, calls } = await open();
+      await click(buttonNamed(root, 'Connect a GitHub account'));
+      await click(q(root, `input[value="${format}"]`));
+      const consent = q(root, '[data-testid="git-consent"]');
+      if (format === 'gpg') expect(consent.textContent).toContain('admin:gpg_key');
+      else expect(consent.textContent).not.toMatch(/(?:admin|write):gpg_key/u);
+      expect(posted(calls)).toHaveLength(0);
+      await click(buttonNamed(root, 'Continue to GitHub'));
+      expect(posted(calls)[0]?.init?.body).toEqual({ signingFormat: format });
+    });
+
+  it('P16: instant updates are an opt-in wider consent: unticked sends no webhooks flag; ticked names admin:repo_hook and sends it', async () => {
+    const { root, calls } = await open();
+    await click(buttonNamed(root, 'Connect a GitHub account'));
+    expect(q(root, '[data-testid="git-consent"]').textContent).not.toContain('admin:repo_hook');
+    await click(q(root, '[data-testid="git-consent-webhooks"]'));
+    expect(q(root, '[data-testid="git-consent"]').textContent).toContain('admin:repo_hook');
+    expect(q(root, '[data-testid="git-consent"]').textContent).toContain('wider consent');
+    await click(buttonNamed(root, 'Continue to GitHub'));
+    expect(posted(calls)[0]?.init?.body).toEqual({ signingFormat: 'ssh', webhooks: true });
+  });
+
   it('shows the consent words first and asks GitHub for nothing until Continue', async () => {
     const { root, calls } = await open();
     await click(buttonNamed(root, 'Connect a GitHub account'));
@@ -160,7 +267,7 @@ describe('connecting an account', () => {
   it('shows a refusal to start in the page’s words', async () => {
     const { root } = await open({
       failures: {
-        'POST /v1/git-accounts/github/device': Object.assign(new Error('x'), { code: 'provider_unreachable' }),
+        'POST /v1/git-accounts/:provider/device': Object.assign(new Error('x'), { code: 'provider_unreachable' }),
       },
     });
     await click(buttonNamed(root, 'Connect a GitHub account'));
@@ -180,11 +287,12 @@ describe('connecting an account', () => {
     clock = Date.parse(EXPIRES) + 1;
     await settleUntil(() => mounted.container.querySelector('[data-testid="git-expired"]') !== null);
     expect(mounted.container.querySelector('[data-testid="git-expired"]')).not.toBeNull();
-    expect(script.calls.filter(c => c.route.startsWith('GET /v1/git-accounts/github/device'))).toHaveLength(0);
+    expect(script.calls.filter(c => c.route.startsWith('GET /v1/git-accounts/:provider/device'))).toHaveLength(0);
   });
 });
 
-const polls = (calls: readonly Call[]) => calls.filter(c => c.route === 'GET /v1/git-accounts/github/device/:flowId');
+const polls = (calls: readonly Call[]) =>
+  calls.filter(c => c.route === 'GET /v1/git-accounts/:provider/device/:flowId');
 
 /** Opens the code card on a daemon that wants the passkey for every unattended poll, and waits for the button. */
 async function waitForStepUp(options: ScriptOptions) {
@@ -199,7 +307,7 @@ describe('failures along the way', () => {
   it('says a failed poll in the page’s words, not as a lost step-up', async () => {
     const { root } = await open({
       failures: {
-        'GET /v1/git-accounts/github/device/:flowId': Object.assign(new Error('x'), { code: 'provider_refused' }),
+        'GET /v1/git-accounts/:provider/device/:flowId': Object.assign(new Error('x'), { code: 'provider_refused' }),
       },
     });
     await click(buttonNamed(root, 'Connect a GitHub account'));
@@ -269,7 +377,10 @@ describe('a daemon that wants the passkey for every step (per-action confirmatio
     // One flow, ever: the press polled the flow it had, it never started another.
     expect(posted(calls)).toHaveLength(1);
     expect(polls(calls)).toHaveLength(2);
-    expect(polls(calls)[1]?.init).toEqual({ params: { flowId: 'flow_0123456789abcdef' }, quiet: false });
+    expect(polls(calls)[1]?.init).toEqual({
+      params: { provider: 'github', flowId: 'flow_0123456789abcdef' },
+      quiet: false,
+    });
     expect(accounts.map(each => each.id)).toEqual([hubot.id]);
   });
 
@@ -383,6 +494,18 @@ describe('a code that expires between two polls', () => {
 });
 
 describe('removing an account', () => {
+  it('shows an uncertain upload fingerprint for ownership checks without deletion instructions', async () => {
+    const fingerprint = 'A'.repeat(40);
+    const { root } = await open({ accounts: [octo], gpgUploadsToCheck: [fingerprint] });
+    await click(buttonNamed(root, 'Remove @octo-fake'));
+    await click(buttonNamed(root, 'Remove @octo-fake'));
+    await settle();
+    const answer = q(root, '[data-testid="git-removed"]').textContent ?? '';
+    expect(answer).toContain(fingerprint);
+    expect(answer).toContain('confirm who registered each key before taking any action');
+    expect(answer).not.toContain('delete them there');
+  });
+
   it('asks twice, says what it deletes, then removes it and says how to revoke the app', async () => {
     const { root, calls, accounts } = await open({ accounts: [octo, hubot], keysLeftOnProvider: ['Ferretry laptop'] });
     await click(buttonNamed(root, 'Remove @octo-fake'));
@@ -404,5 +527,45 @@ describe('removing an account', () => {
     expect(accounts.map(each => each.id)).toEqual([hubot.id]);
     expect(root.querySelector(`[data-account="${octo.id}"]`)).toBeNull();
     expect(calls.find(c => c.route === 'DELETE /v1/git-accounts/:id')?.init?.params).toEqual({ id: octo.id });
+  });
+});
+
+describe('the keys made for projects, on the account screen', () => {
+  it('says a deletion GitHub has not taken yet is waiting, and names what could not be made; a failed read of the keys never hides the accounts', async () => {
+    const { root } = await open({
+      accounts: [octo],
+      projectKeys: {
+        keys: [],
+        pending: [
+          {
+            projectId: '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc',
+            publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLIC',
+            fingerprint: `SHA256:${'A'.repeat(43)}`,
+            localClosed: true,
+            accountId: octo.id,
+            kind: 'auth',
+            hostKeyId: '9',
+            title: 'Ferretry box · Gone',
+            projectName: 'Gone',
+            since: '2026-12-14T00:00:00.000Z',
+          },
+        ],
+        problems: [
+          { projectId: '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc', accountId: octo.id, message: 'GitHub answered 502' },
+        ],
+      },
+    });
+    const first = q(root, `[data-account="${octo.id}"]`);
+    expect(first.querySelector('[data-project-key-waiting]')?.textContent).toContain(
+      'could not be deleted on GitHub yet',
+    );
+    expect(first.querySelector('[data-project-key-waiting]')?.textContent).toContain('Ferretry box · Gone');
+    expect(first.querySelector('[data-project-key-problem]')?.textContent).toContain('GitHub answered 502');
+
+    const failed = await open({
+      accounts: [octo],
+      failures: { 'GET /v1/git-accounts/project-keys': new Error('keys gone') },
+    });
+    expect(q(failed.root, `[data-account="${octo.id}"]`).textContent).toContain('@octo-fake');
   });
 });

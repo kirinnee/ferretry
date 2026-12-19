@@ -31,8 +31,9 @@ async function canonicalRecord(
   for (const record of records) {
     try {
       if ((await fileSystem.realPath(record.path)) === expected) return record;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    } catch {
+      // A sibling this daemon cannot resolve (deleted by hand, or outside every root it may reach: a hand-made worktree in
+      // another folder) is not the checkout being looked for, and must not make every other row unreadable.
     }
   }
   return undefined;
@@ -51,6 +52,18 @@ export class GitWorktreeGateway {
       throw new WorktreeError('verification_failed', 'git worktree list output was truncated');
     }
     return parseWorktreeList(decodeGitOutput(execution));
+  }
+
+  async head(cwd: GitWorkingDirectory): Promise<string> {
+    return stripFinalLineFeed(
+      decodeGitOutput(await runGit(this.runner, cwd, ['rev-parse', '--verify', 'HEAD'], 'git head')),
+    );
+  }
+
+  async attachedBranch(cwd: GitWorkingDirectory): Promise<string | undefined> {
+    const result = await runGit(this.runner, cwd, ['symbolic-ref', '--quiet', 'HEAD'], 'git attached branch', [0, 1]);
+    if (result.stdoutTruncated) throw new WorktreeError('verification_failed', 'Git branch output was truncated');
+    return result.exitCode === 0 ? stripFinalLineFeed(decodeGitOutput(result)) : undefined;
   }
 
   async inspect(cwd: string): Promise<GitCheckoutSnapshot> {
@@ -180,16 +193,20 @@ export class GitWorktreeGateway {
    * this must not consider: `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` mean "every
    * scope" is exactly the repository's own configuration and whatever it includes.
    */
-  async assertCheckoutFiltersSafe(cwd: GitWorkingDirectory): Promise<void> {
+  async assertCheckoutFiltersSafe(cwd: GitWorkingDirectory, readsWorkingTree = false): Promise<void> {
     const execution = await this.runner.run({
       cwd,
       args: ['config', '--list', '--includes', '--name-only', '-z'],
     });
     if (!execution.timedOut && execution.exitCode === 1) return;
     requireGitExit('git filter inspection', execution);
+    const program = readsWorkingTree ? /^filter\..*\.(clean|smudge|process)$/iu : /^filter\..*\.(smudge|process)$/iu;
     const names = decodeGitOutput(execution)
       .split('\0')
-      .filter(value => /^filter\..*\.(smudge|process)$/u.test(value));
+      .filter(value => program.test(value));
+    if (execution.stdoutTruncated || execution.stderrTruncated) {
+      throw new WorktreeError('verification_failed', 'Git filter configuration could not be fully read');
+    }
     if (names.length > 0) {
       throw new WorktreeError(
         'unsafe_checkout_filter',
@@ -215,11 +232,18 @@ export class GitWorktreeGateway {
     await runGit(this.runner, cwd, args, 'git worktree add', [0], { timeoutMs });
   }
 
-  async status(cwd: string): Promise<WorktreeStatusSummary> {
+  async status(cwd: GitWorkingDirectory): Promise<WorktreeStatusSummary> {
+    await this.assertCheckoutFiltersSafe(cwd, true);
+    // A populated gitlink is refused here AND status never recurses (--ignore-submodules=all): a submodule's own
+    // config and metadata have not passed this repository's guard.
+    const index = await runGit(this.runner, cwd, ['ls-files', '--stage', '-z'], 'git submodule inspection');
+    if (index.stdoutTruncated || /(?:^|\0)160000 /u.test(decodeGitOutput(index))) {
+      throw new WorktreeError('verification_failed', 'submodule filter safety could not be established');
+    }
     const execution = await runGit(
       this.runner,
       cwd,
-      ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'],
+      ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'],
       'git status',
     );
     return parseWorktreeStatus(decodeGitOutput(execution), execution.stdoutTruncated);
@@ -329,28 +353,27 @@ export class GitWorktreeGateway {
    * `force` is `git branch -D`, and it is reached only after the branch-deletion policy has already
    * accepted an explicit confirmation for every reason deletion would lose work. Git's own `-d`
    * refusal is a second opinion this side keeps rather than routes around.
+   * A proved head instead requires a direct ref and an atomic comparison; never follow a symbolic ref to another branch.
    */
-  async deleteBranch(cwd: GitWorkingDirectory, branch: string, force: boolean): Promise<void> {
-    await runGit(this.runner, cwd, ['branch', force ? '-D' : '-d', '--', branch], 'git branch delete');
-  }
-
-  /**
-   * Removes the checkout.
-   *
-   * `force` is Git's own, and it is NOT a blanket force: the caller reaches it only by having
-   * consented to the exact class of loss — uncommitted content — that makes Git refuse, and every
-   * other blocker has already been decided separately. Without it a consented
-   * `discard_worktree_changes` would be accepted by the daemon and then refused by Git, which is a
-   * removal that says yes and does nothing.
-   */
-  async remove(cwd: GitWorkingDirectory, force = false): Promise<void> {
+  async deleteBranch(cwd: GitWorkingDirectory, branch: string, force: boolean, expectedHead?: string): Promise<void> {
+    if (expectedHead !== undefined) {
+      const reference = await runGit(
+        this.runner,
+        cwd,
+        ['symbolic-ref', '--quiet', `refs/heads/${branch}`],
+        'git branch reference inspection',
+        [0, 1],
+      );
+      if (reference.exitCode === 0)
+        throw new WorktreeError('verification_failed', 'the reviewed branch became symbolic; keeping it');
+    }
     await runGit(
       this.runner,
       cwd,
-      ['worktree', 'remove', ...(force ? ['--force'] : []), '--', '.'],
-      'git worktree remove',
-      [0],
-      { timeoutMs: 120_000 },
+      expectedHead === undefined
+        ? ['branch', force ? '-D' : '-d', '--', branch]
+        : ['update-ref', '--no-deref', '-d', `refs/heads/${branch}`, expectedHead],
+      'git branch delete',
     );
   }
 }

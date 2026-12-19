@@ -32,12 +32,10 @@
  * rather than leaving an empty box.
  */
 
-import type { InputQuarantine, InputQuarantineList } from '../lib/protocol/holds.ts';
 import type { TerminalListView, TerminalView } from '../../contract/index.ts';
 import './web-terminals.css';
 import { Check, Clipboard, Pencil, Plus, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
 import {
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useCallback,
@@ -52,10 +50,18 @@ import {
   useDocumentVisible,
   useFullscreen,
   usePanelIntent,
+  useWorkspaceInstanceList,
 } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
-import { Button, FullscreenToggle, KEYBOARD_CAPTURE_ATTRIBUTE, useLinkBehaviour } from '@ferretry/app/ui';
-import { type DaemonConnection, type DaemonSessionScope, grantRefusalNotice } from '../shell.ts';
+import {
+  Button,
+  FullscreenToggle,
+  KEYBOARD_CAPTURE_ATTRIBUTE,
+  Spinner,
+  useBusyAction,
+  useLinkBehaviour,
+} from '@ferretry/app/ui';
+import { type DaemonConnection, type DaemonSessionScope, grantRefusalText } from '../shell.ts';
 import {
   describeCoControl,
   shouldReopenTerminalStream,
@@ -71,7 +77,6 @@ import {
   terminalLinkProvider,
 } from '../lib/terminal-links.ts';
 import {
-  type TerminalAttachOptions,
   type TerminalListOptions,
   type TerminalStream,
   type TerminalStreamHandlers,
@@ -110,15 +115,7 @@ export interface TerminalDeckDependencies {
     scope: DaemonSessionScope,
     id: string,
     handlers: TerminalStreamHandlers,
-    options?: TerminalAttachOptions,
   ): Promise<TerminalStream>;
-  /**
-   * The terminals of this session the daemon is keeping from the agent right now (a secret was just
-   * typed into them). Absent means the deck shows no quarantine controls.
-   */
-  quarantines?(daemon: DaemonConnection, scope: DaemonSessionScope): Promise<InputQuarantineList>;
-  /** Ends one quarantine early, by the key the listing gave. */
-  endQuarantine?(daemon: DaemonConnection, scope: DaemonSessionScope, key: string): Promise<unknown>;
   loadXterm(): Promise<XtermModules>;
   /** Subscribes to the document theme attributes and returns its cleanup. */
   watchTheme(repaint: () => void): () => void;
@@ -217,26 +214,32 @@ const passInput = (data: string): string => data;
  * `terminal` off, or a passkey confirmation may be needed, and "HTTP 403" tells a person neither. The
  * daemon's own sentence — which names the command that changes it — is kept after the guidance.
  */
-const sameQuarantines = (left: readonly InputQuarantine[], right: readonly InputQuarantine[]): boolean =>
-  left.length === right.length &&
-  left.every((item, index) => item.key === right[index]?.key && item.until === right[index]?.until);
-
-const quarantineEnd = (until: string): string => {
-  const at = new Date(until);
-  return Number.isNaN(at.getTime()) ? until : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-};
-
 const failure = (error: unknown): string => {
-  const grant = grantRefusalNotice(error);
-  if (grant !== null)
-    return grant.detail === '' ? grant.guidance.explanation : `${grant.guidance.explanation} ${grant.detail}`;
+  const grant = grantRefusalText(error, 'Terminals');
+  if (grant !== null) return grant;
   return error instanceof Error ? error.message : String(error);
 };
 
 const ownershipOf = (terminal: TerminalView | null): SurfaceOwnership => terminal?.openedBy ?? { by: 'unrecorded' };
 
+/**
+ * A colour the stylesheet computes (a `color-mix`) as the `rgba()` text xterm's parser reads. xterm takes hex and `rgb()`; it ignores
+ * a `color-mix(...)` or `color(srgb ...)` and falls back to its own default, so the page's computed colour is read back through a pixel.
+ */
+const rgbaOf = (value: string | undefined): string | undefined => {
+  if (value === undefined) return undefined;
+  const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  if (context === null) return undefined;
+  context.canvas.width = 1;
+  context.canvas.height = 1;
+  context.fillStyle = value;
+  context.fillRect(0, 0, 1, 1);
+  const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+  return `rgba(${red}, ${green}, ${blue}, ${((alpha ?? 255) / 255).toFixed(3)})`;
+};
+
 /** The theme, read from the live tokens so a theme switch repaints the pane. */
-function terminalTheme(): import('@xterm/xterm').ITheme {
+export function terminalTheme(): import('@xterm/xterm').ITheme {
   const style = getComputedStyle(document.documentElement);
   // An unset token yields `undefined`, which leaves xterm's own default in place rather than a literal here.
   const token = (name: string): string | undefined => style.getPropertyValue(name).trim() || undefined;
@@ -251,6 +254,10 @@ function terminalTheme(): import('@xterm/xterm').ITheme {
     brightBlack: token('--muted'),
     white: token('--surface-3'),
     brightWhite: token('--fg'),
+    // xterm draws its own slider (a DOM element, not a native bar); its default is the ink at 20%, which sinks into the surface.
+    scrollbarSliderBackground: rgbaOf(token('--scrollbar-code-thumb')),
+    scrollbarSliderHoverBackground: rgbaOf(token('--scrollbar-code-thumb-hover')),
+    scrollbarSliderActiveBackground: rgbaOf(token('--scrollbar-code-thumb-hover')),
   };
 }
 
@@ -299,10 +306,6 @@ interface TerminalCanvasProps {
   readonly terminal: TerminalView;
   readonly active: boolean;
   readonly scrollback: number;
-  /** Ask the daemon to show THIS viewer the pane although it is quarantined. Never persisted. */
-  readonly reveal: boolean;
-  /** Bumped to reconnect this viewer's stream without changing anything else, e.g. after a quarantine ends. */
-  readonly reconnectVersion: number;
   readonly dependencies: TerminalDeckDependencies;
   readonly onLink: (state: TerminalLinkState) => void;
   readonly onSelection: (selection: string) => void;
@@ -323,8 +326,6 @@ function TerminalCanvas({
   terminal,
   active,
   scrollback,
-  reveal,
-  reconnectVersion,
   dependencies,
   onLink,
   onSelection,
@@ -369,6 +370,7 @@ function TerminalCanvas({
     let disposed = false;
     let observer: ResizeObserver | undefined;
     let stopWatchingTheme = () => {};
+    let stopWatchingFont = () => {};
     let selectionDisposable: { dispose(): void } | undefined;
     let dataDisposable: { dispose(): void } | undefined;
     let binaryDisposable: { dispose(): void } | undefined;
@@ -453,6 +455,16 @@ function TerminalCanvas({
           observer = new ResizeObserver(() => fitAndResize());
           observer.observe(host);
         }
+        // A face that lands after this emulator opened (the wait for it ran out) is applied by the browser at once,
+        // but xterm keeps the cell it measured from the fallback until a font option changes. Change one, then fit and
+        // tell the stream the new columns, so the shell wraps where the screen does.
+        stopWatchingFont = loadTerminalFont.onArrival(() => {
+          if (disposed) return;
+          const font = terminalFont();
+          xterm.options.fontFamily = 'monospace';
+          xterm.options.fontFamily = font;
+          fitAndResize();
+        });
         globalThis.requestAnimationFrame(fitAndResize);
         setReadyVersion(version => version + 1);
       })
@@ -466,6 +478,7 @@ function TerminalCanvas({
       disposed = true;
       observer?.disconnect();
       stopWatchingTheme();
+      stopWatchingFont();
       dataDisposable?.dispose();
       binaryDisposable?.dispose();
       selectionDisposable?.dispose();
@@ -542,58 +555,51 @@ function TerminalCanvas({
     // so every teardown path has to survive the await: a tab switched away from mid-attach must not
     // leave a stream nobody is watching.
     void dependencies
-      .attach(
-        connection,
-        scope,
-        terminal.id,
-        {
-          onOpen: () => {
-            if (disposed) return;
-            attemptRef.current = 0;
-            endQuiet();
-            onLinkRef.current('live');
-            globalThis.requestAnimationFrame(() => {
-              if (disposed || stream === null) return;
-              // An unmeasurable host reports 80x24, which would resize the shell under every other viewer.
-              if (hostRef.current === null || hostRef.current.clientWidth < 1 || hostRef.current.clientHeight < 1)
-                return;
-              try {
-                fit.fit();
-                sendResize(lastResizeRef, stream, xterm.cols, xterm.rows);
-              } catch {
-                // A zero-sized retained pane is fitted by ResizeObserver later.
-              }
-            });
-          },
-          onBytes: bytes => {
-            if (!disposed) xterm.write(bytes);
-          },
-          onClosed: code => {
-            if (disposed) return;
-            // THE STREAM'S OWN CODE, NEVER THE SESSION'S. On a relay the meaningful code arrives in a
-            // sealed `stream-close` record and a `4440` follows it as expected teardown; handing that
-            // `4440` here would read as "retry" against a stream the daemon deliberately ended, and
-            // the reader would watch a shell reopen and die at the backoff cap forever.
-            if (!shouldReopenTerminalStream(code)) {
-              // The daemon has judged this client. Retrying asks it the same
-              // question, so the reader is told instead of watching a loop.
-              endQuiet();
-              onLinkRef.current('refused');
-              return;
+      .attach(connection, scope, terminal.id, {
+        onOpen: () => {
+          if (disposed) return;
+          attemptRef.current = 0;
+          endQuiet();
+          onLinkRef.current('live');
+          globalThis.requestAnimationFrame(() => {
+            if (disposed || stream === null) return;
+            // An unmeasurable host reports 80x24, which would resize the shell under every other viewer.
+            if (hostRef.current === null || hostRef.current.clientWidth < 1 || hostRef.current.clientHeight < 1) return;
+            try {
+              fit.fit();
+              sendResize(lastResizeRef, stream, xterm.cols, xterm.rows);
+            } catch {
+              // A zero-sized retained pane is fitted by ResizeObserver later.
             }
-            retryLater();
-          },
-          onRefused: () => {
-            // §14 gives `stream-refused` a status so "it is gone" can be told from "the daemon broke".
-            // It is final for this attempt, so it reaches the state that says so rather than the retry
-            // that would ask a permanent 403 the same question at fifteen-second intervals forever.
-            if (disposed) return;
+          });
+        },
+        onBytes: bytes => {
+          if (!disposed) xterm.write(bytes);
+        },
+        onClosed: code => {
+          if (disposed) return;
+          // THE STREAM'S OWN CODE, NEVER THE SESSION'S. On a relay the meaningful code arrives in a
+          // sealed `stream-close` record and a `4440` follows it as expected teardown; handing that
+          // `4440` here would read as "retry" against a stream the daemon deliberately ended, and
+          // the reader would watch a shell reopen and die at the backoff cap forever.
+          if (!shouldReopenTerminalStream(code)) {
+            // The daemon has judged this client. Retrying asks it the same
+            // question, so the reader is told instead of watching a loop.
             endQuiet();
             onLinkRef.current('refused');
-          },
+            return;
+          }
+          retryLater();
         },
-        { reveal },
-      )
+        onRefused: () => {
+          // §14 gives `stream-refused` a status so "it is gone" can be told from "the daemon broke".
+          // It is final for this attempt, so it reaches the state that says so rather than the retry
+          // that would ask a permanent 403 the same question at fifteen-second intervals forever.
+          if (disposed) return;
+          endQuiet();
+          onLinkRef.current('refused');
+        },
+      })
       .then(attached => {
         if (disposed) {
           attached.close(1000, 'terminal tab detached');
@@ -623,7 +629,7 @@ function TerminalCanvas({
       // A reopen inside the quiet window is not a pane going idle: the next run decides what the lamp says.
       if (quietRef.current === undefined) onLinkRef.current('idle');
     };
-  }, [active, connection, dependencies, readyVersion, reopenVersion, reconnectVersion, reveal, scope, terminal.id]);
+  }, [active, connection, dependencies, readyVersion, reopenVersion, scope, terminal.id]);
 
   return (
     // `role="application"` is the honest answer to "what IS this element": a
@@ -651,8 +657,8 @@ export function SessionTerminalDeck({
   scope,
   cwd,
   dependencies,
-  focusTerminalId,
-  solo = false,
+  focusTerminalId: requestedTerminalId,
+  solo: single = false,
   surfaceStatus,
   active: onScreen = true,
   interceptInput = passInput,
@@ -670,9 +676,6 @@ export function SessionTerminalDeck({
   const [busy, setBusy] = useState(false);
   const fullscreen = useFullscreen<HTMLElement>();
   const [error, setError] = useState<string | null>(null);
-  const [quarantines, setQuarantines] = useState<readonly InputQuarantine[]>([]);
-  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
-  const [reconnectVersion, setReconnectVersion] = useState(0);
 
   // `explicit` is the person pressing Retry: that read is not quiet, so a refused step-up can be answered.
   const refresh = useCallback(
@@ -705,35 +708,26 @@ export function SessionTerminalDeck({
     return () => clearInterval(timer);
   }, [refresh]);
 
-  // A quarantine is light to read and the deck has no other way to learn that one began, so it is read
-  // on the same cadence as the listing for as long as the deck is on screen, and not at all afterwards.
-  useEffect(() => {
-    const read = dependencies.quarantines;
-    if (read === undefined || !streaming) return;
-    let stopped = false;
-    const poll = async (): Promise<void> => {
-      try {
-        const next = (await read(connection, scope)).quarantines;
-        if (stopped) return;
-        setQuarantines(current => (sameQuarantines(current, next) ? current : next));
-        // A reveal belongs to the quarantine it was asked for; the next one starts hidden again.
-        setRevealed(current => {
-          const kept = new Set([...current].filter(key => next.some(quarantine => quarantine.key === key)));
-          return kept.size === current.size ? current : kept;
-        });
-      } catch {
-        // The listing's own error banner already reports an unreachable daemon.
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), 5_000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [connection, dependencies, scope, streaming]);
-
   const listed = list?.terminals ?? [];
+  const workspace = useWorkspaceInstanceList(
+    'terminals.terminals',
+    listed.map(item => ({ id: item.id, label: item.title })),
+    {
+      select: setActiveId,
+      close: async id => {
+        // INTERIM (T3 replaces this): ask before every close, as the toolbar's close always did.
+        // T3 swaps this for "ask once, only when a ferret or a job is using the shell".
+        // A declined ask returns false, so the tab and the shell both stay.
+        const title = listed.find(item => item.id === id)?.title ?? id;
+        if (!dependencies.confirmClose(title)) return false;
+        await dependencies.close(connection, scope, id);
+        setList(current => current && { ...current, terminals: current.terminals.filter(item => item.id !== id) });
+      },
+    },
+    list !== null,
+  );
+  const solo = single || workspace !== null;
+  const focusTerminalId = requestedTerminalId ?? (workspace === null ? undefined : (activeId ?? undefined));
   // A solo body shows its one shell or nothing; it never falls back to whichever shell is first.
   const terminals = solo ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
 
@@ -753,41 +747,6 @@ export function SessionTerminalDeck({
   const activeLink = active === null ? 'idle' : (link[active.id] ?? 'idle');
   const ownership = ownershipOf(active);
   const standing = describeCoControl(activeLink, active?.viewers ?? 0, ownership);
-  const quarantineOf = (terminal: TerminalView): InputQuarantine | undefined =>
-    quarantines.find(item => item.key === terminal.id || item.key === terminal.name);
-  const activeQuarantine = active === null ? undefined : quarantineOf(active);
-  const activeRevealed = activeQuarantine !== undefined && revealed.has(activeQuarantine.key);
-
-  const showAnyway = (): void => {
-    if (activeQuarantine === undefined) return;
-    const { key } = activeQuarantine;
-    setRevealed(current => new Set(current).add(key));
-  };
-
-  const endQuarantine = async (): Promise<void> => {
-    const end = dependencies.endQuarantine;
-    if (active === null || activeQuarantine === undefined || end === undefined || busy) return;
-    const { key } = activeQuarantine;
-    setBusy(true);
-    try {
-      await end(connection, scope, key);
-      setQuarantines(current => current.filter(item => item.key !== key));
-      setRevealed(current => {
-        const rest = new Set(current);
-        rest.delete(key);
-        return rest;
-      });
-      setReconnectVersion(version => version + 1);
-      setError(null);
-    } catch (caught) {
-      setError(failure(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  usePanelIntent(intent, 'new-terminal', () => void createTerminal());
-
   const createTerminal = async (): Promise<void> => {
     if (busy || atSessionCap || atGlobalCap) return;
     setBusy(true);
@@ -817,8 +776,7 @@ export function SessionTerminalDeck({
     setRenaming(true);
   };
 
-  const saveRename = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const saveRename = async (): Promise<void> => {
     if (active === null || renameValue.trim() === '' || busy) return;
     setBusy(true);
     try {
@@ -875,6 +833,13 @@ export function SessionTerminalDeck({
     }
   };
 
+  const creating = useBusyAction(createTerminal);
+  const refreshing = useBusyAction(() => refresh(true));
+  const savingName = useBusyAction(saveRename);
+  const copying = useBusyAction(copySelection);
+  const closing = useBusyAction(closeTerminal);
+  usePanelIntent(intent, 'new-terminal', () => void creating.run());
+
   return (
     <section
       aria-label="Shell terminals"
@@ -910,12 +875,13 @@ export function SessionTerminalDeck({
             <button
               aria-label="Create terminal"
               className="kt-webterm__new"
-              disabled={busy || atSessionCap || atGlobalCap}
-              onClick={() => void createTerminal()}
+              disabled={busy || creating.pending || atSessionCap || atGlobalCap}
+              aria-busy={creating.pending || undefined}
+              onClick={creating.run}
               title={atSessionCap || atGlobalCap ? 'Terminal capacity reached' : 'Create terminal'}
               type="button"
             >
-              <Plus aria-hidden="true" size={15} />
+              {creating.spinner ? <Spinner size={15} /> : <Plus aria-hidden="true" size={15} />}
             </button>
           </div>
 
@@ -937,8 +903,14 @@ export function SessionTerminalDeck({
       {error === null ? null : (
         <div className="kt-webterm__error" role="alert">
           <span>{error}</span>
-          <button aria-label="Retry loading terminals" onClick={() => void refresh(true)} type="button">
-            <RefreshCw aria-hidden="true" size={14} />
+          <button
+            aria-label="Retry loading terminals"
+            disabled={refreshing.pending}
+            aria-busy={refreshing.pending || undefined}
+            onClick={refreshing.run}
+            type="button"
+          >
+            {refreshing.spinner ? <Spinner size={14} /> : <RefreshCw aria-hidden="true" size={14} />}
           </button>
         </div>
       )}
@@ -980,12 +952,15 @@ export function SessionTerminalDeck({
             )}
           </div>
           <Button
-            disabled={busy || atSessionCap || atGlobalCap}
-            onClick={() => void createTerminal()}
+            disabled={busy || creating.pending || atSessionCap || atGlobalCap}
+            busy={creating.spinner}
+            busyLabel="Opening…"
+            aria-busy={creating.pending || undefined}
+            onClick={() => void creating.run()}
+            icon={<Plus aria-hidden="true" size={15} />}
             type="button"
             variant="primary"
           >
-            <Plus aria-hidden="true" size={15} />
             New terminal
           </Button>
         </div>
@@ -993,7 +968,13 @@ export function SessionTerminalDeck({
         <>
           <div className="kt-webterm__toolbar">
             {renaming ? (
-              <form className="kt-webterm__rename" onSubmit={event => void saveRename(event)}>
+              <form
+                className="kt-webterm__rename"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void savingName.run();
+                }}
+              >
                 <input
                   aria-label="Terminal name"
                   maxLength={64}
@@ -1003,14 +984,16 @@ export function SessionTerminalDeck({
                 <Button
                   aria-label="Save name"
                   disabled={busy || renameValue.trim() === ''}
+                  busy={savingName.spinner}
+                  aria-busy={savingName.pending || undefined}
+                  icon={<Check aria-hidden="true" size={14} />}
                   size="sm"
                   type="submit"
                   variant="ghost"
-                >
-                  <Check aria-hidden="true" size={14} />
-                </Button>
+                />
                 <Button
                   aria-label="Cancel rename"
+                  disabled={savingName.pending}
                   onClick={() => setRenaming(false)}
                   size="sm"
                   type="button"
@@ -1032,15 +1015,16 @@ export function SessionTerminalDeck({
             <div aria-label="Terminal actions" className="kt-webterm__actions" role="toolbar">
               <Button
                 aria-label="Copy selection"
-                disabled={(selection[active.id] ?? '') === ''}
-                onClick={() => void copySelection()}
+                disabled={(selection[active.id] ?? '') === '' || copying.pending}
+                busy={copying.spinner}
+                aria-busy={copying.pending || undefined}
+                icon={<Clipboard aria-hidden="true" size={14} />}
+                onClick={() => void copying.run()}
                 size="sm"
                 title="Copy selection"
                 type="button"
                 variant="ghost"
-              >
-                <Clipboard aria-hidden="true" size={14} />
-              </Button>
+              />
               <FullscreenToggle active={fullscreen.active} onToggle={fullscreen.toggle} />
               <Button
                 aria-label="Rename terminal"
@@ -1056,14 +1040,15 @@ export function SessionTerminalDeck({
               <Button
                 aria-label="Close terminal process"
                 disabled={busy}
-                onClick={() => void closeTerminal()}
+                busy={closing.spinner}
+                aria-busy={closing.pending || undefined}
+                icon={<Trash2 aria-hidden="true" size={14} />}
+                onClick={() => void closing.run()}
                 size="sm"
                 title="Close terminal process"
                 type="button"
                 variant="ghost"
-              >
-                <Trash2 aria-hidden="true" size={14} />
-              </Button>
+              />
             </div>
           </div>
 
@@ -1072,37 +1057,6 @@ export function SessionTerminalDeck({
           <p className="kt-webterm__cocontrol" data-owner={ownership.by} data-terminal-cocontrol="" role="status">
             {standing.sharing}
           </p>
-
-          {activeQuarantine === undefined ? null : (
-            <div className="kt-webterm__quarantine" data-quarantine="" role="status">
-              <span id={`web-terminal-quarantine-${activeQuarantine.key}`}>
-                {activeRevealed
-                  ? `This terminal is hidden from the ferret until ${quarantineEnd(activeQuarantine.until)}. It is shown to you on this screen only.`
-                  : `A secret was just typed here, so this terminal is hidden from the ferret and from this screen until ${quarantineEnd(activeQuarantine.until)}.`}
-              </span>
-              {activeRevealed ? null : (
-                <Button
-                  aria-describedby={`web-terminal-quarantine-${activeQuarantine.key}`}
-                  onClick={showAnyway}
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                >
-                  Show anyway
-                </Button>
-              )}
-              <Button
-                aria-describedby={`web-terminal-quarantine-${activeQuarantine.key}`}
-                disabled={busy}
-                onClick={() => void endQuarantine()}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                End quarantine
-              </Button>
-            </div>
-          )}
 
           <div className="kt-webterm__stage">
             {terminals.map(terminal => (
@@ -1130,8 +1084,6 @@ export function SessionTerminalDeck({
                       current[terminal.id] === value ? current : { ...current, [terminal.id]: value },
                     )
                   }
-                  reconnectVersion={reconnectVersion}
-                  reveal={revealed.has(quarantineOf(terminal)?.key ?? '')}
                   scope={scope}
                   scrollback={list?.limits.scrollbackLines ?? 5_000}
                   terminal={terminal}

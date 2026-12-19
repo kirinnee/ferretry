@@ -1,0 +1,879 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
+import { ProjectSettings } from '../../../app/features/project-setup/settings-screen.tsx';
+import { ProjectSettingsPage } from '../../../app/views/project-settings-page.tsx';
+import { useProjectsSlice } from '../../../app/hooks/use-projects.ts';
+import { projectsStoreFor } from '../../../app/views/context.ts';
+import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
+
+const FILE = 'GET /v1/config/file';
+const PUT = 'PUT /v1/config/file';
+const PATCH = 'PATCH /v1/projects/:id';
+const DELETE = 'DELETE /v1/projects/:id';
+const LIST = 'GET /v1/projects';
+const REMOVAL = 'GET /v1/projects/:id/removal';
+
+const runtime = (name: string) => ({
+  id: `rt-${name}`,
+  name,
+  wrapper: name,
+  harness: 'claude-code' as const,
+  credential: { id: `login-${name}`, store: 'host', status: 'ready' },
+  profile: 'Default',
+  stack: {
+    harness: 'claude-code',
+    available: { available: true },
+    applied: [],
+    skipped: [],
+    conflicts: [],
+    partial: [],
+  },
+  modelSet: { source: 'harness-default' },
+  launch: { available: true },
+  sameAs: [],
+});
+const catalog = RuntimeCatalogSchema.parse({
+  format: 'present',
+  runtimes: [runtime('claude-opus'), runtime('codex-default')],
+});
+
+/** A daemon with one project, its settings file in memory, and the routes the screen's sections use. */
+const daemon = (extra: Record<string, unknown> = {}, calls: Call[] = []) => {
+  const state = { project: PROJECT, text: '', exists: false };
+  const client = scripted(
+    {
+      [LIST]: () => [state.project],
+      [PATCH]: (call: Call) => {
+        state.project = { ...state.project, name: (call.body as { name: string }).name };
+        return state.project;
+      },
+      [REMOVAL]: () => ({
+        project: { id: PROJECT.id, name: PROJECT.name },
+        folder: PROJECT.path,
+        worktrees: [],
+        unreadable: [],
+        truncated: false,
+      }),
+      [DELETE]: () => ({ project: state.project, removed: [], left: [] }),
+      [FILE]: (call: Call) =>
+        (call.query?.path ?? '').startsWith('projects/')
+          ? { path: call.query?.path, exists: state.exists, text: state.text, etag: 'e1' }
+          : { path: call.query?.path, exists: false, text: '', etag: 'absent' },
+      [PUT]: (call: Call) => {
+        state.text = (call.body as { text: string }).text;
+        state.exists = true;
+        return { path: (call.body as { path: string }).path, etag: 'e2', outcome: 'applied' };
+      },
+      'GET /v1/runtimes': catalog,
+      'GET /v1/runtimes/machine': { defaultRuntime: 'claude-opus' },
+      'GET /v1/worktrees': { worktrees: [], managedRoot: '/home/k/.ferretry-worktrees' },
+      ...extra,
+    },
+    calls,
+  );
+  return { client, state, calls };
+};
+
+/** The screen over the registry the page reads, so a rename the daemon answered comes back as the project's new name. */
+function Live({ client, onNavigate }: { client: ReturnType<typeof scripted>; onNavigate: (to: string) => void }) {
+  const slice = useProjectsSlice(projectsStoreFor(client));
+  const project = slice.projects?.find(each => each.id === PROJECT.id);
+  return project === undefined ? null : (
+    <ProjectSettings client={client} daemon="workstation" project={project} onNavigate={onNavigate} />
+  );
+}
+
+const screen = (client: ReturnType<typeof scripted>, onNavigate: (to: string) => void = () => {}) => (
+  <RouterProvider>
+    <Live client={client} onNavigate={onNavigate} />
+  </RouterProvider>
+);
+
+const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
+const byLabel = (container: HTMLElement, label: string): HTMLButtonElement =>
+  must(container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`), label);
+const sent = (calls: Call[], route: string): Call[] => calls.filter(call => call.route === route);
+
+// A phone is a narrow window; the window exists once a test has mounted, so the width is set and put back by these.
+let restoreWidth: (() => void) | undefined;
+const phone = (): void => {
+  const was = window.innerWidth;
+  window.innerWidth = 390;
+  restoreWidth = () => {
+    window.innerWidth = was;
+  };
+};
+afterEach(() => {
+  restoreWidth?.();
+  restoreWidth = undefined;
+});
+
+describe('ProjectSettings (B5-19 S11)', () => {
+  it('resets drafts, save state and confirmations when the route changes project or daemon', async () => {
+    const { client, calls } = daemon({
+      [LIST]: [PROJECT, ANSWERED],
+      [PATCH]: (call: Call) => ({ ...ANSWERED, name: (call.body as { name: string }).name }),
+    });
+    const page = (projectId: string, machine = 'd1') => (
+      <RouterProvider>
+        <ProjectSettingsPage client={client} daemon={machine} projectId={projectId} />
+      </RouterProvider>
+    );
+    const mounted = await mount(page(PROJECT.id));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-settings-name] input') !== null, 'the first project', interact);
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'wrong-project-draft'),
+    );
+    await press(must(c.querySelector('[data-remove-ask]'), 'the old project’s remove button'));
+    await settleUntil(() => c.querySelector('[data-remove-confirm]') !== null, 'the old confirmation', interact);
+    await mounted.render(page(ANSWERED.id));
+    const field = must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'new name');
+    expect(field.value).toBe(ANSWERED.name);
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    expect(c.querySelector('[data-remove-confirm]')).toBeNull();
+    await interact(() => typeInto(field, 'right-project-name'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => sent(calls, PATCH).length === 1, 'new project saved', interact);
+    expect(sent(calls, PATCH)[0]?.params?.id).toBe(ANSWERED.id);
+    expect(sent(calls, PATCH)[0]?.body).toEqual({ name: 'right-project-name' });
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'other-machine-draft'),
+    );
+    await mounted.render(page(ANSWERED.id, 'd2'));
+    expect(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name').value).toBe(ANSWERED.name);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    await mounted.unmount();
+  });
+  it('draws every section on a desktop, and each Save writes only its own section', async () => {
+    const { client, calls } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    expect(
+      [...c.querySelectorAll('[data-settings-section]')].map(node => node.getAttribute('data-settings-section')),
+    ).toEqual(['name', 'repos', 'github', 'defaults', 'browser', 'merging', 'copy', 'archive', 'remove']);
+    await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the defaults read', interact);
+
+    // Nothing to save yet: both Saves wait.
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(byLabel(c, 'Save defaults').disabled).toBe(true);
+
+    // The name: typed, saved once, the project's id in the path and only the name in the body.
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), 'Ferretry 5'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => c.querySelector('[data-saved="name"]') !== null, 'the rename', interact);
+    expect(sent(calls, PATCH)).toHaveLength(1);
+    expect(sent(calls, PATCH)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(sent(calls, PATCH)[0]?.body).toEqual({ name: 'Ferretry 5' });
+    // Renaming wrote no settings file and no defaults.
+    expect(sent(calls, PUT)).toHaveLength(0);
+
+    // The defaults: one runtime picked, one file write, and no second rename.
+    await press(must(c.querySelector('[data-defaults-runtime] button'), 'the runtime dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').includes('codex')),
+        'the codex row',
+      ),
+    );
+    await press(byLabel(c, 'Save defaults'));
+    await settleUntil(() => c.querySelector('[data-saved="defaults"]') !== null, 'the defaults save', interact);
+    expect(sent(calls, PUT)).toHaveLength(1);
+    expect(JSON.stringify(sent(calls, PUT)[0]?.body)).toContain('codex-default');
+    expect(sent(calls, PATCH)).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it('a refused rename shows the daemon’s sentence, keeps what was typed and can be sent again', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon({ [PATCH]: refusal(403, 'This device may not rename projects.') }, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    const field = must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'the name field');
+    await interact(() => typeInto(field, 'Renamed'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => c.querySelector('[data-save-error="name"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="name"]')?.textContent).toContain('This device may not rename projects.');
+    expect(field.value).toBe('Renamed');
+    expect(byLabel(c, 'Save name').disabled).toBe(false);
+    expect(byLabel(c, 'Save name').getAttribute('aria-disabled')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a busy Save is aria-disabled and keeps focus, a second press sends nothing, and the label says what is happening', async () => {
+    let release: () => void = () => {};
+    const calls: Call[] = [];
+    const { client } = daemon(
+      {
+        [PATCH]: () =>
+          new Promise(resolve => {
+            release = () => resolve({ ...PROJECT, name: 'Slow' });
+          }),
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), 'Slow'));
+    const save = byLabel(c, 'Save name');
+    await interact(() => save.focus());
+    await press(save);
+    await settleUntil(() => save.getAttribute('aria-busy') === 'true', 'the busy button', interact);
+    expect(save.getAttribute('aria-disabled')).toBe('true');
+    expect(save.disabled).toBe(false);
+    expect(save.textContent).toContain('Saving…');
+    expect(document.activeElement).toBe(save);
+    await press(save);
+    expect(sent(calls, PATCH)).toHaveLength(1);
+    await interact(async () => release());
+    await settleUntil(() => c.querySelector('[data-saved="name"]') !== null, 'the answer', interact);
+    await mounted.unmount();
+  });
+
+  it('a blank name cannot be saved and says why', async () => {
+    const { client, calls } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), '   '));
+    expect(c.querySelector('[data-settings-name-problem]')?.textContent).toBe('A project needs a name.');
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('on a phone each section is a one-line summary, and opening one closes the one before', async () => {
+    phone();
+    const { client } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    const summary = (id: string) => c.querySelector(`[data-settings-summary="${id}"]`)?.textContent;
+    expect(summary('name')).toBe('ferretry');
+    expect(summary('repos')).toBe('No repos found yet');
+    expect(summary('github')).toBe('No account linked');
+    expect(c.querySelector('[data-settings-name]')).toBeNull();
+
+    await press(must(c.querySelector('[data-settings-toggle="name"]'), 'the Name toggle'));
+    expect(c.querySelector('[data-settings-name]')).not.toBeNull();
+    expect(c.querySelector('[data-settings-toggle="name"]')?.getAttribute('aria-expanded')).toBe('true');
+
+    await press(must(c.querySelector('[data-settings-toggle="remove"]'), 'the Remove toggle'));
+    expect(c.querySelector('[data-settings-name]')).toBeNull();
+    expect(c.querySelector('[data-settings-remove]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('what was typed in a section survives folding it on a phone', async () => {
+    phone();
+    const { client } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await press(must(c.querySelector('[data-settings-toggle="name"]'), 'the Name toggle'));
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), 'Draft'));
+    await press(must(c.querySelector('[data-settings-toggle="remove"]'), 'the Remove toggle'));
+    await press(must(c.querySelector('[data-settings-toggle="name"]'), 'the Name toggle'));
+    expect(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'the name field').value).toBe('Draft');
+    await mounted.unmount();
+  });
+
+  it('Remove asks first, then forgets the project once and goes back to the list', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon({}, calls);
+    const went: string[] = [];
+    const mounted = await mount(screen(client, to => went.push(to)));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    expect(sent(calls, DELETE)).toHaveLength(0);
+    await press(must(c.querySelector('[data-remove-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-remove-preview]') !== null, 'the preview', interact);
+    expect(sent(calls, DELETE)).toHaveLength(0);
+    expect(c.querySelector('[data-remove-headline]')?.textContent).toBe('No worktrees to delete.');
+    expect(c.querySelector('[data-settings-remove]')?.textContent).toContain('The folder and everything in it stay');
+    await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
+    await settleUntil(() => went.length > 0, 'the way back', interact);
+    expect(sent(calls, DELETE)).toHaveLength(1);
+    expect(sent(calls, DELETE)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(sent(calls, DELETE)[0]?.body).toEqual({ worktrees: 'remove', accept: { unpushed: [], dirty: [] } });
+    expect(went).toEqual(['/d/workstation/projects']);
+    await mounted.unmount();
+  });
+
+  it('a refused Remove stays on the screen with the daemon’s sentence', async () => {
+    const { client } = daemon({ [DELETE]: refusal(403, 'Removing needs the passkey.') });
+    const went: string[] = [];
+    const mounted = await mount(screen(client, to => went.push(to)));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await press(must(c.querySelector('[data-remove-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-remove-preview]') !== null, 'the preview', interact);
+    await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-remove-error]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-remove-error]')?.textContent).toContain('Removing needs the passkey.');
+    expect(went).toEqual([]);
+    await mounted.unmount();
+  });
+
+  const worktree = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    repo: '.',
+    branch: id.split('/').pop(),
+    tracked: 'managed',
+    fate: 'remove',
+    unpushed: { state: 'none' },
+    remoteBranch: 'yes',
+    dirty: [],
+    ferrets: [],
+    stoppedBy: [],
+    ...over,
+  });
+  const withWorktrees = (...worktrees: Record<string, unknown>[]) => ({
+    [REMOVAL]: {
+      project: { id: PROJECT.id, name: PROJECT.name },
+      folder: PROJECT.path,
+      worktrees,
+      unreadable: [],
+      truncated: false,
+    },
+  });
+  const openRemove = async (container: HTMLElement) => {
+    await settleUntil(() => container.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await press(must(container.querySelector('[data-remove-ask]'), 'the ask'));
+    await settleUntil(
+      () =>
+        container.querySelector('[data-remove-preview]') !== null ||
+        container.querySelector('[data-remove-preview-error]') !== null,
+      'the preview',
+      interact,
+    );
+  };
+
+  it('Remove shows the worktrees that would go first, and the unpushed work, before it asks', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon(
+      withWorktrees(
+        worktree('/w/one', { unpushed: { state: 'some', commits: 2 } }),
+        worktree('/w/two'),
+        worktree('/w/hand', { tracked: 'none', fate: 'leave', reason: 'You made it by hand.' }),
+      ),
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    expect(c.querySelector('[data-remove-headline]')?.textContent).toBe('2 worktrees will be deleted.');
+    expect(c.querySelector('[data-remove-loss]')?.textContent).toBe('1 has 2 unpushed commits: one');
+    expect(c.querySelector('[data-remove-stays]')?.textContent).toContain('/w/hand stays.');
+    expect(sent(calls, DELETE)).toHaveLength(0);
+    expect(c.querySelector('[data-remove-confirm]')?.textContent).toBe('Remove ferretry and 2 worktrees');
+    await mounted.unmount();
+  });
+
+  it('the confirm waits for a tick on each worktree that would lose work, and sends only those ticks', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon(
+      withWorktrees(
+        worktree('/w/one', { unpushed: { state: 'some', commits: 2 }, dirty: ['untracked'] }),
+        worktree('/w/two'),
+      ),
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    const confirm = () => must(c.querySelector<HTMLButtonElement>('[data-remove-confirm]'), 'the confirm');
+    expect(confirm().disabled).toBe(true);
+    expect(c.querySelector('[data-remove-missing]')?.textContent).toContain('one');
+    await press(must(c.querySelector('[data-accept-unpushed="/w/one"]'), 'the unpushed tick'));
+    expect(confirm().disabled).toBe(true);
+    await press(must(c.querySelector('[data-accept-dirty="/w/one"]'), 'the dirty tick'));
+    expect(confirm().disabled).toBe(false);
+    await press(confirm());
+    await settleUntil(() => sent(calls, DELETE).length > 0, 'the delete', interact);
+    expect(sent(calls, DELETE)[0]?.body).toEqual({
+      worktrees: 'remove',
+      accept: { unpushed: ['/w/one'], dirty: ['/w/one'] },
+    });
+    await mounted.unmount();
+  });
+
+  it('a ferret working in a worktree is named, and stops the removal until it is stopped', async () => {
+    const { client } = daemon(withWorktrees(worktree('/w/one', { ferrets: [{ id: 'f1', name: 'quill' }] })));
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    expect(c.querySelector('[data-remove-blockers]')?.textContent).toContain('Stop quill first');
+    expect(must(c.querySelector<HTMLButtonElement>('[data-remove-confirm]'), 'the confirm').disabled).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('keeping the worktrees needs no tick and sends keep', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon(withWorktrees(worktree('/w/one', { unpushed: { state: 'some', commits: 1 } })), calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    await press(must(c.querySelector('[data-remove-choice="keep"]'), 'the keep choice'));
+    const confirm = must(c.querySelector<HTMLButtonElement>('[data-remove-confirm]'), 'the confirm');
+    expect(confirm.disabled).toBe(false);
+    expect(confirm.textContent).toBe('Remove ferretry');
+    await press(confirm);
+    await settleUntil(() => sent(calls, DELETE).length > 0, 'the delete', interact);
+    expect(sent(calls, DELETE)[0]?.body).toEqual({ worktrees: 'keep' });
+    await mounted.unmount();
+  });
+
+  it('a preview that cannot be read leaves one honest choice: forget the project, touch no worktree', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon({ [REMOVAL]: refusal(503, 'Ferretry cannot read worktrees right now.') }, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    expect(c.querySelector('[data-remove-preview-error]')?.textContent).toContain('cannot read worktrees right now');
+    await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
+    await settleUntil(() => sent(calls, DELETE).length > 0, 'the delete', interact);
+    expect(sent(calls, DELETE)[0]?.body).toEqual({ worktrees: 'keep' });
+    await mounted.unmount();
+  });
+
+  /** A scan job answering at once, and the registry that keeps what it found (as the daemon's scan does). */
+  const scanning = (found: readonly { path: string; remote: string; provider: string }[], calls: Call[]) => {
+    const kept = { current: PROJECT as Record<string, unknown> };
+    const job = {
+      id: '44444444-4444-4444-8444-444444444444',
+      kind: 'scan',
+      phase: 'done',
+      startedAt: '2026-12-12T10:00:00.000Z',
+      endedAt: '2026-12-12T10:00:01.000Z',
+      foldersChecked: 7,
+      reposFound: found.length,
+      repos: { repos: found, truncated: false },
+    };
+    return daemon(
+      {
+        [LIST]: () => [kept.current],
+        'POST /v1/projects/:id/repos/scan': () => {
+          if (found.length > 0) kept.current = { ...PROJECT, repos: found };
+          return job;
+        },
+      },
+      calls,
+    );
+  };
+
+  it('a project whose record holds no repos is scanned when Settings opens, and the registry keeps what was found', async () => {
+    const calls: Call[] = [];
+    const found = [
+      { path: 'argon', remote: 'https://github.com/o/argon', provider: 'github' },
+      { path: 'helium', remote: 'https://github.com/o/helium', provider: 'github' },
+    ];
+    const { client } = scanning(found, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => (c.textContent ?? '').includes('o/helium'), 'the scanned repos', interact);
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
+    expect(c.querySelector('[data-repos-summary]')?.textContent).toBe('2 repos.');
+    expect(c.textContent ?? '').not.toContain('No repos found in this folder.');
+    // The scan kept them on the record, so the registry is read again (the project page then shows them too).
+    await settleUntil(() => sent(calls, LIST).length >= 2, 'the registry read again', interact);
+    await mounted.unmount();
+  });
+
+  it('a folder that really holds no repos is scanned once, not in a loop, and says so', async () => {
+    const calls: Call[] = [];
+    const { client } = scanning([], calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => (c.textContent ?? '').includes('No repos found in this folder.'),
+      'the empty answer',
+      interact,
+    );
+    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it('Scan again walks the folder and Back goes to the project page', async () => {
+    const calls: Call[] = [];
+    const job = {
+      id: '33333333-3333-4333-8333-333333333333',
+      kind: 'scan',
+      phase: 'done',
+      startedAt: '2026-12-12T10:00:00.000Z',
+      endedAt: '2026-12-12T10:00:01.000Z',
+      repos: { repos: [{ path: 'zinc', remote: 'https://github.com/o/zinc', provider: 'github' }], truncated: false },
+    };
+    const known = { ...PROJECT, repos: [{ path: 'old', remote: 'https://github.com/o/old', provider: 'github' }] };
+    const { client } = daemon({ [LIST]: () => [known], 'POST /v1/projects/:id/repos/scan': job }, calls);
+    const went: string[] = [];
+    const mounted = await mount(screen(client, to => went.push(to)));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await settleUntil(() => c.querySelector('[data-repos="ready"]') !== null, 'the saved list', interact);
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(0);
+    await press(must(c.querySelector('[data-repos-rescan]'), 'Scan again'));
+    await settleUntil(() => (c.textContent ?? '').includes('o/zinc'), 'the scan answer', interact);
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
+    await press(
+      must(
+        [...c.querySelectorAll('button')].find(node => (node.textContent ?? '').includes('Back to ferretry')),
+        'Back',
+      ),
+    );
+    expect(went).toEqual([`/d/workstation/projects/${PROJECT.id}`]);
+    await mounted.unmount();
+  });
+
+  it('the GitHub section is the wizard’s own: a hand pick, and "Use this account" links it once and writes nothing else', async () => {
+    const calls: Call[] = [];
+    const withRepos = {
+      ...PROJECT,
+      repos: [
+        { path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' },
+        { path: 'b', remote: 'https://github.com/AtomiCloud/two', provider: 'github' },
+      ],
+    };
+    const { client } = daemon(
+      {
+        [LIST]: () => [withRepos],
+        'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+        'PUT /v1/projects/:id/accounts': { ...withRepos, accounts: ['github-1'] },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-github-accounts]') !== null, 'the accounts', interact);
+    // Nothing is chosen for the person, and nothing was written by looking.
+    expect(c.querySelector<HTMLInputElement>('[data-choice="github-1"] input')?.checked).toBe(false);
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(0);
+    expect(sent(calls, PUT)).toHaveLength(0);
+    await interact(async () =>
+      must(c.querySelector<HTMLInputElement>('[data-choice="github-1"] input'), 'the row').click(),
+    );
+    await press(byLabel(c, 'Use this account github'));
+    await settleUntil(() => c.querySelector('[data-saved="github"]') !== null, 'the link', interact);
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(1);
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['github-1'] });
+    // Nothing else: the project's own settings file and the name were not touched either.
+    expect(sent(calls, PUT)).toHaveLength(0);
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('a refused link shows the daemon’s sentence beside the button', async () => {
+    const withRepos = {
+      ...PROJECT,
+      repos: [{ path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' }],
+    };
+    const { client } = daemon({
+      [LIST]: () => [withRepos],
+      'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+      'PUT /v1/projects/:id/accounts': refusal(403, 'Linking needs the passkey.'),
+    });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-github-accounts]') !== null, 'the accounts', interact);
+    await interact(async () =>
+      must(c.querySelector<HTMLInputElement>('[data-choice="github-1"] input'), 'the row').click(),
+    );
+    await press(byLabel(c, 'Use this account github'));
+    await settleUntil(() => c.querySelector('[data-save-error="github"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="github"]')?.textContent).toContain('Linking needs the passkey.');
+    await mounted.unmount();
+  });
+});
+
+describe('ProjectSettings: archive (P3)', () => {
+  const ARCHIVE = 'POST /v1/projects/:id/archive';
+  const UNARCHIVE = 'POST /v1/projects/:id/unarchive';
+  const TIDY_LIST = 'GET /v1/tidy/worktrees/:project';
+  const TIDY_CLEAN = 'POST /v1/tidy/worktrees/:project/clean-merged';
+  const IDENTITY = { recordId: 'rec-1', branchRef: 'refs/heads/merged', checkout: '1:2', head: 'a'.repeat(40) };
+  const STAMP = '2026-12-17T10:00:00.000Z';
+
+  /** A daemon whose archive routes keep the project's `archivedAt`, as the real registry does. */
+  const archiving = (extra: Record<string, unknown> = {}, calls: Call[] = []) => {
+    const holder: { current: typeof PROJECT } = { current: PROJECT };
+    const set = (archivedAt: string | undefined) => {
+      const { archivedAt: _before, ...rest } = holder.current;
+      holder.current = (archivedAt === undefined ? rest : { ...rest, archivedAt }) as typeof PROJECT;
+      return holder.current;
+    };
+    const made = daemon(
+      {
+        [LIST]: () => [holder.current],
+        [ARCHIVE]: () => set(STAMP),
+        [UNARCHIVE]: () => set(undefined),
+        ...extra,
+      },
+      calls,
+    );
+    return { ...made, holder };
+  };
+
+  it('Archive asks first, says nothing is deleted, then archives once and shows the way back', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving({}, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-settings-archive="active"]') !== null, 'the section', interact);
+    expect(c.querySelector('[data-settings-archive]')?.textContent).toContain('Nothing is deleted');
+    expect(sent(calls, ARCHIVE)).toHaveLength(0);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => c.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(c.querySelector('[data-archive-cleanup]')).toBeNull();
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, ARCHIVE)).toHaveLength(1);
+    expect(sent(calls, ARCHIVE)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(sent(calls, TIDY_CLEAN)).toHaveLength(0);
+    await press(must(c.querySelector('[data-unarchive]'), 'unarchive'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="active"]') !== null, 'back', interact);
+    expect(sent(calls, UNARCHIVE)).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it('offers to clean worktrees whose pull requests merged, and sends exactly those rows to Tidy first', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving(
+      {
+        [TIDY_LIST]: {
+          rows: [
+            { worktree: { path: '/w/merged' }, verdict: { removable: true, reviewedIdentity: IDENTITY } },
+            { worktree: { path: '/w/open' }, verdict: { removable: false } },
+            { worktree: { path: '/w/odd' }, verdict: { removable: true } },
+          ],
+        },
+        [TIDY_CLEAN]: { removed: [{}], skipped: [] },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-cleanup]') !== null, 'the offer', interact);
+    expect(c.querySelector('[data-archive-cleanup]')?.textContent).toContain('1 worktree has a merged pull request');
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, TIDY_CLEAN)[0]?.body).toEqual({ worktrees: [{ path: '/w/merged', identity: IDENTITY }] });
+    expect(calls.findIndex(call => call.route === TIDY_CLEAN)).toBeLessThan(
+      calls.findIndex(call => call.route === ARCHIVE),
+    );
+    await mounted.unmount();
+  });
+
+  it('leaves the worktrees alone when the box is unticked, and "Not now" closes the ask', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving(
+      {
+        [TIDY_LIST]: {
+          rows: [{ worktree: { path: '/w/merged' }, verdict: { removable: true, reviewedIdentity: IDENTITY } }],
+        },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-clean]') !== null, 'the offer', interact);
+    await press(must(c.querySelector('[data-archive-cancel]'), 'not now'));
+    expect(c.querySelector('[data-archive-panel]')).toBeNull();
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-clean]') !== null, 'the offer', interact);
+    await press(must(c.querySelector('[data-archive-clean]'), 'the box'));
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, TIDY_CLEAN)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('says how many ferrets are still running in the project, counting only the active ones in its folder', async () => {
+    const ferret = (id: string, folder: string, state: string) => ({
+      id,
+      name: id,
+      harness: 'claude-code',
+      folder,
+      state,
+      stateAt: '2026-12-17T10:00:00.000Z',
+    });
+    const { client } = archiving({
+      'GET /v1/ferrets': [
+        ferret('a', PROJECT.path, 'working'),
+        ferret('b', PROJECT.path, 'idle'),
+        ferret('c', PROJECT.path, 'stopped'),
+        ferret('d', '/elsewhere', 'working'),
+      ],
+    });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-running]') !== null, 'the warning', interact);
+    expect(c.querySelector('[data-archive-running]')?.textContent).toContain('2 ferrets are still running');
+    await mounted.unmount();
+  });
+
+  it('says nothing about ferrets when none run here, or when the daemon cannot list them', async () => {
+    const none = archiving({ 'GET /v1/ferrets': [] });
+    const first = await mount(screen(none.client));
+    await settleUntil(() => first.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(first.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => first.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(first.container.querySelector('[data-archive-running]')).toBeNull();
+    await first.unmount();
+
+    const refused = archiving({ 'GET /v1/ferrets': refusal(503, 'Ferrets is off.') });
+    const second = await mount(screen(refused.client));
+    await settleUntil(() => second.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(second.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => second.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(second.container.querySelector('[data-archive-running]')).toBeNull();
+    await second.unmount();
+  });
+
+  it('a refused archive stays on the screen with the daemon’s sentence, and so does a refused unarchive', async () => {
+    const { client } = archiving({ [ARCHIVE]: refusal(403, 'Archiving needs the passkey.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => c.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-archive-error]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-archive-error]')?.textContent).toContain('Archiving needs the passkey.');
+    await mounted.unmount();
+
+    const archived = { ...PROJECT, archivedAt: STAMP };
+    const second = archiving({ [LIST]: () => [archived], [UNARCHIVE]: refusal(403, 'Unarchiving needs the passkey.') });
+    const again = await mount(screen(second.client));
+    const d = again.container;
+    await settleUntil(() => d.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    await press(must(d.querySelector('[data-unarchive]'), 'unarchive'));
+    await settleUntil(() => d.querySelector('[data-archive-error]') !== null, 'the refusal', interact);
+    expect(d.querySelector('[data-archive-error]')?.textContent).toContain('Unarchiving needs the passkey.');
+    await again.unmount();
+  });
+});
+
+const IDENTITIES = 'GET /v1/browser/identities';
+const profiles = { identities: [{ identity: 'agent', builtIn: true }, { identity: 'work' }], maxRunning: 4 };
+
+describe('ProjectSettings: the home profile', () => {
+  it('lists the machine’s browser profiles, saves the pick under browser, and says the one sentence', async () => {
+    const calls: Call[] = [];
+    const { client, state } = daemon({ [IDENTITIES]: profiles }, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the profile picker', interact);
+    expect(c.querySelector('[data-home-profile-sentence]')?.textContent).toBe(
+      'Ferrets in this project sign in from this profile.',
+    );
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await press(must(c.querySelector('[data-home-profile] button'), 'the profile dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').trim() === 'work'),
+        'the work row',
+      ),
+    );
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-saved="browser"]') !== null, 'the save', interact);
+    expect(state.text).toBe('browser:\n  homeProfile: "work"\n');
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('shows the file’s own profile once read', async () => {
+    const { client, state } = daemon({ [IDENTITIES]: profiles });
+    state.exists = true;
+    state.text = 'browser:\n  homeProfile: "work"\n';
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => (c.querySelector('[data-home-profile] button')?.textContent ?? '').includes('work'),
+      'the saved profile',
+      interact,
+    );
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('when the profiles cannot be listed it says why and takes a typed name, with the default shown', async () => {
+    const { client, state } = daemon({ [IDENTITIES]: refusal(403, 'This device may not use the browser.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile-error]') !== null, 'the sentence', interact);
+    expect(c.querySelector('[data-home-profile-error]')?.textContent).toContain('This device may not use the browser.');
+    const field = must(c.querySelector<HTMLInputElement>('[data-home-profile-typed] input'), 'the name field');
+    expect(field.placeholder).toBe('agent');
+    await interact(() => typeInto(field, 'x'.repeat(129)));
+    expect(c.querySelector('[data-home-profile-problem]')).not.toBeNull();
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await interact(() => typeInto(field, 'client-a'));
+    expect(c.querySelector('[data-home-profile-problem]')).toBeNull();
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-saved="browser"]') !== null, 'the save', interact);
+    expect(state.text).toContain('homeProfile: "client-a"');
+    await mounted.unmount();
+  });
+
+  it('a refused save keeps the pick and shows the daemon’s sentence', async () => {
+    const { client } = daemon({ [IDENTITIES]: profiles, [PUT]: refusal(403, 'This device may not change settings.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the picker', interact);
+    await press(must(c.querySelector('[data-home-profile] button'), 'the dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').trim() === 'work'),
+        'the work row',
+      ),
+    );
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-save-error="browser"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="browser"]')?.textContent).toContain('may not change settings');
+    expect(byLabel(c, 'Save browser').disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('on a phone the folded line says the profile', async () => {
+    phone();
+    const { client, state } = daemon({ [IDENTITIES]: profiles });
+    state.exists = true;
+    state.text = 'browser:\n  homeProfile: "work"\n';
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => c.querySelector('[data-settings-summary="browser"]')?.textContent === 'Profile: work',
+      'the summary',
+      interact,
+    );
+    await mounted.unmount();
+  });
+});

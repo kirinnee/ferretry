@@ -7,10 +7,16 @@
  * so BEFORE it is picked, so a broken default is visible at a glance.
  */
 
-import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
-import { HARNESS_NAMES } from '../components/component-model.ts';
+import {
+  type MachineView,
+  type RuntimeAccounts,
+  type RuntimeView,
+  runtimeDisplayName,
+  terminalSignInWords,
+} from '../../../../contract/index.ts';
 import { untilWords } from '../shell/disable-model.ts';
 import { harnessInstalled } from './runtimes-model.ts';
+import { harnessName } from '../../../../contract/harness-words.ts';
 
 export const DEFAULT_RUNTIME_LABEL = 'Default for new agents';
 export const DEFAULT_RUNTIME_HINT = 'Used when a start names no runtime.';
@@ -25,22 +31,23 @@ const LOGIN_WORDS: Readonly<Record<NonNullable<RuntimeView['credential']['status
   checking: 'checking',
 };
 
-/** The runtimes that can be the default: the agent ones, in the order the list shows them. */
-export const agentRuntimes = (runtimes: readonly RuntimeView[]): readonly RuntimeView[] =>
-  runtimes.filter(runtime => runtime.agent);
-
-/** One runtime's state in a few words: "ready", "disabled until 4 Nov 2026", "Codex not installed". */
+/** One runtime's state in a few words: "ready", "uses the sign-in on this machine", "disabled until 4 Nov 2026", "Codex not installed". */
 export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | null): string => {
   if (runtime.disabled !== undefined)
     return runtime.disabled.until === undefined
       ? 'switched off'
       : `switched off until ${untilWords(runtime.disabled.until)}`;
-  if (!harnessInstalled(machine, runtime.harness)) return `${HARNESS_NAMES[runtime.harness]} not installed`;
-  return LOGIN_WORDS[runtime.credential.status ?? 'checking'];
+  if (!harnessInstalled(machine, runtime.harness)) return `${harnessName(runtime.harness)} not installed`;
+  const word = runtime.credential.status ?? 'checking';
+  return terminalSignInWords(runtime.credential.store, word)?.toLowerCase() ?? LOGIN_WORDS[word];
 };
 
 /** An option of the select: the name only ("claude-default"); its state is the badge beside the select. */
-export const defaultOptionLabel = (runtime: RuntimeView): string => runtime.name;
+export const defaultOptionLabel = (
+  runtime: RuntimeView,
+  runtimes: readonly RuntimeView[],
+  accounts: RuntimeAccounts,
+): string => runtimeDisplayName(runtime, runtimes, accounts);
 
 /** Whether this runtime is the machine's default for new agents. */
 export const isDefaultRuntime = (machine: MachineView | null, runtime: RuntimeView): boolean =>

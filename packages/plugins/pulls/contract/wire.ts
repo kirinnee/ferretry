@@ -183,7 +183,7 @@ export const CiJobSchema = z.strictObject({
   end: Instant.optional(),
   live: z.boolean().optional(),
   steps: z.array(CiStepSchema).max(1000),
-  /** Where the logs are. Logs are never read into Ferretry (declared). */
+  /** The job on GitHub. Its log is read on demand by `GET …/jobs/:jobId/log`, never carried here. */
   url: Url.optional(),
 });
 export type CiJob = z.infer<typeof CiJobSchema>;
@@ -222,8 +222,8 @@ export type RateResource = (typeof RATE_RESOURCES)[number];
 export const BUDGET_PAUSE_FRACTION = 0.1;
 
 export const RateBudgetSchema = z.strictObject({
-  /** A `git-accounts` id (`gha_…`): a plain id here, as Projects keeps it, so no contract imports another's. */
-  account: z.string().regex(/^gha_[0-9]{1,20}$/u),
+  /** A `git-accounts` id (`github-…`): a plain id here, as Projects keeps it, so no contract imports another's. */
+  account: z.string().regex(/^[a-z]{2,20}-[A-Za-z0-9_]{1,20}$/u),
   resource: z.enum(RATE_RESOURCES),
   remaining: z.number().int().nonnegative(),
   limit: z.number().int().positive(),

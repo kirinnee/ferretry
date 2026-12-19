@@ -10,4 +10,14 @@ export interface HealthApi {
    * consumer is refused with a 403 `forbidden`.
    */
   markStalled?(ferret: FerretId, stalled: boolean): Promise<boolean>;
+  /**
+   * Logins' alone (a login ended): tells Ferrets that sign-in number `signIn` of `loginId` ended for `reason` (a word of
+   * Logins' own closed set), so every live ferret on that login can be marked `login_ended`. Keyed by login id plus the
+   * sign-in number, so a repeat is a no-op. Core cannot import Logins, hence the plain strings.
+   *
+   * NOT YET ACTED ON: the daemon answers it and does nothing until the core PR that writes the mark lands.
+   */
+  markLoginEnded?(loginId: string, signIn: number, reason: string): Promise<void>;
+  /** The mirror: sign-in number `signIn` of `loginId` is alive again, so ferrets parked as `login_ended` may resume. A repeat is a no-op. NOT YET ACTED ON. */
+  markLoginRestored?(loginId: string, signIn: number): Promise<void>;
 }

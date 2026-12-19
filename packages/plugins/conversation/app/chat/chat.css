@@ -67,6 +67,12 @@
 .fy-transcript-content > :first-child {
   margin-top: 0;
 }
+/* AN OLDER PAGE STILL BEING READ (`transcript-staging.ts`): every row before the marker is mounted but not laid out, so
+   none of them changes height on screen; the history row above them stays. */
+.fy-transcript-staged,
+.fy-transcript-content > :not(.fy-transcript-history):has(~ .fy-transcript-staged) {
+  display: none;
+}
 .fy-message {
   min-width: 0;
   max-width: 100%;
@@ -152,7 +158,7 @@
   opacity: 0.6;
 }
 /* A message handed to the agent through a file (`handoff-message.tsx`): the file's text as Markdown,
-   its attachments under it, and a small faded "via turn file" line that explains on hover or tap. */
+   its attachments under it, and a small faded ⓘ (icon only) that says "via turn file" on hover or tap. */
 .fy-handoff {
   display: grid;
   gap: 6px;
@@ -401,13 +407,24 @@ button.fy-receipt {
 }
 /* THE LIVE ACTIVITY LINE: the harness's own verb beside the theme's busy mark (spinner.css), its live clock and tokens. */
 .fy-live-activity {
-  align-items: center;
+  /* The mark sits on the text's first baseline (B5-25: "the spinner is aligned with the text"), not on the line's middle. */
+  align-items: baseline;
   color: var(--fy-muted);
   display: flex;
   font-size: 13px;
-  gap: 10px;
+  gap: 8px;
   line-height: 1.35;
   min-width: 0;
+}
+/* A 14px mark on a 13px line: a flex item sits its bottom edge on the baseline, so dropping it 0.27em centres it on the lower-case letters. */
+.fy-live-activity-mark {
+  flex: 0 0 auto;
+  transform: translateY(0.27em);
+}
+/* Long readings wrap whole (a phone shows "1.2k tokens in" on the second line) rather than being cut off with an ellipsis. */
+.fy-live-activity-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .fy-live-activity b {
   color: var(--fy-fg);
@@ -668,12 +685,18 @@ button.fy-receipt {
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: var(--focus-offset);
 }
+/* The retry of a failed older page is a 44px target at a phone's width (end B5), as every Try again is. */
+@media (max-width: 640px) {
+  .fy-transcript-history__button {
+    min-height: 44px;
+  }
+}
 /* THE COMPACT COMPOSER: one rounded row — ＋, the growing line, 🎙, send — and one small status line
  * under it. Focus is the row's border stepping up to the strong border, never a heavy accent ring. */
 .fy-composer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   position: relative;
 }
@@ -729,15 +752,17 @@ button.fy-receipt {
   border-radius: var(--radius-input, 12px);
   box-shadow: var(--rule-inset, none);
   display: flex;
-  gap: 4px;
+  gap: 2px;
   outline: var(--outline-always, none);
   outline-offset: calc(-1 * var(--stroke-control, 1px));
   /* THE INSET IS THE THEME'S: a control's own horizontal padding plus the stroke it is drawn with, so the
      +, the mic and send keep the same breathing room from the frame in every family. A thick Neo or
      Contrast border (and a heavy outline) would otherwise swallow the old flat 4px and leave the
-     controls hugging it. Vertical follows the theme's small gap on the same stroke. */
-  --composer-inset-x: calc(var(--pad-control-x, 10px) + var(--stroke-control, 1px));
-  --composer-inset-y: calc(var(--gap-sm, 6px) + var(--stroke-control, 1px));
+     controls hugging it. PACKED (owner 2026-12-13: "composer need to be more concise and packed properly"): the inset is the
+     theme's SMALLEST gap on that stroke, both ways, since the 44px touch target is itself the breathing room around a 16px
+     icon; the controls sit 2px apart and the box is only as tall as its tallest control plus the frame. */
+  --composer-inset-x: calc(var(--gap-xs, 4px) + var(--stroke-control, 1px));
+  --composer-inset-y: calc(2px + var(--stroke-control, 1px));
   padding: var(--composer-inset-y) var(--composer-inset-x);
 }
 .fy-composer-row:focus-within {
@@ -769,10 +794,21 @@ button.fy-receipt {
   width: 36px;
 }
 /* The mic is a ghost `Button`, whose own rule would strip the edge the attach control beside it wears. */
-.kt-btn[data-variant='ghost'].fy-composer-icon {
+.kt-btn:is([data-variant='ghost'], [data-variant='quiet']).fy-composer-icon {
   background: var(--ghost-bg);
   border-color: var(--ghost-edge);
   box-shadow: var(--ghost-shadow);
+}
+/* THE ROW'S QUIET CONTROLS (attach, the mic) ARE FLAT: no resting offset shadow, and no stacked one when the keyboard or a
+   click puts focus on them (a themed button's focus state adds a hard shadow beside its ring; on a small icon it read as a
+   heavy blob). The ring stays: only the shadow goes. `:root` outranks the themes' own focus rules. */
+:root .fy-composer-row .fy-composer-icon,
+:root .fy-composer-row .kt-btn:is([data-variant='ghost'], [data-variant='quiet']) {
+  box-shadow: none;
+}
+:root .fy-composer-row .fy-composer-icon:focus-visible:not(:disabled),
+:root .fy-composer-row .kt-btn:is([data-variant='ghost'], [data-variant='quiet']):focus-visible:not(:disabled) {
+  box-shadow: inset 0 0 0 calc(var(--focus-width) + 1px) var(--surface);
 }
 .fy-composer-icon:hover {
   background: var(--fy-surface-2);
@@ -1423,13 +1459,13 @@ button.fy-receipt {
      - its text is the phone body size, 17px, never below the 16px iOS focus-zoom floor. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   align-items: stretch;
-  gap: var(--flow-1, 4px);
+  gap: 2px;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   justify-content: flex-end;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock[data-composer-dock='start'] {
@@ -1455,6 +1491,25 @@ button.fy-receipt {
   flex: 0 0 auto;
   height: 36px;
   width: 36px;
+}
+/* THE ROW IS A CONTAINER: its own width (never the screen's) decides when a Fold's cover stacks it (next rule). A running turn keeps
+   the ONE row an idle composer has (attach, the mic, Talk, Interrupt & send, Send, each a real 44 x 44), so the composer does not
+   grow when a turn starts and shrink when it ends; the field gives way, never a control (a running turn's placeholder is the shorter "Add to the queue", so it still reads whole). */
+.fy-composer[data-composer-layout='phone'] .fy-composer-row {
+  container: fy-composer-row / inline-size;
+}
+/* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE (owner, batch 5: "stack up, else it takes too much of the box"). Idle, one row holds
+   attach, the mic, Talk and Send: four 44px targets that leave a 344px phone's field about 100px, and "Message this ferret" (156px)
+   is cut off. When the ROW's content is <= 340px (its own width, a container query, never the screen's; a container query reads the
+   content box, which is the screen less the composer's 32px of padding: a 344px cover is 312, a 390px phone is 358) each side is a column instead —
+   attach over the mic on the start, Talk over Send on the end (Talk, Interrupt & send, Send while a turn runs) — which hands the
+   field about 90px back. A 390px phone or wider keeps its one clean row, and so does the Button layout sample in Settings (a small
+   picture of a row, which must show a row whatever size its picture box is). */
+@container fy-composer-row (max-width: 340px) {
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not(.fy-dls__composer) .fy-composer-dock {
+    align-items: center;
+    flex-direction: column;
+  }
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
   align-self: stretch;
@@ -1532,13 +1587,20 @@ button.fy-receipt {
   display: contents;
 }
 /* KEYBOARD UP ON A PHONE: the reader is writing and needs the turn they are answering, so the
-   readouts step aside and the status line goes entirely when nothing else is on it (the Vim
-   indicator and New line stay). `display: none`, not an unmount, so an open chip keeps its state. */
+   readouts step aside — all but the MODEL chip, which stays on the line (the reader changing model mid-sentence must not
+   have to close the keyboard and lose their place). The thinking and speed chips, the context ring and the quota go;
+   the line goes entirely when nothing else is on it (the Vim indicator and New line stay). `display: none`, not an
+   unmount, so an open chip keeps its state. */
 @media (pointer: coarse), (max-width: 767px) {
-  html[data-keyboard='open'] .fy-composer-status-chrome {
+  html[data-keyboard='open'] .fy-composer-status-chrome .fy-context-ring,
+  html[data-keyboard='open'] .fy-composer-status-chrome .fy-composer-quota,
+  html[data-keyboard='open']
+    .fy-composer-status-chrome
+    .fy-runtime-chip[data-runtime-chip]:not([data-runtime-chip='model']) {
     display: none;
   }
-  html[data-keyboard='open'] .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip)) {
+  html[data-keyboard='open']
+    .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip, [data-runtime-chip='model'])) {
     display: none;
   }
   html[data-keyboard='open'] .fy-composer {
@@ -1973,6 +2035,8 @@ button.fy-receipt {
   min-height: 24px;
   padding: 0 4px;
   position: relative;
+  /* A model's name is a name: the loud looks (Antiposh) shout every control, and capitals leave fewer letters before the ellipsis. */
+  text-transform: none;
 }
 /* The status line has the room the row does not: the name shows on a phone too (the picker hides it below `sm` for a row).
    It is a block the line can cut short (an inline span ignores `overflow`), so a long readout — model, effort, fast — ends in
@@ -1987,13 +2051,34 @@ button.fy-receipt {
 /* THE PICKER GIVES WAY FIRST. It is `shrink-0` in the row (an icon that must stay), but on the status line it is the one
    item allowed to shrink: the ring and the quota keep their size and the model name is what gets cut. */
 .fy-composer-actions .fy-runtime-picker {
+  align-items: center;
+  display: inline-flex;
   flex: 0 1 auto;
+  gap: 2px;
   min-width: 0;
 }
-.fy-composer-actions .fy-runtime-chip.kt-btn::after {
-  content: '';
-  inset: -10px -4px;
-  position: absolute;
+/* THREE READOUTS, ONE CALM LINE: the thinking level and the speed keep their size, the model's name is what gives way. */
+.fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip] {
+  flex: 0 0 auto;
+}
+.fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
+  flex: 0 1 auto;
+}
+/* The chip's own hit area (a 24px chip reaches 44px) exists only for a finger: a mouse has no 44px rule and keeps the composer's
+   compact height. On touch it grows sideways, 7px UP (into the row's 2px padding and border and the gap above the line; the row's
+   own 44px controls end above that, so none of their pixels are taken) and 14px DOWN (a pixel over, for rounding). A pad that hung below the window is not
+   tappable (measured: 32px of usable height when the form sat 8px from the bottom), so on touch the form keeps 6px of its own room
+   under the line; with the 8px the chat input pays that is 14px >= 14px, at 390 and at a touch 1280, and more where a safe-area
+   inset adds to it. The room is the form's margin, not padding on the line, so the composer's own height is unchanged. */
+@media (pointer: coarse) {
+  .fy-composer {
+    margin-bottom: 6px;
+  }
+  .fy-composer-actions .fy-runtime-chip.kt-btn::after {
+    content: '';
+    inset: -7px -4px -14px;
+    position: absolute;
+  }
 }
 .fy-composer-actions .fy-runtime-chip.kt-btn:hover {
   color: var(--fy-fg);

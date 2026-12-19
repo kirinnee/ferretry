@@ -3,7 +3,7 @@ import { queuedMessageInstruction, turnFileInstruction } from '../../../contract
 import should from 'should';
 import type { ClockPort, SerialExecutor } from '../../../contract/index.ts';
 import { parseSessionId, type SessionId } from '../../../contract/index.ts';
-import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   type ComposerClearOutcome,
   type ComposerSubmitOutcome,
@@ -33,6 +33,11 @@ import {
   type SendTarget,
   type SendTerminal,
   EntriesRetractionProof,
+  InterruptCauseLog,
+  judgeWatchedSends,
+  type ObservedHumanInput,
+  type SendInterruptCauses,
+  RETRACTION_REPAIR_LIMIT,
   type SendRetractionProof,
   type SendTracking,
   type SendTransition,
@@ -164,6 +169,8 @@ class FakeLedger implements SendLedger {
 class FakeTerminal implements SendTerminal {
   readonly calls: string[] = [];
   readonly typed: string[] = [];
+  /** Whose write each key-pressing call said it was (the typing hold's write-boundary guard reads it). */
+  readonly by: (string | undefined)[] = [];
   queueOutcome: SendQueueOutcome = 'held';
   deliverFailure: Error | undefined;
   queueFailure: Error | undefined;
@@ -185,7 +192,8 @@ class FakeTerminal implements SendTerminal {
       : (this.frames[0] as SendPaneObservation);
   }
 
-  async deliver(_id: SessionId, text: string): Promise<void> {
+  async deliver(_id: SessionId, text: string, by?: string): Promise<void> {
+    this.by.push(by);
     if (this.occupied !== undefined) throw new SendComposerOccupied(this.occupied);
     if (this.unreadable) throw new SendComposerUnreadable();
     if (this.notReady !== undefined) throw this.notReady;
@@ -194,9 +202,11 @@ class FakeTerminal implements SendTerminal {
     if (this.deliverFailure !== undefined) throw this.deliverFailure;
   }
 
-  async queue(_id: SessionId, text: string): Promise<SendQueueOutcome> {
+  async queue(_id: SessionId, text: string, by?: string): Promise<SendQueueOutcome> {
+    this.by.push(by);
     if (this.occupied !== undefined) throw new SendComposerOccupied(this.occupied);
     if (this.unreadable) throw new SendComposerUnreadable();
+    if (this.queueNotReady !== undefined) throw this.queueNotReady;
     this.calls.push('queue');
     this.typed.push(text);
     if (this.queueFailure !== undefined) throw this.queueFailure;
@@ -214,6 +224,8 @@ class FakeTerminal implements SendTerminal {
   unreadable = false;
   /** Thrown by the idle transport before any key, as the terminal does at a pane that never comes to a prompt. */
   notReady: SendPaneNotReady | undefined;
+  /** Thrown by the queue before any key: the same refusals the idle transport meets, at the queue's own write. */
+  queueNotReady: SendPaneNotReady | undefined;
 
   async heldAt(_id: SessionId, text: string): Promise<SendHeldAt | undefined> {
     this.calls.push('heldAt');
@@ -229,7 +241,8 @@ class FakeTerminal implements SendTerminal {
   /** Whether each Enter asked for the strict whole-text check (&B153). */
   readonly submitStrict: boolean[] = [];
 
-  async submitComposer(_id?: SessionId, _text?: string, strict = false): Promise<ComposerSubmitOutcome> {
+  async submitComposer(_id?: SessionId, _text?: string, strict = false, by?: string): Promise<ComposerSubmitOutcome> {
+    this.by.push(by);
     this.calls.push('submitComposer');
     this.submitStrict.push(strict);
     return this.submitOutcome;
@@ -356,6 +369,7 @@ function parts(
   senders: Readonly<Record<string, SendTarget>> = {},
   pause?: (ms: number) => Promise<void>,
   retraction?: SendRetractionProof,
+  interruptCauses?: SendInterruptCauses,
 ): Parts {
   const repository = new FakeRepository(current ?? undefined, senders);
   const ledger = new FakeLedger();
@@ -383,6 +397,7 @@ function parts(
       tracking,
       pause,
       retraction,
+      interruptCauses,
     },
     defaultSessionSendSettings,
   );
@@ -394,6 +409,30 @@ function request(overrides: Partial<Parameters<SessionSendService['send']>[0]> =
 }
 
 describe('send to an idle prompt', () => {
+  it('refuses every retry or Enter for a passive receipt even if its fate is stranded', async () => {
+    const w = parts();
+    const passive = {
+      sendId: 'passive',
+      passive: true,
+      acceptedAt: NOW,
+      acceptedTurn: 0,
+      path: 'turn-file',
+      fate: 'accepted',
+      message: 'passive notice',
+      matchText: 'Read the file /state/turns/turn-004.md now, then follow it.',
+    } as const;
+    w.ledger.records.set('passive', passive);
+    await w.service.reattempt(ID, 'passive', { by: 'daemon' }).then(
+      () => should.fail('', '', 'passive retry must be refused'),
+      error => should(error.message).containEql('passive'),
+    );
+    await w.service.submit(ID, 'passive').then(
+      () => should.fail('', '', 'passive Enter must be refused'),
+      error => should(error.message).containEql('passive'),
+    );
+    should(await w.service.resubmit(ID, 'passive')).eql(passive);
+    should(await w.service.resubmitStuck(ID, 'passive')).equal('refused');
+  });
   it('writes the turn document, accepts the send, types it, and only then advances the turn', async () => {
     const { service, repository, ledger, terminal, turns } = parts();
     const outcome = await service.send(request());
@@ -914,6 +953,7 @@ describe('re-attempting a send under its original id', () => {
     await built.service.send(request());
     built.ledger.records.set('send-1', { ...built.ledger.only(), fate, ...extra });
     built.terminal.typed.length = 0;
+    built.terminal.by.length = 0;
     built.tracked.length = 0;
     return built;
   }
@@ -945,6 +985,51 @@ describe('re-attempting a send under its original id', () => {
     should(record).match({ fate: 'queued', attempt: 2 });
   });
 
+  it('holds the tracker’s retype of a daemon’s send while a person types, and never a person’s own retry', async () => {
+    const typing = pane({ promptReady: true, typing: true });
+    const held = await settled('accepted', { untyped: true, senderKind: 'daemon' }, [typing, typing]);
+
+    const withheld = await held.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+    should(withheld).be.instanceof(SendRetypeWithheld);
+    should((withheld as SendRetypeWithheld).reason).equal('busy');
+    should(held.terminal.typed).be.empty();
+
+    const own = await settled('accepted', { untyped: true, senderKind: 'human' }, [typing, typing]);
+    await own.service.reattempt(ID, 'send-1', { by: 'daemon' });
+    should(own.terminal.typed).not.be.empty();
+  });
+
+  it('tells the terminal whose write a retype is, so the write boundary can hold the daemon’s and never a person’s', async () => {
+    const daemon = await settled('accepted', { untyped: true, senderKind: 'agent' });
+    await daemon.service.reattempt(ID, 'send-1', { by: 'daemon' });
+    const person = await settled('timed_out', { retryable: true, senderKind: 'agent' });
+    await person.service.reattempt(ID, 'send-1', { by: 'person' });
+    const queued = await settled('accepted', { senderKind: 'human' }, [
+      pane({ promptReady: true }),
+      pane({ activeWork: true }),
+    ]);
+    await queued.service.reattempt(ID, 'send-1', { by: 'daemon' });
+
+    should(daemon.terminal.by).eql(['agent']);
+    should(person.terminal.by).eql(['human']);
+    should(queued.terminal.by).eql(['human']);
+  });
+
+  it('keeps a retype retryable when a person starts typing during the write itself: nothing typed, the record restored', async () => {
+    const built = await settled('accepted', { untyped: true, senderKind: 'daemon' });
+    built.terminal.notReady = new SendPaneNotReady('a person is typing in the ferret’s terminal', 'busy');
+    built.terminal.queueNotReady = built.terminal.notReady;
+    const before = { ...built.ledger.only() };
+
+    const withheld = await built.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+    should(withheld).be.instanceof(SendRetypeWithheld);
+    should((withheld as SendRetypeWithheld).reason).equal('busy');
+    should(built.terminal.typed).be.empty();
+    should(built.ledger.only()).match({ fate: before.fate, untyped: true });
+  });
+
   it("types a send nothing was ever typed for only at an idle prompt, never into a busy pane's queue", async () => {
     // The queue types a long body as a pointer to a fresh file the ledger does not name: the tracker could not prove
     // that copy, and would type the body again. A kept, untyped send waits out the turn instead.
@@ -960,6 +1045,119 @@ describe('re-attempting a send under its original id', () => {
     should(terminal.calls).not.containEql('queue');
     should(terminal.typed).be.empty();
     should(ledger.only()).containEql({ fate: 'accepted', untyped: true, attempt: 1 });
+  });
+
+  describe('a harness that takes messages through its own queue answers an idle prompt BUSY (Codex)', () => {
+    // 16 Dec 2026: `terminal.deliver` answers busy for every message of such a harness, so a retry that stopped at that
+    // answer never went out. A send nothing was typed for takes the road a first send takes (deliver → busy → queue).
+    const busy = new SendPaneNotReady('the agent takes this message through its own queue', 'busy');
+    const retries = (repository: { journal_: Array<{ event: string }> }) =>
+      repository.journal_.filter(entry => entry.event === 'control.send_retried');
+
+    it('queues a send nothing was typed for, once, marks it as sent to a queue before the keys, and journals one retry', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueOutcome = 'unproven';
+
+      const record = await service.reattempt(ID, 'send-1', { by: 'daemon' });
+
+      should(terminal.calls.filter(call => call === 'queue')).have.length(1);
+      should(terminal.typed).eql(['ship it']);
+      should(record).match({ fate: 'accepted', attempt: 1, busyTyped: true });
+      should(record.untyped).be.undefined();
+      should(ledger.only()).match({ fate: 'accepted', busyTyped: true });
+      should(retries(repository)).have.length(1);
+      should(retries(repository)[0]).match({ data: { sendId: 'send-1', attempt: 1, by: 'daemon' } });
+    });
+
+    it('records the proof when the queue shows it held', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+
+      should(await service.reattempt(ID, 'send-1', { by: 'daemon' })).match({ fate: 'queued', busyTyped: true });
+    });
+
+    it('never queues a send that already went anywhere again: it is invisible until it lands, so a second copy is the harm', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { busyTyped: true });
+      terminal.notReady = busy;
+      const before = { ...ledger.only() };
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should((withheld as SendRetypeWithheld).reason).equal('busy');
+      should(terminal.calls).not.containEql('queue');
+      should(terminal.typed).be.empty();
+      should(ledger.only()).match({ fate: 'accepted', attempt: before.attempt, busyTyped: true });
+      // Nothing was attempted, so nothing is journalled as a retry.
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not journal a retry the pane refused before its first key, and puts the record back', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueNotReady = new SendPaneNotReady('the agent is at a permission prompt', 'dialog');
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.typed).be.empty();
+      // The mark made before the keys is taken back with the rest of the attempt.
+      should(ledger.only()).containEql({ fate: 'accepted', untyped: true, attempt: 1 });
+      should(ledger.only().busyTyped).be.undefined();
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not journal a retry a first look found withheld (a composer that holds text)', async () => {
+      const { service, terminal, repository } = await settled('accepted', { untyped: true });
+      terminal.occupied = 'half a thought';
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not take a pane that shows work for an idle one: nothing is queued behind a running turn', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true }, [
+        pane({ promptReady: true, activeWork: true }),
+      ]);
+      terminal.notReady = busy;
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('does not queue a body that would ride the queue as a pointer to a file the ledger does not name', async () => {
+      const long = 'x'.repeat(1_500);
+      const { service, terminal } = await settled('accepted', { untyped: true, message: long, matchText: long });
+      terminal.notReady = busy;
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('queues only for the busy answer: a dialog at the idle write is still waited out', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true });
+      terminal.notReady = new SendPaneNotReady('the agent is at a permission prompt', 'dialog');
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('settles a queue write that could not prove its landing as unconfirmed, and still journals the attempt', async () => {
+      const { service, terminal, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueFailure = new SendLandingUnconfirmed('typed, and the composer never showed it');
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(retries(repository)).have.length(1);
+    });
   });
 
   /**
@@ -1557,6 +1755,20 @@ describe('pressing Enter for a message typed and not sent', () => {
     should(tracked).eql([ID]);
   });
 
+  it('3449 r1 (B2): presses nothing for a ferret holding an unanswered structured question ("Send it")', async () => {
+    const built = await typed();
+    // The question opened after the message was typed: the record now holds it.
+    (built.repository as unknown as { current: SendTarget }).current = target({
+      status: 'awaiting_question',
+      pendingQuestion: { toolUseId: 'tool-1' },
+    });
+
+    const refused = await built.service.submit(ID, 'send-1').catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(SendRefused);
+    should(built.terminal.calls).not.containEql('submitComposer');
+  });
+
   it('keeps the flag when the message stayed, and refuses when it is not in the composer', async () => {
     const holding = await typed();
     holding.terminal.submitOutcome = 'holding';
@@ -1999,8 +2211,12 @@ describe('a pointer of ours left typed in the composer — the owner’s stuck t
 describe('the tracker nudging a pointer of ours with one more Enter', () => {
   const POINTER = turnFileInstruction('/state/turns/turn-004.md');
 
-  function typed(overrides: Partial<SendRecord> = {}, frames: SendPaneObservation[] = [pane({ draft: POINTER })]) {
-    const built = parts(target({ status: 'awaiting_user' }), frames);
+  function typed(
+    overrides: Partial<SendRecord> = {},
+    frames: SendPaneObservation[] = [pane({ draft: POINTER })],
+    current: SendTarget = target({ status: 'awaiting_user' }),
+  ) {
+    const built = parts(current, frames);
     built.ledger.records.set('send-0', {
       sendId: 'send-0',
       acceptedAt: at('2026-08-01T11:59:50.000Z'),
@@ -2027,6 +2243,37 @@ describe('the tracker nudging a pointer of ours with one more Enter', () => {
     should(built.repository.journal_.at(0)).match({ event: 'control.send_resubmitted', data: { by: 'daemon' } });
     should(built.repository.transitions).match([{ turn: 4 }]);
     should(built.tracked).eql([ID]);
+  });
+
+  it('presses nothing for a ferret holding an unanswered structured question, whatever its pane draws', async () => {
+    // The pane reads as an idle composer holding the pointer — as a form's queued-message line does — but the record
+    // says a question is open: the same refusal a normal send gets, before the pane is even read.
+    const built = typed(
+      {},
+      [pane({ draft: POINTER })],
+      target({ status: 'awaiting_question', pendingQuestion: { toolUseId: 'tool-1' } }),
+    );
+    const before = built.ledger.records.get('send-0');
+
+    const record = await built.service.resubmit(ID, 'send-0');
+    const stuck = await built.service.resubmitStuck(ID, 'send-0');
+
+    should(record).equal(before);
+    should(stuck).equal('refused');
+    should(built.terminal.calls).not.containEql('submitComposer');
+  });
+
+  it('does not mistake a failed read of the session for a refusal: the failure surfaces and nothing is pressed', async () => {
+    const built = typed();
+    const failure = new Error('the session store is unreadable');
+    built.repository.read = async () => {
+      throw failure;
+    };
+
+    const stuck = await built.service.resubmitStuck(ID, 'send-0').catch((error: unknown) => error);
+
+    should(stuck).equal(failure);
+    should(built.terminal.calls).not.containEql('submitComposer');
   });
 
   it('keeps counting when the Enter does not take, and starts nothing', async () => {
@@ -2302,6 +2549,37 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
     should(built.terminal.calls).not.containEql('submitComposer');
   });
 
+  it('presses nothing and counts nothing while a person types, for the queue, the Warden and the tracker alike', async () => {
+    const typing = pane({ draft: POINTER, typing: true });
+    const queue = idle([typing], unconfirmed());
+    const warden = idle([typing], unconfirmed());
+    const tracker = idle([typing], unconfirmed());
+
+    should(await queue.service.finishOwnDraft(ID)).eql({ kind: 'stuck', sendId: 'send-0', tried: false });
+    should(await warden.service.resubmitStuck(ID, 'send-0')).equal('refused');
+    await tracker.service.resubmit(ID, 'send-0');
+
+    for (const built of [queue, warden, tracker]) {
+      should(built.terminal.calls).not.containEql('submitComposer');
+      should(built.ledger.records.get('send-0')?.submitNudges).be.undefined();
+    }
+    // The press comes once they stop, and it is still the first of its Enters.
+    queue.terminal.frozen = pane({ draft: POINTER });
+    should(await queue.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+    should(queue.ledger.records.get('send-0')).match({ submitNudges: 1 });
+  });
+
+  it('says the Enter is the daemon’s own to the terminal, so a hold that began after the look still stops it', async () => {
+    const built = idle([pane({ draft: POINTER })], unconfirmed());
+
+    await built.service.finishOwnDraft(ID);
+    should(built.terminal.by).eql(['daemon']);
+    // A person's own Enter on a draft is never the daemon's.
+    const own = idle([pane({ draft: 'fix the login bug' })]);
+    await own.service.resolveDraft(ID, 'submit', 'fix the login bug');
+    should(own.terminal.by).eql([undefined]);
+  });
+
   it("answers absent to the Warden when an idle pane's box is empty", async () => {
     const built = idle([pane({})], unconfirmed());
     should(await built.service.resubmitStuck(ID, 'send-0')).equal('absent');
@@ -2499,12 +2777,27 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
         return this.unansweredAnswer;
       }
     }
+    /** Voice mode's speech wins stopped the turn at `atIso` (after the sends below were typed, 11:59:00, by default). */
+    const speechWon = (atIso = '2026-08-01T11:59:30.000Z'): InterruptCauseLog => {
+      const log = new InterruptCauseLog();
+      log.stopped(ID, Date.parse(atIso), 'speech-wins');
+      return log;
+    };
     function taken(
       frames: SendPaneObservation[],
       proof: SendRetractionProof | undefined,
       ...records: SendRecord[]
     ): Parts {
-      const built = parts(target({ status: 'running', turn: 5 }), frames, {}, undefined, proof);
+      return takenAfter(speechWon(), frames, proof, ...records);
+    }
+    /** {@link taken}, with the daemon's record of who stopped the turn given (`undefined`: no stop recorded at all). */
+    function takenAfter(
+      stops: SendInterruptCauses | undefined,
+      frames: SendPaneObservation[],
+      proof: SendRetractionProof | undefined,
+      ...records: SendRecord[]
+    ): Parts {
+      const built = parts(target({ status: 'running', turn: 5 }), frames, {}, undefined, proof, stops);
       for (const record of records) built.ledger.records.set(record.sendId, record);
       return built;
     }
@@ -2592,14 +2885,15 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       // Open again, so only the user record this Enter writes can settle it; the rewound one stays claimed.
       should(built.ledger.records.get('send-0')).match({
         fate: 'accepted',
-        submitNudges: 1,
+        retractionRepairs: 1,
         attemptAt: NOW,
+        evidenceNotBefore: NOW,
         evidence: { key: 'aeeeefa4-973d-452a-aff6-c7cde97456e8' },
       });
       should(built.ledger.records.get('send-0')?.fateAt).be.undefined();
       should(built.repository.journal_.at(0)).match({
         event: 'control.send_resubmitted',
-        data: { by: 'warden', reason: 'pointer taken back into the composer by the harness' },
+        data: { by: 'warden', reason: 'taken back into the composer by the harness' },
       });
       should(built.repository.transitions).be.empty();
       should(built.tracked).eql([ID]);
@@ -2611,24 +2905,52 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), delivered());
 
       should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
-      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', submitNudges: 1 });
+      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
     });
 
     it('presses nothing past the limit, so a harness that keeps taking it back is escalated', async () => {
       const built = taken(
         [pane({ draft: POINTER })],
         new FakeRetraction(true),
-        delivered({ submitNudges: STRANDED_ENTER_LIMIT + 1 }),
+        delivered({ retractionRepairs: RETRACTION_REPAIR_LIMIT }),
       );
 
       should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
       should(built.terminal.calls).not.containEql('submitComposer');
     });
 
-    it('repairs a send ONCE: taken back again, it is flagged and escalated but never pressed (review round 3)', async () => {
-      // Repair 1 re-opened it and the tracker settled it on its NEW user record; that one was taken back too.
+    it('counts repairs PER SEND, apart from the Enters its first attempt needed (review of PR 3357)', async () => {
+      // Its Enter was swallowed and nudged past the stranded limit before it was delivered: none of that was a repair.
+      const built = taken(
+        [pane({ draft: POINTER })],
+        new FakeRetraction(true),
+        delivered({ submitNudges: STRANDED_ENTER_LIMIT + 1 }),
+      );
+
+      should(await built.service.resubmitStuck(ID, 'send-0')).equal('submitted');
+      should(built.ledger.records.get('send-0')).match({
+        submitNudges: STRANDED_ENTER_LIMIT + 1,
+        retractionRepairs: 1,
+      });
+    });
+
+    it('repairs a send again when its NEW user record is taken back too (voice: speech wins over each repaired turn)', async () => {
+      // Repair 1 re-opened it and the tracker settled it on its NEW user record; the owner talked over that turn as well.
       const again = delivered({
-        submitNudges: 1,
+        retractionRepairs: 1,
+        evidence: { ...delivered().evidence!, key: 'e7d3ded4-47ac-4b92-ac07-c5ebc422f393' },
+      });
+      const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), again);
+
+      should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+      should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 2 });
+    });
+
+    it('repairs a send a BOUNDED number of times: past the limit it is flagged and escalated but never pressed', async () => {
+      // Every repair re-opened it and the tracker settled it on a NEW user record; the last one was taken back too.
+      const again = delivered({
+        retractionRepairs: RETRACTION_REPAIR_LIMIT,
         evidence: { ...delivered().evidence!, key: 'e7d3ded4-47ac-4b92-ac07-c5ebc422f393' },
       });
       const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), again);
@@ -2640,7 +2962,7 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
     });
 
     it('reports nothing once a repaired send was answered: a later recall of it is a person’s', async () => {
-      const answered = delivered({ submitNudges: 1 });
+      const answered = delivered({ retractionRepairs: 1 });
       const built = taken([pane({ draft: POINTER })], new FakeRetraction(false), answered);
 
       should(await built.service.retractedDraft(ID)).be.undefined();
@@ -2654,11 +2976,11 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       should(await built.service.resubmitStuck(ID, 'send-0')).equal('submitted');
       should(built.terminal.submitStrict).eql([true]);
       // Open with its old evidence; the box shows the pointer again — a second rewind, or a person's recall.
-      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', submitNudges: 1 });
+      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
 
       should(await built.service.finishOwnDraft(ID)).eql({ kind: 'stuck', sendId: 'send-0', tried: false });
       should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
-      should(await built.service.resubmit(ID, 'send-0')).match({ submitNudges: 1 });
+      should(await built.service.resubmit(ID, 'send-0')).match({ retractionRepairs: 1 });
       const refusal = await built.service.send(request()).catch((error: unknown) => error);
       should(refusal).be.instanceof(SendRefused);
       should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
@@ -2675,12 +2997,12 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
     });
 
     it('keeps the repair count when the tracker retypes a repaired send, so it never earns a second (review round 5)', async () => {
-      const reopened = delivered({ fate: 'accepted', fateAt: undefined, submitNudges: 1 });
+      const reopened = delivered({ fate: 'accepted', fateAt: undefined, retractionRepairs: 1 });
       const built = taken([pane({ promptReady: true })], new FakeRetraction(true), reopened);
 
       await built.service.reattempt(ID, 'send-0', { by: 'daemon' });
 
-      should(built.ledger.records.get('send-0')).match({ attempt: 2, submitNudges: 1 });
+      should(built.ledger.records.get('send-0')).match({ attempt: 2, retractionRepairs: 1 });
       should(built.terminal.typed).have.length(1);
     });
 
@@ -2689,6 +3011,226 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
 
       should(await built.service.resubmit(ID, 'send-0')).match({ fate: 'delivered' });
       should(built.terminal.calls).not.containEql('submitComposer');
+    });
+
+    describe('the stuck voice send (2026-12-13): delivered words the harness rewound into the box', () => {
+      // ~/.ferretry5 ferret mxlfef5n, send 16ad75f1f93f:5: submitted, recorded as a user record (turn 12), then voice mode's
+      // "speech wins" interrupted the turn before any reply and Claude Code put the words back in the prompt. The queue
+      // read them as a person's draft, so the owner's next words and the "voice mode off" marker waited behind them.
+      const WORDS = "(voice) Let's just have a normal conversation. I'm at on three D now.";
+      const spoken = (overrides: Partial<SendRecord> = {}): SendRecord =>
+        delivered({ path: 'direct', message: WORDS, matchText: WORDS, senderKind: 'human', ...overrides });
+
+      it('lets the queue finish them with one strict Enter, re-opening the send, instead of waiting on a "draft"', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(built.terminal.submitStrict).eql([true]);
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
+        should(built.repository.journal_.at(0)).match({
+          event: 'control.send_resubmitted',
+          data: { by: 'queue', reason: 'taken back into the composer by the harness' },
+        });
+      });
+
+      it('tells the Warden about them, so they are pressed even with nothing queued behind', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+        should(await built.service.retractedDraft(ID)).equal('send-0');
+        should(await built.service.resubmitStuck(ID, 'send-0')).equal('submitted');
+      });
+
+      it('leaves them alone when the transcript shows them answered: the person pressed Up to recall them', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(false), spoken());
+
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+        should(await built.service.retractedDraft(ID)).be.undefined();
+        should(built.terminal.calls).not.containEql('submitComposer');
+      });
+
+      it('never presses a short word, an edited copy or a send something was typed after', async () => {
+        const later = unconfirmed({
+          sendId: 'send-1',
+          path: 'direct',
+          acceptedAt: at('2026-08-01T12:00:00.000Z'),
+          attemptAt: at('2026-08-01T12:00:00.000Z'),
+          message: '(voice) Monterey B.',
+          matchText: '(voice) Monterey B.',
+          fate: 'delivered',
+        });
+        const cases = [
+          taken([pane({ draft: 'Stop.' })], new FakeRetraction(true), spoken({ message: 'Stop.', matchText: 'Stop.' })),
+          taken([pane({ draft: `${WORDS} And this.` })], new FakeRetraction(true), spoken()),
+          taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken(), later),
+        ];
+
+        for (const built of cases) {
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(built.terminal.calls).not.containEql('submitComposer');
+        }
+      });
+
+      it('never presses a person’s draft that differs from the rewound words only by whitespace (review of PR 3357, 1)', async () => {
+        // The reviewer's repro: our unanswered send was "…123456" and the person's draft is "…123 456". Ignoring whitespace
+        // claimed and submitted it; nothing proves who put that text in the box, so any difference is the person's.
+        const SENT = 'Please compare item 123456';
+        const ours = (): SendRecord => spoken({ message: SENT, matchText: SENT });
+        const built = taken([pane({ draft: 'Please compare item 123 456' })], new FakeRetraction(true), ours());
+
+        should(await built.service.retractedDraft(ID)).be.undefined();
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+        should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+        should(await built.service.send(request()).catch((error: unknown) => error)).be.instanceof(SendRefused);
+        should(built.terminal.calls).not.containEql('submitComposer');
+
+        // The SAME words as the TUI wraps them are still ours.
+        const wrapped = taken([pane({ draft: 'Please compare\nitem 123456' })], new FakeRetraction(true), ours());
+        should(await wrapped.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+      });
+
+      it('leaves words a PERSON stopped in the box as their draft: only a speech-wins rewind is repaired (review of PR 3357, 3)', async () => {
+        // Interrupt turn (or Esc via a send-now) rewinds an unanswered prompt exactly as speech wins does.
+        const person = (): InterruptCauseLog => {
+          const log = new InterruptCauseLog();
+          log.stopped(ID, Date.parse('2026-08-01T11:59:30.000Z'), undefined);
+          return log;
+        };
+        const personAfterVoice = speechWon();
+        personAfterVoice.stopped(ID, Date.parse('2026-08-01T11:59:40.000Z'), undefined);
+        const voiceBeforeTyping = speechWon('2026-08-01T11:58:00.000Z');
+        for (const stops of [person(), personAfterVoice, voiceBeforeTyping, new InterruptCauseLog(), undefined]) {
+          const built = takenAfter(stops, [pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+          should(await built.service.retractedDraft(ID)).be.undefined();
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+          should(built.terminal.calls).not.containEql('submitComposer');
+        }
+
+        // A pointer's &B153 rewind needs no stop (a pending permission prompt caused the first), but a person's stop wins.
+        const unstopped = takenAfter(
+          new InterruptCauseLog(),
+          [pane({ draft: POINTER })],
+          new FakeRetraction(true),
+          delivered(),
+        );
+        should(await unstopped.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        const stopped = takenAfter(person(), [pane({ draft: POINTER })], new FakeRetraction(true), delivered());
+        should(await stopped.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+        should(stopped.terminal.calls).not.containEql('submitComposer');
+      });
+
+      it('never presses identical words a person types after the rewind LEFT the box (review of PR 3357, fix 2)', async () => {
+        // The reviewer's repro, through the production parsed-transcript proof: the service saw the rewind, then an empty
+        // composer, then the person's replacement draft reading the same. The newest stop is still speech wins and the
+        // user record is still unanswered, but the rewound words left the prompt: that repair is over for good.
+        const key = spoken().evidence!.key;
+        const proof = (): SendRetractionProof =>
+          new EntriesRetractionProof({ entries: async () => [{ id: key, role: 'user' as const }] });
+        // Seen by the Warden's look (it presses nothing), or by the queue's while a person types (it waits).
+        const looks: Array<[SendPaneObservation, (built: Parts) => Promise<unknown>, unknown]> = [
+          [pane({ draft: WORDS }), async built => await built.service.retractedDraft(ID), 'send-0'],
+          [
+            pane({ draft: WORDS, typing: true }),
+            async built => await built.service.finishOwnDraft(ID),
+            { kind: 'stuck', sendId: 'send-0', tried: false },
+          ],
+        ];
+        for (const [first, look, saw] of looks) {
+          const built = taken([first, pane({ promptReady: true }), pane({ draft: WORDS })], proof(), spoken());
+
+          should(await look(built)).eql(saw);
+          should(built.ledger.records.get('send-0')).match({ rewind: 'seen' });
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+          should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'cleared' });
+
+          // The person's own identical draft: every path leaves it alone.
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(await built.service.retractedDraft(ID)).be.undefined();
+          should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+          should(await built.service.send(request()).catch((error: unknown) => error)).be.instanceof(SendRefused);
+          should(built.terminal.calls).not.containEql('submitComposer');
+          should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'cleared' });
+          should(built.ledger.records.get('send-0')?.retractionRepairs).be.undefined();
+        }
+
+        // Without the empty box in between, the same rewind is still repaired.
+        const kept = taken([pane({ draft: WORDS })], proof(), spoken());
+        should(await kept.service.retractedDraft(ID)).equal('send-0');
+        should(await kept.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(kept.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(kept.ledger.records.get('send-0')?.rewind).be.undefined();
+      });
+
+      it('keeps a real rewind repairable when ONE capture fails: an unread box is unknown, never cleared (review of PR 3357, fix 3)', async () => {
+        // The reviewer's sequence: the rewind is seen, one tmux capture fails (live, idle, no draft, NOT prompt-ready),
+        // then the capture recovers and the same rewound words are still there. Before, the failed look marked the rewind
+        // `cleared` for good and the recovered words read as a person's: the queue and Warden could never repair it.
+        const key = spoken().evidence!.key;
+        const proof = new EntriesRetractionProof({ entries: async () => [{ id: key, role: 'user' as const }] });
+        const built = taken([pane({ draft: WORDS }), pane({}), pane({ draft: WORDS })], proof, spoken());
+
+        should(await built.service.retractedDraft(ID)).equal('send-0');
+        should(built.ledger.records.get('send-0')).match({ rewind: 'seen' });
+        // The lost capture: nothing read, so nothing changes.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'seen' });
+        should(built.terminal.calls).not.containEql('submitComposer');
+
+        // The capture recovers: the same rewind is still ours, and the queue repairs it once.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
+        should(built.ledger.records.get('send-0')?.rewind).be.undefined();
+      });
+
+      it('settles each repair on its OWN new user record, over two full repair-and-settle cycles (review of PR 3357, 2)', async () => {
+        // Through the real repair (`reopenedRetraction`) and the tracker's real matcher (`judgeWatchedSends`).
+        const record = (key: string, observedAt: string): ObservedHumanInput => ({
+          harness: 'claude',
+          text: WORDS,
+          proof: 'normal-user-record',
+          observedAt: at(observedAt),
+          proofKey: key,
+          shapeVersion: 1,
+        });
+        const ORIGINAL = record('aeeeefa4-973d-452a-aff6-c7cde97456e8', '2026-08-01T11:59:01.000Z');
+        const SECOND = record('e7d3ded4-47ac-4b92-ac07-c5ebc422f393', '2026-08-01T12:00:00.400Z');
+        const THIRD = record('0c8b2a55-6a1e-4c3f-9a51-5f1f2b7d9e10', '2026-08-01T12:00:00.800Z');
+        const stops = speechWon();
+        const built = takenAfter(stops, [pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+        const settleOn = async (inputs: readonly ObservedHumanInput[]): Promise<string | undefined> => {
+          const open = built.ledger.records.get('send-0');
+          if (open === undefined) throw new Error('the send left the ledger');
+          const claimed = new Set(open.evidence === undefined ? [] : [open.evidence.key]);
+          const delivery = judgeWatchedSends([open], claimed, inputs, 5_000).get('send-0')?.delivered;
+          // As the tracker's `deliver` settles it.
+          if (delivery !== undefined)
+            await built.ledger.settle(ID, 'send-0', { fate: 'delivered', fateAt: NOW, evidence: delivery });
+          return delivery?.key;
+        };
+
+        // Repair 1 (press at NOW, 12:00:00): only a record written after the press settles it.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.ledger.records.get('send-0')).match({
+          fate: 'accepted',
+          evidenceNotBefore: NOW,
+          retractionRepairs: 1,
+        });
+        should(await settleOn([ORIGINAL])).be.undefined();
+        should(await settleOn([ORIGINAL, SECOND])).equal(SECOND.proofKey);
+
+        // Speech wins over the repaired turn too, and Claude rewinds it again: repair 2.
+        stops.stopped(ID, Date.parse('2026-08-01T12:00:00.600Z'), 'speech-wins');
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 2 });
+        // The ORIGINAL record is unclaimed again (the ledger keeps one key per send), and is never the one it binds to.
+        should(await settleOn([ORIGINAL, SECOND])).be.undefined();
+        should(await settleOn([ORIGINAL, SECOND, THIRD])).equal(THIRD.proofKey);
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(2);
+      });
     });
 
     it('never claims a countless paste chip after the fact: it could be a person’s replacement paste', async () => {

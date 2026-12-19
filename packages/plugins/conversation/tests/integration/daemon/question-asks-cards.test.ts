@@ -1,0 +1,192 @@
+import { describe, expect, test } from 'bun:test';
+import type { AskId, AskRow, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import type { Instant } from '@ferretry/std';
+import type { Question } from '../../../contract/index.ts';
+import {
+  QuestionAsks,
+  type QuestionAsksPort,
+  entryOfKey,
+  questionEntry,
+} from '../../../daemon/questions/adapters/question-asks.ts';
+
+const question = (toolUseId: string, over: Partial<Question> = {}): Question => ({
+  format: 1,
+  toolUseId,
+  text: 'Which mode?',
+  options: [{ label: 'Fast' }, { label: 'Slow' }],
+  multiple: false,
+  askedAt: '2026-11-14T01:00:00.000Z' as Instant,
+  ...over,
+});
+
+const page = (rows: unknown[], next: string | null = null) =>
+  ({ v: 1, entity: 'ask', rows, next, version: 1, indexedAt: '2026-12-09T00:00:00.000Z' }) as never;
+const cardOf = (id: string, about: 'ferret' | 'task' = 'ferret') =>
+  ({ id, about: { kind: about, ref: 'lead' }, state: 'open' }) as unknown as AskRow;
+
+/** An Asks holding open cards by raise key: what a reconcile reads, closes and raises against. */
+function board(cards: Record<string, string | undefined>, over: Partial<QuestionAsksPort> = {}) {
+  const raised: RaiseInput[] = [];
+  const closed: { id: string; input: CloseInput }[] = [];
+  const reads: (string | undefined)[] = [];
+  const port: QuestionAsksPort = {
+    raise: async input => {
+      raised.push(input);
+      return 'A9' as AskId;
+    },
+    find: async query => {
+      if (query.key !== undefined) {
+        const hit = Object.entries(cards).find(([, key]) => key === query.key);
+        return page(hit === undefined ? [] : [cardOf(hit[0])]);
+      }
+      reads.push(query.cursor);
+      return query.cursor === undefined
+        ? page([cardOf('A1'), cardOf('A2'), cardOf('A3', 'task')], 'p2')
+        : page([cardOf('A4')]);
+    },
+    show: async id => ({ raiseKey: cards[String(id)] }) as never,
+    close: async (id, input) => {
+      closed.push({ id: String(id), input });
+    },
+    ...over,
+  };
+  return { raised, closed, reads, asks: new QuestionAsks(port) };
+}
+
+describe('the keys a question card carries', () => {
+  test('a card names its question by its raise key, and any other key names none', () => {
+    expect(entryOfKey('conversation.question:lead:call_1')).toBe('lead:call_1' as never);
+    expect(entryOfKey(`conversation.question:${questionEntry('lead', 'a b')}`)).toMatch(/^q:/u);
+    expect(entryOfKey('board.gate:F1:plan:1')).toBeUndefined();
+    expect(entryOfKey('conversation.question:not valid!')).toBeUndefined();
+    expect(entryOfKey(undefined)).toBeUndefined();
+  });
+});
+
+describe('the card a question is', () => {
+  test('is one form field per question it asks, a text field when there is nothing to pick, with its header as the name', async () => {
+    const { asks, raised } = board({});
+    await asks.raise(
+      'lead',
+      question('call_1', {
+        header: 'Mode',
+        more: [question('x', { text: '  ', options: [], header: ' ' }), question('y', { multiple: true })] as never,
+      }),
+    );
+    expect(raised[0]?.kind).toBe('form');
+    expect((raised[0] as { fields?: unknown }).fields).toEqual([
+      {
+        id: '1',
+        type: 'one',
+        label: 'Which mode?',
+        name: 'Mode',
+        options: [{ label: 'Fast' }, { label: 'Slow' }],
+      },
+      { id: '2', type: 'text', label: 'Your answer' },
+      { id: '3', type: 'many', label: 'Which mode?', options: [{ label: 'Fast' }, { label: 'Slow' }] },
+    ]);
+  });
+
+  test('is an open question to reply to when the board cannot hold it as a form, and has the words as its subject and context', async () => {
+    const { asks, raised } = board({});
+    const tooMany = Array.from({ length: 300 }, (_, n) => ({ label: `option ${String(n)}` }));
+    await asks.raise('lead', question('call_1', { text: `${'long '.repeat(100)}end`, options: tooMany }));
+    expect(raised[0]?.kind).toBe('reply');
+    expect(raised[0]?.title.endsWith('…')).toBe(true);
+    expect(raised[0]?.title.length).toBeLessThanOrEqual(240);
+    expect(raised[0]?.context).toContain('end');
+
+    await asks.raise('lead', question('call_2', { text: '   ', options: [] }));
+    expect(raised[1]?.title).toBe('A question for you');
+    expect(raised[1]?.context).toBeUndefined();
+  });
+});
+
+describe('closing a question’s card', () => {
+  test('closes every open card of that exact question as withdrawn, with a note when the owner answered in the chat', async () => {
+    const { asks, closed } = board({ A5: 'conversation.question:lead:call_1' });
+    await asks.close('lead', 'call_1', 'answered');
+    expect(closed).toEqual([{ id: 'A5', input: { reason: 'withdrawn', note: 'Answered in the ferret’s own chat.' } }]);
+    await asks.close('lead', 'call_1', 'withdrawn');
+    expect(closed[1]?.input).toEqual({ reason: 'withdrawn' });
+  });
+
+  test('a close Asks could not make throws, stays owed, and is made on the next settle', async () => {
+    let down = true;
+    const { asks, closed } = board(
+      { A5: 'conversation.question:lead:call_1' },
+      {
+        close: async (id, input) => {
+          if (down) throw new Error('asks is down');
+          closed.push({ id: String(id), input });
+        },
+      },
+    );
+    await expect(asks.close('lead', 'call_1', 'withdrawn')).rejects.toThrow('asks is down');
+    await asks.settle();
+    expect(closed).toEqual([]);
+    down = false;
+    await asks.settle();
+    expect(closed.map(each => each.id)).toEqual(['A5']);
+    await asks.settle();
+    expect(closed).toHaveLength(1);
+  });
+});
+
+describe('reconciling the cards with the stored questions', () => {
+  test('closes a card of this plugin whose question is gone, leaves the others, and raises every stored question', async () => {
+    const { asks, closed, raised, reads } = board({
+      A1: 'conversation.question:lead:kept',
+      A2: 'conversation.question:lead:gone',
+      A3: 'conversation.question:lead:gone-task',
+      A4: 'board.gate:F1:plan:1',
+    });
+    await asks.reconcile(new Map([['lead', question('kept')]]));
+    // Two pages of open cards were read; a card about a task is not a question's.
+    expect(reads).toEqual([undefined, 'p2']);
+    expect(closed.map(each => each.id)).toEqual(['A2']);
+    expect(raised).toHaveLength(1);
+  });
+
+  test('a card that cannot be closed is owed and does not hold up the pass; a raise that cannot be made throws', async () => {
+    const stuck = board(
+      { A1: 'conversation.question:lead:gone' },
+      {
+        close: async () => {
+          throw new Error('asks is down');
+        },
+      },
+    );
+    await stuck.asks.reconcile(new Map());
+    expect(stuck.raised).toEqual([]);
+
+    const down = board(
+      {},
+      {
+        raise: async () => {
+          throw new Error('asks is down');
+        },
+      },
+    );
+    await expect(down.asks.reconcile(new Map([['lead', question('kept')]]))).rejects.toThrow('asks is down');
+  });
+});
+
+describe('a raise Asks could not take', () => {
+  test('is an unreachable Asks, not a refusal: it throws, nothing waits and nothing is said', async () => {
+    const said: string[] = [];
+    const port: QuestionAsksPort = {
+      raise: async () => {
+        throw new Error('asks is down');
+      },
+      find: async () => page([]),
+      show: async () => undefined,
+      close: async () => {},
+    };
+    const asks = new QuestionAsks(port, (ferret, _error, outcome) => void said.push(`${ferret}:${outcome}`));
+
+    await expect(asks.raise('lead', question('call_1'))).rejects.toThrow('asks is down');
+    expect(asks.waiting).toBe(0);
+    expect(said).toEqual([]);
+  });
+});

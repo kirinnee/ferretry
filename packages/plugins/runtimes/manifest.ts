@@ -16,7 +16,7 @@ import {
   RuntimeStart,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
-import { audit, cap } from '@ferretry/core-gate/contract';
+import { audit, cap, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { ProfileSecrets, VaultPort } from '@ferretry/core-vault/contract';
 import {
   FerretsPort,
@@ -32,6 +32,7 @@ import {
   RUNTIME_ITEMS,
   RUNTIMES_AUDIT,
   RUNTIMES_CONFIG,
+  RUNTIMES_PINS,
   RUNTIMES_READ_MODELS,
   RUNTIMES_WORDS,
   RuntimesChanged,
@@ -54,6 +55,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['runtime', 'command', 'view'],
   words: RUNTIMES_WORDS,
 
@@ -149,7 +151,7 @@ export default definePlugin({
       route('POST /v1/runtimes/proposals/:proposalId/apply', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.loosenConfig }),
         noStore: true,
         audit: audit(RUNTIMES_AUDIT.apply),
         guard: { none: 'an outcome of writes; it carries no pane text' },
@@ -170,6 +172,14 @@ export default definePlugin({
         noStore: true,
         audit: audit(RUNTIMES_AUDIT.installTool),
         guard: { none: 'an install outcome and the command to run by hand; no pane text' },
+      }),
+      route('GET /v1/runtimes/machine/tools/install/progress', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: 'a read; tool names, steps and the installer’s own sentence, never a path or output' },
+        guard: { none: 'tool names, the step each is on and a plain sentence; no pane text' },
       }),
       route('GET /v1/runtimes/export', {
         minimum: 'operator',
@@ -216,14 +226,17 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('runtime add', {
-        summary: 'add a runtime: which sign-in, which profile, and whether Ferretry launches it as an agent',
+        summary: 'add a runtime: which sign-in and which profile',
         args: [{ name: 'name', help: 'the runtime name' }],
         options: [
           { flag: '--login <id>', help: 'the login it uses' },
-          { flag: '--profile <name>', help: 'the profile it uses' },
           {
-            flag: '--agent',
-            help: 'Ferretry launches it as an agent: no trust or onboarding prompts, and the agent permissions',
+            flag: '--harness <tool>',
+            help: 'the tool to run (see `fy runtime scan`): needed for one that signs in on this machine itself, or one with no login of its own',
+          },
+          {
+            flag: '--profile <name>',
+            help: 'the profile it uses (left out for a tool with no profile of its own, a plain one is made)',
           },
           { flag: '--add-another', help: 'add it even when another runtime already uses this login and profile' },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
@@ -237,13 +250,15 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('runtime set', {
-        summary: 'change which sign-in or profile a runtime uses, or whether it is an agent',
+        summary: 'change which sign-in or profile a runtime uses, or how its replies are talked to',
         args: [{ name: 'name', help: 'the runtime' }],
         options: [
           { flag: '--login <id>', help: 'the login it uses' },
           { flag: '--profile <name>', help: 'the profile it uses' },
-          { flag: '--agent', help: 'Ferretry launches it as an agent' },
-          { flag: '--no-agent', help: 'it is not launched as an agent' },
+          {
+            flag: '--channel <way>',
+            help: 'default, typed (reply when finished) or protocol (live, where it streams)',
+          },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
           { flag: '-y, --yes', help: 'do not ask before a change that removes or replaces something (for scripts)' },
           { flag: '--json', help: 'print the change and its outcome as JSON' },
@@ -292,9 +307,13 @@ export default definePlugin({
       }),
       verb('runtime link', {
         summary: "link one harness's own sign-in and setup as a runtime, with no questions (for scripts)",
-        args: [{ name: 'tool', help: 'the tool to link: claude or codex' }],
+        args: [{ name: 'tool', help: 'the tool to link (see `fy runtime scan`)' }],
         options: [
-          { flag: '--name <name>', help: 'the runtime’s name; default is the suggested one (claude-default)' },
+          { flag: '--name <name>', help: 'the runtime’s name; default is the suggested one (<tool>-default)' },
+          {
+            flag: '--only <what>',
+            help: 'import only this part again: `skills` takes the skills and adds them to each profile in use, nothing else',
+          },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
           { flag: '-y, --yes', help: 'go ahead without asking' },
           { flag: '--json', help: 'print the answer as JSON' },
@@ -432,10 +451,10 @@ export default definePlugin({
         label: 'Read the installed Codex version',
         calls: 'GET /v1/codex/update',
       }),
-      // A landed copy completes the first run's "Start from…" step, as the steps screen's Done does.
-      appAction('runtimes.start-done', {
+      // The import wizard answers the first-run steps its tools settle (`stepsSettledBy`).
+      appAction('runtimes.setup-step-done', {
         on: 'daemon',
-        label: 'Mark Start from… done',
+        label: 'Mark a first-run step done',
         calls: 'POST /v1/onboarding/steps/:plugin/:stepId',
       }),
     ],
@@ -446,7 +465,14 @@ export default definePlugin({
     // model sets live with their own plugins now, so the third tab is the model sets.
     settings: [
       settingsTab('runtimes', { icon: 'cpu', group: 'agents', label: 'Runtimes', order: 10 }),
-      settingsTab('profiles', { icon: 'id-card', group: 'agents', label: 'Profiles', order: 11 }),
+      settingsTab('profiles', {
+        icon: 'id-card',
+        group: 'agents',
+        label: 'Profiles',
+        order: 11,
+        // The library lists every component a profile is built from (MCP servers, skills, instructions).
+        keywords: ['components', 'component', 'built from', 'mcp', 'skills', 'instructions'],
+      }),
       settingsTab('model-sets', { icon: 'boxes', group: 'agents', label: 'Model sets', order: 12 }),
       // v4's Agents tab: permissions, what agents may control, auto-resume, agenda mode, conversations.
       settingsTab('agents', {
@@ -482,14 +508,15 @@ export default definePlugin({
       panel('composer.tools', { id: 'runtime-picker', order: 10 }),
       panel(NEW_FERRET_ACCOUNT_SLOT, { id: 'new-ferret-account', order: 10 }),
       panel(MOVE_ACCOUNT_SLOT, { id: 'move-account', order: 10 }),
-      // The first-run "Start fresh / Copy from another machine" page (Onboarding's steps screen offers this slot). Importing
-      // Claude Code's and Codex's setup is those plugins' own pages (they build on the import kit); "Name your runtimes" is a
-      // field on their last import page, and "Agent controls" is in Settings only (r10 O8, decision D1).
-      panel('onboarding.step', { id: 'onboarding-start', order: 10 }),
+      // The first-run "Bring your setup over?" page (Onboarding's steps screen offers this slot): what Claude Code and Codex
+      // hold on this computer (one choice per ticked tool) and, first, a copy from another machine. "Agent controls" is in
+      // Settings only (r10 O8, decision D1).
+      panel('onboarding.step', { id: 'onboarding-your-setup', order: 10 }),
     ],
   },
 
   data: {
+    state: [RUNTIMES_PINS],
     config: [RUNTIMES_CONFIG, RUNTIME_ITEMS, PROFILE_ITEMS, MODEL_SET_ITEMS, INSTRUCTION_ITEMS],
     readModels: RUNTIMES_READ_MODELS,
     publishes: [RuntimesChanged, RuntimesDefaultChanged, RuntimesLaunchFailed],
@@ -527,7 +554,7 @@ export default definePlugin({
     ],
   },
 
-  onboarding: [{ id: 'start', title: 'Start fresh or copy', order: 10, stepHost: true }],
+  onboarding: [{ id: 'your-setup', title: 'Bring your setup over?', order: 50, group: 'Your setup', stepHost: true }],
   doctor: ['runtimes-config'],
 
   permissions: {

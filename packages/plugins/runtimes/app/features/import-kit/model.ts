@@ -18,9 +18,11 @@ import {
   type AccountChange,
 } from '../../../contract/index.ts';
 import { buildImportChange } from './change.ts';
-import { becomes, GITHUB_TOKEN_NAMES, HARNESS_LABEL } from './mapping-words.ts';
+import { becomes, GITHUB_TOKEN_NAMES } from './mapping-words.ts';
+import { harnessName, harnessWords, supportedHarnessKeys } from '../../../contract/harness-words.ts';
 
-export const HARNESSES: readonly HarnessKey[] = ['claude-code', 'codex'];
+/** The harnesses the import wizard walks, in the order it shows them: every one Runtimes has behaviour for. */
+export const HARNESSES: readonly HarnessKey[] = supportedHarnessKeys();
 
 /** The part of each tool's own update read the header reads: the installed version, nothing else. */
 const InstalledVersionReadSchema = z.looseObject({
@@ -44,9 +46,11 @@ export interface FoundItem {
   readonly id: ImportItemId | null;
   readonly label: string;
   readonly becomes: string;
+  /** How many things the item stands for, when it stands for more than one (the settings keys). */
+  readonly count?: number;
 }
 
-export type GroupKey = 'instructions' | 'mcp' | 'skill' | 'settings' | 'env' | 'profile' | 'modelSet';
+type GroupKey = 'instructions' | 'mcp' | 'skill' | 'settings' | 'env' | 'profile' | 'modelSet';
 
 export interface FoundGroup {
   readonly key: GroupKey;
@@ -154,6 +158,7 @@ const groupsOf = (harness: HarnessKey, scan: HarnessScan, updated: readonly stri
         {
           id: importItemId(harness, 'settings'),
           label: `Settings (${String(scan.settings.count)} key${scan.settings.count === 1 ? '' : 's'})`,
+          count: scan.settings.count,
           becomes: becomes(harness, 'settings'),
         },
       ],
@@ -199,7 +204,7 @@ export function toolModel(harness: HarnessKey, scan: SetupScan, version: string 
   const installed = found?.installed ?? tool?.installed ?? false;
   const signedIn = found !== undefined && SIGNED_IN.has(found.account.state);
   // An update belongs to the tool whose own files it is read from (the scan names each source by its path).
-  const home = harness === 'claude-code' ? '.claude' : '.codex';
+  const home = harnessWords(harness)?.hostFolder ?? harness;
   const ownSources = [found?.instructions?.source, found?.settings?.source];
   const updates = scan.updates
     .filter(update => update.sources.some(source => ownSources.includes(source) || source.includes(home)))
@@ -215,7 +220,7 @@ export function toolModel(harness: HarnessKey, scan: SetupScan, version: string 
   const suggested = scan.runtimes.find(entry => entry.harness === harness)?.name;
   return {
     harness,
-    label: HARNESS_LABEL[harness],
+    label: harnessName(harness),
     installed,
     version,
     stage: !installed ? 'not-installed' : signedIn ? 'ready' : 'needs-sign-in',

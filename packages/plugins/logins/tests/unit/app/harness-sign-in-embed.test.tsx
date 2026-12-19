@@ -27,7 +27,7 @@ const settle = async (): Promise<void> => {
 };
 
 describe('the harness sign-in embed', () => {
-  it('names the two slots by the literals the harnesses write', () => {
+  it('names the two slots the onboarding Sign in page mounts', () => {
     expect([...HARNESS_SIGN_IN_SLOTS]).toEqual(['claude-code.sign-in', 'codex.sign-in']);
   });
 
@@ -47,6 +47,52 @@ describe('the harness sign-in embed', () => {
     await settle();
     expect(view.container.querySelector('[data-login-sign-in]')?.getAttribute('data-login-sign-in')).toBe('start');
     expect(calls.some(call => call.route === START)).toBe(false);
+    await view.unmount();
+  });
+
+  it('autoStart: the login that needs a sign-in starts at once (the person already pressed Sign in on the page)', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login({ id: 'claude-you', status: NEEDS })),
+        [GRANTS]: OPEN,
+        [START]: { ...claudeFlow('awaiting-code'), loginId: 'claude-you' },
+      },
+      calls,
+    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="claude-code" autoStart />);
+    await settle();
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
+    await view.unmount();
+  });
+
+  it('autoStart: with no login it adds one and starts its sign-in without a second press, once', async () => {
+    const calls: Call[] = [];
+    let added = false;
+    const client = scripted(
+      {
+        [LIST]: () => (added ? loginList(login({ id: 'claude-login', status: NEEDS })) : loginList()),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => ({
+          id: 'chg1',
+          change: call.body,
+          summary: 'Add',
+          consequences: [],
+          expiresAt: '2026-11-01T10:15:00.000Z',
+          state: 'pending',
+        }),
+        [APPLY]: () => {
+          added = true;
+          return { outcome: 'applied' };
+        },
+        [START]: { ...claudeFlow('awaiting-code'), loginId: 'claude-login' },
+      },
+      calls,
+    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="claude-code" autoStart />);
+    await settle();
+    expect(calls.filter(call => call.route === STAGE)).toHaveLength(1);
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
     await view.unmount();
   });
 
@@ -115,6 +161,20 @@ describe('the harness sign-in embed', () => {
       expect(told).toEqual([...expected]);
       await view.unmount();
     }
+  });
+
+  it("O9-6 tells the page WHICH login it found usable, so the Ready page can name that login's runtime", async () => {
+    const told: (string | undefined)[] = [];
+    const view = await mount(
+      <HarnessSignInEmbed
+        client={scripted({ [LIST]: loginList(login({ id: 'work' })), [GRANTS]: OPEN })}
+        harness="claude-code"
+        onAlreadySignedIn={id => told.push(id)}
+      />,
+    );
+    await settle();
+    expect(told).toEqual(['work']);
+    await view.unmount();
   });
 
   it('does not count a switched-off login as signed in: the page is shown, and the Add action stays', async () => {
@@ -197,11 +257,123 @@ describe('the harness sign-in embed', () => {
     await view.unmount();
   });
 
+  it('after one press, the sign-in it starts is the login it just made, not the first signable one listed', async () => {
+    const calls: Call[] = [];
+    let added = false;
+    const other = login({ id: 'codex-older', harness: 'codex', harnesses: ['codex'], status: NEEDS });
+    const client = scripted(
+      {
+        [LIST]: () =>
+          added
+            ? loginList(other, login({ id: 'codex-login', harness: 'codex', harnesses: ['codex'], status: NEEDS }))
+            : loginList(login({ id: 'claude-x' })),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => ({
+          id: 'chg1',
+          change: call.body,
+          summary: 'Add',
+          consequences: [],
+          expiresAt: '2026-11-01T10:15:00.000Z',
+          state: 'pending',
+        }),
+        [APPLY]: () => {
+          added = true;
+          return { outcome: 'applied' };
+        },
+        [START]: { ...claudeFlow('awaiting-code'), loginId: 'codex-login' },
+      },
+      calls,
+    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="codex" />);
+    await settle();
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'the sign-in button').click(),
+    );
+    await settle();
+    const starts = calls.filter(call => call.route === START);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]?.body).toMatchObject({ loginId: 'codex-login' });
+    await view.unmount();
+  });
+
   it('as a slot panel it checks its untyped props and still draws without a callback', () => {
     const client = scripted({});
     expect(harnessSignIn(client, 'codex', {}).props).toMatchObject({ harness: 'codex' });
     expect(
       (harnessSignIn(client, 'codex', { onSignedIn: () => undefined }).props as { onSignedIn?: unknown }).onSignedIn,
     ).toBeFunction();
+  });
+});
+
+describe('the idle sign-in press is the page footer’s when the page asks (onboarding O3)', () => {
+  it('with onAct: no button in the body, and the footer gets "Sign in to <tool>" which adds the login and starts the sign-in', async () => {
+    const calls: Call[] = [];
+    let added = false;
+    const client = scripted(
+      {
+        [LIST]: () => (added ? loginList(login({ id: 'claude-login', status: NEEDS })) : loginList()),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => ({
+          id: 'chg1',
+          change: call.body,
+          summary: 'Add',
+          consequences: [],
+          expiresAt: '2026-11-01T10:15:00.000Z',
+          state: 'pending',
+        }),
+        [APPLY]: () => {
+          added = true;
+          return { outcome: 'applied' };
+        },
+        [START]: { ...claudeFlow('awaiting-code'), loginId: 'claude-login' },
+      },
+      calls,
+    );
+    const acts: ({ label: string; onClick: () => void; disabled?: boolean } | null)[] = [];
+    const view = await mount(
+      <HarnessSignInEmbed client={client} harness="claude-code" onAct={spec => acts.push(spec)} />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    const act = acts.findLast(spec => spec !== null);
+    expect(act?.label).toBe('Sign in to Claude Code');
+    expect(act?.disabled).toBe(false);
+    await interact(() => act?.onClick());
+    await settle();
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
+    // The sign-in is under way: the footer is given back.
+    expect(acts.at(-1)).toBeNull();
+    await view.unmount();
+  });
+
+  it('a login that already needs signing in (expired, or imported not signed in): no button in the body, the footer gets the press', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login({ id: 'claude-you', status: NEEDS })),
+        [GRANTS]: OPEN,
+        [START]: claudeFlow('awaiting-code'),
+      },
+      calls,
+    );
+    const acts: ({ label: string; onClick: () => void } | null)[] = [];
+    const view = await mount(
+      <HarnessSignInEmbed client={client} harness="claude-code" onAct={spec => acts.push(spec)} />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-login-sign-in="start"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(acts.findLast(spec => spec !== null)?.label).toBe('Sign in to Claude Code');
+    expect(calls.some(call => call.route === START)).toBe(false);
+    await view.unmount();
+  });
+
+  it('without onAct the panel keeps drawing its own button', async () => {
+    const view = await mount(
+      <HarnessSignInEmbed client={scripted({ [LIST]: loginList(), [GRANTS]: OPEN })} harness="claude-code" />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-change-submit]')?.textContent).toBe('Sign in to Claude Code');
+    await view.unmount();
   });
 });

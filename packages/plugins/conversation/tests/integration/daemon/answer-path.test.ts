@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretHarness, FerretId, FormKey, RunnerFormCapture } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Instant } from '@ferretry/std';
@@ -174,7 +174,7 @@ async function world(setup: (ferrets: FormFerrets) => void = () => undefined) {
   } as typeof daemon;
   const host = await testHost({
     plugins: [implementation, wardenStandIn],
-    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
     clock,
   });
   await state.write(QUESTION_STATE, question, 'f1');
@@ -348,7 +348,7 @@ describe('the form seam refuses what it cannot do', () => {
     } as typeof daemon;
     const host = await testHost({
       plugins: [implementation, wardenStandIn],
-      fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+      fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
       clock: fixedClock(START),
     });
     await state.write(QUESTION_STATE, question, 'f1');

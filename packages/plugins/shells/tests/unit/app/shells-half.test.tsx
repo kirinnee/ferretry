@@ -79,6 +79,48 @@ describe('the Shells half, bound to the shell', () => {
     await view.unmount();
   });
 
+  it('B5-24 Build shows it is working while the daemon builds, and the other shell buttons stay off', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [SUMMARY] },
+      'GET /v1/shells/nix': { present: true, version: '2.24.0', path: '/nix/bin/nix' },
+      'POST /v1/shells/:name/build': {
+        name: 'web',
+        narHash: HASH,
+        outcome: 'built',
+        builtAt: '2026-11-08T00:00:00.000Z',
+      },
+    });
+    const answer = client.call.bind(client) as (route: string, init?: unknown) => Promise<unknown>;
+    client.call = (async (route: string, init?: unknown) => {
+      if (route === 'POST /v1/shells/:name/build') await gate;
+      return answer(route, init);
+    }) as Fake['call'];
+    const view = await open(client);
+    const row = must(view.container.querySelector('[data-shell="web"]'), 'the web row');
+    const buttons = () => [...row.querySelectorAll('button')];
+    await interact(() =>
+      must(
+        buttons().find(button => button.textContent === 'Build'),
+        'Build',
+      ).click(),
+    );
+    const [build, again, remove] = buttons();
+    expect(build?.getAttribute('aria-busy')).toBe('true');
+    expect(build?.textContent).toBe('Building…');
+    expect(again?.getAttribute('aria-busy')).toBeNull();
+    expect(again?.disabled).toBe(true);
+    expect(remove?.disabled).toBe(true);
+    await interact(async () => {
+      release();
+      await gate;
+    });
+    await settle();
+    expect(buttons().every(button => button.getAttribute('aria-busy') === null)).toBe(true);
+    await view.unmount();
+  });
+
   it('builds a shell through its own route by key', async () => {
     const client = fakeClient({
       'GET /v1/shells': { shells: [SUMMARY] },

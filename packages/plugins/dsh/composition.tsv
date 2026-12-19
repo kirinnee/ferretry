@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+composition	daemon/index.ts	-	-	the dsh daemon assembles its harness, its ACP registrations and its preflight login guard

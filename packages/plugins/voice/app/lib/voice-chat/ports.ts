@@ -6,6 +6,7 @@
  * Slice 1 (Read aloud) defines the speaker. The listening ports of the Live loop (`TakePort`,
  * `SendPort`, …) join this file in their own slices.
  */
+import type { TextCut } from '../../../contract/index.ts';
 
 /** One voice the device can speak with. `local` is the browser's own `localService`: it stays on the device. */
 export interface SpeakerVoice {
@@ -46,6 +47,9 @@ export interface SpeakRequest {
   readonly language?: string;
 }
 
+/** Who stopped a reading: the person (a cut-off, which the ferret is told of) or anything else (no one's choice, told to no one). */
+export type StopReason = 'person' | 'automatic';
+
 export interface SpeakerPort {
   /** False where the device has no speech at all, so a screen offers no Read aloud. */
   readonly supported: boolean;
@@ -58,6 +62,28 @@ export interface SpeakerPort {
   unlock(): void;
   /** Say the request, replacing any reading already going (which hears `stopped`). */
   speak(request: SpeakRequest, onEvent: (event: SpeakerEvent) => void): void;
-  /** Stop at once. The reading in progress hears `stopped`; with none, nothing happens. */
-  stop(): void;
+  /**
+   * Stop at once. The reading in progress hears `stopped`; with none, nothing happens. `reason` says WHO stopped it: only the
+   * person is a cut-off the machine's voice reports (where their ears were); anything else (the tab going to the background, a
+   * setting changing, a reading replaced) is no one's choice, and the voice stops without a word to the ferret. Absent: automatic.
+   */
+  stop(reason?: StopReason): void;
+  /**
+   * A voice that says the words itself (the device's) reports where the person's ears were when THEY stopped it mid-reply
+   * (`stop('person')`), in words: what it had said and what it had not. Never told for any other stop, nor when every word was
+   * said. A voice whose sound is made elsewhere (the machine's) has none: its position is counted in sound.
+   */
+  onCut?(listener: (cut: TextCut) => void): () => void;
+  /**
+   * Told, as a reading goes, how far into its caption the voice is (word by word): what lets the page mark the words already said. A
+   * voice that cannot tell has none. Told only while a reading of this speaker is going, and never for a reading it did not make.
+   */
+  onWord?(listener: (word: SpokenWord) => void): () => void;
+}
+
+/** How far a reading got in the caption being said: the end of the last word that is being or has been said (`charEnd`, in the caption's own text). */
+export interface SpokenWord {
+  /** The caption (the `segments` entry of the request). */
+  readonly segment: number;
+  readonly charEnd: number;
 }

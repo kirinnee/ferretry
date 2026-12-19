@@ -8,10 +8,17 @@ import { LayoutSchema, ThemeSchema } from './wire.ts';
 /** The built-in default (design §5.3). With Layouts off, the app shell uses its own copy of the same layout. */
 export const DEFAULT_LAYOUT = LayoutSchema.parse({
   id: 'default',
-  nav: { side: 'top', style: 'bar', items: ['ferrets', 'agenda', 'board', 'projects', 'insights', 'settings'] },
+  // r11 S1: the places are docked at the foot of the side bar as icons (a phone's drawer too: no bottom bar). Continuing a past
+  // conversation is part of New ferret (O8-12), so there is no Conversations place.
+  nav: {
+    side: 'left',
+    style: 'dock',
+    labels: 'icons',
+    items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
+  },
   side: { show: 'wide-only', holds: 'ferrets', at: 'left' },
   top: ['daemon-picker', 'search'],
-  'composer.tools': ['attachments', 'dictation', 'runtime-picker', 'composer-quota'],
+  'composer.tools': ['attachments', 'dictation', 'voice-mode-button', 'runtime-picker', 'composer-quota'],
   // Every panel a plugin declares for the ferret's side pane: a slot a layout lists draws exactly what it lists, so an
   // omitted panel is never drawn (`default-side-panels.test.ts` reads the real manifests and fails on a missing one).
   panels: {
@@ -29,26 +36,28 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
       'helpers',
       'skills',
       'instructions',
+      'ferret-info',
+      'ferret-runtime',
       'usage',
       'insights',
     ],
   },
   density: 'comfortable',
-  // Every place the wide bar offers, so a phone can reach Projects, Insights and Settings too (v4's phone bar did).
-  phone: { nav: { side: 'bottom', items: ['ferrets', 'agenda', 'board', 'projects', 'insights', 'settings'] } },
 });
 
 /** A denser layout: `fy layout use compact`. */
 export const COMPACT_LAYOUT = LayoutSchema.parse({
   id: 'compact',
-  nav: { side: 'left', style: 'rail', items: ['ferrets', 'agenda', 'board', 'projects', 'insights', 'settings'] },
+  nav: {
+    side: 'left',
+    style: 'rail',
+    items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
+  },
   side: { show: 'never', holds: 'panels' },
   top: ['daemon-picker', 'search'],
-  'composer.tools': ['attachments', 'dictation', 'runtime-picker', 'composer-quota'],
-  panels: { 'ferret.side': ['queue'] },
+  'composer.tools': ['attachments', 'dictation', 'voice-mode-button', 'runtime-picker', 'composer-quota'],
+  panels: { 'ferret.side': ['queue', 'ferret-info', 'ferret-runtime'] },
   density: 'compact',
-  // Every place the wide bar offers, so a phone can reach Projects, Insights and Settings too (v4's phone bar did).
-  phone: { nav: { side: 'bottom', items: ['ferrets', 'agenda', 'board', 'projects', 'insights', 'settings'] } },
 });
 
 /** The stock theme names no style, palette or `base`: this device's own axes apply and no token is laid over them. */

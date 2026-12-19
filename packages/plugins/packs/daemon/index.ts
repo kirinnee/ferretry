@@ -2,7 +2,7 @@ import { tmpdir } from 'node:os';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import { isSupportedHarnessKey, RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import {
   DEFAULT_ROUTING_FILE,
   type FerretPackPatchResult,
@@ -25,6 +25,7 @@ import { StateReplacedRouting } from './adapters/replaced.ts';
 import { StateCleanUpRunStore } from './adapters/run-store.ts';
 import { StatePackSwitches } from './adapters/switches.ts';
 import { packInstructed } from './lib/admission.ts';
+import { maskedText, maskedTexts } from './lib/masked.ts';
 import type { ModelCatalogView } from './lib/catalog.ts';
 import { CleanUpService } from './lib/cleanup/service.ts';
 import { GuideFileService } from './lib/cleanup/file.ts';
@@ -120,13 +121,13 @@ export default implementDaemon(manifest, {
       );
       if (found.summary === undefined) return found;
       const text = found.summary;
-      let masked: string;
+      let summaryMasked: string;
       try {
-        masked = await kernel.redaction.read(scope => scope.text(text));
+        summaryMasked = await kernel.redaction.read(async scope => await maskedText(scope, text));
       } catch {
         throw new ResultUncheckedError();
       }
-      return { ...found, summary: masked };
+      return { ...found, summary: summaryMasked };
     };
 
     const cleanUp = new CleanUpService({
@@ -135,7 +136,10 @@ export default implementDaemon(manifest, {
         const id = RuntimeIdSchema.safeParse(name);
         const found = id.success ? await runtimes()?.get(id.data) : undefined;
         // The check (`RuntimeLaunchProbe`) and the start both name the runtime by its name.
-        return found === undefined ? undefined : { wrapper: found.id, harness: found.harness };
+        // A runtime on a harness Packs has no routing for is not one it can clean up with.
+        return found === undefined || !isSupportedHarnessKey(found.harness)
+          ? undefined
+          : { wrapper: found.id, harness: found.harness };
       },
       probeSettings: async () => config().probe,
       probe: async (request, ttlMs) => await probes.probe(request, ttlMs),
@@ -202,7 +206,7 @@ export default implementDaemon(manifest, {
           const found = await api.sitrep(id as FerretId);
           return found === undefined ? undefined : { lines: found.lines, blockers: found.blockers.length };
         },
-        redact: async texts => await kernel.redaction.read(scope => texts.map(text => scope.text(text))),
+        redact: async texts => await maskedTexts(kernel.redaction, texts),
         model: async id => await api.displayModel?.(id as FerretId),
         nowMs: kernel.clock.nowMs(),
       });

@@ -60,20 +60,25 @@ describe('the disk-pressure reading', () => {
 describe('the event-loop lag meter', () => {
   test('an on-time tick has no lag and no stall', () => {
     const clock = hand();
-    const meter = createLoopMeter({ nowMs: clock.now });
+    const meter = createLoopMeter({ intervalMs: 250, stallMs: 250, nowMs: clock.now });
     clock.jump(250);
     meter.tick();
-    expect(meter.view()).toEqual({ lagMs: 0, maxLagMs: 0, stalls: 0 });
+    expect(meter.view()).toEqual({ lagMs: 0, maxLagMs: 0, p99Ms: 0, stalls: 0 });
     expect(meter.blockedMs()).toBe(0);
   });
 
   test('a late tick is lag; one past the stall bar is a stall, kept as the last and the worst', () => {
     const clock = hand();
     const told: number[] = [];
-    const meter = createLoopMeter({ nowMs: clock.now, onStall: stall => told.push(stall.durationMs) });
+    const meter = createLoopMeter({
+      intervalMs: 250,
+      stallMs: 250,
+      nowMs: clock.now,
+      onStall: stall => told.push(stall.durationMs),
+    });
     clock.jump(250 + 100);
     meter.tick();
-    expect(meter.view()).toEqual({ lagMs: 100, maxLagMs: 100, stalls: 0 });
+    expect(meter.view()).toEqual({ lagMs: 100, maxLagMs: 100, p99Ms: 100, stalls: 0 });
     clock.jump(250 + 900);
     meter.tick();
     clock.jump(250 + 300);
@@ -89,7 +94,7 @@ describe('the event-loop lag meter', () => {
 
   test('the blocked total counts a late tick that has not fired yet, and never goes down', () => {
     const clock = hand();
-    const meter = createLoopMeter({ nowMs: clock.now });
+    const meter = createLoopMeter({ intervalMs: 250, stallMs: 250, nowMs: clock.now });
     clock.jump(250 + 400);
     expect(meter.blockedMs()).toBe(400);
     meter.tick();
@@ -102,7 +107,7 @@ describe('the event-loop lag meter', () => {
   test('says the disk when a stall lands while the disk is saturated, with the reading beside it', () => {
     const clock = hand();
     const reading: IoPressure = { some: { avg10: 40, avg60: 1, avg300: 1 } };
-    const meter = createLoopMeter({ nowMs: clock.now, io: () => reading });
+    const meter = createLoopMeter({ intervalMs: 250, stallMs: 250, nowMs: clock.now, io: () => reading });
     clock.jump(250 + 600);
     meter.tick();
     const view = meter.view();
@@ -129,7 +134,7 @@ describe('the event-loop lag meter', () => {
 describe('the event-loop lag meter, observed', () => {
   test('every tick is heard with its lateness and time, also the ones too short to be a stall', () => {
     const clock = hand();
-    const meter = createLoopMeter({ nowMs: clock.now });
+    const meter = createLoopMeter({ intervalMs: 250, stallMs: 250, nowMs: clock.now });
     const heard: [number, number][] = [];
     meter.observe((lagMs, atMs) => heard.push([lagMs, atMs]));
     clock.jump(250);
@@ -144,7 +149,7 @@ describe('the event-loop lag meter, observed', () => {
 
   test('a stopped observer hears nothing more, and the others still do', () => {
     const clock = hand();
-    const meter = createLoopMeter({ nowMs: clock.now });
+    const meter = createLoopMeter({ intervalMs: 250, stallMs: 250, nowMs: clock.now });
     const first: number[] = [];
     const second: number[] = [];
     const stop = meter.observe(lag => first.push(lag));
@@ -162,6 +167,8 @@ describe('the event-loop lag meter, observed', () => {
     const clock = hand();
     let asked = 0;
     const meter = createLoopMeter({
+      intervalMs: 250,
+      stallMs: 250,
       nowMs: clock.now,
       during: () => {
         asked += 1;

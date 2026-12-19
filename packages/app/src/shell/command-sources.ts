@@ -8,12 +8,14 @@ import type { DeviceLayoutStore } from '../layout/device-layout.ts';
 import type { Layout } from '../layout/layout.ts';
 import {
   DEVICE_SETTINGS_HREF,
+  deviceSettingsHref,
   daemonHomeHref,
   daemonSettingsHref,
   needsSubject,
   type RouteTable,
 } from '../router/routes.ts';
 import type { CommandBarEntry, CommandBarSource } from '../ui/command-bar-model.ts';
+import { PAIR_SCREEN } from './first-run.ts';
 
 /**
  * THE SHELL'S OWN COMMAND BAR ENTRIES: places (each daemon, the screens the nav can open, settings) and this device's
@@ -65,9 +67,6 @@ export function placeSource(input: PlaceSourceInput): CommandBarSource {
       });
     }
     const seen = new Set<string>();
-    // Two daemon-less addresses of one plugin that read as the same place (Onboarding's `/onboarding` and the `/setup` link's)
-    // are one entry: the bar lists destinations, not addresses.
-    const daemonLessPlaces = new Set<string>();
     for (const screen of screens) {
       const key = `${screen.plugin}.${screen.id}`;
       // A screen that needs a subject is not a destination on its own; a bare id also listed qualified is one place. Only
@@ -78,13 +77,20 @@ export function placeSource(input: PlaceSourceInput): CommandBarSource {
       seen.add(key);
       const daemonLess = screen.path.startsWith('/');
       if (!daemonLess && input.daemon === undefined) continue;
-      if (daemonLess && daemonLessPlaces.has(`${screen.plugin}|${screen.label}`)) continue;
-      if (daemonLess) daemonLessPlaces.add(`${screen.plugin}|${screen.label}`);
       const href = daemonLess ? input.routes.href(screen, {}) : input.routes.href(screen, {}, input.daemon as string);
       go(`screen-${key}`, screen.label, href, {
         keywords: [screen.id, screen.plugin],
         resting: true,
         order: screen.navOrder,
+      });
+    }
+    // The generic pairing journey: the Connect page (Access's `/pair`).
+    const pairPage = screens.find(screen => `${screen.plugin}.${screen.id}` === PAIR_SCREEN);
+    if (pairPage?.path.startsWith('/')) {
+      go('pair-a-device', 'Pair a device', input.routes.href(pairPage, {}), {
+        description: 'Add another phone or computer to this machine',
+        keywords: ['pair', 'pairing', 'add device', 'phone', 'link', 'code'],
+        order: SHELL_ORDER + 2,
       });
     }
     // Settings are offered at rest too, as v4's palette did: the bar never opens empty, even with no machine paired.
@@ -97,11 +103,16 @@ export function placeSource(input: PlaceSourceInput): CommandBarSource {
         keywords: [...OPEN_SETTINGS.entry.keywords, 'plugins'],
         order: SHELL_ORDER,
       });
-      go('device-settings', 'This device’s settings', DEVICE_SETTINGS_HREF, {
-        description: 'Appearance, density and what this device remembers',
-        keywords: ['theme', 'appearance', 'density', 'settings', 'preferences'],
-        resting: true,
+      go('appearance-settings', 'Look and feel', daemonSettingsHref(input.daemon, 'appearance'), {
+        description: 'Theme, palette, colour mode, text size and motion',
+        keywords: ['theme', 'appearance', 'palette', 'dark', 'density', 'text size', 'motion', 'settings'],
         order: SHELL_ORDER + 1,
+      });
+      go('device-settings', 'This device’s settings', deviceSettingsHref(input.daemon), {
+        description: 'Notifications, links, connection and what this device remembers',
+        keywords: ['device', 'notifications', 'storage', 'install', 'settings', 'preferences'],
+        resting: true,
+        order: SHELL_ORDER + 3,
       });
     } else {
       go('device-settings', OPEN_SETTINGS.label, DEVICE_SETTINGS_HREF, {
@@ -144,7 +155,10 @@ export function settingsSource(input: SettingsSourceInput): (query: string) => r
 }
 
 /** `layout set --device …` and `layout reset --device`, applied over the layout in force on this device. */
-export function deviceLayoutSource(base: Layout, layouts: DeviceLayoutStore): CommandBarSource {
+export function deviceLayoutSource(
+  base: Layout,
+  layouts: DeviceLayoutStore,
+): (query: string) => readonly CommandBarEntry[] {
   return () => {
     const entries: CommandBarEntry[] = [];
     const set = (path: string, value: string, label: string, keywords: readonly string[]): void => {
@@ -157,9 +171,53 @@ export function deviceLayoutSource(base: Layout, layouts: DeviceLayoutStore): Co
         run: () => void layouts.set(base, path, value),
       });
     };
-    for (const side of ['left', 'right', 'top', 'bottom'] as const) {
-      set('nav.side', side, `Move the navigation to the ${side}`, ['sidebar', 'nav', side]);
-    }
+    // Where the places are (r11 S1): one entry each for the three keys a form is, applied together.
+    const form = (
+      id: string,
+      label: string,
+      keys: readonly (readonly [string, string])[],
+      words: readonly string[],
+    ): void => {
+      entries.push({
+        id: `layout-nav-${id}`,
+        group: 'Layout on this device',
+        label,
+        description: keys.map(([path, value]) => `layout set --device ${path} ${value}`).join(' && '),
+        keywords: ['layout', 'sidebar', 'nav', 'navigation', ...words],
+        run: () => {
+          for (const [path, value] of keys) layouts.set(base, path, value);
+        },
+      });
+    };
+    form(
+      'dock-icons',
+      'Navigation: icons at the foot of the side bar',
+      [
+        ['nav.side', 'left'],
+        ['nav.style', 'dock'],
+        ['nav.labels', 'icons'],
+      ],
+      ['icons', 'dock', 'foot'],
+    );
+    form(
+      'dock-words',
+      'Navigation: words at the foot of the side bar',
+      [
+        ['nav.side', 'left'],
+        ['nav.style', 'dock'],
+        ['nav.labels', 'words'],
+      ],
+      ['words', 'dock', 'foot'],
+    );
+    form(
+      'list',
+      'Navigation: a list at the top of the side bar',
+      [
+        ['nav.side', 'left'],
+        ['nav.style', 'list'],
+      ],
+      ['list', 'top'],
+    );
     set('density', 'compact', 'Use the compact density', ['dense', 'compact']);
     set('density', 'comfortable', 'Use the comfortable density', ['comfortable', 'roomy']);
     entries.push({

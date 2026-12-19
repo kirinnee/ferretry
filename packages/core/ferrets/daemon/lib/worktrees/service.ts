@@ -1,13 +1,14 @@
-import {
-  type BranchDeletionConfirmation,
-  type CreatedWorktree,
-  type CreateWorktreeRequest,
-  type ManagedWorktreeView,
-  type RemovedWorktree,
-  type WorktreeListResponse,
-  type WorktreeRemovalDecision,
-  type WorktreeRemovalRequest,
-  type ManagedWorktreeSummary,
+import type {
+  BranchDeletionConfirmation,
+  CreatedWorktree,
+  CreateWorktreeRequest,
+  ManagedWorktreeView,
+  RemovedWorktree,
+  WorktreeListResponse,
+  WorktreeRemovalDecision,
+  WorktreeRemovalRequest,
+  ManagedWorktreeSummary,
+  RepoWorktreeActivity,
 } from '../../../contract/index.ts';
 import type { SessionStatus } from '../protocol/session-base.ts';
 import { WorktreeError, WorktreeRemovalRefusal } from './errors.ts';
@@ -19,6 +20,7 @@ import {
   isRemovalInterrupted,
   type ManagedWorktreeRegistry,
   type ManagedWorktreeRegistryState,
+  withFolderMoved,
   withManagedWorktree,
   withManagedWorktreeIntent,
   withoutManagedWorktreeIntent,
@@ -38,6 +40,8 @@ import type {
   ManagedWorktreePresence,
   RemovedManagedWorktree,
   RemoveManagedWorktreeInput,
+  WorktreeAdoptionIdentity,
+  RecordRemovalIdentity,
 } from './types.ts';
 
 /**
@@ -78,6 +82,7 @@ const SESSION_TERMINAL_STATUS = {
   awaiting_user: false,
   interrupted: false,
   rate_limited: false,
+  login_ended: false,
   retrying: false,
   waiting: false,
   kill_failed: true,
@@ -93,6 +98,18 @@ export interface WorktreeSessionFact {
   readonly cwd: string;
   readonly status: SessionStatus;
   readonly finishedAt?: string;
+  /** What the ferret is doing right now (the registry's state, what `fy ps` shows). Absent is not proven either way. */
+  readonly activity?: 'working' | 'starting' | 'idle';
+}
+
+/** The sentence for who stands in a checkout, worst first: working, starting, not proven, and only then idle. */
+export function ferretOccupancy(activities: readonly (RepoWorktreeActivity | undefined)[]): string | undefined {
+  if (activities.length === 0) return undefined;
+  if (activities.includes('working')) return 'a ferret is working in this checkout';
+  if (activities.includes('starting')) return 'a ferret is starting in this checkout';
+  if (activities.some(activity => activity === undefined || activity === 'unknown'))
+    return 'a live ferret is in this checkout';
+  return 'an idle ferret is still in this checkout';
 }
 
 /** Whether this session may still be working in a checkout. Unproven-finished counts as active. */
@@ -126,6 +143,7 @@ export interface WorktreeSessionEvidence {
  */
 export interface WorktreeTerminalEvidence {
   roots(): Promise<readonly string[] | undefined>;
+  withRemoval?<T>(path: string, remove: () => Promise<T>): Promise<T>;
 }
 
 /** Opaque ids for ownership tokens and for the destination key of an unowned checkout. */
@@ -148,7 +166,7 @@ export interface ManagedWorktreeOperations {
   /** What became of a declared creation: is it there, is it ours, or was it never made. */
   adopt(intent: ManagedWorktreeIntent): Promise<ManagedWorktreeAdoption>;
   /** Whether the exact checkout incarnation a record names is still at its path. */
-  presence(entry: ManagedWorktree): Promise<ManagedWorktreePresence>;
+  presence(entry: ManagedWorktree, recordRemovalIdentity?: RecordRemovalIdentity): Promise<ManagedWorktreePresence>;
 }
 
 /** The intent a plan describes, which is everything about the checkout except the directory Git makes. */
@@ -245,10 +263,15 @@ export class ManagedWorktreeService {
     private readonly ids: WorktreeIdSource,
     /** Where managed checkouts live. Absent means this daemon cannot host one at all. */
     private readonly managedRoot: string | undefined,
+    private readonly adoptExisting?: (
+      folder: string,
+      token: string,
+      onPlanned: (record: ManagedWorktree, identity: WorktreeAdoptionIdentity) => Promise<void>,
+    ) => Promise<ManagedWorktree>,
   ) {}
 
   async list(): Promise<WorktreeListResponse> {
-    return await this.#runLifecycle(async () => await this.#list());
+    return await this.runExclusive(async () => await this.#list());
   }
 
   /**
@@ -258,9 +281,10 @@ export class ManagedWorktreeService {
    * registry is settled, which is every ordinary read.
    */
   async records(): Promise<readonly ManagedWorktreeSummary[]> {
-    return await this.#runLifecycle(async () => {
+    return await this.runExclusive(async () => {
       const state = await this.#settled();
       const rows: ManagedWorktreeSummary[] = state.worktrees.map(managed => ({
+        ...(managed.origin === undefined ? {} : { origin: managed.origin }),
         path: managed.path,
         branch: managed.branch,
         repositoryRoot: managed.repositoryRoot,
@@ -282,10 +306,23 @@ export class ManagedWorktreeService {
           createdAt: view.createdAt,
           initialHead: view.initialHead,
           branchPreexisted: view.branchPreexisted,
+          ...(view.origin === undefined ? {} : { origin: view.origin }),
           ...(view.unresolved === undefined ? {} : { unresolved: view.unresolved }),
         });
       }
       return rows;
+    });
+  }
+
+  /**
+   * A project's folder moved: every record and unfinished creation under the old folder follows it, so the checkouts of a
+   * moved project stay tracked (Tidy offers them, a move names them, a removal reads them). Only paths change; the
+   * ownership token and the checkout's identity are what proved the record before and still do. Runs no Git: the checkout's
+   * own back-pointer is the project move's repair.
+   */
+  async relocate(from: string, to: string): Promise<void> {
+    await this.runExclusive(async () => {
+      await this.registry.write(state => withFolderMoved(state, from, to));
     });
   }
 
@@ -306,22 +343,31 @@ export class ManagedWorktreeService {
     };
   }
 
-  async checkRemoval(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision> {
-    return await this.#runLifecycle(async () => await this.#checkRemoval(path, currentWorkingDirectory));
+  async checkRemoval(
+    path: string,
+    currentWorkingDirectory?: string,
+    readOnly = false,
+  ): Promise<WorktreeRemovalDecision> {
+    return await this.runExclusive(async () => await this.#checkRemoval(path, currentWorkingDirectory, readOnly));
   }
 
-  async #checkRemoval(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision> {
-    const { managed, managedRoot } = await this.#live(path);
+  async #checkRemoval(
+    path: string,
+    currentWorkingDirectory?: string,
+    readOnly = false,
+  ): Promise<WorktreeRemovalDecision> {
+    const { managed, managedRoot } = await this.#live(path, !readOnly);
     const [sessions, terminalRoots] = await Promise.all([this.sessions.sessions(), this.terminals.roots()]);
-    const examined = await this.operations.examine(
-      managedWorktreeRemovalContext({
+    const examined = await this.operations.examine({
+      ...managedWorktreeRemovalContext({
         managed,
         managedRoot,
         sessions,
         terminalRoots,
         ...(currentWorkingDirectory === undefined ? {} : { currentWorkingDirectory }),
       }),
-    );
+      reviewIdentity: readOnly,
+    });
     return examined.decision;
   }
 
@@ -334,11 +380,31 @@ export class ManagedWorktreeService {
    * was already gone, and every retry then refused with `missing_worktree` forever.
    */
   async remove(request: WorktreeRemovalRequest): Promise<RemovedWorktree> {
-    return await this.#runLifecycle(async () => await this.#remove(request));
+    return await this.runExclusive(async () => await this.#remove(request));
   }
 
   async #remove(request: WorktreeRemovalRequest): Promise<RemovedWorktree> {
     const { managed, managedRoot } = await this.#live(request.path);
+    if (
+      request.expectedIdentity !== undefined &&
+      (request.expectedIdentity.recordId !== managed.ownershipToken ||
+        request.expectedIdentity.branchRef !== `refs/heads/${managed.branch}` ||
+        request.expectedIdentity.head !== request.expectedHead)
+    )
+      throw new WorktreeRemovalRefusal('the reviewed registry row or branch changed', [
+        { code: 'undetermined_evidence', message: 'refresh and review this worktree again' },
+      ]);
+    const remove = async () => await this.#removeHeld(request, managed, managedRoot);
+    return this.terminals.withRemoval === undefined
+      ? await remove()
+      : await this.terminals.withRemoval(managed.path, remove);
+  }
+
+  async #removeHeld(
+    request: WorktreeRemovalRequest,
+    managed: ManagedWorktree,
+    managedRoot: string,
+  ): Promise<RemovedWorktree> {
     const refreshEvidence = async (): Promise<CheckManagedWorktreeRemovalInput> => {
       const [sessions, terminalRoots] = await Promise.all([this.sessions.sessions(), this.terminals.roots()]);
       return managedWorktreeRemovalContext({
@@ -353,14 +419,19 @@ export class ManagedWorktreeService {
       });
     };
     const context = await refreshEvidence();
-    await this.registry.write(state => withRemovalStarted(state, managed.path, this.clock.nowIso()));
+    const startedAt = this.clock.nowIso();
+    await this.registry.write(state => withRemovalStarted(state, managed.path, startedAt));
     let removed: RemovedManagedWorktree;
     try {
       removed = await this.operations.remove({
         ...context,
         overrides: request.overrides,
+        expectedHead: request.expectedHead,
+        expectedIdentity: request.expectedIdentity,
         deleteBranch: request.deleteBranch,
         refreshEvidence,
+        recordRemovalIdentity: async identity =>
+          await this.registry.write(state => withRemovalStarted(state, managed.path, startedAt, identity)),
       });
     } catch (error) {
       if (error instanceof WorktreeRemovalRefusal) {
@@ -389,7 +460,48 @@ export class ManagedWorktreeService {
    * unremovable, and holding a branch.
    */
   async create(request: CreateWorktreeRequest): Promise<CreatedWorktree> {
-    return await this.#runLifecycle(async () => await this.#create(request));
+    return await this.runExclusive(async () => await this.#create(request));
+  }
+
+  async adopt(path: string): Promise<CreatedWorktree> {
+    return await this.runExclusive(async () => {
+      this.#managedRoot();
+      const state = await this.#settled();
+      const existing = state.worktrees.find(row => row.path === path && row.removedAt === undefined);
+      if (state.intents.some(row => row.path === path) || (existing !== undefined && isRemovalInterrupted(existing)))
+        throw new WorktreeError(
+          'destination_exists',
+          'the path has an unresolved ownership or removal intent; only recovery may act on it',
+        );
+      if (existing?.origin === 'adopted' && (await this.operations.presence(existing)).kind === 'owned')
+        return {
+          worktree: await this.#view(existing, await this.sessions.sessions(), await this.terminals.roots()),
+          cwd: path,
+        };
+      if (
+        state.worktrees.some(row => row.path === path && row.removedAt === undefined) ||
+        state.intents.some(row => row.path === path)
+      )
+        throw new WorktreeError(
+          'destination_exists',
+          'the path is already tracked or has an unresolved ownership intent',
+        );
+      if (this.adoptExisting === undefined)
+        throw new WorktreeError('no_managed_root', 'this daemon cannot adopt worktrees');
+      const adopted = await this.adoptExisting(path, this.ids.next(), async (record, adoptionIdentity) => {
+        const { createdAt, removedAt: _removed, removalStartedAt: _started, ...intent } = record;
+        await this.registry.write(current =>
+          withManagedWorktreeIntent(current, { ...intent, adoptionIdentity, declaredAt: createdAt }),
+        );
+      });
+      const sessions = await this.sessions.sessions();
+      const owner = sessions?.find(
+        session => isWorktreeSessionActive(session) && isWithinDirectory(adopted.path, session.cwd),
+      );
+      const managed = owner === undefined ? adopted : { ...adopted, ownerSessionId: owner.id };
+      await this.registry.write(current => withManagedWorktree(current, managed));
+      return { worktree: await this.#view(managed, sessions, await this.terminals.roots()), cwd: managed.path };
+    });
   }
 
   async #create(request: CreateWorktreeRequest): Promise<CreatedWorktree> {
@@ -402,6 +514,7 @@ export class ManagedWorktreeService {
       ...(owner === undefined ? {} : { ownerSessionId: owner }),
       ownershipToken: this.ids.next(),
       managedRoot,
+      ...(request.group === undefined ? {} : { group: request.group }),
       base: request.base,
       onPlanned: async plan => {
         await this.registry.write(state =>
@@ -439,7 +552,13 @@ export class ManagedWorktreeService {
       }
     }
     for (const entry of current.worktrees.filter(isRemovalInterrupted)) {
-      const presence = await this.operations.presence(entry);
+      const presence = await this.operations.presence(
+        entry,
+        async identity =>
+          await this.registry.write(state =>
+            withRemovalStarted(state, entry.path, entry.removalStartedAt ?? this.clock.nowIso(), identity),
+          ),
+      );
       if (presence.kind === 'owned') {
         await this.registry.write(state => withRemovalAbandoned(state, entry.path));
       } else if (presence.kind === 'absent') {
@@ -457,7 +576,16 @@ export class ManagedWorktreeService {
    * neither, so the stamp stays for the next read.
    */
   async #reconcileFailedRemoval(managed: ManagedWorktree): Promise<void> {
-    const presence = await this.operations.presence(managed).catch(() => undefined);
+    managed = (await this.registry.read()).worktrees.find(entry => entry.path === managed.path) ?? managed;
+    const presence = await this.operations
+      .presence(
+        managed,
+        async identity =>
+          await this.registry.write(state =>
+            withRemovalStarted(state, managed.path, managed.removalStartedAt ?? this.clock.nowIso(), identity),
+          ),
+      )
+      .catch(() => undefined);
     if (presence?.kind === 'owned') {
       await this.registry.write(state => withRemovalAbandoned(state, managed.path));
     } else if (presence?.kind === 'absent') {
@@ -465,16 +593,14 @@ export class ManagedWorktreeService {
     }
   }
 
-  /** Runs one complete lifecycle after the previous one, even when the previous one failed. */
-  async #runLifecycle<Result>(operation: () => Promise<Result>): Promise<Result> {
+  async runExclusive<Result>(operation: () => Promise<Result>): Promise<Result> {
     const current = this.lifecycle.catch(() => undefined).then(operation);
     this.lifecycle = current;
     return await current;
   }
 
-  /** The record for a path that still exists, or a stated refusal naming which of the two it is. */
-  async #live(path: string): Promise<{ managed: ManagedWorktree; managedRoot: string }> {
-    const state = await this.#settled();
+  async #live(path: string, settle = true): Promise<{ managed: ManagedWorktree; managedRoot: string }> {
+    const state = settle ? await this.#settled() : await this.registry.read();
     const managed = findManagedWorktree(state.worktrees, path);
     if (managed === undefined) {
       const pending = state.intents.find(intent => intent.path === path);
@@ -491,6 +617,11 @@ export class ManagedWorktreeService {
         `the worktree at ${path} was already removed at ${managed.removedAt}`,
       );
     }
+    if (isRemovalInterrupted(managed) || state.intents.some(intent => intent.path === path))
+      throw new WorktreeError(
+        'unsafe_remove',
+        'the path has an unresolved ownership or removal intent; only recovery may act on it',
+      );
     return { managed, managedRoot: this.#managedRoot() };
   }
 
@@ -526,6 +657,7 @@ export class ManagedWorktreeService {
         : undefined;
     return {
       path: managed.path,
+      ...(managed.origin === undefined ? {} : { origin: managed.origin }),
       branch: managed.branch,
       repositoryRoot: managed.repositoryRoot,
       commonDirectory: managed.commonDir,
@@ -552,6 +684,7 @@ export class ManagedWorktreeService {
  */
 function unresolvedView(intent: ManagedWorktreeIntent): ManagedWorktreeView {
   return {
+    ...(intent.origin === undefined ? {} : { origin: intent.origin }),
     path: intent.path,
     branch: intent.branch,
     repositoryRoot: intent.repositoryRoot,

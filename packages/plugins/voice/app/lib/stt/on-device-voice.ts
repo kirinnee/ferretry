@@ -50,8 +50,6 @@ export interface OnDeviceInstallSnapshot {
 
 /** What only an on-device session can do on top of the browser-speech contract. */
 export interface OnDeviceSessionOptions extends BrowserRecognitionSessionOptions {
-  /** Near-live words while recording, where the model offers them (the per-device "Live words" setting). */
-  readonly liveWords?: boolean;
   /** Committed and interim words as they change. Never the output seam: Stop's result is. */
   onLive?(state: NearLiveState): void;
 }

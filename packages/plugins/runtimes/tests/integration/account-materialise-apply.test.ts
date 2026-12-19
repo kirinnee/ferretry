@@ -15,9 +15,10 @@ import path from 'node:path';
 import should from 'should';
 
 import { unavailableSharedHistory } from '../../daemon/adapters/shared-history-unavailable.ts';
-import { CODEX_QUESTIONS_OFF_OVERRIDE, codexTrustOverride } from '../../daemon/lib/account/fixed-layer.ts';
+import { CODEX_QUESTIONS_OFF_OVERRIDE, tomlString } from '../../daemon/lib/account/fixed-layer.ts';
 import { EMPTY_RUNTIME_IDS, type RuntimeIds } from '../../daemon/lib/account/ids.ts';
 import { materialiseFleet } from '../../daemon/lib/account/materialise.ts';
+import { REAL_KITS } from '../support/real-kits.ts';
 import { type AccountModelDocument, parseAccountModel } from '../../daemon/lib/account/schema.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation } from '../../daemon/lib/provisioning.ts';
 import { fleetWorld, type FleetWorld } from '../unit/support/fleet-world.ts';
@@ -65,13 +66,12 @@ const layoutIn = (root: string): FleetLayout => ({
   homesDirectory: path.join(fleetOf(root), 'homes'),
   assetsDirectory: path.join(fleetOf(root), 'assets'),
   manifestPath: path.join(fleetOf(root), 'manifest.json'),
-  defaultHomeDirectories: { claude: path.join(root, 'person', '.claude'), codex: path.join(root, 'person', '.codex') },
+  defaultHomeDirectories: [path.join(root, 'person', '.claude'), path.join(root, 'person', '.codex')],
 });
 
 /** One Claude agent on the person's own login and one Codex runtime on an empty Ferretry slot. */
 const documentWith = (layers: readonly string[]): AccountModelDocument => ({
   version: 1,
-  machine: { agentPermissions: 'skip' },
   credentials: {
     'claude-you': { harness: 'claude', store: 'host' },
     'codex-slot': { harness: 'codex', store: 'ferretry' },
@@ -87,7 +87,7 @@ const documentWith = (layers: readonly string[]): AccountModelDocument => ({
   },
   profiles: { default: { layers: [...layers, 'modelSets/models'] } },
   runtimes: {
-    'claude-agent': { credential: 'claude-you', profile: 'default', agent: true },
+    'claude-agent': { credential: 'claude-you', profile: 'default' },
     'codex-default': { credential: 'codex-slot', profile: 'default' },
   },
 });
@@ -135,6 +135,7 @@ async function machine(): Promise<Machine> {
         claudeStatusline: () => "'fy' statusline",
         fyCommand: path.join(root, 'no-such-fy'),
         acceptsAutoPermissionMode: true,
+        kits: REAL_KITS,
       });
       const applied = await provisioner.apply(plan);
       skipped = applied.skipped ?? [];
@@ -181,14 +182,16 @@ describe('materialising the account model onto disk', () => {
     });
     // The overlay names the mode as well: a flag-settings mode keeps the auto-default dialog away.
     should(JSON.parse(await readFile(path.join(host.claudeHome, '.fy', 'fixed.json'), 'utf8'))).eql({
-      permissions: { defaultMode: 'bypassPermissions' },
+      permissions: { defaultMode: 'bypassPermissions', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
       remoteControlAtStartup: false,
       skipDangerousModePermissionPrompt: true,
     });
-    should(JSON.parse(await readFile(path.join(host.claudeHome, '.fy', 'materialised.json'), 'utf8'))).eql({
-      version: 1,
-      entries: ['CLAUDE.md'],
-    });
+    // What each entry IS is read off the disk when the record is written: the two links are told apart, the overlay is hashed.
+    const record = JSON.parse(await readFile(path.join(host.claudeHome, '.fy', 'materialised.json'), 'utf8'));
+    should(record.entries).eql(['.fy/fixed.json', 'CLAUDE.md', 'skills/review']);
+    should(Object.keys(record.links)).eql(['CLAUDE.md', 'skills/review']);
+    should(Object.keys(record.hashes)).eql(['.fy/fixed.json']);
+    should(Object.keys(record.members)).eql(['mcpServers.notes']);
     should((await lstat(path.join(host.layout.binDirectory, 'claude-agent'))).mode & 0o777).equal(0o755);
     should(JSON.parse(await readFile(path.join(host.layout.fleetDirectory, 'ids.json'), 'utf8')).runtimes).eql({
       'claude-agent': { id: ID_CLAUDE, formerNames: [] },
@@ -238,10 +241,12 @@ describe('materialising the account model onto disk', () => {
 
     // Assert
     should(await exists(generated)).be.false();
-    should(JSON.parse(await readFile(path.join(host.claudeHome, '.fy', 'materialised.json'), 'utf8')).entries).eql([]);
+    should(JSON.parse(await readFile(path.join(host.claudeHome, '.fy', 'materialised.json'), 'utf8')).entries).eql([
+      '.fy/fixed.json',
+    ]);
   });
 
-  it(".claude.json: replace the profile's MCP servers whole and keep Claude's own keys", async () => {
+  it(".claude.json: fold the profile's MCP servers in by name and keep Claude's own keys and the person's servers", async () => {
     // Arrange
     const host = await machine();
     await host.apply(['mcp/notes']);
@@ -249,7 +254,7 @@ describe('materialising the account model onto disk', () => {
     const written = JSON.parse(await readFile(claudeJson, 'utf8'));
     await writeFile(
       claudeJson,
-      JSON.stringify({ ...written, numStartups: 3, mcpServers: { ...written.mcpServers, old: { command: 'gone' } } }),
+      JSON.stringify({ ...written, numStartups: 3, mcpServers: { ...written.mcpServers, mine: { command: 'mine' } } }),
     );
 
     // Act
@@ -258,7 +263,7 @@ describe('materialising the account model onto disk', () => {
     // Assert
     should(JSON.parse(await readFile(claudeJson, 'utf8'))).eql({
       numStartups: 3,
-      mcpServers: { notes: { type: 'stdio', command: 'notes-server', args: [] } },
+      mcpServers: { notes: { type: 'stdio', command: 'notes-server', args: [] }, mine: { command: 'mine' } },
     });
   });
 
@@ -288,7 +293,7 @@ describe('the narrowed sweep on its own', () => {
     });
   };
 
-  it('should read an unreadable or malformed record as no record, so only links are removed', async () => {
+  it('should read an unreadable or malformed record as no record, so nothing is removed, a link included', async () => {
     // Arrange
     const root = await temporaryDirectory();
     const home = path.join(fleetOf(root), 'homes', 'one');
@@ -316,8 +321,8 @@ describe('the narrowed sweep on its own', () => {
     });
     await sweep(root, { kind: 'prune-directory', path: home, keep: [], only: ['recorded.md'] });
 
-    // Assert
-    should(await exists(path.join(home, 'linked.md'))).be.false();
+    // Assert: with nothing to prove an entry by, a link is no more Ferretry's than a file is.
+    should(await exists(path.join(home, 'linked.md'))).be.true();
     should(await readFile(path.join(home, 'recorded.md'), 'utf8')).equal('mine\n');
     should(await readFile(path.join(root, 'target.md'), 'utf8')).equal('target\n');
   });
@@ -329,9 +334,15 @@ describe('the narrowed sweep on its own', () => {
     await mkdir(path.join(home, '.fy'), { recursive: true });
     await writeFile(path.join(home, 'kept.md'), 'kept\n');
     await writeFile(path.join(home, 'gone.md'), 'gone\n');
+    const { createHash } = await import('node:crypto');
+    const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
     await writeFile(
       path.join(home, '.fy', 'materialised.json'),
-      JSON.stringify({ version: 1, entries: ['kept.md', 'gone.md'] }),
+      JSON.stringify({
+        version: 1,
+        entries: ['kept.md', 'gone.md'],
+        hashes: { 'kept.md': hash('kept\n'), 'gone.md': hash('gone\n') },
+      }),
     );
 
     // Act
@@ -360,7 +371,13 @@ describe('a runtime wrapper, run', () => {
 
   const withWrapper = async (
     input: Partial<RuntimeWrapperInput>,
-    options: { readonly fyStatus?: number; readonly cwdName?: string; readonly sessionId?: string } = {},
+    options: {
+      readonly fyStatus?: number;
+      readonly cwdName?: string;
+      readonly sessionId?: string;
+      /** The ferret's launch mode, as the daemon hands it to the pane. */
+      readonly mode?: 'auto' | 'interactive';
+    } = {},
   ): Promise<{ readonly run: (...args: string[]) => Promise<Run>; readonly cwd: string }> => {
     const root = await temporaryDirectory();
     const bin = path.join(root, 'bin');
@@ -388,10 +405,10 @@ describe('a runtime wrapper, run', () => {
         name: 'claude-default',
         id: ID_CLAUDE,
         harness: 'claude',
-        agent: false,
         configDirectory: path.join(root, 'home'),
         env: {},
         args: [],
+        kit: REAL_KITS.get(input.harness ?? 'claude'),
         fyCommand: fy,
         ...input,
       }),
@@ -415,6 +432,7 @@ describe('a runtime wrapper, run', () => {
             PATH: `${bin}:/usr/bin:/bin`,
             HOME: path.join(root, 'person'),
             FY_SEED_FIRST_RUN: '0',
+            ...(options.mode === undefined ? {} : { FY_SESSION_MODE: options.mode }),
             ...(options.sessionId === undefined ? {} : { FY_SESSION_ID: options.sessionId }),
           },
           stdout: 'ignore',
@@ -520,14 +538,18 @@ describe('a runtime wrapper, run', () => {
     const result = await run();
 
     // Assert
-    should(result.harness).match(/^HOME=.*\/person\n$/);
+    should(result.harness).match(/^HOME=.*\/person\n/);
   });
 
-  it('should trust the physical launch folder with exactly the measured Codex override, quotes and backslashes included', async () => {
+  it('should trust the physical launch folder and mark every folder above it untrusted, with exactly the measured Codex override, quotes and backslashes included', async () => {
     // Arrange
     const { run, cwd } = await withWrapper(
-      { harness: 'codex', agent: true, trustLaunchFolder: true, args: ['--no-alt-screen'] },
-      { cwdName: 'we"ird\\dir' },
+      {
+        harness: 'codex',
+        args: ['--no-alt-screen'],
+        autonomous: { args: ['--no-alt-screen'], seedFirstRun: false, trustLaunchFolder: true },
+      },
+      { cwdName: 'we"ird\\dir', mode: 'auto' },
     );
 
     // Act
@@ -537,12 +559,15 @@ describe('a runtime wrapper, run', () => {
     should(result.status).equal(0);
     // `cwd` is already physical: its parent came from realpath (which Bun mis-resolves for a name holding a backslash).
     const args = (result.harness as string).split('\n').slice(1, -1);
+    // The folder, then each folder above it (not `/`).
+    const folders: string[] = [];
+    for (let at = cwd; at !== '/' && at !== ''; at = at.slice(0, Math.max(at.lastIndexOf('/'), 0))) folders.push(at);
     should(args).eql([
       '--no-alt-screen',
       '-c',
       CODEX_QUESTIONS_OFF_OVERRIDE,
       '-c',
-      codexTrustOverride(cwd),
+      `projects={${folders.map((folder, at) => `${tomlString(folder)}={trust_level="${at === 0 ? 'trusted' : 'untrusted'}"}`).join(',')}}`,
       'resume',
       '--last',
     ]);

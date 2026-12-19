@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import type { AuditActor, AuditDetail } from '@ferretry/core-gate/contract';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
 import { PHONE_APPROVAL_UNAVAILABLE } from '@ferretry/core-vault/contract';
 import type { AccessApi } from '@ferretry/plugin-access/contract';
 import { fakeAccess } from '@ferretry/plugin-access/contract/testing';
@@ -111,12 +110,7 @@ describe('the security log of a phone approval', () => {
 const handle = (access: AccessApi | undefined): UsesHandle<AccessApi> => ({ current: () => access }) as never;
 
 describe('the push of a phone approval, through Access', () => {
-  const words = {
-    id: ID,
-    body: 'Tap 42 on your phone: your account on company.okta.com',
-    sequence: 0,
-    secondsLeft: 90,
-  };
+  const words = { id: ID, secondsLeft: 90 };
 
   test('I208 the push goes out under the tag pa-<id>, at high priority, naming its ferret for the hourly cap, held no longer than the card has left', async () => {
     const access = fakeAccess({ enrolments: 2 });
@@ -126,9 +120,11 @@ describe('the push of a phone approval, through Access', () => {
     expect(access.buzzes).toEqual([
       {
         tag: `pa-${ID}`,
-        title: 'Approve on your phone',
-        body: words.body,
-        url: '/ferrets/lizzette/chat?ask=ask-1',
+        // Owner ruling 17 Dec 2026: one plain line, no ferret, account, site or number; a Request kind.
+        title: 'A ferret needs your approval',
+        body: 'Tap to open it in Ferretry.',
+        kind: 'request',
+        url: '/?ask=ask-1',
         urgency: 'high',
         ferret: 'lizzette',
         ttlSeconds: 90,
@@ -137,14 +133,13 @@ describe('the push of a phone approval, through Access', () => {
     expect(phoneApprovalTag(ID)).toBe(`pa-${ID}`);
   });
 
-  test('I208 a new number is pushed under the same tag, so it replaces the last on the lock screen', async () => {
+  test('W0-5 the push carries nothing of the card: no digits, account, site or ferret in its title or body', async () => {
     const access = fakeAccess();
-    const push = new AccessPhoneApprovalPush(handle(access));
 
-    await push.push('lizzette', 'ask-1', words);
-    await push.push('lizzette', 'ask-1', { ...words, body: 'Tap 77 on your phone', sequence: 1, secondsLeft: 60 });
+    await new AccessPhoneApprovalPush(handle(access)).push('lizzette', 'ask-1', words);
 
-    expect(access.buzzes.map(buzz => (buzz as { tag: string }).tag)).toEqual([`pa-${ID}`, `pa-${ID}`]);
+    const [buzz] = access.buzzes as { title: string; body: string }[];
+    expect(`${buzz?.title} ${buzz?.body}`).not.toMatch(/\d|lizzette|okta|company/iu);
   });
 
   test('I208 the push is taken down on every device when the card ends: a clear names the tag and nothing else', async () => {
@@ -257,14 +252,24 @@ describe('"Not me", told to the ferret through Asks', () => {
   const WORDS = 'The owner did not expect this sign-in and said "Not me": stop signing in there, and do not ask again.';
 
   test('the words go to that ferret under a send id of its own approval, and once per approval however often asked', async () => {
-    const asks = new FakeAsks();
+    const told: { ferret: string; text: string; sendId: string }[] = [];
+    const seen = new Set<string>();
+    // Asks' `tell` is once per send id: a second tell under the same id is already known and queues nothing.
+    const asks = {
+      tell: async (ferret: string, text: string, sendId: string) => {
+        if (seen.has(sendId)) return 'known' as const;
+        seen.add(sendId);
+        told.push({ ferret, text, sendId });
+        return 'queued' as const;
+      },
+    };
     const notifier = new AsksPhoneApprovalNotifier(asks);
 
     await notifier.tell('lizzette', ID, WORDS);
     await notifier.tell('lizzette', ID, WORDS);
     await notifier.tell('lizzette', 'pa_ffffffffffffffffffffffff', WORDS);
 
-    expect(asks.told).toEqual([
+    expect(told).toEqual([
       { ferret: 'lizzette', text: WORDS, sendId: phoneApprovalTellSendId('lizzette', ID) },
       { ferret: 'lizzette', text: WORDS, sendId: phoneApprovalTellSendId('lizzette', 'pa_ffffffffffffffffffffffff') },
     ]);

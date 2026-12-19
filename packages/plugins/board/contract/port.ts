@@ -3,6 +3,7 @@ import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { TaskId } from './refs.ts';
 import type {
+  BoardMergeGateResponse,
   BoardQuery,
   BoardSwitch,
   Task,
@@ -49,8 +50,9 @@ export interface BoardApi {
    */
   cardsPage(query: BoardQuery): Promise<TaskPage>;
   /**
-   * The lane set of every project that has a task, so a consumer can name a lane (`laneName`) from a task's
-   * `projectId` and `laneId`. A project with no lane set is not listed.
+   * The lane set of every board there is (each registered project's, and Unfiled's), so a consumer can name a lane
+   * (`laneName`) from a task's `projectId` and `laneId`. No task is read to answer. A project with no lane set is not
+   * listed.
    */
   laneSets(): Promise<readonly LaneSet[]>;
   /**
@@ -78,5 +80,11 @@ export interface BoardApi {
    * `unfiled` when it has none): a project's id, never a path. Accounts orders a sign-in task by it (I184). Additive.
    */
   projectOf?(ferret: FerretId): Promise<string>;
+  /**
+   * Whether a PR may merge as far as the board's queue goes (the same read as `GET /v1/board/merge-gate`). Merge paths
+   * read its `repoWaits` (the project's repo order) before a merge goes out. Throws when the board cannot be read:
+   * a caller that gates a merge treats that as "not now". Additive.
+   */
+  mergeGate?(pr: string): Promise<BoardMergeGateResponse>;
 }
 export const BoardPort = definePort<BoardApi>('board');

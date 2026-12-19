@@ -30,6 +30,14 @@ export const CONVERSATION_ROW_BODY_SLOT = 'conversation.row-body' as const;
  * nothing when the ferret is stopped on nothing.
  */
 export const CONVERSATION_ABOVE_COMPOSER_SLOT = 'conversation.above-composer' as const;
+/**
+ * The composer itself, as a place a panel may stand IN FRONT OF (like `conversation.row-body`, a replace slot): Voice's
+ * voice mode hides the composer and draws its own panel. The chat nests the contributed panels in layout order; each gets
+ * {@link ConversationComposerProps}, and returns `fallback` (the composer) to leave it as it is. A panel that hides the
+ * composer must still RENDER `fallback` (hidden), never drop it, so the person's draft, caret and attachments are the
+ * very ones that come back. Drawn only on the ferret's own chat, never under an agenda item's reply box or form card.
+ */
+export const CONVERSATION_COMPOSER_SLOT = 'conversation.composer' as const;
 
 /**
  * The ferret's MODES menu, one click from its header: the switches that change what a ferret is told or may do (Agenda
@@ -46,6 +54,7 @@ export const CONVERSATION_SLOTS = [
   CONVERSATION_ROW_BODY_SLOT,
   CONVERSATION_ROW_ACTIONS_SLOT,
   CONVERSATION_ABOVE_COMPOSER_SLOT,
+  CONVERSATION_COMPOSER_SLOT,
   CONVERSATION_MODES_SLOT,
 ] as const;
 export type ConversationSlot = (typeof CONVERSATION_SLOTS)[number];
@@ -72,6 +81,12 @@ export interface ConversationRowEntry {
   readonly send?: { readonly sendId: string };
   /** True on a `user` row another ferret sent (a peer), not the person: it is never the person's own message. */
   readonly peer?: true;
+  /**
+   * The row id of the growing reply draft this row replaced (`draft:<id>`; `docs/reply-streaming.md`). A reader that follows a
+   * reply by row (Voice speaking `<voice>` lines) keys the row by `speechId ?? id`, so the draft and its covering message are
+   * one reply and nothing is said twice. The draft row itself has id `draft:<id>` and no `speechId`.
+   */
+  readonly speechId?: string;
   /**
    * A `tool` row's shell calls whose whole script is exactly one plain command of a program named `fy`, and what they
    * printed, for a contributor that reads what a ferret asked of it (Packs draws the helpers a ferret started). Only a
@@ -191,16 +206,26 @@ export interface ConversationAboveComposerProps {
   readonly sends: readonly ConversationSendAcceptance[];
 }
 
+/**
+ * The props every panel in `conversation.composer` receives, beside its `subject` (the ferret): whose turn it is (the same
+ * reading `conversation.above-composer` gets, so a panel never claims a turn nobody read) and `fallback`, the composer
+ * already drawn (a React node, opaque here: a contract imports no React).
+ */
+export interface ConversationComposerProps {
+  readonly turn: ConversationAboveComposerProps['turn'];
+  readonly fallback: unknown;
+}
+
 /** The slot the composer's context row offers (Voice's dictation, Conversation's attachments, Usage's quota). */
 export const COMPOSER_TOOLS_SLOT = 'composer.tools' as const;
 
 /**
- * What the ferret a composer belongs to says about the account it runs on: the account's name (`agent`, the name a usage
- * feed row carries) and the usage the ferret's own monitor stamped on its state. Only these facts are handed to a
- * `composer.tools` panel; no credential is among them.
+ * What the ferret a composer belongs to says about the account it runs on: the account's name (`agent`: the ferret's LOGIN, the name a usage
+ * feed row carries; absent for a ferret with no login) and the usage the ferret's own monitor stamped on its state. Only
+ * these facts are handed to a `composer.tools` panel; no credential is among them.
  */
 export interface ComposerAccount {
-  readonly agent: string;
+  readonly agent?: string;
   readonly usage?: {
     readonly usageAuthOk?: boolean;
     readonly usage5hPercent?: number;

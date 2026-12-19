@@ -3,22 +3,36 @@
  * what they may do (permissions, what they may control), then how they come back (auto-resume, agenda mode,
  * conversations). The Warden, learning and pack settings are their own plugins' tabs here.
  *
- * Every setting but "Keep in sync" is one `machine.settings` change (`machine-settings.ts`: the wire carries them all
+ * Auto-resume is one `machine.settings` change (`machine-settings.ts`: the wire carries them all
  * together, so a section that edits one never clobbers the rest), applied through the same preview-and-apply panel as
  * every Machines change. Whether a caller may save, and whether a loosening waits for the owner, is the daemon's answer
- * (`machine.authority`, `changes.authority`): this screen asks, it does not decide. "Keep in sync" is
- * `conversation.yaml`, written through the kernel's config file routes.
+ * (`machine.authority`, `changes.authority`): this screen asks, it does not decide. A setting Runtimes holds no file
+ * for is written to the file that owns it, through the kernel's config file routes: "Keep in sync" is
+ * `conversation.yaml`, "What agents may control" is `limits.yaml` and "Agenda mode" is `agenda.yaml`.
  */
 
 import { Loading } from '@ferretry/app/ui';
-import { ChoiceCards, SettingRow, SettingSwitch } from '@ferretry/app';
+import { ChoiceCards, SettingRow, SettingSwitch, UnsavedHint } from '@ferretry/app';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import type { AgentControl, MachineView } from '../../../../contract/index.ts';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
+import {
+  AGENDA_FILE,
+  AGENDA_PLUGIN,
+  type AgentControl,
+  LIMITS_FILE,
+  LIMITS_PLUGIN,
+  type MachineView,
+  sameAgentControl,
+} from '../../../../contract/index.ts';
 import { useConfigFileChanges } from '../../../hooks/use-config-file-changes.ts';
 import type { LiveRuntimesClient } from '../../../lib/client.ts';
+import { readAgendaMode, saveAgendaMode } from '../../../lib/agenda-mode-file.ts';
+import { readAgentControl, saveAgentControl } from '../../../lib/agent-control-file.ts';
 import { CONVERSATION_FILE, readKeepInSyncDocument, saveKeepInSync } from '../../../lib/conversation-file.ts';
 import { reasonOf } from '../../../lib/config-files.ts';
+import { PERMISSION_FILES, readPermissionMode, savePermissionMode } from '../../../lib/harness-permission-files.ts';
 import { Button, cn } from '../../../ui.ts';
 import { type AccountChanges, ChangeApplyPanel, useAccountChanges } from '../shell/apply-change-panel.tsx';
 import { Block, FleetGroup } from '../shell/fleet-group.tsx';
@@ -29,7 +43,6 @@ import {
   AGENT_CONTROL_WORDS,
   AGENT_PERMISSION_LINES,
   AGENT_PERMISSION_SEGMENTS,
-  AGENT_PERMISSION_WORDS,
   type AgentPermissions,
   agentPermissionDetail,
   AUTO_RESUME_WORDS,
@@ -39,6 +52,9 @@ import {
   runningSessionsSentence,
 } from './agents-words.ts';
 import { machineSettings } from './machine-settings.ts';
+
+/** Only who a ferret is, from Ferrets' own list: the rest of a row is not read here. */
+const FerretNamesSchema = z.array(z.looseObject({ id: z.string(), name: z.string() }));
 
 interface SectionProps {
   readonly machine: MachineView;
@@ -80,30 +96,70 @@ const PERMISSION_ICONS: Readonly<Record<AgentPermissions, React.ReactNode>> = {
   skip: <ShieldOff size={18} aria-hidden="true" />,
 };
 
-function AgentPermissionsSection({ machine, machineName, changes, onSaved }: SectionProps) {
-  const current = machine.agentPermissions;
-  const [draft, setDraft] = useState<AgentPermissions>(current);
+/**
+ * Settings › Agents › Agent permissions. The choice is `permissionMode` in the two harness files, because that is all a
+ * launch reads (`harness-permission-files.ts`); it saves as soon as it is picked, like Keep in sync.
+ */
+function AgentPermissionsSection({
+  client,
+  machine,
+  machineName,
+}: {
+  readonly client: LiveRuntimesClient;
+  readonly machine: MachineView;
+  readonly machineName: string;
+}) {
+  const [mode, setMode] = useState<AgentPermissions | null>(null);
   const [changedFrom, setChangedFrom] = useState<AgentPermissions | null>(null);
-  const pending = draft !== current;
-  const old = pending ? current : changedFrom;
-  const save = (): void => {
-    void changes.apply(machineSettings(machine, { agentPermissions: draft })).then(result => {
-      if (result.kind !== 'applied') return;
-      setChangedFrom(current);
-      onSaved();
-    });
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ readonly tone: 'warn' | 'err'; readonly text: string } | null>(null);
+
+  const read = useCallback((): (() => void) => {
+    let live = true;
+    readPermissionMode(client).then(
+      saved => {
+        if (live && saved !== null) setMode(saved);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  useEffect(read, [read]);
+  useConfigFileChanges(client, PERMISSION_FILES[0].file, () => void read(), PERMISSION_FILES[0].plugin);
+  useConfigFileChanges(client, PERMISSION_FILES[1].file, () => void read(), PERMISSION_FILES[1].plugin);
+
+  const pick = (next: AgentPermissions): void => {
+    if (next === mode) return;
+    const before = mode;
+    setBusy(true);
+    setNote(null);
+    savePermissionMode(client, next).then(
+      result => {
+        setBusy(false);
+        if (result === 'broken')
+          return setNote({ tone: 'err', text: 'A harness file has a problem; fix it in the Files panel first.' });
+        setMode(next);
+        setChangedFrom(before);
+        if (result === 'held') setNote({ tone: 'warn', text: HELD_CHANGE_SENTENCE });
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setNote({ tone: 'err', text: reasonOf(failure) });
+      },
+    );
   };
+  const shown = mode ?? 'skip';
   return (
     <FleetGroup label="Agent permissions" name="agent-permissions">
       <Block>
         {/* Two cards side by side; only the chosen one's sentence is shown, under them. */}
         <ChoiceCards
           label="Agent permissions"
-          value={draft}
-          onChange={value => {
-            setDraft(value as AgentPermissions);
-            changes.clear();
-          }}
+          value={mode}
+          disabled={busy || mode === null}
+          onChange={value => pick(value as AgentPermissions)}
           options={(['auto', 'skip'] as const).map(id => ({
             id,
             title: AGENT_PERMISSION_SEGMENTS[id],
@@ -112,58 +168,106 @@ function AgentPermissionsSection({ machine, machineName, changes, onSaved }: Sec
           }))}
         />
         <p className="m-0 text-cell leading-base text-muted" data-agent-permissions-detail="">
-          {agentPermissionDetail(draft, machineName)}
+          {agentPermissionDetail(shown, machineName)}
         </p>
-        {old !== null && old !== draft && machine.runningSessions > 0 ? (
+        {changedFrom !== null && changedFrom !== mode && machine.runningSessions > 0 ? (
           <p className="m-0 text-cell leading-base text-warn" data-agent-permissions-running="">
-            Applies to new sessions. {runningSessionsSentence(machine.runningSessions, old)}
+            Applies to new sessions. {runningSessionsSentence(machine.runningSessions, changedFrom)}
           </p>
         ) : (
           <p className="m-0 text-meta leading-base text-muted" data-agent-permissions-hint="">
-            Applies to new sessions. Agent runtimes get this through Ferretry’s fixed layer.
+            Applies to new sessions.
           </p>
         )}
-        {pending ? (
-          <ChangeApplyPanel
-            machineName={machineName}
-            authority={changes.authority}
-            busy={changes.busy}
-            refusal={changes.refusal}
-            submitLabel="Save agent permissions"
-            onSubmit={save}
+        {note === null ? null : (
+          <p
+            role="status"
+            className={cn('m-0 text-meta leading-base', note.tone === 'err' ? 'text-err' : 'text-warn')}
+            data-agent-permissions-note=""
           >
-            <Button type="button" data-agent-permissions-undo="" onClick={() => setDraft(current)}>
-              Keep {AGENT_PERMISSION_WORDS[current]}
-            </Button>
-          </ChangeApplyPanel>
-        ) : null}
+            {note.text}
+          </p>
+        )}
       </Block>
     </FleetGroup>
   );
 }
 
-function AgentControlSection({ machine, machineName, changes, onSaved }: SectionProps) {
-  const current = machine.agentControl;
-  const [draft, setDraft] = useState<AgentControl>(current);
-  const pending = AGENT_CONTROL_KINDS.some(kind => draft[kind] !== current[kind]);
+/**
+ * Settings › Agents › What agents may control. The switches are `agentControl` in `limits.yaml` — the one file Ferrets
+ * reads for every agent action (`agent-control-file.ts`) — so the page reads it from there and Save writes it there. A
+ * switch turned ON is a loosening the daemon holds for the owner, and the page says so.
+ */
+function AgentControlSection({
+  client,
+  machineName,
+  authority,
+}: {
+  readonly client: LiveRuntimesClient;
+  readonly machineName: string;
+  readonly authority: AccountChanges['authority'];
+}) {
+  const [saved, setSaved] = useState<AgentControl | null>(null);
+  const [draft, setDraft] = useState<AgentControl | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [held, setHeld] = useState(false);
+  const savedRef = useRef<AgentControl | null>(null);
+
+  const read = useCallback((): (() => void) => {
+    let live = true;
+    readAgentControl(client).then(
+      next => {
+        if (!live || next === null) return;
+        const before = savedRef.current;
+        savedRef.current = next;
+        setSaved(next);
+        // An edit in progress is the person's: only a draft that was not edited follows the file.
+        setDraft(now => (now === null || sameAgentControl(now, before) ? next : now));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  useEffect(read, [read]);
+  useConfigFileChanges(client, LIMITS_FILE, () => void read(), LIMITS_PLUGIN);
+
+  const pending = saved !== null && draft !== null && !sameAgentControl(draft, saved);
   const save = (): void => {
-    void changes.apply(machineSettings(machine, { agentControl: draft })).then(result => {
-      if (result.kind !== 'applied') return;
-      onSaved();
-    });
+    if (draft === null) return;
+    setBusy(true);
+    setRefusal(null);
+    setHeld(false);
+    saveAgentControl(client, draft).then(
+      result => {
+        setBusy(false);
+        if (result === 'broken') return setRefusal('limits.yaml has a problem; fix it in the Files panel first.');
+        if (result === 'held') return setHeld(true);
+        savedRef.current = draft;
+        setSaved(draft);
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setRefusal(reasonOf(failure));
+      },
+    );
   };
   return (
     <FleetGroup label="What agents may control" name="agent-control">
       {AGENT_CONTROL_KINDS.map(kind => (
         <SwitchRow
           key={kind}
-          checked={draft[kind]}
+          checked={draft?.[kind] ?? false}
+          disabled={draft === null}
           label={AGENT_CONTROL_WORDS[kind].title}
           {...(AGENT_CONTROL_WORDS[kind].hint === undefined ? {} : { hint: AGENT_CONTROL_WORDS[kind].hint })}
           explanation={AGENT_CONTROL_WORDS[kind].detail}
           onChange={on => {
-            setDraft({ ...draft, [kind]: on });
-            changes.clear();
+            setDraft({ ...(draft as AgentControl), [kind]: on });
+            setRefusal(null);
+            setHeld(false);
           }}
         />
       ))}
@@ -171,30 +275,65 @@ function AgentControlSection({ machine, machineName, changes, onSaved }: Section
         <p className="m-0 text-meta leading-base text-muted" data-agent-control-hint="">
           Applies to an agent’s next action on {machineName}; nothing already running is interrupted.
         </p>
+        {held ? (
+          <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-note="">
+            {HELD_CHANGE_SENTENCE}
+          </p>
+        ) : null}
         {pending ? (
           <ChangeApplyPanel
             machineName={machineName}
-            authority={changes.authority}
-            busy={changes.busy}
-            refusal={changes.refusal}
+            authority={authority}
+            busy={busy}
+            refusal={refusal}
             submitLabel="Save what agents may control"
             onSubmit={save}
           >
-            <Button type="button" data-agent-control-undo="" onClick={() => setDraft(current)}>
+            <UnsavedHint dirty />
+            <Button type="button" data-agent-control-undo="" onClick={() => setDraft(saved)}>
               Undo
             </Button>
           </ChangeApplyPanel>
-        ) : null}
+        ) : refusal === null ? null : (
+          <p role="alert" className="m-0 text-cell leading-base text-err" data-change-refusal="">
+            {refusal}
+          </p>
+        )}
       </Block>
     </FleetGroup>
   );
 }
 
-function AutoResumeSection({ machine, machineName, changes, onSaved }: SectionProps) {
+/** A ferret the last auto-resume pass skipped, as a person knows it: its callsign when the machine still lists it, else the first part of its id. */
+const shortId = (sessionId: string): string => sessionId.slice(0, 8);
+
+function AutoResumeSection({
+  machine,
+  machineName,
+  changes,
+  onSaved,
+  client,
+}: SectionProps & { readonly client: LiveRuntimesClient }) {
   const current = machine.autoResume ? 'on' : 'off';
   const [draft, setDraft] = useState<'on' | 'off'>(current);
   const pending = draft !== current;
   const last = machine.lastAutoResume;
+  const [callsigns, setCallsigns] = useState<ReadonlyMap<string, string>>(new Map());
+  const skipped = last?.skipped.length ?? 0;
+  useEffect(() => {
+    if (skipped === 0) return;
+    let live = true;
+    client.call('GET /v1/ferrets').then(
+      answer => {
+        const rows = FerretNamesSchema.safeParse(answer);
+        if (live && rows.success) setCallsigns(new Map(rows.data.map(row => [row.id, displayCallsign(row.name)])));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, skipped]);
   const save = (): void => {
     void changes.apply(machineSettings(machine, { autoResume: draft === 'on' })).then(result => {
       if (result.kind !== 'applied') return;
@@ -219,7 +358,7 @@ function AutoResumeSection({ machine, machineName, changes, onSaved }: SectionPr
               <p className="m-0 text-ui font-semibold text-fg">{autoResumeSentence(last.resumed)}</p>
               {last.skipped.map(item => (
                 <p key={item.sessionId} className="m-0 text-meta leading-base text-warn" data-auto-resume-skipped="">
-                  Couldn’t auto-resume {item.sessionId}: {item.reason}
+                  Couldn’t auto-resume {callsigns.get(item.sessionId) || shortId(item.sessionId)}: {item.reason}
                 </p>
               ))}
             </div>
@@ -233,6 +372,7 @@ function AutoResumeSection({ machine, machineName, changes, onSaved }: SectionPr
               submitLabel="Save auto-resume"
               onSubmit={save}
             >
+              <UnsavedHint dirty />
               <Button type="button" data-auto-resume-undo="" onClick={() => setDraft(current)}>
                 Keep {AUTO_RESUME_WORDS[current].title}
               </Button>
@@ -244,43 +384,100 @@ function AutoResumeSection({ machine, machineName, changes, onSaved }: SectionPr
   );
 }
 
-function AgendaModeSection({ machine, machineName, changes, onSaved }: SectionProps) {
-  const current = machine.agendaMode ? 'on' : 'off';
-  const [draft, setDraft] = useState<'on' | 'off'>(current);
-  const pending = draft !== current;
+/**
+ * Settings › Agents › Agenda mode. The switch is `agendaMode` in `agenda.yaml` — the file the Agenda plugin reads at every
+ * ferret start (`agenda-mode-file.ts`) — so the page reads it from there and Save writes it there. It is never a
+ * loosening, so a save applies at once.
+ */
+function AgendaModeSection({
+  client,
+  machineName,
+  authority,
+}: {
+  readonly client: LiveRuntimesClient;
+  readonly machineName: string;
+  readonly authority: AccountChanges['authority'];
+}) {
+  const [saved, setSaved] = useState<'on' | 'off' | null>(null);
+  const [draft, setDraft] = useState<'on' | 'off' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const savedRef = useRef<'on' | 'off' | null>(null);
+
+  const read = useCallback((): (() => void) => {
+    let live = true;
+    readAgendaMode(client).then(
+      on => {
+        if (!live || on === null) return;
+        const next = on ? 'on' : 'off';
+        const before = savedRef.current;
+        savedRef.current = next;
+        setSaved(next);
+        // An edit in progress is the person's: only a draft that was not edited follows the file.
+        setDraft(now => (now === null || now === before ? next : now));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  useEffect(read, [read]);
+  useConfigFileChanges(client, AGENDA_FILE, () => void read(), AGENDA_PLUGIN);
+
+  const pending = saved !== null && draft !== null && draft !== saved;
   const save = (): void => {
-    void changes.apply(machineSettings(machine, { agendaMode: draft === 'on' })).then(result => {
-      if (result.kind !== 'applied') return;
-      onSaved();
-    });
+    if (draft === null) return;
+    setBusy(true);
+    setRefusal(null);
+    saveAgendaMode(client, draft === 'on').then(
+      result => {
+        setBusy(false);
+        if (result === 'broken') return setRefusal('agenda.yaml has a problem; fix it in the Files panel first.');
+        savedRef.current = draft;
+        setSaved(draft);
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setRefusal(reasonOf(failure));
+      },
+    );
   };
   return (
     <FleetGroup label="Agenda mode" name="agenda-mode">
       <SwitchRow
         checked={draft === 'on'}
+        disabled={draft === null}
         label="Agenda mode for new ferrets"
-        explanation={AGENDA_MODE_WORDS[draft].detail}
+        explanation={AGENDA_MODE_WORDS[draft ?? 'on'].detail}
         onChange={on => {
           setDraft(on ? 'on' : 'off');
-          changes.clear();
+          setRefusal(null);
         }}
       />
-      {pending ? (
+      {pending && saved !== null ? (
         <Block>
           <ChangeApplyPanel
             machineName={machineName}
-            authority={changes.authority}
-            busy={changes.busy}
-            refusal={changes.refusal}
+            authority={authority}
+            busy={busy}
+            refusal={refusal}
             submitLabel="Save agenda mode"
             onSubmit={save}
           >
-            <Button type="button" data-agenda-mode-undo="" onClick={() => setDraft(current)}>
-              Keep {AGENDA_MODE_WORDS[current].title}
+            <UnsavedHint dirty />
+            <Button type="button" data-agenda-mode-undo="" onClick={() => setDraft(saved)}>
+              Keep {AGENDA_MODE_WORDS[saved].title}
             </Button>
           </ChangeApplyPanel>
         </Block>
-      ) : null}
+      ) : refusal === null ? null : (
+        <Block>
+          <p role="alert" className="m-0 text-cell leading-base text-err" data-change-refusal="">
+            {refusal}
+          </p>
+        </Block>
+      )}
     </FleetGroup>
   );
 }
@@ -372,10 +569,10 @@ export function AgentsTab({ client, machine, machineName, checking, onRetry, onR
           How agents behave on {machineName}: what they may do and control, and whether they come back after a restart.
         </p>
       </div>
-      <AgentPermissionsSection key={machine.agentPermissions} {...props} />
-      <AgentControlSection key={Object.values(machine.agentControl).join(',')} {...props} />
-      <AutoResumeSection key={`resume-${String(machine.autoResume)}`} {...props} />
-      <AgendaModeSection key={`agenda-${String(machine.agendaMode)}`} {...props} />
+      <AgentPermissionsSection client={client} machine={machine} machineName={machineName} />
+      <AgentControlSection client={client} machineName={machineName} authority={changes.authority} />
+      <AutoResumeSection key={`resume-${String(machine.autoResume)}`} {...props} client={client} />
+      <AgendaModeSection client={client} machineName={machineName} authority={changes.authority} />
       <ConversationsSection client={client} />
     </div>
   );

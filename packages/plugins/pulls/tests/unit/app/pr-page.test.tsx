@@ -225,3 +225,81 @@ describe('PullPageView', () => {
     await mounted.unmount();
   });
 });
+
+describe('PullPageView stays live', () => {
+  /** A daemon whose page changes between reads, with the `pulls.changed` wake-up the test can fire. */
+  const live = () => {
+    const calls: string[] = [];
+    const listeners: Array<(payload: unknown) => void> = [];
+    let title = 'Add the thing';
+    const client: PullsClient = {
+      call: (async (route: string) => {
+        calls.push(route);
+        if (route !== 'GET /v1/pulls/:project/:repo/:number') throw new Error('not read in this test');
+        const base = page() as Extract<PullPageAnswer, { kind: 'page' }>;
+        return { ...base, pull: { ...base.pull, title } };
+      }) as PullsClient['call'],
+      subscribe: ((_event: unknown, listener: (payload: unknown) => void) => {
+        listeners.push(listener);
+        return () => listeners.splice(listeners.indexOf(listener), 1);
+      }) as NonNullable<PullsClient['subscribe']>,
+    };
+    return {
+      client,
+      reads: () => calls.filter(route => route === 'GET /v1/pulls/:project/:repo/:number').length,
+      rename: (next: string) => {
+        title = next;
+      },
+      fire: async (payload: unknown) =>
+        await interact(() => {
+          for (const listener of listeners.slice()) listener(payload);
+        }),
+    };
+  };
+
+  it('reads again when the daemon saw THIS pull request change, and shows what it now says', async () => {
+    const daemon = live();
+    const mounted = await mount(view(daemon.client));
+    await shown(mounted);
+    expect(daemon.reads()).toBe(1);
+    daemon.rename('Add the other thing');
+    await daemon.fire({ project: PROJECT, repo: 'octo/demo', numbers: [7, 9] });
+    await settleUntil(
+      () => mounted.container.textContent?.includes('Add the other thing') === true,
+      'the new title',
+      interact,
+    );
+    expect(daemon.reads()).toBe(2);
+    await mounted.unmount();
+  });
+
+  it('reads again for a change that names no repository (anything of the project may have moved)', async () => {
+    const daemon = live();
+    const mounted = await mount(view(daemon.client));
+    await shown(mounted);
+    await daemon.fire({ project: PROJECT });
+    await settleUntil(() => daemon.reads() === 2, 'a second read', interact);
+    await mounted.unmount();
+  });
+
+  it('ignores a change of another PR, another repository or another project', async () => {
+    const daemon = live();
+    const mounted = await mount(view(daemon.client));
+    await shown(mounted);
+    await daemon.fire({ project: PROJECT, repo: 'octo/demo', numbers: [8] });
+    await daemon.fire({ project: PROJECT, repo: 'octo/other', numbers: [7] });
+    await daemon.fire({ project: '22222222-2222-4222-8222-222222222222', repo: 'octo/demo', numbers: [7] });
+    await daemon.fire({ project: PROJECT, repo: 'octo/demo', numbers: [] });
+    expect(daemon.reads()).toBe(1);
+    await mounted.unmount();
+  });
+
+  it('stops listening when the page goes away', async () => {
+    const daemon = live();
+    const mounted = await mount(view(daemon.client));
+    await shown(mounted);
+    await mounted.unmount();
+    await daemon.fire({ project: PROJECT, repo: 'octo/demo', numbers: [7] });
+    expect(daemon.reads()).toBe(1);
+  });
+});

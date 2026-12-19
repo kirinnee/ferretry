@@ -7,17 +7,43 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import {
+  McpApprovePreviewRequestSchema,
+  RepoFilesApproveRequestSchema,
+  RepoFilesApprovedSchema,
+  RepoFilesReadSchema,
+  type RepoFilesApproveRequest,
+  type RepoFilesApproved,
+  type RepoFilesRead,
+  McpApprovePreviewSchema,
+  McpApproveRequestSchema,
+  McpApprovedSchema,
+  type McpApprovePreview,
+  type McpApproveRequest,
+  type McpApproved,
   McpCheckRequestSchema,
   McpOAuthCompleteRequestSchema,
   McpOAuthCompletionSchema,
+  McpOAuthRefreshedSchema,
   McpOAuthConnectionListSchema,
   McpOAuthFlowCancelledSchema,
   McpOAuthFlowSchema,
   McpOAuthSignedOutSchema,
   McpOAuthStartRequestSchema,
+  McpSwitchRequestSchema,
+  McpSwitchedSchema,
+  McpTrustChangedSchema,
+  McpTrustListSchema,
+  McpTrustNarrowRequestSchema,
+  McpTrustRevokeRequestSchema,
+  type McpTrustChanged,
+  type McpTrustList,
+  type McpTrustNarrowRequest,
+  type McpSwitchRequest,
+  type McpSwitched,
   type McpCheckResult,
   type McpInventory,
   type McpOAuthCompletion,
+  type McpOAuthRefreshed,
   type McpOAuthConnection,
   type McpOAuthFlow,
   type McpOAuthFlowCancelled,
@@ -25,6 +51,8 @@ import {
   type McpOAuthStartRequest,
   type McpOAuthCompleteRequest,
   type SessionMcpAdded,
+  type SessionMcpMachineAdded,
+  type SessionMcpMachinePreview,
   type SessionMcpAddRequest,
   SessionMcpAddRequestSchema,
   type SessionMcpListing,
@@ -42,6 +70,21 @@ export interface McpInventorySubsystem {
   machine(): Promise<McpInventory>;
   ferret(ferretId: string): Promise<McpInventory>;
   check(id: string, ferretId?: string): Promise<McpCheckResult>;
+  /** What approving one project server would let run, and the approval itself (owner !A676). */
+  approvePreview(ferretId: string, id: string): Promise<McpApprovePreview>;
+  approve(ferretId: string, request: McpApproveRequest): Promise<McpApproved>;
+  /** What the person approved, and taking it back or narrowing it (docs/mcp-scopes.md › Trust scopes). */
+  trust(): Promise<McpTrustList>;
+  revokeTrust(id: string): Promise<McpTrustChanged>;
+  narrowTrust(request: McpTrustNarrowRequest): Promise<McpTrustChanged>;
+  /** One row's on/off switch, for one ferret or its whole project (REG-W1). */
+  switchRow(ferretId: string, request: McpSwitchRequest): Promise<McpSwitched>;
+}
+
+/** What a ferret's repository harness files would run, and approving exactly that (docs/repo-trust.md). */
+export interface RepoFilesSubsystem {
+  read(ferretId: string): Promise<RepoFilesRead>;
+  approve(ferretId: string, request: RepoFilesApproveRequest): Promise<RepoFilesApproved>;
 }
 
 /** The five sign-in acts (today's `mcp-oauth.ts`). */
@@ -51,6 +94,8 @@ export interface McpOAuthSubsystem {
   complete(flowId: string, request: McpOAuthCompleteRequest): Promise<McpOAuthCompletion>;
   cancel(flowId: string): Promise<McpOAuthFlowCancelled>;
   signOut(component: string): Promise<McpOAuthSignedOut>;
+  /** Renew one sign-in now, with no browser. */
+  refresh(component: string): Promise<McpOAuthRefreshed>;
 }
 
 /** Adding a server for one ferret (today's `session-mcp.ts`). */
@@ -60,6 +105,8 @@ export interface SessionMcpSubsystem {
   addProject(ferretId: string, request: SessionMcpAddRequest): Promise<SessionMcpAdded>;
   previewLogin(ferretId: string, request: SessionMcpPreviewRequest): Promise<SessionMcpPreview>;
   addLogin(ferretId: string, request: SessionMcpPreviewRequest, governance?: unknown): Promise<SessionMcpAdded>;
+  previewMachine(request: SessionMcpPreviewRequest): Promise<SessionMcpMachinePreview>;
+  addMachine(request: SessionMcpPreviewRequest): Promise<SessionMcpMachineAdded>;
 }
 
 function ferretId(call: CallContext): string {
@@ -94,8 +141,38 @@ export function inventoryRoutes(subsystem: McpInventorySubsystem): {
   readonly 'GET /v1/mcp': RouteHandler;
   readonly 'POST /v1/mcp/check': RouteHandler;
   readonly 'GET /v1/ferrets/:ferretId/mcp/servers': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/servers/switch': RouteHandler;
+  readonly 'GET /v1/mcp/trust': RouteHandler;
+  readonly 'POST /v1/mcp/trust/revoke': RouteHandler;
+  readonly 'POST /v1/mcp/trust/narrow': RouteHandler;
 } {
   return {
+    'GET /v1/mcp/trust': async () => await answer(async () => McpTrustListSchema.parse(await subsystem.trust())),
+    'POST /v1/mcp/trust/revoke': async call => {
+      const request = await parseBody(call.request, McpTrustRevokeRequestSchema);
+      return await answer(async () => McpTrustChangedSchema.parse(await subsystem.revokeTrust(request.id)));
+    },
+    'POST /v1/mcp/trust/narrow': async call => {
+      const request = await parseBody(call.request, McpTrustNarrowRequestSchema);
+      return await answer(async () => McpTrustChangedSchema.parse(await subsystem.narrowTrust(request)));
+    },
+    'POST /v1/ferrets/:ferretId/mcp/servers/switch': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, McpSwitchRequestSchema);
+      return await answer(async () => McpSwitchedSchema.parse(await subsystem.switchRow(id, request)));
+    },
+    'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, McpApprovePreviewRequestSchema);
+      return await answer(async () => McpApprovePreviewSchema.parse(await subsystem.approvePreview(id, request.id)));
+    },
+    'POST /v1/ferrets/:ferretId/mcp/servers/approve': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, McpApproveRequestSchema);
+      return await answer(async () => McpApprovedSchema.parse(await subsystem.approve(id, request)));
+    },
     'GET /v1/mcp': async () => await answer(() => subsystem.machine()),
     'POST /v1/mcp/check': async call => {
       const request = await parseBody(call.request, McpCheckRequestSchema);
@@ -108,10 +185,28 @@ export function inventoryRoutes(subsystem: McpInventorySubsystem): {
   };
 }
 
+export function repoFilesRoutes(subsystem: RepoFilesSubsystem): {
+  readonly 'GET /v1/ferrets/:ferretId/mcp/repo-files': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/repo-files/approve': RouteHandler;
+} {
+  return {
+    'GET /v1/ferrets/:ferretId/mcp/repo-files': async call => {
+      const id = ferretId(call);
+      return await answer(async () => RepoFilesReadSchema.parse(await subsystem.read(id)));
+    },
+    'POST /v1/ferrets/:ferretId/mcp/repo-files/approve': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, RepoFilesApproveRequestSchema);
+      return await answer(async () => RepoFilesApprovedSchema.parse(await subsystem.approve(id, request)));
+    },
+  };
+}
+
 export function oauthRoutes(subsystem: McpOAuthSubsystem): {
   readonly 'GET /v1/mcp/auth': RouteHandler;
   readonly 'POST /v1/mcp/auth/:component': RouteHandler;
   readonly 'DELETE /v1/mcp/auth/:component': RouteHandler;
+  readonly 'POST /v1/mcp/auth/:component/refresh': RouteHandler;
   readonly 'POST /v1/mcp/auth/flows/:flowId': RouteHandler;
   readonly 'DELETE /v1/mcp/auth/flows/:flowId': RouteHandler;
 } {
@@ -126,6 +221,10 @@ export function oauthRoutes(subsystem: McpOAuthSubsystem): {
     'DELETE /v1/mcp/auth/:component': async call => {
       const component = parameter(call, 'component', 'server name');
       return await answer(async () => McpOAuthSignedOutSchema.parse(await subsystem.signOut(component)));
+    },
+    'POST /v1/mcp/auth/:component/refresh': async call => {
+      const component = parameter(call, 'component', 'server name');
+      return await answer(async () => McpOAuthRefreshedSchema.parse(await subsystem.refresh(component)));
     },
     'POST /v1/mcp/auth/flows/:flowId': async call => {
       const flow = parameter(call, 'flowId', 'sign-in id');
@@ -145,8 +244,18 @@ export function sessionRoutes(subsystem: SessionMcpSubsystem): {
   readonly 'POST /v1/ferrets/:ferretId/mcp/project': RouteHandler;
   readonly 'POST /v1/ferrets/:ferretId/mcp/login': RouteHandler;
   readonly 'GET /v1/ferrets/:ferretId/mcp': RouteHandler;
+  readonly 'POST /v1/mcp/servers/preview': RouteHandler;
+  readonly 'POST /v1/mcp/servers': RouteHandler;
 } {
   return {
+    'POST /v1/mcp/servers/preview': async call => {
+      const request = await parseBody(call.request, SessionMcpPreviewRequestSchema);
+      return await answer(() => subsystem.previewMachine(request));
+    },
+    'POST /v1/mcp/servers': async call => {
+      const request = await parseBody(call.request, SessionMcpPreviewRequestSchema);
+      return await answer(() => subsystem.addMachine(request));
+    },
     'POST /v1/ferrets/:ferretId/mcp/project/preview': async call => {
       const id = ferretId(call);
       const request = await parseBody(call.request, SessionMcpPreviewRequestSchema);

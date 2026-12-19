@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { AsksApi } from '@ferretry/core-asks/contract';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { ArchiveKeeps, type ArchiveKeepSource, type FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import type { Log } from '@ferretry/kernel/contract';
@@ -34,86 +34,83 @@ const ferretsOffering = definePlugin({
 
 const id = (ferret: string) => ferret as FerretId;
 
-const asked = (asks: Pick<AsksApi, 'snapshots'>) => {
+const asked = (asks: Pick<AsksApiV2, 'find'>) => {
   const source = agendaArchiveKeeps(asks);
   if (source.kind !== 'agenda') throw new Error('Agenda contributed something other than an agenda source');
   return async (ferret: string) => await source.hasOpenItem(id(ferret));
 };
 
-/** A board as Asks returns it, with only what the rule reads (the rest of a snapshot is not consulted). */
-const board = (sessionId: string, items: number, parseErrors = 0) => ({
-  sessionId,
-  items: Array.from({ length: items }, (_, at) => ({ id: `A${at + 1}` })),
-  parseErrors,
-});
-const stub = (answer: (filter: { readonly ferret?: string }) => Promise<readonly unknown[]>) =>
-  ({ snapshots: answer }) as unknown as Pick<AsksApi, 'snapshots'>;
+/** A find that answers what the test says and records what it was asked. */
+const stub = (
+  answer: (query: {
+    readonly in?: string;
+    readonly state?: readonly string[];
+    readonly limit?: number;
+  }) => Promise<readonly unknown[]>,
+) =>
+  ({
+    find: async (query: never) => ({
+      v: 1,
+      entity: 'ask',
+      rows: await answer(query),
+      next: null,
+      version: 1,
+      indexedAt: '',
+    }),
+  }) as unknown as Pick<AsksApiV2, 'find'>;
 
-describe('AK-A Agenda answers the archive: an open item on the ferret’s own board', () => {
-  test('AK-A1 an unanswered ask keeps its ferret; a board with none, or only answered and closed asks, does not', async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'open-one', { kind: 'yesno' });
-    const answered = await raiseAsk(asks, 'f2', 'done-one');
-    await asks.close(answered, 'answered');
-    const hasOpen = asked(asks);
+describe('AK-A Agenda answers the archive: an open ask about the ferret', () => {
+  test('AK-A1 an open ask keeps its ferret; one with none, or only answered and closed asks, does not', async () => {
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'open-one', { kind: 'yesno' });
+    const answered = await raiseAsk(store, 'f2', 'done-one');
+    await store.view('f2').close(answered, { reason: 'withdrawn' }, { requestId: 'close:1' as never });
+    const hasOpen = asked(store.view('agenda'));
     expect(await hasOpen('f1')).toBe(true);
     expect(await hasOpen('f2')).toBe(false);
     expect(await hasOpen('f3')).toBe(false);
   });
 
   test('AK-A2 an open notice keeps its ferret too (today every active entry kept, notices included)', async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'heads-up', { kind: 'notice' });
-    expect(await asked(asks)('f1')).toBe(true);
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'heads-up', { kind: 'notice' });
+    expect(await asked(store.view('agenda'))('f1')).toBe(true);
   });
 
-  test('AK-A3 a parked (snoozed) item is still open, so it keeps its ferret', async () => {
-    const parked = { ...board('f1', 1), items: [{ id: 'A1', parked: { reason: 'snoozed' } }] };
-    expect(await asked(stub(async () => [parked]))('f1')).toBe(true);
+  test('AK-A3 a snoozed ask is still open, so it keeps its ferret', async () => {
+    expect(await asked(stub(async () => [{ id: 'A1', state: 'open', waiting: 'snoozed' }]))('f1')).toBe(true);
   });
 
-  test('AK-A4 no leak across ferrets: one ferret’s open ask never keeps another, and only its own board is asked', async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'mine');
-    const hasOpen = asked(asks);
+  test('AK-A4 no leak across ferrets: one ferret’s open ask never keeps another, and only its own asks are read (one row is enough)', async () => {
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'mine');
+    const hasOpen = asked(store.view('agenda'));
     expect(await hasOpen('f1')).toBe(true);
     expect(await hasOpen('f2')).toBe(false);
 
     const seen: unknown[] = [];
     await asked(
-      stub(async filter => {
-        seen.push(filter);
-        return [board('f2', 0)];
+      stub(async query => {
+        seen.push(query);
+        return [];
       }),
     )('f2');
-    expect(seen).toEqual([{ ferret: 'f2' }]);
+    expect(seen).toEqual([{ in: 'ferret:f2', state: ['open'], limit: 1 }]);
   });
 
-  test('AK-A5 an answer that is not the ferret’s own board rejects (keep live), never stands in for it', async () => {
-    // Another ferret's board with open items, and another ferret's empty board: neither is f1's answer.
-    await expect(asked(stub(async () => [board('f2', 3)]))('f1')).rejects.toThrow('no agenda board answered for f1');
-    await expect(asked(stub(async () => [board('f2', 0)]))('f1')).rejects.toThrow('no agenda board answered for f1');
-    await expect(asked(stub(async () => []))('f1')).rejects.toThrow('no agenda board answered for f1');
-  });
-
-  test('AK-A6 a board that cannot be read rejects (keep live), never answers "nothing open"', async () => {
+  test('AK-A6 a read that fails rejects (keep live), never answers "nothing open"', async () => {
     const failing = stub(async () => {
-      throw new Error('the agenda file is damaged');
+      throw new Error('the agenda store is damaged');
     });
-    await expect(asked(failing)('f1')).rejects.toThrow('the agenda file is damaged');
+    await expect(asked(failing)('f1')).rejects.toThrow('the agenda store is damaged');
   });
 
-  test('AK-A7 a board with entries that did not parse rejects (keep live) unless an open item already keeps it', async () => {
-    await expect(asked(stub(async () => [board('f1', 0, 2)]))('f1')).rejects.toThrow('could not be read');
-    expect(await asked(stub(async () => [board('f1', 1, 2)]))('f1')).toBe(true);
-  });
-
-  test('AK-A8 each ask reads the board afresh: once the ask is answered, the ferret is no longer kept', async () => {
-    const asks = new FakeAsks();
-    const ref = await raiseAsk(asks, 'f1', 'one');
-    const hasOpen = asked(asks);
+  test('AK-A8 each ask reads afresh: once the ask is closed, the ferret is no longer kept', async () => {
+    const store = new StubAsksV2Store();
+    const ref = await raiseAsk(store, 'f1', 'one');
+    const hasOpen = asked(store.view('agenda'));
     expect(await hasOpen('f1')).toBe(true);
-    await asks.close(ref, 'answered');
+    await store.view('f1').close(ref, { reason: 'withdrawn' }, { requestId: 'close:2' as never });
     expect(await hasOpen('f1')).toBe(false);
   });
 });
@@ -128,7 +125,7 @@ describe('AK-A Agenda takes session.archive-keeps through Ferrets’ contract on
   });
 
   test('AK-A10 a real boot contributes ONE agenda source under Agenda’s id, answering from Asks', async () => {
-    const asks = new FakeAsks();
+    const asks = new StubAsksV2Store();
     await raiseAsk(asks, 'f1', 'one');
     const taken: { hooks?: Record<string, unknown> } = {};
     const capturing = {
@@ -139,7 +136,10 @@ describe('AK-A Agenda takes session.archive-keeps through Ferrets’ contract on
         return half;
       },
     } as typeof agenda;
-    const host = await testHost({ plugins: [capturing], fakes: { asks, ferrets: new FakeFerrets() } });
+    const host = await testHost({
+      plugins: [capturing],
+      fakes: { asks: asks.view('agenda'), ferrets: new FakeFerrets() },
+    });
     try {
       const contribute = taken.hooks?.['session.archive-keeps'] as () => readonly {
         readonly id: string;

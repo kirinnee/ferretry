@@ -1,0 +1,183 @@
+{
+  "A": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [
+        52203, 52272, 52272, 52272, 52272, 52472, 52472, 52472, 52472, 52472, 52473, 52473, 52473, 52473, 52473
+      ],
+      "failures": []
+    },
+    "chatOpen": {
+      "kind": "ms",
+      "values": [
+        14527.363166, 17721.365717, 16204.571905999997, 17793.203367999988, 14364.862225999997, 23376.54918000003,
+        13348.77903399989, 16290.852863999899, 19866.834803000093, 14484.30798199994
+      ],
+      "failures": []
+    },
+    "sendShown": {
+      "kind": "ms",
+      "values": [32445.599999904633, 66179.30000019073, 32583.599999904633],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded.", "run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendGone": {
+      "kind": "ms",
+      "values": [0, 0, 0],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded.", "run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendSettle": {
+      "kind": "ms",
+      "values": [32445.599999904633, 66179.30000019073, 32583.599999904633],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded.", "run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendLabels": {
+      "kind": "text",
+      "values": ["Delivered", "Delivered", "Delivered"],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded.", "run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendDaemon": {
+      "kind": "text",
+      "values": ["daemon held it 1×", "daemon held it 1×", "daemon held it 1×"],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded.", "run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendBoxEmpty": {
+      "kind": "ms",
+      "values": [22106.400000095367, 61114.40000009537, 29246.599999904633],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded.", "run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "blackoutScreen": {
+      "kind": "text",
+      "values": [
+        "button \"Sending…\"; box still holds the words; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Sending…\"; box still holds the words; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Sending…\"; box still holds the words; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Sending…\"; box still holds the words; status lines: Slow connection: saving data. Text first, voice on this phone.Change"
+      ],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "blackoutShown": {
+      "kind": "ms",
+      "values": [39747.90000009537, 45941, 44723.800000190735, 53845.90000009537],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "blackoutFirstLabel": {
+      "kind": "ms",
+      "values": [39747.90000009537, 45941, 44723.800000190735, 53845.90000009537],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "blackoutLabels": {
+      "kind": "text",
+      "values": ["Delivered", "Delivered", "Delivered", "Delivered"],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "blackoutSettle": {
+      "kind": "ms",
+      "values": [9969.87100309541, 16179.292825000011, 14936.750394190778, 24107.69558709534],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "blackoutDaemon": {
+      "kind": "text",
+      "values": ["daemon held it 1×", "daemon held it 1×", "daemon held it 1×", "daemon held it 1×"],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "chatOpenRead": {
+      "kind": "ms",
+      "values": [
+        22117.307337000035, 10295.625599999912, 11858.901226000162, 13985.313372999895, 18614.365752999904,
+        13464.624096999876, 20405.265768999932, 13541.00233300007, 13588.362596000079, 11814.368568999926
+      ],
+      "failures": []
+    },
+    "reply200": {
+      "kind": "ms",
+      "values": [49948, 56673, 29752, 40668, 39073],
+      "failures": []
+    },
+    "reply200Down": {
+      "kind": "bytes",
+      "values": [549794, 934154, 460543, 542726, 518824],
+      "failures": []
+    },
+    "reply200Up": {
+      "kind": "bytes",
+      "values": [5653, 6434, 10333, 5379, 5028],
+      "failures": []
+    },
+    "reply4k": {
+      "kind": "ms",
+      "values": [3360, 6188, 6134, 7313, 5717],
+      "failures": []
+    },
+    "reply4kDown": {
+      "kind": "bytes",
+      "values": [59278, 59362, 69548, 61976, 61507],
+      "failures": []
+    },
+    "reply4kUp": {
+      "kind": "bytes",
+      "values": [2629, 2830, 9297, 3773, 2655],
+      "failures": []
+    },
+    "turnFirst": {
+      "kind": "ms",
+      "values": [5106, 5950, 5836, 6496, 3985],
+      "failures": []
+    },
+    "turnLast": {
+      "kind": "ms",
+      "values": [6545, 7229, 5617, 3616, 10406],
+      "failures": []
+    },
+    "turnDown": {
+      "kind": "bytes",
+      "values": [338610, 274335, 335625, 271834, 332024],
+      "failures": []
+    },
+    "turnUp": {
+      "kind": "bytes",
+      "values": [12703, 12440, 13077, 10515, 13614],
+      "failures": []
+    },
+    "reply40k": {
+      "kind": "ms",
+      "values": [8864, 11780, 10283, 5773, 8274],
+      "failures": []
+    },
+    "reply40kDown": {
+      "kind": "bytes",
+      "values": [112038, 112394, 114848, 114388, 111470],
+      "failures": []
+    },
+    "reply40kUp": {
+      "kind": "bytes",
+      "values": [2917, 3591, 3839, 2735, 2705],
+      "failures": []
+    },
+    "resumeMissed": {
+      "kind": "bytes",
+      "values": [23390, 23390, 23390, 23390, 23390],
+      "failures": []
+    },
+    "resumeShown": {
+      "kind": "ms",
+      "values": [8038, 19025, 13938, 16478, 11136],
+      "failures": []
+    },
+    "resumeBytes": {
+      "kind": "bytes",
+      "values": [75909, 79983, 74627, 81015, 74639],
+      "failures": []
+    },
+    "resumeRatio": {
+      "kind": "text",
+      "values": [
+        "3.2× the missed records",
+        "3.4× the missed records",
+        "3.2× the missed records",
+        "3.5× the missed records",
+        "3.2× the missed records"
+      ],
+      "failures": []
+    }
+  }
+}

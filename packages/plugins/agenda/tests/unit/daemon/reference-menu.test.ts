@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { type Log } from '@ferretry/kernel/contract';
 import { HookEngine } from '@ferretry/kernel/host';
@@ -38,76 +38,79 @@ const conversationOffering = definePlugin({
   hooks: { offers: [{ hook: ReferenceCatalog }] },
 });
 
+/** A find that answers what the test says and records what it was asked. */
+const finding = (rows: readonly unknown[], seen: unknown[] = []) =>
+  ({
+    find: async (query: unknown) => {
+      seen.push(query);
+      return { v: 1, entity: 'ask', rows, next: null, version: 1, indexedAt: '' };
+    },
+  }) as unknown as Pick<AsksApiV2, 'find'>;
+
 describe('the `!` reference menu (reference.catalog)', () => {
-  test("offers one ferret's open asks: id, subject, source, in its board's order", async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'one', { subject: 'Choose a colour' });
-    await raiseAsk(asks, 'f1', 'two', { subject: 'Ship the badge?' });
-    await raiseAsk(asks, 'f2', 'three', { subject: 'Not yours' });
-    const entries = await new AgendaReferenceMenu(asks).entries(ask('f1'));
-    expect(entries).toEqual([
-      { token: 'A1', label: 'Choose a colour', detail: 'question' },
-      { token: 'A2', label: 'Ship the badge?', detail: 'question' },
+  test("offers one ferret's open asks: machine id, title, kind", async () => {
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'one', { title: 'Choose a colour' });
+    await raiseAsk(store, 'f1', 'two', { title: 'Ship the badge?', kind: 'yesno' });
+    await raiseAsk(store, 'f2', 'three', { title: 'Not yours' });
+    const entries = await new AgendaReferenceMenu(store.view('agenda')).entries(ask('f1'));
+    expect(entries.map(entry => [entry.label, entry.detail])).toEqual([
+      ['Ship the badge?', 'yesno'],
+      ['Choose a colour', 'task'],
     ]);
+    expect(entries.every(entry => /^A[1-9][0-9]*$/u.test(entry.token))).toBe(true);
     for (const entry of entries) expect(ReferenceCatalogEntrySchema.safeParse(entry).success).toBe(true);
   });
 
-  test('a ferret with no board, or an empty one, offers nothing', async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'one');
-    expect(await new AgendaReferenceMenu(asks).entries(ask('nobody'))).toEqual([]);
+  test('a ferret with no asks offers nothing', async () => {
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'one');
+    expect(await new AgendaReferenceMenu(store.view('agenda')).entries(ask('nobody'))).toEqual([]);
   });
 
-  test('a resolved ask is not offered, and no row is marked closed', async () => {
-    const asks = new FakeAsks();
-    const done = await raiseAsk(asks, 'f1', 'one', { subject: 'Done already' });
-    await raiseAsk(asks, 'f1', 'two', { subject: 'Still open' });
-    await asks.close(done, 'resolved' as never);
-    const entries = await new AgendaReferenceMenu(asks).entries(ask('f1'));
+  test('a closed ask is not offered', async () => {
+    const store = new StubAsksV2Store();
+    const done = await raiseAsk(store, 'f1', 'one', { title: 'Done already' });
+    await raiseAsk(store, 'f1', 'two', { title: 'Still open' });
+    await store.view('f1').close(done, { reason: 'withdrawn' }, { requestId: 'close:1' as never });
+    const entries = await new AgendaReferenceMenu(store.view('agenda')).entries(ask('f1'));
     expect(entries.map(entry => entry.label)).toEqual(['Still open']);
     expect(entries.some(entry => entry.closed !== undefined)).toBe(false);
   });
 
-  test('the query narrows by id, subject or source, ignoring case', async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'one', { subject: 'Choose a colour' });
-    await raiseAsk(asks, 'f1', 'two', { subject: 'Ship the badge?' });
-    const menu = new AgendaReferenceMenu(asks);
+  test('the query narrows by id, title or kind, ignoring case', async () => {
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'one', { title: 'Choose a colour' });
+    const two = await raiseAsk(store, 'f1', 'two', { title: 'Ship the badge?', kind: 'yesno' });
+    const menu = new AgendaReferenceMenu(store.view('agenda'));
     const labels = async (query: string) => (await menu.entries(ask('f1', query))).map(entry => entry.label);
     expect(await labels('COLOUR')).toEqual(['Choose a colour']);
-    expect(await labels('a2')).toEqual(['Ship the badge?']);
-    expect(await labels('question')).toEqual(['Choose a colour', 'Ship the badge?']);
+    expect(await labels(String(two).toLowerCase())).toContain('Ship the badge?');
+    expect(await labels('yesno')).toEqual(['Ship the badge?']);
     expect(await labels('nothing like it')).toEqual([]);
     expect(await labels('  ')).toHaveLength(2);
   });
 
-  test('is bounded by the prefix limit, and a long subject is cut to the entry bound', async () => {
-    const items = Array.from({ length: REFERENCE_CATALOG_MAX_ENTRIES + 20 }, (_, index) => ({
+  test('is bounded by the prefix limit, and a long title is cut to the entry bound', async () => {
+    const rows = Array.from({ length: REFERENCE_CATALOG_MAX_ENTRIES + 20 }, (_, index) => ({
       id: `A${index + 1}`,
-      subject: index === 0 ? 'x'.repeat(400) : `ask ${index + 1}`,
-      source: 'agent-raised',
+      title: index === 0 ? 'x'.repeat(400) : `ask ${index + 1}`,
+      type: 'task',
     }));
-    const asks = { snapshots: async () => [{ items }] } as unknown as Pick<AsksApi, 'snapshots'>;
-    const entries = await new AgendaReferenceMenu(asks).entries(ask('f1'));
+    const entries = await new AgendaReferenceMenu(finding(rows)).entries(ask('f1'));
     expect(entries).toHaveLength(referenceCatalogLimit('^'));
     expect(entries[0]?.label.length).toBeLessThanOrEqual(256);
     for (const entry of entries) expect(ReferenceCatalogEntrySchema.safeParse(entry).success).toBe(true);
   });
 
-  test("asks the ferret's own board only, never the others", async () => {
+  test("asks one page of the ferret's own open asks only, never the others", async () => {
     const seen: unknown[] = [];
-    const asks = {
-      snapshots: async (filter: unknown) => {
-        seen.push(filter);
-        return [];
-      },
-    } as unknown as Pick<AsksApi, 'snapshots'>;
-    await new AgendaReferenceMenu(asks).entries(ask('f1'));
-    expect(seen).toEqual([{ ferret: 'f1' }]);
+    await new AgendaReferenceMenu(finding([], seen)).entries(ask('f1'));
+    expect(seen).toEqual([{ in: 'ferret:f1', state: ['open'], limit: referenceCatalogLimit('^') }]);
   });
 
   test('declares the demand Agenda’s own direct read of the same asks declares: none', () => {
-    const menu = new AgendaReferenceMenu(new FakeAsks());
+    const menu = new AgendaReferenceMenu(finding([]));
     expect((menu as { demand?: unknown }).demand).toBeUndefined();
     // GET /v1/agenda/open is every ferret's open asks, the roll-up of what this menu lists for one ferret; the
     // per-ferret read (Asks') declares no capability either — the board is gated by who acts (docs/grants.md).
@@ -117,12 +120,9 @@ describe('the `!` reference menu (reference.catalog)', () => {
     expect(direct[0]?.minimum).toBe('operator');
   });
 
-  test('leaks no token, secret or digest: only id, subject and source reach an entry', async () => {
-    const items = [
-      { id: 'A1', subject: 'Pick', source: 'task', sourceRef: 'ask:x:y', why: 'w', token: 'TOKEN', digest: 'D' },
-    ];
-    const asks = { snapshots: async () => [{ items }] } as unknown as Pick<AsksApi, 'snapshots'>;
-    const [entry] = await new AgendaReferenceMenu(asks).entries(ask('f1'));
+  test('leaks no token, secret or digest: only id, title and kind reach an entry', async () => {
+    const rows = [{ id: 'A1', title: 'Pick', type: 'task', summary: 'w', token: 'TOKEN', digest: 'D' }];
+    const [entry] = await new AgendaReferenceMenu(finding(rows)).entries(ask('f1'));
     expect(Object.keys(entry ?? {}).sort()).toEqual(['detail', 'label', 'token']);
   });
 });
@@ -146,9 +146,12 @@ describe('Agenda takes the `^` menu with Conversation as an optional use', () =>
   });
 
   test('with Conversation absent, Agenda boots, keeps its ports and nothing asks it', async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'one');
-    const host = await testHost({ plugins: [agenda], fakes: { asks, ferrets: new FakeFerrets() } });
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'one');
+    const host = await testHost({
+      plugins: [agenda],
+      fakes: { asks: store.view('agenda'), ferrets: new FakeFerrets() },
+    });
     try {
       expect(host.provided(manifest.provides!.agenda!)).toBeDefined();
       const { refusals, engine } = HookEngine.plan([manifest], silent, never);

@@ -41,6 +41,8 @@ import type { PointerAct } from './pointer-acts.ts';
 export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPort {
   /** Resolves with an exit code when the driver dies on its own. Never rejects. */
   readonly unexpectedExit: Promise<number>;
+  /** Synchronous notification when Chrome closes a page, independent of any request or snapshot. */
+  onPageClosed?(listener: (pageId: string) => void): void;
   /** Where this browser sends its traffic, when the owner chose a proxy: the address, never a credential. */
   readonly proxy?: BrowserProxyStatus;
   navigate(pageId: string, url: string): Promise<BrowserPageActed>;

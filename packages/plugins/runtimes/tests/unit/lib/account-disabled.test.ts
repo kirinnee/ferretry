@@ -11,6 +11,7 @@ import {
 import { binaryNameOf, runtimeDisable, switchedOff } from '../../../daemon/lib/account/disabled-runtime.ts';
 import { EMPTY_RUNTIME_IDS } from '../../../daemon/lib/account/ids.ts';
 import { materialiseFleet } from '../../../daemon/lib/account/materialise.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
 import { type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { FleetLayout } from '../../../daemon/lib/provisioning.ts';
 
@@ -87,17 +88,15 @@ const modelOf = (disabled?: { login?: object; first?: object; second?: object })
       'claude-a': {
         credential: 'claude-work',
         profile: 'default',
-        agent: true,
         ...(disabled?.first ? { disabled: disabled.first } : {}),
       },
-      'claude-b': { credential: 'claude-home', profile: 'default', agent: true },
+      'claude-b': { credential: 'claude-home', profile: 'default' },
       'claude-c': {
         credential: 'claude-home',
         profile: 'default',
-        agent: true,
         ...(disabled?.second ? { disabled: disabled.second } : {}),
       },
-      'codex-a': { credential: 'codex-work', profile: 'default', agent: true },
+      'codex-a': { credential: 'codex-work', profile: 'default' },
     },
   } satisfies AccountModelDocument);
 
@@ -161,7 +160,7 @@ const LAYOUT: FleetLayout = {
   homesDirectory: '/fy/fleet/homes',
   assetsDirectory: '/fy/fleet/assets',
   manifestPath: '/fy/fleet/manifest.json',
-  defaultHomeDirectories: { claude: '/home/person/.claude', codex: '/home/person/.codex' },
+  defaultHomeDirectories: ['/home/person/.claude', '/home/person/.codex'],
 };
 
 describe('materialiseFleet with a switch off', () => {
@@ -182,6 +181,7 @@ describe('materialiseFleet with a switch off', () => {
       fyCommand: '/opt/ferretry/bin/fy',
       hostCodexHome: '/home/person/.codex',
       acceptsAutoPermissionMode: true,
+      kits: REAL_KITS,
       // cifix-runtime-held: a Ferretry login with no store from Logins is unreachable, so its runtimes publish unavailable
       // on that ground alone; Logins names both stores here so only the SWITCH decides availability in these cases.
       loginStores: [

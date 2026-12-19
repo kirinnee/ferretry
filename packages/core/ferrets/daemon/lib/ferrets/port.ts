@@ -1,5 +1,5 @@
 import { ApiError } from '@ferretry/kernel/contract';
-import { err, type Result } from '@ferretry/std';
+import { err, ok, type Result } from '@ferretry/std';
 import {
   LaunchOriginSchema,
   type FerretId,
@@ -7,17 +7,44 @@ import {
   type FerretsApi,
   type FerretSummary,
   type MoveFailure,
+  type StartCall,
   type StartFailure,
   type StartRequest,
 } from '../../../contract/index.ts';
+import type { CauseActor } from '../../../contract/causes.ts';
 import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
+import { InstallReadings } from './install-readings.ts';
 import type { FerretsService } from './service.ts';
+import type { StartGate } from './start-gate.ts';
+
+/**
+ * One install cache per service, shared by every consumer's port: a consumer's port is built per plugin, but what `discover()`
+ * said is one fact of this machine. Held weakly, so it lives exactly as long as the service.
+ */
+const installReadings = new WeakMap<FerretsService, InstallReadings>();
+function readingsOf(service: FerretsService): InstallReadings {
+  const held = installReadings.get(service);
+  if (held !== undefined) return held;
+  const { ports } = service.core;
+  const made = new InstallReadings({
+    keys: () => ports.harnessKeys(),
+    harness: key => ports.harness(key),
+    now: () => Date.parse(ports.now()),
+    ...(ports.after === undefined ? {} : { after: ports.after.bind(ports) }),
+  });
+  installReadings.set(service, made);
+  return made;
+}
 
 /** The plugin that may speak as Ferretry's Warden through this port. */
 const WARDEN_PLUGIN = 'warden';
 /** The plugin that copies a kept conversation into a harness's pool, so the only one that may ask for it. */
 const CONVERSATION_PLUGIN = 'conversation';
 const MAILBOX_PLUGIN = 'mailbox';
+/** The plugin that decides a login ended, and so the only one that may mark ferrets `login_ended`. */
+const LOGINS_PLUGIN = 'logins';
+/** The plugin that owns project folders, and so the only one that tells Ferrets a folder moved. */
+const PROJECTS_PLUGIN = 'projects';
 /** The plugin that owns runtimes, and so the only one that tells Ferrets one was renamed. */
 const RUNTIMES_PLUGIN = 'runtimes';
 
@@ -36,6 +63,7 @@ const START_BY_PLUGIN: Readonly<Partial<Record<StartRequest['by'], string>>> = {
   warden: WARDEN_PLUGIN,
   pack: 'packs',
   board: 'board',
+  loop: 'loops',
 };
 
 /**
@@ -73,13 +101,18 @@ async function inWardenTree(service: FerretsService, ferret: FerretId): Promise<
   }
 }
 
+const RESERVATIONS_OFF = { code: 'failed', reason: 'this daemon keeps no start reservations' } as const;
+/** Who asked, for the reservations: a request id is a namespace per plugin, whatever the plugin passes. */
+const principalOf = (consumer: string): string => `plugin:${consumer}`;
+const REQUEST_ID_REUSED = 'this request id already started a different ferret';
+
 /**
  * What one plugin holds under `ferrets`: an explicit object naming each member of {@link FerretsApi}, each forwarding
  * only the parameters the port declares, built for that consumer (`perNeeder`) from its manifest id. The id is the
  * kernel's, so what a consumer CLAIMS about who acts is checked against who it is:
  *
  * - `resume` / `move` with `actor: 'warden'` (or a move `movedBy: 'warden'`), and a start `by: 'warden'`, only from the
- *   Warden; a start `by: 'pack'` only from Packs and `by: 'board'` only from Board. Refused with a sentence, nothing
+ *   Warden; a start `by: 'pack'` only from Packs, `by: 'board'` only from Board and `by: 'loop'` only from the loops plugin. Refused with a sentence, nothing
  *   resumed, moved or started.
  * - a consumer's `label` and `parent` are both checked: a start under the Warden's own label (`options.label`), and a
  *   start whose `parent` is in the Warden's tree (a parent in it gives the new ferret its lineage and so its label),
@@ -105,7 +138,8 @@ async function inWardenTree(service: FerretsService, ferret: FerretId): Promise<
  * `replaceLiveTerminal`. `markStalled` is the Warden's alone. `effectiveLimits` is served: it
  * answers `limits.yaml` as in effect, read fresh on every call.
  */
-export function ferretsPort(service: FerretsService, consumer: string): FerretsApi {
+export function ferretsPort(service: FerretsService, consumer: string, gate?: StartGate): FerretsApi {
+  const principal = principalOf(consumer);
   const warden = consumer === WARDEN_PLUGIN;
   const refused = (reason: string): Result<never, { readonly code: 'refused'; readonly reason: string }> =>
     err({ code: 'refused', reason });
@@ -114,9 +148,18 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
     get: ferret => service.get(ferret),
     resolve: reference => service.resolve(reference),
     list: filter => service.list(filter),
+    rosterComplete: () => service.rosterComplete(),
     mayTouch: (caller, target) => service.mayTouch(caller, target),
     children: ferret => service.children(ferret),
     harnesses: () => service.harnesses(),
+    harnessFacts: key => service.harnessFacts(key),
+    harnessRuntime: key => service.harnessRuntime(key),
+    harnessInstall: key => {
+      const harness = service.core.ports.harness(key);
+      if (harness === undefined) return undefined;
+      const install = readingsOf(service).read(key);
+      return { accepts: [...harness.accepts], ...(install === undefined ? {} : { install }) };
+    },
     importConversation: async (harness, input) => {
       if (consumer !== CONVERSATION_PLUGIN)
         throw new ApiError(403, 'only the Conversation plugin copies a conversation into a harness pool', 'forbidden');
@@ -125,7 +168,7 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       return await service.importConversation(harness, { id, source });
     },
     historySources: async () => await service.historySources(),
-    start: async (asked, askedOrigin): Promise<Result<FerretId, StartFailure>> => {
+    start: async (asked, askedOrigin, askedCall?: StartCall): Promise<Result<FerretId, StartFailure>> => {
       // Fail closed: a launch whose origin was not stated (a plugin's cast) is refused, never taken as a person's. The
       // origin is read ONCE into a fresh object, as the request is.
       const stated = LaunchOriginSchema.safeParse(askedOrigin);
@@ -155,9 +198,32 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       // Every start admitted here for a consumer other than the Warden is told to the service as outside the Warden's
       // tree, so the spawn stamp refuses if lineage resolves true after all (the checks above and the stamp read the
       // ancestry separately, and a resume of the parent can strengthen its stamp in between).
-      return await service.start(request, origin, warden ? undefined : { notInWardenTree: true });
+      const admission = warden ? undefined : { notInWardenTree: true as const };
+      if (askedCall === undefined) return await service.start(request, origin, admission);
+      // Read once, as the request is. With a request id the start is RESERVED, one at a time per id, and a replay adopts.
+      const { requestId, digest } = askedCall;
+      if (gate === undefined) return err(RESERVATIONS_OFF);
+      const gated = await gate.start(
+        request,
+        origin,
+        { principal, requestId, ...(digest === undefined ? {} : { digest }) },
+        admission,
+      );
+      if (gated.ok) return ok(gated.value.ferret);
+      return err(gated.error.code === 'digest-mismatch' ? { code: 'refused', reason: REQUEST_ID_REUSED } : gated.error);
     },
-    stop: (ferret, how, reason) => service.stop(ferret, how, reason),
+    reserve: async (requestId, digest) =>
+      gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(principal, requestId, digest),
+    // Who stops is the consumer's own id, never what it claims: only a person's stop is the owner's, so a plugin's never
+    // sticks as one.
+    stop: (ferret, how, reason) =>
+      service.stop(
+        ferret,
+        how,
+        reason,
+        { kind: 'stopped' },
+        warden ? { kind: 'warden' } : { kind: 'plugin', id: consumer },
+      ),
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.
       const stated = LaunchOriginSchema.safeParse(options.origin);
@@ -170,10 +236,19 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       // Stopping a live pane is the Warden's remedy alone; `false` asks for nothing, so it is not forwarded.
       const replaceLive = options.replaceLiveTerminal === true;
       if (replaceLive && !warden) return refused(NOT_THE_WARDEN_REPLACE);
+      // Who the revive's cause names is decided HERE, from the consumer: the origin and the actor a plugin states are what it
+      // says it acts for, so neither can make it the owner. The Warden is the Warden; only the Mailbox carries a person's own
+      // words, and a queued delivery is not that person's act of the moment; every other consumer is itself.
+      const causeActor: CauseActor = warden
+        ? { kind: 'warden' }
+        : consumer === MAILBOX_PLUGIN && origin.kind === 'person' && options.queued !== true
+          ? { kind: 'owner' }
+          : { kind: 'plugin', id: consumer };
       // Only what the port declares: automated recovery, the turn author's attribution, who must be told what the
       // resume decided, and who must be told what it typed for the message.
       const forwarded = {
         origin,
+        causeActor,
         ...(replaceLive ? { replaceLiveTerminal: true } : {}),
         ...(options.automatic === true ? { automatic: true } : {}),
         ...(actor === 'warden' || actor === 'peer' ? { actor } : {}),
@@ -198,10 +273,25 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       if (!warden) throw new ApiError(403, 'only the Warden marks a ferret stalled', 'forbidden');
       return await service.markStalled(ferret, stalled);
     },
+    // Logins' alone: every live ferret on the login is marked `login_ended` (or put back), keyed by login id + sign-in number.
+    markLoginEnded: async (loginId, signIn, reason) => {
+      if (consumer !== LOGINS_PLUGIN) throw new ApiError(403, 'only Logins marks a login ended', 'forbidden');
+      await service.loginEnded.markLoginEnded(loginId, signIn, reason);
+    },
+    markLoginRestored: async (loginId, signIn) => {
+      if (consumer !== LOGINS_PLUGIN) throw new ApiError(403, 'only Logins marks a login restored', 'forbidden');
+      await service.loginEnded.markLoginRestored(loginId, signIn);
+    },
     workFolder: ferret => service.workFolder(ferret),
+    workBranch: ferret => service.workBranch(ferret),
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),
     managedWorktrees: () => service.managedWorktrees(),
+    relocateWorktrees: async (from, to) => {
+      if (consumer !== PROJECTS_PLUGIN)
+        throw new ApiError(403, 'only Projects relocates worktree records', 'forbidden');
+      await service.relocateWorktrees(from, to);
+    },
     systemCallsign: async prefix => {
       if (CALLSIGN_PREFIX_OF[consumer] !== prefix)
         // A fixed sentence: the prefix is the caller's own text and is never quoted back.
@@ -217,6 +307,7 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
     setCompactAt: (ferret, value, caller) => service.setCompactAt(ferret, value, caller),
     lastSnapshot: (ferret, caller) => service.lastSnapshot(ferret, caller),
     runtimeRecords: () => service.runtimeRecords(),
+    adoptTitle: (ferret, title) => service.adoptTitle(ferret, title),
     repointRuntime: async rename => {
       // Rewrites ferrets' records: Runtimes' alone, as the rename it is told of is its own.
       if (consumer !== RUNTIMES_PLUGIN)

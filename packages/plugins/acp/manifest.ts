@@ -1,0 +1,29 @@
+import { definePlugin } from '@ferretry/kernel/manifest';
+import { Runners } from '@ferretry/core-ferrets/contract';
+import { PlacementPort } from '@ferretry/plugin-terminals/contract';
+import { ACP, ACP_CHILDREN, ACP_HIGH_SEQ, ACP_PENDING, ACP_TRANSCRIPTS, AcpPort } from './contract/index.ts';
+
+/**
+ * The ACP runner (`runners:acp`): one stdio JSON-RPC agent child per ferret and no pane. It is a runner like Terminals', so a
+ * ferret's record names it (`runner: 'acp'`) and Ferrets reaches it by that record. It opens no port and starts only what a
+ * harness's command names, through `env`; what that command may contain is the runner's own closed guard (`daemon/lib/argv.ts`, an allowlist of exact launch shapes).
+ */
+export default definePlugin({
+  id: ACP,
+  title: 'ACP runner',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  chatSet: true,
+  kinds: ['runner'],
+  /** Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md). */
+  uses: { placement: PlacementPort },
+  provides: { acp: AcpPort },
+  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN, ACP_HIGH_SEQ] },
+  hooks: { takes: [{ hook: Runners, key: ACP }] },
+  /**
+   * `env` starts the agent. The rest are what Terminals' Placement wraps it in (docs/ferret-limits.md): `systemd-run` (a scope in the ferret's
+   * slice) and `ionice` on Linux, `taskpolicy` and `nice` on macOS. The runner composes none of them: it execs the argv Placement answers.
+   */
+  permissions: { spawn: ['env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'], network: [], secrets: [] },
+});

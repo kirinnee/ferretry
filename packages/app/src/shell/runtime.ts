@@ -1,5 +1,11 @@
-import { browserActivation, type ClientOrigin, DaemonClient, type ShellPluginClient } from '../client/daemon-client.ts';
-import { type Standing, wholeDaemonWhy } from '../client/inventory.ts';
+import {
+  browserActivation,
+  type ClientOrigin,
+  DaemonClient,
+  type RefusedWhy,
+  type ShellPluginClient,
+} from '../client/daemon-client.ts';
+import { saidNothing, type Standing, standings, wholeDaemonWhy } from '../client/inventory.ts';
 import {
   blockedLine,
   DEVICE_NOT_ACCEPTED_SENTENCE,
@@ -11,14 +17,17 @@ import {
 } from '../client/sentences.ts';
 import type { DaemonTransport } from '../client/transport.ts';
 import { type DaemonList, daemonTitle, type PairedDaemon } from '../daemons/daemon-list.ts';
+import { BUILD_TIME, type TestInstanceKind } from '@ferretry/kernel/contract';
 import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
+import type { HeldStores } from '../storage/held-store.ts';
 import { ShapeMemory } from './shape-memory.ts';
 import type { PluginReach } from './plugin-identity.tsx';
 import type { Authority, Axis, CapabilityName, ViewPlace } from './view-place.tsx';
 import { type BuiltHalf, HalfCache } from '../surfaces/halves.ts';
 import { indexSurfaces, type SurfaceEntry } from '../surfaces/registry.ts';
+import { hidesUi, withoutUi } from '../surfaces/simple-mode-ui.ts';
 import { DaemonLayouts } from '../layout/daemon-layout.ts';
 import { noteClientDaemon } from '../connect/daemon-of.ts';
 import type { PasskeyNeed, PasskeyProvision } from '../passkey/passkey.ts';
@@ -27,25 +36,39 @@ import {
   type DaemonlessScreenProps,
   type DevicePanelSlot,
   type NavBadge,
+  type NavShortcutsSource,
   type RegisteredBackgroundView,
   type RegisteredDeviceView,
   type RegisteredDevicePanel,
+  type RegisteredIndicator,
   type RegisteredNavBadge,
   registeredBackgroundViews,
   registeredLinkProvider,
   registeredDevicePanels,
   registeredNavBadges,
+  registeredNavShortcuts,
   registeredDeviceViews,
+  registeredIndicators,
   registeredForgets,
+  registeredRefuseds,
   registeredFragments,
   registeredNotificationOpened,
 } from '../connect/provides.ts';
 import { type AddressBrowser, AddressTaker, type HoldClock, REAL_CLOCK } from '../router/address.ts';
 import { viewsOf } from '../layout/engine.ts';
+import { startNoWaitSync } from '../release/no-wait-sync.ts';
 import { HandOffs } from './hand-off.ts';
 import type { NotificationOpenInbox } from '../worker/notification-open.ts';
 import type { LinkProvision } from '../ui/external-link.tsx';
 import type { View } from '../surfaces/halves.ts';
+import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '../loading/claims.ts';
+import { IndexedDbHalfStore } from '../loading/half-store.ts';
+import { LoadingHub } from '../loading/hub.ts';
+import { verifyPluginList } from '../loading/plugin-list.ts';
+import type { HalfBytesCache } from '../loading/resolver.ts';
+import { WebCryptoRelayCrypto } from '../session/webcrypto.ts';
+import { toHex } from '../loading/hex.ts';
+import type { RelayCrypto } from '../session/wire/crypto.ts';
 
 /**
  * THE SHELL'S RUNTIME: one generated client per paired daemon, started on first use; the halves built against it;
@@ -62,8 +85,17 @@ export type TransportFactory = (daemon: PairedDaemon) => Promise<DaemonTransport
 /** How long after a navigation the new page's reads are its own, never the click's (the activation lasts ~5 s). */
 const NAVIGATION_GRACE_MS = 5_000;
 
+/** How this app's build stands against one machine's: the compare's answer, and whether either side has a stamp. */
+export interface BuildStanding {
+  readonly remedy: Remedy;
+  /** Neither side carries a build stamp, so `remedy` cannot say which is older on equal versions. */
+  readonly unstamped: boolean;
+}
+
 export interface ShellRuntimeOptions {
   readonly appVersion: string;
+  /** The commit time this app was built from: this build's own `BUILD_TIME` unless a suite stands in another. */
+  readonly appBuild?: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly daemons: DaemonList;
   readonly connect: TransportFactory;
@@ -106,6 +138,18 @@ export interface ShellRuntimeOptions {
    * behind (`shell/shape-memory.ts` says what is and is never kept). Absent, it lives in the daemon list's own store.
    */
   readonly shape?: ShapeMemory;
+  /**
+   * The device's sealed store of held reads, one per daemon (`storage/held-store.ts`). It is wiped when the machine is
+   * unpaired or re-paired, when it refuses this device or is not the daemon paired, and when a plugin's standing there
+   * changes. Absent (no IndexedDB), every held read lives in memory for the page alone.
+   */
+  readonly held?: HeldStores | null;
+  /**
+   * Where a client half fetched from a daemon is kept, and the crypto its signed plugin list is verified with
+   * (`loading/`). Absent, this browser's IndexedDB keeps them (nothing is kept where it is refused) and the platform's
+   * WebCrypto verifies.
+   */
+  readonly loading?: { readonly cache?: HalfBytesCache; readonly crypto?: RelayCrypto };
 }
 
 const UNKNOWN: Authority = Object.freeze({ kind: 'unknown' });
@@ -116,7 +160,7 @@ type Connection =
   | { readonly kind: 'connecting' }
   | { readonly kind: 'unreachable' }
   /** A session ended with `4403` here: not dialled again by this page; the pairing and its key are untouched (S12). */
-  | { readonly kind: 'refused' }
+  | { readonly kind: 'refused'; readonly replaced?: true }
   | { readonly kind: 'connected'; readonly client: DaemonClient; readonly transport: DaemonTransport };
 
 /** Every compiled package's standing on one daemon as one string: equal strings mean no half could now answer differently. */
@@ -131,6 +175,7 @@ function standingsKey(surfaces: readonly SurfaceEntry[], standing: (id: string) 
 
 export class ShellRuntime {
   readonly appVersion: string;
+  readonly appBuild: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly byId: ReadonlyMap<string, SurfaceEntry>;
   readonly daemons: DaemonList;
@@ -146,6 +191,7 @@ export class ShellRuntime {
   /** THE one per-daemon grants cache (S1): every authority answer reads it. */
   readonly #grants: GrantsCache;
   readonly #shape: ShapeMemory | undefined;
+  readonly #held: HeldStores | undefined;
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
   readonly #routes: ReadonlyMap<string, RouteDecl>;
   readonly #places = new Map<string, { readonly version: number; readonly place: ViewPlace }>();
@@ -162,6 +208,8 @@ export class ShellRuntime {
   readonly handOffs: HandOffs;
   /** Every plugin's device views, mounted once each at the frame root (S3). */
   readonly deviceViews: readonly RegisteredDeviceView[];
+  /** Every plugin's top-chrome indicators (the phone title bar and the side bar's top row). */
+  readonly indicators: readonly RegisteredIndicator[];
   /** Taps the worker asked this page to open, held until the router is up and routed in the app (S6). */
   readonly notificationOpens: NotificationOpenInbox | undefined;
   /** Every plugin's background views, mounted once per paired daemon where the plugin may run (S5). */
@@ -169,21 +217,32 @@ export class ShellRuntime {
   /** The device-level panels (`device.settings`, `nav`) the halves gave views for (S4). */
   readonly #devicePanels: Readonly<Record<DevicePanelSlot, ReadonlyMap<string, RegisteredDevicePanel>>>;
   readonly #navBadges: readonly RegisteredNavBadge[];
+  readonly #refuseds: ReturnType<typeof registeredRefuseds>;
   readonly #links: ReturnType<typeof registeredLinkProvider>;
   readonly #addressBrowser: AddressBrowser | undefined;
   readonly #listeners = new Set<() => void>();
   #version = 0;
+  /** Every daemon's signed plugin list, what each entry resolved to, and the wall its fetched halves run behind (`loading/`). */
+  readonly loading: LoadingHub;
 
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
+    this.#held = options.held ?? undefined;
     this.#grants = new GrantsCache(
       () => this.#changed(),
       (daemon, rows) => {
+        const connection = this.#connections.get(daemon);
+        const inventory = connection?.kind === 'connected' ? connection.client.inventory : undefined;
+        if (inventory?.kind === 'unreadable' && inventory.versionUnsupported === true) return;
         const device = this.daemons.get(daemon)?.deviceId;
         if (device !== undefined) this.#shape?.saveGrants(daemon, device, rows);
       },
     );
+    // A slow link is told to the release worker, and a link that came back is not waited for (`retryReads`).
+    startNoWaitSync(globalThis.navigator?.serviceWorker);
+    globalThis.addEventListener?.('online', () => this.retryReads());
     this.appVersion = options.appVersion;
+    this.appBuild = options.appBuild ?? BUILD_TIME;
     this.surfaces = options.surfaces;
     this.byId = indexSurfaces(options.surfaces);
     this.daemons = options.daemons;
@@ -198,6 +257,18 @@ export class ShellRuntime {
       (daemon, id) => this.standing(daemon, id),
     );
     this.layouts = new DaemonLayouts(this);
+    const sessionCrypto = options.loading?.crypto ?? new WebCryptoRelayCrypto();
+    this.loading = new LoadingHub({
+      resolver: {
+        bundled: bundledHashes(options.surfaces),
+        shipped: takenNames(options.surfaces),
+        isSecurityPath,
+        cache: options.loading?.cache ?? new IndexedDbHalfStore(globalThis.indexedDB, this.#now),
+        sha256Hex: async bytes => toHex(await sessionCrypto.sha256(bytes)),
+      },
+      verify: (daemon, body) => verifyPluginList(body, daemon, sessionCrypto),
+    });
+    this.loading.subscribe(() => this.#changed());
     const screens = viewsOf(options.surfaces).screens;
     const screenOf = (plugin: string, screen: string) => screens.get(`${plugin}.${screen}`);
     this.#addressBrowser = options.address;
@@ -205,6 +276,7 @@ export class ShellRuntime {
     this.address = new AddressTaker(registeredFragments(options.surfaces, screenOf), options.address, options.clock);
     this.handOffs = new HandOffs(screenOf, options.clock ?? REAL_CLOCK);
     this.deviceViews = registeredDeviceViews(options.surfaces);
+    this.indicators = registeredIndicators(options.surfaces);
     this.backgroundViews = registeredBackgroundViews(options.surfaces);
     this.#devicePanels = {
       'device.settings': registeredDevicePanels(options.surfaces, 'device.settings'),
@@ -215,7 +287,12 @@ export class ShellRuntime {
     this.#routes = new Map(
       options.surfaces.flatMap(entry => entry.manifest.actions?.routes ?? []).map(route => [route.key, route]),
     );
-    options.onVisible?.(() => this.#grants.refreshAll());
+    // A page that comes back to the screen re-reads its grants, and may have slept through the link coming back (a hidden
+    // tab's timers are slowed to a minute): every machine whose feed is not live is dialled now (`retryReads`).
+    options.onVisible?.(() => {
+      this.#grants.refreshAll();
+      this.retryReads();
+    });
     const forgets = registeredForgets(options.surfaces);
     // S12: once per unpair, after the device key and the paired record are gone; one plugin's failure costs only itself.
     this.daemons.onUnpaired(daemon => {
@@ -227,6 +304,7 @@ export class ShellRuntime {
         }
       }
     });
+    this.#refuseds = registeredRefuseds(options.surfaces);
     this.daemons.registerCache({ clearDaemon: daemon => this.#drop(daemon) });
     this.daemons.subscribe(() => this.#changed());
   }
@@ -302,9 +380,72 @@ export class ShellRuntime {
     return connection.client.standing(packageId);
   }
 
+  /**
+   * THE ONE ANSWER to "is this surface on" for what the owner is OFFERED (nav, settings tabs, the destination finder,
+   * device panels): the compiled surfaces minus those a daemon's inventory reports `off` (it reads the inventory; no
+   * second list). With `daemon`, that machine's say; without, a surface stays while ANY paired machine has it on. Only a
+   * positive `off` hides: unread, a different build or a refusal keeps it, so nothing blinks away while a machine
+   * answers. A deep link still reaches an off surface and says so (`blockedLine`). Opens no connection.
+   *
+   * SIMPLE MODE: a chat-set plugin that asks (`simpleModeUi: 'hidden'`) is listed WITHOUT its `ui` when every machine asked
+   * about says it runs in simple mode (`hidesUi`), so no slot, route, settings tab or panel of it is offered; the plugin
+   * itself stays listed and running (its client and shell parts are what pairing and the carriers need). Unread machines hide nothing.
+   */
+  listedSurfaces(daemon?: string): readonly SurfaceEntry[] {
+    const ids = daemon === undefined ? this.daemons.snapshot().daemons.map(paired => paired.daemon) : [daemon];
+    if (ids.length === 0) return this.surfaces;
+    const off = (machine: string, id: string): boolean => {
+      const connection = this.#connections.get(machine);
+      if (connection?.kind !== 'connected') return false;
+      const standing = connection.client.standing(id);
+      return standing.state === 'blocked' && standing.reason === 'off';
+    };
+    const hidden = (machine: string, entry: SurfaceEntry): boolean => {
+      const connection = this.#connections.get(machine);
+      return connection?.kind === 'connected' && hidesUi(entry, connection.client.inventory);
+    };
+    return this.surfaces
+      .filter(entry => ids.some(machine => !off(machine, entry.id)))
+      .map(entry => (ids.every(machine => hidden(machine, entry)) ? withoutUi(entry) : entry));
+  }
+
+  /** Whether `daemon` says it runs in simple mode and `packageId` asked to show none of its UI there (`hidesUi`): a deep link does not bring it back. */
+  uiHidden(daemon: string, packageId: string): boolean {
+    const connection = this.#connections.get(daemon);
+    const entry = this.byId.get(packageId);
+    return connection?.kind === 'connected' && entry !== undefined && hidesUi(entry, connection.client.inventory);
+  }
+
+  /** The pull request `daemon` says it is a TRY build for (`GET /v1/health`), or `undefined` when it is an ordinary daemon. */
+  tryInstanceOf(daemon: string): number | undefined {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' ? connection.client.tryInstanceFor(daemon) : undefined;
+  }
+
+  /** The kind of TEST instance `daemon` says it is (`GET /v1/health`), or `undefined` for an ordinary daemon or one not read yet. */
+  testInstanceOf(daemon: string): TestInstanceKind | undefined {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' ? connection.client.testInstanceFor(daemon) : undefined;
+  }
+
   remedy(daemon: string): Remedy {
     const connection = this.#connections.get(daemon);
-    return remedyFor(this.appVersion, connection?.kind === 'connected' ? connection.client.daemonVersion : undefined);
+    const client = connection?.kind === 'connected' ? connection.client : undefined;
+    return remedyFor(
+      { version: this.appVersion, build: this.appBuild },
+      client?.daemonVersion === undefined ? undefined : { version: client.daemonVersion, build: client.daemonBuild },
+    );
+  }
+
+  /**
+   * How this app's build stands against `daemon`'s: `remedy` is the one compare (`remedyFor`), `unstamped` says that
+   * neither side carries a build stamp (two source runs), where `remedy` cannot tell which is older.
+   */
+  buildStanding(daemon: string): BuildStanding {
+    const connection = this.#connections.get(daemon);
+    const unstamped =
+      this.appBuild === 0 && (connection?.kind === 'connected' ? connection.client.daemonBuild : undefined) === 0;
+    return { remedy: this.remedy(daemon), unstamped };
   }
 
   /** The full-screen sentence when nothing may run on this daemon, else `undefined`. */
@@ -439,6 +580,25 @@ export class ShellRuntime {
     return badges;
   }
 
+  /** Bottom-bar sources on every allowed, unlocked machine; a failed factory adds no links. */
+  navShortcuts(): readonly { readonly key: string; readonly source: NavShortcutsSource }[] {
+    const sources: { readonly key: string; readonly source: NavShortcutsSource }[] = [];
+    for (const { plugin, provide } of registeredNavShortcuts(this.surfaces)) {
+      for (const { daemon } of this.daemons.snapshot().daemons) {
+        if (this.#grants.isLocked(daemon)) continue;
+        const client = this.#halves.client(daemon, plugin, 'background');
+        if (client === undefined) continue;
+        const source = this.#hooks.get(daemon, plugin, 'nav-shortcuts', client, provide) as
+          | Partial<NavShortcutsSource>
+          | undefined;
+        if (typeof source?.subscribe === 'function' && typeof source.snapshot === 'function') {
+          sources.push({ key: `${daemon}/${plugin}`, source: source as NavShortcutsSource });
+        }
+      }
+    }
+    return sources;
+  }
+
   /**
    * What Browsers provides for one machine (`shell.links`, S7), built over Browsers' own client there once it is allowed
    * on that machine: where a link opens, and the sheet. `undefined` when no one provides it, Browsers is not allowed
@@ -457,6 +617,12 @@ export class ShellRuntime {
       typeof built.destination === 'function'
       ? (built as LinkProvision)
       : undefined;
+  }
+
+  /** The device came back online: every machine whose plugin list is unreadable asks again now, not after its backoff. */
+  retryReads(): void {
+    for (const connection of this.#connections.values())
+      if (connection.kind === 'connected') connection.client.retryNow();
   }
 
   /** The plugin that provides link behaviour (S7), or `undefined` when none does. */
@@ -626,11 +792,13 @@ export class ShellRuntime {
     const remembered = this.#shape?.read(paired.daemon, paired.deviceId) ?? {};
     const client = new DaemonClient({
       transport,
+      identity: paired.daemon,
       ...(remembered.inventory === undefined ? {} : { remembered: remembered.inventory }),
       onRead: inventory => this.#shape?.saveInventory(paired.daemon, paired.deviceId, inventory),
       surfaces: this.surfaces,
       ...(handler === undefined ? {} : { passkey: { daemon: paired, handler } }),
       learnName: name => this.daemons.learnMachine(paired.daemon, name),
+      ...(this.#held === undefined ? {} : { heldStore: this.#held.for(paired.daemon) }),
       personActing: () => this.#personActing(),
     });
     // An inventory change (start, a reconnect, `kernel.plugins-changed`) rebuilds the halves and hooks ONLY when some
@@ -642,23 +810,63 @@ export class ShellRuntime {
     client.onUnasked(() => this.#changed());
     // Seeded from what the client draws NOW (the remembered list, or unread): the first live answer that says the same
     // keeps every half and hook the first draw built, so a reload that changed nothing remounts nothing.
-    let heldStandings: string | undefined = standingsKey(this.surfaces, id => client.standing(id));
+    let drawnStandings = standingsKey(this.surfaces, id => client.standing(id));
+    // The standing the held reads were written under: the REMEMBERED list's, whether or not the client may draw from it.
+    // A plugin on another build than this app (`different`: an update on one side) is not drawn from memory, so the client
+    // seeds `unread`; that first answer is no change for what is held, or every open would wipe the store. With nothing
+    // remembered the standing is unknown, and the first answer wipes.
+    const rememberedStandings =
+      remembered.inventory === undefined ? undefined : standings(remembered.inventory, this.surfaces);
+    let heldStandings: string | undefined =
+      rememberedStandings === undefined
+        ? undefined
+        : standingsKey(this.surfaces, id => rememberedStandings.get(id) ?? { state: 'blocked', reason: 'missing' });
+    // THE DAEMON'S SIGNED PLUGIN LIST (`loading/`): read after every inventory answer (the first included, so no plugin
+    // code starts before the bootstrap read), and again when the daemon says it changed.
+    // A daemon blocked whole (a core contract this app cannot use) is asked nothing but its inventory and version: no list.
+    // Read LIVE at the loader's read boundary too, so a refresh queued before the block was learned never asks it.
+    const blockedWhole = (): boolean => {
+      const kernel = client.standing('kernel');
+      return kernel.state === 'blocked' && kernel.reason === 'core';
+    };
+    this.loading.attach(paired.daemon, {
+      mayReadList: () => !blockedWhole(),
+      readList: () => client.readPluginList(),
+      readHalf: url => client.readClientHalf(url),
+      running: ids => client.setFetched(ids),
+      port: client.fetchedPort(),
+      onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
+    });
     client.onChange(() => {
-      const standings = standingsKey(this.surfaces, id => client.standing(id));
-      if (standings !== heldStandings) {
-        heldStandings = standings;
+      if (blockedWhole()) {
+        // A daemon blocked whole is asked nothing more, and no fetched half may send a frame through it.
+        client.setFetched([]);
+      } else if (!saidNothing(client.inventory)) {
+        void this.loading.loaderOf(paired.daemon)?.refresh();
+      }
+      const live = standingsKey(this.surfaces, id => client.standing(id));
+      // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
+      // real answer is compared with the last one.
+      if (!saidNothing(client.inventory) && live !== heldStandings) {
+        heldStandings = live;
+        // What a plugin was allowed to say may have narrowed: nothing it said before is drawn again. The whole store goes.
+        void this.#held?.for(paired.daemon).wipe();
+      }
+      if (live !== drawnStandings) {
+        drawnStandings = live;
         this.#halves.clearDaemon(paired.daemon);
         this.#hooks.clearDaemon(paired.daemon);
       }
       this.#grants.refresh(paired.daemon);
       this.#changed();
     });
-    // A session ended with `4403` (S12). That close is cleartext a relay can forge, so it is NOT an unpair: nothing is
-    // removed, no key is deleted and no plugin forgets anything. This page just stops dialling the machine and says
-    // so ("Pair again"); a reload asks the daemon again. Another machine is never touched.
-    client.onRefused(() => {
+    // The version the health read learned arrives beside the list, not before it: the shell draws what it now says.
+    client.onVersion(() => this.#changed());
+    // A sealed session-end refused this device (S12). Keep the pairing and its key until the person removes it;
+    // this page stops dialling and offers "Pair again". A reload asks the daemon again.
+    client.onRefused(why => {
       const held = this.#connections.get(paired.daemon);
-      if (held?.kind === 'connected' && held.client === client) this.#refuse(paired.daemon, held);
+      if (held?.kind === 'connected' && held.client === client) this.#refuse(paired.daemon, held, why);
     });
     // The feed coming back is a re-read trigger; every change of it re-renders the views' `online`.
     client.onFeedLive(live => {
@@ -684,21 +892,38 @@ export class ShellRuntime {
   }
 
   /** Stops dialling a machine this page was refused on (`4403`), keeping its pairing; see {@link DaemonClient.onRefused}. */
-  #refuse(daemon: string, held: Extract<Connection, { kind: 'connected' }>): void {
+  #refuse(daemon: string, held: Extract<Connection, { kind: 'connected' }>, why: RefusedWhy): void {
     held.client.stop();
     held.transport.close?.();
-    this.#connections.set(daemon, { kind: 'refused' });
+    this.#connections.set(daemon, why === 'replaced' ? { kind: 'refused', replaced: true } : { kind: 'refused' });
     this.#shape?.clear(daemon);
+    // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
+    void this.#held?.for(daemon).wipe();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
+    this.loading.detach(daemon);
     this.#halves.dropDaemon(daemon);
     this.#hooks.clearDaemon(daemon);
+    // Whichever read met the refusal, every plugin hears it once: a plugin's own screen may never mount on a refused machine.
+    for (const { refused } of this.#refuseds) {
+      try {
+        void Promise.resolve(refused(daemon)).catch(() => undefined);
+      } catch {
+        // a plugin whose hook throws still leaves the others to run
+      }
+    }
     this.#changed();
   }
 
   /** Whether this page was refused on this machine (`4403`): the frame says so and offers to pair again. */
   isRefused(daemon: string): boolean {
     return this.#connections.get(daemon)?.kind === 'refused';
+  }
+
+  /** Whether this page was refused because the daemon at this address is not the one paired (the walk proved it): pair again. */
+  isReplaced(daemon: string): boolean {
+    const held = this.#connections.get(daemon);
+    return held?.kind === 'refused' && held.replaced === true;
   }
 
   #drop(daemon: string): void {
@@ -711,9 +936,12 @@ export class ShellRuntime {
     }
     this.#connections.delete(daemon);
     this.#shape?.clear(daemon);
+    // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
+    void this.#held?.forget(daemon);
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
     // The only place a daemon's clients go: a re-pair opens a new connection, so its clients are new objects.
+    this.loading.detach(daemon);
     this.#halves.dropDaemon(daemon);
     this.#hooks.clearDaemon(daemon);
     this.layouts.stop(daemon);

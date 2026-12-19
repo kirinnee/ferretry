@@ -31,7 +31,8 @@ specs, source files, or exported artifacts.** Use the document's native format a
 assets instead — a Mermaid diagram in a document is an ordinary `mermaid` fenced block, rendered by
 whatever that document's own renderer supports or left as text, never an `fy-render` block. This is
 not a convention: `scripts/validate/no-fy-render-in-docs.sh` fails the commit that puts a fence
-opener anywhere outside the two files that teach the syntax — this one and
+opener anywhere outside the **three** files that teach the syntax — this one,
+[the hypermedia teaching page](hypermedia.md) (which quotes the instruction every ferret is given) and
 [the authoring skill](../.claude/skills/fy-render-authoring/SKILL.md).
 
 ---
@@ -44,10 +45,17 @@ highlight-or-escape path, untouched.
 
 The **delimiter** may be any form CommonMark accepts — three or more backticks, three or more tildes,
 and any of those nested inside a blockquote or list item — because remark produces the same node for
-all of them and the renderer therefore treats them alike.
-`scripts/validate/no-fy-render-in-docs.sh` matches that same set, and
-`packages/pwa/tests/unit/markdown.test.tsx` pins the agreement in both directions: a form that
-renders must be a form the gate finds.
+all of them and the renderer therefore treats them alike. **Spaces or a tab may sit between the delimiter and
+the token** (CommonMark leaves them out of the info string, and the reader's opener,
+`FY_RENDER_OPENER` in `packages/plugins/conversation/app/hypermedia/fence-boundaries.ts`, takes `[ \t]*` there), so
+a spaced opener is an opener.
+`scripts/validate/no-fy-render-in-docs.sh` matches that same set, spaced form included. The gate's half is
+pinned against planted openers in
+`packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts`, each form red before the gate
+took it. The reader's half is pinned in
+`packages/plugins/conversation/tests/unit/app/hypermedia/fy-render-fence-decisions.test.tsx` for the delimiter
+forms, indents and list or quote leads it lists; **it does not test the spaced form**, which is read from the
+two sources above and not measured. A form that renders must be a form the gate finds.
 
 The body is a **header block**, a **boundary line**, then a **payload**:
 
@@ -103,8 +111,8 @@ also what it is.
 
 ### Caps
 
-Single-owned constants in `packages/protocol/src/lib/fy-render-caps.ts` (`@ferretry/protocol/fy-render-caps`);
-this table and the tests read the same numbers. The caps live in protocol — above every consumer —
+Single-owned constants in `packages/plugins/conversation/contract/fy-render-caps.ts` (Conversation's contract);
+this table and the tests read the same numbers. The caps live in the contract — above every consumer —
 because a daemon or CLI validating a saved picture reads the same numbers the reader enforces, and
 `packages/app/src/fy-render/bounds.ts` re-exports them unchanged beside the sandbox-frame limits
 that stay with the shells.
@@ -164,23 +172,42 @@ percentage on one axis cannot carry an oversized length on the other.
 
 ## Where a block renders, and where it cannot
 
-Rendering is gated by `MarkdownProps.enableFyRender`, which **defaults to `false`**. A `task` or `board` block needs one thing more: a board to read, which the surface lends as `MarkdownProps.cardEmbed`. A chat gets it from `sessionReferenceSurface` and the Inbox and a task's detail from `DaemonTaskReferences`, the same two providers that prove `&F12`; a surface that lends none leaves the block an ordinary fence. Exactly one
-production call site sets it: `ChatProse` in `packages/pwa/src/components/chat-prose.tsx`. Three
-surfaces draw through it, all of them text the owner's own ferrets (or the owner) wrote on the owner's
-daemon: an assistant's message, an agenda item, and a board task's detail (its summary, premise,
-context, brief and How to test, [board.md](board.md#how-a-task-reads)). Every other `<Markdown>`
-consumer — file previews, warden reports, and the composer's own preview once it lands — gets the
-inert escaped fence automatically by not passing it, with no new code on those surfaces.
+An assistant's message is read as **Durian hypermedia** — Markdown plus fenced parts (` ```terminal `, tabs, an
+animation…), with Ferretry's references on top — by **`HypermediaProse`**
+(`packages/plugins/conversation/app/hypermedia/hypermedia-prose.tsx`). A `fy-render` block is one of its
+fences, drawn by the host block in `packages/plugins/conversation/app/hypermedia/fy-render-host.tsx`: the reader decides by
+CommonMark's own boundaries which fences are exactly `fy-render` and really closed
+(`packages/plugins/conversation/app/hypermedia/fence-boundaries.ts`), and hands each body to **the fence door**
+(`packages/plugins/conversation/app/render/fences.tsx`), which answers the block or answers nothing, and then the fence
+stays the plain code it is. Whether a surface has a door at all is the surface's choice: it is
+`ReferenceSurface.fences`, lent by exactly one provider, the chat's
+(`packages/plugins/conversation/app/chat/reference-surface.ts`), which also lends the board a `task` or `board` block
+reads (`cardEmbed`). A surface that lends no door leaves every block an ordinary code fence.
 
-**This structural default is the whole answer to "how does it stay conversation-only".** It is not a
-rule somebody has to remember; it is a capability a surface must name deliberately.
-`packages/pwa/tests/unit/fy-render-opt-in.test.ts` holds the count at one and fails on the second.
+| Surface                                                                                   | How its text is read                                                                                                                                                                                                           | A `fy-render` block                                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Chat** — an assistant's message in the transcript                                       | `HypermediaProse` (`packages/plugins/conversation/app/chat/transcript-row.tsx`), the whole message, with the chat's door                                                                                                       | **Draws**, once its fence is closed. While the message is still arriving, a fence closed only by the last line draws as code until the next line proves it                                    |
+| **Queue, one ferret's panel** — a message waiting to be sent                              | The shell's `Markdown`, so a location block keeps its chip and every other fence is the plain `<pre>` (`packages/plugins/conversation/app/queue/queue-prose.tsx`); the panel inherits the chat's door                          | **Draws** for each closed, exactly-`fy-render` fence at the top level, opened at column zero. One indented, or nested in a list item or a quote, stays code here (it draws in the transcript) |
+| **All queues** — the standalone screen                                                    | The same `queue-prose.tsx`, with no door                                                                                                                                                                                       | **Code**                                                                                                                                                                                      |
+| **Agenda** — an item's segments                                                           | The shell's `ProseView`, which draws Conversation's `HypermediaProse` once it is allowed on that machine (`ProvidedProse`), and the shell's `Markdown` until then (`packages/plugins/agenda/app/features/agenda/ask-page.tsx`) | **Code.** The agenda's surface lends no door, so a ` ```terminal `, tabs and a proved `&F12` draw there and a `fy-render` block stays a fence                                                 |
+| **Every other `<Markdown>`** — file previews, warden reports, skills, the composer, packs | The shell's `Markdown` (`packages/app/src/prose/markdown.tsx`)                                                                                                                                                                 | **Code.** `Markdown` has no way to draw an illustration: the capability, its opt-in and the fence plumbing are gone from it                                                                   |
+
+Two Durian parts are **held as code** on every surface, before Durian reads them
+(`packages/plugins/conversation/app/hypermedia/held-fences.tsx`): a ` ```chart ` fence, because Durian evaluates a
+chart's formulas at parse time and nothing bounds that work, and a ` ```codewalk ` fence, which is not drawn. They are
+a different language from the `chart` **type** of a `fy-render` block below, which is our own bounded reader and draws.
+
+**The count is the whole answer to "how does it stay conversation-only".** It is not a rule somebody has to remember:
+`<HypermediaProse` is mounted from exactly two places, the transcript row and `ProvidedProse` (the view the agenda is
+given), and a block draws only where a surface lends a door.
+`packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts` holds that count at two and fails on a
+third, and fails if the shell's `Markdown` ever names the capability again.
 
 Two properties this feature must never change, and does not:
 
-1. The Markdown pipeline has **no `rehype-raw`**, so literal HTML typed in prose renders as escaped
-   text, never DOM. Adding it would execute a `<script>` typed into any chat message.
-2. A fence whose info string is anything other than the exact token takes the pre-existing branch.
+1. Neither reader has **`rehype-raw`**, so literal HTML typed in prose renders as text, never DOM. Adding it
+   would execute a `<script>` typed into any chat message.
+2. A fence whose info string is anything other than the exact token takes the ordinary code path.
 
 ---
 
@@ -219,7 +246,7 @@ saved message is never rewritten. Everything written now says `task`.
   "N more on the board."; tasks that could not be shown (missing, unreadable) follow as notes, last.
 
 Each task is the real `BoardTask` the Board page draws, read-only: its title, lane, progress and the
-PRs it links. It reads as it does on the Board (the task's padding and the gap between tasks are the Board's own tokens, in chat and in the agenda alike), and the whole task opens it. The ferret is
+PRs it links. It reads as it does on the Board (the task's padding and the gap between tasks are the Board's own tokens, in the chat), and the whole task opens it. The ferret is
 named by its callsign (from the app's fleet, or the surface's own list), and every age ticks on a local
 clock every 30 seconds — a clock, not a daemon read. Clicking it opens the task exactly as a written `&F12` does (`onTaskOpen`), because
 the daemon's answer is the proof the reference standard asks for
@@ -237,8 +264,12 @@ the daemon's answer is the proof the reference standard asks for
   whole-board view that is re-read the same way. A task that moves lane or changes redraws in place.
   Unmounting releases the watch, and a store timer that no holder wants any more is cleared. The block
   never polls.
-- **One renderer.** It draws wherever `ChatProse` draws — chat messages, agenda bodies, a board task's
-  detail — and nowhere else. Spec: `packages/plugins/conversation/app/render/fy-render-embed.ts`; component:
+- **One renderer.** It draws only where a surface lends the fence door **and** a board to read
+  (`cardEmbed`) — today the chat's, so a chat message and a ferret's queue panel
+  ([Where a block renders](#where-a-block-renders-and-where-it-cannot)); on the agenda and All queues the block is a
+  code fence. The Board's own task detail has **no fence reading at all** (its small `taskProse` renderer reads
+  only paragraphs, lists, inline `code`, bold, links and a `&F12` link, so the lines of a fenced block come out as
+  ordinary text), which is not the same as a code fence ([board.md](board.md#how-a-task-reads)). Spec: `packages/plugins/conversation/app/render/fy-render-embed.ts`; component:
   `packages/plugins/conversation/app/render/fy-render-task-embed.tsx`.
 
 ### Maps
@@ -274,10 +305,11 @@ they reach a style.
 - **Trusted Types.** The page refuses a string at `innerHTML` (`require-trusted-types-for 'script'`, no default
   policy). Leaflet writes `div.innerHTML = '<svg/>'` once at load to test for inline SVG; a build-time Vite
   plugin (`leafletTrustedTypes` in `vite.config.ts`) removes that write and throws if Leaflet's source ever
-  stops matching, so a Leaflet upgrade must be re-audited. `tests/unit/build-contract.test.ts` pins it.
+  stops matching, so a Leaflet upgrade must be re-audited. `packages/app/tests/unit/build-trusted-types.test.ts` pins it.
 - **One remote origin.** `img-src` names `https://tile.openstreetmap.org` and nothing else remote
   (`public/_headers`; `scripts/validate/pages-config.sh` pins the line and still refuses a bare `https:`).
-  Markdown `![](url)` images remain requests the policy refuses. No API key exists anywhere in the client.
+  Markdown `![](url)` images remain requests the policy refuses. OpenStreetMap needs no key; the one key the
+  client can hold is the reader's own opt-in Google Maps key ([Map style](#map-style)), which this origin never sees.
 - **Tile provider and policy.** OpenStreetMap's standard tile layer needs no key and permits light
   interactive use under [its tile usage policy](https://operations.osmfoundation.org/policies/tiles/):
   visible attribution (the component's © OpenStreetMap contributors link), a valid `Referer` (the tile
@@ -292,6 +324,39 @@ they reach a style.
 - **Touch.** On a coarse pointer one finger scrolls the transcript and the map is dragged in Fullscreen
   (where the wheel zoom is also on); the Zoom buttons work inline.
 - **Dark mode** is a CSS filter on the tile pane, not a second tile source.
+
+#### Map style
+
+**OpenStreetMap is the default; Google Maps is an opt-in, per browser.** Settings › Appearance › Conversation › **Map
+style** chooses between them and holds the key Google needs. Choosing Google tells Google which places you open (the
+row says so in one line).
+
+- **Google's Maps Embed API, not the paid JavaScript API.** One marker (`place`) or a plain centred view (`view`) is a
+  framed embed; no Leaflet is mounted and no tile is requested. Several markers, a route, a polygon, or a centre away
+  from the marker stay on OpenStreetMap with one muted line under the map saying why. A lone marker's label and popup
+  are printed as a caption, because Google cannot draw them.
+- **The key is browser-visible by Google's design** (it is in the frame's address; you restrict it in Google Cloud to
+  your app's addresses and to the Maps Embed API only). So it is **not a daemon secret**: you type it once on each
+  device, it is stored in **this browser only** (`localStorage`, beside the style), and it is **never sent to the
+  daemon**, a log or any address but the frame's. Why not the daemon's stores: a configuration file refuses an `AIza…`
+  value (the raw-secret detector), and the secret store's contract is use, never read ([secrets.md](secrets.md)), but a
+  frame address has to be built in the browser. The setting row shows a stored key as a mask and offers Replace and
+  Remove.
+- **No key, no Google.** With Google chosen and nothing stored (storage empty, blocked or cleared), every map stays on
+  OpenStreetMap and says the key is needed on this device. A key this browser **will not keep** is not held in the
+  tab either: saving it reports "would not keep the key" and the maps stay on OpenStreetMap, so nothing looks stored
+  that a reload would lose. A **remove** that the browser refuses is reported ("may still be stored").
+- **The frame** is `credentialless` where the browser has it, `referrerpolicy="origin"` (the key is referrer-restricted;
+  the page itself sends none), `sandbox`ed without top navigation or forms, with no `allow=`. Under cross-origin
+  isolation ("Several cores") a Google frame is admitted only as `credentialless`; a browser without it falls back to
+  OpenStreetMap with a note.
+- **CSP.** `public/_headers`, rule `/*`, carries exactly one `frame-src`: `'self' https://www.google.com/maps/embed/v1/`
+  (origin plus path prefix, so nothing else on google.com and no other host can be framed). Before it there was none, so
+  `default-src 'self'` framed only same-origin pages. `scripts/validate/pages-config.sh` and the headers test pin the
+  line and refuse a bare `https:`, `*` or the whole google.com origin. The choice itself is one module,
+  `app/render/fy-render-map-style.ts`.
+- **Not proved:** the credentialless frame against Google's live embed under isolation. Nothing here makes a real
+  Google request; captures use a fake key and a stubbed frame.
 
 **It fails to something readable.** A payload that is too large, not JSON/YAML, off the globe or over the
 caps shows the reason and a **coordinates list** (`Point: 51.5, -0.12`, up to 200 lines) taken from
@@ -335,15 +400,18 @@ frames:                      # optional step-through: Previous / Next, a slider,
   **Try rendering again**.
 
 **The theme, and only the theme, paints it.** The block reads the app's tokens from its own element and
-resolves each to a hex literal through a one-pixel canvas (`components/fy-render-theme.ts`) — the
+resolves each to a hex literal through a one-pixel canvas (`packages/plugins/conversation/app/render/fy-render-theme.ts`) — the
 browser's own colour parser, so a `color-mix()` or `oklch()` token works. Series colours come from
-`--viz-1` … `--viz-8` in `styles/themes.css`; each slot NAMES a hue every family already restates per
-mode (the per-tool hues, the keyword violet, the Claude orange, the error red), so a new family gets a
-palette without writing one. Their order is measured, not chosen: across all 22 themes the first five stay
-at least 70 apart in RGB (of 441) and all eight at least 40, and the browser suite re-checks that against
-the sheet. The accent is deliberately not a slot — in several families it _is_ one of those hues — so a
+`--viz-1` … `--viz-8` in `packages/app/src/styles/tokens/base-palette.css`; each slot NAMES a hue every palette already restates per
+mode (the per-tool hues, the keyword violet, the Claude orange, the error red), so a new palette gets
+series without writing any. A palette whose own hues collide under that default (seven of them did: two hues
+were one colour) restates the slots it needs in its own file. Their order is measured, not chosen: across all
+24 palette-and-mode looks the first five stay at least 60 apart in RGB (of 441) and all eight at least 30, two
+series drawn edge to edge in a stacked chart (n and n+1) stay at least 20 apart in CIELAB (ΔE76: RGB distance alone
+passes two fills that read as one band), and every series reads 3:1 on the page, which `packages/app/tests/integration/theme-viz-series.visual.test.ts`
+re-checks against the real sheet. The accent is deliberately not a slot — in several families it _is_ one of those hues — so a
 chart that wants the brand colour says `tone: accent`. Grid, ticks, tooltip, font and corner radius
-(`--radius-xs`, so a Neo bar is square) come from tokens too. `lib/fy-render-chart-config.ts` is the one
+(`--radius-xs`, so a Neo bar is square) come from tokens too. `packages/plugins/conversation/app/render/fy-render-chart-config.ts` is the one
 place a spec meets Chart.js, and a unit test walks every kind's configuration and finds no colour the theme
 did not supply.
 
@@ -365,12 +433,12 @@ are large libraries interpreting rich author input, and Mermaid writes raw `inne
 Trusted Types policy refuses. A chart is neither:
 
 - **The input is not a language a library interprets.** It is parsed by a strict zod schema
-  (`lib/fy-render-chart.ts`) into numbers and short strings; Chart.js receives a configuration this
+  (`packages/plugins/conversation/app/render/fy-render-chart-model.ts`) into numbers and short strings; Chart.js receives a configuration this
   package builds, every function in it this package's own. Nothing an author writes becomes code,
   markup, a style or a URL: labels and names reach Chart.js's `fillText` and React text.
 - **The libraries hold no sink the page would refuse.** Chart.js 4.6.1, `chartjs-plugin-zoom` 2.2.0 and
   its Hammer.js 2.0.8 write no markup, compile no string and open no request —
-  `tests/unit/build-contract.test.ts` scans the exact files bundled for `innerHTML`, `outerHTML`,
+  `packages/app/tests/unit/build-trusted-types.test.ts` scans the exact files bundled for `innerHTML`, `outerHTML`,
   `insertAdjacentHTML`, `document.write`, `new Function`, `eval`, `fetch`, `XMLHttpRequest` and
   `importScripts`, and fails an upgrade that adds one. So no Trusted Types policy, CSP source or
   `_headers` line changes for it (and none is in this build).
@@ -389,8 +457,8 @@ near the viewport. The main bundle grows by the component and the palette, ≈ 1
 
 **A diagram is whole, then readable, then yours to move.** Mermaid compiles at 16px text and the compiled SVG
 declares `width="100%"`, so as an `<img>` it used to be sized from the column and left to clip. Every compiled
-diagram, and every authored `svg` with a declared size, now sits in a **viewport** (`components/fy-render-viewport.tsx`,
-its numbers in `lib/fy-render-viewport.ts`, pure and unit-proven).
+diagram, and every authored `svg` with a declared size, now sits in a **viewport** (`packages/plugins/conversation/app/render/fy-render-viewport.tsx`,
+its numbers in `packages/plugins/conversation/app/render/fy-render-viewport-model.ts`, pure and unit-proven).
 
 - **Fit by default.** The picture is scaled **down** to the column width and to a height ceiling of `min(60% of the
 window, 800px)`, never up inline, so it is wholly visible at rest and the page never scrolls sideways.
@@ -413,7 +481,7 @@ window, 800px)`, never up inline, so it is wholly visible at rest and the page n
   transform. No new element type enters the tree: the sink is still an `<img>`, with no `innerHTML`, iframe, object,
   embed, script or canvas, and nothing is loaded.
 
-One decision outlives the viewport, in `lib/fy-render-mermaid-layout.ts`:
+One decision outlives the viewport, in `packages/plugins/conversation/app/render/fy-render-mermaid-layout.ts`:
 
 - **Vertical on a narrow column.** When the block's content width is under 520px, the header of a `flowchart` or
   `graph` declared `LR`/`RL` is rewritten to `TB`/`BT` **in the source, before it is compiled**. Only the direction
@@ -451,11 +519,12 @@ between two dark themes repaints too, which a light/dark key would have missed.
 
 ### The `html` fragment
 
-**An `html` block is a STATIC FRAGMENT rendered directly in the message — nothing an author writes in
-it runs.** The owner's decision: "no need to render full HTML — just render HTML fragments that don't
-allow scripts, directly." There is no frame, no shell and no message port (the interactive-page frame
-that used to stand here is deleted, with its static shell, its `_headers` rules and its pins).
-`fy-render-fragment.tsx` sanitizes the markup with DOMPurify (pinned, bundled, its own instance) and
+**A script-free `html` block is a STATIC FRAGMENT rendered directly in the message — nothing an author
+writes in it runs.** The owner's decision: "no need to render full HTML — just render HTML fragments that don't
+allow scripts, directly." A fragment has no frame, no shell and no message port of its own. The
+interactive-page frame is **not** deleted: an `html` block that carries script is routed away from this path
+to its own frame and static shell (`/fy-render-html.html`, with its own `_headers` rules and policy), which
+[the next section](#the-interactive-html-frame) states. `fy-render-fragment.tsx` sanitizes the markup with DOMPurify (pinned, bundled, its own instance) and
 appends the result as DOM nodes into a **closed shadow root** in the message.
 
 **What is stripped**, by the sanitizer's configuration and hooks rather than by review:
@@ -465,14 +534,18 @@ appends the result as DOM nodes into a **closed shadow root** in the message.
   `link`, `template`, `noscript` — plus SVG's `foreignObject`, `use` and SMIL animation, and the
   page's own players (`audio`, `video`; a recording is a `src:` block);
 - every `on*` handler, and `action`, `formaction`, `srcset`, `ping`, `background`, `poster`, `srcdoc`
-  and every author `data-*` attribute;
-- every URL that is not one of exactly three shapes: an `https:` link on an `<a>`, which opens a new tab
-  `noopener noreferrer`; a `data:image/` picture; or `media:<file>` from the session's media folder,
+  and every author `data-*` attribute except `data-tone`, `data-label` and `data-value` (plain words the
+  kit's components read);
+- on `href`, `xlink:href` and `src`, every URL that is not one of exactly three shapes: an `https:` link
+  on an `<a>`, which carries `target="_blank"` and `rel="noopener noreferrer"`; a `data:image/` picture (png,
+  jpeg, gif, webp or svg) on an `<img>`; or `media:<file>` on an `<img>`, from the session's media folder,
   read through the reader's grant, admitted like any other picture and shown as a `blob:` this page
-  minted. `javascript:`, every other `data:`, and every relative or same-origin URL are dropped — a
-  fragment has no business addressing the app;
+  minted. `javascript:`, every other `data:`, and every relative URL are dropped. **The `https:` link is
+  not narrowed to an origin:** the rule is the scheme and nothing else, so a link may name any HTTPS
+  address, the app's own origin included (nothing here checks the destination);
 - in CSS, inline and in `<style>`: `@import`, and every `url(…)` or `image-set(…)` that is not a
-  `data:image/`, which become `none`.
+  `data:image/`, which become `none`. This is a **regular-expression rewrite, not a CSS parser**, which is why
+  the page's policy below stays the backstop for it.
 
 **What is kept**: structure and text, tables, `<details>`/`<summary>`, lists, code, inline SVG with
 its filters, `style` attributes and `<style>` elements.
@@ -482,15 +555,20 @@ app and the app's selectors from reaching the fragment; custom properties still 
 the theme tokens arrive (a small baseline stylesheet inside the root uses them). The host carries
 `contain: layout paint`, so a `position: fixed` overlay is fixed to the fragment and clipped by it
 rather than covering the app, and its height is bounded (`min(70dvh, 900px)`, then it scrolls). The
-page's own policy is the backstop under all of it: `img-src`, `font-src` and `connect-src` refuse a
-remote load the sanitizer missed, and `require-trusted-types-for 'script'` refuses any string at a
-script sink. DOMPurify's own parse runs under the one dedicated `fy-fragment` Trusted Types policy
-(`lib/trusted-types.ts`, added to the `_headers` allowlist), which `fy-render-opt-in.test.ts` holds to
-a single user, and the result never reaches a sink as a string.
+page's own policy (`/*` in `_headers`) is a backstop only for the loads it names, and **not for every load**:
+`img-src` is `'self' data: blob:` plus the one map-tile origin `https://tile.openstreetmap.org`, so it refuses a
+remote picture from any other host but **admits a same-origin one and the tile origin**; `font-src` is `'self'
+data:`, so it refuses a remote font; `media-src` admits `https:`, so it is no backstop for a remote
+audio or video (the fragment strips those elements instead). **`connect-src` is no backstop here**: it admits
+`'self'`, `https:`, `wss:` and the local development origins, so the fragment relies on its own strips (`ping`, every
+script and handler) and not on this directive. `require-trusted-types-for 'script'` refuses any
+string at a script sink. DOMPurify's own parse runs under the one dedicated `fy-fragment` Trusted Types policy
+(`packages/app/src/security/trusted-types.ts`, added to the `_headers` allowlist), which
+`packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts` holds to a single user, and the result never reaches a sink as a string.
 
-**Measured in real Chromium** (`tests/integration/fy-render-fragment.security.test.ts`, the shipped
+**Measured in real Chromium** (`packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts`, the shipped
 block under the exact `/*` policy from `_headers`, Trusted Types included, and a server-side request
-ledger): a corpus — free of `<script>` and `on…` handlers, since either one now routes a block to the
+ledger **of the test server's own requests: a request to any other origin would not show in it**): a corpus — free of `<script>` and `on…` handlers, since either one now routes a block to the
 interactive frame — of a `javascript:` link, a relative link, an inline-style `url()`, a `<style>` with `@import` and `url()` and rules aimed at the
 HOST page's `body` and `#outside`, a form with an action, an `iframe srcdoc`, an `object`, an `embed`, a
 meta refresh, a `link` stylesheet, a `base`, an SVG `foreignObject`, a `use`, a remote image and a
@@ -546,7 +624,7 @@ every shell unframeable in production), both pinned by `pages-config.sh`.
 - **The theme contract** (`packages/app/src/fy-render/html-kit.ts` owns it). The parent reads a fixed list of
   app tokens (`FY_RENDER_HTML_TOKENS`: ink, surfaces, lines, accent, status tones, `--viz-1`…`--viz-8`,
   type, radii, spacing) plus the column's ink and font from the block's computed style and sends them in
-  `FyRenderHtmlPaint`; the shell admits each by one rule — a listed name and a bounded value that cannot
+  `FyRenderHtmlPaint` (the parent also sends the fullscreen state beside it, as `layout: { fullscreen }`); the shell admits each by one rule — a listed name and a bounded value that cannot
   name a resource (`url(`, `image-set(`, …), escape or leave its declaration — and sets it on its
   root under the **app's own name**, so `var(--accent)` means the same in a live page and in a static
   fragment (which inherits it). A token no longer sent is removed, so a repaint is one whole theme.
@@ -574,7 +652,7 @@ every shell unframeable in production), both pinned by `pages-config.sh`.
 - **A navigation tears it down**: the second `load` after `src` means the page sent its frame
   elsewhere, and the block falls back to the authored source.
 
-**Measured in real Chromium** (`tests/integration/fy-render-html.security.test.ts`, the real generated
+**Measured in real Chromium** (`packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts`, the real generated
 shell and a server-side request ledger): author script runs, reports its height and answers a real
 click; `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `parent.document`, the parent's
 globals and every trace of the parent's token yield nothing; `top.location` assignment throws;
@@ -583,8 +661,8 @@ app's own element beside the frame on top; `fetch`, XHR, WebSocket, EventSource,
 image, a worker, a nested frame and a form submission produce **zero** requests; authored meta refresh,
 prerender link, `base` and speculation rules cause none either. And the residual, measured as one: a
 page that sets its own `location.href` **does** reach the server, and the parent sees the second
-`load` it tears the frame down on. The production build runs one under real Pages headers
-(`tests/e2e/fy-render-pages.e2e.test.ts`) and inline in a real session (`product-journeys`).
+`load` it tears the frame down on. Both are measured in real Chromium by
+`packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts`.
 
 ### Media from `src:`
 
@@ -609,7 +687,8 @@ URL.
   put media it MADE to show the person: outside any repository, so a generated chart never dirties a
   working tree and no repository's ignore rules decide whether it can be shown. It is read through the
   same route with `scope=media` — the daemon names the folder from the session id; a caller never names
-  a directory — under the same `filesystem` _use_ grant, the same denylist and the same 1 MiB bound.
+  a directory — under the same `filesystem` _use_ grant and the same denylist. The JSON read bounds it at
+  1 MiB; a larger file is read in ranges from `fs/media` (rule 11), up to 32 MiB.
 - **A refusal names the rule that refused it.** The daemon's file view carries `rule`: the ignore
   source, line and pattern Git matched (`git check-ignore -v`), the Git failure that stopped the check
   (the gitignore gate fails closed, so a Git error used to read as "ignored" with no way to tell), or
@@ -750,7 +829,7 @@ Read that claim exactly as scoped:
 - **Chrome 150 only. Firefox, WebKit and Safari are unmeasured** ([gap 4](#declared-gaps)).
 - It is behavioural evidence about ordinary engine operation, not a claim against engine bugs.
 
-`packages/pwa/tests/unit/fy-render-block.test.tsx` asserts that a static type mounts an `<img>` and
+`packages/plugins/conversation/tests/unit/app/render/fy-render-block.test.tsx` asserts that a static type mounts an `<img>` and
 no `iframe`, `object`, `embed`, `script` or `canvas` in the rendered tree, so a future refactor that moves these bytes to a
 consumer outside the measured one fails review even if the grammar is untouched.
 
@@ -795,7 +874,7 @@ all of them is gone. What replaced it bounds where and when work happens, and **
   long transcript decodes nothing, downloads no renderer, sanitizes nothing and reads no file until the
   reader scrolls toward it.
 - **No pop-in.** Until a block has drawn it holds an **invisible** plane, never a grey box. Its height is
-  the one that block last drew at in this session (`lib/fy-render-height-memory.ts`: keyed by type and a
+  the one that block last drew at in this session (`packages/plugins/conversation/app/render/fy-render-height-memory.ts`: keyed by type and a
   hash of the source, in memory, 256 entries), so a block seen before — a tab switch, a chat revisited,
   the same block in an agenda tab — reserves its real height and nothing under it jumps when it lands.
   A block never drawn before reserves the stylesheet's default.
@@ -824,8 +903,8 @@ work an agent asked their device to do. Without it:
 These are accepted because the author is the owner's own ferret, which already runs on a host with
 network access; nothing in the app is reachable to put in a request; and
 the per-ferret Hypermedia switch ([hypermedia.md](hypermedia.md)) is how an owner keeps a ferret from
-writing blocks at all. Anyone who considers this unacceptable can restore a gate by setting
-`enableFyRender` nowhere — every block is then an ordinary escaped fence.
+writing blocks at all. Anyone who considers this unacceptable can restore a gate by lending no
+fence door (`ReferenceSurface.fences`) — every block is then an ordinary code fence.
 
 ---
 
@@ -956,99 +1035,14 @@ That residual is **explicitly accepted**, on these terms and no others:
 
 **This is not resource isolation.** It does not satisfy row #65's executable, resource-bounded
 clause, and **row #65 stays open**. Anyone who considers even this residual unacceptable should ship
-the source-only subset, which is a coherent product: set `enableFyRender` nowhere and every block
-renders as an ordinary escaped fence.
+the source-only subset, which is a coherent product: lend no fence door and every block
+renders as an ordinary code fence.
 
 ---
 
 ## Guide for agents
 
-`fy render guide [type]` prints this section and nothing else: the `### overview` body when no type is named, or that type's `###` body when one is. `image`, `video`, `audio` and `pdf` share the `### media` section, because they name bytes the same way, and `task` and `board` share `### task`, because they name tasks the same way. The CLI ships a byte-exact copy of this whole section in the binary (`RENDER_GUIDE_SECTION` in `packages/cli/src/lib/render/guide-text.ts`), and the `render-guide-doc` contract in `scripts/validate/cli-contracts.sh` fails the commit that lets the copy disagree with this section — so this section is the one owner of the text: edit it here, then copy the section whole into that constant.
-
-Two shapes are deliberately absent from this section. An example fence, because the copy ships in the CLI's TypeScript source, where `no-fy-render-in-docs.sh` refuses a fence opener. And the per-type detail: the sections below distil the contract the rest of this document holds, and where the two disagree the contract wins and this section is wrong.
-
-### overview
-
-Write a fenced block whose info string is exactly `fy-render`: line 1 `type: <type>`, line 2 `alt: <one-line description>`, then a line `---`, then the payload. `type:` is always the first line, `alt:` is required (≤ 200 characters) and is the picture's description for a reader who cannot see it. `mime:` appears only on an inline `image`; a `src:` block has an empty payload. Any broken rule — an unknown type, an unknown or repeated key, a cap exceeded — renders as an ordinary code fence with no warning, so check that it drew. Chat only: never write fy-render into files, docs, commits or PRs.
-
-### mermaid
-
-Mermaid source (flowchart TB, sequenceDiagram, …): top-down, short labels. It is auto-themed: `%%{init}%%`, front matter and `theme`/`themeVariables`/`themeCSS` are ignored, and `style`/`classDef` colours still apply and fight the reader's theme — leave colours out. ≤ 20,000 characters. A wide left-to-right flowchart is redrawn top-down on a phone by itself, and the reader can scroll it sideways. A diagram that does not parse becomes a plain code fence.
-
-### svg
-
-One self-contained `<svg>…</svg>` (CSS animation welcome). No `<script>` or `on*` handler, no `<foreignObject>`, `<use>`, `<!DOCTYPE>` or `<!ENTITY>`, and no external reference — no web font, remote `<image>`, stylesheet, filter or mask: none of it loads in the `<img>` sink an SVG renders through. Give the root a `viewBox`, with `width`/`height` in plain numbers, `px`, or `%` of the viewBox. Caps: 100 KiB, 500 elements, 32 filter primitives, 8192 per axis, 16,777,216 pixels. Colours are yours — pick marks that read on light and dark, or set a background rectangle — and give text a real `font-family`.
-
-### html
-
-A fragment with inline CSS — tables, lists, `<details>`/`<summary>`, code, inline SVG, `<style>` — drawn straight into the message; nothing in it runs. Add a `<script>` or `on…=` handler only when the reader must do something: the block then runs as a live page in an isolated frame, marked "interactive" — one self-contained page with inline `<style>` and `<script>`, loading nothing from the network (no fetch, XHR, WebSocket, no CDN), no storage, no forms, no popups, never navigating, and no long loops (it stops after five seconds unresponsive or ten minutes). ≤ 200 KiB. The fragment's styles cannot reach the app and the app's cannot reach it.
-
-**Interactive means a visualization the reader changes.** Draw something — bars, a curve, a grid, a diagram — and give it parameters (sliders, toggles, a select, segmented buttons); every change redraws it at once. Never a stepper, a slideshow, a quiz or Next/Back pages: a sequence is prose.
-
-**It looks native when it uses the app's theme.** The page sits on the chat or agenda surface, so leave its background transparent and set no colour of your own unless the colour is the content (a swatch). Every colour comes from a theme token; light, dark and a theme switch while it runs follow by themselves.
-
-- Tokens, as `var(--name)`, the same in a static fragment: ink `--fg` `--fg-soft` `--muted` `--faint`; surfaces `--bg` `--surface` `--surface-2` `--surface-3`; lines `--border` `--border-soft` `--border-strong`; accent `--accent` `--accent-soft` `--accent-fg`; status `--ok` `--warn` `--err` and `--ok-bg` `--warn-bg` `--err-bg`; series `--viz-1` … `--viz-8`; type `--font-body` `--font-mono` `--text-xs` `--text-sm` `--text-base` `--text-lg`; shape `--radius-sm` `--radius-md` `--radius-pill`; space `--gap-xs` `--gap-sm` `--gap-md`.
-- Plain `<button>`, `<input>`, `<select>`, `<table>`, headings and text are already styled in a live page. Classes add the rest, live or static: `fy-btn` (`fy-btn--primary`, `fy-btn--quiet`; `aria-pressed="true"` marks one on), `fy-segmented` (a row of `fy-btn`), `fy-range` (a slider), `fy-toggle` (`<label class="fy-toggle"><input type="checkbox"> Label</label>`), `fy-input`, `fy-select`, `fy-field` (`<label class="fy-field">Rate <input class="fy-range" type="range"> <output>3</output></label>`), `fy-card`, `fy-row`, `fy-stack`, `fy-grid`, `fy-muted`, `fy-num`, `fy-chip`, `fy-stat` (`<div class="fy-stat">Cost <b>$42</b></div>`), `fy-table`, `fy-legend` with `fy-swatch`.
-- Bars without a library: `fy-bars` holds `fy-bar` elements, each `style="--v:40"` (0–100, its height in percent) with optional `data-value` and `data-label`; `fy-meter` with `style="--v:70"` is one horizontal bar. `data-tone` is `1`–`8` (the series) or `accent`, `good`, `warn`, `bad`, `muted`, on a bar, swatch, meter, chip, or an inline-SVG shape (it sets `fill`, or `stroke` on `fill="none"`).
-- Size: the frame grows to the page's height, up to 1200px, and never scrolls inside. Nothing may be wider than the column — a phone is about 360px — so let rows wrap (`fy-row` does) and give an SVG a `viewBox` with `width="100%"`. Fonts the app downloads are not available inside, so `--font-body` falls back to the reader's installed ones.
-
-A slider that redraws bars:
-
-```html
-<div class="fy-stack">
-  <label class="fy-field"
-    >Growth <input class="fy-range" id="g" type="range" min="0" max="50" value="20" /> <output id="o"></output
-  ></label>
-  <div class="fy-bars" id="bars"></div>
-  <div class="fy-legend">
-    <span><i class="fy-swatch"></i>Revenue, year 1 = 1.00</span>
-  </div>
-</div>
-<script>
-  const g = document.getElementById('g'),
-    o = document.getElementById('o'),
-    bars = document.getElementById('bars');
-  function draw() {
-    const values = [1, 2, 3, 4, 5].map(year => Math.pow(1 + g.value / 100, year - 1));
-    const top = Math.max(...values);
-    o.textContent = g.value + '%';
-    bars.innerHTML = values
-      .map(
-        (v, i) =>
-          `<div class="fy-bar" style="--v:${(v / top) * 100}" data-value="${v.toFixed(2)}" data-label="Y${i + 1}"></div>`,
-      )
-      .join('');
-  }
-  g.addEventListener('input', draw);
-  draw();
-</script>
-```
-
-### chart
-
-JSON/YAML {kind: bar, x: [Mon, Tue], y: {format: money}, series: [{name: Cost, data: [2, 3]}]}; kind line|bar|area|pie|doughnut|scatter|radar; format number|percent|money|duration|bytes; stacked; frames: [{label, series}] steps. No colours: tone accent|good|warn|bad|muted|1-8.
-
-Say what the chart says; the reader's theme paints it. `title:` is optional; `y` (and a scatter's `x`) take `{label, format, currency, min, max}` — `money` takes an ISO 4217 `currency`, default USD, `duration` takes seconds, `percent` takes the number itself. `stacked:` on line, area and bar; `horizontal:` on bar; a series `kind: line` draws a line over bars; `null` in `data` is a gap; scatter data is `[[x, y], …]` on a numeric x axis. The reader gets tooltips, a legend they can toggle, zoom on line and area, and `frames` steps with Previous/Next and a slider; the numbers reach a screen reader as a table. Any key the language does not name — `color:` included — makes the block fall back to its source. Caps: 64 KiB, 12 series, 500 points a series, 500 labels, 30 frames.
-
-### map
-
-JSON/YAML {center: [lat, lng], zoom, markers: [{at, label, popup}], lines: [{points}], polygons, geojson}; real places.
-
-`center` is `[lat, lng]`; omit it to fit the view to everything drawn. `zoom` is 0–18 (with a fit, the closest the fit may zoom). Markers carry `at`, `label` and `popup`; `lines` are routes (`points: [[lat, lng], …]`, `label`); `polygons` need three points a ring; `geojson` takes Point, LineString, Polygon and their `Multi*`/Feature/Collection forms. Colours: `red`, `blue`, `green`, `amber`, `purple` or `#hex`. An interactive map with OpenStreetMap tiles as its one remote load: pan, zoom, tap a marker for its popup. Caps: 32 KiB, 100 markers, 50 lines+polygons, 2,000 vertices; a refusal falls back to a coordinates list.
-
-### media
-
-save files you make into $FY_MEDIA_DIR and put `src: media:<file name>` before `---`, with no payload; `src: @workspace/path` and `src: https://…` also work.
-
-That is `image`, `video`, `audio` and `pdf` — they name bytes instead of carrying them, and nothing follows the `---`. `media:<file>` is the one for anything you MADE: `$FY_MEDIA_DIR` is your session's media folder, outside every repository, so no ignore rules decide whether it can be shown; name the file by its path inside that folder. `src: @workspace/path` is written as an `@file` reference without a line, read with the reader's access — gitignored and protected files are never served, at most 1 MiB. For `src: https://…`, video and audio play directly; an image must come from a host that allows cross-origin reads (at most 2 MiB) or becomes a link; a pdf is always a link. `http:`, `data:` and `blob:` are refused. Extensions: image png/jpg/jpeg/gif/webp, video mp4/m4v/webm/ogv/mov, audio mp3/m4a/aac/wav/ogg/oga/opus/weba/flac, pdf. An `image` may instead be inline — `mime: image/png|jpeg|gif|webp` with a base64 payload, still, matching the declared type, ≤ 2 MiB decoded — `src:` or `mime:`, never both.
-
-### task
-
-`task` and `board` point at tasks on the board and show them live; they draw no picture and carry no bytes. `task`: the payload is one reference, `&F12`. `board`: references one per line or separated by spaces (at most 12, none twice), or a single line `parent: &F12` to show that task's children. Either form draws a framed mini board grouped by lane. The reader sees the real board task — title, lane, progress, its PRs — and it redraws by itself when the task moves; you write no title or status, so there is nothing to keep true. Prefer one block to pasting a status that goes stale. A task that does not exist or cannot be read shows as a quiet note, never a link. Chat messages and agenda bodies only. Caps: 2 KiB, 12 listed tasks, 24 children shown. A repeated or non-task reference, a `parent:` mixed with a list, or `parent:` on a `task` makes the block a plain code fence.
-
-### lottie
-
-A Lottie animation as JSON — the one animated type, with Pause/Play. No expressions: a string-valued `"x"` key anywhere is refused; export without expressions. No remote assets: embed images as `data:` URIs or leave them out. Caps: 1 MiB, 500 layers, 64 levels deep. It plays while on screen, starts paused under reduced motion, and stops after two minutes with Replay.
+The guide `fy render guide` prints — how an agent writes a message, the parts, the references and every `fy-render` type — is owned by [hypermedia.md § Guide for agents](hypermedia.md#guide-for-agents). This document stays the contract that guide distils: where the two disagree, this one wins and the guide is wrong.
 
 ---
 
@@ -1070,10 +1064,12 @@ What this build knowingly does not do. Each of these is why row 65 is **not** ti
    differential, or a browser feature it does not know to strip, would put author markup in the page
    as live DOM. Mitigated by: DOMPurify's own allowlist plus this build's narrower one, the URL and CSS
    rules, the closed shadow root and paint containment, a pinned DOMPurify version, and the page's
-   policy underneath — `require-trusted-types-for 'script'` refuses a string at any script sink, and
-   `img-src`/`font-src`/`connect-src` refuse a remote load. **Not eliminated.** Same-origin `url()` loads
-   are refused by the CSS rewrite, not by the policy (`img-src 'self'` would allow them); the security
-   test fails if that rewrite is ever removed. Anyone who considers this unacceptable should map
+   policy underneath — `require-trusted-types-for 'script'` refuses a string at any script sink, `img-src`
+   refuses a picture from any host but the app's own origin and the map-tile origin, and `font-src` a remote
+   font (`connect-src` and `media-src` admit `https:` and are no backstop). **Not eliminated.** Same-origin
+   `url()` loads are refused by the CSS rewrite, not by the policy (`img-src 'self'` would allow them), and an
+   `https:` link is kept whatever origin it names; the security test fails if the rewrite is ever removed, and
+   its ledger sees only the test server's own requests. Anyone who considers this unacceptable should map
    `html` to source-only; nothing else depends on it.
 
 2. **`type: mermaid` and `type: lottie` carry a residual risk that is not eliminated.** No
@@ -1098,9 +1094,9 @@ What this build knowingly does not do. Each of these is why row 65 is **not** ti
    **NEITHER WATCHDOG HAS A BROWSER CAPTURE, and both are unit-proven only.** The 15-second Mermaid
    deadline and the 120-second Lottie lifetime are wall-clock by design, so a browser test would have
    to wait that long to see one fire; the real-component Chromium journey therefore does not capture
-   either. What is proven, in `tests/unit/fy-render-sandbox.test.tsx` against shortened deadlines, is
+   either. What is proven, in `packages/plugins/conversation/tests/unit/app/render/fy-render-sandbox.test.tsx` against shortened deadlines, is
    that each timer fires with the right class (`deadline` for Mermaid, `lifetime` for Lottie), that no
-   message from the frame clears it; `tests/unit/fy-render-block.test.tsx` proves how the block
+   message from the frame clears it; `packages/plugins/conversation/tests/unit/app/render/fy-render-block.test.tsx` proves how the block
    presents each. Nothing anywhere may describe
    either bound as browser-measured. See
    [Accepted risk](#accepted-risk).
@@ -1158,10 +1154,17 @@ What this build knowingly does not do. Each of these is why row 65 is **not** ti
     Chrome's decoder — PNG, JPEG, WebP and GIF at 1×1 through 8192×2048, 18 samples, all matching
     `naturalWidth`/`naturalHeight` — but a container this parser refuses is refused even if a browser
     would have decoded it. The bias is deliberate and one-directional: it fails toward not rendering.
-11. **A workspace media file is capped at 1 MiB**, because that is what the session filesystem route
-    serves per file (`MAX_FILE_BYTES`), base64 over JSON. A real screen recording is larger than that
-    and gets the "larger than 1 MB" row. Lifting it needs a streamed, range-capable byte route on the
-    daemon, which is a separate change with its own grant review — not a bigger number here.
+11. **A working-tree media file is capped at 1 MiB; a `media:` file is not.** The working tree is served by
+    the session filesystem route per file (`MAX_FILE_BYTES`), base64 over JSON, so a real screen recording
+    there gets the "larger than 1 MB" row. A file of the session's MEDIA folder (`media:<file>`, the place
+    an agent puts what it made) is read past that through a streamed, range-capable byte route,
+    `GET /v1/ferrets/:ferretId/fs/media`, up to **32 MiB** (`MAX_MEDIA_BYTES`, owned by Ferrets' contract
+    and read by both ends). The JSON read still goes first — it names the size and runs every gate — and when
+    it says `tooLarge` the reader fetches `Range: bytes=a-b` pieces of at most 4 MiB and joins them into the
+    one `blob:` the player gets, so a 3 MB clip plays and seeks as a local file does. A media file over
+    32 MiB gets a row that says so ("larger than the 32 MB a media file can be shown at"). The route is
+    `filesystem` _use_ with its own review, [grants.md](grants.md#media-bytes). It lifts the cap for the
+    media folder only; lifting it for the working tree would need that review made again.
 12. **An https image needs the host's permission to be read.** It is fetched by the parent in `cors`
     mode so that its bytes can pass the admission checks; a host that sends no
     `Access-Control-Allow-Origin` gets the link row instead. That is the price of not widening
@@ -1172,7 +1175,7 @@ What this build knowingly does not do. Each of these is why row 65 is **not** ti
     terms it is accepted on.
 14. **"Near" and "settled" are unit-proven, not browser-measured.** The proximity gate is
     `IntersectionObserver` with an 800px margin and the settle window is 400 ms; both are proven in
-    `tests/unit/fy-render-block.test.tsx` against a fake observer and a shortened window. No Chromium
+    `packages/plugins/conversation/tests/unit/app/render/fy-render-block.test.tsx` against a fake observer and a shortened window. No Chromium
     journey scrolls a long transcript to show a block far away doing nothing, so nothing may describe
     the gate as browser-measured.
 15. **The long press is unmeasured on a real phone.** It is a 450 ms touch held still, driven in
@@ -1190,14 +1193,22 @@ What this build knowingly does not do. Each of these is why row 65 is **not** ti
     navigation tears the frame down; the page runs only near the viewport, stops when it stops
     responding, and lives at most ten minutes. **Accepted, and what it can cost:** author script can
     rebuild a prerender link, reach WebRTC through a path the deletion missed, or navigate the frame —
-    each of which carries a request from the reader's device. **The worst case leaks only what the page
-    itself holds — its own authored content and the reader's IP address — never anything of the app**,
-    plus a convincing page shown for the instant before a navigation is torn down (a phishing surface).
-    Accepted because the owner asked for interaction, the author is the owner's own ferret (which already
-    has network access on its host), nothing of the app is reachable to put in such a request, and the
-    agent is told to prefer static HTML and to use script only when interaction genuinely helps. No
+    each of which carries a request from the reader's device. **What such a request can carry** is what the
+    frame holds: the page's own authored content, the reader's IP address, and **the values the parent hands
+    the frame** — the colour scheme and the app's theme paint (`FY_RENDER_HTML_TOKENS`: colours, type sizes,
+    radii, spacing, and the font stacks, plus the column's ink and font read from its computed style) and
+    the fullscreen state (`layout: { fullscreen }`, a boolean), which the shell admits as bounded display
+    values and author script can read. Those are what the reader already
+    sees on screen, not credentials, but they are **not nothing**, and a page that reads them can send them out
+    through any of the channels above. No storage, cookie, document, daemon token or session id is among what
+    the frame is handed (measured for storage, cookies, the parent document and the token traces by
+    `fy-render-html.security.test.ts`; the rest read from `fy-render-html-frame.tsx`, whose props carry none).
+    The worst case also includes a convincing page shown for the instant before a navigation is torn down
+    (a phishing surface). Accepted because the owner asked for interaction, the author is the owner's own
+    ferret (which already has network access on its host), no credential or app state is reachable to put in
+    such a request beyond that theme paint, and the agent is told to prefer static HTML and to use script only when interaction genuinely helps. No
     browser offers a per-frame CPU or memory quota, so the stall guard and the lifetime are proven
-    against shortened windows in `tests/unit/fy-render-html-frame.test.tsx`, not by waiting in a browser.
+    against shortened windows in `packages/plugins/conversation/tests/unit/app/render/fy-render-html-frame.test.tsx`, not by waiting in a browser.
     Anyone who considers this unacceptable can route every `html` block to the fragment by making
     `fyRenderHtmlRunsScript` answer `false`; nothing else depends on it.
 
@@ -1222,22 +1233,22 @@ What this build knowingly does not do. Each of these is why row 65 is **not** ti
 Every claim above is either a test in this repository or one of these probe records. They are session
 artifacts outside the repository; cite them, do not assume they will outlive the session.
 
-| Claim                                                                                                                                                                                                                                                                                       | Record                                                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<img>`-loaded SVG: zero egress, no script/handler execution, Chrome 150                                                                                                                                                                                                                    | `svg-img-security-probe-report.md` with `svg-img-network-*`, `svg-img-same-origin-*` and `svg-img-script-*` ledgers                                                                                                                                                               |
-| Opaque-frame self-navigation, prerender and WebRTC egress; Navigation API inert                                                                                                                                                                                                             | `self-navigation-result.md` with `nav-*.json` and `egress-output.json`                                                                                                                                                                                                            |
-| Independent review concluding executable HTML is a release blocker                                                                                                                                                                                                                          | `sandbox-security-verdict.md`                                                                                                                                                                                                                                                     |
-| Slice plan, mechanism survey and cost sheet                                                                                                                                                                                                                                                 | `execution-boundary-plan.md`                                                                                                                                                                                                                                                      |
-| Static-slice security review that found the unbounded-decode blocker                                                                                                                                                                                                                        | `fy-render-static-security-review.md`                                                                                                                                                                                                                                             |
-| UI/accessibility review of the fullscreen presentation                                                                                                                                                                                                                                      | `fy-render-static-ui-review.md`                                                                                                                                                                                                                                                   |
-| Raster header reader agreeing with Chrome's decoder, 18 of 18                                                                                                                                                                                                                               | `prototype/verify.ts` beside its `raster-header.ts`                                                                                                                                                                                                                               |
-| Interactive `html`: storage, parent, token, top navigation, popups, ordinary requests refused; cover contained; self-navigation egresses and is seen                                                                                                                                        | `packages/pwa/tests/integration/fy-render-html.security.test.ts` (in this repository, real Chromium + request ledger)                                                                                                                                                             |
-| `html` fragment: an XSS corpus runs nothing, loads nothing and escapes nothing under the app policy                                                                                                                                                                                         | `packages/pwa/tests/integration/fy-render-fragment.security.test.ts` (in this repository, real Chromium + request ledger)                                                                                                                                                         |
-| The production build renders every form inline, from an agent's reply, with media from `FY_MEDIA_DIR`                                                                                                                                                                                       | `tests/e2e/product-journeys.e2e.test.ts` step `hypermedia-renders-inline` (in this repository)                                                                                                                                                                                    |
-| A map renders inline under the real Pages headers: tile requests go only to the tile origin, no Trusted Types or CSP violation, pins present                                                                                                                                                | `tests/e2e/fy-render-pages.e2e.test.ts` (production build under `wrangler pages dev`, tiles fulfilled by a fake)                                                                                                                                                                  |
-| Markers + route, light and dark, phone and desktop                                                                                                                                                                                                                                          | `packages/pwa/tests/integration/fy-render-component.visual.test.tsx` (real Chromium, tiles fulfilled by a fake)                                                                                                                                                                   |
-| Charts: theme colours as exact canvas pixels, legend, tooltip, frames by button and keyboard, box zoom and Reset, no touch gesture bound inline, doughnut slices, repaint on a same-mode theme switch, the source fence for a painted chart, all eight palette slots apart in all 22 themes | `packages/pwa/tests/integration/fy-render-component.visual.test.tsx` (real Chromium)                                                                                                                                                                                              |
-| Mermaid: painted from the theme tokens, light and dark, phone and desktop; redrawn on a same-mode palette switch; a `%%{init}%%` or front matter asking for `forest` and red reaches nothing                                                                                                | `packages/pwa/tests/integration/fy-render-component.visual.test.tsx` (real Chromium, the real shell and bundle)                                                                                                                                                                   |
-| A tall and a wide flowchart fitted whole or at the 10px floor, zoomed, dragged, reset and taken fullscreen; a left-to-right flowchart drawn top-down on a phone and redrawn across the breakpoint on rotation                                                                               | `packages/pwa/tests/integration/fy-render-component.visual.test.tsx` (real Chromium); the rewrite itself in `packages/pwa/tests/unit/fy-render-mermaid-layout.test.ts`; the fit/zoom/pan math in `fy-render-viewport.test.ts`, its controls in `fy-render-viewport.view.test.tsx` |
-| The chart libraries hold no markup, eval or network sink                                                                                                                                                                                                                                    | `packages/pwa/tests/unit/build-contract.test.ts`                                                                                                                                                                                                                                  |
-| The library shell is frameable under Pages pretty URLs; the `fy-fragment` policy and no other is allowed                                                                                                                                                                                    | `tests/e2e/fy-render-pages.e2e.test.ts` (production build under `wrangler pages dev`)                                                                                                                                                                                             |
+| Claim                                                                                                                                                                                                                                                                                       | Record                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<img>`-loaded SVG: zero egress, no script/handler execution, Chrome 150                                                                                                                                                                                                                    | `svg-img-security-probe-report.md` with `svg-img-network-*`, `svg-img-same-origin-*` and `svg-img-script-*` ledgers                                                                                                                                                                                                                                                                                                                        |
+| Opaque-frame self-navigation, prerender and WebRTC egress; Navigation API inert                                                                                                                                                                                                             | `self-navigation-result.md` with `nav-*.json` and `egress-output.json`                                                                                                                                                                                                                                                                                                                                                                     |
+| Independent review concluding executable HTML is a release blocker                                                                                                                                                                                                                          | `sandbox-security-verdict.md`                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Slice plan, mechanism survey and cost sheet                                                                                                                                                                                                                                                 | `execution-boundary-plan.md`                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Static-slice security review that found the unbounded-decode blocker                                                                                                                                                                                                                        | `fy-render-static-security-review.md`                                                                                                                                                                                                                                                                                                                                                                                                      |
+| UI/accessibility review of the fullscreen presentation                                                                                                                                                                                                                                      | `fy-render-static-ui-review.md`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Raster header reader agreeing with Chrome's decoder, 18 of 18                                                                                                                                                                                                                               | `prototype/verify.ts` beside its `raster-header.ts`                                                                                                                                                                                                                                                                                                                                                                                        |
+| Interactive `html`: storage, parent, token, top navigation, popups, ordinary requests refused; cover contained; self-navigation egresses and is seen                                                                                                                                        | `packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts` (in this repository, real Chromium + request ledger)                                                                                                                                                                                                                                                                                                 |
+| `html` fragment: an XSS corpus runs nothing, loads nothing and escapes nothing under the app policy                                                                                                                                                                                         | `packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts` (in this repository, real Chromium + request ledger)                                                                                                                                                                                                                                                                                             |
+| A block draws inside a real transcript message: an `svg` is one `<img>`, scripted `html` one sandboxed frame, and a fence opened as `fy-render notes` or a block with no boundary line stays code                                                                                           | `packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts` (in this repository, real Chromium, the real `Transcript`)                                                                                                                                                                                                                                                                                       |
+| A map under the real Pages headers (tile requests only to the tile origin, no Trusted Types or CSP violation) is **not measured in this tree**: the 4.x production-build journey did not move, and the component test below fulfils tiles with a fake                                       | `packages/plugins/conversation/tests/integration/app/fy-render-component.visual.test.tsx` (real Chromium, tiles fulfilled by a fake)                                                                                                                                                                                                                                                                                                       |
+| Markers + route, light and dark, phone and desktop                                                                                                                                                                                                                                          | `packages/plugins/conversation/tests/integration/app/fy-render-component.visual.test.tsx` (real Chromium, tiles fulfilled by a fake)                                                                                                                                                                                                                                                                                                       |
+| Charts: theme colours as exact canvas pixels, legend, tooltip, frames by button and keyboard, box zoom and Reset, no touch gesture bound inline, doughnut slices, repaint on a same-mode theme switch, the source fence for a painted chart, all eight palette slots apart in all 22 themes | `packages/plugins/conversation/tests/integration/app/fy-render-component.visual.test.tsx` (real Chromium)                                                                                                                                                                                                                                                                                                                                  |
+| Mermaid: painted from the theme tokens, light and dark, phone and desktop; redrawn on a same-mode palette switch; a `%%{init}%%` or front matter asking for `forest` and red reaches nothing                                                                                                | `packages/plugins/conversation/tests/integration/app/fy-render-component.visual.test.tsx` (real Chromium, the real shell and bundle)                                                                                                                                                                                                                                                                                                       |
+| A tall and a wide flowchart fitted whole or at the 10px floor, zoomed, dragged, reset and taken fullscreen; a left-to-right flowchart drawn top-down on a phone and redrawn across the breakpoint on rotation                                                                               | `packages/plugins/conversation/tests/integration/app/fy-render-component.visual.test.tsx` (real Chromium); the rewrite itself in `packages/plugins/conversation/tests/unit/app/render/fy-render-mermaid-layout.test.ts`; the fit/zoom/pan math in `packages/plugins/conversation/tests/unit/app/render/fy-render-viewport.test.ts`, its controls in `packages/plugins/conversation/tests/unit/app/render/fy-render-viewport.view.test.tsx` |
+| The chart libraries hold no markup, eval or network sink                                                                                                                                                                                                                                    | `packages/app/tests/unit/build-trusted-types.test.ts`                                                                                                                                                                                                                                                                                                                                                                                      |
+| The page makes exactly three Trusted Types policies; `fy-fragment`, the html fragment's sanitizer, is the only one this feature uses                                                                                                                                                        | `packages/app/tests/unit/security/trusted-types.test.ts`                                                                                                                                                                                                                                                                                                                                                                                   |

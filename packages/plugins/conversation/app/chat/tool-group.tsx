@@ -51,6 +51,7 @@ import {
 } from './tool-extract.ts';
 import { CodeBlock } from '@ferretry/app';
 import { QuestionCard } from '../questions/question-card.tsx';
+import { McpAppMount } from '../render/mcp-app-mount.tsx';
 import { Spinner } from '@ferretry/app/ui';
 import { type NamedTranscriptImage, TranscriptImages, toolImageAlt } from './transcript-images.tsx';
 
@@ -148,7 +149,17 @@ export const ToolGroup = memo(function ToolGroup({ calls, live, isLast, schedule
   );
 });
 
-const ToolRun = memo(function ToolRun({ calls, live, isLast, scheduler }: ToolGroupProps) {
+/** The run's calls, and under them every MCP App a call named: an app is content, so it stays out of the collapsed count. */
+const ToolRun = memo(function ToolRun(props: ToolGroupProps) {
+  return (
+    <>
+      <ToolRunLines {...props} />
+      {props.calls.map(call => (call.app === undefined ? null : <McpAppMount call={call} key={`app:${call.key}`} />))}
+    </>
+  );
+});
+
+const ToolRunLines = memo(function ToolRunLines({ calls, live, isLast, scheduler }: ToolGroupProps) {
   const [open, setOpen] = useState(false);
   /**
    * WHICH CALLS THE READER OPENED, held by the run rather than by each line. A lone finished call is

@@ -11,8 +11,9 @@
  *   `gone`, `removed-here`. A key both sides agree on is not listed.
  * - **The merged text is built from THIS machine's file** with only the taken keys changed, through
  *   {@link editConfigText}, so its comments and key order survive. A key nobody took is never touched.
- * - **Controls** (`agentPermissions`, `agentControl.*`, `defaultRuntime`) are one keyed document too; taking
- *   some of them is a smaller `machine.settings` change with only those fields.
+ * - **Controls** (`agentControl.*`, `defaultRuntime`) are one keyed document too. Each key goes where its owner keeps
+ *   it: `defaultRuntime` is a smaller `machine.settings` change, `agentControl.*` is `limits.yaml`'s (Ferrets' file,
+ *   written through the config door like any settings file; Runtimes holds no copy).
  *
  * Pure: texts and digests in, a review and a plan out. Writing the files — validated, and HELD when a write
  * loosens — is the daemon's, through the same door as `PUT /v1/config/file`. **Nothing here reads, writes or
@@ -30,7 +31,7 @@ import { sha256Hex } from '../foreign.ts';
 import { z } from 'zod';
 import type { ConfigText } from '../ports.ts';
 import { CloneRefusal } from './clone-parts.ts';
-import { AgentPermissionsSchema, type Machine, RuntimeNameSchema } from './schema.ts';
+import { type Machine, RuntimeNameSchema } from './schema.ts';
 
 // ── Documents ────────────────────────────────────────────────────────────────────────────────────
 
@@ -42,7 +43,6 @@ const isFileDoc = (path: CloneSettingsDoc): path is FileDoc => path in FILE_KIND
 
 /** The controls the source reports: every field optional, because a source may predate one. */
 const ControlsSchema = z.strictObject({
-  agentPermissions: AgentPermissionsSchema.optional(),
   defaultRuntime: RuntimeNameSchema.nullable().optional(),
   agentControl: z
     .strictObject({
@@ -56,37 +56,35 @@ const ControlsSchema = z.strictObject({
 });
 export type CloneControls = z.infer<typeof ControlsSchema>;
 
-/** This machine's controls as the document a copy compares: every field, so nothing reads as "unset". */
+/**
+ * This machine's controls as the document a copy compares: every field, so nothing reads as "unset". The switches are
+ * what `limits.yaml` says now (Ferrets' file), handed in: the model holds no copy of them.
+ */
 export function controlsDocument(
-  machine: Pick<Machine, 'agentPermissions' | 'defaultRuntime' | 'agentControl'>,
+  machine: Pick<Machine, 'defaultRuntime'>,
+  agentControl: Readonly<Required<NonNullable<CloneControls['agentControl']>>>,
 ): string {
   return JSON.stringify({
-    agentPermissions: machine.agentPermissions,
     ...(machine.defaultRuntime === undefined ? {} : { defaultRuntime: machine.defaultRuntime }),
     agentControl: {
-      terminals: machine.agentControl.terminals,
-      browsers: machine.agentControl.browsers,
-      files: machine.agentControl.files,
-      ferretrySettings: machine.agentControl.ferretrySettings,
-      pageScripts: machine.agentControl.pageScripts,
+      terminals: agentControl.terminals,
+      browsers: agentControl.browsers,
+      files: agentControl.files,
+      ferretrySettings: agentControl.ferretrySettings,
+      pageScripts: agentControl.pageScripts,
     },
   });
 }
 
-/** The machine with ONLY the controls taken changed: `defaultRuntime: null` unsets it. Nothing else is touched. */
+/**
+ * The machine with ONLY the default runtime taken changed (`null` unsets it); the `agentControl` switches taken are
+ * `limits.yaml`'s and are written there, not here. Nothing else is touched.
+ */
 export function applyControls(machine: Machine, taken: CloneControls): Machine {
   const { defaultRuntime: _current, ...rest } = machine;
   const defaultRuntime =
     taken.defaultRuntime === undefined ? machine.defaultRuntime : (taken.defaultRuntime ?? undefined);
-  return {
-    ...rest,
-    ...(taken.agentPermissions === undefined ? {} : { agentPermissions: taken.agentPermissions }),
-    ...(defaultRuntime === undefined ? {} : { defaultRuntime }),
-    agentControl: {
-      ...machine.agentControl,
-      ...Object.fromEntries(Object.entries(taken.agentControl ?? {}).filter(([, value]) => value !== undefined)),
-    },
-  };
+  return { ...rest, ...(defaultRuntime === undefined ? {} : { defaultRuntime }) };
 }
 
 // ── Keys and values ──────────────────────────────────────────────────────────────────────────────
@@ -319,7 +317,6 @@ function looseningOf(
 
 /** What taking this controls key would loosen, in the words `machine.yaml`'s rules use. */
 function controlsLoosen(key: string, mine: unknown, theirs: unknown): boolean {
-  if (key === 'agentPermissions') return mine === 'auto' && theirs === 'skip';
   if (key.startsWith('agentControl.')) return mine !== true && theirs === true;
   return false;
 }

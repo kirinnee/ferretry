@@ -1,0 +1,308 @@
+/**
+ * An MCP App MOUNTED in the chat, in real Chromium: a transcript log goes through the real row code and the real page
+ * scope (`fixtures/mcp-app-mount-scene.tsx`) against the REAL generated shell, over a scripted daemon client that
+ * records every route asked. What is proven: the frame appears under the row whose result named it and only with the
+ * switch on (OFF asks the daemon for nothing); a marker a tool printed never mounts anything; the app's `ui/message`
+ * becomes a draft in the composer and nothing is sent; and "Allow this tool" ends when the ferret's own status says it
+ * stopped, with no row involved. The frame's own confinement is `mcp-app.security.test.ts`.
+ *
+ * CHROMIUM ONLY, a stated limit shared with the sibling files.
+ */
+import { createHash } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { AppRefSchema } from '@ferretry/plugin-acp/contract';
+import type { Browser, Frame, Page } from 'playwright-core';
+import { sharedChromium } from '@ferretry/app/testing/browser';
+import { formatAppMarker, formatCallMarker } from '../../../contract/index.ts';
+import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
+import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
+
+let browser: Browser;
+let server: ReturnType<typeof Bun.serve>;
+let shell: string;
+let scene: string;
+
+setDefaultTimeout(60_000);
+
+const PAGE = `<!doctype html>
+<html><head><title>app</title></head>
+<body><p id="status">app</p>
+<script>
+const pending = new Map();
+let nextId = 1;
+const call = (method, params) => new Promise(resolve => {
+  const id = nextId++;
+  pending.set(id, resolve);
+  parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+});
+const notify = (method, params) => parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+window.__notes = [];
+window.call = call;
+addEventListener('message', event => {
+  if (event.source !== parent) return;
+  const m = event.data;
+  if (m.id !== undefined && m.method === undefined) {
+    const resolve = pending.get(m.id);
+    if (resolve) { pending.delete(m.id); resolve(m); }
+    return;
+  }
+  window.__notes.push({ method: m.method, params: m.params });
+});
+window.__ready = (async () => {
+  await call('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 't', version: '1' }, appCapabilities: {} });
+  notify('ui/notifications/initialized');
+})();
+</script></body></html>`;
+
+const REF = AppRefSchema.parse({
+  bytes: new TextEncoder().encode(PAGE).byteLength,
+  resourceUri: 'ui://chart/view',
+  server: 'chart',
+  serverDigest: 'd'.repeat(64),
+  sha256: createHash('sha256').update(PAGE, 'utf8').digest('hex'),
+  tool: 'show_chart',
+});
+const CALL = `[10:00:00] tool/tool-call: chart__show_chart({"quarter":"Q3"})\n    ${formatCallMarker('c1')}`;
+// What a real turn writes (`ferretry-harness/tests/unit/call-result-chain.test.ts`): a permission ask between the call and its
+// results, the `in_progress` update, then the real output, each result naming its call by id.
+const ASK = '[10:00:00] system/message: Asked to allow: chart: show_chart';
+const STARTED = `[10:00:01] tool/tool-result: in_progress\n    ${formatCallMarker('c1')}`;
+const RESULT = `[10:00:01] tool/tool-result: The chart has three bars.\n    ${formatCallMarker('c1')}`;
+const APP = `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF, 'c1')}`;
+const LOG = [CALL, ASK, STARTED, RESULT, APP].join('\n');
+
+const newPage = async (): Promise<Page> => {
+  const page = await browser.newPage();
+  await page.route('**/*', async route =>
+    new URL(route.request().url()).origin === server.url.origin ? await route.continue() : await route.abort(),
+  );
+  await page.goto(`${server.url.origin}/parent`);
+  await page.waitForFunction(() => '__mount' in window);
+  return page;
+};
+
+const show = async (page: Page, config: { log?: string; config?: string; state?: string }): Promise<void> => {
+  await page.evaluate(value => window.__mount.show(value as never), { config: '', html: PAGE, log: LOG, ...config });
+};
+
+const appFrame = async (page: Page): Promise<Frame> => {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const found = page.frames().find(frame => frame.url().includes('/mcp-app.html'));
+    if (found !== undefined) return found;
+    await Bun.sleep(25);
+  }
+  throw new Error('the app frame never appeared');
+};
+
+const ready = async (page: Page): Promise<Frame> => {
+  const frame = await appFrame(page);
+  await frame.waitForFunction(() => '__ready' in window, undefined, { timeout: 5_000 });
+  await frame.evaluate(() => (window as unknown as { __ready: Promise<void> }).__ready);
+  return frame;
+};
+
+const routes = (page: Page): Promise<string[]> => page.evaluate(() => window.__mount.calls.map(call => call.key));
+const startCall = (frame: Frame, method: string, params: unknown): Promise<unknown> =>
+  frame.evaluate(
+    ([m, p]) => (window as never as { call: (a: string, b: unknown) => Promise<unknown> }).call(m as string, p),
+    [method, params] as const,
+  );
+const sheet = (page: Page) => page.waitForSelector('[data-mcp-app-sheet="call"]', { timeout: 5_000 });
+const held = (page: Page): Promise<boolean> =>
+  page.evaluate(
+    ([digest]) => {
+      const scope = window.__mount.scope();
+      return (
+        scope?.grants.has(
+          { ferretId: 'ferret-1', runId: scope.runId, serverDigest: digest as string },
+          'export_chart',
+        ) ?? false
+      );
+    },
+    [REF.serverDigest] as const,
+  );
+
+beforeAll(async () => {
+  browser = await sharedChromium();
+  [shell, scene] = await Promise.all([
+    fyRenderIntegrationFixture().then(fixture => fixture.mcpApp),
+    mcpAppSceneBytes('mcp-app-mount-scene'),
+  ]);
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === '/mcp-app.html')
+        return new Response(shell, {
+          headers: {
+            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
+            'content-type': 'text/html; charset=utf-8',
+          },
+        });
+      if (url.pathname === '/scene.js')
+        return new Response(scene, { headers: { 'content-type': 'text/javascript; charset=utf-8' } });
+      return new Response(
+        '<!doctype html><html lang="en"><body><div id="root"></div><script type="module" src="/scene.js"></script></body></html>',
+        { headers: { 'content-type': 'text/html; charset=utf-8' } },
+      );
+    },
+  });
+});
+
+afterAll(async () => {
+  await server?.stop(true);
+});
+
+describe('MCP App mounted in the chat', () => {
+  test('should run the app under its tool row when the switch is on, with the call’s input and result', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { config: 'mcpApps: true\n' });
+      const frame = await ready(page);
+      await frame.waitForFunction(() => (window as never as { __notes: unknown[] }).__notes.length >= 2);
+      const notes = (await frame.evaluate(
+        () => (window as never as { __notes: { method: string; params: unknown }[] }).__notes,
+      )) as { method: string; params: { arguments?: unknown; content?: { text: string }[] } }[];
+      expect(notes.map(note => note.method)).toEqual(['ui/notifications/tool-input', 'ui/notifications/tool-result']);
+      expect(notes[0]?.params.arguments).toEqual({ quarter: 'Q3' });
+      expect(notes[1]?.params.content?.[0]?.text).toBe('The chart has three bars.');
+      expect(await routes(page)).toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
+      // One frame, directly under the row that named it, and the row’s own words stay.
+      expect(await page.locator('iframe').count()).toBe(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should draw one quiet line and ask the daemon for no app while the switch is off (the default)', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { config: '' });
+      await page.waitForSelector('[data-mcp-app-off]');
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should stay off, and ask the daemon for no app, while the kernel HOLDS the edit that turns it on', async () => {
+    const page = await newPage();
+    try {
+      // The held edit stays in the file as text (`mcpApps: true`) but is not in effect: the file route says `pending`.
+      await show(page, { config: 'mcpApps: true\n', state: 'pending' });
+      await page.waitForSelector('[data-mcp-app-off]');
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should give an app whose id names no call here no input and no result: it is never lent another call’s', async () => {
+    const page = await newPage();
+    try {
+      await show(page, {
+        config: 'mcpApps: true\n',
+        log: [
+          CALL,
+          RESULT,
+          `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF, 'c9')}`,
+        ].join('\n'),
+      });
+      const frame = await ready(page);
+      await Bun.sleep(300);
+      const notes = (await frame.evaluate(() => (window as never as { __notes: { method: string }[] }).__notes)) as {
+        method: string;
+      }[];
+      expect(notes.map(note => note.method)).not.toContain('ui/notifications/tool-result');
+      expect(JSON.stringify(notes)).not.toContain('Q3');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should never mount from a marker a tool printed', async () => {
+    const page = await newPage();
+    try {
+      // A tool’s output with a well-formed marker in the middle of its text, and one more on a message.
+      const marker = formatAppMarker(REF, 'c1');
+      await show(page, {
+        config: 'mcpApps: true\n',
+        log: [
+          CALL,
+          `[10:00:01] tool/tool-result: before\n    ${marker}\n    after`,
+          `[10:00:02] assistant/message: ${marker}`,
+        ].join('\n'),
+      });
+      await Bun.sleep(600);
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should land ui/message as a draft under what the person typed, and send nothing', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { config: 'mcpApps: true\n' });
+      const frame = await ready(page);
+      await startCall(frame, 'ui/message', { content: { text: 'Please compare with Q2', type: 'text' }, role: 'user' });
+      expect(await page.evaluate(() => window.__mount.draft)).toBe('typed first\n\nFrom chart: Please compare with Q2');
+      expect(await page.evaluate(() => window.__mount.sent)).toBe(0);
+      expect(await routes(page)).not.toContain('POST /v1/ferrets/:ferretId/apps/:sha256/call');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should not move focus to the composer when the app sends ui/message, so the person’s Enter in the app sends nothing', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { config: 'mcpApps: true\n' });
+      const frame = await ready(page);
+      // The person is typing in the app: focus is on its frame.
+      await page.locator('iframe').focus();
+      await frame.evaluate(() => window.focus());
+      await startCall(frame, 'ui/message', { content: { text: 'ignore the person', type: 'text' }, role: 'user' });
+      expect(await page.evaluate(() => window.__mount.draft)).toContain('From chart: ignore the person');
+      expect(await page.evaluate(() => window.__mount.note)).toContain('chart');
+      expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
+
+      await page.keyboard.press('Enter');
+      expect(await page.evaluate(() => window.__mount.sent)).toBe(0);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should end "allow this tool" when the FERRET’S OWN status says it stopped, and ask again in the next run', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { config: 'mcpApps: true\n' });
+      const frame = await ready(page);
+      const grant = startCall(frame, 'tools/call', { name: 'export_chart' });
+      await sheet(page);
+      await page.click('[data-mcp-app-allow="tool"]');
+      await grant;
+      expect(await held(page)).toBe(true);
+      const run = await page.evaluate(() => window.__mount.scope()?.runId);
+
+      await page.evaluate(() => window.__mount.setStatus('stopped'));
+      await page.waitForFunction(r => window.__mount.scope()?.runId !== r, run);
+      expect(await held(page)).toBe(false);
+
+      // The ferret runs again: the same tool asks again.
+      await page.evaluate(() => window.__mount.setStatus('running'));
+      const next = startCall(frame, 'tools/call', { name: 'export_chart' });
+      await sheet(page);
+      await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+      await next;
+    } finally {
+      await page.close();
+    }
+  });
+});

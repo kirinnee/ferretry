@@ -161,7 +161,7 @@ describe('GET …/runs', () => {
     const own = await boot(
       github,
       info({
-        accounts: ['gha_1'],
+        accounts: ['github-1'],
         repos: [{ path: '.', remote: 'https://github.com/OCTO/Hello', provider: 'github', account: FAKE_ACCOUNT }],
       }),
     );
@@ -173,7 +173,7 @@ describe('GET …/runs', () => {
     expect(noAccount.status).toBe(409);
     expect(noAccount.json<{ code: string }>().code).toBe(PULLS_CODES.noAccount);
 
-    const gone = await boot(github, info({ accounts: ['gha_99'] }));
+    const gone = await boot(github, info({ accounts: ['github-99'] }));
     const removed = await gone.request('GET', runsPath, { query: { pr: '7' }, as: owner() });
     expect(removed.status).toBe(409);
     expect(removed.json<{ code: string }>().code).toBe(PULLS_CODES.noAccount);

@@ -15,8 +15,8 @@ export interface ApiRequest {
   readonly path: string;
   readonly query: QueryParameters;
   readonly headers: ApiHeaders;
-  /** Told the matched route template, for metrics. */
-  readonly onRoute?: (template: string) => void;
+  /** Told the matched route's declared `METHOD template`, for metrics; never called for a call that matched none. */
+  readonly onRoute?: (route: string) => void;
   readonly clientAddress?: string;
   readonly arrival: Arrival;
   /** Present only on a sealed session whose mode verified a holder; stamped by the kernel. */
@@ -70,8 +70,37 @@ export interface ApiResponse {
   readonly body: string;
   readonly late?: () => PlainApiResponse | PublishedApiResponse;
   readonly gzip?: Uint8Array;
+  /**
+   * A BINARY BODY: the answer's bytes, with `body` left empty. A listener sends them as they are; the session wire
+   * carries them as unpadded base64url under `content-transfer-encoding: base64url` (and no `content-encoding`), which
+   * is how the app tells them from a gzip answer. Only a route that serves a file (a picture, a clip) sets one, through
+   * {@link bytesResponse}; every other answer is text.
+   */
+  readonly bytes?: Uint8Array;
   /** The sealed session ends after this response (a revoke of the caller's own device). */
   readonly endsSession?: true;
+  /**
+   * A refusal that CERTAINLY did nothing (CORE-6b): an `idempotent` route keeps no receipt for it, so the same request
+   * id may be sent again with a fixed body. Set it only where the refusal came before the first effect.
+   */
+  readonly noEffect?: true;
+  /**
+   * The store's receipt that this answer's effect and its request id were recorded together (CORE-6d, N4): a `via: 'store'`
+   * handler copies it from its `mutate` answer, and the kernel refuses a 2xx from such a handler that does not carry the receipt
+   * for THIS call, because a handler that ignored `call.once` has no exactly-once at all.
+   */
+  readonly ledger?: LedgerReceipt;
+}
+
+declare const ledgerReceipt: unique symbol;
+/**
+ * What a worker-db `mutate` answers for a request that named a caller and an id: the proof that the id went INTO the
+ * transaction. Only the store mints one (a handler cannot build it without a cast, and the kernel checks who it names).
+ */
+export interface LedgerReceipt {
+  readonly [ledgerReceipt]: true;
+  readonly caller: string;
+  readonly requestId: string;
 }
 
 export interface PlainApiResponse extends ApiResponse {
@@ -102,6 +131,24 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A refusal that certainly did nothing (CORE-6b): thrown before the first effect, so an `idempotent` route keeps no receipt
+ * for it and the same request id may retry with a fixed body. Every other `ApiError` is an answer of the request and
+ * is kept: the same id gets the same refusal again.
+ */
+export class NoEffectError extends ApiError {
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    validationIssues?: readonly ApiValidationIssue[],
+    extra?: Readonly<Record<string, unknown>>,
+  ) {
+    super(status, message, code, validationIssues, extra);
+    this.name = 'NoEffectError';
+  }
+}
+
 const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';
 
 /** A JSON body. The kernel adds the version header when it publishes; a handler never sets it. */
@@ -117,6 +164,18 @@ export function jsonResponse(
 
 export function textResponse(body: string, status = 200, contentType = 'text/plain; charset=utf-8'): PlainApiResponse {
   return { status, headers: new Map([['content-type', contentType]]), body };
+}
+
+/** A binary body (see {@link ApiResponse.bytes}). `headers` are lowercased here; `content-type` is the caller's to name. */
+export function bytesResponse(
+  bytes: Uint8Array,
+  contentType: string,
+  status = 200,
+  extra: Readonly<Record<string, string>> = {},
+): PlainApiResponse {
+  const headers = new Map<string, string>([['content-type', contentType]]);
+  for (const [name, headerValue] of Object.entries(extra)) headers.set(name.toLowerCase(), headerValue);
+  return { status, headers, body: '', bytes };
 }
 
 /** The error envelope every JSON failure uses: `{ error, code }`. */

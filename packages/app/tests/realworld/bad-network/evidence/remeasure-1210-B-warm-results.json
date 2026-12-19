@@ -1,0 +1,189 @@
+{
+  "B": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [52218, 52287, 52287, 52287, 52287, 52287],
+      "failures": []
+    },
+    "warmPaintN1": {
+      "kind": "ms",
+      "values": [1229, 1424, 1579],
+      "failures": []
+    },
+    "warmFromN1": {
+      "kind": "text",
+      "values": [
+        "held (drawn before the daemon answered the chat tail read)",
+        "held (drawn before the daemon answered the chat tail read)",
+        "held (drawn before the daemon answered the chat tail read)"
+      ],
+      "failures": []
+    },
+    "warmFirstN1": {
+      "kind": "ms",
+      "values": [22945, 55163, 33341],
+      "failures": []
+    },
+    "warmLastN1": {
+      "kind": "ms",
+      "values": [22945, 55163, 33341],
+      "failures": []
+    },
+    "warmOfferedN1": {
+      "kind": "bytes",
+      "values": [18939, 25723, 30971],
+      "failures": []
+    },
+    "warmDeliveredN1": {
+      "kind": "bytes",
+      "values": [15610, 18955, 16991],
+      "failures": []
+    },
+    "warmSiteDeliveredN1": {
+      "kind": "bytes",
+      "values": [53775, 94107, 57243],
+      "failures": []
+    },
+    "warmRoutesN1": {
+      "kind": "text",
+      "values": [
+        "GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets/:ferretId/log-page 1 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; +9 more (0 KB)",
+        "GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets/:ferretId/log-page 1 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; +20 more (1 KB)",
+        "GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets 2 KB ×3; GET /v1/ferrets/:ferretId/log-page 1 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/runtimes 1 KB ×1; GET /v1/config/file 1 KB ×4; GET /v1/ferrets/:ferretId 1 KB ×2; +26 more (3 KB)"
+      ],
+      "failures": []
+    },
+    "warmSocketsN1": {
+      "kind": "text",
+      "values": [
+        "4 sockets dialled, 1 heard from (first at 8891 ms), 2 closed, 15366 B of frames received",
+        "8 sockets dialled, 4 heard from (first at 13109 ms), 5 closed, 17960 B of frames received",
+        "5 sockets dialled, 3 heard from (first at 9244 ms), 2 closed, 16393 B of frames received"
+      ],
+      "failures": []
+    },
+    "warmTailN1": {
+      "kind": "ms",
+      "values": [20917, 45058, 25284],
+      "failures": []
+    },
+    "warmOrderN1": {
+      "kind": "text",
+      "values": [
+        "plugins 14.1 s (4 KB); health 14.1 s (1 KB); grants 20.7 s (2 KB); input-requests 20.8 s (1 KB); layouts/current 20.8 s (1 KB); carriers 20.8 s (1 KB); ferrets/:ferretId 20.8 s (1 KB); ferrets/:ferretId/prompt 20.9 s (1 KB); config/file 20.9 s (1 KB ×2); ferrets/:ferretId/log-page 20.9 s (1 KB); ferrets 20.9 s (1 KB); ferrets/:ferretId/sends 21.0 s (1 KB); ferrets/:ferretId/queue 21.0 s (1 KB); board/ids 21.0 s (1 KB); ferrets/:ferretId/agenda-mode 21.1 s (1 KB); usage 21.1 s (1 KB); board/projects 21.1 s (1 KB)",
+        "plugins 38.2 s (4 KB); health 38.2 s (1 KB ×2); grants 44.9 s (2 KB); input-requests 44.9 s (1 KB); layouts/current 44.9 s (1 KB); carriers 44.9 s (1 KB); ferrets/:ferretId 45.0 s (1 KB); ferrets/:ferretId/prompt 45.0 s (1 KB); config/file 45.1 s (1 KB ×2); ferrets/:ferretId/log-page 45.1 s (1 KB); ferrets 45.1 s (1 KB); ferrets/:ferretId/sends 49.1 s (1 KB); ferrets/:ferretId/queue 49.2 s (1 KB); board/ids 49.2 s (1 KB); ferrets/:ferretId/agenda-mode 49.2 s (1 KB); usage 49.2 s (1 KB); board/projects 53.3 s (1 KB); ferrets/:ferretId/terminals 53.3 s (1 KB); ferrets/:ferretId/input-quarantines 53.3 s (1 KB); ferrets/:ferretId/snapshot 53.3 s (1 KB); ferrets/:ferretId/jobs 53.4 s (1 KB); ferrets/:ferretId/processes 53.4 s (1 KB); browser/login 53.4 s (1 KB); ferrets/:ferretId/browser 53.4 s (1 KB); ferrets/:ferretId/surfaces/browser/control 53.5 s (1 KB); ferrets/:ferretId/fs/index 53.5 s (1 KB); ferrets/:ferretId/fs 53.5 s (1 KB); warden/verdicts 53.5 s (1 KB)",
+        "ferrets 0.0 s (2 KB ×3); ferrets/:ferretId 0.1 s (1 KB ×2); ferrets/:ferretId/prompt 0.1 s (1 KB ×2); config/file 0.1 s (1 KB ×4); ferrets/:ferretId/question 0.1 s (1 KB); plugins 14.4 s (4 KB); health 18.4 s (1 KB); grants 21.1 s (2 KB); input-requests 21.1 s (1 KB); layouts/current 21.1 s (1 KB); carriers 25.1 s (1 KB); ferrets/:ferretId/log-page 25.3 s (1 KB); ferrets/:ferretId/sends 25.3 s (1 KB); ferrets/:ferretId/queue 29.3 s (1 KB); board/ids 29.4 s (1 KB); ferrets/:ferretId/agenda-mode 29.4 s (1 KB); ferrets/:ferretId/input-quarantines 29.5 s (1 KB); board/projects 29.5 s (1 KB); ferrets/:ferretId/terminals 29.5 s (1 KB); usage 29.5 s (1 KB); ferrets/:ferretId/snapshot 29.5 s (1 KB); ferrets/:ferretId/jobs 29.6 s (1 KB); ferrets/:ferretId/processes 29.6 s (1 KB); browser/login 29.6 s (1 KB); ferrets/:ferretId/browser 29.6 s (1 KB); ferrets/:ferretId/surfaces/browser/control 29.6 s (1 KB); ferrets/:ferretId/fs/index 29.7 s (1 KB); ferrets/:ferretId/fs/changes 29.7 s (1 KB); ferrets/:ferretId/fs 29.7 s (1 KB); warden/verdicts 29.7 s (1 KB)"
+      ],
+      "failures": []
+    },
+    "warmQuietOfferedN1": {
+      "kind": "bytes",
+      "values": [23009, 26172, 31534],
+      "failures": []
+    },
+    "warmQuietDeliveredN1": {
+      "kind": "bytes",
+      "values": [15946, 21214, 17191],
+      "failures": []
+    },
+    "warmQuietRoutesN1": {
+      "kind": "text",
+      "values": [
+        "GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets/:ferretId/log-page 1 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; +21 more (1 KB)",
+        "GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets/:ferretId/log-page 1 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; +21 more (2 KB)",
+        "GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets 2 KB ×3; GET /v1/ferrets/:ferretId/log-page 1 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/runtimes 1 KB ×1; GET /v1/config/file 1 KB ×4; GET /v1/ferrets/:ferretId 1 KB ×2; +26 more (3 KB)"
+      ],
+      "failures": []
+    },
+    "warmPaintN5": {
+      "kind": "ms",
+      "values": [1116, 1177, 1133],
+      "failures": []
+    },
+    "warmFromN5": {
+      "kind": "text",
+      "values": [
+        "held (drawn before the daemon answered the chat tail read)",
+        "held (drawn before the daemon answered the chat tail read)",
+        "held (drawn before the daemon answered the chat tail read)"
+      ],
+      "failures": []
+    },
+    "warmFirstN5": {
+      "kind": "ms",
+      "values": [30123, 27464, 21661],
+      "failures": []
+    },
+    "warmLastN5": {
+      "kind": "ms",
+      "values": [30124, 27464, 21661],
+      "failures": []
+    },
+    "warmOfferedN5": {
+      "kind": "bytes",
+      "values": [23092, 22745, 21160],
+      "failures": []
+    },
+    "warmDeliveredN5": {
+      "kind": "bytes",
+      "values": [21662, 21029, 20122],
+      "failures": []
+    },
+    "warmSiteDeliveredN5": {
+      "kind": "bytes",
+      "values": [53775, 53775, 44103],
+      "failures": []
+    },
+    "warmRoutesN5": {
+      "kind": "text",
+      "values": [
+        "GET /v1/ferrets/:ferretId/log-page 6 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/usage 0 KB ×1; +8 more (0 KB)",
+        "GET /v1/ferrets/:ferretId/log-page 6 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/usage 0 KB ×1; +8 more (0 KB)",
+        "GET /v1/ferrets/:ferretId/log-page 6 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/health 0 KB ×1; +7 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "warmSocketsN5": {
+      "kind": "text",
+      "values": [
+        "5 sockets dialled, 3 heard from (first at 8824 ms), 2 closed, 21064 B of frames received",
+        "5 sockets dialled, 2 heard from (first at 8877 ms), 2 closed, 20388 B of frames received",
+        "4 sockets dialled, 1 heard from (first at 8823 ms), 2 closed, 19876 B of frames received"
+      ],
+      "failures": []
+    },
+    "warmTailN5": {
+      "kind": "ms",
+      "values": [24844, 20921, 19079],
+      "failures": []
+    },
+    "warmOrderN5": {
+      "kind": "text",
+      "values": [
+        "plugins 14.0 s (4 KB); health 14.0 s (1 KB); grants 16.7 s (2 KB); input-requests 16.7 s (1 KB); layouts/current 16.7 s (1 KB); carriers 20.7 s (1 KB); ferrets/:ferretId/prompt 24.8 s (1 KB); ferrets/:ferretId 24.8 s (1 KB); config/file 24.8 s (1 KB ×2); ferrets/:ferretId/log-page 24.8 s (6 KB); ferrets 24.9 s (1 KB); ferrets/:ferretId/sends 24.9 s (1 KB); ferrets/:ferretId/queue 29.0 s (1 KB); board/ids 29.0 s (1 KB); ferrets/:ferretId/agenda-mode 29.0 s (1 KB); usage 29.0 s (1 KB)",
+        "plugins 14.0 s (4 KB); health 18.1 s (1 KB); grants 20.7 s (2 KB); input-requests 20.8 s (1 KB); layouts/current 20.8 s (1 KB); carriers 20.8 s (1 KB); ferrets/:ferretId 20.8 s (1 KB); ferrets/:ferretId/prompt 20.8 s (1 KB); config/file 20.9 s (1 KB ×2); ferrets 20.9 s (1 KB); ferrets/:ferretId/log-page 20.9 s (6 KB); ferrets/:ferretId/sends 20.9 s (1 KB); ferrets/:ferretId/queue 25.0 s (1 KB); board/ids 25.0 s (1 KB); ferrets/:ferretId/agenda-mode 25.0 s (1 KB); usage 25.1 s (1 KB)",
+        "plugins 14.0 s (4 KB); health 14.0 s (1 KB); grants 18.9 s (2 KB); input-requests 18.9 s (1 KB); layouts/current 18.9 s (1 KB); carriers 18.9 s (1 KB); ferrets/:ferretId 18.9 s (1 KB); ferrets 19.0 s (1 KB); ferrets/:ferretId/prompt 19.0 s (1 KB); config/file 19.0 s (1 KB ×2); ferrets/:ferretId/sends 19.1 s (1 KB); ferrets/:ferretId/log-page 19.1 s (6 KB); ferrets/:ferretId/queue 19.1 s (1 KB); board/ids 19.1 s (1 KB); ferrets/:ferretId/agenda-mode 19.2 s (1 KB)"
+      ],
+      "failures": []
+    },
+    "warmQuietOfferedN5": {
+      "kind": "bytes",
+      "values": [23649, 25553, 21879],
+      "failures": []
+    },
+    "warmQuietDeliveredN5": {
+      "kind": "bytes",
+      "values": [22214, 21648, 20960],
+      "failures": []
+    },
+    "warmQuietRoutesN5": {
+      "kind": "text",
+      "values": [
+        "GET /v1/ferrets/:ferretId/log-page 6 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/usage 0 KB ×1; +8 more (0 KB)",
+        "GET /v1/ferrets/:ferretId/log-page 6 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; +12 more (1 KB)",
+        "GET /v1/ferrets/:ferretId/log-page 6 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/grants 2 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/layouts/current 1 KB ×1; GET /v1/config/file 1 KB ×2; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/usage 0 KB ×1; +8 more (0 KB)"
+      ],
+      "failures": []
+    }
+  }
+}

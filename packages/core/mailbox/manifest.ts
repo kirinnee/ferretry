@@ -56,6 +56,8 @@ export default definePlugin({
     routes: [
       // ── send, queue, ledger (session-send) ────────────────────────────────────────────────────
       route('POST /v1/ferrets/:ferretId/send', {
+        naturallyIdempotent:
+          'the handler requires x-fy-request-id and the send ledger is keyed on the send id: a repeat answers the first send',
         ...FERRET,
         ...FLEET_USE,
         audit: { record: MESSAGE_SENT_AUDIT },
@@ -71,15 +73,35 @@ export default definePlugin({
         audit: { record: TURN_INTERRUPTED_AUDIT },
         ...ACK,
       }),
-      route('GET /v1/ferrets/:ferretId/sends', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }),
-      route('GET /v1/ferrets/:ferretId/queue', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }),
+      // HELD ON THE DEVICE (`keep`, perf PR 5): the chat draws its last ledger and queue before the daemon answers.
+      // At rest: the same redacted rows a live read returns (one `Redaction.read`; the person's own sent and queued
+      // words, never a secret value), in the device's sealed per-daemon store, wiped on unpair, 4403 and a narrowed
+      // standing. DISPLAY ONLY there: the outbox is the only sender. `noStore` is dropped because a held route cannot be.
+      route('GET /v1/ferrets/:ferretId/sends', {
+        ...FERRET,
+        noStore: false,
+        keep: true,
+        ...FLEET_USE,
+        ...READ,
+        ...SECRETS,
+      }),
+      route('GET /v1/ferrets/:ferretId/queue', {
+        ...FERRET,
+        noStore: false,
+        keep: true,
+        ...FLEET_USE,
+        ...READ,
+        ...SECRETS,
+      }),
       route('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
+        naturallyIdempotent: 'an edit sets the same words; once the message has gone to the pane it is refused',
         ...FERRET,
         ...FLEET_USE,
         audit: { record: QUEUE_EDITED_AUDIT },
         ...SECRETS,
       }),
       route('DELETE /v1/ferrets/:ferretId/queue/:messageId', {
+        naturallyIdempotent: 'taking back a message that is already gone is refused and changes nothing',
         ...FERRET,
         ...FLEET_USE,
         audit: { record: QUEUE_CANCELLED_AUDIT },
@@ -95,18 +117,24 @@ export default definePlugin({
         ...ACK,
       }),
       route('POST /v1/ferrets/:ferretId/sends/:sendId/cancel', {
+        naturallyIdempotent:
+          "it acts only while the composer holds exactly that send's text, so a repeat finds nothing to clear",
         ...FERRET,
         ...FLEET_USE,
         audit: { record: SEND_CANCELLED_AUDIT },
         ...ACK,
       }),
       route('POST /v1/ferrets/:ferretId/sends/:sendId/enter', {
+        naturallyIdempotent:
+          "it acts only while the composer holds exactly that send's text, so a repeat finds nothing to submit",
         ...FERRET,
         ...FLEET_USE,
         audit: { record: SEND_ENTERED_AUDIT },
         ...ACK,
       }),
       route('POST /v1/ferrets/:ferretId/composer', {
+        naturallyIdempotent:
+          'it acts only while the composer still holds exactly the draft named, so a repeat finds nothing to act on',
         ...PERSON,
         capability: cap('terminal', 'use'),
         audit: { record: COMPOSER_ACTED_AUDIT },
@@ -118,5 +146,8 @@ export default definePlugin({
       }),
     ],
   },
+  // Every ferret, Claude and Codex alike (no harness named): the pointer line a long message is delivered by is the person's
+  // own message, so the ferret must act on the file without narrating it (`instructions/turn-file.md`).
+  instructions: [{ id: 'turn-file', text: 'instructions/turn-file.md', when: { role: 'any' } }],
   doctor: ['mailbox-host', 'mailbox-ways'],
 });

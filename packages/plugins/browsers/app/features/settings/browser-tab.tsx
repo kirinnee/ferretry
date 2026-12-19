@@ -4,6 +4,7 @@
  * - **Status** — whether it is running, and whether its traffic goes through the proxy.
  * - **Browser mode** — Headless, or a Real window an owner browses through.
  * - **Browser proxy** — where its traffic goes, with secret-store credentials, and **Test proxy**.
+ * - **Identities** — each browser identity (its own Chrome and sign-ins): add one, stop one.
  * - **User agent** — what the browser says about itself, and nothing more than is true.
  *
  * The mode and the proxy live in `browsers.yaml`, read and written through the kernel's `/v1/config/file` (D2 #3).
@@ -11,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import type { BrowserMode, BrowserProxySetting } from '../../../contract/index.ts';
+import type { BrowserMode, BrowserProxySetting, StealthSwitch } from '../../../contract/index.ts';
 import { type CallClient, reasonOf } from '../../lib/clients.ts';
 import {
   type BrowsersChange,
@@ -25,7 +26,9 @@ import {
   type SaveOutcome,
   UNNAMED_MACHINE,
 } from './browser-mode-section.tsx';
+import { BrowserIdentitiesSection } from './browser-identities-section.tsx';
 import { BrowserProxySection } from './browser-proxy-section.tsx';
+import { BrowserStealthSection } from './browser-stealth-section.tsx';
 import { BrowserStateLine } from './browser-state-line.tsx';
 import { useViewPlace } from '@ferretry/app';
 import { Loading, SetupNote, SetupSection, useChangeAuthority } from '@ferretry/app/ui';
@@ -38,6 +41,10 @@ type Reading =
   | { readonly kind: 'reading' }
   | { readonly kind: 'shown'; readonly document: BrowsersDocument }
   | { readonly kind: 'unavailable'; readonly sentence: string };
+
+/** The switch in effect: an `on` the daemon holds for the owner is not in effect yet, so it reads off. A file held for some other key (the proxy) says nothing against an `on` already in effect. */
+const stealthInEffect = (document: BrowsersDocument): StealthSwitch =>
+  document.stealthHeld ? 'off' : document.config.stealth;
 
 export function BrowserTab({ client }: { readonly client: CallClient }) {
   // Which machine this tab is for, and whether it answers: the view's place (shell contract S1).
@@ -102,8 +109,14 @@ export function BrowserTab({ client }: { readonly client: CallClient }) {
             mode={reading.document.config.mode}
             save={(mode: BrowserMode) => save({ mode })}
           />
+          <BrowserStealthSection
+            key={stealthInEffect(reading.document)}
+            stealth={stealthInEffect(reading.document)}
+            held={reading.document.stealthHeld}
+            save={(stealth: StealthSwitch) => save({ stealth })}
+          />
+          <BrowserIdentitiesSection client={client} document={reading.document} authority={authority} save={save} />
           <BrowserProxySection
-            key={JSON.stringify(reading.document.config.proxy ?? null)}
             client={client}
             machineName={machineName}
             authority={authority}

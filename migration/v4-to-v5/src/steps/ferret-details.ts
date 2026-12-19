@@ -28,13 +28,12 @@ import {
   FerretStateDocumentSchema,
   FerretTitleSchema,
   StartOptionsSchema,
-  type TranscriptProvenance,
 } from '@ferretry/core-ferrets/contract';
 import { isAbsolute, join, sep } from 'node:path';
 import { z } from 'zod';
 import type { KeptItem } from '../report.ts';
 import { historyPoolRoot, inside, previewFolder } from '../v5/harness-paths.ts';
-import { info, json, type V4Config } from '../v4/ferrets.ts';
+import { info, json, type TranscriptProvenance, type V4Config } from '../v4/ferrets.ts';
 import { MAX_AGENT_PINS, V4AgentPinFile, V4PinSnapshot } from '../v4/pins.ts';
 import { rebaseV4Path } from '../v4/rebase.ts';
 import type { StepContext } from './index.ts';
@@ -150,10 +149,10 @@ export function sessionConfigDocument(
   return { format: 1, ...listedOnly(body, CONFIG_KEYS, dropped) };
 }
 
-/** An attached ferret's state without v4's last turn, and with a status v5's turn watch describes. */
+/** An attached ferret's state without v4's last turn, and EVERY status carried as running (a pane read that fails must never read idle). */
 function attachedState(state: Json): Json {
   const { turnState: _turn, turnStateAt: _turnAt, ...rest } = state;
-  return rest.status === 'created' || rest.status === 'starting' ? { ...rest, status: 'running' } : rest;
+  return rest.status === undefined ? rest : { ...rest, status: 'running' };
 }
 
 /** `state.json`: `format` first, the old `attention` key and cleared (`null`) values left out, then v5's list only. */

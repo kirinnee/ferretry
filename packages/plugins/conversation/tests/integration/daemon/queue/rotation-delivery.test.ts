@@ -48,6 +48,7 @@ function world(rotateEvents: number) {
   /** Every append is checked to hold the session's queue lock, which is what a rotation relies on. */
   const store: SessionQueueStore = {
     messages: async id => await inner.messages(id),
+    textOf: async (id, message) => await inner.textOf(id, message),
     append: async (id, event) => {
       if (!held.has(id)) throw new Error(`an append of ${event.kind} did not hold the queue lock`);
       appended.push(event);
@@ -58,6 +59,8 @@ function world(rotateEvents: number) {
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const service = new SessionQueueService({ store, clock, serial });
   const handed: string[] = [];
+  /** The text of each member of each hand-over, as the transport was given it. */
+  const typed: string[] = [];
   const fates = new Map<string, SendFate>();
   const answers: HandOver[] = [];
   const deliverer = new QueueDeliverer(
@@ -74,6 +77,7 @@ function world(rotateEvents: number) {
       transport: {
         handOver: async (_id: SessionId, delivery: QueueDelivery) => {
           handed.push(delivery.sendId);
+          for (const member of delivery.members) typed.push(member.text);
           return answers.shift() ?? { kind: 'landed' };
         },
         fate: async (_id: SessionId, messageId: string) => fates.get(messageId),
@@ -85,7 +89,7 @@ function world(rotateEvents: number) {
     },
     { ...defaultQueueDeliverySettings },
   );
-  return { fs, port, store, service, deliverer, handed, fates, answers, appended, clock };
+  return { fs, port, store, service, deliverer, handed, typed, fates, answers, appended, clock };
 }
 
 describe('delivering across a rotation of the queue log', () => {
@@ -162,5 +166,41 @@ describe('delivering across a rotation of the queue log', () => {
         state: 'read',
       }),
     ).be.rejectedWith(/did not hold the queue lock/);
+  });
+
+  it('should hand a big message over with its whole text and only for the message being typed', async () => {
+    const { fs, service, deliverer, typed, fates, handed } = world(1_000);
+    const text = `paste:${'z'.repeat(3 * 1024 * 1024)}`;
+    await service.enqueue(ID, { id: 'big', sender: 'human', text });
+    // Every listing shows the preview; no text is held for it.
+    should((await service.list(ID))[0]?.text.length).be.below(200);
+
+    await deliverer.enqueued(ID);
+
+    should(handed).eql(['big']);
+    should(typed).eql([text]);
+    fates.set('big', 'delivered');
+    await deliverer.look(ID);
+    should((await service.list(ID)).map(entry => [entry.id, entry.state])).eql([['big', 'read']]);
+    should([...fs.snapshot().keys()].filter(path => path.includes('/queue-blobs/'))).eql([]);
+  });
+
+  it('should fail a big message whose file is damaged without typing it, and go on to the next', async () => {
+    const { fs, service, deliverer, typed, handed } = world(1_000);
+    await service.enqueue(ID, { id: 'big', sender: 'human', text: `paste:${'z'.repeat(2 * 1024 * 1024)}` });
+    const [path] = [...fs.snapshot().keys()].filter(file => file.includes('/queue-blobs/')) as [string];
+    await fs.writeAtomic(path, new TextEncoder().encode('not the text'), 0o600);
+    await service.enqueue(ID, { id: 'small', sender: 'human', text: 'after it' });
+
+    await deliverer.enqueued(ID);
+
+    should(typed).eql(['after it']);
+    should(handed).eql(['small']);
+    const states = (await service.list(ID)).map(entry => [entry.id, entry.state]);
+    should(states).eql([
+      ['big', 'failed'],
+      ['small', 'delivered'],
+    ]);
+    should((await service.list(ID))[0]?.failure ?? '').containEql('missing or damaged');
   });
 });

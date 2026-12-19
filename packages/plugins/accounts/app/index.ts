@@ -2,11 +2,13 @@ import { provideToShell } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { ruleLinkView, RULE_FRAGMENT_KEY } from './features/secure-copy/rule-link-view.tsx';
+import { SignInRequestSource } from './features/sign-in-approval/request-kind.tsx';
 import { RuleLinkHold } from './lib/rule-link.ts';
 import {
   accountsTab,
   alwaysUsePanel,
   deviceRuleNotePanel,
+  identityAccountsPanel,
   inputCodesPanel,
   secureCopyTab,
   signInApprovalRenderer,
@@ -35,11 +37,15 @@ export default provideToShell(
         // ...and "Always use for <project>" after a hand tap; `vault.input-card-codes`, under a code card: "Set up automatic codes".
         'always-use': alwaysUsePanel(client),
         'input-codes': inputCodesPanel(client),
+        // Browsers' Identities page offers `browsers.identity-accounts` under each identity: "Signed-in accounts".
+        'identity-accounts': identityAccountsPanel(client),
       },
     }),
   }),
   {
     fragments: [{ form: 'keyed', key: RULE_FRAGMENT_KEY }],
     device: { 'rule-link': ruleLinkView(ruleLinks) },
+    // The Requests modal Asks owns draws this machine's approve-on-phone, recipe and 2FA-key cards (a view that draws nothing).
+    background: { 'sign-in-requests': SignInRequestSource },
   },
 );

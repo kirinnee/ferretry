@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import manifest from '../manifest.ts';
 import { ConnectPanel } from './features/connect/connect-panel.tsx';
 import { accountsTab } from './surfaces.tsx';
+import { projectKeyStatus } from './lib/project-key-status.ts';
 
 /**
  * Projects' hook (`PROJECTS_CONNECT_ACCOUNT_HOOK`), given by name: the name and the shape are the whole agreement. The
@@ -26,13 +27,22 @@ export default provideToShell(
     hooks: {
       // Built once per daemon over this plugin's own client, so `panel` is one component for as long as that client lasts.
       [CONNECT_ACCOUNT_HOOK]: ({ client }) => ({
+        projectKeyStatus: (project: string, accounts: readonly string[]) => projectKeyStatus(client, project, accounts),
         panel: ({
           connected,
           onConnected,
+          expectedLogin,
         }: {
           readonly connected: number;
           readonly onConnected: (id: string) => void;
-        }) => createElement(ConnectPanel, { client, connected, onConnected }),
+          readonly expectedLogin?: string;
+        }) =>
+          createElement(ConnectPanel, {
+            client,
+            connected,
+            onConnected,
+            ...(expectedLogin === undefined ? {} : { expectedLogin }),
+          }),
       }),
     },
   },

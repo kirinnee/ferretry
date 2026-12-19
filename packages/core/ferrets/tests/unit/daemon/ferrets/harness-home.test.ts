@@ -21,6 +21,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * Each harness names its own per-ferret home (`Harness.homeFor`), and Ferrets launches with exactly that answer after
@@ -88,7 +89,7 @@ function fixture(harnesses: readonly Harness[], records: readonly FerretRecord[]
         return ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { log, registry, tokens, runner, ports, service: new FerretsService(registry, tokens, ports) };
 }

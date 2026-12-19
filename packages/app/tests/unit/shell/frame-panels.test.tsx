@@ -5,6 +5,7 @@ import { type ReactNode, useState } from 'react';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { LayoutOverrides } from '../../../src/layout/layout.ts';
+import { drawerState } from '../../../src/shell/drawer-state.ts';
 import { useAppHook } from '../../../src/shell/app-hooks.ts';
 import { PanelSlot } from '../../../src/shell/views.tsx';
 import { useViewPlace } from '../../../src/shell/view-place.tsx';
@@ -12,7 +13,7 @@ import { useEveryDaemon } from '../../../src/shell/every-daemon.ts';
 import { useNavForm } from '../../../src/shell/device-panels.tsx';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
-import { interact, type Mounted } from '../../support/dom.ts';
+import { interact, type Mounted, must } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 /**
@@ -29,7 +30,9 @@ const counts = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 const built: string[] = [];
 /** How the provider misbehaves, when a test says so. */
-const misbehave = { countThrows: false, subscribeThrows: false };
+const misbehave = { countThrows: false, subscribeThrows: false, partialThrows: false };
+/** The machines whose count is only a floor (a partial read: more may be waiting). */
+const partials = new Set<string>();
 const setCount = (daemon: string, n: number): void => {
   counts.set(daemon, n);
   for (const listener of listeners.get(daemon) ?? []) listener();
@@ -130,6 +133,10 @@ const inbox = entryOf(
               if (misbehave.countThrows) throw new Error('count failed');
               return counts.get(daemon) ?? 0;
             },
+            partial: () => {
+              if (misbehave.partialThrows) throw new Error('partial failed');
+              return partials.has(daemon);
+            },
             subscribe: changed => {
               if (misbehave.subscribeThrows) throw new Error('subscribe failed');
               const set = listeners.get(daemon) ?? new Set();
@@ -169,6 +176,17 @@ const poster = entryOf(
 );
 
 /** A left column nav: the built-in default's nav is a top row now, so a test of the column names its side. */
+/** The ferret list screen, as the Ferrets core publishes it (`ferrets.ferrets`): the one screen the drawer always holds. */
+const ferretListManifest = manifestOf('ferrets', {
+  ui: { screens: [{ id: 'ferrets', path: 'ferrets', nav: { label: 'Ferrets', order: 5 } }] },
+});
+const ferretList = entryOf(
+  ferretListManifest,
+  provideToShell(
+    implementApp(ferretListManifest, { build: () => ({ screens: { ferrets: () => <p>ferret rows</p> } }) }),
+    {},
+  ),
+);
 const LIST = { side: 'left', style: 'list', items: ['inbox', 'settings'] };
 const PHONE = { side: 'bottom', items: ['inbox'] };
 
@@ -206,6 +224,8 @@ afterEach(async () => {
   placesSeen.length = 0;
   misbehave.countThrows = false;
   misbehave.subscribeThrows = false;
+  misbehave.partialThrows = false;
+  partials.clear();
 });
 
 const text = (): string => view?.container.textContent ?? '';
@@ -257,6 +277,26 @@ describe('the nav count', () => {
     });
     view = app.view;
     expect(app.view.container.querySelector('.fy-nav__badge .sr-only')?.textContent).toBe('1 open Inbox item');
+  });
+
+  test('shell S4: a count that is only a floor says so: 5+, in the pill and to a screen reader', async () => {
+    counts.set('d1', 2);
+    counts.set('d2', 3);
+    partials.add('d2');
+    const app = await bootApp({
+      surfaces: [inbox],
+      machines: ['d1', 'd2'],
+      path: '/d/d1/inbox',
+      storage: deviceLayout(LIST),
+    });
+    view = app.view;
+    const badge = app.view.container.querySelector('.fy-nav__badge');
+    expect(badge?.querySelector('[aria-hidden="true"]')?.textContent).toBe('5+');
+    expect(badge?.querySelector('.sr-only')?.textContent).toBe('5 or more open Inbox items');
+    // A provider that throws when asked is not partial: the exact sum stands.
+    misbehave.partialThrows = true;
+    await interact(() => setCount('d1', 2));
+    expect(app.view.container.querySelector('.fy-nav__badge [aria-hidden="true"]')?.textContent).toBe('5');
   });
 
   test('shell S4: a sum of 0 draws no badge, and 100+ is capped at 99+', async () => {
@@ -468,11 +508,11 @@ describe('the Needs-you nav panel (device-level)', () => {
     expect(column.view.container.querySelector('[data-testid="needs-you"]')?.getAttribute('data-form')).toBe('column');
   });
 
-  // The default nav is v4's destination row along the top: no second "Needs you" list under it (the Agenda entry's count
+  // The default nav is docked at the drawer's foot as icons: no second "Needs you" list under it (the Agenda entry's count
   // is the one badge), so only `compact`, a rail, still draws the panel.
   for (const layout of BUILT_IN_LAYOUTS) {
-    const drawn = layout.nav.side !== 'top';
-    test(`shell S4 (U-L): under the built-in "${layout.id}" layout on a desktop the Needs-you panel is ${drawn ? 'drawn once, in the rail form' : 'not drawn (the nav is a top row, its badge is the count)'}`, async () => {
+    const drawn = layout.nav.style !== 'dock';
+    test(`shell S4 (U-L): under the built-in "${layout.id}" layout on a desktop the Needs-you panel is ${drawn ? 'drawn once, in the rail form' : 'not drawn (the nav is docked icons, its badge is the count)'}`, async () => {
       const app = await bootApp({
         surfaces: [inbox],
         machines: ['d1', 'd2'],
@@ -483,7 +523,7 @@ describe('the Needs-you nav panel (device-level)', () => {
       expect(panels('inbox.needs-you')).toBe(drawn ? 1 : 0);
       if (drawn)
         expect(app.view.container.querySelector('[data-testid="needs-you"]')?.getAttribute('data-form')).toBe('rail');
-      else expect(app.view.container.querySelector('.fy-nav--drawer')).not.toBeNull();
+      else expect(app.view.container.querySelector('.fy-nav--dock')).not.toBeNull();
     });
   }
 
@@ -621,7 +661,7 @@ describe('the device.settings slot', () => {
 });
 
 describe('the side column', () => {
-  test('shell S4: draws the side slot’s panels for the route’s daemon on a wide screen, and nothing without a daemon', async () => {
+  test('shell S4: draws the side slot’s panels for the route’s daemon on a wide screen, and on a page with no daemon for the selected machine', async () => {
     // The built-in default holds the ferret list in this column, which these fixtures do not install: ask for panels.
     const storage = deviceLayout({ side: 'left', style: 'list', items: ['inbox'] });
     const app = await bootApp({ surfaces: [inbox], machines: ['d1', 'd2'], path: '/d/d2/inbox', storage });
@@ -632,7 +672,9 @@ describe('the side column', () => {
     await view.unmount();
     const home = await bootApp({ surfaces: [inbox], machines: ['d1', 'd2'], path: '/app/', arrived: true, storage });
     view = home.view;
-    expect(panels('inbox.side-note')).toBe(0);
+    // The Daemons page has no machine of its own: the drawer's list is the selected machine's, as its places are (the phone's
+    // drawer opened on that page showed no ferrets).
+    expect(panels('inbox.side-note')).toBe(1);
   });
 
   // U-L: v4 keeps its fleet column on the LEFT of every page. The built-in default says so (`side.at: left`); a layout that
@@ -654,7 +696,7 @@ describe('the side column', () => {
     // The left column is the drawer's list slot, not a column of the frame: the page is alone in the columns.
     expect(orderOf(app.view.container)).toEqual(['main']);
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
-    expect(app.view.container.querySelector('.fy-nav--drawer')).not.toBeNull();
+    expect(app.view.container.querySelector('.fy-nav--dock')).not.toBeNull();
   });
 
   test('U-L: the nav entry whose page is on screen is marked as the current page', async () => {
@@ -666,7 +708,8 @@ describe('the side column', () => {
     });
     view = app.view;
     const current = [...app.view.container.querySelectorAll('.fy-nav__item[aria-current="page"]')];
-    expect(current.map(node => node.textContent)).toEqual(['Inbox']);
+    // A docked icon with no icon of its own shows its first letter and names itself to assistive tech: read the name.
+    expect(current.map(node => node.querySelector('.sr-only, .fy-nav__label')?.textContent)).toEqual(['Inbox']);
   });
 
   test('U-L: a layout that asks for the right edge gets the side column after the page', async () => {
@@ -713,10 +756,39 @@ describe('a screen the side column holds', () => {
   };
   const drawn = (word: string): number => text().split(word).length - 1;
 
-  test('ferrets list: on the page that IS the held screen it is drawn once, not in the page and again beside it', async () => {
+  test('ferrets list: on the page that IS the held screen the wide drawer holds it ALONE and the page points at it (one list)', async () => {
     const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', storage: holdingInbox() });
     view = app.view;
+    expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
     expect(drawn('inbox page')).toBe(1);
+    expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('inbox page');
+    expect(app.view.container.querySelector('[data-slot="main"]')?.textContent).toContain(
+      'Your ferrets are in the side bar',
+    );
+  });
+
+  test('ferrets list: a collapsed rail draws no list, so the page keeps its own copy', async () => {
+    const storage = holdingInbox();
+    drawerState.setCollapsed(true);
+    const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', storage });
+    view = app.view;
+    expect(app.view.container.querySelector('.fy-drawer__list')).toBeNull();
+    expect(drawn('inbox page')).toBe(1);
+    expect(text()).not.toContain('Your ferrets are in the side bar');
+    drawerState.forget();
+  });
+
+  test('ferrets list: on a phone the page keeps its own copy (the overlay covers it)', async () => {
+    const app = await bootApp({
+      surfaces: [inbox],
+      machines: ['d1'],
+      path: '/d/d1/inbox',
+      storage: holdingInbox(),
+      viewport: 'phone',
+    });
+    view = app.view;
+    expect(drawn('inbox page')).toBe(1);
+    expect(text()).not.toContain('Your ferrets are in the side bar');
   });
 
   test('ferrets list: on any other page the column still holds it', async () => {
@@ -724,6 +796,96 @@ describe('a screen the side column holds', () => {
     view = app.view;
     expect(drawn('inbox page')).toBe(1);
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
+  });
+
+  /** The same column holding the REAL ferret list screen, on a layout that names the RIGHT edge (a layout saved before the `at` field). */
+  const holdingFerretsOnTheRight = () => {
+    const storage = memoryStore();
+    writeRecord(
+      storage,
+      APP_STORAGE.layout,
+      storedOverrides({
+        nav: { side: 'left', style: 'list', items: ['inbox', 'lanes'] },
+        side: { show: 'wide-only', holds: 'ferrets.ferrets', at: 'right' },
+        phone: { nav: PHONE },
+        panels: { 'ferret.side': [] },
+        'composer.tools': [],
+      } as LayoutOverrides),
+    );
+    return storage;
+  };
+  /** A column holding a screen that is NOT the ferret list, on the right edge; the nav is a slim rail (the drawer collapsed) unless asked for a list. */
+  const holdingInboxOnTheRight = (style: 'rail' | 'list' = 'rail') => {
+    const storage = memoryStore();
+    writeRecord(
+      storage,
+      APP_STORAGE.layout,
+      storedOverrides({
+        nav: { side: 'left', style, items: ['inbox', 'lanes'] },
+        side: { show: 'wide-only', holds: 'inbox', at: 'right' },
+        phone: { nav: PHONE },
+        panels: { 'ferret.side': [] },
+        'composer.tools': [],
+      } as LayoutOverrides),
+    );
+    return storage;
+  };
+
+  test('ferrets list: a layout on the right edge still lists them in the wide drawer, on the page that is the list and on any other', async () => {
+    for (const path of ['/d/d1/ferrets', '/d/d1/inbox']) {
+      const app = await bootApp({
+        surfaces: [inbox, ferretList],
+        machines: ['d1'],
+        path,
+        storage: holdingFerretsOnTheRight(),
+      });
+      view = app.view;
+      expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('ferret rows');
+      // The drawer owns the list: no second copy in a column on the right.
+      expect(app.view.container.querySelector('.fy-side--right')).toBeNull();
+      await view.unmount();
+    }
+  });
+
+  test('ferrets list: a layout on the right edge still lists them in the phone drawer once the menu opens it', async () => {
+    const app = await bootApp({
+      surfaces: [inbox, ferretList],
+      machines: ['d1'],
+      path: '/d/d1/lanes',
+      storage: holdingFerretsOnTheRight(),
+      viewport: 'phone',
+    });
+    view = app.view;
+    await interact(() =>
+      must(app.view.container.querySelector<HTMLElement>('button[aria-label="Menu"]'), 'the menu button').click(),
+    );
+    expect(app.view.container.querySelector('.fy-drawer--overlay .fy-drawer__list')?.textContent).toContain(
+      'ferret rows',
+    );
+  });
+
+  test('a right-hand column that holds another screen keeps its edge: it stays beside the page and the drawer holds no list', async () => {
+    const app = await bootApp({
+      surfaces: [inbox, ferretList],
+      machines: ['d1'],
+      path: '/d/d1/lanes',
+      storage: holdingInboxOnTheRight(),
+    });
+    view = app.view;
+    expect(app.view.container.querySelector('.fy-side--right')?.textContent).toContain('inbox page');
+    expect(app.view.container.querySelector('.fy-drawer__list')).toBeNull();
+  });
+
+  test('a right-hand column that holds another screen: visiting that screen shows its page, never the side-bar message', async () => {
+    const app = await bootApp({
+      surfaces: [inbox, ferretList],
+      machines: ['d1'],
+      path: '/d/d1/inbox',
+      storage: holdingInboxOnTheRight('list'),
+    });
+    view = app.view;
+    expect(app.view.container.querySelector('[data-slot="main"]')?.textContent).toContain('inbox page');
+    expect(text()).not.toContain('Your ferrets are in the side bar');
   });
 
   test('ferrets list: a nav entry whose screen has only an optional parameter is a real link; one that needs a subject is not', async () => {

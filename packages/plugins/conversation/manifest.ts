@@ -1,9 +1,11 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
 import { CONVERSATION_CONFIG, CONVERSATION_STATE, ConversationPort, MailboxPort } from './contract/index.ts';
-import { AsksPort } from '@ferretry/core-asks/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AccessPort } from '@ferretry/plugin-access/contract';
+import { AcpPort } from '@ferretry/plugin-acp/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
+import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
 /**
@@ -21,6 +23,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['command', 'view'],
   words: [
     { word: 'message', means: 'one thing said to or by a ferret', insteadOf: ['prompt'] },
@@ -33,12 +36,13 @@ export default definePlugin({
     },
   ],
 
-  needs: { ferrets: FerretsPort, asks: AsksPort, mailbox: MailboxPort },
+  needs: { ferrets: FerretsPort, asks: AsksPortV2, mailbox: MailboxPort },
   // Optional: the chat reads the observer's stored turn state and its instant, and what the pane is stopped on, from Claude
   // Code's redacted prompt route (`GET /v1/ferrets/:ferretId/prompt`). Without it the chat claims no dated turn.
   // Access: the composer's location chip reads the per-device "turn location back on" steps from Access's
   // `access.how-to-enable-location` hook; without it the chip keeps its generic steps.
-  uses: { claudeCode: ClaudeCodePort, access: AccessPort },
+  // Connections: the chat reads the device's link mode (`linkModePort`) to put heavy content behind a tap on a slow link.
+  uses: { claudeCode: ClaudeCodePort, access: AccessPort, acp: AcpPort, connections: ConnectionsPort },
   provides: { conversation: ConversationPort },
 
   actions: { ...actions },

@@ -6,6 +6,7 @@
  */
 import { type KeyboardEvent, useId, useRef } from 'react';
 import { ChoiceCards, revealChoice } from '../compose/choice-cards.tsx';
+import { SettingSwitch } from '../compose/setting-row.tsx';
 import type { PaletteEntry, PaletteId, StyleEntry, StyleId } from '../theme/catalog.ts';
 import type { ResolvedMode } from '../theme/preferences.ts';
 import './appearance-pickers.css';
@@ -51,31 +52,70 @@ function StyleMini({ look }: { readonly look: Look }) {
   );
 }
 
+/**
+ * The palette a style card is drawn in: the one a pick GIVES. That is the style's own default palette, unless the person
+ * kept their colours ("Don't change my colours when I change style"), when a pick leaves the palette alone and the card
+ * therefore shows the palette they have.
+ */
+export function cardPalette(style: StyleEntry, current: PaletteId, keepPalette: boolean): PaletteId {
+  return keepPalette ? current : style.defaultPalette;
+}
+
 export function StylePicker({
   styles,
   value,
   palette,
+  keepPalette = false,
   mode,
   onChange,
 }: {
   readonly styles: readonly StyleEntry[];
   readonly value: StyleId;
+  /** The palette in force: what a card wears when colours are kept. */
   readonly palette: PaletteId;
+  /** The device flag: a pick leaves the palette alone, so a card wears the palette in force. Off when left out. */
+  readonly keepPalette?: boolean;
   readonly mode: ResolvedMode;
   readonly onChange: (style: StyleId) => void;
 }) {
   return (
-    <ChoiceCards
-      label="Style"
-      value={value}
-      onChange={id => onChange(id as StyleId)}
-      options={styles.map(style => ({
-        id: style.id,
-        title: style.label,
-        line: style.blurb,
-        demo: <StyleMini look={{ style: style.id, palette, mode }} />,
-      }))}
-    />
+    <div className="fy-ap-styles">
+      <ChoiceCards
+        label="Style"
+        value={value}
+        onChange={id => onChange(id as StyleId)}
+        options={styles.map(style => ({
+          id: style.id,
+          title: style.label,
+          line: style.blurb,
+          demo: <StyleMini look={{ style: style.id, palette: cardPalette(style, palette, keepPalette), mode }} />,
+        }))}
+      />
+    </div>
+  );
+}
+
+/** "Don't change my colours when I change style": the one flag under the style grid. */
+export function KeepPaletteSwitch({
+  checked,
+  onChange,
+}: {
+  readonly checked: boolean;
+  readonly onChange: (keep: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="fy-ap-keep" data-keep-palette="">
+      <SettingSwitch checked={checked} onChange={onChange} labelledBy={`${id}-name`} describedBy={`${id}-hint`} />
+      <span className="fy-ap-keep__text">
+        <span id={`${id}-name`} className="fy-ap-keep__name">
+          Don't change my colours when I change style
+        </span>
+        <span id={`${id}-hint`} className="fy-ap-keep__hint">
+          {checked ? 'A new style keeps your palette.' : 'A new style brings its own palette. You can change it after.'}
+        </span>
+      </span>
+    </div>
   );
 }
 
@@ -95,9 +135,45 @@ function Chip({ palette, style }: { readonly palette: PaletteId; readonly style:
   );
 }
 
-/** Roving radios like `Segmented`: the checked chip is the one tab stop, the arrow keys move AND select. */
+/** One chip: a radio carrying its swatch and name. */
+function PaletteChip({
+  option,
+  checked,
+  group,
+  style,
+  onChange,
+}: {
+  readonly option: PaletteEntry;
+  readonly checked: boolean;
+  readonly group: string;
+  readonly style: StyleId;
+  readonly onChange: (palette: PaletteId) => void;
+}) {
+  return (
+    <label className="fy-ap-chip" data-selected={checked} data-palette-chip={option.id} title={option.blurb}>
+      <input
+        type="radio"
+        name={`${group}-palette`}
+        value={option.id}
+        checked={checked}
+        aria-label={`${option.label} — ${option.blurb}`}
+        tabIndex={checked ? 0 : -1}
+        onChange={() => onChange(option.id)}
+        className="sr-only"
+      />
+      <Chip palette={option.id} style={style} />
+      <span className="fy-ap-chip__name">{option.label}</span>
+    </label>
+  );
+}
+
+/**
+ * Roving radios like `Segmented`: the checked chip is the one tab stop, the arrow keys move AND select. Palettes whose pack
+ * paints a gradient mesh (`mesh`) sit after the flat ones under a "Gradient" subheading, a labelled `fieldset` (a group named by its legend) inside the one
+ * radiogroup, and the arrow keys walk the order on screen: flat, then gradient.
+ */
 export function PalettePicker({
-  palettes,
+  palettes: offered,
   value,
   style,
   onChange,
@@ -109,6 +185,9 @@ export function PalettePicker({
 }) {
   const group = useId();
   const ref = useRef<HTMLDivElement>(null);
+  const flat = offered.filter(option => !option.mesh);
+  const gradient = offered.filter(option => option.mesh);
+  const palettes = [...flat, ...gradient];
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!KEYS.includes(event.key)) return;
     event.preventDefault();
@@ -139,31 +218,33 @@ export function PalettePicker({
       className="fy-ap-chips"
       data-palette-chips=""
     >
-      {palettes.map(option => {
-        const checked = option.id === value;
-        return (
-          <label
-            key={option.id}
-            className="fy-ap-chip"
-            data-selected={checked}
-            data-palette-chip={option.id}
-            title={option.blurb}
-          >
-            <input
-              type="radio"
-              name={`${group}-palette`}
-              value={option.id}
-              checked={checked}
-              aria-label={`${option.label} — ${option.blurb}`}
-              tabIndex={checked ? 0 : -1}
-              onChange={() => onChange(option.id)}
-              className="sr-only"
-            />
-            <Chip palette={option.id} style={style} />
-            <span className="fy-ap-chip__name">{option.label}</span>
-          </label>
-        );
-      })}
+      {flat.map(option => (
+        <PaletteChip
+          key={option.id}
+          option={option}
+          checked={option.id === value}
+          group={group}
+          style={style}
+          onChange={onChange}
+        />
+      ))}
+      {gradient.length > 0 && (
+        <fieldset className="fy-ap-chips__group">
+          <legend className="fy-ap-chips__sub">Gradient</legend>
+          <div className="fy-ap-chips__row">
+            {gradient.map(option => (
+              <PaletteChip
+                key={option.id}
+                option={option}
+                checked={option.id === value}
+                group={group}
+                style={style}
+                onChange={onChange}
+              />
+            ))}
+          </div>
+        </fieldset>
+      )}
     </div>
   );
 }

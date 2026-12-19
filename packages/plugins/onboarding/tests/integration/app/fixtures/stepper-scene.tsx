@@ -2,8 +2,8 @@
  * The browser entry for the first-run stepper over FAKE data (no daemon): the REAL `StepperView` on a Home-shaped page.
  *
  *   ?theme=<family>-<mode>
- *   ?case=none|fresh|setup|project|paused|resumed|done
- *            none = Home before the stepper existed; fresh = a just-paired machine; setup = the setup flow (Claude
+ *   ?case=none|fresh|skipped|setup|project|paused|resumed|done
+ *            none = Home before the stepper existed; fresh = a just-paired machine; skipped = the same machine when it asks no passkey (no Passkey step); setup = the setup flow (Claude
  *            Code, Codex, …) is the one to do; project = the last step (Create a project / Continue a conversation, with the projectless
  *            words); paused = the same step with the Projects plugin paused (Continue a conversation is the one
  *            button, still with the projectless words); resumed = a reload mid-way (name is the one to do); done = everything done, ready to dismiss
@@ -21,6 +21,7 @@ const FRESH: StepperFacts = { passkey: false, name: false, setup: false, project
 const FACTS: Record<string, StepperFacts | undefined> = {
   none: undefined,
   fresh: FRESH,
+  skipped: FRESH,
   setup: { passkey: true, name: true, setup: false, project: false },
   project: { passkey: true, name: true, setup: true, project: false },
   paused: { passkey: true, name: true, setup: true, project: false },
@@ -29,6 +30,7 @@ const FACTS: Record<string, StepperFacts | undefined> = {
 };
 const LABEL: Record<string, string> = {
   fresh: 'Add a passkey',
+  skipped: 'Name this machine',
   setup: 'Continue setup',
   project: 'Create a project',
   paused: 'Continue a conversation',
@@ -59,7 +61,7 @@ if (root !== null)
                 }
           }
           onDismiss={() => undefined}
-          steps={deriveSteps(facts)}
+          steps={deriveSteps(facts, scene === 'skipped')}
         />
       )}
     </div>,

@@ -1,0 +1,245 @@
+import { daemonTitle } from '../daemons/daemon-list.ts';
+import { compareVersions, UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
+import type { ShellRuntime } from './runtime.ts';
+
+/**
+ * EVERY "THIS BROWSER CANNOT USE THIS MACHINE AT ALL" END STATE, as ONE full-page screen instead of a line over an empty
+ * shell. The shell asks {@link stopOf} about the machine a route is on; when it answers, the frame leaves its chrome and draws
+ * {@link describeStop}'s words on one page (`machine-stop-page.tsx`). Pure: the words live here so they can be proved without
+ * a browser, and no state of the machine is read except through the runtime's own answers.
+ *
+ * Nothing here is a verdict about a plugin: a single plugin that is off, missing or of another build keeps its own line in its
+ * own screen (`blockedLine`); this is only for the states where NO screen of the machine can work.
+ */
+
+export type StopKind =
+  /** The machine closed a session with `4403`: this browser was removed, or went unused for too long. */
+  | 'refused'
+  /** The address answered, but the daemon there is not the one this browser paired (it was reinstalled or replaced). */
+  | 'replaced'
+  /** The machine answered the plugin list with a `401`/`403`: it knows this browser and will not serve it. */
+  | 'turned-away'
+  /** The browser holds a pairing but cannot open any session (no key kept for it, or no carrier). */
+  | 'no-key'
+  /** The plugin list could not be read, or was not a plugin list. */
+  | 'unreadable'
+  /** The app is newer than the machine (protocol or a core piece differs): the machine needs `fy update`. */
+  | 'needs-update'
+  /** The machine is newer than the app (or the same version, a different build): reloading gets the new app. */
+  | 'needs-reload'
+  /** The address names a machine this browser holds no pairing for. */
+  | 'not-paired';
+
+/** What the page's one main button does. */
+type StopAction = 'pair-again' | 'reload' | 'pair-new';
+
+export interface StopFacts {
+  readonly kind: StopKind;
+  /** The machine's name as this browser knows it; `undefined` for a machine it holds no pairing for. */
+  readonly machine: string | undefined;
+  /** The machine's own sentence, for `turned-away` (never a body). */
+  readonly reason?: string;
+  /** Which core piece or why the read failed, for the reference line (names and ids only). */
+  readonly detail?: string;
+  /** The status the machine answered, for `turned-away`. */
+  readonly status?: number;
+  /**
+   * For `needs-reload` (and the command of `needs-update`): the version BOTH sides report when they are equal. Then the direction is unknowable (every 5.0
+   * preview build is `5.0.0`), so the page must not claim the machine is newer: an older machine would loop on Reload.
+   * It is set only when neither side has a build stamp to compare (two source runs).
+   */
+  readonly sameVersion?: string;
+  /** For `needs-reload`: both sides are ONE build (equal stamps) yet disagree on a contract: a bug, not fixed by reload or update. */
+  readonly sameBuild?: true;
+}
+
+export interface MachineStop {
+  readonly kind: StopKind;
+  /** Plain words, no error code. */
+  readonly headline: string;
+  /** One or two sentences of why, and what repairs it. */
+  readonly why: string;
+  /** The command a person runs on the machine, when the repair is one. */
+  readonly command?: string;
+  readonly primary: { readonly action: StopAction; readonly label: string };
+  /** A small line for a person helping: the code or the piece, never in the headline. */
+  readonly reference: string;
+}
+
+/**
+ * The repair for a machine on the same version number but an older build. `fy update` cannot do it: with equal versions
+ * it answers "already up to date" (`updater.ts` `#refreshDefinition`). The preview installs as the nix profile entry
+ * `preview` (`nix profile install …#preview`), which a refreshed upgrade moves to the newest build; then the daemon restarts.
+ */
+const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh preview && fy daemon restart';
+
+const the = (machine: string | undefined): string => machine ?? 'that machine';
+
+/** `a, b and c`. */
+const listed = (names: readonly string[]): string =>
+  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/**
+ * The reference line for a build mismatch, in plain words when every cause is a piece "with a different contract"
+ * (`asks, vault and mailbox were built differently on each side`); any other cause keeps its own words.
+ */
+function buildReference(detail: string | undefined): string {
+  if (detail === undefined) return 'Reference: versions differ.';
+  const parts = detail.split('; ').map(cause => /^(\S+) has a different contract$/u.exec(cause)?.[1]);
+  const names = parts.filter((name): name is string => name !== undefined);
+  return names.length === parts.length && names.length > 0
+    ? `Reference: ${listed(names)} ${names.length === 1 ? 'was' : 'were'} built differently in this app and on that machine.`
+    : `Reference: ${detail}.`;
+}
+
+/** The page's words for one end state. Total: every kind has them. */
+export function describeStop(facts: StopFacts): MachineStop {
+  const name = the(facts.machine);
+  switch (facts.kind) {
+    case 'refused':
+      return {
+        kind: 'refused',
+        headline: `This browser isn't connected to ${name} any more`,
+        why: `This browser was removed from ${name}, or it went unused for too long. Pair it again to keep using ${name}.`,
+        primary: { action: 'pair-again', label: 'Pair again' },
+        reference: 'Reference: the machine ended the session as not accepted (4403).',
+      };
+    case 'replaced':
+      return {
+        kind: 'replaced',
+        headline: `${name} was reinstalled or replaced`,
+        why: `Something is answering at the address this browser paired with, but it is not the same ${name} any more. Pair this browser with it again.`,
+        primary: { action: 'pair-again', label: 'Pair again' },
+        reference: 'Reference: the address answered, but not as the machine this browser paired with (4404).',
+      };
+    case 'turned-away': {
+      const said =
+        facts.reason === undefined || facts.reason === ''
+          ? 'It did not say why.'
+          : `It said: ${facts.reason.replace(/[.\s]+$/u, '')}.`;
+      return {
+        kind: 'turned-away',
+        headline: `This browser was turned away by ${name}`,
+        why: `${said} Pairing this browser again usually fixes it.`,
+        primary: { action: 'pair-again', label: 'Pair again' },
+        reference: `Reference: the machine answered ${facts.status ?? 403} to the plugin list.`,
+      };
+    }
+    case 'no-key':
+      return {
+        kind: 'no-key',
+        headline: `This browser can't reach ${name}`,
+        why: `This browser has no working way in to ${name}: its saved key may be gone (site data cleared) or unreadable, or no route to it is available. Pairing it again usually fixes it.`,
+        primary: { action: 'pair-again', label: 'Pair again' },
+        reference: 'Reference: no session could be opened for this pairing.',
+      };
+    case 'unreadable':
+      return {
+        kind: 'unreadable',
+        headline: `Can't read what ${name} offers right now`,
+        why: `The app keeps trying on its own. Check that ${name} is running and reachable, or reload.`,
+        primary: { action: 'reload', label: 'Reload' },
+        reference: `Reference: ${facts.detail ?? 'the plugin list could not be read'}.`,
+      };
+    case 'needs-update':
+      return {
+        kind: 'needs-update',
+        headline: `Update ${name} to keep using it`,
+        why: `This app is newer than ${name}. Run the command below on that machine, then reload here.`,
+        // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
+        command: facts.sameVersion === undefined ? UPDATE_DAEMON_COMMAND : UPDATE_SAME_VERSION_COMMAND,
+        primary: { action: 'reload', label: 'Reload' },
+        reference: buildReference(facts.detail),
+      };
+    case 'needs-reload':
+      if (facts.sameBuild === true)
+        return {
+          kind: 'needs-reload',
+          headline: `This app and ${name} are the same build, but disagree`,
+          why: `Both were built from the same commit, yet they do not agree on a contract. Reloading or updating will not change that: it is a bug to report, not something to repair here.`,
+          primary: { action: 'reload', label: 'Reload' },
+          reference: buildReference(facts.detail),
+        };
+      if (facts.sameVersion !== undefined)
+        return {
+          kind: 'needs-reload',
+          headline: `This app and ${name} are different builds`,
+          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here. (\`fy update\` would say it is already up to date, because the version number is the same. If \`nix profile list\` shows the Ferretry entry under another name than "preview", use that name.)`,
+          command: UPDATE_SAME_VERSION_COMMAND,
+          primary: { action: 'reload', label: 'Reload' },
+          reference: buildReference(facts.detail),
+        };
+      return {
+        kind: 'needs-reload',
+        headline: `This app needs a reload to use ${name}`,
+        why: 'That machine is newer than this app. Reloading gets the new one.',
+        primary: { action: 'reload', label: 'Reload' },
+        reference: buildReference(facts.detail),
+      };
+    case 'not-paired':
+      return {
+        kind: 'not-paired',
+        headline: `This browser isn't paired with ${name}`,
+        why: 'The pairing was forgotten here, or this link is old. Pair this browser with a machine to continue.',
+        primary: { action: 'pair-new', label: 'Pair a machine' },
+        reference: 'Reference: no pairing for this address.',
+      };
+  }
+}
+
+/**
+ * Which end state (if any) the machine at `daemon` is in right now. `undefined` means the machine's pages may draw: it is
+ * connecting, connected and read, or a plugin alone is blocked. Opens a connection on the first ask, like every other read of
+ * the runtime.
+ */
+export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undefined {
+  const paired = runtime.daemons.get(daemon);
+  if (paired === undefined) return { kind: 'not-paired', machine: undefined };
+  const machine = daemonTitle(paired);
+  if (runtime.isReplaced(daemon)) return { kind: 'replaced', machine };
+  if (runtime.isRefused(daemon)) return { kind: 'refused', machine };
+  const connection = runtime.connection(daemon);
+  if (connection.kind === 'unreachable') return { kind: 'no-key', machine };
+  if (connection.kind !== 'connected') return undefined;
+  if (runtime.wholeDaemonLine(daemon) === undefined) return undefined;
+  const inventory = connection.client.inventory;
+  const detail = runtime.wholeDaemonDetail(daemon);
+  const withDetail = detail === undefined ? {} : { detail };
+  // The machine ended the session with its own "update this app" (`4426`): the same answer as a newer build, not a failed read.
+  if (inventory?.kind === 'unreadable' && inventory.versionUnsupported === true)
+    return { kind: 'needs-reload', machine, ...withDetail };
+  if (inventory?.kind === 'unreadable') {
+    const refusal = inventory.refusal;
+    return refusal === undefined
+      ? { kind: 'unreadable', machine, ...withDetail }
+      : {
+          kind: 'turned-away',
+          machine,
+          status: refusal.status,
+          ...(refusal.reason === undefined ? {} : { reason: refusal.reason }),
+        };
+  }
+  const remedy = runtime.remedy(daemon);
+  // Equal versions are told apart by the build stamp; with no stamp on either side nothing says which is older, so the
+  // page names that instead of claiming the machine is newer.
+  const daemonVersion = connection.client.daemonVersion;
+  const sameVersion =
+    daemonVersion !== undefined && compareVersions(runtime.appVersion, daemonVersion) === 0
+      ? { sameVersion: daemonVersion }
+      : {};
+  if (remedy === 'update-daemon') return { kind: 'needs-update', machine, ...withDetail, ...sameVersion };
+  if (remedy === 'same-build') return { kind: 'needs-reload', machine, ...withDetail, sameBuild: true };
+  // Both stamps 0 (two source runs): the one case where nothing says which side is older.
+  const unstamped = runtime.appBuild === 0 && connection.client.daemonBuild === 0;
+  return { kind: 'needs-reload', machine, ...withDetail, ...(unstamped ? sameVersion : {}) };
+}
+
+/**
+ * Where the stop page's "Connection settings" link goes: the bare recovery page, marked so it STAYS. Without the mark
+ * `/settings` hands a person with another healthy machine selected to that machine's Settings, which is not the page the
+ * link named (the stop belongs to a machine other than the selected one).
+ */
+export const STOP_SETTINGS_HREF = '/settings?from=stop';
+
+/** Whether this address is the stop page's own link, which the recovery page must not redirect away from. */
+export const cameFromStop = (search: string): boolean => new URLSearchParams(search).get('from') === 'stop';

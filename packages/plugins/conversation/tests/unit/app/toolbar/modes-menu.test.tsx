@@ -38,7 +38,8 @@ describe('the ferret header’s Modes menu', () => {
   it('is one button on the main line, with no mode drawn until it is opened', async () => {
     const root = await draw([mode('agenda', 'Agenda mode On'), mode('hypermedia', 'Hypermedia On')]);
 
-    expect(trigger(root)?.textContent).toContain('Modes');
+    expect(trigger(root)?.textContent).toContain('Options');
+    expect(trigger(root)?.textContent).not.toContain('Modes');
     expect(trigger(root)?.getAttribute('aria-expanded')).toBe('false');
     expect(root.querySelector('[data-mode]')).toBeNull();
     expect(root.textContent).not.toContain('Agenda mode');
@@ -51,7 +52,10 @@ describe('the ferret header’s Modes menu', () => {
 
     expect(trigger(root)?.getAttribute('aria-expanded')).toBe('true');
     const dialog = must(root.querySelector('[data-modes-body]'), 'the open menu');
-    expect(dialog.getAttribute('aria-label')).toBe('Modes');
+    expect(dialog.getAttribute('aria-label')).toBe('Options');
+    // The switches sit under a visible heading and a plain hint, apart from the ferret's own actions.
+    expect(dialog.querySelector('[data-modes-section="modes"] h3')?.textContent).toBe('Settings');
+    expect(dialog.textContent).toContain('Change what this ferret is told or may do.');
     expect([...dialog.querySelectorAll('[data-mode]')].map(node => node.getAttribute('data-mode'))).toEqual([
       'agenda',
       'hypermedia',
@@ -133,13 +137,14 @@ describe('a note that arrives after the menu was put away', () => {
 });
 
 describe('where the modes are contributed', () => {
-  it('Agenda mode, Hypermedia, Passive lessons and Compact memory at are Modes panels, not header chips', () => {
+  it('Agenda mode, Hypermedia, Pack mode, Passive lessons and Compact memory at are Modes panels, not header chips', () => {
     expect(contributedSlots('conversation.')).toContain(CONVERSATION_MODES_SLOT);
     expect([...panelsInSlot(CONVERSATION_MODES_SLOT)].sort()).toEqual([
       'agenda.ferret-agenda-mode',
       'conversation.compact-at',
       'conversation.hypermedia',
       'lessons.ferret-lessons',
+      'packs.pack-mode',
     ]);
     // The main line is the name and the status (and whose turn it is): no mode, no Info, no Actions.
     expect([...panelsInSlot('ferret.toolbar')].sort()).toEqual(['conversation.turn', 'ferrets.name', 'ferrets.status']);
@@ -200,6 +205,23 @@ const setWidth = (width: number): void => {
 const restoreWidth = (): void => {
   if (widthDescriptor.saved) Object.defineProperty(window, 'innerWidth', widthDescriptor.saved);
 };
+
+describe('the Options button on a phone', () => {
+  it('shows the word "Options" at phone widths too, not just an icon', async () => {
+    for (const width of [344, 412]) {
+      setWidth(width);
+      try {
+        const root = await draw([mode('agenda', 'Agenda mode On')]);
+        expect(trigger(root)?.textContent).toContain('Options');
+        expect(trigger(root)?.getAttribute('aria-label')).toBeNull();
+        await mounted?.unmount();
+        mounted = undefined;
+      } finally {
+        restoreWidth();
+      }
+    }
+  });
+});
 
 describe('a row that opens a dialog as it puts the menu away', () => {
   it('leaves focus in the dialog on a desktop, not on the Modes button behind it', async () => {

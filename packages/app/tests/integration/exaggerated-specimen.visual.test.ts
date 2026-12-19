@@ -1,7 +1,7 @@
 /**
  * THE EXAGGERATED-MINIMALISM SPECIMEN (r10 T14) in a real browser over fake data. It reuses the Neo specimen page (every
  * component family the app draws, `fixtures/neo-specimen-scene.tsx`, which takes `?style=`) and holds the style to its own
- * promise on any palette and either mode, at 1280 and 390 wide: no rounded corner, no shadow, a hair-thin enormous title
+ * promise on any palette and either mode, at 1280 and 390 wide: no rounded corner, no shadow, a hair-thin large title (never over 3.25rem)
  * scale, doubled air, and the two checks every style must pass (no horizontal overflow, a drawn keyboard ring).
  *
  * Set `FY_EXAGGERATED_SHOTS_DIR` to keep `<width>-<palette>-<mode>.png`.
@@ -66,7 +66,7 @@ const WIDTHS = [
   { width: 1_280, height: 900, phone: false },
   { width: 390, height: 1_840, phone: true },
 ] as const;
-const PALETTES = ['studio', 'neo', 'phosphor'] as const;
+const PALETTES = ['studio', 'neo', 'hacker'] as const;
 const MODES = ['light', 'dark'] as const;
 
 describe('the Exaggerated Minimalism specimen', () => {
@@ -107,7 +107,9 @@ describe('the Exaggerated Minimalism specimen', () => {
               for (const element of document.querySelectorAll<HTMLElement>('[data-specimen] *')) {
                 const style = getComputedStyle(element);
                 const label = `${element.tagName.toLowerCase()}.${element.className}`.slice(0, 60);
-                const visible = element.getBoundingClientRect().width > 0;
+                // Drawn = has area beyond a visually hidden 1px box (`sr-only`: a segmented control's radios, which a UA rounds).
+                const box = element.getBoundingClientRect();
+                const visible = box.width > 1 || box.height > 1;
                 // A radio dot, a switch thumb's circle and a status dot are shape signals, never a corner.
                 if (visible && style.borderTopLeftRadius !== '0px' && !/dot|spinner/u.test(String(element.className)))
                   rounded.push(`${label} ${style.borderTopLeftRadius}`);
@@ -127,7 +129,16 @@ describe('the Exaggerated Minimalism specimen', () => {
                 titleWeight: titleStyle?.fontWeight ?? '',
                 titleSize: Number.parseFloat(titleStyle?.fontSize ?? '0'),
                 displayWeight: root.getPropertyValue('--weight-display').trim(),
-                displaySize: root.getPropertyValue('--text-display').trim(),
+                // The token's text is `calc(3.2rem * var(--fy-text-scale, 1))`, the Text size setting's own wrapper
+                // (`text-scale-postcss.ts`), so it is read as the length it resolves to, in rem, at the default scale.
+                displaySize: (() => {
+                  const probe = document.createElement('i');
+                  probe.style.fontSize = 'var(--text-display)';
+                  document.body.append(probe);
+                  const px = Number.parseFloat(getComputedStyle(probe).fontSize);
+                  probe.remove();
+                  return `${Math.round((px / Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) * 100) / 100}rem`;
+                })(),
                 padPanel: root.getPropertyValue('--pad-panel').trim(),
                 bodyPadding:
                   body === null || body === undefined ? 0 : Number.parseFloat(getComputedStyle(body).paddingLeft),
@@ -139,9 +150,12 @@ describe('the Exaggerated Minimalism specimen', () => {
             expect(report.displayWeight).toBe('200');
             // The exaggeration itself: the title is hair-thin and several times the 13px body.
             expect(report.titleWeight).toBe('200');
-            expect(report.titleSize).toBeGreaterThanOrEqual(width.phone ? 40 : 64);
-            expect(report.displaySize).toBe(width.phone ? '3rem' : '5rem');
-            expect(report.padPanel).toBe(width.phone ? '18px' : '28px');
+            // r11 T8: the owner found it too large: the display is capped at 3.25rem (52px) at 1280, so the title is the biggest thing on the page and no more.
+            expect(report.titleSize).toBeGreaterThanOrEqual(width.phone ? 40 : 48);
+            expect(report.titleSize).toBeLessThanOrEqual(52);
+            expect(report.displaySize).toBe(width.phone ? '2.6rem' : '3.2rem');
+            // The round-safe floor (3e8802cc6b): the wanted padding, never less than half the corner radius, which here is 0.
+            expect(report.padPanel).toBe(width.phone ? 'max(18px, calc(0px * .5))' : 'max(28px, calc(0px * .5))');
             // The keyboard: a field takes a ring of at least 2px.
             await tab.keyboard.press('Tab');
             await tab

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HarnessSchema } from './session-base.ts';
+import { OpenRecordedHarnessSchema } from '../records.ts';
 
 /**
  * A HARNESS DIALOG, read off the agent's own pane.
@@ -34,8 +34,12 @@ const HarnessDialogKindSchema = z.enum([
   'directory-trust',
   /** Claude: `/rate-limit-options` after "You've hit your … limit" — the login is out of spend or usage. */
   'usage-limit',
+  /** Either: the harness says its sign-in ended (expired, revoked or rejected). */
+  'login-ended',
   'other',
 ]);
+
+export { LOGIN_ENDED_CODE } from './login-ended-code.ts';
 
 const HarnessDialogOptionSchema = z.strictObject({
   /** Its position in the list, from 1 — the harness's own digit where it draws one. */
@@ -54,7 +58,8 @@ const HarnessDialogIdSchema = z.string().regex(/^[0-9a-f]{16}$/u);
 export const HarnessDialogSchema = z
   .strictObject({
     id: HarnessDialogIdSchema,
-    harness: HarnessSchema,
+    /** A family (`claude`, `codex`) or a third harness's own registered key (`kiro`): the same open word a session and a permission carry. */
+    harness: OpenRecordedHarnessSchema,
     kind: HarnessDialogKindSchema,
     /** The dialog's own title or first line. */
     title: z.string().min(1).max(300),

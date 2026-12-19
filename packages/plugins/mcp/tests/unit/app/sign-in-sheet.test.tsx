@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
-import type { Mounted } from '@ferretry/app/testing';
+import { interact, type Mounted, must } from '@ferretry/app/testing';
 import type { McpOAuthConnection } from '../../../contract/index.ts';
 import { browserChannel, McpSignInSheet, type McpSignInSheetProps } from '../../../app/views/sign-in-sheet.tsx';
 import {
@@ -209,7 +209,7 @@ describe('McpSignInSheet — coming back by itself', () => {
     expect(phase(opened.root)).toBe('waiting');
   });
 
-  it('cancels the flow on Cancel and on a dismiss, and closes even when the machine does not answer', async () => {
+  it('cancels the flow on Cancel and closes even when the machine does not answer', async () => {
     const opened = await open({ [CANCEL]: { flowId: 'mcp-flow-one', cancelled: true } });
     await click(opened.root, '[data-mcp-sign-in-cancel]');
     expect(opened.calls).toEqual([{ route: CANCEL, params: FLOW_PARAMS, body: undefined }]);
@@ -220,6 +220,7 @@ describe('McpSignInSheet — coming back by itself', () => {
     await click(dead.root, 'button[aria-label="Close sign-in"]');
     expect(methods(dead.calls)).toEqual(['DELETE']);
     expect(dead.closed).toBe(1);
+    expect(dead.root.querySelector('[data-mcp-sign-in-close]')).toBeNull();
   });
 });
 
@@ -316,3 +317,104 @@ describe('the browser channel', () => {
     }
   });
 });
+
+for (const fail of [false, true]) {
+  it(`a new sign-in spins, starts once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const opened = await open({
+      [CANCEL]: { flowId: 'mcp-flow-one', cancelled: true },
+      [START]: async () => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        if (fail) throw new Error('Start refused');
+        return mcpFlow({ flowId: 'mcp-flow-next' });
+      },
+    });
+    const button = must(opened.root.querySelector<HTMLButtonElement>('[data-mcp-sign-in-use-paste]'), 'paste method');
+    await interact(() => {
+      button.click();
+      button.click();
+    });
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 170));
+    });
+    expect(opened.calls.filter(call => call.route === START)).toHaveLength(1);
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('[data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    await settle();
+    expect(opened.root.querySelector('[data-spinner]')).toBeNull();
+    if (fail) expect(text(opened.root, '[data-mcp-sign-in-refusal]')).toContain('Start refused');
+  });
+
+  it(`Cancel spins, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const opened = await open({
+      [CANCEL]: async () => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        if (fail) throw new Error('Cancel refused');
+        return { flowId: 'mcp-flow-one', cancelled: true };
+      },
+    });
+    const button = must(opened.root.querySelector<HTMLButtonElement>('[data-mcp-sign-in-cancel]'), 'cancel');
+    await interact(() => {
+      button.click();
+      button.click();
+    });
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 170));
+    });
+    expect(opened.calls.filter(call => call.route === CANCEL)).toHaveLength(1);
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('[data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    await settle();
+    expect(button.querySelector('[data-spinner]')).toBeNull();
+    expect(opened.closed).toBe(1);
+    expect(opened.root.querySelector('[role="alert"]')).toBeNull();
+  });
+}
+
+it('can close while finishing is still waiting on the machine', async () => {
+  let release!: () => void;
+  const opened = await open({
+    [FLOW]: async () => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return completion();
+    },
+    [CANCEL]: { flowId: 'mcp-flow-one', cancelled: true },
+  });
+  opened.channels[0]?.deliver({ type: 'callback', id: 'finishing', href: CALLBACK });
+  await settle();
+  expect(phase(opened.root)).toBe('sending');
+  await click(opened.root, 'button[aria-label="Close sign-in"]');
+  expect(opened.closed).toBe(1);
+  expect(opened.calls.filter(call => call.route === CANCEL)).toHaveLength(1);
+  await unmountSheet();
+  await interact(() => release());
+  expect(opened.signedIn).toEqual([]);
+});
+
+for (const way of ['Cancel', 'X', 'Escape'] as const) {
+  it(`closes through ${way} when the daemon refuses cancellation`, async () => {
+    const opened = await open({ [CANCEL]: new Error('Machine is offline') });
+    if (way === 'Escape') {
+      await interact(() =>
+        must(opened.root.querySelector('[role="dialog"]'), 'sheet').dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        ),
+      );
+      await settle();
+    } else {
+      await click(opened.root, way === 'X' ? 'button[aria-label="Close sign-in"]' : '[data-mcp-sign-in-cancel]');
+    }
+    expect(opened.calls.filter(call => call.route === CANCEL)).toHaveLength(1);
+    expect(opened.closed).toBe(1);
+    expect(opened.root.querySelector('[role="alert"]')).toBeNull();
+  });
+}

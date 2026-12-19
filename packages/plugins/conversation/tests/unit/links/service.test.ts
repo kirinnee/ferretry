@@ -42,6 +42,7 @@ const build = async (
   const asked: Array<{ copy: boolean }> = [];
   const needs: ConstructorParameters<typeof LinkService>[0] = {
     index,
+    owners: async () => new Map(),
     previewer: {
       preview: async (conversation, count) =>
         await new FileConversationDescriber(conversationFiles(owner), PARSERS).preview(
@@ -98,7 +99,7 @@ describe('links', () => {
       preview: 'please add a login page',
       turns: 1,
       keptIn: 'computer',
-      name: 'please add a login page',
+      name: 'Add a Login Page',
     });
   });
 
@@ -181,7 +182,7 @@ describe('links', () => {
       conversations: [{ id: ID, start: false }],
     });
     expect(result.kept).toEqual([
-      { id: ID, ferret: 'login-page' as FerretId, name: 'please add a login page', state: 'stopped' },
+      { id: ID, ferret: 'login-page' as FerretId, name: 'Add a Login Page', state: 'stopped' },
     ]);
     expect(stored.links).toEqual([
       {
@@ -240,6 +241,60 @@ describe('links', () => {
     expect(result.kept).toEqual([]);
   });
 
+  test('O8-12 stage copies a host-only Claude transcript into the pool by the index’s own path, and starts no ferret and writes no link', async () => {
+    const { service, copies, asked, stored } = await build();
+    expect((await service.stage('claude-code', ID)).ok).toBe(true);
+    // The source is the file's path below the harness's history folder, exactly what `Harness.importConversation` takes.
+    expect(copies).toEqual([{ id: ID, path: PATH }]);
+    expect(asked).toEqual([]);
+    expect(stored.links).toEqual([]);
+  });
+
+  test('O8-12 stage copies a host-only Codex rollout the same way', async () => {
+    const home = new MemoryHistory();
+    const rollout = `sessions/2026/10/10/rollout-2026-10-10T09-00-00-${CODEX}.jsonl`;
+    home.set(rollout, codexRollout(CODEX, '/work/notes', 'take notes'));
+    const { needs, copies } = await build();
+    const index = new ConversationIndex({
+      sqlite: () => memorySqlite(),
+      sources: async () => [{ harness: 'codex', parser: 'codex', kind: 'computer', label: 'owner', files: home }],
+      ferretNames: async () => new Map(),
+      parsers: PARSERS,
+      nowMs: () => 0,
+    });
+    await index.refresh();
+    expect((await new LinkService({ ...needs, index }).stage('codex', CODEX)).ok).toBe(true);
+    expect(copies).toEqual([{ id: CODEX, path: rollout }]);
+  });
+
+  test('O8-12 stage refuses a conversation no history holds (not_found), and one that cannot be copied (failed), each in a plain sentence', async () => {
+    const { service } = await build();
+    const missing = await service.stage('claude-code', 'ffffffff-0000-4000-8000-000000000009');
+    expect(missing).toEqual(
+      err({
+        code: 'not_found',
+        reason: 'No claude-code conversation ffffffff-0000-4000-8000-000000000009 is on this machine.',
+      }),
+    );
+    // The same id under the other harness is not this machine's Codex conversation either.
+    expect((await service.stage('codex', ID)).ok).toBe(false);
+    const full = await build({ copyFails: true });
+    expect(await full.service.stage('claude-code', ID)).toEqual(err({ code: 'failed', reason: 'the disk is full' }));
+  });
+
+  test('O8-12 stage reports a copier that throws in its own words', async () => {
+    const { needs } = await build();
+    const service = new LinkService({
+      ...needs,
+      copier: {
+        copy: async () => {
+          throw new Error('permission denied');
+        },
+      },
+    });
+    expect(await service.stage('claude-code', ID)).toEqual(err({ code: 'failed', reason: 'permission denied' }));
+  });
+
   test('the routes refuse a bad query with 400 and an unknown preview with 404', async () => {
     const { service } = await build();
     const routes = linkRoutes(service);
@@ -268,6 +323,14 @@ describe('links', () => {
         ),
       ),
     ).toMatchObject({ status: 404 });
+    // The refusal names the harness the person asked about, a third one included.
+    expect(
+      await failure(
+        routes['GET /v1/links/conversations/:harness/:conversationId/preview'](
+          call({}, { harness: 'fake-third', conversationId: 'abcdef0123' }),
+        ),
+      ),
+    ).toMatchObject({ status: 404, message: expect.stringContaining('fake-third') });
     const listed = JSON.parse((await routes['GET /v1/links/conversations'](call({}))).body) as { matched: number };
     expect(listed.matched).toBe(1);
     const history = JSON.parse((await routes['GET /v1/links/history'](call({}))).body) as {
@@ -374,6 +437,11 @@ describe('links', () => {
     await index.refresh();
     const service = new LinkService({ ...needs, index });
     const listing = await service.list({ q: 'scout' });
-    expect(listing.conversations[0]).toMatchObject({ name: 'Login scout', ferretName: 'Login scout', keptBy: 'scout' });
+    // The ferret's callsign finds the row; it never names it (a title made from the first message does).
+    expect(listing.conversations[0]).toMatchObject({
+      name: 'Add a Login Page',
+      ferretName: 'Login scout',
+      keptBy: 'scout',
+    });
   });
 });

@@ -142,6 +142,8 @@ describe('take over and hand back — the control routes', () => {
       const { host, tabs, as } = await opened();
       await host.request('POST', CONTROL, { body: { action: 'takeover', key: 'app' } });
       await host.request('POST', BROWSER, { body: { action: 'close-page', pageId: 'p1' } });
+      // Worker serials repeat only after the daemon has ended that worker's run.
+      await host.request('POST', BROWSER, { body: { action: 'stop' } });
       tabs.restart();
 
       // Act

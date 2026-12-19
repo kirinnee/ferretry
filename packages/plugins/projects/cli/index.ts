@@ -12,6 +12,13 @@ const text = (invocation: VerbInvocation, name: string): string | undefined => {
   return Array.isArray(value) ? (value[value.length - 1] as string | undefined) : undefined;
 };
 
+/** Every value of a repeatable flag, in the order typed. */
+const many = (invocation: VerbInvocation, name: string): readonly string[] => {
+  const value = invocation.options[name];
+  if (typeof value === 'string') return [value];
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+};
+
 const on = (invocation: VerbInvocation, name: string): boolean => {
   const value = invocation.options[name];
   return value === true || value === 'true';
@@ -23,7 +30,7 @@ interface ShellExtras {
 }
 
 /**
- * Projects' CLI half: `fy project add|list|remove`. Registering sends an absolute path, resolved against the caller's
+ * Projects' CLI half: `fy project add|list|move|archive|unarchive|remove`. Registering sends an absolute path, resolved against the caller's
  * directory (the context's `cwd` when the shell supplies one, else this process's own).
  */
 export default implementCli(manifest, {
@@ -56,13 +63,34 @@ export default implementCli(manifest, {
           await controller.add(invocation.args[0] ?? '', {
             name: text(invocation, 'name'),
             json: on(invocation, 'json'),
+            bringBack: on(invocation, 'bring-back'),
+            fresh: on(invocation, 'fresh'),
           });
+        }),
+        'project archive': guarded(async invocation => {
+          await controller.archive(invocation.args[0] ?? '', true, { json: on(invocation, 'json') });
+        }),
+        'project unarchive': guarded(async invocation => {
+          await controller.archive(invocation.args[0] ?? '', false, { json: on(invocation, 'json') });
         }),
         'project list': guarded(async invocation => {
           await controller.list({ json: on(invocation, 'json') });
         }),
+        'project move': guarded(async invocation => {
+          await controller.move(invocation.args[0] ?? '', invocation.args[1] ?? '', {
+            json: on(invocation, 'json'),
+            confirmHome: on(invocation, 'confirm-home'),
+            confirmDifferent: on(invocation, 'confirm-different'),
+          });
+        }),
         'project remove': guarded(async invocation => {
-          await controller.remove(invocation.args[0] ?? '', { json: on(invocation, 'json') });
+          await controller.remove(invocation.args[0] ?? '', {
+            json: on(invocation, 'json'),
+            removeWorktrees: on(invocation, 'remove-worktrees'),
+            keepWorktrees: on(invocation, 'keep-worktrees'),
+            acceptUnpushed: many(invocation, 'accept-unpushed'),
+            acceptDirty: many(invocation, 'accept-dirty'),
+          });
         }),
       },
     };

@@ -52,6 +52,9 @@ async function readEverything(rollouts: CodexRollouts) {
   };
 }
 
+/** What the walk opened, minus the kernel's own fence ledger under `state/kernel`, which it keeps beside every read. */
+const readFiles = (fs: VirtualFs) => fs.opened.filter(path => !path.startsWith(`${HOME}/state/kernel/`));
+
 const neverSignIn = (paths: readonly string[]) => expect(paths.filter(path => path.endsWith('/auth.json'))).toEqual([]);
 
 describe('Codex rollout walk never follows a link to a sign-in document', () => {
@@ -123,7 +126,7 @@ describe('Codex rollout walk never follows a link to a sign-in document', () => 
 
   test('kernel roots: sessions -> . with rollout-alias.jsonl -> auth.json opens nothing at all', async () => {
     const fs = new VirtualFs()
-      .directory(`${HOME}/state`)
+      .directory(`${HOME}/state/kernel/fence-departed`)
       .file(`${AGENT}/auth.json`, SIGN_IN)
       .file(`${AGENT}/rollout-real.jsonl`, rollout('native-home', AGENT, 'outside sessions'))
       .link(`${AGENT}/sessions`, '.')
@@ -131,13 +134,13 @@ describe('Codex rollout walk never follows a link to a sign-in document', () => 
     const read = await readEverything(new CodexRollouts(ports(kernelRoots(fs)), async () => undefined));
     // The scoped sessions root is refused at every read (its base is a link), so nothing in the home is opened.
     expect(read).toEqual({ transcript: [], usage: [], conversations: [] });
-    expect(fs.opened).toEqual([]);
+    expect(readFiles(fs)).toEqual([]);
   });
 
   test('kernel roots: links inside a real sessions folder are skipped; the owned rollout is still read', async () => {
     const owned = `${AGENT}/sessions/2026/10/20/rollout-owned.jsonl`;
     const fs = new VirtualFs()
-      .directory(`${HOME}/state`)
+      .directory(`${HOME}/state/kernel/fence-departed`)
       .file(`${AGENT}/auth.json`, SIGN_IN)
       .file(owned, rollout('native-owned', AGENT, 'right ferret'))
       .link(`${AGENT}/sessions/rollout-alias.jsonl`, '../auth.json')
@@ -145,14 +148,14 @@ describe('Codex rollout walk never follows a link to a sign-in document', () => 
       .link(`${AGENT}/sessions/up`, '..');
     const read = await readEverything(new CodexRollouts(ports(kernelRoots(fs)), async () => undefined));
     expect(read.transcript.map(entry => entry.text)).toEqual(['right ferret']);
-    neverSignIn(fs.opened);
-    expect(new Set(fs.opened)).toEqual(new Set([owned]));
+    neverSignIn(readFiles(fs));
+    expect(new Set(readFiles(fs))).toEqual(new Set([owned]));
   });
 
   test('kernel roots: the owner history walk skips links, even when its sessions folder is a link to the Codex home', async () => {
     const imported = `${OWNER}/sessions/2026/10/20/rollout-import.jsonl`;
     const real = new VirtualFs()
-      .directory(`${HOME}/state`)
+      .directory(`${HOME}/state/kernel/fence-departed`)
       .directory(AGENT)
       .file(`${OWNER}/auth.json`, SIGN_IN)
       .file(imported, rollout('import-native', '/another-home', 'imported'))
@@ -162,21 +165,21 @@ describe('Codex rollout walk never follows a link to a sign-in document', () => 
     expect(await new CodexRollouts(ports(kernelRoots(real)), history).conversations.list(undefined)).toEqual([
       { id: 'import-native', folder: '/work/project', updatedAt: at },
     ]);
-    neverSignIn(real.opened);
-    expect(real.opened).toEqual([imported]);
+    neverSignIn(readFiles(real));
+    expect(readFiles(real)).toEqual([imported]);
 
     const rebased = new VirtualFs()
-      .directory(`${HOME}/state`)
+      .directory(`${HOME}/state/kernel/fence-departed`)
       .directory(AGENT)
       .file(`${OWNER}/auth.json`, SIGN_IN)
       .link(`${OWNER}/sessions`, '.')
       .link(`${OWNER}/rollout-alias.jsonl`, 'auth.json');
     expect(await new CodexRollouts(ports(kernelRoots(rebased)), history).conversations.list(undefined)).toEqual([]);
-    expect(rebased.opened).toEqual([]);
+    expect(readFiles(rebased)).toEqual([]);
   });
 
   test('kernel roots: a launch whose home is not the ferret’s own home is refused before any rollout is proved', async () => {
-    const fs = new VirtualFs().directory(`${HOME}/state`).directory(AGENT);
+    const fs = new VirtualFs().directory(`${HOME}/state/kernel/fence-departed`).directory(AGENT);
     const rollouts = new CodexRollouts(ports(kernelRoots(fs)), async () => undefined);
     const launch = (home: string) =>
       ({ ferret: 'f1' as FerretId, home }) as unknown as Parameters<typeof rollouts.launched>[0];
@@ -187,6 +190,6 @@ describe('Codex rollout walk never follows a link to a sign-in document', () => 
     await expect(rollouts.launched(launch(`${HOME}/state/codex/agent-homes/f2`))).rejects.toThrow(
       'Codex rollout ownership could not be placed in the ferret home',
     );
-    expect(fs.opened).toEqual([]);
+    expect(readFiles(fs)).toEqual([]);
   });
 });

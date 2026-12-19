@@ -8,6 +8,7 @@ export default manifestFragment({
       minimum: 'operator',
       caller: 'person',
       noStore: true,
+      compress: true,
       audit: { skip: 'a read of the daemon agenda' },
       guard: { none: 'daemon notices are authored text; no pane, page or vault text' },
     }),
@@ -24,6 +25,8 @@ export default manifestFragment({
       noStore: true,
       audit: { record: MACHINE_AGENDA_ACTED_AUDIT },
       guard: { none: 'answers the acted notice' },
+      // An answer is applied once per request id, replayed a week later as the same answer (CORE-6b).
+      idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/machine/agenda' },
     }),
   ],
 });

@@ -1,0 +1,4 @@
+# packages/core/gate: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+1 packages/core/gate/daemon/adapters/audit/state-audit-journal.ts::whole-read  # today: whole file read

@@ -434,6 +434,21 @@ describe('parseStoredAttachmentManifest', () => {
 });
 
 describe('ferretScopedAttachments', () => {
+  it('looks up parsed metadata without reading original bytes, scoped to an existing session', async () => {
+    const { store, originals } = harness();
+    const uploaded = await uploadPdf(store);
+    const entry = originals.tree('session-a').get(uploaded.id);
+    if (entry === undefined) throw new Error('fixture attachment missing');
+    delete entry.original;
+    const scoped = ferretScopedAttachments(store, async id => id !== 'gone');
+
+    should(await scoped.lookup('session-a', uploaded.id)).deepEqual(uploaded);
+    should(await refusal(scoped.lookup('session-b', uploaded.id))).have.property('failure', 'not_found');
+    should(await refusal(scoped.lookup('gone', uploaded.id))).have.property('failure', 'not_found');
+    entry.manifest = '{}';
+    should(await refusal(scoped.lookup('session-a', uploaded.id))).have.property('failure', 'corrupt');
+  });
+
   it('reaches the store only for a session that exists, and zeroes a vanished session plaintext', async () => {
     const { store, decrypted } = harness();
     const live = new Set(['session-a']);
@@ -454,5 +469,52 @@ describe('ferretScopedAttachments', () => {
     should(decrypted[1]?.every(byte => byte === 0)).be.true();
     live.add('session-a');
     should((await scoped.download('session-a', uploaded.id)).attachment.encrypted?.locked).be.true();
+  });
+});
+
+describe('copying a fork’s attachments', () => {
+  const FROM = 'source';
+  const TO = 'forked';
+  const note = (name: string) => ({ filename: name, mime: 'text/plain', bytes: new TextEncoder().encode(name) });
+
+  it('copies what the source holds, byte for byte, skips what the fork already has, and never carries an unlock', async () => {
+    const { store, originals } = harness();
+    const a = await store.upload(FROM, note('a.txt'));
+    const b = await store.upload(FROM, note('b.txt'));
+    const locked = await store.upload(FROM, { filename: 'private.pdf', mime: 'application/pdf', bytes: encryptedPdf });
+    await store.unlock(FROM, locked.id, 'pw');
+    await store.upload(TO, note('a.txt'));
+
+    should(await store.copyAll(FROM, TO)).equal(2);
+
+    should((await store.list(TO)).map(each => each.id).sort()).eql([a.id, b.id, locked.id].sort());
+    should([...(await store.download(TO, b.id)).bytes]).eql([...new TextEncoder().encode('b.txt')]);
+    should((await store.download(TO, locked.id)).attachment.encrypted?.locked).be.true();
+    should(originals.trees.get(TO)?.get(b.id)?.manifest).equal(originals.trees.get(FROM)?.get(b.id)?.manifest);
+    should(await store.copyAll(FROM, TO)).equal(0);
+  });
+
+  it('refuses a destination that is not a usable ferret id, and a read that fails for any reason but absence', async () => {
+    const { store, originals } = harness();
+    await store.upload(FROM, note('a.txt'));
+
+    should(await refusal(store.copyAll(FROM, '../escape'))).have.property('failure', 'invalid');
+    originals.failManifest = true;
+    should(await refusal(store.copyAll(FROM, TO))).be.ok();
+  });
+
+  it('copies through the scoped store only between ferrets that both exist', async () => {
+    const { store } = harness();
+    const live = new Set([FROM, TO]);
+    const scoped = ferretScopedAttachments(store, async id => live.has(id));
+    await scoped.upload(FROM, note('a.txt'));
+
+    live.delete(TO);
+    should(await refusal(scoped.copy(FROM, TO))).have.property('failure', 'not_found');
+    live.add(TO);
+    live.delete(FROM);
+    should(await refusal(scoped.copy(FROM, TO))).have.property('failure', 'not_found');
+    live.add(FROM);
+    should(await scoped.copy(FROM, TO)).equal(1);
   });
 });

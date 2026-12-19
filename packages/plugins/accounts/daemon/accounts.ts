@@ -14,6 +14,7 @@ import { accountHintSummary, placeHosts } from '../contract/routes/index.ts';
 import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
+import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
 import {
   boardProjectOf,
   ownerFerretOf,
@@ -25,6 +26,14 @@ import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
 import { AccountDefaults } from './lib/account-defaults.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
+import { IdentityLinks } from './lib/identity-links.ts';
+import { IdentityObserver } from './lib/identity-observer.ts';
+import { maskedText } from './lib/masked-text.ts';
+import { IdentityRelink } from './lib/identity-relink.ts';
+import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
+import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
+import { IdentityRecovery } from './lib/recovery.ts';
+import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
 import { SessionSignInContext } from './lib/sign-in-context.ts';
@@ -42,6 +51,12 @@ export interface AccountsCore {
   /** The plaintext side: handed only to the Vault's redactor and input service, never to a route (S10). */
   readonly vault?: AccountVault;
   readonly lock: LoginStoreLock;
+  /** The identity graph's edges and a ferret's "S lives in I" proposals (W-124). */
+  readonly links: IdentityLinks;
+  /** Asks the owner before a link they forgot comes back; its `apply` is the sign-in-approval source's answer. */
+  readonly relink: IdentityRelink;
+  /** Notices which browser identity a sign-in lives in, from fills and what Browsers reports of a page (W-124 U6). */
+  readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
 }
@@ -64,7 +79,9 @@ const stateFile = (ctx: AccountsContext, name: string): StateFileDef => {
  */
 export function buildAccounts(
   ctx: AccountsContext,
-  options: { readonly recipes?: () => RecipeMasking | undefined } = {},
+  options: {
+    readonly recipes?: () => RecipeMasking | undefined;
+  } = {},
 ) {
   const { kernel } = ctx;
   const index = new StateAccountIndexStore(kernel.state, stateFile(ctx, 'accounts'));
@@ -120,7 +137,7 @@ export function buildAccounts(
     // Access supplies the paired-device/passkey read; an absent or unreadable provider refuses the stage.
     anyPasskey: accountSecurity(ctx.uses.access).passkeys.any,
     hostName: machineName(),
-    agenda: new TwoFactorSeedAgendaAdapter(ctx.needs.asks),
+    agenda: new TwoFactorSeedAgendaAdapter(new SignInApprovalAsks(ctx.needs.asks)),
     // The input card a seed is set up from (I173): where the daemon saw its target, and "use it now" (the Vault's).
     cards: lateSeedCards(() => ({
       cardTarget: requestId => ctx.needs.vault.cardTarget?.(requestId),
@@ -130,6 +147,12 @@ export function buildAccounts(
     ownerSession: async () => await ownerFerretOf(ctx.uses.ferrets),
   });
   const recipes = (): RecipeMasking | undefined => options.recipes?.();
+  const links = new IdentityLinks({
+    store: new StateIdentityLinksStore(kernel.state, stateFile(ctx, 'identity-links')),
+    accounts: { listing: async () => await logins.accounts.list() },
+    clock: { now: () => kernel.clock.now() as string },
+    redact: async text => await maskedText(kernel.redaction, text),
+  });
 
   kernel.jobs.add({
     id: 'accounts.sweep',
@@ -148,6 +171,7 @@ export function buildAccounts(
     ...(narrowed === undefined ? {} : { lookAlike: narrowed.lookAlike }),
     defaults,
     choice,
+    links,
     ...(seeds === undefined ? {} : { seeds }),
   });
 
@@ -177,11 +201,11 @@ export function buildAccounts(
     try {
       const recipesNow = recipes();
       const hint = await accountHint(
-        { accounts, choice, ...(recipesNow === undefined ? {} : { recipes: recipesNow }) },
+        { accounts, choice, links, ...(recipesNow === undefined ? {} : { recipes: recipesNow }) },
         site,
         ferret,
       );
-      return { text: accountHintSummary(hint.site, hint.hints) };
+      return { text: accountHintSummary(hint.site, hint.hints, hint.identity) };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'invalid_site')
         return { text: 'Name a site as a host like github.com, or a URL.', isError: true };
@@ -199,7 +223,45 @@ export function buildAccounts(
     },
   };
 
-  const core: AccountsCore = { logins, lock, choice, ...(vault === undefined ? {} : { vault }) };
+  const relink = new IdentityRelink({
+    asks: new SignInApprovalAsks(ctx.needs.asks),
+    board: async () => await ownerFerretOf(ctx.uses.ferrets),
+    links,
+  });
+  const identities = new IdentityObserver({
+    links,
+    relink,
+    accounts,
+    nowMs: () => kernel.clock.nowMs(),
+  });
+  // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
+  const recovery = new IdentityRecovery({
+    links,
+    accounts,
+    providerHosts: PROVIDER_LOGIN_HOSTS,
+    audit: async press =>
+      await ctx.needs.gate.audit({
+        event: AUDIT.signInRecovered,
+        actor: { kind: 'host' },
+        outcome: 'succeeded',
+        subject: press.ferret,
+        detail: { identity: press.identity, host: press.host, step: press.step, signIn: press.signIn },
+      }),
+  });
+  kernel.jobs.add({
+    id: 'accounts.identity-guide',
+    schedule: { onceAfterStart: true },
+    run: async () => ctx.uses.browsers.current()?.identities?.guide(recovery),
+  });
+  const core: AccountsCore = {
+    logins,
+    lock,
+    choice,
+    links,
+    relink,
+    identities,
+    ...(vault === undefined ? {} : { vault }),
+  };
   return {
     routes,
     tools: { account_hint: accountHintTool },
@@ -208,6 +270,8 @@ export function buildAccounts(
     // The add-2fa-key stage store, for the `step-up.stages:add-2fa-key` provider (S90).
     seeds,
     masks: {
+      identity: async () => await store.identity(),
+      durableValues: async () => await vault.values(),
       values: async () =>
         new Map([
           ...(await vault.values()),

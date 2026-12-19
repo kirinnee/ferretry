@@ -104,6 +104,8 @@ export interface ComponentIdentity {
   /** Exact, as a `bigint` stat gives it: an inode past 2^53 rounded to a number could match another, or miss. */
   readonly dev: bigint;
   readonly ino: bigint;
+  /** Creation time where available; separates a reused inode from its former private object. */
+  readonly birthNs?: bigint;
   /** Nanoseconds, from the same `bigint` stat: the millisecond figure would hide a change the kernel recorded. */
   readonly ctimeNs: bigint;
   readonly mode: number;
@@ -190,6 +192,19 @@ export interface SpawnBudget extends WorkBudget {
   remainingMs(): number;
 }
 
+/** A span of a file: `length` bytes from `start`. */
+export interface ByteWindow {
+  readonly start: number;
+  readonly length: number;
+}
+
+/** What one `fstat` of an open regular file says: its leaf identity (device, inode, ctime), size and mtime. */
+export interface PinnedStat {
+  readonly identity: ComponentIdentity;
+  readonly size: number;
+  readonly mtime: string;
+}
+
 /**
  * An object opened through the pinned walk, held OPEN.
  *
@@ -208,8 +223,18 @@ export interface PinnedTarget {
   readonly canonical: string;
   /** The identity of every component of the walk, root first and leaf last. */
   readonly identities: readonly ComponentIdentity[];
-  /** Bytes of an already-open regular file, or `undefined` when it exceeds `maxBytes`. */
-  read(maxBytes: number): Promise<Uint8Array | undefined>;
+  /**
+   * Bytes of an already-open regular file, or `undefined` when the FILE exceeds `maxBytes`. With a `window` only that
+   * span is read (clamped to the file), so a caller who needs one piece of a large file does not pay for all of it;
+   * the size cap still judges the whole file.
+   */
+  read(maxBytes: number, window?: ByteWindow): Promise<Uint8Array | undefined>;
+  /**
+   * A fresh `fstat` of the SAME open descriptor, in the shape a verdict is keyed on. Asked after a read to prove the
+   * object still has the identity, size, mtime and ctime it was judged under; ctime is set by the kernel, so a write
+   * that landed in between has moved it (down to one clock tick).
+   */
+  restat(): Promise<PinnedStat>;
   /**
    * One level of an already-open directory, streamed and stopped one entry past `maxEntries`.
    *
@@ -312,15 +337,14 @@ export interface SessionRootPinner {
 
 /** What the CALLER's policy adds at the pin's one chokepoint (today: the session viewer's denied roots). */
 export interface PinOptions {
+  /** Ask for a write pin: requires BOTH permissions.writePins and Gate's current caller configure authority. */
+  readonly write?: true;
   /** Refuse this root (`FsError` `denied`) before anything beneath it is reached: listings, content, Git alike. */
   readonly refuseRoot?: (rootReal: string) => boolean;
   /**
-   * Whose read the pin serves beneath an owner's root (S47, today's `agentFence`: present for an agent, absent for a
-   * person). `'agent'`, the default so a caller that says nothing is fenced: every walk and probe beneath the held root
-   * is judged against the state-home fence — a name or object inside the home, or one of its pinned key files and
-   * folders, is refused `fenced`, and a file with more than one name `hard_link` unless proven immutable. `'none'` is a
-   * PERSON's read, unfenced as today: nothing beneath the held root is refused for the home or for a hard link. The
-   * root itself is checked by the root either way (§7.7), and {@link HeldRoot.fenced} answers either way.
+   * Every caller's pin enforces the whole state home and declared/departed private identities on each walk and probe.
+   * 'agent' (the default) also refuses ordinary hardlinks unless proven immutable; 'none' preserves the person's
+   * ordinary-public-hardlink allowance. It never disables the private-state fence. The root itself is checked too.
    */
   readonly fence?: 'agent' | 'none';
 }
@@ -330,6 +354,8 @@ export interface PinOptions {
  * stays inside the kernel), and the only cwd `kernel.spawn` accepts as a pin, from the plugin whose root minted it.
  */
 export interface HeldRoot extends PinnedRoot {
+  /** Explicit scoped write request on this SAME held descriptor. Requires writePins and current caller authority; token is revoked on return. */
+  readonly withWritePin?: <T>(use: (cwd: PinnedWorkingDirectory) => Promise<T>) => Promise<T>;
   readonly policyCwd: PinnedWorkingDirectory;
   /**
    * The NAME verdict (S47, today's `fenceRefusal`), for output that never passes through {@link PinnedRoot.open} — Git's

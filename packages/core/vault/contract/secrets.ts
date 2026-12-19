@@ -8,11 +8,12 @@ import { z } from 'zod';
 
 /** The pointer grammar and the shortest value the store keeps: declared once in `@ferretry/std`, re-exported here. */
 export { MIN_SECRET_VALUE_LENGTH, SECRET_REFERENCE_SOURCE, secretReferencePattern };
+export { OPTIONAL_SECRET_REFERENCE_SOURCE, optionalSecretReferenceOf } from '@ferretry/std/secret-reference';
 
 /**
  * Secrets: values ferrets use by name and never see (§2.2, docs/secrets.md). Today's `protocol/src/lib/secrets.ts`,
  * field for field. A value travels IN on `PutSecretBodySchema` and never travels back: there is no schema for a
- * value on its way out, and no getter on the port. `${secret:NAME}` is the ONE reference grammar.
+ * value on its way out, and no getter on the port. The shared grammar also declares optional child references below.
  */
 
 export const MAX_SECRET_NAME_LENGTH = 64;
@@ -65,13 +66,7 @@ export function malformedSecretReference(value: string): string | undefined {
  * name, never a value. Only `childEnvironment` reads it, and only as a whole value: anywhere else, or inside a longer
  * value, it is plain text.
  */
-export const OPTIONAL_SECRET_REFERENCE_SOURCE = '^\\$\\{secret\\?:([A-Z][A-Z0-9_]{0,63})\\}$';
 export const optionalSecretReference = (name: SecretName): string => `\${secret?:${name}}`;
-
-/** The secret a variable's whole value optionally names (`${secret?:NAME}`), else `undefined`. */
-export function optionalSecretReferenceOf(value: string): SecretName | undefined {
-  return new RegExp(OPTIONAL_SECRET_REFERENCE_SOURCE, 'u').exec(value)?.[1];
-}
 
 /** What a masked value reads as. */
 export const secretMask = (name: SecretName): string => `[redacted:${name}]`;

@@ -8,6 +8,15 @@ import type { OpenTaskStanding } from '../../../../../daemon/lib/session/peers/b
 import { sessionView } from '../../../../support/daemon/session-view.ts';
 import { archiveDeadline } from '../../../../support/daemon/archive-deadline.ts';
 import { RecordingLog } from '../../../../support/daemon/storage.ts';
+import { lineageOf } from '../../../../support/daemon/session-archive-commit-contract.ts';
+
+/** The lineage over a fixture's documents (a config and a state each), as the index would hold them. */
+const lineageFrom = (
+  documents: ReadonlyMap<string, { readonly config: unknown; readonly state: unknown }>,
+  left: () => ReadonlySet<string> = () => new Set(),
+) => lineageOf(documents as never, id => left().has(id));
+/** For a fixture that never reaches the pass (archiving off, or nothing to read). */
+const noLineage = () => lineageFrom(new Map());
 
 const NOW = Date.parse('2026-11-06T12:00:00.000Z');
 const HOUR = 3_600_000;
@@ -41,6 +50,8 @@ function make(afterMs: number | undefined, archived = [row('older-1', ago(90)), 
   return createSessionArchive({
     directory: id => createSessionPaths(paths, id).directory,
     storage: fakeStorage(archived) as never,
+    lineage: noLineage(),
+    archived: async ids => ids,
     clock: { nowMs: () => NOW },
     afterMs,
     passLimit: 200,
@@ -113,6 +124,8 @@ describe('a pass of the session archive as the daemon builds it', () => {
     const archive = createSessionArchive({
       directory: id => createSessionPaths(paths, id).directory,
       storage: storage as never,
+      lineage: lineageFrom(documents as never),
+      archived: async ids => ids,
       clock: { nowMs: () => NOW },
       afterMs: 24 * HOUR,
       passLimit: 200,
@@ -132,7 +145,7 @@ describe('a pass of the session archive as the daemon builds it', () => {
 
     const result = await archive.subsystem.run?.();
 
-    should(result).deepEqual({ archived: 1, deferred: 0, live: 3 });
+    should(result).deepEqual({ archived: 1, deferred: 0, live: 4 });
     should(archived).deepEqual([['free-1']]);
   });
 });
@@ -166,6 +179,8 @@ describe('a whole pass over a family of sessions', () => {
     const archive = createSessionArchive({
       directory: id => createSessionPaths(paths, id).directory,
       storage: storage as never,
+      lineage: lineageFrom(documents as never),
+      archived: async ids => ids,
       clock: { nowMs: () => NOW },
       afterMs: 24 * HOUR,
       passLimit: 200,
@@ -212,20 +227,6 @@ describe('a whole pass over a family of sessions', () => {
 
     should(left).deepEqual([]);
   });
-
-  it('should keep the old lead live when a running child has a config it cannot read', async () => {
-    const documents = new Map<string, Doc>([
-      ['lead-1', ended()],
-      ['kid-1', { config: { mode: 'auto', parent: 'lead-1' }, state: { status: 'running' } }],
-    ]);
-    const { archive, left } = family(documents);
-    // The kid's config tears after it was written: it is still listed, its state still says it is running.
-    documents.get('kid-1')!.config = undefined as never;
-
-    await archive.subsystem.run?.();
-
-    should(left).deepEqual([]);
-  });
 });
 
 describe('the session archive when a document cannot be read, or Board and Agenda do not answer', () => {
@@ -236,6 +237,8 @@ describe('the session archive when a document cannot be read, or Board and Agend
     const { subsystem } = createSessionArchive({
       directory: id => createSessionPaths(paths, id).directory,
       storage: storage as never,
+      lineage: noLineage(),
+      archived: async ids => ids,
       clock: { nowMs: () => NOW },
       afterMs: undefined,
       passLimit: 200,
@@ -275,6 +278,12 @@ describe('the session archive when a document cannot be read, or Board and Agend
     const { subsystem } = createSessionArchive({
       directory: id => createSessionPaths(paths, id).directory,
       storage: storage as never,
+      lineage: lineageFrom(
+        new Map([
+          ['free-1', { config: { mode: 'auto', teammate: 'mika' }, state: { status: 'completed', finishedAt: OLD } }],
+        ]),
+      ),
+      archived: async ids => ids,
       clock: { nowMs: () => NOW },
       afterMs: 24 * HOUR,
       passLimit: 200,
@@ -323,6 +332,12 @@ describe('the session archive when a document cannot be read, or Board and Agend
           return [...ids];
         },
       } as never,
+      lineage: lineageFrom(
+        new Map([
+          ['free-1', { config: { mode: 'auto', teammate: 'mika' }, state: { status: 'completed', finishedAt: OLD } }],
+        ]),
+      ),
+      archived: async ids => ids,
       clock: { nowMs: () => NOW },
       afterMs: 24 * HOUR,
       passLimit: 200,

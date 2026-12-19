@@ -37,6 +37,11 @@ const cases: SchemaCase[] = [
     schema: live.SessionTranscriptMovedSchema,
     value: { sessionId: 'session-1', at: '2026-10-18T07:00:06.000Z' },
   },
+  {
+    name: 'reply draft piece',
+    schema: live.SessionReplyDraftSchema,
+    value: { sessionId: 'session-1', id: 'turn-1#0', at: '2026-10-18T07:00:06.000Z', from: 0, text: 'Hel' },
+  },
 ];
 
 describe('the session live readout protocol', () => {
@@ -177,5 +182,38 @@ describe('the compaction readout', () => {
     should(live.compactionFreed({ phase: 'done', endedAt: done.endedAt, tokensBefore: 5 })).be.undefined();
     should(live.compactionFreed({ phase: 'done', endedAt: done.endedAt, tokensAfter: 5 })).be.undefined();
     should(live.compactionFreed({ ...done, tokensBefore: 10, tokensAfter: 20 })).be.undefined();
+  });
+});
+
+describe('the reply draft frame', () => {
+  const base = { sessionId: 'session-1', id: 'turn-1#0', at: '2026-10-18T07:00:06.000Z' };
+
+  it('should ask for draft frames with the flag value the daemon reads', () => {
+    // Assert
+    should(live.SESSION_DRAFT_STREAM_FLAG).equal('1');
+    should(live.SESSION_DRAFT_MAX_CHARS).equal(65_536);
+    should(live.SESSION_DRAFT_PIECE_MAX_CHARS).equal(8_000);
+  });
+
+  it('should take an end that carries no text', () => {
+    // Act + Assert
+    should(live.SessionReplyDraftSchema.safeParse({ ...base, end: true }).success).be.true();
+  });
+
+  it('should refuse a frame that is neither a piece nor an end, or is both', () => {
+    // Act + Assert
+    should(live.SessionReplyDraftSchema.safeParse(base).success).be.false();
+    should(live.SessionReplyDraftSchema.safeParse({ ...base, from: 0, text: 'a', end: true }).success).be.false();
+    should(live.SessionReplyDraftSchema.safeParse({ ...base, text: 'a' }).success).be.false();
+    should(live.SessionReplyDraftSchema.safeParse({ ...base, from: 0 }).success).be.false();
+    should(live.SessionReplyDraftSchema.safeParse({ ...base, from: 0, text: 'x'.repeat(8_001) }).success).be.false();
+  });
+
+  it('should apply a piece over what the reader holds, and refuse one past its end', () => {
+    // Act + Assert
+    should(live.applyDraftPiece('', { from: 0, text: 'Hello' })).equal('Hello');
+    should(live.applyDraftPiece('Hello', { from: 5, text: ' world' })).equal('Hello world');
+    should(live.applyDraftPiece('Hello wrld', { from: 7, text: 'orld' })).equal('Hello world');
+    should(live.applyDraftPiece('Hel', { from: 5, text: 'x' })).be.undefined();
   });
 });

@@ -1,0 +1,102 @@
+{
+  "A": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [52216, 52285, 52285, 52285, 52285],
+      "failures": []
+    },
+    "chatOpen": {
+      "kind": "ms",
+      "values": [
+        17649.075846, 22625.205082, 23096.90374400001, 17815.217707999982, 39155.089349000016, 19311.471204,
+        30937.561537, 13221.38091800001, 18037.41797499999, 39377.059875000035
+      ],
+      "failures": []
+    },
+    "sendShown": {
+      "kind": "ms",
+      "values": [26.300000190734863, 23.199999809265137, 21.199999809265137, 20.699999809265137],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendGone": {
+      "kind": "ms",
+      "values": [0, 0, 0, 0],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendSettle": {
+      "kind": "ms",
+      "values": [26.300000190734863, 23.199999809265137, 21.199999809265137, 20.699999809265137],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendDelivered": {
+      "kind": "ms",
+      "values": [24569.900000095367, 58776.09999990463, 31748.099999904633, 28599.199999809265],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → Sent → Delivered",
+        "Sending → Sent → Delivered",
+        "Sending → Sent → Read",
+        "Sending → Sent → Delivered"
+      ],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendDaemon": {
+      "kind": "text",
+      "values": ["daemon held it 1×", "daemon held it 1×", "daemon held it 1×", "daemon held it 1×"],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "sendBoxEmpty": {
+      "kind": "ms",
+      "values": [26.300000190734863, 23.199999809265137, 21.199999809265137, 20.699999809265137],
+      "failures": ["run stopped: click: Timeout 141576ms exceeded."]
+    },
+    "blackoutScreen": {
+      "kind": "text",
+      "values": [
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Reading the queues…"
+      ],
+      "failures": ["run stopped: fill: Timeout 141576ms exceeded."]
+    },
+    "blackoutShown": {
+      "kind": "ms",
+      "values": [20.800000190734863, 18.5, 23.59999990463257, 25],
+      "failures": ["run stopped: fill: Timeout 141576ms exceeded."]
+    },
+    "blackoutFirstLabel": {
+      "kind": "ms",
+      "values": [20.800000190734863, 18.5, 23.59999990463257, 25],
+      "failures": ["run stopped: fill: Timeout 141576ms exceeded."]
+    },
+    "blackoutLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered"
+      ],
+      "failures": ["run stopped: fill: Timeout 141576ms exceeded."]
+    },
+    "blackoutSettle": {
+      "kind": "ms",
+      "values": [-29735.526307809283, -29749.67899299995, -29729.95893009531, -29732.228061],
+      "failures": ["run stopped: fill: Timeout 141576ms exceeded."]
+    },
+    "blackoutDelivered": {
+      "kind": "ms",
+      "values": [13293.973692190717, 11884.32100700005, 12437.641069809324, 8993.371938904631],
+      "failures": ["run stopped: fill: Timeout 141576ms exceeded."]
+    },
+    "blackoutDaemon": {
+      "kind": "text",
+      "values": ["daemon held it 1×", "daemon held it 1×", "daemon held it 1×", "daemon held it 1×"],
+      "failures": ["run stopped: fill: Timeout 141576ms exceeded."]
+    }
+  }
+}

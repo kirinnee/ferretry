@@ -19,20 +19,24 @@ import {
   type FerretState,
   type FerretSummary,
   FerretSummarySchema,
+  HARNESS_PLUGIN_IDS,
   type HarnessKey,
   type LoginKindKey,
   type PackId,
 } from '../ids.ts';
 import {
   type AttachRefusal,
+  type ConversationImport,
   type DeliveryOutcome,
   HARNESS_STOP_KEYS,
+  type HarnessFacts,
   type HarnessLaunchSettings,
   type HarnessStop,
   type HarnessTailRecord,
   type HarnessTranscriptBytes,
   HarnessTranscriptReplaced,
   type HarnessTranscriptStamp,
+  type TranscriptFormatId,
   type HarnessTranscriptTail,
   type RunnerDelivery,
   type RunnerDeliveryFailure,
@@ -54,6 +58,7 @@ import {
   type FormKey,
   type PickerKey,
   type RunnerFormCapture,
+  type RunnerReplyPane,
   type TranscriptEntry,
   type RunnerHeldAt,
   type RunnerExit,
@@ -76,6 +81,7 @@ import type {
   FerretPrompt,
   FerretAddress,
   FerretsApi,
+  FerretWorkBranch,
   ManagedWorktreeSummary,
   ResumeOptions,
   Sitrep,
@@ -165,6 +171,14 @@ export class FakeRunner implements Runner {
     // As the tmux runner does: another ferret's pane behind the handle is not this ferret's, so it is unknown.
     if (ferret !== undefined && live.ferret !== ferret) return undefined;
     return { handle, ...(live.pid === undefined ? {} : { pid: live.pid }), processStart: String(live.startedAt) };
+  }
+  /** TEST ONLY: set `false` for a runner that cannot tell whether a ferret's terminal is there ({@link paneOf} then proves nothing). */
+  canTell = true;
+  /** The live pane of a ferret, asked by the ferret (as the tmux runner asks by session name): its handle, or `'gone'`. */
+  async paneOf(ferret: FerretId): Promise<RunnerHandle | 'gone' | undefined> {
+    if (!this.canTell) return undefined;
+    for (const [handle, live] of this.#live) if (live.ferret === ferret) return handle as RunnerHandle;
+    return 'gone';
   }
   async signal(): Promise<void> {}
   async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: FerretId): Promise<DeliveryOutcome> {
@@ -260,6 +274,12 @@ export class FakeRunner implements Runner {
     visible: '',
     history: '',
   };
+  /** What `replyPane` answers for a pane this fake owns (reply streaming): a test sets `screen` to the drawing it wants parsed. */
+  replyScreen: RunnerReplyPane | undefined = { alive: true, dead: false, activeWork: false, columns: 100, screen: '' };
+  async replyPane(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerReplyPane | undefined> {
+    this.#named('replyPane', ferret);
+    return this.#owns(handle, ferret) ? this.replyScreen : undefined;
+  }
   readonly formKeys: { readonly handle: RunnerHandle; readonly key: FormKey }[] = [];
   readonly formPastes: { readonly handle: RunnerHandle; readonly text: string }[] = [];
   /** Runs after each key or paste lands, so a test can redraw `form` the way a real form would. */
@@ -507,6 +527,37 @@ export function runnerConformance(name: string, make: () => RunnerSubject | Prom
 
 // ─── harness ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** What the fake harnesses say about themselves: shaped like a real harness's, naming no real harness's file. */
+export const FAKE_HARNESS_FACTS: HarnessFacts = {
+  displayName: 'Fake harness',
+  instructionFile: 'INSTRUCTIONS.md',
+  skillsDir: 'skills',
+  mcp: { format: 'json', file: 'mcp.json' },
+  transcriptFormat: 'claude',
+  catalogHalf: 'claude',
+};
+
+/**
+ * The key of the fake THIRD harness: a harness the contract has never heard of (neither `claude-code` nor `codex`).
+ * It exists to prove the harness seam is open: a plugin that declares this key boots, starts, delivers and reads a
+ * transcript with no edit to Ferrets, the way a real third harness will.
+ */
+export const THIRD_HARNESS_KEY: HarnessKey = 'fake-third';
+
+/** What the fake third harness says about itself: every fact differs from both real harnesses'. */
+export const THIRD_HARNESS_FACTS: HarnessFacts = {
+  displayName: 'Fake Third',
+  instructionFile: 'THIRD.md',
+  skillsDir: 'skills',
+  mcp: { format: 'toml', file: 'third-mcp.toml' },
+  transcriptFormat: 'fake-jsonl',
+  catalogHalf: 'fake-third',
+};
+
+/** The fake third harness over its own `agent-homes` folder ({@link THIRD_HARNESS_KEY}). */
+export const fakeThirdHarness = (homes = '/home/third-agent-homes'): FakeHarness =>
+  new FakeHarness(THIRD_HARNESS_KEY, homes, THIRD_HARNESS_FACTS);
+
 /**
  * A harness that names one home per ferret under its own `homes` folder (a fixture path, never a real one), writes
  * one file there, starts through the runner it is given and delivers idempotently.
@@ -516,6 +567,8 @@ export class FakeHarness implements Harness {
   readonly delivered: OutboundMessage[] = [];
   /** Every launch spec this harness was handed (start and resume), so a test sees what reached it. */
   readonly launched: LaunchSpec[] = [];
+  /** The harness conversation of every RESUME (a launch that names one), in order: a fresh start adds nothing. */
+  readonly resumed: string[] = [];
   /** Every launch spec `prepareHome` was handed, in order. */
   readonly prepared: LaunchSpec[] = [];
   readonly #seen = new Set<string>();
@@ -525,6 +578,27 @@ export class FakeHarness implements Harness {
   declare hasConversation: Harness['hasConversation'];
   /** The conversation this fake PROVES its last launch wrote (`Harness.provedConversation`); absent until a test sets one. */
   declare provedConversation: Harness['provedConversation'];
+  /** The conversations this fake's shared history pool holds: empty until one is staged (`importConversation`). */
+  readonly pool = new Set<string>();
+  /** The conversations its own launches named (a fresh start's `conv-<ferret>`), which its homes then hold. */
+  readonly #own = new Set<string>();
+  /** Every copy-on-link this fake was asked for, in order. */
+  readonly imported: ConversationImport[] = [];
+  /** Copy-on-link: the transcript lands in the pool (a name already there stays: the answer is still ok). */
+  async importConversation(input: ConversationImport): Promise<Result<void, { readonly reason: string }>> {
+    this.imported.push(input);
+    this.pool.add(input.id);
+    return ok(undefined);
+  }
+  /**
+   * Makes `hasConversation` HONEST, as a real harness's is: `true` only for a conversation staged in the pool or written by
+   * its own launches, `false` (proved absent) for any other. Without it the fake leaves `hasConversation` unset and every
+   * resume is attempted as asked, which hides a conversation that was never staged.
+   */
+  honestHistory(): this {
+    this.hasConversation = async (_spec, id) => this.pool.has(id) || this.#own.has(id);
+    return this;
+  }
   /** The harness's turn stop; a test sets it to `undefined` for a harness that names none. */
   turnStop: HarnessStop | undefined = { key: 'Escape', safeWhenIdle: true };
   /** The transcript this fake proves for a ferret (U5): a test sets one to prove it; a ferret with none has no transcript. */
@@ -534,8 +608,8 @@ export class FakeHarness implements Harness {
    * REPLACES the file, so a handle opened on the old one rejects `HarnessTranscriptReplaced`. Set `format` for codex.
    */
   readonly bytes = new Map<FerretId, Uint8Array>();
-  /** Which parser speaks the fake's bytes. */
-  bytesFormat: 'claude' | 'codex' = 'claude';
+  /** Which parser speaks the fake's bytes (starts as the facts' `transcriptFormat`). */
+  bytesFormat: TranscriptFormatId;
   /** Every ferret a `transcriptBytes` ask OPENED a handle for, in order (an ask that proves no transcript opens none, so it is not counted: it leaves nothing to close). */
   readonly bytesAsked: FerretId[] = [];
   /** Every ferret whose handle was closed, in order (a handle's `close()` is idempotent in the real harnesses, not here). */
@@ -597,7 +671,11 @@ export class FakeHarness implements Harness {
     readonly key: HarnessKey = 'claude-code',
     /** This harness's own `agent-homes` folder: `homeFor` answers `<homes>/<ferret>`. */
     readonly homes: string = '/home/agent-homes',
-  ) {}
+    /** What it says about itself (`Harness.facts`); the default speaks the Claude transcript format. */
+    readonly facts: HarnessFacts = FAKE_HARNESS_FACTS,
+  ) {
+    this.bytesFormat = facts.transcriptFormat;
+  }
 
   async discover() {
     return { found: true as const, binary: '/usr/bin/fake-harness', version: '1.0.0' };
@@ -616,10 +694,12 @@ export class FakeHarness implements Harness {
   async start(spec: LaunchSpec, runner: Runner, env: ChildEnvironment): Promise<Result<Started, StartRefusal>> {
     this.launched.push(spec);
     const running = await runner.start({ ferret: spec.ferret, command: ['fake-harness'], cwd: spec.folder, env });
+    if (running.ok) this.#own.add(`conv-${spec.ferret}`);
     return running.ok ? ok({ running: running.value, harnessConversation: `conv-${spec.ferret}` }) : running;
   }
   async resume(spec: LaunchSpec, runner: Runner, env: ChildEnvironment, conversation: string) {
     this.launched.push(spec);
+    this.resumed.push(conversation);
     const running = await runner.resume(
       { ferret: spec.ferret, command: ['fake-harness', '--resume'], cwd: spec.folder, env },
       conversation,
@@ -702,6 +782,19 @@ export function harnessConformance(name: string, make: () => HarnessSubject | Pr
       await harness.stop(spec.ferret, started.value.running.handle, runner, 'now');
       expect(await runner.alive(started.value.running.handle)).toBe(false);
     });
+    test('facts: a harness says who it is as plain data — a name, plain file names, a parser id and a catalog half', async () => {
+      const { harness } = await make();
+      const { facts } = harness;
+      const plainName = /^[A-Za-z0-9._-]+$/u;
+      expect(facts.displayName.trim()).not.toBe('');
+      expect(facts.instructionFile).toMatch(plainName);
+      expect(facts.mcp.file).toMatch(plainName);
+      expect(['json', 'toml']).toContain(facts.mcp.format);
+      // The skills folder is one relative name in the harness's home, never a path out of it.
+      expect(facts.skillsDir).toMatch(plainName);
+      expect(facts.transcriptFormat.trim()).not.toBe('');
+      expect(facts.catalogHalf.trim()).not.toBe('');
+    });
     test('harness-refusals: a harness’s turn stop, when it names one, is a closed stop key — never C-c', async () => {
       const { harness } = await make();
       if (harness.turnStop === undefined) return;
@@ -739,6 +832,11 @@ export class FakeLoginKind implements LoginKind {
     answer?: LoginCredentialAnswer,
   ) {
     if (answer !== undefined) this.credential = async () => answer;
+  }
+  /** The logins a harness hinted ended, in order (`hintEnded`). */
+  readonly hinted: string[] = [];
+  hintEnded(login: string): void {
+    this.hinted.push(login);
   }
   /** With no names given it holds every login, so a conformance run can ask about any name. */
   holds(login: string) {
@@ -892,10 +990,18 @@ export class FakeFerrets implements FerretsApi {
       message: `the name ${name} is held by ${holders.length} sessions: ${holders.map(h => h.id).join(', ')}`,
     };
   }
-  async list(filter: { readonly state?: FerretState; readonly parent?: FerretId; readonly pack?: PackId } = {}) {
+  async list(
+    filter: {
+      readonly state?: FerretState;
+      readonly parent?: FerretId;
+      readonly pack?: PackId;
+      readonly live?: true;
+    } = {},
+  ) {
     return [...this.#ferrets.values()].filter(
       f =>
         (filter.state === undefined || f.state === filter.state) &&
+        (filter.live === undefined || f.state !== 'stopped') &&
         (filter.parent === undefined || f.parent === filter.parent) &&
         (filter.pack === undefined || f.pack === filter.pack),
     );
@@ -906,10 +1012,26 @@ export class FakeFerrets implements FerretsApi {
     return false;
   }
   harnesses(): readonly HarnessKey[] {
-    return ['claude-code', 'codex'];
+    return [...HARNESS_PLUGIN_IDS];
+  }
+  harnessFacts(key: HarnessKey): HarnessFacts | undefined {
+    return this.harnesses().includes(key) ? FAKE_HARNESS_FACTS : undefined;
   }
   children(ferret: FerretId): readonly FerretId[] {
     return [...this.#ferrets.values()].filter(f => f.parent === ferret).map(f => f.id);
+  }
+  /** The ids reserved so far, by request id: the same id and digest answer the same ferret, another digest is refused. */
+  readonly #reserved = new Map<string, { readonly digest: string; readonly ferret: FerretId }>();
+  async reserve(
+    requestId: string,
+    digest: string,
+  ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>> {
+    const held = this.#reserved.get(requestId);
+    if (held !== undefined) return held.digest === digest ? ok(held.ferret) : err({ code: 'digest-mismatch' });
+    this.#next += 1;
+    const ferret = ferretId(`f${this.#next}`);
+    this.#reserved.set(requestId, { digest, ferret });
+    return ok(ferret);
   }
   async start(request: StartRequest): Promise<Result<FerretId, StartFailure>> {
     this.starts.push(request);
@@ -977,6 +1099,14 @@ export class FakeFerrets implements FerretsApi {
   async summary(ferret: FerretId): Promise<string | undefined> {
     return this.#ferrets.get(ferret)?.state === 'stopped' ? this.#summaries.get(ferret) : undefined;
   }
+  readonly #workBranches = new Map<FerretId, FerretWorkBranch>();
+  /** TEST ONLY: what `workBranch(ferret)` answers (an unset ferret answers `not-git`). */
+  setWorkBranch(ferret: FerretId, branch: FerretWorkBranch): void {
+    this.#workBranches.set(ferret, branch);
+  }
+  async workBranch(ferret: FerretId): Promise<FerretWorkBranch | undefined> {
+    return this.#ferrets.has(ferret) ? (this.#workBranches.get(ferret) ?? { state: 'not-git' }) : undefined;
+  }
   #worktrees: readonly ManagedWorktreeSummary[] = [];
   /** TEST ONLY: the managed worktree registry `managedWorktrees()` answers. */
   setManagedWorktrees(rows: readonly ManagedWorktreeSummary[]): void {
@@ -984,6 +1114,11 @@ export class FakeFerrets implements FerretsApi {
   }
   async managedWorktrees(): Promise<readonly ManagedWorktreeSummary[]> {
     return this.#worktrees;
+  }
+  /** TEST ONLY: every `relocateWorktrees(from, to)` asked, in order. */
+  readonly relocations: { readonly from: string; readonly to: string }[] = [];
+  async relocateWorktrees(from: string, to: string): Promise<void> {
+    this.relocations.push({ from, to });
   }
   readonly #prompts = new Map<FerretId, FerretPrompt>();
   /** TEST ONLY: what a ferret's pane is asking, as the real service serves it (already masked). */

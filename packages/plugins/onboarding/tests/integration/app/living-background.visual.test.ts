@@ -1,6 +1,7 @@
 /**
- * THE LIVING BACKGROUND behind the first-run page and the stepper, in a real browser over fake data (the REAL
- * `OnboardingPage` via `fixtures/setup-link-scene.tsx`, the REAL `StepperView` via `fixtures/stepper-scene.tsx`):
+ * THE LIVING BACKGROUND behind the setup flow (viewport fill, with the stars) and the first-run stepper (parent fill), in a real
+ * browser over fake data (the REAL `FlowPage` via `fixtures/setup-flow-scene.tsx`, the REAL `StepperView` via
+ * `fixtures/stepper-scene.tsx`). The star cases read the FIRST scene, so it must be a viewport one:
  *
  *  - one background, scenery (`aria-hidden`, no pointer), whose grid breathes and whose glow drifts;
  *  - only `transform` and `opacity` ever animate (nothing re-lays-out or repaints a phone);
@@ -39,10 +40,10 @@ interface Scene {
 const SCENES: readonly Scene[] = [
   {
     name: 'setup',
-    entry: 'fixtures/setup-link-scene.tsx',
-    query: '',
-    host: '[data-onboarding="setup"]',
-    content: ['[data-onboarding="setup"]', '#onboarding-title', '[data-onboarding="setup"] header'],
+    entry: 'fixtures/setup-flow-scene.tsx',
+    query: '&case=choice',
+    host: '.fy-sf-root',
+    content: ['.fy-sf-root', '[data-flow-page]'],
     fill: 'viewport',
   },
   {
@@ -241,6 +242,19 @@ describe('The living background', () => {
       it(`${scene.name} ${variant.name}: the content has the same boxes with and without the background`, async () => {
         const { tab, close } = await open(scene, variant);
         try {
+          // The flow page eases in: read its boxes only once every FINITE animation has ended (the background's own loop never
+          // ends and is what this test removes), or two reads a moment apart differ by the distance it moved (352 against 350.2 on CI).
+          await tab.evaluate(
+            async () =>
+              await Promise.all(
+                document
+                  .getAnimations()
+                  .filter(animation =>
+                    Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY),
+                  )
+                  .map(animation => animation.finished.catch(() => undefined)),
+              ),
+          );
           const before = await boxes(tab, scene.content);
           await tab.evaluate(() => document.querySelector('[data-living-background]')?.remove());
           expect(await boxes(tab, scene.content)).toEqual(before);

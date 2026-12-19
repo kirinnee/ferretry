@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
+import {
+  interact,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  settleUntil,
+  ShellContext,
+  WithAppHooks,
+} from '@ferretry/app/testing';
 import { PROJECTS_INSIGHTS_HOOK } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import type { FerretRow } from '../../../app/lib/ferrets.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
-import { type Call, clickEvent, ferret, PROJECT, refusal, SWITCH_OFF, scripted, typeInto } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, ferret, PROJECT, refusal, SWITCH_OFF, scripted } from './support/client.ts';
+import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
 
 const LIST = 'GET /v1/projects';
 const FERRETS = 'GET /v1/ferrets';
-const START = 'POST /v1/ferrets';
 const SWITCH = 'GET /v1/board/projects/:projectId/switch';
 const PUT_SWITCH = 'PUT /v1/board/projects/:projectId/switch';
 
@@ -19,7 +28,17 @@ const detail = (client: ProjectsClient, projectId: string = PROJECT.id, daemon =
 );
 
 const client = (ferrets: readonly FerretRow[] | Error = [], extra: Record<string, unknown> = {}, calls?: Call[]) =>
-  scripted({ [LIST]: [PROJECT], [FERRETS]: ferrets, [SWITCH]: SWITCH_OFF, ...extra }, calls);
+  scripted(
+    {
+      [LIST]: [PROJECT],
+      [FERRETS]: ferrets,
+      [SWITCH]: SWITCH_OFF,
+      // The project's file finder (&F6061 U7) reads the folder, not the ferret list: it answers whatever the ferrets do.
+      [FILES]: (call: Call) => answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
+      ...extra,
+    },
+    calls,
+  );
 
 const settled = async (mounted: Mounted, ready: (container: HTMLElement) => boolean, what: string): Promise<void> => {
   await settleUntil(() => ready(mounted.container), what, interact);
@@ -109,58 +128,74 @@ describe('ProjectDetailPage', () => {
     );
     expect(sections).toEqual([
       'Provenance',
+      'Repositories',
       'GitHub accounts',
+      'Merging',
       'Board',
       'Active ferrets',
-      'Files of this project’s ferrets',
+      'Branches & worktrees',
+      'Files',
     ]);
     expect(must(mounted.container.querySelector('h1'), 'the title').textContent).toBe('ferretry');
     expect(mounted.container.querySelector('[data-project-provenance="/work/ferretry"]')).not.toBeNull();
     expect(must(mounted.container.querySelector('[data-project-agents="ready"]'), 'the ferrets').textContent).toContain(
       'hayden',
     );
+    await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
     expect(
-      must(mounted.container.querySelector('[data-project-files="f-1"] a'), 'the files link').getAttribute('href'),
-    ).toBe('/d/workstation/ferrets/f-1');
+      must(mounted.container.querySelector('[data-project-files-ferret="f-1"] a'), 'the ferret link').getAttribute(
+        'href',
+      ),
+    ).toBe('/d/workstation/ferrets/f-1/chat');
     await mounted.unmount();
   });
 
-  it('says a project with no ferret has no files to browse', async () => {
-    const mounted = await mount(detail(client([])));
-    await settled(mounted, c => c.querySelector('[data-project-files="unavailable"]') !== null, 'the files state');
+  it('draws the project’s file finder over the project folder, with or without a ferret there', async () => {
+    const calls: Call[] = [];
+    const mounted = await mount(detail(client([], {}, calls)));
+    await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
 
     expect(mounted.container.querySelector('[data-project-agents="empty"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
+    const read = must(
+      calls.find(call => call.route === FILES),
+      'the files read',
+    );
+    expect(read.params).toEqual({ id: PROJECT.id });
     await mounted.unmount();
   });
 
-  it('does not count a stopped ferret as one still working here', async () => {
+  it('does not count a stopped ferret as one still working here, and still links its files', async () => {
     const mounted = await mount(detail(client([ferret('done', '/work/ferretry', { state: 'stopped' })])));
     await settled(mounted, c => c.querySelector('[data-project-agents="empty"]') !== null, 'the empty ferret list');
 
-    // Its files are still the newest ferret's, stopped or not.
-    expect(mounted.container.querySelector('[data-project-files="done"]')).not.toBeNull();
+    // The newest ferret's browser is still where a file is opened, stopped or not.
+    await settled(mounted, c => c.querySelector('[data-project-files-ferret="done"]') !== null, 'the ferret link');
     await mounted.unmount();
   });
 
-  it('keeps an unread ferret list loading rather than claiming the project is idle', async () => {
+  it('keeps an unread ferret list loading rather than claiming the project is idle; the finder does not wait for it', async () => {
     const pending = new Promise<readonly FerretRow[]>(() => undefined);
     const mounted = await mount(detail(client([], { [FERRETS]: () => pending })));
     await shown(mounted);
 
     expect(mounted.container.querySelector('[data-loading="background"]')).not.toBeNull();
-    expect(mounted.container.querySelector('[data-project-files="unread"]')).not.toBeNull();
+    await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
+    // An unread list is not an absent ferret, and not a present one either: no link is offered.
+    expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
     expect(mounted.container.querySelector('[data-project-agents="empty"]')).toBeNull();
     await mounted.unmount();
   });
 
-  it('names a failed ferret read instead of spinning on it forever', async () => {
+  it('names a failed ferret read instead of spinning on it forever, and the finder still works', async () => {
     const mounted = await mount(detail(client(new Error('daemon is offline'))));
     await settled(mounted, c => c.querySelector('[data-project-agents="failed"]') !== null, 'the failed read');
 
     expect(mounted.container.querySelector('[data-project-agents="failed"]')?.textContent).toContain(
       'daemon is offline',
     );
-    expect(mounted.container.querySelector('[data-project-files="failed"]')).not.toBeNull();
+    await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
+    expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
     await mounted.unmount();
   });
 
@@ -169,7 +204,7 @@ describe('ProjectDetailPage', () => {
     await settled(mounted, c => c.querySelector('[data-project-agents="ready"] a') !== null, 'the open link');
 
     await press(must(mounted.container.querySelector('[data-project-agents="ready"] a'), 'the open link'));
-    expect(window.location.pathname).toBe('/d/workstation/ferrets/f-1');
+    expect(window.location.pathname).toBe('/d/workstation/ferrets/f-1/chat');
     await mounted.unmount();
   });
 
@@ -182,27 +217,25 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
-  it('starts an interactive ferret in the project folder and lands on the ferret it created', async () => {
+  it('starts a ferret from one fixed-width button that opens New ferret with this folder, and has no start form of its own', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(detail(client([], { [START]: { id: 'f-created' } }, calls)));
+    const mounted = await mount(detail(client([], {}, calls)));
     await shown(mounted);
 
-    await press(buttonSaying(mounted, 'Start a ferret'));
-    const field = must(
-      mounted.container.querySelector<HTMLInputElement>('#project-launch-runtime-name'),
-      'the runtime field',
+    const starts = [...mounted.container.querySelectorAll('button')].filter(button =>
+      (button.textContent ?? '').includes('Start a ferret'),
     );
-    await interact(() => typeInto(field, 'claude-code'));
-    await press(buttonSaying(mounted, 'Start interactive ferret'));
-    await settleUntil(
-      () => window.location.pathname === '/d/workstation/ferrets/f-created',
-      'the new ferret',
-      interact,
-    );
+    expect(starts.map(button => button.textContent?.trim())).toEqual(['Start a ferret here']);
+    expect(mounted.container.querySelector('#project-launch-runtime-name')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('Top-level interactive');
+    expect(mounted.container.textContent).toContain('Starts in this project’s folder');
 
-    expect(calls.filter(call => call.route === START).map(call => call.body)).toEqual([
-      { runtime: 'claude-code', folder: '/work/ferretry', mode: 'interactive' },
-    ]);
+    await press(buttonSaying(mounted, 'Start a ferret here'));
+    expect(`${window.location.pathname}${window.location.search}`).toBe(
+      `/d/workstation/new?folder=${encodeURIComponent('/work/ferretry')}`,
+    );
+    // The page never starts a ferret itself: the one start form (and its request id) is New ferret's.
+    expect(calls.filter(call => call.route === 'POST /v1/ferrets')).toEqual([]);
     await mounted.unmount();
   });
 });
@@ -213,7 +246,8 @@ describe('ProjectDetailPage lane editor entry', () => {
     await shown(mounted);
 
     const lanes = must(mounted.container.querySelector(`[data-project-lanes-link="${PROJECT.id}"]`), 'the Lanes entry');
-    expect(lanes.textContent).toBe('Lanes ✎');
+    expect(lanes.textContent).toBe('Edit lanes');
+    expect(mounted.container.textContent ?? '', 'no registry eyebrow').not.toContain('Workspace registry');
     await press(lanes);
 
     // Board opens its lane editor only for `?lanes=1`; without it this button would land on the board itself.
@@ -262,5 +296,378 @@ describe('the project’s board switch', () => {
     await settled(failed, c => c.querySelector('[data-project-board-switch="failed"]') !== null, 'a failed read');
     expect(failed.container.textContent).toContain('the board store is unreadable');
     await failed.unmount();
+  });
+
+  it('draws no Board section at all once the shell says this daemon has Board turned off (the work switch)', async () => {
+    const calls: Call[] = [];
+    const inShell = (boardOn: boolean) => {
+      const board = { id: 'board' };
+      const runtime = {
+        surfaces: [board],
+        listedSurfaces: () => (boardOn ? [board] : []),
+        subscribe: () => () => undefined,
+        version: () => 0,
+        appHook: () => undefined,
+      };
+      return (
+        <ShellContext.Provider value={{ runtime } as never}>{detail(client([], {}, calls))}</ShellContext.Provider>
+      );
+    };
+    const sectionsOf = (mounted: Mounted) =>
+      [...mounted.container.querySelectorAll('section[aria-label]')].map(node => node.getAttribute('aria-label'));
+
+    const off = await mount(inShell(false));
+    await shown(off);
+    expect(sectionsOf(off)).not.toContain('Board');
+    expect(off.container.querySelector('[data-project-board-switch]')).toBeNull();
+    // it did not even ask Board for the switch
+    expect(calls.some(call => call.route === SWITCH)).toBe(false);
+    await off.unmount();
+
+    const on = await mount(inShell(true));
+    await shown(on);
+    expect(sectionsOf(on)).toContain('Board');
+    await on.unmount();
+  });
+
+  it('links GitHub accounts to an existing project: sends the ordered list and re-renders the links', async () => {
+    const calls: Call[] = [];
+    let linked: readonly string[] = [];
+    const accounts = [
+      { id: 'github-1', login: 'octocat', keys: {} },
+      { id: 'github-2', login: 'hubot', keys: {} },
+    ];
+    const mounted = await mount(
+      detail(
+        client(
+          [],
+          {
+            'GET /v1/git-accounts': accounts,
+            [LIST]: () => [{ ...PROJECT, accounts: linked }],
+            'PUT /v1/projects/:id/accounts': (call: Call) => {
+              linked = (call.body as { accounts: string[] }).accounts;
+              return { ...PROJECT, accounts: linked };
+            },
+          },
+          calls,
+        ),
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
+    expect(mounted.container.querySelector('[data-project-accounts="none"]')).not.toBeNull();
+
+    await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
+    // Pick the second account, then the first: the order of the picks is the order sent (the first is the default).
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-2"] input'), 'hubot'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-1"] input'), 'octocat'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
+
+    await settled(mounted, c => c.querySelector('[data-project-accounts="ready"]') !== null, 'the linked list');
+    expect(
+      calls.filter(call => call.route === 'PUT /v1/projects/:id/accounts').map(call => [call.params, call.body]),
+    ).toEqual([[{ id: PROJECT.id }, { accounts: ['github-2', 'github-1'] }]]);
+    expect([...mounted.container.querySelectorAll('[data-project-account]')].map(row => row.textContent)).toEqual([
+      '@hubot',
+      '@octocat',
+    ]);
+    await mounted.unmount();
+  });
+
+  it('keeps the editor open and says why when the daemon refuses the accounts', async () => {
+    const mounted = await mount(
+      detail(
+        client([], {
+          'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: {} }],
+          'PUT /v1/projects/:id/accounts': refusal(403, 'only the owner links accounts'),
+        }),
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
+    await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-1"] input'), 'octocat'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
+    await settled(mounted, c => c.querySelector('[data-project-accounts-editor] [role="alert"]') !== null, 'refusal');
+
+    expect(mounted.container.textContent).toContain('This daemon refused the link: only the owner links accounts');
+    await mounted.unmount();
+  });
+});
+
+describe('linking accounts to a project (review fixes for PR 2288)', () => {
+  const ACCOUNTS = 'GET /v1/git-accounts';
+  const PUT_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
+  const octocat = { id: 'github-1', login: 'octocat', keys: {} };
+  const hubot = { id: 'github-2', login: 'hubot', keys: {} };
+  const putsOf = (calls: Call[]) =>
+    calls.filter(call => call.route === PUT_ACCOUNTS).map(call => [call.params, call.body]);
+
+  it('lets the owner confirm the passkey and link the FIRST account on a project with no links', async () => {
+    const calls: Call[] = [];
+    const base = client([], { [LIST]: [PROJECT], [PUT_ACCOUNTS]: { ...PROJECT, accounts: ['github-1'] } }, calls);
+    // The account list is protected: a read the page makes on its own is refused; the person's press reads it.
+    const guarded = {
+      call: <Answer,>(route: string, init?: { readonly quiet?: boolean }) =>
+        route === ACCOUNTS
+          ? init?.quiet === false
+            ? Promise.resolve([octocat] as Answer)
+            : Promise.reject(refusal(403, 'passkey first', 'grant_step_up_required'))
+          : base.call<Answer>(route, init as never),
+    } as ProjectsClient;
+    const mounted = await mount(detail(guarded));
+    await settled(mounted, c => c.querySelector('[data-confirm-to-see]') !== null, 'the confirm action');
+    expect(mounted.container.querySelector('[data-project-accounts="none"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-accounts-edit]')).toBeNull();
+
+    await press(must(mounted.container.querySelector('[data-confirm-to-see] button'), 'the press'));
+    await settled(mounted, c => c.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
+    expect(mounted.container.querySelector('[data-confirm-to-see]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-1"] input'), 'octocat'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
+    await settled(mounted, () => putsOf(calls).length === 1, 'the save');
+    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['github-1'] }]]);
+    await mounted.unmount();
+  });
+
+  it('drops an open editor draft when the page moves to another project on the same daemon', async () => {
+    const calls: Call[] = [];
+    const other = { ...ANSWERED, accounts: ['github-1'] };
+    const c = client([], { [ACCOUNTS]: [octocat, hubot], [LIST]: [PROJECT, other] }, calls);
+    const mounted = await mount(detail(c));
+    await settled(mounted, x => x.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
+    await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-2"] input'), 'hubot'));
+
+    await mounted.render(detail(c, ANSWERED.id));
+    await settled(
+      mounted,
+      x => x.querySelector(`[data-project-detail="${ANSWERED.id}"]`) !== null,
+      'the other project',
+    );
+    // The first project's draft did not follow the person: no editor is open, and opening one starts from THIS project.
+    expect(mounted.container.querySelector('[data-project-accounts-editor]')).toBeNull();
+    await settled(mounted, x => x.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
+    await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
+    const checked = (id: string) =>
+      (mounted.container.querySelector(`[data-project-accounts-choice="${id}"] input`) as HTMLInputElement).checked;
+    expect([checked('github-1'), checked('github-2')]).toEqual([true, false]);
+    await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
+    await settled(mounted, () => putsOf(calls).length === 1, 'the save');
+    expect(putsOf(calls)).toEqual([[{ id: ANSWERED.id }, { accounts: ['github-1'] }]]);
+    await mounted.unmount();
+  });
+
+  const removedDefault = async (calls: Call[]) => {
+    const linked = { ...PROJECT, accounts: ['github-9', 'github-1'] };
+    const mounted = await mount(
+      detail(client([], { [ACCOUNTS]: [octocat, hubot], [LIST]: [linked], [PUT_ACCOUNTS]: linked }, calls)),
+    );
+    await settled(mounted, x => x.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
+    await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
+    return mounted;
+  };
+
+  it('shows a removed default in the editor and lets the owner choose a new default, keeping the other links', async () => {
+    const calls: Call[] = [];
+    const mounted = await removedDefault(calls);
+    const gone = must(mounted.container.querySelector('[data-project-accounts-choice="github-9"]'), 'the removed link');
+    expect(gone.textContent).toContain('account removed');
+    expect(mounted.container.querySelector('[data-project-accounts-default-gone]')).not.toBeNull();
+
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-2"] input'), 'hubot'));
+    await press(
+      must(mounted.container.querySelector('[data-project-accounts-make-default="github-2"]'), 'make default'),
+    );
+    expect(mounted.container.querySelector('[data-project-accounts-default-gone]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
+    await settled(mounted, () => putsOf(calls).length === 1, 'the save');
+    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['github-2', 'github-9', 'github-1'] }]]);
+    await mounted.unmount();
+  });
+
+  it('lets the owner drop the removed link, so the next account becomes the default', async () => {
+    const calls: Call[] = [];
+    const mounted = await removedDefault(calls);
+    await press(
+      must(mounted.container.querySelector('[data-project-accounts-choice="github-9"] input'), 'removed link'),
+    );
+    await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
+    await settled(mounted, () => putsOf(calls).length === 1, 'the save');
+    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['github-1'] }]]);
+    await mounted.unmount();
+  });
+});
+
+describe('ProjectDetailPage setup (B5-19 S11)', () => {
+  const FILE = 'GET /v1/config/file';
+  /** The project's settings file as the daemon answers it; a harness file is absent. */
+  const settingsFile = (text: string | null) => (call: Call) =>
+    (call.query?.path ?? '').startsWith('projects/')
+      ? { path: call.query?.path, exists: text !== null, text: text ?? '', etag: 'e1' }
+      : { path: call.query?.path, exists: false, text: '', etag: 'absent' };
+
+  /** The page has asked for the settings file and drawn what it answered. */
+  const afterRead = async (calls: Call[]): Promise<void> => {
+    await settleUntil(() => calls.some(call => call.route === FILE), 'the settings read', interact);
+    await interact(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+  };
+
+  it('offers to finish setting up a project whose file does not say it was, with the steps and the settings', async () => {
+    const mounted = await mount(detail(client([], { [FILE]: settingsFile(null) })));
+    await shown(mounted);
+    await settled(mounted, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
+    expect(mounted.container.querySelector('[data-setup-banner]')?.textContent).toContain('Finish setting up ferretry');
+
+    await press(must(mounted.container.querySelector('[data-setup-settings]'), 'Open settings'));
+    expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT.id}/settings`);
+    await mounted.unmount();
+  });
+
+  it('opens the steps at Repos from the banner (not at Where: the project exists)', async () => {
+    const mounted = await mount(detail(client([], { [FILE]: settingsFile(null) })));
+    await shown(mounted);
+    await settled(mounted, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
+    await press(must(mounted.container.querySelector('[data-setup-steps]'), 'Open the steps'));
+    expect(mounted.container.querySelector('[data-create-project="repos"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-create-project="where"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('draws no banner once the file says the setup was finished, and says nothing while the file is unread or unreadable', async () => {
+    const finishedCalls: Call[] = [];
+    const finished = await mount(
+      detail(
+        client([], { [FILE]: settingsFile('setup:\n  completedAt: "2026-12-12T10:00:00.000Z"\n') }, finishedCalls),
+      ),
+    );
+    await shown(finished);
+    await afterRead(finishedCalls);
+    expect(finished.container.querySelector('[data-setup-banner]')).toBeNull();
+    await finished.unmount();
+
+    const brokenCalls: Call[] = [];
+    const broken = await mount(detail(client([], { [FILE]: new Error('the config is unreadable') }, brokenCalls)));
+    await shown(broken);
+    await afterRead(brokenCalls);
+    expect(broken.container.querySelector('[data-setup-banner]')).toBeNull();
+    await broken.unmount();
+  });
+
+  it('starts a ferret on the runtime the project names, and on none when it names none', async () => {
+    const namedCalls: Call[] = [];
+    const named = await mount(
+      detail(client([], { [FILE]: settingsFile('defaults:\n  runtime: "codex-default"\n') }, namedCalls)),
+    );
+    await shown(named);
+    await afterRead(namedCalls);
+    await press(buttonSaying(named, 'Start a ferret here'));
+    expect(`${window.location.pathname}${window.location.search}`).toBe(
+      `/d/workstation/new?folder=${encodeURIComponent('/work/ferretry')}&agent=codex-default`,
+    );
+    await named.unmount();
+  });
+
+  it('has a Settings button that opens the project’s settings screen', async () => {
+    const mounted = await mount(detail(client()));
+    await shown(mounted);
+    await press(must(mounted.container.querySelector(`[data-project-settings-link="${PROJECT.id}"]`), 'Settings'));
+    expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT.id}/settings`);
+    await mounted.unmount();
+  });
+});
+
+describe('ProjectDetailPage: the folder was moved', () => {
+  const FOLDER = 'GET /v1/projects/:id/folder';
+  const MOVE = 'POST /v1/projects/:id/move';
+
+  it('says "Folder not found" when the folder is gone, and not when it is there or the read failed', async () => {
+    const gone = await mount(detail(client([], { [FOLDER]: { present: false } })));
+    await settled(gone, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
+    expect(gone.container.textContent).toContain('Moved it? Point to the new folder');
+    await gone.unmount();
+
+    const calls: Call[] = [];
+    const there = await mount(detail(client([], { [FOLDER]: { present: true } }, calls)));
+    await shown(there);
+    await settled(there, () => calls.some(call => call.route === FOLDER), 'the folder read');
+    expect(there.container.querySelector('[data-folder-missing]')).toBeNull();
+    await there.unmount();
+
+    // A read that failed says nothing about the folder: unknown is not gone.
+    const failed = await mount(detail(client([], { [FOLDER]: new Error('no route') }, calls)));
+    await shown(failed);
+    expect(failed.container.querySelector('[data-folder-missing]')).toBeNull();
+    await failed.unmount();
+  });
+
+  it('pointing at the new folder moves the project: the registry is read again and the notice goes', async () => {
+    const listed: unknown[] = [[PROJECT], [{ ...PROJECT, path: '/work/moved/ferretry' }]];
+    let reads = 0;
+    const moved = { ...PROJECT, path: '/work/moved/ferretry' };
+    const calls: Call[] = [];
+    const mounted = await mount(
+      detail(
+        client(
+          [],
+          {
+            [LIST]: () => listed[Math.min(reads++, 1)],
+            // the new folder is there; the old one is not
+            [FOLDER]: (call: Call) => ({ present: reads > 1 && call !== undefined }),
+            [MOVE]: moved,
+            'GET /v1/projects/folders': {
+              path: moved.path,
+              crumbs: [{ name: 'ferretry', path: moved.path }],
+              entries: [],
+              truncated: false,
+            },
+          },
+          calls,
+        ),
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
+    await press(buttonSaying(mounted, 'Moved it? Point to the new folder'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(buttonSaying(mounted, 'Use this folder'));
+    await settled(mounted, c => c.querySelector('[data-folder-missing]') === null, 'the notice gone');
+    expect(calls.find(call => call.route === MOVE)).toMatchObject({
+      params: { id: PROJECT.id },
+      body: { folder: moved.path },
+    });
+    // The project had no linked worktrees: nothing is said about them.
+    expect(mounted.container.querySelector('[data-moved-note]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('says how many linked worktrees git repaired and how many it left, once the project is read at its new folder', async () => {
+    const listed: unknown[] = [[PROJECT], [{ ...PROJECT, path: '/work/moved/ferretry' }]];
+    let reads = 0;
+    const moved = { ...PROJECT, path: '/work/moved/ferretry', worktrees: { repaired: 2, left: 1 } };
+    const mounted = await mount(
+      detail(
+        client([], {
+          [LIST]: () => listed[Math.min(reads++, 1)],
+          [FOLDER]: () => ({ present: reads > 1 }),
+          [MOVE]: moved,
+          'GET /v1/projects/folders': {
+            path: moved.path,
+            crumbs: [{ name: 'ferretry', path: moved.path }],
+            entries: [],
+            truncated: false,
+          },
+        }),
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
+    await press(buttonSaying(mounted, 'Moved it? Point to the new folder'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(buttonSaying(mounted, 'Use this folder'));
+    await settled(mounted, c => c.querySelector('[data-moved-note]') !== null, 'the note');
+    expect(mounted.container.querySelector('[data-moved-note]')?.textContent).toBe(
+      'Moved. 2 linked worktrees repaired, 1 left (folder gone, or git could not fix it).',
+    );
+    await mounted.unmount();
   });
 });

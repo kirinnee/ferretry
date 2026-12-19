@@ -40,6 +40,8 @@ export const StepViewSchema = z.strictObject({
   group: z.string().min(1).optional(),
   /** The step's page is written against `StepHost`; absent means a legacy page (no loading cover). */
   stepHost: z.literal(true).optional(),
+  /** `false`: the flow never draws a page for this step; its own default answers it at the closing page (`OnboardingDecl.asked`). */
+  asked: z.literal(false).optional(),
   state: StepStateSchema,
   at: InstantSchema.optional(),
   /**
@@ -51,9 +53,63 @@ export const StepViewSchema = z.strictObject({
 });
 export type StepView = z.infer<typeof StepViewSchema>;
 
+/**
+ * One harness installed on this machine, as the Ferrets registry knows it (`FerretsApi.harnesses` and the display name of
+ * `harnessFacts`). The key is the harness plugin's own id: the "Which AI?" page lists these and the flow passes over the pages
+ * of the ones left out.
+ */
+export const HarnessViewSchema = z.strictObject({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  /**
+   * The login kinds the harness can spend (`Harness.accepts`: `anthropic`, `openai`, `api-key`, `proxy`, `endpoint`); empty when it
+   * takes none through Ferretry (Antigravity signs in to Google itself). Absent from a reader's fixture, never from the daemon.
+   */
+  accepts: z.array(z.string().min(1)).optional(),
+  /**
+   * The one sentence a sign-in the harness refuses is refused with (the built-in Ferretry agent: Claude Pro and Max sign-ins only work in
+   * Claude Code). Absent for every tool that takes every kind of login. The daemon reads it from the harness's own contract; the page
+   * shows it word for word and never writes one.
+   */
+  subscriptionRefusal: z.string().min(1).optional(),
+  /**
+   * The built-in Ferretry agent's own facts, for the harness keys that are it (absent for every other tool): which mode this key runs and
+   * the contract's strong-model list as `RegExp` sources, so the page asks "is the chosen model strong?" without retyping the list
+   * (the app half cannot import the harness contract). The daemon reads both from that contract; the page tests a model, never writes a pattern.
+   */
+  builtin: z
+    .strictObject({
+      mode: z.enum(['free', 'strict']),
+      strongModels: z.array(z.strictObject({ source: z.string().min(1), flags: z.string() })),
+    })
+    .optional(),
+  /**
+   * `'machine'`: the tool's own CLI holds its sign-in for the whole machine (`HarnessRuntimeDescriptor.signIn`), so Ferretry holds
+   * no credential and Sign in only tells the person which command to run. Absent for every other tool.
+   */
+  signIn: z.literal('machine').optional(),
+  /**
+   * Whether the tool is on this machine, from its own cached `discover()` (never taken on this request). ABSENT means "still
+   * checking": the first answer after the daemon starts the read, and a later one carries it. `found: true` names the
+   * version; `found: false` carries the harness's own sentence (Antigravity: how to get it); that sentence may name the binary's path (claude-code and codex do), as the same reason already does on `GET /v1/runtimes` under the same `fleet.use` gate.
+   */
+  install: z
+    .discriminatedUnion('found', [
+      z.strictObject({ found: z.literal(true), version: z.string().min(1).max(64) }),
+      z.strictObject({ found: z.literal(false), reason: z.string().min(1).max(300) }),
+    ])
+    .optional(),
+});
+export type HarnessView = z.infer<typeof HarnessViewSchema>;
+
 /** `GET /v1/onboarding`. */
 export const OnboardingViewSchema = z.strictObject({
   steps: z.array(StepViewSchema),
+  /**
+   * The harnesses installed on this machine, in registry order. Absent when none is known (Ferrets off), like every other optional
+   * field of this view, so a reader older than this field still parses a view that does not need it.
+   */
+  harnesses: z.array(HarnessViewSchema).optional(),
   /** Every step is found, done, later or skipped (none pending). */
   complete: z.boolean(),
   /**

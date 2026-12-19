@@ -43,7 +43,7 @@ export function CatalogNote({
 }) {
   return (
     <div
-      className={cn('flex min-w-0 flex-col gap-1 rounded-control border p-panel', NOTE_TONE[tone])}
+      className={cn('flex min-w-0 flex-col gap-1 rounded-panel border p-panel', NOTE_TONE[tone])}
       data-catalog-note={spot ?? tone}
       role={role}
     >
@@ -199,7 +199,12 @@ export function ReadFailed({ reason, onRetry }: { reason: string; onRetry: () =>
       role="status"
       spot="read-failed"
       actions={
-        <button type="button" className="kt-btn kt-btn--sm" onClick={onRetry} data-catalog-retry="">
+        <button
+          type="button"
+          className="kt-btn kt-btn--sm max-[640px]:min-h-[44px]"
+          onClick={onRetry}
+          data-catalog-retry=""
+        >
           Try again
         </button>
       }

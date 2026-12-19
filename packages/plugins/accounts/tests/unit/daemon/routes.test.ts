@@ -1,7 +1,12 @@
 import { describe, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
-import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import {
+  ferretStanding,
+  ownerStanding,
+  ownerStandingWithPasskey,
+  StandInAdmission,
+} from '@ferretry/core-gate/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import {
   agentControlRefusal,
@@ -14,8 +19,14 @@ import {
 } from '@ferretry/kernel/contract';
 import { device, ferret, owner, testArrival, testHost } from '@ferretry/kernel/testing';
 import should from 'should';
-import { addTwoFactorKeySubject, padInputValue, TotpParametersSchema } from '../../../contract/routes/index.ts';
+import {
+  addTwoFactorKeySubject,
+  type IdentityLink,
+  padInputValue,
+  TotpParametersSchema,
+} from '../../../contract/routes/index.ts';
 import { AccountsPort } from '../../../contract/index.ts';
+import { accountDefaultsDifferences } from '../../../contract/defaults-differences.ts';
 import accounts from '../../../daemon/index.ts';
 import { accountRoutes } from '../../../daemon/routes/accounts.ts';
 import { totpCode, TwoFactorSeedStages } from './lib.ts';
@@ -36,7 +47,7 @@ const host = async (uses?: Readonly<Record<string, unknown>>, gate?: StandInAdmi
     fakes: {
       gate: { audit: async () => undefined },
       vault: new FakeVault(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       sealed: new FakeSealedDocuments(),
     },
   });
@@ -173,8 +184,10 @@ describe('the account routes through the kernel', () => {
     const refused = await h.request('PUT', '/v1/accounts/defaults', { body: 'nonsense', as: ferret('F1') });
     should(refused.status).equal(403);
     should(refused.json<{ code: string }>().code).equal('owner_only');
-    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub' } });
-    const unusable = await h.request('PUT', '/v1/accounts/defaults', {
+    // The owner's line asks a passkey of every caller first (owner ruling 2026-12-17): this owner holds one.
+    const owner = await host(undefined, new StandInAdmission(() => ownerStandingWithPasskey()));
+    await owner.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub' } });
+    const unusable = await owner.request('PUT', '/v1/accounts/defaults', {
       body: { scope: 'sites', key: 'github.com', account: 'GITHUB' },
     });
     should(unusable.status).equal(409);
@@ -182,7 +195,7 @@ describe('the account routes through the kernel', () => {
   });
 
   it('S81 S79 should write the owner’s line through the kernel, take it away again, and move it with a rename', async () => {
-    const gate = Object.assign(new StandInAdmission(() => ownerStanding()), {
+    const gate = Object.assign(new StandInAdmission(() => ownerStandingWithPasskey()), {
       judgeConfigWrite: () => 'apply' as const,
     });
     const h = await host(undefined, gate);
@@ -205,6 +218,71 @@ describe('the account routes through the kernel', () => {
     });
     should(removed.status).equal(200);
     should(removed.json<{ defaults: { sites?: unknown } }>().defaults.sites ?? {}).eql({});
+  });
+
+  describe('W0-9 round 2: removals and repoints never reach Gate’s judge', () => {
+    /**
+     * The judge applies only while the owner, holding a passkey, ADDS a line, and HOLDS anything else it is asked about
+     * (as Gate's rule holds an accounts.yaml write no route claimed a proof for). The owner at the machine has no
+     * passkey, so a removal, a delete or a rename only passes if the write is never judged as a loosening.
+     */
+    const realJudge = async () => {
+      let passkey = true;
+      const gate = Object.assign(new StandInAdmission(() => (passkey ? ownerStandingWithPasskey() : ownerStanding())), {
+        judgeConfigWrite: () => (passkey ? ('apply' as const) : ('hold' as const)),
+      });
+      const h = await host(undefined, gate);
+      await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub' } });
+      await h.request('POST', '/v1/accounts/GITHUB/sign-ins', {
+        body: { place: { kind: 'site', domains: ['github.com'], match: ['github.com'] } },
+      });
+      const set = await h.request('PUT', '/v1/accounts/defaults', {
+        body: { scope: 'sites', key: 'github.com', account: 'GITHUB' },
+      });
+      should(set.status).equal(200);
+      passkey = false;
+      const lines = async () =>
+        (
+          await h.request('PUT', '/v1/accounts/defaults', { body: { scope: 'sites', key: 'x.invalid', account: null } })
+        ).json<{ defaults: { sites?: unknown } }>().defaults.sites ?? {};
+      return { h, lines };
+    };
+
+    it('should apply a removal at the machine with no passkey, and leave nothing in effect', async () => {
+      const { h, lines } = await realJudge();
+      const removed = await h.request('PUT', '/v1/accounts/defaults', {
+        body: { scope: 'sites', key: 'github.com', account: null },
+      });
+      should(removed.status).equal(200);
+      should(await lines()).eql({});
+    });
+
+    it('should remove the line from the version in effect when the account is deleted', async () => {
+      const { h, lines } = await realJudge();
+      should((await h.request('DELETE', '/v1/accounts/GITHUB')).status).equal(200);
+      should(await lines()).eql({});
+    });
+
+    it('should keep the line, on the new handle and with no proof, when the account is renamed', async () => {
+      const { h, lines } = await realJudge();
+      should((await h.request('POST', '/v1/accounts/GITHUB/rename', { body: { to: 'GITHUB_HOME' } })).status).equal(
+        200,
+      );
+      should(await lines()).eql({ 'github.com': 'GITHUB_HOME' });
+    });
+
+    it('should still count a default ADDED or CHANGED as a loosening, and a removal as none', () => {
+      const added = accountDefaultsDifferences({}, { sites: { 'github.com': 'GITHUB' } }, 'added-or-changed');
+      const changed = accountDefaultsDifferences(
+        { sites: { 'github.com': 'GITHUB' } },
+        { sites: { 'github.com': 'OTHER' } },
+        'added-or-changed',
+      );
+      const removed = accountDefaultsDifferences({ sites: { 'github.com': 'GITHUB' } }, {}, 'added-or-changed');
+      should(removed).eql([]);
+      should(added).have.length(1);
+      should(changed).have.length(1);
+    });
   });
 
   it('S92 should refuse a seed while no device holds a passkey, and answer every agent tool as built, the asking tools saying what is wrong with a call', async () => {
@@ -491,6 +569,61 @@ describe('saving a 2FA seed', () => {
   });
 });
 
+describe('a ferret reading the hint: the browser identity', () => {
+  const AT = '2026-11-27T09:00:00.000Z';
+  /** `links` is made once the provider's sign-in id is known (it is assigned when saved). */
+  const hintWith = async (links: ((google: string) => { links(): Promise<readonly IdentityLink[]> }) | undefined) => {
+    const w = await seedWorld();
+    await w.directory.putAccount('GOOGLE', { label: 'Google' });
+    const google = await w.directory.addSignIn('GOOGLE', {
+      place: { kind: 'site', domains: ['accounts.google.com'], match: [] },
+    });
+    await w.directory.addSignIn('GITHUB', {
+      place: { kind: 'site', domains: ['github.com'], match: ['github.com'] },
+      method: { kind: 'google', via: 'GOOGLE' },
+    });
+    const routes = accountRoutes({
+      accounts: w.directory,
+      ...(links === undefined ? {} : { links: links(google.id) }),
+    });
+    const answer = await routes['GET /v1/accounts/hint']({
+      request: { ...request('GET', '/v1/accounts/hint'), query: new Map([['site', ['github.com']]]) },
+      params: new Map(),
+      ...ferretStanding(F1),
+    } as CallContext);
+    return JSON.parse(String(answer.body)) as { identity?: unknown };
+  };
+
+  it('should name the identity the provider account is live in, and the account it goes through', async () => {
+    const body = await hintWith(google => ({
+      links: async () => [{ signIn: google, identity: 'work', seenAt: AT, how: 'filled' } as IdentityLink],
+    }));
+    should(body.identity).eql({ identity: 'work', via: ['GOOGLE'] });
+  });
+
+  it('should say ambiguous, never pick, when two identities hold the provider account', async () => {
+    const body = await hintWith(google => ({
+      links: async () =>
+        ['work', 'home'].map(identity => ({ signIn: google, identity, seenAt: AT, how: 'filled' }) as IdentityLink),
+    }));
+    should(body.identity).eql({ ambiguous: ['home', 'work'] });
+  });
+
+  it('should leave the identity out when there are no edges, no reader, or the edges cannot be read', async () => {
+    should((await hintWith(() => ({ links: async () => [] }))).identity).be.undefined();
+    should((await hintWith(undefined)).identity).be.undefined();
+    should(
+      (
+        await hintWith(() => ({
+          links: async () => {
+            throw new Error('damaged');
+          },
+        }))
+      ).identity,
+    ).be.undefined();
+  });
+});
+
 describe('a ferret reading the hint', () => {
   it('S13 I131 I165 should answer a ferret by site in the same shape whether or not an account signs in there', async () => {
     const w = await seedWorld();
@@ -512,5 +645,64 @@ describe('a ferret reading the hint', () => {
     should(known.hints).have.length(1);
     should(Object.keys(unknown).sort()).eql(Object.keys(known).sort());
     should(unknown.hints).eql([]);
+  });
+});
+
+describe('where each account lives, on a daemon that keeps no graph', () => {
+  it('should answer 503 for the read and for forgetting, never an empty graph', async () => {
+    const w = await seedWorld();
+    const routes = accountRoutes({ accounts: w.directory });
+    const call = (path: string, params: Map<string, string> = new Map()) =>
+      ({ request: request('GET', path), params, ...ownerStanding() }) as CallContext;
+    const read = routes['GET /v1/accounts/identity-links'](call('/v1/accounts/identity-links'));
+    await should(read).be.rejectedWith({ status: 503, code: 'unavailable' });
+    const forget = routes['DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity'](
+      call(
+        '/x',
+        new Map([
+          ['signIn', 'si_0000000000000001'],
+          ['identity', 'work'],
+        ]),
+      ),
+    );
+    await should(forget).be.rejectedWith({ status: 503, code: 'unavailable' });
+    const readOnly = accountRoutes({ accounts: w.directory, links: { links: async () => [] } });
+    const refused = readOnly['DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity'](
+      call(
+        '/x',
+        new Map([
+          ['signIn', 'si_0000000000000001'],
+          ['identity', 'work'],
+        ]),
+      ),
+    );
+    await should(refused).be.rejectedWith({ status: 503, code: 'unavailable' });
+  });
+});
+
+describe('the sign-in trees route (W1-7)', () => {
+  it('should answer 503 on a daemon that keeps no graph, and an empty list when the graph holds nothing', async () => {
+    const w = await seedWorld();
+    const call = () =>
+      ({ request: request('GET', '/v1/accounts/sign-in-trees'), params: new Map(), ...ownerStanding() }) as CallContext;
+    await should(accountRoutes({ accounts: w.directory })['GET /v1/accounts/sign-in-trees'](call())).be.rejectedWith({
+      status: 503,
+      code: 'unavailable',
+    });
+    const answer = await accountRoutes({ accounts: w.directory, links: { links: async () => [] } })[
+      'GET /v1/accounts/sign-in-trees'
+    ](call());
+    should(JSON.parse(String(answer.body))).eql({ v: 1, trees: [] });
+  });
+
+  it('should refuse a ferret', async () => {
+    const w = await seedWorld();
+    const routes = accountRoutes({ accounts: w.directory, links: { links: async () => [] } });
+    const refused = routes['GET /v1/accounts/sign-in-trees']({
+      request: request('GET', '/v1/accounts/sign-in-trees'),
+      params: new Map(),
+      ...ferretStanding(F1),
+    } as CallContext);
+    await should(refused).be.rejected();
   });
 });

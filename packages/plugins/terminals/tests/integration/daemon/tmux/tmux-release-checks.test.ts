@@ -123,7 +123,7 @@ describe('tmuxReleaseSelftest', () => {
     }
   });
 
-  it('should fail the line, starting no server, when none is running on the daemon socket', async () => {
+  it('should say, not fail, starting no server, when none is running on the daemon socket yet', async () => {
     // Arrange
     const tmux = await fakeTmux('tmux 3.7', '');
 
@@ -134,8 +134,8 @@ describe('tmuxReleaseSelftest', () => {
         .catch((error: unknown) => error);
 
       // Assert
-      should(actual).be.instanceOf(Error);
-      should((actual as Error).message).match(/no tmux server is running/);
+      should(actual).be.a.String();
+      should(actual as string).match(/installed 3\.7; no server on the daemon socket yet/);
     } finally {
       await tmux.dispose();
     }

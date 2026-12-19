@@ -1,0 +1,145 @@
+/**
+ * Which ferrets this page is in voice mode with, and the one sentence left behind when a voice mode ended on its own.
+ *
+ * Voice mode is drawn in two places that cannot see each other: the Talk button in the composer's tools (which starts it,
+ * shows what it is doing and stops it) and the runner beside the composer (which runs it and draws nothing of its own: the
+ * chat itself shows what was heard, as the person's message, and what is said back). This store is the one fact they share,
+ * held per page by `voiceSurfaces`. It holds no audio, no words and no secret: only "on or off", which engine, the machine's
+ * name, sentences, what the runner is doing right now (`status`), and the sound output the button opened inside the tap (a
+ * browser lets sound start only from one, so the runner that starts later takes it from here instead of making its own).
+ *
+ * ONE ENGINE. Voice mode listens on the MACHINE only (r11 S3, owner 2026-12-12): there is no phone engine to hand the loop to,
+ * so a machine that cannot be reached, or a stream that is lost, ends in a notice with Retry (or a reconnect), never in this
+ * phone's own speech.
+ */
+import { useSyncExternalStore } from 'react';
+import type { LiveSink } from './live-lines.ts';
+import {
+  OFF,
+  STARTING_STATUS,
+  type SpeechOffer,
+  type VoiceModeState,
+  type VoiceModeStatus,
+  type VoiceModeStore,
+} from './voice-mode-state.ts';
+
+export type { SpeechOffer, VoiceModeState, VoiceModeStatus, VoiceModeStore };
+
+/** A fresh session name: URL-safe and inside the stream's limit for one. */
+const newVoiceSession = (): string => `vm-${globalThis.crypto.randomUUID()}`;
+
+export function createVoiceModeStore(mint: () => string = newVoiceSession): VoiceModeStore {
+  let states: ReadonlyMap<string, VoiceModeState> = new Map();
+  const sinks = new Map<string, LiveSink>();
+  const cutListeners = new Map<string, Set<() => void>>();
+  const levels = new Map<string, number>();
+  const listeners = new Set<() => void>();
+  const set = (ferretId: string, next: VoiceModeState): void => {
+    const copy = new Map(states);
+    if (next === OFF) copy.delete(ferretId);
+    else copy.set(ferretId, next);
+    states = copy;
+    for (const listener of [...listeners]) listener();
+  };
+  return {
+    get: ferretId => states.get(ferretId) ?? OFF,
+    start: (ferretId, machine, player) =>
+      set(ferretId, {
+        active: true,
+        machine,
+        notice: null,
+        session: mint(),
+        muted: false,
+        status: STARTING_STATUS,
+        replyMuted: false,
+        ...(player === undefined ? {} : { player }),
+      }),
+    setMuted: (ferretId, muted) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active || current.muted === muted) return;
+      set(ferretId, { ...current, muted });
+    },
+    setReplyMuted: (ferretId, replyMuted) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active || current.replyMuted === replyMuted) return;
+      set(ferretId, { ...current, replyMuted });
+    },
+    setLevel: (ferretId, level) => {
+      const next = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+      levels.set(ferretId, next);
+    },
+    level: ferretId => levels.get(ferretId) ?? 0,
+    setStatus: (ferretId, status) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active) return;
+      const was = current.status;
+      if (was.state === status.state && was.voice === status.voice && was.sentence === status.sentence) return;
+      set(ferretId, { ...current, status });
+    },
+    setDrafts: (ferretId, drafts) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active) return;
+      const was = current.drafts ?? [];
+      if (was === drafts || (was.length === 0 && drafts.length === 0)) return;
+      const { drafts: _old, ...rest } = current;
+      set(ferretId, drafts.length === 0 ? rest : { ...rest, drafts });
+    },
+    end: (ferretId, notice, offer, retry, stopped) => {
+      const current = states.get(ferretId);
+      levels.delete(ferretId);
+      if (current === undefined && notice === undefined) return;
+      if (current !== undefined && !current.active && notice === undefined) return;
+      set(
+        ferretId,
+        notice === undefined
+          ? OFF
+          : {
+              active: false,
+              machine: current?.machine ?? '',
+              notice,
+              session: '',
+              muted: false,
+              status: STARTING_STATUS,
+              replyMuted: false,
+              ...(offer === undefined ? {} : { offer }),
+              ...(retry === true ? { retry: true as const } : {}),
+              ...(stopped === true ? { stopped: true as const } : {}),
+            },
+      );
+    },
+    dismiss: ferretId => {
+      const current = states.get(ferretId);
+      if (current === undefined || current.active) return;
+      set(ferretId, OFF);
+    },
+    attachLive: (ferretId, sink) => {
+      if (sink === null) sinks.delete(ferretId);
+      else sinks.set(ferretId, sink);
+    },
+    live: ferretId => sinks.get(ferretId),
+    cutLive: ferretId => {
+      for (const listener of [...(cutListeners.get(ferretId) ?? [])]) listener();
+    },
+    onCut: (ferretId, listener) => {
+      const held = cutListeners.get(ferretId) ?? new Set<() => void>();
+      held.add(listener);
+      cutListeners.set(ferretId, held);
+      return () => {
+        held.delete(listener);
+      };
+    },
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+/** This ferret's voice mode, as it is now. */
+export function useVoiceMode(store: VoiceModeStore, ferretId: string): VoiceModeState {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.get(ferretId),
+    () => OFF,
+  );
+}

@@ -1,4 +1,4 @@
-import { type ConfigDef, defineConfig, defineState, neverLoosens } from '@ferretry/kernel/contract';
+import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { StoredRenderMetaSchema } from './wire-media.ts';
 import { FinderFileSchema, LinksFileSchema } from './wire-link.ts';
@@ -17,6 +17,29 @@ const BYTES = z.instanceof(Uint8Array);
  */
 /** Lines are the queue's own events (`QueueEventSchema`), parsed at the boundary; the fold is `QueuedMessageSchema`. */
 export const QUEUE_STATE = defineState({ name: 'queue', path: '*/queue.jsonl', store: 'jsonl', format: 1 });
+/**
+ * Where the text of a BIG queued message lives: a message whose text would not fit a 1 MiB record is written once as its
+ * own file (`queue-blobs/<ferret>~<id>`) and the queue holds this reference and a short preview in its place. `size` is the
+ * text's UTF-8 bytes and `sha256` its hex digest, so a reader proves the file is the text that was accepted.
+ */
+export const QueueBlobRefSchema = z.strictObject({
+  id: z.string().regex(/^[0-9a-f]{20}-[0-9]{1,9}$/u),
+  size: z.number().int().positive(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+export type QueueBlobRef = z.infer<typeof QueueBlobRefSchema>;
+/**
+ * The files of those big messages. Each is deleted in the same step that takes the message out of `queued`/`typing`
+ * (delivered, cancelled, failed), so a blob exists only for a message that still has to be typed.
+ */
+export const QUEUE_BLOB_STATE = defineState({
+  name: 'queue-blob',
+  path: 'queue-blobs/*',
+  store: 'opaque',
+  format: 1,
+  schema: BYTES,
+  mode: 0o600,
+});
 /**
  * A queue SHARD: the FINAL messages (`read`, `cancelled`, `failed`) of one rotated-away stretch of a ferret's queue,
  * sealed and never written again. `queue-shards/<ferret>~<through>.json`, `through` the position the rotation reached
@@ -47,7 +70,7 @@ export const QUEUE_SHARD_STATE = defineState({
 export const QueueCarrySchema = z.strictObject({
   format: z.literal(1),
   base: z.number().int().positive(),
-  messages: z.array(SegmentMessageSchema),
+  messages: z.array(SegmentMessageSchema.extend({ blob: QueueBlobRefSchema.optional() })),
 });
 export type QueueCarry = z.infer<typeof QueueCarrySchema>;
 export const QUEUE_CARRY_STATE = defineState({
@@ -106,6 +129,20 @@ export const QUESTION_ANSWERED_STATE = defineState({
   store: 'json',
   format: 1,
   schema: QuestionAnsweredSchema,
+});
+/**
+ * Where Conversation has read its own answers to (the cursor of `asks.answers`): ONE record for the machine. Without it
+ * an answer given while Conversation was off, or that the store committed without `apply`, would be lost; with it each
+ * answer is handed to the form once, by its `answerId`, across restarts.
+ */
+export const AnswerCursorSchema = z.strictObject({ format: z.literal(1), cursor: z.string().min(1) });
+export type AnswerCursor = z.infer<typeof AnswerCursorSchema>;
+export const ANSWER_CURSOR_STATE = defineState({
+  name: 'answer-cursor',
+  path: 'answer-cursor.json',
+  store: 'json',
+  format: 1,
+  schema: AnswerCursorSchema,
 });
 /** Where a ferret is in its waits on a permission prompt or a dialog, and the card held for it (`PromptWaitRecordSchema`). */
 export const PROMPT_WAIT_STATE = defineState({
@@ -219,6 +256,7 @@ export const CONVERSATION_STATE = [
   QUEUE_STATE,
   QUEUE_SHARD_STATE,
   QUEUE_CARRY_STATE,
+  QUEUE_BLOB_STATE,
   SENDS_STATE,
   INBOX_STATE,
   OUTBOX_STATE,
@@ -227,6 +265,7 @@ export const CONVERSATION_STATE = [
   ...STUCK_FRAME_STATES,
   QUESTION_STATE,
   QUESTION_ANSWERED_STATE,
+  ANSWER_CURSOR_STATE,
   PROMPT_WAIT_STATE,
   HYPERMEDIA_STATE,
   DRAFTS_STATE,
@@ -247,12 +286,21 @@ export const CONVERSATION_STATE = [
  */
 export const ConversationConfigSchema = z.strictObject({
   keepInSync: z.boolean().default(true),
+  /** Settings › MCP › "Show MCP apps in chat": whether an MCP App a tool returned runs in the chat. OFF by default: it is a third party's code. */
+  mcpApps: z.boolean().default(false),
 });
 export type ConversationConfig = z.infer<typeof ConversationConfigSchema>;
 
+/** The file `CONVERSATION_CONFIG` is. */
+export const CONVERSATION_CONFIG_FILE = 'conversation.yaml';
+
 export const CONVERSATION_CONFIG = defineConfig({
-  file: 'conversation.yaml',
+  file: CONVERSATION_CONFIG_FILE,
   schema: ConversationConfigSchema,
   axis: 'configure',
-  loosens: neverLoosens,
+  // Turning MCP apps ON lets a third party's page run in the chat and ask for tool calls: a loosening, held for the owner when it comes from a file edit.
+  loosens: (before, after) => (after.mcpApps && before?.mcpApps !== true ? ['MCP apps now run in the chat'] : []),
 }) as ConfigDef;
+
+/** The key of `conversation.yaml` the Settings › MCP switch edits; its file is `CONVERSATION_CONFIG_FILE`. */
+export const MCP_APPS_KEY = 'mcpApps';

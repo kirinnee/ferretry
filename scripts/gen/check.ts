@@ -25,6 +25,7 @@ import { check as composition } from '../validate/composition.ts';
 import { check as contextImports } from '../validate/context-imports.ts';
 import { check as contractConsumes } from '../validate/contract-consumes.ts';
 import { check as contractGraph } from '../validate/contract-graph.ts';
+import { check as chatSetClosed } from '../validate/chat-set-closed.ts';
 import { check as coreClosed } from '../validate/core-closed.ts';
 import { check as descriptorParity } from '../validate/descriptor-parity.ts';
 import { check as glossary } from '../validate/glossary.ts';
@@ -41,9 +42,12 @@ import { check as pluginGraph } from '../validate/plugin-graph.ts';
 import { check as portsPending } from '../validate/ports-pending.ts';
 import { check as readScoped } from '../validate/read-scoped.ts';
 import { check as registriesFresh } from '../validate/registries-fresh.ts';
+import { check as securityIndex } from '../validate/security-index.ts';
 import { check as screenPaths } from '../validate/screen-paths.ts';
+import { check as shellPluginRatchet } from '../validate/shell-plugin-ratchet.ts';
 import { check as shellProvides } from '../validate/shell-provides.ts';
 import { check as unwiredSeams } from '../validate/unwired-seams.ts';
+import { check as upgradeFixture } from '../validate/upgrade-fixture.ts';
 import { check as vocabulary } from '../validate/vocabulary.ts';
 import { check as words } from '../validate/words.ts';
 import { type Check, type Finding, contextFor, parseArgs, report } from './lib/check.ts';
@@ -52,12 +56,14 @@ import { generatePackage, writeFiles } from './registries.ts';
 /** Every §7.9 check, in the order the table lists them. */
 export const CHECKS: readonly Check[] = [
   contextImports,
+  shellPluginRatchet,
   contractConsumes,
   contractGraph,
   pluginGraph,
   appHooks,
   shellProvides,
   coreClosed,
+  chatSetClosed,
   manifestMatch,
   screenPaths,
   portsPending,
@@ -73,9 +79,11 @@ export const CHECKS: readonly Check[] = [
   guarantees,
   guaranteeOwner,
   oneFormat,
+  upgradeFixture,
   noCompat,
   noMacros,
   composition,
+  securityIndex,
   words,
   glossary,
   vocabulary,
@@ -97,13 +105,14 @@ const SCOPED = new Set([
   'guarantees',
   'guarantee-owner',
   'one-format',
+  'upgrade-fixture',
   'no-compat',
   'no-macros',
   'glossary',
   'vocabulary',
   'private-files',
 ]);
-const GRAPH = new Set(['plugin-graph', 'core-closed', 'contract-graph', 'unwired-seams']);
+const GRAPH = new Set(['plugin-graph', 'core-closed', 'chat-set-closed', 'contract-graph', 'unwired-seams']);
 
 /** Whether a finding is about this package: it is `where`, or a whole word of the message. */
 export function namesPackage(finding: Finding, id: string): boolean {

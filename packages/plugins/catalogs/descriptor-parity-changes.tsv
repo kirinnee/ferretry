@@ -1,0 +1,15 @@
+# Descriptor-parity changes for packages/plugins/catalogs. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+member	DELETE /v1/shared/me/keys/self	changed	R619: member answers are no-store; today the member dispatcher stamped it on every answer, 5.0 declares it (noStore: true)
+member	GET /v1/shared/me	changed	R619: member answers are no-store; today the member dispatcher stamped it on every answer, 5.0 declares it (noStore: true)
+member	POST /v1/shared/passkeys	changed	R619: member answers are no-store; today the member dispatcher stamped it on every answer, 5.0 declares it (noStore: true)
+member	POST /v1/shared/passkeys/options	changed	R619: member answers are no-store; today the member dispatcher stamped it on every answer, 5.0 declares it (noStore: true)
+member	POST /v1/shared/redeem	changed	R619: member answers are no-store; today the member dispatcher stamped it on every answer, 5.0 declares it (noStore: true)
+member	POST /v1/shared/unlock	changed	R619: member answers are no-store; today the member dispatcher stamped it on every answer, 5.0 declares it (noStore: true)
+member	POST /v1/shared/unlock/options	changed	R619: member answers are no-store; today the member dispatcher stamped it on every answer, 5.0 declares it (noStore: true)
+member	GET /v1/shared/catalogs/:catalogId/items/:itemId/:version	changed	R617 + R619: every member request re-reads the grant for the catalog in the path (catalog: path) and is no-store; today the handler did both, 5.0 declares them
+member	GET /v1/shared/catalogs/:catalogId/items/:itemId/versions	changed	R617 + R619: every member request re-reads the grant for the catalog in the path (catalog: path) and is no-store; today the handler did both, 5.0 declares them
+member	GET /v1/shared/catalogs/:catalogId/manifest	changed	R617 + R619: every member request re-reads the grant for the catalog in the path (catalog: path) and is no-store; today the handler did both, 5.0 declares them
+member	GET /v1/shared/contract	added	new by design, redesign.md §9.6
+route	GET /v1/catalog-installs/targets	added	new in 5.0 (B16): the runtimes an item can be installed into on this machine (ids, names, profile, harness), read from the item provider's runtime installer; v4 read the fleet runtime catalog (GET /v1/fleet/runtimes), which Catalogs has no plugin edge to.

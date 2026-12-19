@@ -54,7 +54,7 @@ const bundle = {
   credentials: [{ id: 'claude-you', harness: 'claude-code', label: 'you', email: 'person@example.test' }],
   components: { instructions: { main: { file: 'components/instructions/main.md' } } },
   profiles: { default: { layers: ['instructions/main'] } },
-  runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: false } },
+  runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } },
   files: [{ path: 'components/instructions/main.md', content: '# Main' }],
   notCopied: [{ path: '/etc/hosts', reason: 'outside the asset tree' }],
   keys: { 'instructions/main': KEY },
@@ -62,9 +62,33 @@ const bundle = {
 
 const cases: SchemaCase[] = [
   {
+    name: 'ToolInstallProgressSchema',
+    schema: setup.ToolInstallProgressSchema,
+    value: {
+      running: true,
+      items: [
+        { harness: 'kiro', how: 'Download Kiro 3.8.1 from its official release.', stage: 'installing' },
+        {
+          harness: 'opencode',
+          how: 'Runs npm install -g opencode.',
+          stage: 'failed',
+          sentence: 'It did not run here.',
+        },
+      ],
+    },
+  },
+  {
     name: 'ToolInstallPlanSchema',
     schema: setup.ToolInstallPlanSchema,
     value: { kind: 'no-package-manager', reason: 'No brew or npm was found.', manualCommand: 'npm i -g x' },
+  },
+  {
+    name: 'ToolInstallPlanSchema (no install step known)',
+    schema: setup.ToolInstallPlanSchema,
+    value: {
+      kind: 'no-package-manager',
+      reason: 'Ferretry has no install step for X: install its CLI so `x` is on PATH.',
+    },
   },
   { name: 'SetupToolSchema', schema: setup.SetupToolSchema, value: missing },
   {
@@ -197,10 +221,10 @@ describe('the machine setup wire contract', () => {
         ...installed,
         install: missing.install,
       }),
-      rejects('a tool of an unknown harness', setup.SetupToolSchema, { ...installed, harness: 'gemini' }),
+      rejects('a tool of a malformed harness key', setup.SetupToolSchema, { ...installed, harness: 'Not A Key' }),
       rejects('an install request naming no harness', setup.ToolInstallRequestSchema, { harnesses: [] }),
-      rejects('an install request naming three harnesses', setup.ToolInstallRequestSchema, {
-        harnesses: ['claude-code', 'codex', 'claude-code'],
+      rejects('an install request naming more harnesses than the bound', setup.ToolInstallRequestSchema, {
+        harnesses: Array.from({ length: 33 }, () => 'codex'),
       }),
       rejects('an install request whose shown command is empty', setup.ToolInstallRequestSchema, {
         harnesses: ['codex'],

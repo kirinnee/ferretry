@@ -12,21 +12,14 @@
  *     only fail is worse than no row.
  */
 
-import {
-  ArrowLeftRight,
-  Copy,
-  History,
-  KeyRound,
-  Pencil,
-  Pin,
-  PinOff,
-  Play,
-  RotateCw,
-  Server,
-  Square,
-} from 'lucide-react';
+import { ArrowLeftRight, Copy, History, KeyRound, Pencil, Pin, PinOff, Play, RotateCw, Square } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { FerretSummary, HarnessKey } from '../../../contract/index.ts';
+import {
+  conversionTargetOf,
+  type FerretSummary,
+  harnessShortName,
+  isConvertibleHarness,
+} from '../../../contract/index.ts';
 import type { FerretActionContribution, FerretActionFormHost } from './registry.ts';
 import { reviveOffer } from './revive-offer.ts';
 
@@ -64,15 +57,11 @@ export const FERRET_ACTION_IDS = {
   pin: 'pin',
   move: 'move-login',
   convert: 'move-harness',
-  machine: 'move-machine',
   restart: 'restart',
   earlierConversation: 'earlier-conversation',
   resume: 'resume',
   stop: 'stop',
 } as const;
-
-const HARNESS_SHORT: Readonly<Record<HarnessKey, string>> = { 'claude-code': 'Claude', codex: 'Codex' };
-const otherHarness = (harness: HarnessKey): HarnessKey => (harness === 'codex' ? 'claude-code' : 'codex');
 
 const over = (ferret: FerretSummary): boolean => ferret.state === 'stopped';
 
@@ -138,28 +127,13 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
     group: 'move',
     order: 20,
     build: context =>
-      context.canControl && context.openConvert !== undefined
+      context.canControl && context.openConvert !== undefined && isConvertibleHarness(context.ferret.harness)
         ? {
             kind: 'run',
             id: FERRET_ACTION_IDS.convert,
-            label: `Move to ${HARNESS_SHORT[otherHarness(context.ferret.harness)]}…`,
+            label: `Move to ${harnessShortName(conversionTargetOf(context.ferret.harness))}…`,
             icon: ArrowLeftRight,
             run: context.openConvert,
-          }
-        : null,
-  },
-  {
-    group: 'move',
-    order: 30,
-    build: context =>
-      context.canControl
-        ? {
-            kind: 'run',
-            id: FERRET_ACTION_IDS.machine,
-            label: 'Move to another machine',
-            icon: Server,
-            unavailable: 'later',
-            run: () => undefined,
           }
         : null,
   },

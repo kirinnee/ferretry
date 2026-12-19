@@ -1,3 +1,6 @@
+import { PageLifetime } from '../../../daemon/pages/lifetime.ts';
+import { BrowserSessionService } from '../../../daemon/pages/service.ts';
+import { Tabs } from '../../support/tabs.ts';
 import { afterEach, describe, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +13,8 @@ import type { BrowserActGuard } from '../../../daemon/pages/service.ts';
 import type { BrowserInputEvent } from '../../../contract/wire/browser.ts';
 import type { RecordedSurfaceEvent } from '../../../daemon/tools/types.ts';
 import type { DrivenClock } from '@ferretry/kernel/testing';
+import { HostTrail, type HostTrailReport } from '../../../daemon/target/sign-in/host-trail.ts';
+import { TypedIdentities } from '../../../daemon/target/sign-in/identities.ts';
 import { heldViewerHost } from '../../../daemon/stream/held-host.ts';
 import { nodeStagedFiles } from '../../../daemon/tools/adapters/staged-files.ts';
 import { agentControlPolicy } from '../../../daemon/tools/agent-control.ts';
@@ -31,6 +36,8 @@ import { BrowserTransportError } from '../../../daemon/worker/protocol.ts';
 import { callOf } from '../../support/call.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
 import { browserKernel } from '../../support/kernel.ts';
+import { HIDDEN_FRAGMENT, withAddressRule } from '../../../daemon/address-rule.ts';
+import { slicedRedaction, type SlicedCalls } from '../../support/sliced-redaction.ts';
 import { workRoots } from '../../support/work-root.ts';
 
 const SECRET = 'hunter2';
@@ -55,6 +62,8 @@ interface FakePage {
  * the guard the tools hand it, and every act, upload path and input is recorded.
  */
 class FakeBrowser {
+  lifetime = new PageLifetime();
+  pageLifetime = (_page: string): PageLifetime => this.lifetime;
   readonly pages: FakePage[] = [];
   readonly uploads: (readonly string[])[] = [];
   readonly inputs: BrowserInputEvent[] = [];
@@ -168,11 +177,11 @@ class FakeBrowser {
     return { result: { url: page.url, pages: [] } } as never;
   };
 
-  dispatchHumanInput = async (_sessionId: string, input: BrowserInputEvent) => {
+  dispatchHumanInput = async (_sessionId: string, input: BrowserInputEvent, _viewer: unknown) => {
     this.inputs.push(input);
   };
 
-  attachViewer = async () => ({ detach: () => undefined }) as never;
+  attachViewer = async () => ({ viewerId: 'v1', detach: () => undefined }) as never;
   scriptOnPage = async (sessionId: string, key: string, script: { source: string }, guard?: BrowserActGuard) => {
     const page = this.page(key, sessionId);
     return await this.guarded(guard, this.guardPage({ host: async () => new URL(page.url).host }), async () => {
@@ -222,8 +231,11 @@ async function harness(
     /** The owner's switches as core's AgentControlPort answers them (the real policy); `undefined` is an unbound port. */
     readonly control?: () => AgentControlReader | undefined;
     readonly vault?: FakeVault;
+    /** Who each page signs in and where it is (`TypedIdentities`), as the daemon half binds it. */
+    readonly typedIdentities?: TypedIdentities;
     /** The session's browser, when a test restarts the daemon over the same pages. */
     readonly browser?: FakeBrowser;
+    readonly runtime?: BrowserToolPorts['browser'];
     /** The surface events an earlier daemon run journaled, replayed the first time a session is asked about. */
     readonly journal?: readonly RecordedSurfaceEvent[];
     /** The clock the tools sleep on (a wait's slices). */
@@ -257,7 +269,7 @@ async function harness(
     { now: () => clock.nowMs() },
   );
   const tools = new BrowserTools({
-    browser: browser as unknown as BrowserToolPorts['browser'],
+    browser: options.runtime ?? (browser as unknown as BrowserToolPorts['browser']),
     control,
     kernel: kernel.kernel,
     policy:
@@ -266,6 +278,7 @@ async function harness(
         : agentControlPolicy(options.control),
     files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock)),
     binaryName: 'fy',
+    ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
     // No credential is live in these worlds and no page is the app's (`pairing-screen*.test.ts` is where they are).
     protection: { now: () => clock.nowMs(), appOrigins: () => new Set(), liveSince: () => false },
     // Bound as the daemon half binds them: the Vault's sign-in lock hears scripts and page acts (I98–I100).
@@ -495,11 +508,11 @@ describe('the viewer stream’s input, through the act runner (R549)', () => {
     // Arrange
     const { browser, kernel, tools } = await harness();
     await tools.call(person, { tool: 'browser.open', name: 'app' });
-    const host = heldViewerHost(kernel.kernel, browser as never, { mayType: true });
+    const host = heldViewerHost(kernel.kernel, browser as never, { caller: 'admin', mayType: true });
     const text = 'a whole sentence, typed at once';
 
     // Act
-    await host.dispatchHumanInput('s1', { kind: 'insertText', text });
+    await host.dispatchHumanInput('s1', { kind: 'insertText', text }, 'v1');
 
     // Assert
     should(browser.inputs).deepEqual([{ kind: 'insertText', text }]);
@@ -510,13 +523,13 @@ describe('the viewer stream’s input, through the act runner (R549)', () => {
     const { browser, kernel, tools } = await harness();
     await tools.call(agent, { tool: 'browser.open', name: 'app' });
     kernel.hold(pageTarget((browser.pages[0] as FakePage).id), 'held', ['type', 'press']);
-    const host = heldViewerHost(kernel.kernel, browser as never, { mayType: true });
+    const host = heldViewerHost(kernel.kernel, browser as never, { caller: 'admin', mayType: true });
 
     // Act
     const byAgent = await failure(tools.call(agent, { tool: 'browser.type', name: 'app', selector: '#q', text: 'x' }));
-    await host.dispatchHumanInput('s1', { kind: 'insertText', text: 'owner types' });
-    await host.dispatchHumanInput('s1', { kind: 'key', type: 'keyDown', key: 'Enter', code: 'Enter' });
-    await host.dispatchHumanInput('s1', { kind: 'mouse', type: 'mousePressed', x: 1, y: 2, button: 'left' });
+    await host.dispatchHumanInput('s1', { kind: 'insertText', text: 'owner types' }, 'v1');
+    await host.dispatchHumanInput('s1', { kind: 'key', type: 'keyDown', key: 'Enter', code: 'Enter' }, 'v1');
+    await host.dispatchHumanInput('s1', { kind: 'mouse', type: 'mousePressed', x: 1, y: 2, button: 'left' }, 'v1');
 
     // Assert — the agent's act never reached the page; every one of the owner's inputs did.
     should((byAgent as Error).message).equal(
@@ -607,6 +620,145 @@ describe('the browser tools — what a ferret did to a page, told to the Vault�
     const acts = vault.pageActs.slice(told);
     should(acts).have.length(1);
     should(acts[0]?.placed).deepEqual({ id: 'p1', hosts: ['accounts.example.test'] });
+  });
+
+  it('should drop an old browser result whose redaction finishes after worker exit and page-id reuse', async () => {
+    const told: HostTrailReport[] = [];
+    const identities = new TypedIdentities(
+      () => 0,
+      new HostTrail(
+        report => told.push(report),
+        () => '2026-11-27T09:00:00.000Z',
+      ),
+    );
+    const launched: Tabs[] = [];
+    const runtime = new BrowserSessionService(
+      { get: async () => ({}) },
+      {
+        launch: async () => {
+          const tabs = new Tabs();
+          launched.push(tabs);
+          return tabs.automation;
+        },
+      },
+      () => 0,
+      undefined,
+      undefined,
+      { closed: (_session, page, lifetime) => identities.closed(page, lifetime) },
+    );
+    const { tools, kernel } = await harness({ typedIdentities: identities, runtime });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://old.test/login' });
+    let entered!: () => void;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const resumed = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const read = kernel.kernel.redaction.read;
+    kernel.kernel.redaction.read = async work => {
+      entered();
+      await resumed;
+      return await read(work);
+    };
+    const stale = tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+    await waiting;
+    // The page's queue has answered. Vault redaction is still awaiting, outside that queue.
+    const original = (await runtime.status('s1')).pages.find(page => page.name === 'app');
+    if (original === undefined || launched[0] === undefined) throw new Error('expected an open page');
+    launched[0].die();
+    await runtime.status('s1');
+    const replacement = await runtime.openPage('s1', 'app', {
+      url: 'https://replacement.test/login',
+      openedBy: { by: 'agent', sessionId: 's1' },
+    });
+    should(replacement.id).equal(original.id);
+    const afterClose = told.length;
+    finish();
+    await stale;
+    should(told.slice(afterClose)).eql([]);
+    await tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+    const landing = told.at(-1);
+    should(landing && 'trail' in landing ? landing.trail : undefined).eql(['replacement.test']);
+    should(landing && 'moved' in landing ? landing.moved : undefined).equal(false);
+  });
+
+  it('should discard redaction delayed past a Chrome-originated close without a status refresh', async () => {
+    const told: HostTrailReport[] = [];
+    const identities = new TypedIdentities(
+      () => 0,
+      new HostTrail(
+        report => told.push(report),
+        () => '2026-11-27T09:00:00.000Z',
+      ),
+    );
+    const tabs = new Tabs();
+    const runtime = new BrowserSessionService(
+      { get: async () => ({}) },
+      { launch: async () => tabs.automation },
+      () => 0,
+      undefined,
+      undefined,
+      { closed: (_session, page, lifetime) => identities.closed(page, lifetime) },
+    );
+    const { tools, kernel } = await harness({ typedIdentities: identities, runtime });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://old.test/login' });
+    const original = (await runtime.status('s1')).pages.find(page => page.name === 'app');
+    if (original === undefined) throw new Error('expected an open page');
+    const lifetime = runtime.pageLifetime(original.id);
+    let entered!: () => void;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const resumed = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const read = kernel.kernel.redaction.read;
+    kernel.kernel.redaction.read = async work => {
+      entered();
+      await resumed;
+      return await read(work);
+    };
+    const stale = tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+    await waiting;
+    // No daemon status/read/open between Chrome's close and the stale result finishing.
+    tabs.chromeClose(original.id);
+    const afterClose = told.length;
+    finish();
+    await stale;
+    should(told.slice(afterClose)).eql([]);
+    should(lifetime?.live).equal(false);
+    should(told.at(-1)).match({ closed: true, page: original.id, lifetime: lifetime?.id });
+  });
+
+  it('W-124 U6 every act the agent tools answer tells the host trail where the page is, by its own page id and host only', async () => {
+    // Arrange
+    const told: HostTrailReport[] = [];
+    const identities = new TypedIdentities(
+      () => 0,
+      new HostTrail(
+        report => told.push(report),
+        () => '2026-11-27T09:00:00.000Z',
+      ),
+    );
+    const { tools } = await harness({ typedIdentities: identities });
+    await tools.call(agent, {
+      tool: 'browser.open',
+      name: 'app',
+      url: 'https://accounts.example.test/login?token=SECRET-TOKEN',
+    });
+
+    // Act
+    await tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#next' });
+
+    // Assert — the page id's identity, the host, and nothing of the address after it.
+    should(told.length).be.aboveOrEqual(1);
+    should(
+      told.every(report => report.identity === 'agent' && 'host' in report && report.host === 'accounts.example.test'),
+    ).equal(true);
+    should(JSON.stringify(told)).not.containEql('SECRET-TOKEN');
   });
 });
 
@@ -1314,4 +1466,36 @@ describe('the address of a ferret’s page, for the plugin that reads it on its 
     await takeOver(tools, 'app');
     should(await tools.pageAddressOf('s1', 'app')).be.undefined();
   });
+});
+
+describe('the browser tools — a page read is masked by the sliced door (CORE-4c-4)', () => {
+  const FAKE_PAIRING = '#v1;a=127.0.0.1:9;c=FAKEFAKE;fp=00';
+
+  for (const [who, caller] of [
+    ['an agent', agent],
+    ['a person', person],
+  ] as const)
+    it(`masks ${who}'s read text through textAsync, with the address rule, and equals the old synchronous result`, async () => {
+      // Arrange
+      const { browser, tools, kernel } = await harness();
+      await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://example.test/' });
+      const words = `the password is ${SECRET}, see https://x.test/pair${FAKE_PAIRING} and ${SECRET} again`;
+      (browser.pages[0] as FakePage).text = words;
+      const old = await tools.call(caller, { tool: 'browser.read', name: 'app', mode: 'text' });
+      const asked: SlicedCalls = { sync: [], sliced: [] };
+      (kernel.kernel as { redaction: unknown }).redaction = withAddressRule(slicedRedaction(SECRET, asked));
+
+      // Act
+      const now = await tools.call(caller, { tool: 'browser.read', name: 'app', mode: 'text' });
+
+      // Assert
+      should(now.output).containEql(`the password is ${'*'.repeat(SECRET.length)}`);
+      should(JSON.stringify(now)).not.containEql(SECRET);
+      should(now.output).containEql(HIDDEN_FRAGMENT);
+      should(JSON.stringify(now)).not.containEql('FAKEFAKE');
+      // The old result (the plain stand-in has no address rule): the same but for the hidden fragment.
+      should(now.output).equal((old.output as string).replace(FAKE_PAIRING, HIDDEN_FRAGMENT));
+      should(asked.sliced).eql([words]);
+      should(asked.sync.some(text => text.includes(SECRET))).be.false();
+    });
 });

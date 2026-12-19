@@ -2,15 +2,17 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   createLiveActivityHub,
   deviceControls,
+  FerretWorkspace,
+  PanelReplace,
   PanelSlot,
   ReferenceSurfaceProvider,
   writeMdComposePref,
 } from '@ferretry/app';
 import { ensureDom, render, run, runAsync, WithAppHooks } from '@ferretry/app/testing';
 import { FERRETS_FILE_OPEN_HOOK, FerretsChanged, type FerretLiveActivity } from '@ferretry/core-ferrets/contract';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactElement } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
-import { CONVERSATION_ABOVE_COMPOSER_SLOT } from '../../../../contract/index.ts';
+import { CONVERSATION_ABOVE_COMPOSER_SLOT, CONVERSATION_COMPOSER_SLOT } from '../../../../contract/index.ts';
 import { HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
 import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
@@ -94,6 +96,27 @@ const QUESTION = {
   questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }],
 };
 
+describe('the account the composer’s tools are given', () => {
+  const accountOf = (config: Record<string, unknown>, state: Record<string, unknown> = {}) =>
+    draw({ session: ferretView('shared', { config, state } as never) }).root.findByType(Composer).props.account;
+
+  test('is the ferret’s LOGIN (the name Usage’s feed is keyed by), never its runtime’s name', () => {
+    expect(accountOf({ login: 'llm1', runtime: 'claude-llm1' })).toEqual({ agent: 'llm1' });
+  });
+
+  test('carries the usage the ferret’s own monitor stamped, with or without a login', () => {
+    expect(accountOf({ login: 'llm1' }, { usage5hPercent: 12, usageWeeklyPercent: 38 })).toEqual({
+      agent: 'llm1',
+      usage: { usage5hPercent: 12, usageWeeklyPercent: 38 },
+    });
+    expect(accountOf({}, { usage5hPercent: 12 })).toEqual({ usage: { usage5hPercent: 12 } });
+  });
+
+  test('is nothing for a ferret with neither: no login to look up and no usage to show', () => {
+    expect(accountOf({})).toBeUndefined();
+  });
+});
+
 describe('SessionChatPage', () => {
   test('draws the transcript and the composer on this daemon, with the slots the ferret screen is drawn in', () => {
     const page = draw({
@@ -126,17 +149,36 @@ describe('SessionChatPage', () => {
     expect(slots).toContain('conversation.above-composer');
   });
 
-  test('offers the above-composer slot for this ferret, in the input column directly before the composer', () => {
+  test('offers the above-composer slot for this ferret, in the input column directly before the composer slot', () => {
     const page = draw();
 
     const column = page.root.findByProps({ className: 'fy-chat-input__column' });
     const drawn = column.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
-    expect(drawn.map(child => child.type)).toEqual([PanelSlot, Composer]);
+    expect(drawn.map(child => child.type)).toEqual([PanelSlot, PanelReplace]);
     expect(drawn[0]?.props).toMatchObject({
       daemon: 'alpha',
       slot: CONVERSATION_ABOVE_COMPOSER_SLOT,
       subject: 'shared',
     });
+  });
+
+  test('the composer is drawn through the conversation.composer slot: the panels of that slot stand in front of it, and with none it is the composer itself', () => {
+    const page = draw();
+    const replace = page.root.findByType(PanelReplace);
+    expect(replace.props).toMatchObject({
+      daemon: 'alpha',
+      slot: CONVERSATION_COMPOSER_SLOT,
+      subject: 'shared',
+      props: { turn: { live: true } },
+    });
+    expect((replace.props.fallback as ReactElement).type).toBe(Composer);
+    expect(page.root.findAllByType(Composer)).toHaveLength(1);
+  });
+
+  test('under an agenda item the reply box is NOT offered to voice mode: it answers the item, not the ferret', () => {
+    const page = draw({ ask: { id: 'A6' } });
+    expect(page.root.findAllByType(PanelReplace)).toHaveLength(0);
+    expect(page.root.findAllByType(Composer)).toHaveLength(1);
   });
 
   const aboveComposerProps = (page: ReturnType<typeof draw>) =>
@@ -920,5 +962,36 @@ describe('the ferret’s harness reaches the composer', () => {
   test('a ferret the chat could not read names no harness, so the menu offers what every harness accepts', () => {
     const page = draw({ session: unreadChatSession('shared') });
     expect(page.root.findByType(Composer).props.harness).toBeUndefined();
+  });
+});
+
+describe('a ferret with no terminal pane (dsh, on the ACP runner)', () => {
+  const SNAPSHOT = 'GET /v1/ferrets/:ferretId/snapshot';
+  const settle = () => runAsync(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+  const acpWorking = () => ({
+    ...ferretView('shared', { state: { turnState: 'working', turnStateAt: '2026-12-02T10:05:00.000Z' } }),
+    agentProcess: { startedAt: '2026-12-02T10:00:00.000Z' },
+  });
+
+  test('never reads a pane while it works, and tells the workspace it has none, with the card’s facts', async () => {
+    const client = fakeClient({ [SNAPSHOT]: () => 'a screen' });
+    const page = draw({ session: acpWorking() as never }, client);
+    await settle();
+
+    expect(client.callsTo(SNAPSHOT)).toHaveLength(0);
+    const workspace = page.root.findByType(FerretWorkspace);
+    expect(workspace.props.paneless).toBe(true);
+    expect(workspace.props.agentProcess).toEqual({
+      state: 'working',
+      startedAt: '2026-12-02T10:00:00.000Z',
+      lastTurnAt: '2026-12-02T10:05:00.000Z',
+    });
+  });
+
+  test('a tmux ferret’s workspace is told nothing of the kind', () => {
+    const page = draw({ session: ferretView('shared') });
+    const workspace = page.root.findByType(FerretWorkspace);
+    expect(workspace.props.paneless).toBeUndefined();
+    expect(workspace.props.agentProcess).toBeUndefined();
   });
 });

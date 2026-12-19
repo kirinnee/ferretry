@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -9,13 +10,12 @@ import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { ok } from '@ferretry/std';
 import { MCP_OAUTH_SECRETS, MCP_OAUTH_STATE, type McpItem, mcpOAuthSecretNames } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
-import type { ProjectMcpLaunchShare } from '../../daemon/lib/inventory/project-sign-in.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import manifest from '../../manifest.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
 
 /**
- * MCP's launch renewal (today's `launch-environment.ts` + `modules/mcp.ts` `ProjectMcpLaunch`): a launch makes every
+ * MCP's launch renewal (today's `launch-environment.ts`): a launch makes every
  * sign-in it uses current FIRST, then names each server's token by `${secret:NAME}` reference only. Fake issuer,
  * fake tokens; nothing here touches a real home.
  */
@@ -37,7 +37,6 @@ const SPEC = {
   home: '/homes/claude-code/f1',
   instructions: [],
 } as unknown as Omit<LaunchSpec, 'parts'>;
-const NO_PROJECT: ProjectMcpLaunchShare = { root: '', servers: {}, env: {} };
 
 async function signIn(w: World): Promise<void> {
   const flow = await w.service.start('linear', { redirectUri: PWA_REDIRECT });
@@ -46,17 +45,18 @@ async function signIn(w: World): Promise<void> {
 }
 
 /** The launch source over the real sign-in service, recording what the Vault held when the env was decided. */
-function source(w: World, project: ProjectMcpLaunchShare = NO_PROJECT) {
+function source(w: World) {
   const seen: { tokenRequests: number; access: string | undefined }[] = [];
   const launch = new McpLaunchParts({
+    client: 'fy',
     items: () => ITEMS,
     held: async () => {
       seen.push({ tokenRequests: w.provider.tokenRequests.length, access: w.secrets.entries.get(NAMES.access) });
       return new Set(w.secrets.entries.keys());
     },
     renewal: w.service,
+    mcpFormat: harness => (harness === 'codex' ? 'toml' : harness === 'claude-code' ? 'json' : undefined),
     layered: async () => new Set(ITEMS.keys()),
-    project: async () => project,
   });
   return { launch, seen };
 }
@@ -99,7 +99,12 @@ describe('MCP launch renewal', () => {
     expect(parts.find(part => part.kind === 'mcp' && part.name === 'linear')).toEqual({
       kind: 'mcp',
       name: 'linear',
-      config: { url: SERVER, auth: 'oauth', bearer: NAMES.variable },
+      config: {
+        type: 'http',
+        url: SERVER,
+        headers: { Authorization: `Bearer \${${NAMES.variable}}` },
+        headersHelper: `fy mcp token ${NAMES.variable}`,
+      },
     });
     expect(parts.find(part => part.kind === 'mcp' && part.name === 'lint')).toEqual({
       kind: 'mcp',
@@ -126,7 +131,7 @@ describe('MCP launch renewal', () => {
     expect(leaks(w.provider, parts, logged)).toEqual([]);
   });
 
-  test('a fresh token is not refreshed, and a server nobody signed in to is listed but binds nothing', async () => {
+  test('a fresh token is not refreshed, and a server nobody signed in to is left out and binds nothing', async () => {
     // Arrange
     const signedIn = world({ expiresIn: 3600 });
     await signIn(signedIn);
@@ -141,11 +146,8 @@ describe('MCP launch renewal', () => {
     expect(envOf(fresh)).toEqual({ [NAMES.variable]: optionalSecretReference(NAMES.access) });
     expect(never.provider.tokenRequests).toHaveLength(0);
     expect(envOf(unsigned)).toEqual({});
-    expect(unsigned.find(part => part.kind === 'mcp' && part.name === 'linear')).toEqual({
-      kind: 'mcp',
-      name: 'linear',
-      config: { url: SERVER, auth: 'oauth' },
-    });
+    // Written as a plain address it would make the harness meet a 401 and start its own login: not written at all.
+    expect(unsigned.find(part => part.kind === 'mcp' && part.name === 'linear')).toBeUndefined();
   });
 
   test('a refresh the issuer rejects leaves the server needing a new sign-in, and the launch still starts', async () => {
@@ -163,6 +165,21 @@ describe('MCP launch renewal', () => {
     expect((await w.service.connections())[0]?.state).toBe('needs-sign-in');
     expect(parts.map(part => (part.kind === 'mcp' ? part.name : part.kind))).toEqual(['linear', 'lint', 'env']);
     expect(envOf(parts)).toEqual({ [NAMES.variable]: optionalSecretReference(NAMES.access) });
+    // The token route reads this: the sign-in whose refresh was rejected, by its access secret's NAME.
+    expect(await w.service.signInRequired(NAMES.access)).toBe('linear');
+    expect(await w.service.signInRequired(mcpOAuthSecretNames('other', SERVER).access)).toBeUndefined();
+  });
+
+  test('a sign-in that is fine, or a damaged record, is never reported as needing a new one', async () => {
+    // Arrange
+    const fine = world({ expiresIn: 3600 });
+    await signIn(fine);
+    const damaged = world();
+    damaged.state.failure = new Error('damaged');
+
+    // Act / Assert
+    expect(await fine.service.signInRequired(NAMES.access)).toBeUndefined();
+    expect(await damaged.service.signInRequired(NAMES.access)).toBeUndefined();
   });
 
   test('a refresh that cannot reach the issuer, or a damaged sign-in record, never refuses the launch', async () => {
@@ -180,45 +197,8 @@ describe('MCP launch renewal', () => {
 
     // Assert
     expect(first.filter(part => part.kind === 'mcp')).toHaveLength(2);
-    expect(second.filter(part => part.kind === 'mcp')).toHaveLength(2);
-  });
-
-  test('a project server signed in to for this folder is renewed by its own share and handed on as a local entry', async () => {
-    // Arrange
-    const w = world({ expiresIn: 3600 });
-    await signIn(w);
-    const docs = mcpOAuthSecretNames('project:docs', 'https://docs.example.com/mcp');
-    const project: ProjectMcpLaunchShare = {
-      root: '/work/app',
-      servers: {
-        docs: {
-          type: 'http',
-          url: 'https://docs.example.com/mcp',
-          headers: { Authorization: `Bearer \${${docs.variable}}` },
-        },
-      },
-      env: { [docs.variable]: optionalSecretReference(docs.access) },
-    };
-
-    // Act
-    const parts = await source(w, project).launch.parts(SPEC);
-
-    // Assert
-    expect(parts.find(part => part.kind === 'mcp' && part.name === 'docs')).toEqual({
-      kind: 'mcp',
-      name: 'docs',
-      config: {
-        type: 'http',
-        url: 'https://docs.example.com/mcp',
-        headers: { Authorization: `Bearer \${${docs.variable}}` },
-        scope: 'local',
-        project: '/work/app',
-      },
-    });
-    expect(envOf(parts)).toEqual({
-      [docs.variable]: optionalSecretReference(docs.access),
-      [NAMES.variable]: optionalSecretReference(NAMES.access),
-    });
+    // A damaged record holds no token, so the signing-in server is left out (the launch still starts, with the other).
+    expect(second.filter(part => part.kind === 'mcp')).toHaveLength(1);
   });
 
   test('no access token, refresh token or client secret appears in any launch part, log line or error', async () => {
@@ -283,17 +263,23 @@ describe('MCP launch renewal through the daemon half', () => {
     ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
     const half = daemon.build?.({
       manifest,
-      needs: { ferrets, vault, sealed },
+      needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
+        conversation: { current: () => undefined },
+        logins: { current: () => undefined },
         projects: { current: () => undefined },
         // The launch's runtime carries both items, so the sign-in is renewed.
         runtimes: { current: () => runtimes },
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
+        identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => w.clock.at + 60_000 },
+        lifecycle: { onStop: () => undefined },
         state,
         fetch: {
           request: async (url: string | URL, init?: RequestInit) => {
@@ -314,7 +300,7 @@ describe('MCP launch renewal through the daemon half', () => {
     const parts = await launch.parts(SPEC);
 
     // Assert — the refresh reached the issuer through the kernel's fetch, with the carried refresh token…
-    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp']);
+    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp', 'mcp-repo-files']);
     expect(fetched).toEqual([record.tokenEndpoint]);
     expect(w.provider.tokenRequests).toHaveLength(2);
     expect(w.provider.tokenRequests[1]?.get('grant_type')).toBe('refresh_token');
@@ -322,10 +308,32 @@ describe('MCP launch renewal through the daemon half', () => {
     // …the renewed sign-in was filed with a later expiry…
     const filed = written.at(-1) as typeof carried | undefined;
     expect(Date.parse(filed?.connections.linear?.expiresAt ?? '')).toBeGreaterThan(Date.parse(record.expiresAt ?? ''));
-    // …and the launch names the token by reference only.
-    expect(envOf(parts)).toEqual({ [NAMES.variable]: optionalSecretReference(NAMES.access) });
+    // …and the launch names no token at all: a signed-in server goes through its wrapper, which this stub kernel cannot start
+    // (no spawn port), so the server is left out rather than ever being written with a token variable.
+    expect(envOf(parts)).toEqual({});
     expect(leaks(w.provider, parts, logged)).toEqual([]);
     expect(JSON.stringify(parts)).not.toContain('fake-access-value');
     expect(logged.join('\n')).not.toContain('fake-access-value');
+  });
+});
+
+describe('the headersHelper command', () => {
+  test('runs the client binary the daemon was given, so a renamed product writes its own name', async () => {
+    const w = world({ expiresIn: 3600 });
+    await signIn(w);
+    const launch = new McpLaunchParts({
+      client: 'renamed',
+      items: () => ITEMS,
+      held: async () => new Set(w.secrets.entries.keys()),
+      renewal: w.service,
+      mcpFormat: () => 'json',
+      layered: async () => new Set(ITEMS.keys()),
+    });
+
+    const parts = await launch.parts(SPEC);
+
+    expect(parts.find(part => part.kind === 'mcp' && part.name === 'linear')).toMatchObject({
+      config: { headersHelper: `renamed mcp token ${NAMES.variable}` },
+    });
   });
 });

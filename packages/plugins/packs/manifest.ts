@@ -1,7 +1,11 @@
 import { AUDIT_KINDS, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort, LaunchParts, StartDecide } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { CONVERSATION_ROW_SLOT, ConversationPort } from '@ferretry/plugin-conversation/contract';
+import {
+  CONVERSATION_MODES_SLOT,
+  CONVERSATION_ROW_SLOT,
+  ConversationPort,
+} from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
@@ -211,6 +215,8 @@ export default definePlugin({
     // A parent's view of the helpers it started, beside the ferret.
     panels: [
       panel('ferret.side', { id: 'helpers', order: 40 }),
+      // The Pack mode switch for one ferret, in its Modes menu with Agenda mode and the other modes.
+      panel(CONVERSATION_MODES_SLOT, { id: 'pack-mode', order: 65 }),
       // The Pack card, beside a transcript row that holds a Pack command (Conversation's `conversation.row` slot).
       panel(CONVERSATION_ROW_SLOT, { id: 'pack-call', order: 40 }),
     ],

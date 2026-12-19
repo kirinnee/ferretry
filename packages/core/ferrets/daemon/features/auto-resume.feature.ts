@@ -1,5 +1,5 @@
 import { milliseconds } from '@ferretry/std';
-import { AutoResumeDecide, DAEMON_ORIGIN, FerretHistoryFiles, Runners } from '../../contract/index.ts';
+import { AutoResumeDecide, DAEMON_ORIGIN, FerretHistoryFiles } from '../../contract/index.ts';
 import { sharedBootPass } from '../lib/session/auto-resume/boot-gate.ts';
 import { boundedReason } from '../lib/ferrets/auto-resume.ts';
 import { NoLongerOwed } from '../lib/session/auto-resume/index.ts';
@@ -9,7 +9,7 @@ import { AUTO_RESUME_JOB, buildAutoResume } from '../modules/auto-resume.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, hooks, registry, service, sessionStore, log, ready, storeLoaded, appendHistory, late } = f;
+  const { kernel, hooks, registry, service, sessionStore, log, ready, storeLoaded, appendHistory, late, runnerOf } = f;
   // Opened when the pass has closed its recorder (or ended without one); the turn watch's observers wait on it.
   const bootPass = sharedBootPass(late);
   // Auto-resume after a host restart (W2-a, today's `createAutoResume` + `BootExitRecorder`): once the daemon serves, the
@@ -46,10 +46,21 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       return typeof data?.from === 'string' ? data.from : undefined;
     },
     gone: async ferret => {
-      const runner = hooks.provider(Runners, 'tmux');
-      return runner !== 'unavailable' && runner.gone !== undefined && (await runner.gone(ferret)) === true;
+      const runner = runnerOf(ferret);
+      return runner !== undefined && runner.gone !== undefined && (await runner.gone(ferret)) === true;
     },
-    settle: async (ferret, handle, exited) => await service.settleGone(ferret, handle, exited),
+    // A runner whose agent cannot outlive the daemon says so when a turn was cut off by the restart (ACP): that sentence replaces
+    // the generic one, so the journal never records a lost turn as an unexplained exit.
+    settle: async (ferret, handle, exited) => {
+      const cut = await runnerOf(ferret)
+        ?.interruption?.(ferret)
+        .catch(() => undefined);
+      return await service.settleGone(
+        ferret,
+        handle,
+        cut === undefined ? exited : { ...exited, reason: cut, explained: cut },
+      );
+    },
     decide: async input => await hooks.decideAnswered(AutoResumeDecide, input),
     // Why a resume was refused (a start.decide taker's sentence, a launch's message) is kept in the journal and the
     // summary, so it is bounded as Runtimes' own refusal is.
@@ -71,21 +82,21 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     history: appendHistory,
     clock: { now: () => kernel.clock.now(), nowMs: () => kernel.clock.nowMs() },
-    sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
+    sleep: async (delay, signal) => await kernel.clock.sleep(milliseconds(delay), signal),
     log,
   });
   kernel.jobs.add({
     id: AUTO_RESUME_JOB,
     schedule: { onceAfterStart: true },
-    run: async () => {
+    run: async signal => {
       try {
         await ready();
         await storeLoaded.catch(() => undefined);
-        await autoResume
-          .run()
-          .catch((error: unknown) =>
-            log.warn('the auto-resume pass stopped early', { error: error instanceof Error ? error.name : 'unknown' }),
-          );
+        // The job's signal reaches the pass: a daemon stopping ends its waits and asks and launches nothing more.
+        await autoResume.run(signal).catch((error: unknown) => {
+          if (!signal.aborted)
+            log.warn('the auto-resume pass stopped early', { error: error instanceof Error ? error.name : 'unknown' });
+        });
       } finally {
         // A pass that failed, or never got to its recorder, still lets the observers settle (the sweep must not be lost).
         bootPass.release();

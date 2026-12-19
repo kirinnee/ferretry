@@ -36,6 +36,9 @@
  * is computed by the credential-store adapter, which is where every platform fact is applied.
  */
 import { isAbsolute, join } from 'node:path';
+import type { KitCredentialResolution, RuntimesHarnessKit } from '../../../contract/index.ts';
+import { unsupportedHarnessSentence } from '../../../contract/harness-words.ts';
+import { harnessKeyOfKind, isSupportedKind, supportedKindOfKey, UnsupportedHarnessError } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import {
@@ -47,16 +50,10 @@ import {
 import { credentialHalf } from './halves.ts';
 import type { Credential } from './schema.ts';
 
-/** The undocumented variable that moves Claude's credential store away from its config dir (§9.5). */
-const CLAUDE_SECURE_STORAGE_VARIABLE = 'CLAUDE_SECURESTORAGE_CONFIG_DIR';
-
-/** The secure-storage value that selects the person's OWN Claude login: empty, never a path. */
-const HOST_CLAUDE_SECURE_STORAGE = '';
-
 /** No stores named: a `ferretry` credential then has none to reach. */
 const NO_STORES: ReadonlyMap<string, LoginLaunchStore> = new Map();
 
-/** The file Claude keeps a credential in, inside its storage directory. */
+/** The file Claude keeps a credential in, inside its storage directory (the kit spells where; this is the name readers match). */
 const CLAUDE_CREDENTIAL_FILE = '.credentials.json';
 
 /** The file Codex keeps a credential in, inside its home. */
@@ -86,26 +83,29 @@ export interface CredentialStorePaths {
   readonly hostCodexHome?: string;
 }
 
-/** A Claude credential kept in a store: the person's own (`host`) or Ferretry's (`ferretry`). */
-interface ClaudeStoreResolution {
-  readonly harness: 'claude';
+/**
+ * A credential shared through ONE secure-storage variable (Claude's): the person's own (`host`) or Ferretry's (`ferretry`). The
+ * harness's own plugin says where it lives.
+ */
+interface SecureStorageResolution {
+  readonly harness: HarnessKind;
   readonly store: 'host' | 'ferretry';
-  /** The exact value every runtime on this credential exports as {@link CLAUDE_SECURE_STORAGE_VARIABLE}. */
+  /** The exact value every runtime on this credential exports as its secure-storage variable. */
   readonly secureStorage: string;
-  /** The directory Claude resolves that value to: the file store, and the `<dir>.lock` refresh lock. */
+  /** The directory the harness resolves that value to: the file store, and the `<dir>.lock` refresh lock. */
   readonly storageDirectory: string;
   /** Where the credential file is, wherever the platform keeps it in a file. */
   readonly credentialFile: string;
 }
 
 /**
- * A Codex credential. A `host` one is ONE canonical `auth.json` every runtime's own `auth.json` links to (the provisioner places
- * the link). A `ferretry` one has no `canonicalFile`: its file is Logins' private one, which the provisioner may not link, so it
- * names it as `signInFile` (what Logins said, never spelled here) and the runtime's WRAPPER links `auth.json` to it each time a
- * person runs it. Nothing reads, copies or shows the file.
+ * A credential shared through a LINK in each runtime's home (Codex's `auth.json`). A `host` one is ONE canonical file every
+ * runtime's own file links to (the provisioner places the link). A `ferretry` one has no `canonicalFile`: its file is Logins'
+ * private one, which the provisioner may not link, so it names it as `signInFile` (what Logins said, never spelled here) and the
+ * runtime's WRAPPER links to it each time a person runs it. Nothing reads, copies or shows the file.
  */
-interface CodexStoreResolution {
-  readonly harness: 'codex';
+interface LinkedFileResolution {
+  readonly harness: HarnessKind;
   readonly store: 'host' | 'ferretry';
   readonly canonicalFile?: string;
   /** A `ferretry` one: the file Logins named, which the wrapper links the runtime home's `auth.json` to. */
@@ -131,8 +131,8 @@ interface EnvironmentStoreResolution {
 }
 
 /**
- * A credential with no store a runtime can reach: a `host` Codex credential on a machine whose Codex home cannot be named,
- * or a `ferretry` one Logins names no store for. Nothing to share (fail closed).
+ * A credential with no store a runtime can reach: its plugin is off or names none, a `host` Codex credential on a machine whose
+ * Codex home cannot be named, or a `ferretry` one Logins names no store for. Nothing to share (fail closed).
  */
 interface UnavailableStoreResolution {
   readonly harness: HarnessKind;
@@ -141,7 +141,7 @@ interface UnavailableStoreResolution {
 }
 
 /** A resolution that has a login on disk (or in a keychain) to read. */
-type StoredCredentialResolution = ClaudeStoreResolution | CodexStoreResolution;
+type StoredCredentialResolution = SecureStorageResolution | LinkedFileResolution;
 
 /** Where one credential's login lives and how a runtime reaches it. */
 export type CredentialStoreResolution =
@@ -163,16 +163,6 @@ export function hostCodexHome(codexHomeVariable: string | undefined, userHome: s
 }
 
 /**
- * The directory Claude reads its store from for one secure-storage value.
- *
- * The harness's own rule: the value itself, or `<home>/.claude` when it is empty, in Unicode NFC. The
- * NFC matters because the macOS keychain item name is a hash of this exact string.
- */
-function claudeStorageDirectory(secureStorage: string, userHome: string): string {
-  return (secureStorage.length > 0 ? secureStorage : join(userHome, '.claude')).normalize('NFC');
-}
-
-/**
  * Where a credential is kept, and what every runtime on it is given to reach it. `harness` picks the
  * half of an environment login that drives both CLIs (`./halves.ts`); left out, it is the login's own.
  *
@@ -183,60 +173,88 @@ export function resolveCredentialStore(
   id: string,
   credential: Credential,
   paths: CredentialStorePaths,
+  kits: ReadonlyMap<HarnessKind, RuntimesHarnessKit> | undefined,
   harness: HarnessKind = credential.harness,
   stores: ReadonlyMap<string, LoginLaunchStore> = NO_STORES,
 ): CredentialStoreResolution {
   if (credential.store === 'environment') return environmentResolution(credential, harness, paths.userHome);
-  if (credential.store === 'ferretry') {
-    if (credential.harness === 'claude') {
-      const secureStorage = stores.get(id)?.variables[CLAUDE_SECURE_STORAGE_VARIABLE];
-      if (secureStorage === undefined || secureStorage.length === 0)
-        return { harness: 'claude', store: 'ferretry', unavailable: 'Logins names no store for it' };
-      const storageDirectory = claudeStorageDirectory(secureStorage, paths.userHome);
+  const store = credential.store;
+  const kind = isSupportedKind(credential.harness) ? credential.harness : supportedKindOfKey(credential.harness);
+  if (kind === undefined) throw new UnsupportedHarnessError(credential.harness);
+  const kit = kits?.get(kind);
+  if (kit?.credentialStore === undefined)
+    return { harness: kind, store, unavailable: unsupportedHarnessSentence(harnessKeyOfKind(kind)) };
+  const login = stores.get(id);
+  const found = kit.credentialStore({
+    store,
+    userHome: paths.userHome,
+    ...(store === 'ferretry'
+      ? {
+          variables: login?.variables ?? {},
+          ...(login?.signInFile === undefined ? {} : { signInFile: login.signInFile }),
+        }
+      : {}),
+    // The one host home a caller names today is the one `$CODEX_HOME` says; a kit that finds its own under `userHome` leaves it.
+    ...(store === 'host' && kit.namesHostHome === true && paths.hostCodexHome !== undefined
+      ? { hostHome: paths.hostCodexHome }
+      : {}),
+  });
+  return storedResolution(kind, store, found);
+}
+
+/** A credential in a store, as its harness's own plugin says where it lives. A kit that names no store leaves it unreachable and says so. */
+function storedResolution(
+  harness: HarnessKind,
+  store: 'host' | 'ferretry',
+  found: KitCredentialResolution,
+): CredentialStoreResolution {
+  if (found.kind === 'unavailable') return { harness, store, unavailable: found.reason };
+  if (found.kind === 'stored' && found.file !== undefined) {
+    // A kit that names a secure-storage value shares by that variable; one that names only a file shares by a link to it.
+    if (found.secureStorage === undefined)
+      return store === 'host'
+        ? { harness, store, canonicalFile: found.file }
+        : { harness, store, signInFile: found.file };
+    if (found.directory !== undefined)
       return {
-        harness: 'claude',
-        store: 'ferretry',
-        secureStorage,
-        storageDirectory,
-        credentialFile: join(storageDirectory, CLAUDE_CREDENTIAL_FILE),
+        harness,
+        store,
+        secureStorage: found.secureStorage,
+        storageDirectory: found.directory,
+        credentialFile: found.file,
       };
-    }
-    const signInFile = stores.get(id)?.signInFile;
-    return signInFile === undefined || signInFile.length === 0
-      ? { harness: 'codex', store: 'ferretry', unavailable: 'Logins names no store for it' }
-      : { harness: 'codex', store: 'ferretry', signInFile };
   }
-  if (credential.harness === 'claude') {
-    const storageDirectory = claudeStorageDirectory(HOST_CLAUDE_SECURE_STORAGE, paths.userHome);
-    return {
-      harness: 'claude',
-      store: 'host',
-      secureStorage: HOST_CLAUDE_SECURE_STORAGE,
-      storageDirectory,
-      credentialFile: join(storageDirectory, CLAUDE_CREDENTIAL_FILE),
-    };
-  }
-  return paths.hostCodexHome === undefined
-    ? {
-        harness: 'codex',
-        store: 'host',
-        unavailable: 'your own Codex home could not be named, because CODEX_HOME is set to a relative path',
-      }
-    : { harness: 'codex', store: 'host', canonicalFile: join(paths.hostCodexHome, CODEX_CREDENTIAL_FILE) };
+  return { harness, store, unavailable: 'its plugin named no store for it' };
 }
 
 /**
  * The variables a runtime on this credential exports, beyond its own config dir.
  *
- * Claude gets its one secure-storage value — the empty string included, which is a value and not an
- * absence. Codex gets nothing: its credential arrives through the link in its home. An environment
- * credential gets its own `env`. Never `HOME` (see the module note).
+ * What the harness's kit says: Claude's one secure-storage value (the empty string included, which is a value and not an
+ * absence), nothing for Codex (its credential arrives through the link in its home). An environment credential gets its own
+ * `env`. Never `HOME` (see the module note).
  */
-export function credentialLaunchEnvironment(resolution: CredentialStoreResolution): Readonly<Record<string, string>> {
+export function credentialLaunchEnvironment(
+  resolution: CredentialStoreResolution,
+  kits: ReadonlyMap<HarnessKind, RuntimesHarnessKit> | undefined,
+): Readonly<Record<string, string>> {
   if (resolution.store === 'environment') return resolution.env;
   if ('unavailable' in resolution) return {};
-  if (resolution.harness === 'claude') return { [CLAUDE_SECURE_STORAGE_VARIABLE]: resolution.secureStorage };
-  return {};
+  // A stored resolution came from its harness's kit, so a kit with no way to name its variables is a wiring fault.
+  const environment = kits?.get(resolution.harness)?.credentialEnvironment;
+  if (environment === undefined)
+    throw new UnsupportedHarnessError(
+      isSupportedKind(resolution.harness) ? harnessKeyOfKind(resolution.harness) : String(resolution.harness),
+    );
+  const file =
+    'secureStorage' in resolution ? resolution.credentialFile : (resolution.canonicalFile ?? resolution.signInFile);
+  return environment({
+    kind: 'stored',
+    ...(file === undefined ? {} : { file }),
+    ...('secureStorage' in resolution
+      ? { directory: resolution.storageDirectory, secureStorage: resolution.secureStorage }
+      : {}),
+  });
 }
 
 /** The link one Codex runtime's home holds: its own `auth.json`, pointing at the canonical file. */
@@ -250,8 +268,7 @@ export function codexCredentialLink(
   runtimeHome: string,
   resolution: CredentialStoreResolution,
 ): CodexCredentialLink | undefined {
-  if (resolution.harness !== 'codex' || !('canonicalFile' in resolution) || resolution.canonicalFile === undefined)
-    return undefined;
+  if (!('canonicalFile' in resolution) || resolution.canonicalFile === undefined) return undefined;
   return { path: join(runtimeHome, CODEX_CREDENTIAL_FILE), target: resolution.canonicalFile };
 }
 
@@ -264,8 +281,7 @@ export function codexWrapperLink(
   runtimeHome: string,
   resolution: CredentialStoreResolution,
 ): CodexCredentialLink | undefined {
-  if (resolution.harness !== 'codex' || !('signInFile' in resolution) || resolution.signInFile === undefined)
-    return undefined;
+  if (!('signInFile' in resolution) || resolution.signInFile === undefined) return undefined;
   return { path: join(runtimeHome, CODEX_CREDENTIAL_FILE), target: resolution.signInFile };
 }
 

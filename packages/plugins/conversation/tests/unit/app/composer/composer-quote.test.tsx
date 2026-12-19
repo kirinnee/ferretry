@@ -68,6 +68,40 @@ describe('Composer quote target', () => {
     await composer.unmount();
   });
 
+  it('should take an app’s words WITHOUT focus, leave the caret and the focus where they were, and say where they came from', async () => {
+    // Arrange
+    const composer = await mount(
+      <Composer api={api} daemon={daemonA} draftStore={new DaemonDraftStore(memoryStorage())} ferretId="quiet" />,
+    );
+    const textarea = textareaOf(composer.container);
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    const target = must(composerQuoteTarget({ daemonId: daemonA.daemonId, ferretId: 'quiet' }), 'target');
+
+    // Act
+    await interact(() => target.replaceDraft('From chart: hi', { focus: false, note: 'Text from chart added.' }));
+
+    // Assert: the words are there, focus did not move, and the box says whose they are until the person edits them
+    should(textarea.value).equal('From chart: hi');
+    should(document.activeElement).equal(elsewhere);
+    should(composer.container.querySelector('[data-composer-app-note]')?.textContent).equal('Text from chart added.');
+
+    // Act: the person edits
+    await interact(() => target.replaceDraft('From chart: hi!', { focus: false }));
+
+    // Assert: the note belonged to those exact words
+    should(composer.container.querySelector('[data-composer-app-note]')).equal(null);
+
+    // Act: a quote clears any note and focuses as ever
+    await interact(() => target.replaceDraft('From chart: hi', { focus: false, note: 'again' }));
+    await interact(() => target.replaceDraft('mine'));
+    should(composer.container.querySelector('[data-composer-app-note]')).equal(null);
+    should(document.activeElement).equal(textarea);
+    elsewhere.remove();
+    await composer.unmount();
+  });
+
   it('should append a second quote after the draft it already holds', async () => {
     // Arrange
     const composer = await mount(

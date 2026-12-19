@@ -62,7 +62,7 @@ describe('credentialEnvironmentView', () => {
     ]);
     should(actual.missingSecrets).deepEqual([]);
     should(actual.quotaSource).equal('transcript-pricing');
-    should(actual.test).match({ available: false, reason: /not made from a preset/u });
+    should(actual.test).match({ available: false, reason: /Can’t test this one/u });
   });
 
   it('should say a cloud reference in words, and name a Codex provider', () => {

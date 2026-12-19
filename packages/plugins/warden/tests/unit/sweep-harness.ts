@@ -13,7 +13,7 @@ import {
   defaultWardenConfig,
   type JevJudgementNode,
   type WardenAgendaWrite,
-  type WardenAutoMoveService,
+  WardenAutoMoveService,
   type WardenAnomalyKind,
   type WardenBoardPort,
   type OrphanItem,
@@ -24,9 +24,10 @@ import {
   type WardenExchangeReader,
   type WardenLeftoverClose,
   type WardenStuckInboxPort,
+  type WardenStuckLadder,
   type WardenStuckInputPort,
   type WardenFleetSession,
-  type WardenReviveService,
+  WardenReviveService,
   type WardenRuntimeState,
   type WardenSpawnFacts,
   type WardenSpawnProvenance,
@@ -36,6 +37,7 @@ import {
   type WardenSweepSettings,
   wardenEscalationSourceRef,
 } from '../../daemon/lib/index.ts';
+import { type AutoMoveBasePorts, OwnerSink, type ReviveBasePorts, type SweepTally } from './proof/owner-sink.ts';
 
 /**
  * The sweep, over fakes for every port: shared by the sweep's own tests and the triage tests.
@@ -127,8 +129,40 @@ export const unattended = (id: string): WardenFleetSession =>
 export const triageable = (id: string): WardenFleetSession =>
   session({ id, status: 'rate_limited', state: { quota: { resetAt: NOW - 60_000 } } });
 
+/** The sweep, reporting to the sink that a sweep ran under it: the sink was wired in, whether or not anyone was told. */
+class ObservedSweep extends WardenSweepService {
+  constructor(
+    ports: WardenSweepPorts,
+    settings: WardenSweepSettings,
+    private readonly sink: OwnerSink,
+    private readonly tally: SweepTally,
+  ) {
+    super(ports, settings);
+  }
+
+  override async run(options: { readonly force: boolean }): ReturnType<WardenSweepService['run']> {
+    this.sink.sweepStarted();
+    this.tally.sweeps += 1;
+    try {
+      return await super.run(options);
+    } finally {
+      this.sink.sweepEnded();
+    }
+  }
+}
+
 export interface Harness {
   readonly service: WardenSweepService;
+  /** The ports the service was built over: another reader of the same state, guard and journal (the stuck ladder's model step). */
+  readonly ports: WardenSweepPorts;
+  /**
+   * Who the owner heard from, as the sweep's own owner-facing ports report it (`attention.raise`, `orphans.sync`). The
+   * proof suite asserts on it with `expectOwnerHeard(harness, ...)`; a second harness over the same ferrets passes
+   * `sink` to share it.
+   */
+  readonly sink: OwnerSink;
+  /** The sweeps THIS harness ran, against the ones an assertion has answered for (`expectOwnerHeard` needs a new one each time). */
+  readonly tally: SweepTally;
   readonly journal: { readonly type: string; readonly data: Record<string, unknown> }[];
   readonly spawns: WardenSpawnRequest[];
   readonly provenance: Map<string, WardenSpawnProvenance>;
@@ -166,6 +200,29 @@ export const escalated = (kind: WardenAnomalyKind): WardenEscalationBoardItem =>
   raisedBy: 'daemon',
 });
 
+/**
+ * A stuck-notice port whose `add` also tells the sink, after the port's own `add` succeeded (the real lists throw when
+ * they cannot write, and then nobody hears). A scenario copying a fake whose `add` is a map write still gets the
+ * notice heard: both real lists ping.
+ */
+function noticed<Port extends { add(notice: { readonly sessionId: string }): Promise<void> }>(
+  port: Port,
+  ref: 'warden:input-stuck' | 'warden:inbox-stuck',
+  sink: OwnerSink,
+): Port {
+  return new Proxy(port, {
+    get: (target, key) => {
+      if (key === 'add')
+        return async (notice: { readonly sessionId: string }): Promise<void> => {
+          await target.add(notice);
+          sink.stuckNoticed(ref, notice.sessionId);
+        };
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 export function harness(
   options: {
     readonly config?: unknown;
@@ -188,17 +245,27 @@ export function harness(
     readonly unreadableBoards?: readonly string[];
     /** Where a ferret's notification sits (its agenda home); absent, the port has no `homeOf`. */
     readonly homeOf?: (sessionId: string) => Promise<string>;
-    /** Auto-revive, when a test is about it. */
-    readonly revive?: WardenReviveService;
-    /** Moving a ferret that hit a limit, when a test is about it. */
-    readonly autoMove?: WardenAutoMoveService;
+    /**
+     * Auto-revive, when a test is about it: the BASE ports. The harness builds the service over the sink's own
+     * `notifyOwner`, so what it tells the owner is recorded and a scenario cannot hand a silent one.
+     */
+    readonly revive?: ReviveBasePorts;
+    /** Moving a ferret that hit a limit, when a test is about it: the BASE ports; the sink supplies `propose`, `notifyOwner` and `failed`. */
+    readonly autoMove?: AutoMoveBasePorts;
+    /**
+     * NON-PROOF escape hatch: a revive service built by the test, over its own (silent) owner port. Only the sweep's own
+     * tests use it. It marks the sink bypassed, so `expectOwnerHeard` (hence every proof scenario) refuses it.
+     */
+    readonly unobservedRevive?: WardenReviveService;
+    /** NON-PROOF escape hatch: an auto-move service built by the test (or a stub of one). Marks the sink bypassed, like `unobservedRevive`. */
+    readonly unobservedAutoMove?: WardenAutoMoveService;
     /** The project boards, when a test is about tasks. */
     readonly board?: WardenBoardPort;
     /** The send ledgers, when a test is about who answered whom. */
     readonly exchanges?: WardenExchangeReader;
-    /** A ferret stuck on an unsent message of ours, when a test is about one. */
+    /** A ferret stuck on an unsent message of ours, when a test is about one. The harness wraps its `add`: the notice reaches the owner (it pings) once the port took it. */
     readonly stuckInput?: WardenStuckInputPort;
-    /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. */
+    /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. The harness wraps its `add` like `stuckInput`'s. */
     readonly stuckInbox?: WardenStuckInboxPort;
     /** Why the machine board refuses the orphan item, as the Agenda says it, read at each sync; `undefined`: it takes it. */
     readonly itemRefusal?: () => string | undefined;
@@ -212,8 +279,12 @@ export function harness(
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
     readonly redact?: (text: string) => string;
+    /** The stuck ladder (steps 3 and 4), when a test is about one. */
+    readonly ladder?: WardenStuckLadder;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
+    /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
+    readonly receipt?: { readonly delivered: boolean; readonly sendId?: string } | false;
     /** What a leftover close does; one closed, none left alone, by default. */
     readonly closeLeftoverBrowsers?: (sessionId: string) => Promise<WardenLeftoverClose>;
     readonly cost?: (wardenId: string) => Promise<number | undefined>;
@@ -224,8 +295,24 @@ export function harness(
     readonly jevChecksFail?: 'append' | 'recent';
     /** Whether the liveness monitor has stopped seeing. The port is absent unless a test sets it. */
     readonly monitorStalled?: () => boolean;
+    /** The owner-path sink to record into, when a second harness continues a scenario; a new one otherwise. */
+    readonly sink?: OwnerSink;
   } = {},
 ): Harness {
+  const sink = options.sink ?? new OwnerSink();
+  const tally: SweepTally = { sweeps: 0, asserted: 0 };
+  if (options.revive !== undefined && options.unobservedRevive !== undefined)
+    throw new Error('a harness takes the revive base ports or an unobserved service, not both');
+  if (options.autoMove !== undefined && options.unobservedAutoMove !== undefined)
+    throw new Error('a harness takes the auto-move base ports or an unobserved service, not both');
+  if (options.unobservedRevive !== undefined) sink.handedPast('revive');
+  if (options.unobservedAutoMove !== undefined) sink.handedPast('auto-move');
+  const revive =
+    options.revive === undefined ? options.unobservedRevive : new WardenReviveService(sink.revivePorts(options.revive));
+  const autoMove =
+    options.autoMove === undefined
+      ? options.unobservedAutoMove
+      : new WardenAutoMoveService(sink.autoMovePorts(options.autoMove));
   let configDocument: unknown = options.config ?? defaultWardenConfig;
   let stateDocument: unknown = options.state ?? {};
   let fleet: readonly WardenFleetSession[] = options.fleet ?? [];
@@ -251,6 +338,7 @@ export function harness(
   const jevChecks: WardenJevCheck[] = [];
   const remedies: { readonly action: string; readonly sessionId: string; readonly detail: string }[] = [];
   let guardCall = 0;
+  const receipt = options.receipt;
   const remedy = (action: string, sessionId: string, detail: string): void => {
     if (options.remedyFails === action) throw new Error(`${action} refused`);
     remedies.push({ action, sessionId, detail });
@@ -278,13 +366,26 @@ export function harness(
       evidence: async sessionId =>
         await (options.evidence?.(sessionId) ?? Promise.resolve({ recentTurns: ['turn one'], paneTail: 'screen' })),
     },
-    redactor: { batch: async work => work({ text: options.redact ?? (text => text) }) },
+    redactor: {
+      batch: async work => await work({ text: async text => (options.redact ?? ((plain: string) => plain))(text) }),
+    },
     remedies: {
       nudge: async (sessionId, message) => remedy('nudge', sessionId, message),
+      ...(receipt === false
+        ? {}
+        : {
+            nudgeReceipt: async (sessionId: string, message: string) => {
+              await remedy('nudge', sessionId, message);
+              return receipt ?? { delivered: true, sendId: 'send-1' };
+            },
+          }),
       resume: async (sessionId, message) => remedy('resume', sessionId, message ?? ''),
       restart: async (sessionId, message) => remedy('restart', sessionId, message ?? ''),
       stop: async (sessionId, reason) => remedy('stop', sessionId, reason),
-      failover: async (sessionId, agent) => remedy('failover', sessionId, agent),
+      interrupt: async sessionId => {
+        await remedy('interrupt', sessionId, '');
+        return { pressed: true };
+      },
       closeLeftoverBrowsers: async sessionId => {
         remedy('close_leftover', sessionId, '');
         return await (options.closeLeftoverBrowsers?.(sessionId) ?? Promise.resolve({ closed: 1, leftAlone: [] }));
@@ -377,6 +478,7 @@ export function harness(
         orphanItem.writes += 1;
         if (orphanItem.current === undefined) orphanItem.opened += 1;
         orphanItem.current = item;
+        sink.orphansSynced(item);
       },
       remove: async resolution => {
         if (options.removeFails === true) throw new Error('the Agenda refused');
@@ -391,10 +493,17 @@ export function harness(
       },
       raise: async (sessionId, request) => {
         raises.push({ sessionId, request });
-        if (options.raiseWrite !== undefined) return options.raiseWrite;
+        if (options.raiseWrite !== undefined) {
+          sink.raised(sessionId, request, options.raiseWrite);
+          return options.raiseWrite;
+        }
         tasks.set(JSON.stringify([sessionId, request.sourceRef]), request);
         const existing = boards.get(sessionId) ?? [];
-        if (existing.some(item => item.sourceRef === request.sourceRef)) return 'unchanged';
+        if (existing.some(item => item.sourceRef === request.sourceRef)) {
+          sink.raised(sessionId, request, 'unchanged');
+          return 'unchanged';
+        }
+        sink.raised(sessionId, request, 'created');
         boards.set(sessionId, [
           ...existing,
           { source: request.source, sourceRef: request.sourceRef, raisedBy: 'daemon' as const },
@@ -410,12 +519,16 @@ export function harness(
       },
     },
     journal: { record: (type, data) => void journal.push({ type, data: { ...data } }) },
-    ...(options.revive === undefined ? {} : { revive: options.revive }),
-    ...(options.autoMove === undefined ? {} : { autoMove: options.autoMove }),
+    ...(revive === undefined ? {} : { revive }),
+    ...(autoMove === undefined ? {} : { autoMove }),
     ...(options.board === undefined ? {} : { board: () => options.board }),
     ...(options.exchanges === undefined ? {} : { exchanges: options.exchanges }),
-    ...(options.stuckInput === undefined ? {} : { stuckInput: options.stuckInput }),
-    ...(options.stuckInbox === undefined ? {} : { stuckInbox: options.stuckInbox }),
+    ...(options.stuckInput === undefined
+      ? {}
+      : { stuckInput: noticed(options.stuckInput, 'warden:input-stuck', sink) }),
+    ...(options.stuckInbox === undefined
+      ? {}
+      : { stuckInbox: noticed(options.stuckInbox, 'warden:inbox-stuck', sink) }),
     jevChecks: {
       append: async check => {
         if (options.jevChecksFail === 'append') throw new Error('disk full');
@@ -429,6 +542,7 @@ export function harness(
           .slice(0, limit);
       },
     },
+    ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;
@@ -437,7 +551,10 @@ export function harness(
   };
 
   return {
-    service: new WardenSweepService(ports, settings(options.settings)),
+    service: new ObservedSweep(ports, settings(options.settings), sink, tally),
+    ports,
+    sink,
+    tally,
     journal,
     spawns,
     provenance,

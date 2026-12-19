@@ -13,23 +13,29 @@ import { DEVICE_NOT_ACCEPTED_SENTENCE } from '../../shell-pairing.ts';
 export interface DeviceRefusedNoticeProps {
   /** The machine's name as this browser shows it. */
   readonly machineName: string;
+  /** A replacement is a different recovery from a revoked or idle-expired browser. */
+  readonly reason?: 'replaced' | 'refused' | 'unreachable';
   /** Opens the pairing step of the setup guide. */
   readonly onPairAgain: () => void;
 }
 
-export function DeviceRefusedNotice({ machineName, onPairAgain }: DeviceRefusedNoticeProps) {
+export function DeviceRefusedNotice({ machineName, reason, onPairAgain }: DeviceRefusedNoticeProps) {
   return (
     <section
       aria-labelledby="fy-device-refused-title"
       data-device-refused=""
-      className="mx-auto mt-6 flex w-full max-w-[680px] min-w-0 flex-col items-start gap-2 rounded-control border border-border-strong bg-surface-2 px-3 py-3"
+      className="mx-auto mt-6 flex w-full max-w-[680px] min-w-0 flex-col items-start gap-2 rounded-panel border border-border-strong bg-surface-2 px-panel py-3"
     >
       <h2 id="fy-device-refused-title" className="m-0 flex items-center gap-1 text-ui font-semibold text-fg">
         <KeyRound size={16} className="shrink-0 text-warn" aria-hidden="true" />
         {machineName}
       </h2>
       <p role="alert" className="m-0 text-cell leading-base text-fg">
-        {DEVICE_NOT_ACCEPTED_SENTENCE}
+        {reason === 'replaced'
+          ? 'Ferretry on this machine was reinstalled or replaced. Pair this browser with it again.'
+          : reason === 'unreachable'
+            ? 'This browser has not been able to reach this machine for a while. If Ferretry was reinstalled there, pair this browser with it again.'
+            : DEVICE_NOT_ACCEPTED_SENTENCE}
       </p>
       <button
         type="button"

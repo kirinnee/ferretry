@@ -1,0 +1,17 @@
+  https://github.com/example/project/pull/1 merged: one Sign in page for every
+  ticked AI tool.
+
+● Login reached its time limit · Please run /login
+
+❯ Liveness check: no output, screen change or subprocess activity has been seen
+  for several minutes. If you are alive, continue the task now and post a
+  short status.
+
+● Login reached its time limit · Please run /login
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  👤 dev │ 🤖 Sonnet 5.5 │ 📂 project       Not logged in · run /login
+  ⏱ 1s │ 📊 10% (101k/1M) │ 💰 $0.30
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

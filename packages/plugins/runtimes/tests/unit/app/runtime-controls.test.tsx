@@ -29,7 +29,7 @@ const view = (overrides: ViewOverrides = {}): RuntimeSessionView => ({
 });
 
 const claudeCatalog: RuntimeModelCatalog = {
-  harness: 'claude-code',
+  harness: 'claude',
   source: 'wrapper-inventory',
   choices: [
     { value: 'claude-opus-5', label: 'Opus 5', description: 'The big one', isDefault: true, reasoningEfforts: [] },
@@ -180,7 +180,7 @@ describe('RuntimeModelChoices', () => {
     await screen.unmount();
   });
 
-  test('renders a real list, marks current and default, and hides a redundant value line', async () => {
+  test('renders a real list, marks current and default, and keeps a raw id as the tooltip only', async () => {
     const chosen: string[] = [];
     const screen = await mount(
       <RuntimeModelChoices
@@ -202,14 +202,17 @@ describe('RuntimeModelChoices', () => {
     const current = byLabel(screen.container, 'Switch model in place to claude-sonnet-5, current');
     expect(current.getAttribute('aria-checked')).toBe('true');
     expect(current.getAttribute('role')).toBe('menuitemradio');
-    // label === value, so the mono second line is suppressed.
+    // label === value, so there is no second name to show.
     expect(current.querySelectorAll('.mono').length).toBe(0);
 
     const pending = byLabel(screen.container, 'Switch model in place to Opus 5');
     expect(pending.getAttribute('aria-busy')).toBe('true');
     expect(pending.textContent).toContain('Default');
     expect(pending.textContent).toContain('The big one');
-    expect(must(pending.querySelector('.mono'), 'the value line').textContent).toBe('claude-opus-5');
+    // The raw id is on demand: never drawn beside the name, but in the row's tooltip.
+    expect(pending.querySelectorAll('.mono').length).toBe(0);
+    expect(pending.textContent).not.toContain('claude-opus-5');
+    expect(pending.getAttribute('title')).toContain('claude-opus-5');
 
     await click(current);
     expect(chosen).toEqual(['claude-sonnet-5']);
@@ -369,7 +372,7 @@ describe('RuntimeModelControls', () => {
     expect(sent[0]!.sessionId).toBe('s-1');
     expect(sent[0]!.command).toEqual({ action: 'model', model: 'claude-opus-5' });
     expect(sent[0]!.requestId).toMatch(/^req-\d+$/);
-    expect(screen.container.textContent).toContain('The model chip updates when Claude confirms the switch');
+    expect(screen.container.textContent).toContain('The bar names it as sent');
     await screen.unmount();
   });
 
@@ -468,7 +471,7 @@ describe('RuntimeModelControls', () => {
   test('discards a catalog whose harness does not match the session', async () => {
     const screen = await mount(<RuntimeModelControls {...props({ catalogs: resolved(codexCatalog) })} />);
     expect(must(screen.container.querySelector('[role="alert"]'), 'the mismatch alert').textContent).toContain(
-      'codex model catalog for a claude-code session',
+      'belongs to another assistant, not Claude Code',
     );
     await screen.unmount();
   });
@@ -899,7 +902,9 @@ describe('popover presentation', () => {
   test('the Claude effort popover checks the level in force and says it persists in one line', async () => {
     const screen = await mount(<RuntimeEffortControls {...base} claudeEffort="high" />);
     expect(screen.container.querySelector('h3')).toBeNull();
-    expect(screen.container.textContent).toContain('Also saved as this account’s default for new sessions.');
+    expect(screen.container.textContent).toContain(
+      'The thinking level is also saved as this account’s default for new sessions.',
+    );
     expect(screen.container.textContent).not.toContain('Claude does not echo the level back');
     expect(byLabel(screen.container, 'Set reasoning effort to high').getAttribute('aria-checked')).toBe('true');
     expect(byLabel(screen.container, 'Set reasoning effort to low').getAttribute('aria-checked')).toBe('false');
@@ -925,7 +930,7 @@ describe('popover presentation', () => {
 
 /** A GLM login's catalog (docs/model-catalog.md): tiers, a context window, efforts per model, no custom ids. */
 const glmCatalog: RuntimeModelCatalog = {
-  harness: 'claude-code',
+  harness: 'claude',
   source: 'wrapper-inventory',
   catalog: { id: 'zai', label: 'GLM / Z.ai', customIds: false },
   choices: [

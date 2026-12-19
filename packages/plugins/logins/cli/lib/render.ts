@@ -1,4 +1,3 @@
-import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import type {
   LoginBudget,
   LoginBudgetPeriodView,
@@ -12,8 +11,13 @@ import type {
   ProviderPresetCatalog,
   ProviderPresetView,
 } from '../../contract/index.ts';
-
-const HARNESS_LABEL: Record<HarnessKey, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+import {
+  harnessHalf,
+  harnessName,
+  harnessWords,
+  type SupportedHarnessKey,
+  supportedHarnessKeys,
+} from '../../contract/harness-words.ts';
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 const indent = (lines: readonly string[], depth = 1): string[] => lines.map(line => `${'  '.repeat(depth)}${line}`);
@@ -113,10 +117,21 @@ function environmentLines(login: LoginView): string[] {
 }
 
 /** One login as a row and the facts under it. */
+/** "Used by: a, b", or — when Runtimes made one from this login itself — "Used by 1 runtime (made automatically): ds". */
+function usedByLine(login: LoginView): string {
+  const auto = new Set(login.usedByDerived ?? []);
+  if (login.usedBy.length === 0 || !login.usedBy.some(name => auto.has(name)))
+    return `Used by: ${listOrNone(login.usedBy, 'no runtime yet')}`;
+  const all = login.usedBy.every(name => auto.has(name));
+  const count = `${String(login.usedBy.length)} runtime${login.usedBy.length === 1 ? '' : 's'}`;
+  const names = login.usedBy.map(name => (!all && auto.has(name) ? `${name} (made automatically)` : name));
+  return `Used by ${count}${all ? ' (made automatically)' : ''}: ${names.join(', ')}`;
+}
+
 export function renderLoginRow(login: LoginView, binaryName: string): string[] {
   const who = [login.email, login.label].filter(Boolean).join(' · ');
   const off = disabledWords(login.disabled);
-  const head = `${login.id}  ${HARNESS_LABEL[login.harness]}${who ? `  ${who}` : ''}  — ${off ?? login.status.label}`;
+  const head = `${login.id}  ${harnessName(login.harness)}${who ? `  ${who}` : ''}  — ${off ?? login.status.label}`;
   return [
     head,
     ...indent([
@@ -124,7 +139,7 @@ export function renderLoginRow(login: LoginView, binaryName: string): string[] {
       login.status.explanation,
       `Usage: ${window('5-hour', login.usage.fiveHour)} · ${window('weekly', login.usage.weekly)}`,
       ...budgetLines(login.budget, binaryName),
-      `Used by: ${listOrNone(login.usedBy, 'no runtime yet')}`,
+      usedByLine(login),
       `Login: ${whereKept(login)}`,
       ...environmentLines(login),
       ...(login.needsLabel ? ['Another login has the same email: give one a label to tell them apart.'] : []),
@@ -135,7 +150,7 @@ export function renderLoginRow(login: LoginView, binaryName: string): string[] {
 /** The Sign-ins tab in a terminal. */
 export function renderLoginList(list: LoginList, binaryName: string): string {
   if (list.logins.length === 0) {
-    return `No logins on ${list.machine} yet. Add one with \`${binaryName} login add claude\` (or codex).`;
+    return `No logins on ${list.machine} yet. Add one with \`${binaryName} login add <tool-or-provider>\` (tools: \`${binaryName} runtime scan\`, providers: \`${binaryName} login presets\`).`;
   }
   const lines = [`Logins on ${list.machine}:`, ''];
   for (const login of list.logins) lines.push(...renderLoginRow(login, binaryName), '');
@@ -146,29 +161,32 @@ export function renderLoginList(list: LoginList, binaryName: string): string {
   return lines.join('\n').trimEnd();
 }
 
-/** The harnesses a preset is offered for, Claude Code first. */
-const offeredHarnesses = (preset: ProviderPresetView): readonly HarnessKey[] =>
-  (['claude-code', 'codex'] as const).filter(harness =>
-    preset.halves.some(half => half.harness === harness && half.offered.available),
-  );
+/** The tools a preset is offered for: Claude Code and Codex first, then any other tool that spends it (GitHub Copilot). */
+const offeredHarnesses = (preset: ProviderPresetView): readonly string[] => {
+  const offered = preset.halves.filter(half => half.offered.available).map(half => half.harness);
+  const known = supportedHarnessKeys().filter(harness => offered.includes(harness));
+  return [...known, ...offered.filter(harness => !known.includes(harness as SupportedHarnessKey))];
+};
 
-const SCOPE_WORD: Record<HarnessKey, string> = { 'claude-code': 'Claude', codex: 'Codex' };
+/** The short name a scope chip says: "Claude". */
+const scopeWord = (harness: string): string =>
+  harnessWords(harness)?.short ?? `${harness.charAt(0).toUpperCase()}${harness.slice(1)}`;
 
 /** The scope chip `login presets` shows: "Claude + Codex", "Claude only", "Codex only", or "not offered". */
 function presetScopeChip(preset: ProviderPresetView): string {
   const offered = offeredHarnesses(preset);
-  if (offered.length === 2) return `${SCOPE_WORD['claude-code']} + ${SCOPE_WORD.codex}`;
+  if (offered.length > 1) return offered.map(scopeWord).join(' + ');
   const [only] = offered;
-  return only === undefined ? 'not offered' : `${SCOPE_WORD[only]} only`;
+  return only === undefined ? 'not offered' : `${scopeWord(only)} only`;
 }
 
 /** The provider presets, one line each, grouped by tool, with why a hidden one is not offered. */
 export function renderPresetList(catalog: ProviderPresetCatalog, binaryName: string): string {
   const lines: string[] = [];
-  for (const harness of ['claude-code', 'codex'] as const) {
+  for (const harness of supportedHarnessKeys()) {
     const presets = catalog.presets.filter(preset => preset.harness === harness);
     if (presets.length === 0) continue;
-    lines.push(`${HARNESS_LABEL[harness]}:`);
+    lines.push(`${harnessName(harness)}:`);
     for (const preset of presets) {
       const test = preset.test.available
         ? `test: ${preset.test.spends === 'nothing' ? 'free' : 'one token'}`
@@ -219,10 +237,10 @@ export function renderModelCatalogs(view: ModelCatalogsView): string {
       '',
       `${catalog.id} — ${catalog.label} (${catalog.origin}, verified ${catalog.verified}${catalog.customIds ? ', takes any id' : ''})`,
     );
-    for (const harness of ['claude-code', 'codex'] as const) {
-      const models = harness === 'codex' ? catalog.codex : catalog.claude;
+    for (const harness of supportedHarnessKeys()) {
+      const models = catalog[harnessHalf(harness)];
       if (models === undefined) continue;
-      lines.push(`  ${HARNESS_LABEL[harness]}:`, ...models.map(modelLine));
+      lines.push(`  ${harnessName(harness)}:`, ...models.map(modelLine));
     }
   }
   return lines.join('\n');

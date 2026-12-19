@@ -35,14 +35,17 @@ export interface WorkDocument {
   readonly fields: readonly WorkDocumentField[];
 }
 
-/** Masks known secret values in one text. The redactor's scrub, for the duration of one indexing batch. */
-export type ScrubText = (text: string) => string;
+/** Masks known secret values in one text, sliced by work so a large text never holds the thread. The redactor's scrub, for one batch. */
+export type ScrubText = (text: string) => Promise<string>;
+
+/** The same mask, synchronous: what shaping a document needs once every text in it is already masked. */
+type MaskedText = (text: string) => string;
 
 export const cardKey = (id: string): string => `card:${id}`;
 export const askKey = (id: string): string => `ask:${id}`;
 
 /** Fields in a fixed order, empties dropped, every text scrubbed. */
-const fieldsOf = (scrub: ScrubText, pairs: RawWork['fields']) =>
+const fieldsOf = (scrub: MaskedText, pairs: RawWork['fields']) =>
   pairs.flatMap(([field, text]): WorkDocumentField[] => {
     const trimmed = text?.trim() ?? '';
     return trimmed.length === 0 ? [] : [{ field, text: scrub(trimmed) }];
@@ -53,11 +56,32 @@ export const instantMs = (at: string): number => {
   return Number.isFinite(ms) ? ms : 0;
 };
 
-/** A piece of work as a document: the title and every field scrubbed. */
-export const workDocument = (raw: RawWork, scrub: ScrubText): WorkDocument => ({
+/** A piece of work as a document: the title and every field passed through `scrub` (the shape of it, with the masking done). */
+export const workDocument = (raw: RawWork, scrub: MaskedText): WorkDocument => ({
   key: raw.key,
   kind: raw.kind,
   updatedAtMs: raw.updatedAtMs,
   identity: { ...raw.identity, title: scrub(raw.identity.title) } as WorkIdentity,
   fields: fieldsOf(scrub, raw.fields),
 });
+
+/**
+ * {@link workDocument} with every text masked by the sliced scrub first. A field can be large (a task's ask with its
+ * clarifications, an ask's reply history: up to hundreds of KiB), so each text is masked in turn, the event loop handed a
+ * turn between slices, and the document is then shaped from the masked texts. A text that was not masked throws; the raw
+ * text is never the fallback.
+ */
+export async function scrubbedWorkDocument(raw: RawWork, scrub: ScrubText): Promise<WorkDocument> {
+  const texts = new Set<string>([raw.identity.title]);
+  for (const [, text] of raw.fields) {
+    const trimmed = text?.trim() ?? '';
+    if (trimmed.length > 0) texts.add(trimmed);
+  }
+  const masked = new Map<string, string>();
+  for (const text of texts) masked.set(text, await scrub(text));
+  return workDocument(raw, text => {
+    const found = masked.get(text);
+    if (found === undefined) throw new Error('a text reached the index without being masked');
+    return found;
+  });
+}

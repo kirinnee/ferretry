@@ -94,9 +94,9 @@ const rig = (options: RigOptions = {}) => {
       },
     },
     surface: {
-      snapshot: async () => {
+      around: async id => {
         if (options.surfaceFails === true) throw new Error('the board is unreadable');
-        return await service.snapshot();
+        return await service.snapshotAround(id);
       },
       note: async () => undefined,
       machineId: () => 'm',

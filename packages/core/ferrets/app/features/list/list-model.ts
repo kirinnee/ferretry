@@ -67,9 +67,18 @@ export const isStopped = (ferret: FerretSummary): boolean => statusMark(ferret).
 /** The kind a ferret is: its recorded mode, and an agent when the record names none (as the daemon reads it). */
 const modeOf = (ferret: FerretSummary): 'auto' | 'interactive' => ferret.mode ?? 'auto';
 
-/** Whether the ferret is the kind a segment asks for. */
+/**
+ * Whether the ferret is the owner's — the "Mine" segment: one a person started. The New ferret form starts an `auto`
+ * ferret by default, so a ferret the owner made from the browser is autonomous yet theirs; the record's `birth` says
+ * who first started it. A record that names no birth falls back to its mode (one a person drives is theirs). A start by
+ * an agent or the daemon is never the owner's, so every ferret is exactly Mine or an agent's.
+ */
+const isMine = (ferret: FerretSummary): boolean =>
+  ferret.birth === undefined ? modeOf(ferret) === 'interactive' : ferret.birth === 'person';
+
+/** Whether the ferret is the kind a segment asks for. Mine and Agents split the ferrets by who started them: no overlap. */
 export const matchesMode = (ferret: FerretSummary, mode: ModeFilter): boolean =>
-  mode === 'all' || modeOf(ferret) === mode;
+  mode === 'all' || (mode === 'interactive') === isMine(ferret);
 
 /**
  * Which ferrets the list draws before the kind is chosen: everything live, the stopped ones only when ticked, a pinned
@@ -126,13 +135,30 @@ export const listTallies = (
   return {
     counts: {
       all: listed.length,
-      auto: listed.filter(ferret => modeOf(ferret) === 'auto').length,
-      interactive: listed.filter(ferret => modeOf(ferret) === 'interactive').length,
+      auto: listed.filter(ferret => !isMine(ferret)).length,
+      interactive: listed.filter(isMine).length,
     },
     hiddenStopped: ferrets.filter(
       ferret => !listedBeforeMode(ferret, filter, keep, needing) && matchesMode(ferret, filter.mode),
     ).length,
   };
+};
+
+/**
+ * The filter the list draws with. A device that CHOSE a kind keeps it. A device that never did opens on Mine, unless Mine
+ * is empty and other ferrets are listed: then it opens on All, so a new phone never greets the owner with "No ferrets of
+ * yours" while the machine is full of agent-born ones. Nothing is written: the first tap on a segment is the choice.
+ */
+export const openingFilter = (
+  chosen: ModeFilter | null | undefined,
+  showStopped: boolean,
+  ferrets: readonly FerretSummary[],
+  keep?: (ferret: FerretSummary) => boolean,
+  needing?: NeedingYou,
+): FerretListFilter => {
+  if (chosen !== null && chosen !== undefined) return { mode: chosen, showStopped };
+  const { counts } = listTallies(ferrets, { ...DEFAULT_LIST_FILTER, showStopped }, keep, needing);
+  return { mode: counts.interactive === 0 && counts.all > 0 ? 'all' : DEFAULT_LIST_FILTER.mode, showStopped };
 };
 
 /** One folder's ferrets. */
@@ -272,10 +298,14 @@ export const openByDefault = (
 
 /** The kind segments in the order they are drawn (Mine first: what a new device opens on), in the reader's words. */
 export const MODE_SEGMENTS: readonly { readonly mode: ModeFilter; readonly label: string; readonly hint: string }[] = [
-  { mode: 'interactive', label: 'Mine', hint: 'Mine — the ferrets you drive yourself' },
+  { mode: 'interactive', label: 'Mine', hint: 'Mine — the ferrets you started or drive yourself' },
   { mode: 'all', label: 'All', hint: 'Every ferret' },
   { mode: 'auto', label: 'Agents', hint: 'Agents — autonomous ferrets that work unattended' },
 ];
+
+/** How many ferrets the list would draw under All, when a narrower kind is chosen and draws none: the "Show all N" offer. */
+export const showAllOffer = (filter: FerretListFilter, view: ListTallies): number =>
+  filter.mode !== 'all' && view.counts[filter.mode] === 0 ? view.counts.all : 0;
 
 /** What an empty list says: which kind found nothing, and how many stopped ferrets the tick would add. */
 export const emptyMessage = (filter: FerretListFilter, hiddenStopped: number): string => {

@@ -33,14 +33,23 @@
  * the catalog is read through the store of the daemon the picker is mounted for (`lib/runtime-models.ts`).
  */
 
-import { Check, LoaderCircle, Terminal } from 'lucide-react';
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'react';
+import { Check, Terminal } from 'lucide-react';
+import {
+  createContext,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   type RuntimeModelCatalog,
   type RuntimeModelChoice,
+  requireRuntimeModelCatalogHarness,
   runtimeModelCatalogErrorMessage,
 } from '../lib/runtime-models.ts';
-import { CUSTOM_MODEL_ID, contextWords, groupByTier, Loading } from '@ferretry/app/ui';
+import { ActionButton, contextWords, CUSTOM_MODEL_ID, groupByTier, Loading, Spinner } from '@ferretry/app/ui';
+import { harnessWords, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
 import { callFailure } from '../lib/client.ts';
 import type { RuntimeControlApi, RuntimeControlCommand } from '../lib/runtime-switch.ts';
 import {
@@ -154,6 +163,8 @@ export const codexPickerFallbackNeeded = (
  */
 interface RuntimeSwitchCallbacks extends Partial<Omit<RuntimeSwitchLifecycle, 'onClose' | 'open'>> {
   readonly onClose: RuntimeSwitchLifecycle['onClose'];
+  /** A model command was accepted (and, for Codex, its level): the host names it on its chip. Not an observation. */
+  readonly onModelSent?: (model: string, effort?: string) => void;
 }
 
 interface RuntimeControlBase extends RuntimeSwitchCallbacks {
@@ -205,9 +216,7 @@ function useRuntimeModelCatalog(
       .load(sessionId)
       .then(value => {
         if (cancelled) return;
-        if (value.harness !== expectedHarness)
-          throw new Error(`daemon returned a ${value.harness} model catalog for a ${expectedHarness} session`);
-        setCatalog(value);
+        setCatalog(requireRuntimeModelCatalogHarness(value, expectedHarness));
         setLoadedFor(requestKey);
       })
       .catch(reason => {
@@ -239,6 +248,7 @@ export function RuntimeModelControls({
   catalogs,
   newRequestId = defaultRequestId,
   onClose,
+  onModelSent,
   onSwitchFailed,
   onSwitchSubmitted,
   onOpenTerminal,
@@ -250,10 +260,13 @@ export function RuntimeModelControls({
   const { config, state } = view;
   const terminal = TERMINAL_STATUSES.has(state.status);
   const promptRefused = isPromptKnownBusy(state);
+  // The picker is the harness's own: a harness Runtimes has no behaviour for has none, and is never given Claude's.
+  const picker = harnessWords(config.harness)?.picker;
+  const twoStep = picker === 'two-step';
   const { catalog, error: catalogError } = useRuntimeModelCatalog(
     catalogs,
     config.id,
-    open && canControl && !terminal,
+    open && canControl && !terminal && picker !== undefined,
     config.harness,
   );
   const [selectedCodexModel, setSelectedCodexModel] = useState<RuntimeModelChoice | null>(null);
@@ -278,7 +291,7 @@ export function RuntimeModelControls({
   }, [open]);
 
   const codexPickerFallback =
-    config.harness === 'codex' && codexPickerFallbackNeeded(catalog, catalogError, selectedCodexModel ?? undefined);
+    twoStep && codexPickerFallbackNeeded(catalog, catalogError, selectedCodexModel ?? undefined);
 
   async function runModelCommand(model?: string, effort?: string) {
     if (!canControl || terminal || promptRefused || submitting) return;
@@ -293,13 +306,14 @@ export function RuntimeModelControls({
         { action: 'model', ...(model ? { model } : {}), ...(effort ? { effort } : {}) },
         newRequestId(),
       );
-      if (config.harness === 'codex' && !model) {
+      if (twoStep && !model) {
         if (onOpenTerminal?.()) {
           onClose();
           return;
         }
         setNotice('Codex opened its native picker in Terminal. No switch is claimed until Codex reports one.');
-      } else if (config.harness === 'codex') {
+      } else if (twoStep) {
+        if (model) onModelSent?.(model, effort);
         setSelectedCodexModel(null);
         setNotice(
           effort
@@ -307,7 +321,8 @@ export function RuntimeModelControls({
             : `Codex confirmed ${model} from its runtime settings.`,
         );
       } else {
-        setNotice('Model command sent. The model chip updates when Claude confirms the switch.');
+        if (model) onModelSent?.(model, effort);
+        setNotice('Model command sent. The bar names it as sent; Claude does not echo the model back.');
       }
     } catch (cause) {
       if (targeted) onSwitchFailed?.();
@@ -318,6 +333,7 @@ export function RuntimeModelControls({
   }
 
   const title = 'Switch model in place';
+  if (picker === undefined) return <UnusableHarness harness={config.harness} title={title} />;
   if (terminal) {
     return (
       <div className="border-border-soft border-t pt-3">
@@ -379,11 +395,11 @@ export function RuntimeModelControls({
           error={catalogError}
           harness={config.harness}
           onChoose={choice => {
-            if (config.harness === 'codex' && choice.reasoningEfforts.length > 0) setSelectedCodexModel(choice);
+            if (twoStep && choice.reasoningEfforts.length > 0) setSelectedCodexModel(choice);
             else void runModelCommand(choice.value);
           }}
           onCustom={
-            config.harness === 'claude-code' && catalog?.catalog?.customIds === true
+            picker === 'allowlist' && catalog?.catalog?.customIds === true
               ? model => void runModelCommand(model)
               : undefined
           }
@@ -395,7 +411,7 @@ export function RuntimeModelControls({
       {codexPickerFallback ? (
         <NativePickerButton
           disabled={submitting || promptRefused}
-          onClick={() => void runModelCommand()}
+          onAction={() => runModelCommand()}
           submitting={submitting}
         />
       ) : null}
@@ -405,30 +421,39 @@ export function RuntimeModelControls({
   );
 }
 
+/** What a running ferret on a harness Runtimes has no behaviour for shows in place of a picker: the one sentence, no controls. */
+function UnusableHarness({ harness, title }: { readonly harness: string; readonly title: string }) {
+  return (
+    <div className="border-border-soft border-t pt-3" data-harness-unusable={harness}>
+      <h3 className="m-0 font-semibold text-fg text-ui">{title}</h3>
+      <p className="mt-1 text-meta text-muted leading-base" role="status">
+        {unsupportedHarnessSentence(harness)}
+      </p>
+    </div>
+  );
+}
+
 /** The shared Codex escape hatch, so both sheets offer it identically. */
 function NativePickerButton({
   disabled,
-  onClick,
+  onAction,
   submitting,
 }: {
   readonly disabled: boolean;
-  readonly onClick: () => void;
+  readonly onAction: () => Promise<void>;
   readonly submitting: boolean;
 }) {
   return (
-    <button
+    <ActionButton
       className="kt-btn !h-auto !justify-between !whitespace-normal !text-left mt-3 flex min-h-[44px] w-full min-w-[44px] items-center gap-sm py-2"
-      disabled={disabled}
-      onClick={onClick}
+      disabled={disabled || submitting}
+      onAction={onAction}
+      busyLabel="Opening native picker…"
+      icon={<Terminal aria-hidden="true" className="shrink-0" size={15} />}
       type="button"
     >
-      <span>{submitting ? 'Opening native picker…' : 'Use native picker in Terminal'}</span>
-      {submitting ? (
-        <LoaderCircle aria-hidden="true" className="shrink-0 animate-spin" size={15} />
-      ) : (
-        <Terminal aria-hidden="true" className="shrink-0" size={15} />
-      )}
-    </button>
+      Use native picker in Terminal
+    </ActionButton>
   );
 }
 
@@ -443,7 +468,7 @@ function RuntimeOutcome({ failure, notice }: { readonly failure: string | null; 
       ) : null}
       {failure ? (
         <p
-          className="mt-2 rounded-control border border-err-border bg-surface-2 p-3 text-err text-ui leading-base"
+          className="mt-2 rounded-panel border border-err-border bg-surface-2 p-panel text-err text-ui leading-base"
           role="alert"
         >
           {failure}
@@ -475,12 +500,14 @@ export interface RuntimeChoiceItem {
   readonly pending?: boolean;
   /** A short tag beside the name, such as `Default`. */
   readonly badge?: string;
-  /** The raw value, when it differs from the name a reader is shown. */
+  /** The raw value, when it differs from the name a reader is shown: the row's tooltip, never drawn. */
   readonly detail?: string;
   /** The catalog's own one-line description, when it has one. */
   readonly description?: string;
   /** The heading of the group it is listed under (a model catalog's tier); items of one group are adjacent. */
   readonly group?: string;
+  /** Not choosable now, whatever the rest of the list is doing; its `description` says why. */
+  readonly disabled?: boolean;
   readonly onSelect: () => void;
 }
 
@@ -506,6 +533,13 @@ export interface RuntimeChoiceMenuProps {
 const MENU_ITEM = '[role="menuitemradio"]:not(:disabled)';
 
 /**
+ * Whether a list may take focus when it appears. A host that draws several lists at once (the composer's popover holds
+ * model, reasoning and speed) says which one the reader asked for, so a list that finishes loading later does not pull
+ * focus away from it. Everywhere else a list takes focus on the value in force, as it always has.
+ */
+export const RuntimeMenuFocusContext = createContext(true);
+
+/**
  * The single-choice list both pickers draw, in both shells.
  *
  * A `menu` of `menuitemradio`s rather than a radiogroup, because choosing here is
@@ -521,12 +555,14 @@ const MENU_ITEM = '[role="menuitemradio"]:not(:disabled)';
 export function RuntimeChoiceMenu({ ariaLabel, items, disabled, presentation = 'sheet' }: RuntimeChoiceMenuProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const initial = items.find(item => item.checked)?.key ?? items[0]?.key;
+  const mayFocus = useContext(RuntimeMenuFocusContext);
   const [activeKey, setActiveKey] = useState(initial);
   const stop = items.some(item => item.key === activeKey) ? activeKey : initial;
 
   // Land on the value in force when the list first appears.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on first appearance only
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+    if (mayFocus) listRef.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
   }, []);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -579,13 +615,13 @@ export function RuntimeChoiceMenu({ ariaLabel, items, disabled, presentation = '
             aria-checked={item.checked}
             aria-label={item.ariaLabel}
             className={cn('kt-menu-item', dense ? '[--menu-item-py:4px]' : '[--menu-item-py:6px] [--menu-item-h:44px]')}
-            disabled={disabled}
+            disabled={disabled || item.disabled === true}
             key={item.key}
             onClick={item.onSelect}
             onFocus={() => setActiveKey(item.key)}
             role="menuitemradio"
             tabIndex={item.key === stop ? 0 : -1}
-            title={item.description}
+            title={[item.description, item.detail].filter(Boolean).join(' · ') || undefined}
             type="button"
           >
             <span aria-hidden="true" className="flex w-4 shrink-0 justify-center text-accent">
@@ -595,15 +631,12 @@ export function RuntimeChoiceMenu({ ariaLabel, items, disabled, presentation = '
               <span className="flex min-w-0 items-center gap-sm">
                 <span className="truncate font-semibold text-ui">{item.label}</span>
                 {item.badge ? <span className="kt-label shrink-0">{item.badge}</span> : null}
-                {item.detail ? (
-                  <span className="mono ml-auto min-w-0 truncate text-meta text-muted">{item.detail}</span>
-                ) : null}
               </span>
               {item.description ? (
                 <span className="block truncate text-meta text-muted leading-base">{item.description}</span>
               ) : null}
             </span>
-            {item.pending ? <LoaderCircle aria-hidden="true" className="shrink-0 animate-spin" size={15} /> : null}
+            {item.pending ? <Spinner className="shrink-0" size={15} wait /> : null}
           </button>
         ));
         if (group === undefined) return buttons;
@@ -645,6 +678,7 @@ export function RuntimeModelChoices({
   presentation = 'sheet',
   submittingModel,
 }: RuntimeModelChoicesProps) {
+  const picker = harnessWords(harness)?.picker;
   if (error) {
     // In the composer's popover this is a quiet line, said once: a daemon whose runtime discovery is not built yet is
     // a fact about the machine, not an alarm, and the person only sees it by opening the picker.
@@ -660,7 +694,7 @@ export function RuntimeModelChoices({
       );
     return (
       <p
-        className="mt-2 rounded-control border border-err-border bg-surface-2 p-3 text-err text-ui leading-base"
+        className="mt-2 rounded-panel border border-err-border bg-surface-2 p-panel text-err text-ui leading-base"
         role="alert"
       >
         Account-aware model choices are unavailable: {runtimeModelCatalogErrorMessage(error)}
@@ -681,9 +715,11 @@ export function RuntimeModelChoices({
     <div className={presentation === 'popover' ? undefined : 'mt-3'}>
       {presentation === 'popover' ? null : (
         <p aria-live="polite" className="m-0 text-meta text-muted leading-base" role="status">
-          {harness === 'codex'
+          {picker === 'two-step'
             ? 'Live choices from this account’s Codex model catalog. Choose a model, then one of its advertised reasoning levels.'
-            : 'Only this account’s advertised Claude choices are shown. The model chip updates when Claude confirms a switch.'}
+            : picker === 'allowlist'
+              ? 'Only this account’s advertised Claude choices are shown. The model chip updates when Claude confirms a switch.'
+              : unsupportedHarnessSentence(harness)}
         </p>
       )}
       <RuntimeChoiceMenu
@@ -701,6 +737,7 @@ export function RuntimeModelChoices({
               pending: choice.value === submittingModel,
               ...(group.heading === undefined ? {} : { group: group.heading }),
               ...(!current && choice.isDefault ? { badge: 'Default' } : {}),
+              // The raw id is on demand (the row's tooltip), never drawn beside the name a reader chose by.
               ...(choice.label === choice.value ? {} : { detail: choice.value }),
               ...(description ? { description } : {}),
               onSelect: () => onChoose(choice),
@@ -852,7 +889,7 @@ export function RuntimeReasoningChoices({
 }: RuntimeReasoningChoicesProps) {
   if (model.reasoningEfforts.length === 0)
     return (
-      <p className="mt-2 rounded-control border border-err-border bg-surface-2 p-3 text-err text-ui" role="alert">
+      <p className="mt-2 rounded-panel border border-err-border bg-surface-2 p-panel text-err text-ui" role="alert">
         {model.label} did not advertise any supported reasoning levels. Use Codex’s native Terminal picker instead.
       </p>
     );
@@ -936,7 +973,7 @@ export function ClaudeEffortChoices({
       />
       {presentation === 'popover' ? (
         <p className="mt-1 mb-0 border-border-soft border-t px-cell-x pt-1.5 pb-0.5 text-meta text-muted leading-base">
-          Also saved as this account’s default for new sessions.
+          The thinking level is also saved as this account’s default for new sessions.
         </p>
       ) : null}
     </div>
@@ -958,6 +995,7 @@ export function RuntimeEffortControls({
   newRequestId = defaultRequestId,
   onClaudeEffortSent,
   onClose,
+  onModelSent,
   onSwitchFailed,
   onSwitchSubmitted,
   onOpenTerminal,
@@ -972,10 +1010,11 @@ export function RuntimeEffortControls({
   const [codexSubmittingEffort, setCodexSubmittingEffort] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const picker = harnessWords(config.harness)?.picker;
   const { catalog, error: catalogError } = useRuntimeModelCatalog(
     catalogs,
     config.id,
-    canControl && !terminal,
+    canControl && !terminal && picker !== undefined,
     config.harness,
   );
 
@@ -992,7 +1031,7 @@ export function RuntimeEffortControls({
   const currentCodexModel = catalog?.choices.find(choice => choice.value === runningModel);
   const claudeLevels = claudeEffortLevels(catalog, runningModel);
   const codexPickerFallback =
-    config.harness === 'codex' && codexPickerFallbackNeeded(catalog, catalogError, currentCodexModel, true);
+    picker === 'two-step' && codexPickerFallbackNeeded(catalog, catalogError, currentCodexModel, true);
 
   async function runEffortCommand(level: string) {
     if (!canControl || terminal || promptRefused || submitting) return;
@@ -1025,6 +1064,7 @@ export function RuntimeEffortControls({
     onSwitchSubmitted?.();
     try {
       await api.runtime(config.id, { action: 'model', model: model.value, effort }, newRequestId());
+      onModelSent?.(model.value, effort);
       setNotice(`Codex confirmed ${model.value} · ${effort} from its runtime settings.`);
     } catch (cause) {
       onSwitchFailed?.();
@@ -1087,7 +1127,11 @@ export function RuntimeEffortControls({
         </p>
       ) : null}
 
-      {config.harness === 'claude-code' ? (
+      {picker === undefined ? (
+        <p className="m-0 text-meta text-muted leading-base" data-harness-unusable={config.harness} role="status">
+          {unsupportedHarnessSentence(config.harness)}
+        </p>
+      ) : picker === 'allowlist' ? (
         <ClaudeEffortChoices
           current={claudeEffort}
           disabled={submitting || promptRefused}
@@ -1105,7 +1149,7 @@ export function RuntimeEffortControls({
             </p>
           ) : catalogError ? (
             <p
-              className="m-0 rounded-control border border-err-border bg-surface-2 p-3 text-err text-ui leading-base"
+              className="m-0 rounded-panel border border-err-border bg-surface-2 p-panel text-err text-ui leading-base"
               role="alert"
             >
               Account-aware reasoning choices are unavailable: {runtimeModelCatalogErrorMessage(catalogError)}
@@ -1122,7 +1166,10 @@ export function RuntimeEffortControls({
               submittingEffort={codexSubmittingEffort ?? undefined}
             />
           ) : (
-            <p className="m-0 rounded-control border border-err-border bg-surface-2 p-3 text-err text-ui" role="alert">
+            <p
+              className="m-0 rounded-panel border border-err-border bg-surface-2 p-panel text-err text-ui"
+              role="alert"
+            >
               The running model ({runningModel ?? 'unknown'}) is not in this account’s current Codex catalog. Refresh
               the session or use the native Terminal picker.
             </p>
@@ -1130,7 +1177,7 @@ export function RuntimeEffortControls({
           {codexPickerFallback ? (
             <NativePickerButton
               disabled={submitting || promptRefused}
-              onClick={() => void openCodexPickerFallback()}
+              onAction={openCodexPickerFallback}
               submitting={submitting}
             />
           ) : null}
@@ -1138,6 +1185,135 @@ export function RuntimeEffortControls({
       )}
 
       <RuntimeOutcome failure={failure} notice={notice} />
+    </div>
+  );
+}
+
+export interface RuntimeSpeedControlsProps extends RuntimeControlBase {
+  /** Whether the ferret runs in fast mode now: what the harness last reported, else what it launched with. */
+  readonly fast: boolean;
+  /** A switch was accepted: the host shows the new speed on its chip. */
+  readonly onFastSent?: (fast: boolean) => void;
+}
+
+/**
+ * The speed sibling of the model and effort controls: Normal or Fast, on the `fast` action the daemon already takes.
+ * Fast is offered only where the catalog CONFIRMS the model in force has it. Where the catalog says it has not (or the
+ * ferret is finished, or the origin is read-only) the control says so in a plain sentence instead of drawing a choice
+ * that could only be refused; while the catalog is still loading, cannot be read, or does not list the model, Fast is
+ * drawn disabled with the reason beside it, never offered on a guess. Normal stays choosable throughout.
+ */
+export function RuntimeSpeedControls({
+  api,
+  canControl,
+  catalogs,
+  fast,
+  newRequestId = defaultRequestId,
+  onClose,
+  onFastSent,
+  presentation = 'sheet',
+  view,
+}: RuntimeSpeedControlsProps) {
+  const popover = presentation === 'popover';
+  const { config, state } = view;
+  const terminal = TERMINAL_STATUSES.has(state.status);
+  const promptRefused = isPromptKnownBusy(state);
+  const [submitting, setSubmitting] = useState<boolean | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  // The speed is the harness's own to change: a harness Runtimes has no behaviour for gets the sentence, and no request.
+  const usable = harnessWords(config.harness) !== undefined;
+  const { catalog, error: catalogError } = useRuntimeModelCatalog(
+    catalogs,
+    config.id,
+    canControl && !terminal && usable,
+    config.harness,
+  );
+
+  // A session switch clears the result that belonged to the previous session.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scope reset trigger, see above
+  useEffect(() => {
+    setFailure(null);
+  }, [config.id]);
+
+  const running = runtimeModelInForce(view);
+  const supported = catalog?.choices.find(choice => choice.value === running)?.fast;
+  // Why Fast cannot be offered yet, said plainly; absent only when the catalog confirmed the model has it.
+  const unconfirmed =
+    supported === true
+      ? undefined
+      : catalogError
+        ? 'Not offered: the model list is unavailable'
+        : catalog === null
+          ? 'Checking whether this model has Fast…'
+          : running === undefined
+            ? 'Not offered: the model is not known yet'
+            : 'Not offered: this model is not in the list';
+
+  async function choose(next: boolean) {
+    if (!canControl || terminal || promptRefused || submitting !== null || (next && supported !== true)) return;
+    setSubmitting(next);
+    setFailure(null);
+    try {
+      await api.runtime(config.id, { action: 'fast', fast: next }, newRequestId());
+      onFastSent?.(next);
+      onClose();
+    } catch (cause) {
+      setFailure(failureMessage(cause));
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
+  const lead = popover
+    ? 'm-0 px-cell-x py-1 text-meta text-muted leading-base'
+    : 'mt-3 text-meta text-muted leading-base';
+  if (!usable)
+    return (
+      <p className={lead} data-harness-unusable={config.harness} role="status">
+        {unsupportedHarnessSentence(config.harness)}
+      </p>
+    );
+  if (terminal)
+    return <p className={lead}>Changing the speed requires a running session. Resume this session first.</p>;
+  if (!canControl)
+    return <p className={lead}>This daemon is read-only, so it cannot change the running session’s speed.</p>;
+  if (supported === false)
+    return <p className={lead}>{running ?? 'This model'} has no fast mode, so it always runs at normal speed.</p>;
+
+  return (
+    <div className={popover ? undefined : 'mt-3'}>
+      {promptRefused ? (
+        <p className="mt-2 text-meta text-warn leading-base">
+          Wait for an idle prompt before changing the speed. The daemon refuses a busy pane instead of queueing this
+          command.
+        </p>
+      ) : null}
+      <RuntimeChoiceMenu
+        ariaLabel="Set speed"
+        disabled={submitting !== null || promptRefused}
+        items={[
+          {
+            key: 'normal',
+            label: 'Normal',
+            ariaLabel: `Set speed to normal${fast ? '' : ', current'}`,
+            checked: !fast,
+            pending: submitting === false,
+            onSelect: () => void choose(false),
+          },
+          {
+            key: 'fast',
+            label: 'Fast',
+            ariaLabel: `Set speed to fast${fast ? ', current' : ''}`,
+            checked: fast,
+            pending: submitting === true,
+            description: unconfirmed ?? 'Quicker output, at a higher rate',
+            disabled: unconfirmed !== undefined,
+            onSelect: () => void choose(true),
+          },
+        ]}
+        presentation={presentation}
+      />
+      <RuntimeOutcome failure={failure} notice={null} />
     </div>
   );
 }

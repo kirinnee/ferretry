@@ -5,9 +5,14 @@ import { bunSpawn, bunWorkers } from './adapters/process.ts';
 import { nodeTempDirs } from './adapters/temp-dir.ts';
 import { createNodeHostFs } from './state/host-fs.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
-import { checkHost, processAlive, tcpProbe } from './check.ts';
+import { checkHost, EXIT_CHECK_FAILED, processAlive, tcpProbe } from './check.ts';
 import { inEffectConfigReader } from './check-config.ts';
 import { checkDeadlineMs, loadRegistry, runPluginChecks } from './check-plugins.ts';
+import { OLD_RECEIPT_FILE_NAME, oldReceiptsSentence } from './receipts/receipts-db.ts';
+import { type CoreDumpState } from './adapters/core-dumps.ts';
+import { coreDumpCheckLine } from './core-dump-line.ts';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 
 export interface CheckRun {
   readonly home: string;
@@ -15,6 +20,8 @@ export interface CheckRun {
   readonly port: number;
   readonly daemonName: string;
   readonly version: string;
+  /** What the kernel says about core dumps right now; absent: no line (a suite that does not ask). `fyd` passes the real read. */
+  readonly coreDumps?: () => CoreDumpState;
   /** Reads the plugin registry. Called only AFTER the home and address lines are out, so a registry that fails to load costs a line, not the verdict. */
   readonly loadImplementations: () => Promise<readonly DaemonImplementation[]>;
 }
@@ -64,11 +71,21 @@ export async function runCheck(run: CheckRun): Promise<number> {
     alive: processAlive,
     say: line => void process.stdout.write(`${line}\n`),
     plugins: async (say, verdict) => {
+      if (run.coreDumps !== undefined) say(coreDumpCheckLine(run.coreDumps()));
+      // The file the previous receipt model left is never opened or converted: said once, with what it means. The home and
+      // address verdict stands.
+      const left = await stat(join(home, OLD_RECEIPT_FILE_NAME)).then(
+        () => true,
+        () => false,
+      );
+      if (left) say(`receipts     ! ${oldReceiptsSentence(OLD_RECEIPT_FILE_NAME)}`);
       // Armed BEFORE the plugins are imported or asked anything, so `--check` can never hang on one of them.
+      // A check that did not finish failed: its exit is the home and address verdict, or EXIT_CHECK_FAILED over a 0.
+      const failedExit = verdict === 0 ? EXIT_CHECK_FAILED : verdict;
       const stopLoading = stopAt(
         REGISTRY_LOAD_DEADLINE_MS,
-        verdict,
-        'plugins      ! the plugin registry did not load in time — the home and address verdict above stands',
+        failedExit,
+        'plugins      ! the plugin registry did not load in time',
         say,
       );
       const implementations = await loadRegistry(run.loadImplementations, say);
@@ -76,8 +93,8 @@ export async function runCheck(run: CheckRun): Promise<number> {
       if (implementations === undefined) return;
       stopAt(
         checkDeadlineMs(implementations),
-        verdict,
-        'plugins      ! the plugin checks did not finish in time — the home and address verdict above stands',
+        failedExit,
+        'plugins      ! the plugin checks did not finish in time',
         say,
       );
       await runPluginChecks(

@@ -1,12 +1,20 @@
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import type { InputHolds, Redaction } from '@ferretry/kernel/contract';
+import type { Instant } from '@ferretry/std';
 import { type ActRecord, testActRunner, TestMintedIds } from '@ferretry/kernel/testing';
 import { TmuxRunner } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
 import { FakeTmuxServer } from '../support/fake-tmux-server.ts';
 import { scriptWords } from '../support/script-words.ts';
 
 // This fixture is an in-memory composer; no tmux process or real sleep is used.
-export function subject(options: { readonly unguarded?: boolean; readonly redaction?: Redaction } = {}) {
+export function subject(
+  options: {
+    readonly unguarded?: boolean;
+    readonly redaction?: Redaction;
+    /** The runner's clock (an ISO instant); default: no real instant, so nothing time-based can be judged. */
+    readonly now?: () => Instant;
+  } = {},
+) {
   const server = new FakeTmuxServer();
   const acts: ActRecord[] = [];
   const handle = '%7' as RunnerHandle;
@@ -69,6 +77,13 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
           const comparisons = [...(args[4] ?? '').matchAll(/#\{==:#\{(\w+)\},([^}]*)\}/gu)];
           if (comparisons.length === 0 || !comparisons.every(([, key = '', value]) => live[key] === value))
             return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
+          // `#{C:text}`: tmux searches the screen as it is NOW, in the write itself.
+          const searches = [...(args[4] ?? '').matchAll(/#\{C:([^}]*)\}/gu)];
+          if (searches.length > 0) {
+            const screen = (await server.execute(['capture-pane', '-p', '-t', pane.id])).stdout;
+            if (!searches.every(([, text = '']) => screen.includes(text)))
+              return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
+          }
           if (write[0] === 'set-buffer') {
             return await server.execute(['load-buffer', '-b', write[2] ?? '', '-'], write.at(-1)).then(result => {
               if (holdAfterBuffer) held = true;
@@ -95,11 +110,12 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
       },
     },
     socketPath: '/fixture/tmux.sock',
+    politeGraceMs: 0,
     ...(options.redaction === undefined
       ? {}
       : { look: { act: lookAct, redaction: options.redaction, digest: undefined as never } }),
     instantOf: () => 'now' as never,
-    now: () => 'now' as never,
+    now: options.now ?? (() => 'now' as never),
     delivery:
       options.unguarded === true
         ? undefined
@@ -113,8 +129,21 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
             sleep: async ms => server.advance(ms),
           },
   });
+  // This fixture is a persisted Claude pane; establish its registered key before any operation.
+  const attached = runner.attach(handle, 'claude-code');
+  const adopted = new Proxy(runner, {
+    get(target, property) {
+      const value = Reflect.get(target, property);
+      return typeof value !== 'function'
+        ? value
+        : async (...args: unknown[]) => {
+            await attached;
+            return await value.apply(target, args);
+          };
+    },
+  });
   return {
-    runner,
+    runner: adopted,
     server,
     acts,
     guards,

@@ -2,9 +2,18 @@
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { TriangleAlert } from 'lucide-react';
 import { useId } from 'react';
+import type { ProjectRef, RestoreChoice } from '../../../contract/index.ts';
+import { BringBackOffer } from '../archive/bring-back-offer.tsx';
 import type { ProjectRegistrationStatus } from '../../lib/registration-model.ts';
-import { CLONE_PATIENCE } from '../../lib/registration-model.ts';
-import { type CreateDraft, createVerdict, defaultProjectName, projectFolder } from './create-project-model.ts';
+import { HomeFolderWarning } from '../../views/home-folder-warning.tsx';
+import { CloneProgress } from './clone-progress.tsx';
+import {
+  type CreateDraft,
+  createVerdict,
+  defaultProjectName,
+  nextLine,
+  projectFolder,
+} from './create-project-model.ts';
 
 export interface NameStepProps {
   readonly draft: CreateDraft;
@@ -12,24 +21,34 @@ export interface NameStepProps {
   readonly onDraftChange: (draft: CreateDraft) => void;
   readonly status: ProjectRegistrationStatus | null;
   readonly onBack: () => void;
-  readonly onCreate: () => void;
+  /** `confirmHome`: the person chose "Use my home folder anyway" for the folder this request names. */
+  readonly onCreate: (confirmHome?: boolean, restore?: RestoreChoice) => void;
+  /** The folder is inside a project that already exists: open that one instead. */
+  readonly onOpenInstead?: (project: ProjectRef) => void;
 }
 
-export function NameStep({ draft, progress, onDraftChange, status, onBack, onCreate }: NameStepProps) {
+export function NameStep({ draft, progress, onDraftChange, status, onBack, onCreate, onOpenInstead }: NameStepProps) {
   const nameId = useId();
   const verdict = createVerdict(draft);
   const busy = status?.phase === 'submitting';
   const submit = (): void => {
     if (verdict.request !== null && !busy) onCreate();
   };
+  const refusedHome = status?.phase === 'refused' && status.home === true;
   return (
     <StepPageFrame
       title="What is it called?"
-      line="Leave it blank to use the folder's own name."
+      line={nextLine('name', draft.source, projectFolder(draft) ?? undefined)}
       progress={progress}
       back={{ onClick: onBack }}
       next={{
-        label: busy ? 'Creating…' : 'Create project',
+        label: busy
+          ? draft.source === 'clone'
+            ? 'Cloning…'
+            : 'Registering…'
+          : draft.source === 'clone'
+            ? 'Clone and create'
+            : 'Create project',
         disabled: verdict.request === null,
         busy,
         onClick: submit,
@@ -59,16 +78,42 @@ export function NameStep({ draft, progress, onDraftChange, status, onBack, onCre
             onChange={event => onDraftChange({ ...draft, name: event.target.value })}
           />
         </label>
-        {draft.source === 'clone' && <p className="m-0 text-meta leading-base text-warn">{CLONE_PATIENCE}</p>}
-        {status?.phase === 'refused' && (
-          <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
-            <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-            <span className="grid gap-0.5">
-              <span>This daemon refused it: {status.message}</span>
-              <span className="text-muted">Your entries are still here — go back or send it again.</span>
-            </span>
-          </p>
+        {busy && draft.source === 'clone' && (
+          <CloneProgress url={draft.url} job={status?.phase === 'submitting' ? status.job : undefined} />
         )}
+        {status?.phase === 'refused' && status.inside !== undefined && (
+          <div className="grid gap-xs" data-create-inside="" role="alert">
+            <p className="m-0 text-meta text-fg">
+              This folder is inside {status.inside.name}, which is already a project. No second project is made.
+            </p>
+            {onOpenInstead === undefined ? null : (
+              <button
+                type="button"
+                className="kt-btn min-h-control justify-self-start"
+                data-variant="primary"
+                onClick={() => status.inside && onOpenInstead(status.inside)}
+              >
+                Open {status.inside.name}
+              </button>
+            )}
+          </div>
+        )}
+        {status?.phase === 'refused' && status.bringBack !== undefined && (
+          <BringBackOffer deleted={status.bringBack} busy={busy} onChoose={choice => onCreate(false, choice)} />
+        )}
+        {refusedHome && <HomeFolderWarning busy={busy} onPickInside={onBack} onUseAnyway={() => onCreate(true)} />}
+        {status?.phase === 'refused' &&
+          status.inside === undefined &&
+          status.bringBack === undefined &&
+          !refusedHome && (
+            <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
+              <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+              <span className="grid gap-0.5">
+                <span>This daemon refused it: {status.message}</span>
+                <span className="text-muted">Your entries are still here — go back or send it again.</span>
+              </span>
+            </p>
+          )}
         {verdict.problem !== null && (
           <p className="m-0 text-meta text-err" data-create-problem="">
             {verdict.problem}

@@ -12,15 +12,25 @@
  * - the words on the Launch button (R5).
  */
 
-import type {
-  ComponentCatalog,
-  ComponentView,
-  LayeredProfileView,
-  MachineView,
-  RuntimeView,
+import {
+  type ComponentCatalog,
+  type ComponentView,
+  type LayeredProfileView,
+  type LoginNameSource,
+  type MachineView,
+  type RuntimeView,
+  modelDisplayName,
+  runtimeDisplayName,
 } from '../../../../contract/index.ts';
-import { HARNESS_NAMES, SCOPE_WORDS } from '../components/component-model.ts';
-import { HARNESS_SHORT, type HarnessKind, otherHarness, plural } from '../../../lib/logins-view.ts';
+import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
+import { SCOPE_WORDS } from '../components/component-model.ts';
+import { type HarnessKind, otherHarnessesShort, plural } from '../../../lib/logins-view.ts';
+import {
+  harnessName,
+  harnessWords,
+  isSupportedHarnessKey,
+  unsupportedHarnessSentence,
+} from '../../../../contract/harness-words.ts';
 
 const NAME_PATTERN = /^[A-Za-z0-9-]+$/u;
 
@@ -61,7 +71,7 @@ export const runtimeNameProblem = (
 };
 
 /** The word a runtime's name starts with: the CLI's short name (`claude`, `codex`), not the wire harness key. */
-const runtimeNamePrefix = (harness: HarnessKind): string => (harness === 'claude-code' ? 'claude' : harness);
+const runtimeNamePrefix = (harness: HarnessKind): string => harnessWords(harness)?.commandWord ?? harness;
 
 /** The prefilled name: harness plus profile, made unique (`claude-default`, `claude-default-2`). */
 export const suggestedRuntimeName = (harness: HarnessKind, profile: string, runtimes: readonly RuntimeView[]): string =>
@@ -78,6 +88,9 @@ export const sameLoginAndProfile = (
 ): RuntimeView | undefined =>
   runtimes.find(runtime => runtime.credential.id === credentialId && runtime.profile === profile);
 
+/** What a login that drives no tool says of a profile: nothing can run, so nothing fits. */
+const NO_TOOL: ProfileFit = { fits: false, reason: 'This login drives no tool' };
+
 export type ProfileFit =
   | { readonly fits: true; readonly notes: readonly string[] }
   | { readonly fits: false; readonly reason: string };
@@ -88,17 +101,35 @@ export type ProfileFit =
  * does not ("Codex only — this login is Claude Code"); a mixed one written before P7 does not either,
  * and says which layers disagree.
  */
-export const profileFit = (profile: LayeredProfileView, harness: HarnessKind): ProfileFit => {
+export const profileFit = (
+  profile: LayeredProfileView,
+  harness: HarnessKind,
+  registered = false,
+  nativePin?: {
+    readonly model: string | undefined;
+    readonly choices: readonly { readonly id: string; readonly available?: boolean }[];
+  },
+): ProfileFit => {
+  // A harness Runtimes has no behaviour for fits nothing: said in the one sentence, never judged as Claude or Codex.
+  if (!isSupportedHarnessKey(harness)) {
+    if (!registered || !profile.layers.every(reference => reference.startsWith('modelSets/')))
+      return { fits: false, reason: unsupportedHarnessSentence(harness) };
+    return profile.layers.length === 0 ||
+      (nativePin?.model !== undefined &&
+        nativePin.choices.some(choice => choice.id === nativePin.model && choice.available !== false))
+      ? { fits: true, notes: [] }
+      : { fits: false, reason: 'This profile’s model is not available on this login' };
+  }
   if (profile.scope.kind === 'mixed') return { fits: false, reason: profile.scope.sentence };
   if (profile.scope.scope !== 'generic' && profile.scope.scope !== harness)
-    return { fits: false, reason: `${SCOPE_WORDS[profile.scope.scope]} — this login is ${HARNESS_NAMES[harness]}` };
+    return { fits: false, reason: `${SCOPE_WORDS[profile.scope.scope]} — this login is ${harnessName(harness)}` };
   const stack = profile.harnesses.find(candidate => candidate.harness === harness);
   if (stack === undefined) return { fits: true, notes: [] };
   if (!stack.available.available) return { fits: false, reason: stack.available.reason };
   const notes: string[] = [];
   if (stack.skipped.length > 0)
-    notes.push(`${HARNESS_SHORT[otherHarness(harness)]} settings will be skipped on ${HARNESS_NAMES[harness]}`);
-  if (stack.partial.length > 0) notes.push(`Partly supported on ${HARNESS_NAMES[harness]}`);
+    notes.push(`${otherHarnessesShort(harness)} settings will be skipped on ${harnessName(harness)}`);
+  if (stack.partial.length > 0) notes.push(`Partly supported on ${harnessName(harness)}`);
   return { fits: true, notes };
 };
 
@@ -112,7 +143,10 @@ export const profilesFitFirst = (
   harnesses: readonly HarnessKind[],
   chosen: HarnessKind | null = null,
 ): readonly { readonly profile: LayeredProfileView; readonly fit: ProfileFit }[] => {
-  const all = profiles.map(profile => ({ profile, fit: profileFit(profile, runsHarness(harnesses, chosen, profile)) }));
+  const all = profiles.map(profile => {
+    const harness = runsHarness(harnesses, chosen, profile);
+    return { profile, fit: harness === undefined ? NO_TOOL : profileFit(profile, harness) };
+  });
   return [...all.filter(entry => entry.fit.fits), ...all.filter(entry => !entry.fit.fits)];
 };
 
@@ -126,8 +160,8 @@ export const runsHarness = (
   harnesses: readonly HarnessKind[],
   chosen: HarnessKind | null,
   profile?: LayeredProfileView,
-): HarnessKind => {
-  const first = harnesses[0] ?? 'claude-code';
+): HarnessKind | undefined => {
+  const first = harnesses[0];
   if (harnesses.length < 2) return first;
   if (chosen !== null) return chosen;
   const scope = profile?.scope.kind === 'scoped' ? profile.scope.scope : 'generic';
@@ -144,34 +178,98 @@ export const profileSummary = (profile: LayeredProfileView, harness?: HarnessKin
 export const harnessInstalled = (machine: MachineView | null, harness: HarnessKind): boolean =>
   machine === null || machine.tools.some(tool => tool.harness === harness && tool.installed);
 
+/**
+ * What Add a runtime picks a runtime's sign-in from: a login record, or a tool signed in on the machine itself. A
+ * `LoginView` is one, as it is.
+ */
+export interface PickableLogin extends LoginNameSource {
+  readonly harnesses: readonly HarnessKind[];
+  readonly status: { readonly word: LoginStatusWord; readonly planType?: string | undefined };
+  /** The sign-in is the tool's own CLI's, once per machine: no login record is read or spent. */
+  readonly machine?: { readonly label: string; readonly signedIn: string };
+}
+
+/**
+ * The tools whose own CLI holds the machine's one sign-in (the machine's `signIn: 'machine'` fact, never a tool's name),
+ * installed here and with no runtime yet: each offered as a pick that needs no login record. The id is the tool's key,
+ * which is the login id the daemon reads its models under (`nativeModels`).
+ */
+export const machineSignInLogins = (
+  machine: MachineView | null,
+  runtimes: readonly Pick<RuntimeView, 'harness'>[],
+): readonly PickableLogin[] =>
+  (machine?.tools ?? [])
+    .filter(
+      tool => tool.signIn === 'machine' && tool.installed && !runtimes.some(item => item.harness === tool.harness),
+    )
+    .map(tool => ({
+      id: tool.harness,
+      harness: tool.harness,
+      harnesses: [tool.harness],
+      store: 'host' as const,
+      status: { word: 'checking' as const },
+      machine: {
+        label: tool.label,
+        // Ferretry cannot read whether the tool is signed in, so these words never say it is.
+        signedIn: `Signs in on this machine through ${(tool.command ?? tool.harness).split('/').at(-1)}`,
+      },
+    }));
+
 /** The Launch button's words (R5): "Launch claude-default", or why it cannot. */
-export const launchLabel = (runtime: RuntimeView, machineName: string, online: boolean): string => {
+export const launchLabel = (
+  runtime: RuntimeView,
+  machineName: string,
+  online: boolean,
+  shownName: string = runtimeDisplayName(runtime),
+): string => {
   if (!online) return `Waiting for ${machineName}`;
-  return runtime.launch.available ? `Launch ${runtime.name}` : runtime.launch.reason;
+  return runtime.launch.available ? `Launch ${shownName}` : runtime.launch.reason;
 };
 
-/** The row under a runtime's name: "you@example.com (work) · Default profile · Sonnet 5.5". */
+/** The row under a runtime's name: "you@example.com (studio laptop) · Default profile · Sonnet 5.5". */
 export const runtimeDefaultModel = (runtime: RuntimeView): string =>
-  runtime.modelSet.source === 'model-set' ? (runtime.modelSet.default ?? 'No model available') : 'Harness default';
+  runtime.discovery !== undefined
+    ? runtime.discovery.default === undefined
+      ? 'Choose a model'
+      : modelDisplayName(runtime.discovery.default, runtime.discovery.choices)
+    : runtime.modelSet.source === 'model-set'
+      ? runtime.modelSet.default === undefined
+        ? 'No model available'
+        : modelDisplayName(runtime.modelSet.default, runtime.models?.choices)
+      : 'Harness default';
 
 export interface ModelRow {
   readonly id: string;
+  /** The model as a person says it (its catalog's label, else the id). */
+  readonly name: string;
   readonly available: boolean;
   readonly isDefault: boolean;
 }
 
 /** The model set as rows: struck-through models this login cannot use, and the default marked (E23). */
 export const modelRows = (runtime: RuntimeView): readonly ModelRow[] =>
-  runtime.modelSet.source === 'model-set'
-    ? runtime.modelSet.models.map(model => ({
-        id: model.id,
-        available: model.available,
-        isDefault: runtime.modelSet.source === 'model-set' && model.id === runtime.modelSet.default,
+  runtime.discovery !== undefined
+    ? runtime.discovery.choices.map(choice => ({
+        id: choice.id,
+        name: choice.label ?? choice.id,
+        available: choice.available,
+        isDefault: choice.id === runtime.discovery?.default,
       }))
-    : [];
+    : runtime.modelSet.source === 'model-set'
+      ? runtime.modelSet.models.map(model => ({
+          id: model.id,
+          name: modelDisplayName(model.id, runtime.models?.choices),
+          available: model.available,
+          isDefault: runtime.modelSet.source === 'model-set' && model.id === runtime.modelSet.default,
+        }))
+      : [];
 
 /** The sentence under the model list. */
 export const modelSetNote = (runtime: RuntimeView): string => {
+  if (runtime.discovery !== undefined)
+    return runtime.discovery.default === undefined
+      ? 'Choose a model when starting a ferret. No exact catalog default is available.'
+      : 'Models from the verified models.dev snapshot. The default matches this login’s curated catalog.';
   if (runtime.modelSet.source === 'harness-default')
     return 'No model set in this profile. The harness picks its own default.';
   const from = `From ${runtime.modelSet.name} in the ${runtime.profile} profile.`;
@@ -225,8 +323,8 @@ export const layerRows = (
     if (kind === 'profile') return { reference, title: `Profile · ${name}`, notes: ['Used as a base'], skipped: false };
     const component = componentFor(catalog, reference);
     const notes: string[] = [];
-    if (component?.harness !== undefined) notes.push(`${HARNESS_NAMES[component.harness]} only`);
-    for (const partial of component?.partial ?? []) notes.push(`Partly supported on ${HARNESS_NAMES[partial.harness]}`);
+    if (component?.harness !== undefined) notes.push(`${harnessName(component.harness)} only`);
+    for (const partial of component?.partial ?? []) notes.push(`Partly supported on ${harnessName(partial.harness)}`);
     notes.push(...(component?.warnings ?? []));
     const title = `${KIND_NAMES[kind as ComponentView['kind']] ?? kind} · ${name}`;
     return { reference, title, notes, skipped: skipped.has(reference) };
@@ -240,7 +338,7 @@ export const runtimeProfileLine = (runtime: RuntimeView, profile: LayeredProfile
   const skipped =
     runtime.stack.skipped.length === 0
       ? ''
-      : ` · ${String(runtime.stack.skipped.length)} skipped on ${HARNESS_NAMES[runtime.harness]}`;
+      : ` · ${String(runtime.stack.skipped.length)} skipped on ${harnessName(runtime.harness)}`;
   return `${layers}${plural(parts, 'part')}${skipped}`;
 };
 

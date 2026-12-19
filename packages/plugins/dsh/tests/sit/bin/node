@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# A synthetic Node for the dsh SIT: answers `--version` like the pinned Node, records every invocation's arguments, and runs the
+# fake dsh entry with bun. No real dsh, Node, account, credential file or network is used.
+set -euo pipefail
+[[ ${1:-} == --version ]] && { echo "v24.23.0"; exit 0; }
+printf '%s\n' "$*" >> "${FY_SIT_LOG:?}"
+exec "${FY_SIT_BUN:?}" "$@"

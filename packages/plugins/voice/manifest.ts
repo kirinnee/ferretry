@@ -1,20 +1,24 @@
-import { audit, cap } from '@ferretry/core-gate/contract';
+import { GatePort } from '@ferretry/core-gate/contract';
+import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import { definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin } from '@ferretry/kernel/manifest';
 import {
   CLEANUP_PROVIDERS,
+  ELEVENLABS_HOST,
+  ELEVENLABS_SECRET_NAME,
+  ENGINE_HOSTS,
   MODELS_STATE,
+  REPLY_SPEND_STATE,
   SPEEDUP_TESTS_STATE,
+  VERIFIED_STATE,
   VOICE_CONFIG,
   VOICE_READ_MODELS,
   VoicePort,
 } from './contract/index.ts';
-import {
-  CONVERSATION_ABOVE_COMPOSER_SLOT,
-  CONVERSATION_ROW_ACTIONS_SLOT,
-  ConversationPort,
-} from '@ferretry/plugin-conversation/contract';
+import { ConversationPort } from '@ferretry/plugin-conversation/contract';
+import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
+import actions, { ui } from './manifest/generated/actions.ts';
 
 /**
  * Voice (§2.3): talk instead of type. Recognition runs in the browser; the daemon's part is the one JSON exchange a
@@ -24,6 +28,9 @@ import { LoginsPort } from '@ferretry/plugin-logins/contract';
  *
  * Keys are Vault secrets by NAME (`GROQ_API_KEY`, `CEREBRAS_API_KEY`, `JEV_API_KEY`), spent only through the Vault's
  * outbound holder (`authorizeFetch`, S162–S166); `voice.yaml` never holds one.
+ *
+ * This file is the hand-written shell: who the plugin is, what it needs and what it may reach. Its routes, socket, verbs,
+ * panels and settings tabs are `manifest/actions/NN-<feature>.actions.ts`, merged by the generator in file-name order.
  */
 export default definePlugin({
   id: 'voice',
@@ -34,91 +41,26 @@ export default definePlugin({
   kinds: ['view', 'command'],
   words: [{ word: 'dictate', means: 'speak a message', insteadOf: ['STT'] }],
 
-  needs: { vault: VaultPort },
+  // The voice host (`voice-host`, the one child process that holds every engine) and the programs it runs on its threads (the
+  // speech, reply and google engines, and the bulk lane that hashes and writes model files): `fyd --check` starts each, so a
+  // binary without one is seen at once.
+  workers: ['speech', 'reply', 'google', 'opus', 'speaker', 'bulk', 'voice-host'],
+  // `fyd --check` loads the native speech engine (once Install has fetched it) from this binary: the `voice` line.
+  selftest: ['voice'],
+
+  // Gate to record the messages the stream sends; Ferrets to say which ferret a name means (as a typed send does).
+  needs: { vault: VaultPort, gate: GatePort, ferrets: FerretsPort },
   // Conversation is optional: Read aloud is drawn in its transcript, and with Conversation off there is no transcript.
-  uses: { logins: LoginsPort, conversation: ConversationPort },
+  // Connections is optional: voice mode reads its read-only link mode (a slow link keeps speech on the phone); without it, normal.
+  uses: { logins: LoginsPort, conversation: ConversationPort, connections: ConnectionsPort },
   provides: { voice: VoicePort },
 
-  actions: {
-    routes: [
-      route('POST /v1/stt/enhance', {
-        minimum: 'operator',
-        caller: 'person',
-        audit: {
-          skip: 'not recorded today (no rule in lib/audit/routes.ts); the payload is dictated speech and is never logged',
-        },
-        guard: { none: 'the dictated transcript and its repaired copy; no pane, page or vault text' },
-      }),
-      route('GET /v1/speedups', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: cap('secrets', 'use'),
-        noStore: true,
-        audit: { skip: 'a read of secret names and instants; it never opens the vault' },
-        guard: { none: 'names, booleans, instants and fixed sentences; no key and no provider body' },
-      }),
-      route('POST /v1/speedups/:provider/test', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: cap('secrets', 'use'),
-        noStore: true,
-        // A Test spends one provider key on the operator's account; the secret's NAME is the subject.
-        audit: audit('secrets.used'),
-        guard: { none: 'a code and one fixed sentence; never the provider body' },
-      }),
-    ],
-    cli: [
-      verb('voice [text...]', {
-        summary: 'clean up dictated text through the enhancement provider (same as voice enhance)',
-        args: [{ name: 'text', help: 'the text to clean up', variadic: true }],
-        options: [
-          { flag: '-m, --model <model>', help: 'the enhancement model to use instead of the provider default' },
-          { flag: '-t, --term <term>', help: 'a proper noun the model keeps mangling; repeat for each (default: [])' },
-          { flag: '-c, --context <text>', help: 'what the dictation is about, to disambiguate homophones' },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-      verb('voice enhance', {
-        summary: 'clean up dictated text — punctuation, casing and proper nouns',
-        args: [{ name: 'text', help: 'the text to clean up', variadic: true }],
-        options: [
-          { flag: '-m, --model <model>', help: 'the enhancement model to use instead of the provider default' },
-          { flag: '-t, --term <term>', help: 'a proper noun the model keeps mangling; repeat for each (default: [])' },
-          { flag: '-c, --context <text>', help: 'what the dictation is about, to disambiguate homophones' },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-    ],
-  },
+  actions: { ...actions },
 
-  ui: {
-    panels: [
-      panel('composer.tools', { id: 'dictation', order: 20 }),
-      // "Read aloud" in an assistant message's footer (Conversation's `conversation.row-actions` slot).
-      panel(CONVERSATION_ROW_ACTIONS_SLOT, { id: 'read-aloud', order: 10 }),
-      // "Read replies aloud": reads a finished reply (or a question) while the device setting is on (Conversation's `conversation.above-composer` slot).
-      panel(CONVERSATION_ABOVE_COMPOSER_SLOT, { id: 'auto-read', order: 40 }),
-      // First-run steps (Onboarding's steps screen offers this slot): this device's two client steps, Voice then Speed-ups.
-      panel('onboarding.step', { id: 'onboarding-voice', order: 3 }),
-      panel('onboarding.step', { id: 'onboarding-speedups', order: 4 }),
-    ],
-    settings: [
-      // Split by where it is kept (r10 S5): Voice holds what THIS BROWSER does (dictation, engine, shortcut, auto-read, device keys);
-      // Voice clean-up is the machine's own `voice.yaml` prompts, shared by every device paired to it.
-      settingsTab('voice', { icon: 'mic', group: 'behaviour', label: 'Voice', order: 60, scope: 'device' }),
-      settingsTab('voice-cleanup', {
-        icon: 'sparkles',
-        group: 'behaviour',
-        label: 'Voice clean-up',
-        order: 61,
-        scope: 'machine',
-      }),
-      settingsTab('speedups', { icon: 'zap', group: 'advanced', label: 'Speed-ups', order: 70 }),
-    ],
-  },
+  ui: { ...ui },
 
   data: {
-    state: [SPEEDUP_TESTS_STATE, MODELS_STATE],
+    state: [SPEEDUP_TESTS_STATE, MODELS_STATE, REPLY_SPEND_STATE, VERIFIED_STATE],
     config: [VOICE_CONFIG],
     readModels: [...VOICE_READ_MODELS],
   },
@@ -126,13 +68,38 @@ export default definePlugin({
   // First run, this DEVICE's half (r10 O15): Voice (the engine cards), then Speed-ups (the keys this browser holds), which
   // draws only after a local engine was picked. Both configure the browser, so each is asked once per device.
   onboarding: [
-    { id: 'voice', title: 'Voice', order: 3, side: 'client', stepHost: true },
-    { id: 'speedups', title: 'Speed-ups', order: 4, side: 'client', stepHost: true },
+    { id: 'voice', title: 'Voice', order: 3, side: 'client', stepHost: true, asked: false },
+    { id: 'speedups', title: 'Speed-ups', order: 4, side: 'client', stepHost: true, asked: false },
+    // New machine setup, this MACHINE's half (B5-23, B5-26): its speech engine and reply voice, a test of each, optional and skippable.
+    {
+      id: 'machine',
+      title: 'Voice on this machine',
+      order: 70,
+      side: 'daemon',
+      group: 'Voice',
+      stepHost: true,
+    },
   ],
 
+  // What a ferret is told about voice mode (`instructions/voice.md`): Voice's own words, so with Voice off a ferret is told
+  // nothing of `<voice>` lines. A lead is who the person talks to (a helper reports to its lead), and no harness is named so
+  // Claude and Codex both read it. The grammar it teaches is Conversation's `<voice>` tag (`contract/voice-tag.ts`).
+  instructions: [{ id: 'voice', text: 'instructions/voice.md', when: { role: 'lead' } }],
+
   permissions: {
+    // Every speech engine runs in ONE child process of the daemon's own executable (`voice-host`), so a fault in a native
+    // library, or running out of memory, ends that child and not the daemon (docs/voice/host.md).
+    spawn: ['$daemon'],
     // Keys ride only on requests the Vault's outbound holder builds; the hosts are the provider table's.
-    network: [CLEANUP_PROVIDERS.groq.host, CLEANUP_PROVIDERS.cerebras.host, 'api.typesafe.ai'],
-    secrets: ['GROQ_API_KEY', 'CEREBRAS_API_KEY', 'JEV_API_KEY'],
+    network: [
+      CLEANUP_PROVIDERS.groq.host,
+      CLEANUP_PROVIDERS.cerebras.host,
+      'api.typesafe.ai',
+      ELEVENLABS_HOST,
+      ...ENGINE_HOSTS,
+    ],
+    secrets: ['GROQ_API_KEY', 'CEREBRAS_API_KEY', 'JEV_API_KEY', ELEVENLABS_SECRET_NAME],
+    // Only `diskFreeBytes`: Install asks how much room the models folder has before it downloads 700 MB.
+    hostFacts: true,
   },
 });

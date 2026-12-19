@@ -1,49 +1,36 @@
-import type { AskSummary } from '@ferretry/core-asks/contract';
-import { agendaAskBuzzTag, agendaStopBuzzTag, askBuzzPath, type BuzzKind } from '../../contract/index.ts';
-import { buzzBody, buzzTitle, clipAtWord, oneLine, STOPPED_NAME_LENGTH } from './words.ts';
+import {
+  type AskRow,
+  askBuzzPath,
+  type BuzzWords,
+  buzzBody,
+  buzzTitle,
+  clipAtWord,
+  isRequestAsk,
+  oneLine,
+  requestBuzzWords,
+} from '@ferretry/core-asks/contract/v2';
+import { agendaStopBuzzTag } from '../../contract/index.ts';
+import { isCardAsk } from './card-ask.ts';
 
-/** An ask as the buzz policy reads it: the summary Asks gives, plus the one flag a notice may carry (`--buzz`). */
-export type BuzzableAsk = AskSummary & { readonly blocking?: boolean };
+/** The longest ferret name a stop's title carries whole; the count after it must survive a lock screen. */
+const STOPPED_NAME_LENGTH = 24;
 
-/** What a buzz says and where a tap opens: words only, never a secret. */
-export interface BuzzWords {
-  readonly tag: string;
-  readonly title: string;
-  readonly body: string;
-  readonly url: string;
-  /** Names the ONE event the buzz is about (never the `tag`, which a later event of the same ferret shares); absent: never skipped as a twin. */
-  readonly eventKey?: string;
-}
+export type { BuzzWords };
 
-/** The ledger key of an ask's own buzz: at most one per ask (a notice's `--buzz`, a card's ask). */
-export const askBuzzKey = (ferret: string, ask: string): string => `ask:${ferret}:${ask}`;
+/** The urgency from which an ask counts as blocking the ferret now (v2 has no `blocking` flag; 2 is "soon", 3 "now"). */
+const BLOCKING_URGENCY = 2;
+
 /** The ledger key of a stop's buzz, named by the instant the idle period began: one per stop. */
 export const stopBuzzKey = (ferret: string, stoppedAt: string): string => `stop:${ferret}:${stoppedAt}`;
 
-/** The asks the owner is the next to move on: open, not a notice and not a card's ask (that made its own buzz). */
-export const waitingOnOwner = (asks: readonly BuzzableAsk[]): readonly BuzzableAsk[] =>
+/** The asks the owner is the next to move on: open, waiting on the owner, not a notice and not a task's ask (that made its own buzz). */
+export const waitingOnOwner = (asks: readonly AskRow[]): readonly AskRow[] =>
   asks
-    .filter(ask => ask.state === 'open' && ask.kind !== 'notice' && ask.source !== 'card')
-    .sort((a, b) => Number(b.blocking === true) - Number(a.blocking === true) || a.raisedAt.localeCompare(b.raisedAt));
-
-/** Which moment an ask's own buzz is, or `undefined` when the ask makes none (everything else waits for the stop). */
-export function askBuzzKind(ask: BuzzableAsk): BuzzKind | undefined {
-  if (ask.state !== 'open') return undefined;
-  if (ask.source === 'card') return 'card-ask';
-  if (ask.kind === 'notice' && ask.blocking === true) return 'notice';
-  return undefined;
-}
-
-/** What the one buzz for an ask says: its subject as title and body, a tap opens the ask. */
-export function askBuzzWords(ask: BuzzableAsk): BuzzWords {
-  const ferret = ask.ferret ?? '';
-  return {
-    tag: agendaAskBuzzTag(ferret, ask.id),
-    title: buzzTitle(ask.subject),
-    body: buzzBody(ask.subject),
-    url: askBuzzPath(ferret, ask.id),
-  };
-}
+    .filter(ask => ask.state === 'open' && ask.waiting === 'owner' && ask.type !== 'notice' && !isCardAsk(ask))
+    .sort(
+      (a, b) =>
+        Number(b.urgency >= BLOCKING_URGENCY) - Number(a.urgency >= BLOCKING_URGENCY) || a.at.localeCompare(b.at),
+    );
 
 /**
  * What the ONE buzz a stop makes says: "<ferret> is stopped · 3 need you". The count is in the title, never clipped away
@@ -54,17 +41,23 @@ export function askBuzzWords(ask: BuzzableAsk): BuzzWords {
 export function stopBuzzWords(
   ferret: string,
   name: string,
-  waiting: readonly [BuzzableAsk, ...BuzzableAsk[]],
+  waiting: readonly [AskRow, ...AskRow[]],
   stoppedAt: string,
 ): BuzzWords {
   const [first] = waiting;
   const count = waiting.length;
+  const tag = agendaStopBuzzTag(ferret);
+  const url = askBuzzPath(ferret, first.id, first.type);
+  const eventKey = stopBuzzKey(ferret, stoppedAt);
+  // A stop that waits on a Request says what every Request says: no ferret, account or Request words reach a lock screen
+  // (owner ruling 17 Dec 2026), so the title is the plain one too, never "<ferret> is stopped".
+  if (isRequestAsk(first)) return { ...requestBuzzWords({ tag, url }), eventKey };
   const shown = buzzTitle(clipAtWord(oneLine(name), STOPPED_NAME_LENGTH));
   return {
-    tag: agendaStopBuzzTag(ferret),
+    tag,
     title: `${shown} is stopped · ${count === 1 ? '1 needs you' : `${count} need you`}`,
-    body: buzzBody(first.subject),
-    url: askBuzzPath(ferret, first.id),
-    eventKey: stopBuzzKey(ferret, stoppedAt),
+    body: buzzBody(first.title),
+    url,
+    eventKey,
   };
 }

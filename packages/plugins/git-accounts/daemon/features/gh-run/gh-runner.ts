@@ -18,16 +18,25 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { AuditActor, AuditDraft } from '@ferretry/core-gate/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import {
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
   type GhRunAnswer,
   type GhRunRequest,
   type GitAccount,
+  type GitAccountId,
   type GitAccountsApi,
+  type MergeConsentSource,
+  type GitRunResult,
 } from '../../../contract/index.ts';
-import { accountForFolder } from '../../lib/account-for-folder.ts';
+import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository } from './gh-policy.ts';
+import { remoteRepository } from '../../../contract/repository.ts';
+import { ghWriteRefusal } from '../push-check/gh-write.ts';
+import type { MergeConsent, MergeRefusal, MergeTarget } from '../merge-consent/resolver.ts';
+import { type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
 
 const PLAIN_RUN_MS = 120_000;
 /** The seam clamps a run to 5 minutes; a followed workflow gets all of it. */
@@ -40,23 +49,42 @@ const NO_PROJECT =
   "This folder is in no project linked to a GitHub account, so Ferretry's gh has no account here. Link one on the project page.";
 const NO_REPOSITORY =
   "Ferretry's gh does not know which repository this folder is. Name it with -R OWNER/NAME, or open the project page so Ferretry scans its repositories.";
-const GITHUB_REPO = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/u;
 
 /** Who is calling: a ferret (with the one folder it may work in) or a person. */
 export interface GhCaller {
   readonly actor: AuditActor;
+  /** Set only after the route checks secrets.configure and claims its passkey. */
+  readonly personMerge?: true;
   /** The calling ferret's id, when it is one. */
   readonly ferret?: string;
 }
 
 export interface GhRunnerDeps {
-  readonly accounts: Pick<GitAccountsApi, 'list' | 'run'>;
+  readonly commonDirectory: CommonDirectory;
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
+  /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
+  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify' | 'refusal'>;
+  readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
   /** A ferret's own work folder (real path, as Ferrets resolves it); `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /**
+   * `PullsPort.mergeOrder` (#3576): why this pull request must wait for an earlier repo's PR of the same card (the project's
+   * repo order), or `undefined`. Rejects when Board cannot be read: the merge is then not made. Absent when the PR tool is
+   * off, and then nothing here knows the order (a declared gap: docs/board.md).
+   */
+  readonly mergeOrder?: (
+    repo: { readonly owner: string; readonly name: string },
+    number: number,
+  ) => Promise<string | undefined>;
+  /** `PullsPort.poke` (P10): after a merge this tool ran, look at the repository now. Absent when the PR tool is off. Best effort. */
+  readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
+
+/** Why a ferret's merge was refused, in one word for the audit line: consent's reasons, and the project's repo order. */
+type Reason = MergeRefusal | 'repo-order';
 
 const plain = (path: string): string => (path.length > 1 ? path.replace(/\/+$/u, '') : path);
 const inside = (root: string, folder: string): boolean =>
@@ -69,7 +97,32 @@ export class GhRunner {
   constructor(private readonly deps: GhRunnerDeps) {}
 
   async run(caller: GhCaller, request: GhRunRequest): Promise<GhRunAnswer> {
-    const verdict = judgeGh(request.argv);
+    const help = ghHelpArgs(request.argv);
+    let format: ReturnType<typeof splitGhFormat>;
+    try {
+      format = splitGhFormat(help ?? request.argv);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      await this.#record(caller, 'refused', { command: 'unknown' });
+      return { refused: error.message.slice(0, MAX_REFUSAL_LENGTH) };
+    }
+    if (help !== undefined) {
+      return this.#limited(caller, 'help', undefined, async () => {
+        try {
+          const result = await this.deps.help(help);
+          await this.#record(caller, result.exitCode === 0 ? 'succeeded' : 'failed', {
+            command: 'help',
+            ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+          });
+          return result;
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.code !== GIT_ACCOUNT_CODES.invalidRequest) throw error;
+          await this.#record(caller, 'refused', { command: 'help' });
+          return { refused: error.message.slice(0, MAX_REFUSAL_LENGTH) };
+        }
+      });
+    }
+    const verdict = judgeGh(format.argv);
     if (verdict.kind === 'refuse') {
       await this.#record(caller, 'refused', { command: verdict.command });
       return { refused: verdict.sentence };
@@ -83,15 +136,20 @@ export class GhRunner {
       return refused('A ferret does not choose the account: Ferretry uses the one linked to its project.', {});
     const cwd = plain(request.cwd);
     if (!clean(cwd)) return refused('The folder must be a plain absolute path.', {});
-    if (caller.ferret !== undefined) {
-      const own = await this.deps.workFolder(caller.ferret);
-      if (own === undefined || !inside(plain(own), cwd))
-        return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
-    }
+    const own = caller.ferret === undefined ? undefined : await this.deps.workFolder(caller.ferret);
+    if (caller.ferret !== undefined && (own === undefined || !inside(plain(own), cwd)))
+      return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
 
     const accounts = await this.deps.accounts.list();
     const projects = await this.deps.projects();
-    const found = accountForFolder(cwd, projects, id => accounts.some(account => account.id === id));
+    const exists = (id: string) => accounts.some(account => account.id === id);
+    const found = await accountForFolder(cwd, projects, exists, this.deps.commonDirectory);
+    if (own !== undefined) {
+      // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another.
+      const mine = await accountForFolder(plain(own), projects, exists, this.deps.commonDirectory);
+      if (mine?.project !== found?.project || mine?.account !== found?.account)
+        return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
+    }
     const chosen = request.account === undefined ? undefined : pick(accounts, request.account);
     if (request.account !== undefined && chosen === undefined)
       return refused('No connected GitHub account has that login or id.', {});
@@ -103,45 +161,306 @@ export class GhRunner {
       return { exitCode: 0, stdout: signedInAs(account), stderr: '' };
     }
 
-    const repo = repoOf(found?.repo?.remote);
+    const repo = remoteRepository(found?.repo?.remote, account.host);
     let argv = verdict.argv;
     if (repo !== undefined && argv[0] === 'api') argv = fillPlaceholders(argv, repo);
     if (verdict.repoCommand && !namesRepository(argv)) {
       if (repo === undefined) return refused(NO_REPOSITORY, { account: account.id });
       argv = withRepository(argv, repo);
     }
+    const writeRefused =
+      caller.ferret === undefined
+        ? undefined
+        : ghWriteRefusal(
+            argv,
+            repo,
+            projects.find(each => each.id === found?.project),
+            account,
+            accounts,
+          );
+    if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
 
-    const key = caller.ferret ?? 'person';
-    if ((this.#running.get(key) ?? 0) >= MAX_RUNS_PER_CALLER)
-      return refused("Ferretry's gh is already running 4 commands for you: wait for one to finish.", {
+    // A ferret's merge needs consent, found in one place and named in the record (owner, Q4).
+    let consent: MergeConsentSource | undefined;
+    let merged: MergeTarget | undefined;
+    const act = mergeActOf(argv);
+    if (act !== undefined && caller.ferret === undefined && caller.personMerge !== true)
+      return refused('Merging needs secrets.configure and a passkey confirmation. Use the governed merge route.', {
         account: account.id,
       });
+    if (act?.kind === 'invalid')
+      return refused('This merge command is ambiguous or unsupported. Name one PR and one merge method.', {
+        account: account.id,
+      });
+    if (act !== undefined && caller.ferret !== undefined) {
+      const gate = await this.#mergeGate(caller.ferret, act, {
+        project: found?.project,
+        account: account.id,
+        repo,
+      });
+      if (!gate.ok)
+        return refused(gate.sentence, {
+          account: account.id,
+          ...(gate.reason === undefined ? {} : { reason: gate.reason }),
+        });
+      argv = gate.argv;
+      consent = gate.source;
+      merged = gate.target;
+    }
+
+    return this.#limited(caller, verdict.command, account.id, async () => {
+      try {
+        if (merged !== undefined && consent !== undefined) {
+          const live = await this.deps.consent.dispatch(merged, consent);
+          if (!live.allowed)
+            return refused(live.sentence, {
+              account: account.id,
+              ...(live.reason === undefined ? {} : { reason: live.reason }),
+            });
+          consent = live.source;
+        }
+        if (act !== undefined) {
+          const named = act.kind === 'pr' && act.selector !== undefined ? pullOf(act.selector) : undefined;
+          const mergeRepo =
+            merged?.repo ??
+            (act.kind === 'api'
+              ? act.repo
+              : named !== undefined && 'repo' in named
+                ? named.repo
+                : act.kind === 'pr'
+                  ? act.repo
+                  : undefined) ??
+            repo;
+          const number =
+            merged?.number ??
+            (act.kind === 'api' ? act.number : named !== undefined && 'number' in named ? named.number : undefined);
+          await this.deps.audit({
+            event: auditKind(GIT_ACCOUNT_AUDIT.mergeIntent),
+            actor: caller.actor,
+            subject: account.id,
+            outcome: 'succeeded',
+            detail: {
+              command: verdict.command,
+              ...(mergeRepo === undefined ? {} : { repo: mergeRepo }),
+              ...(number === undefined ? {} : { number }),
+              ...(merged === undefined ? {} : { sha: merged.headSha.slice(0, 12), ferret: merged.ferret }),
+              ...(consent === undefined
+                ? { consent: caller.ferret === undefined ? 'person' : 'cancel-auto' }
+                : consentDetail(consent)),
+            },
+          });
+        }
+        // The audit above and the claim before it both wait: the owner may have changed the setting, or taken back the grant, meanwhile.
+        // Consent is looked at once more as the LAST thing before the send, and nothing is awaited between it and the send.
+        if (merged !== undefined && consent !== undefined) {
+          const last = await this.deps.consent.verify(merged, consent);
+          if (!last.allowed)
+            return refused(last.sentence, {
+              account: account.id,
+              ...consentDetail(consent),
+              ...(last.reason === undefined ? {} : { reason: last.reason }),
+            });
+        }
+        const result = await this.deps.accounts.run(account.id, {
+          program: 'gh',
+          args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
+          timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
+        });
+        if (consent !== undefined && result.exitCode !== 0 && /merge[ -]queue/iu.test(result.stderr + result.stdout))
+          return refused(
+            'This branch requires a merge queue. Use GitHub to queue it; a ferret only merges immediately, so queueing is the owner’s.',
+            { account: account.id, ...consentDetail(consent) },
+          );
+        if (merged !== undefined) await this.#pokeMerged(merged);
+        await this.#record(caller, result.exitCode === 0 ? 'succeeded' : 'failed', {
+          command: verdict.command,
+          account: account.id,
+          ...((merged?.repo ?? repo) === undefined ? {} : { repo: merged?.repo ?? repo }),
+          ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+          ...(consent === undefined ? {} : consentDetail(consent)),
+        });
+        return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+      } catch (error) {
+        // The seam under this one is narrower than this policy and says so in a sentence: pass that sentence on, cut to
+        // what an answer may carry (a long unknown flag makes a long sentence, and an over-long one would be a 500).
+        if (error instanceof ApiError && error.code === GIT_ACCOUNT_CODES.invalidRequest && error.status === 403)
+          return refused(error.message.slice(0, MAX_REFUSAL_LENGTH), { account: account.id });
+        // Any other failure is still a call somebody made as that account: one record (no argument, body or folder), then the error.
+        await this.#record(caller, 'failed', {
+          command: verdict.command,
+          account: account.id,
+          ...(repo === undefined ? {} : { repo }),
+        });
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Decides a ferret's merge on the pull request as GitHub has it right now. A refusal is a sentence that says how to get
+   * consent. A yes from the owner is bound to the head commit: the run is pinned to it with `--match-head-commit`, so what
+   * merges is what the owner was shown. `--admin` (skip the repository's rules) is never a ferret's; `--auto` (merge
+   * later, at some other commit) is never a ferret's either, whatever consent it holds: GitHub would finish it after the
+   * owner took the consent back. Every ferret merge, under a session grant or the owner's one yes, goes out as the same
+   * immediate, head-checked REST merge.
+   *
+   * The project's `never` and the helper rule come FIRST, before any flag is judged and before GitHub is asked anything,
+   * so a helper is told to hand the pull request to its lead whatever else is wrong with the command. Taking an auto-merge
+   * back (`--disable-auto`) is its own path and is never refused for lack of consent.
+   */
+  async #mergeGate(
+    ferret: string,
+    act: MergeAct,
+    context: {
+      readonly project: string | undefined;
+      readonly account: GitAccountId;
+      readonly repo: string | undefined;
+    },
+  ): Promise<Gate> {
+    const no = (sentence: string, reason?: Reason): Gate => ({
+      ok: false,
+      sentence,
+      ...(reason === undefined ? {} : { reason }),
+    });
+    if (!(act.kind === 'pr' && act.cancel)) {
+      try {
+        const where = act.kind === 'api' ? `${act.repo}#${act.number}` : act.kind === 'pr' ? act.selector : undefined;
+        const early = await this.deps.consent.refusal({
+          ferret,
+          project: context.project,
+          ...(where === undefined ? {} : { where }),
+        });
+        if (early !== undefined && !early.allowed) return no(early.sentence, early.reason);
+      } catch {
+        return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
+      }
+    }
+    if (context.project === undefined) return no(NO_PROJECT);
+    if (act.kind === 'invalid')
+      return no(
+        'Merging one branch into another through the API is not run for ferrets: open a pull request and merge that.',
+      );
+    if (act.kind === 'pr' && act.admin)
+      return no(
+        '--admin skips the repository’s rules, so a ferret never uses it. Ask the owner to merge it on GitHub.',
+      );
+    let repo = act.kind === 'api' ? act.repo : (act.repo ?? context.repo);
+    let number: number | undefined = act.kind === 'api' ? act.number : undefined;
+    if (act.kind === 'pr') {
+      if (act.selector === undefined) return no(BY_NUMBER);
+      const named = pullOf(act.selector);
+      if ('number' in named) {
+        number = named.number;
+        repo = named.repo ?? repo;
+      }
+    }
+    if (repo === undefined) return no(NO_REPOSITORY);
+    repo = repo.toLowerCase();
+    const [owner, name] = repo.split('/') as [string, string];
+    if (!REPO_PART.test(owner) || !REPO_PART.test(name)) return no(NO_REPOSITORY);
+    const read = (path: string) => this.deps.accounts.api(context.account, { method: 'GET', path });
+    try {
+      if (number === undefined && act.kind === 'pr') {
+        // A branch: the one open pull request whose head it is.
+        const named = pullOf(act.selector as string);
+        const found =
+          'branch' in named && /^[A-Za-z0-9._/-]{1,200}$/u.test(named.branch)
+            ? await read(`/repos/${repo}/pulls?state=open&head=${owner}:${named.branch}`)
+            : undefined;
+        number = found?.status === 200 ? branchPull(found.body) : undefined;
+        if (number === undefined) return no(BY_NUMBER);
+      }
+      const pull = await read(`/repos/${repo}/pulls/${number as number}`);
+      const body = pull.body as { state?: unknown; title?: unknown; head?: { sha?: unknown } } | null;
+      if (pull.status === 404) return no('GitHub does not have that pull request, or this account cannot see it.');
+      const sha = body?.head?.sha;
+      if (pull.status !== 200 || typeof sha !== 'string' || !/^[0-9a-f]{40,64}$/u.test(sha))
+        return no('GitHub could not say what that pull request is just now, so it was not merged. Try again.');
+      if (body?.state !== 'open') return no(OPEN_ONLY);
+      const target: MergeTarget = {
+        project: context.project,
+        account: context.account,
+        repo,
+        number: number as number,
+        title: typeof body.title === 'string' ? body.title : 'a pull request',
+        headSha: sha,
+        ferret,
+      };
+      if (act.kind === 'api' && act.sha !== undefined && act.sha !== sha)
+        return no('The PR head changed; check it and try again.');
+      if (act.kind === 'pr' && act.cancel)
+        return { ok: true, argv: ['pr', 'merge', String(number), '-R', repo, '--disable-auto'] };
+      // A ferret never arms auto-merge, and a queue is the owner's: GitHub would complete either one on its own, after the
+      // session grant is revoked or the session is gone. The merge goes out now or not at all.
+      if (act.kind === 'pr' && act.auto)
+        return no(
+          '--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. Run it without --auto and it merges now, or ask the owner.',
+        );
+      // The project's repo order comes before consent: a ferret is never asked for (or given) a yes to merge a pull request
+      // that must wait, and the sentence names the one it waits on. A board that cannot be read is no yes either.
+      try {
+        const held = await this.deps.mergeOrder?.({ owner, name }, number as number);
+        if (held !== undefined) return no(held, 'repo-order');
+      } catch {
+        return no(
+          "Ferretry could not check the project's repo order just now, so it was not merged. Try again in a moment.",
+          'repo-order',
+        );
+      }
+      const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
+      if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
+      // A session grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
+      // merged on that grant. (The owner's yes is to the head they were shown, so a pin there is dropped.)
+      if (
+        act.kind === 'pr' &&
+        act.matchHead !== undefined &&
+        verdict.source.kind !== 'owner-yes' &&
+        act.matchHead.toLowerCase() !== sha
+      )
+        return no('The PR head changed from the commit you named with --match-head-commit; check it and try again.');
+      return {
+        ok: true,
+        argv: immediateMergeArgs(repo, number as number, act.method, sha),
+        source: verdict.source,
+        target,
+      };
+    } catch (error) {
+      // An answer that could not be read is no consent, never a yes. Said plainly, with no GitHub text.
+      if (error instanceof ApiError && error.status === 404) return no('That account cannot reach this repository.');
+      return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
+    }
+  }
+
+  /** A merge went out (or may have): bring the next look at its repository forward. Never throws, never waits long. */
+  async #pokeMerged(target: MergeTarget): Promise<void> {
+    try {
+      const [owner, repo] = target.repo.split('/');
+      if (this.deps.poke === undefined || owner === undefined || repo === undefined) return;
+      await this.deps.poke({ owner, repo, reason: 'pr_merged' });
+    } catch {
+      // best effort
+    }
+  }
+
+  async #limited(
+    caller: GhCaller,
+    command: string,
+    account: string | undefined,
+    work: () => Promise<GhRunAnswer>,
+  ): Promise<GhRunAnswer> {
+    const key =
+      caller.ferret !== undefined
+        ? `ferret:${caller.ferret}`
+        : caller.actor.kind === 'device' && caller.actor.deviceId !== undefined
+          ? `device:${caller.actor.deviceId}`
+          : 'person';
+    if ((this.#running.get(key) ?? 0) >= MAX_RUNS_PER_CALLER) {
+      await this.#record(caller, 'refused', { command, ...(account === undefined ? {} : { account }) });
+      return { refused: "Ferretry's gh is already running 4 commands for you: wait for one to finish." };
+    }
     this.#running.set(key, (this.#running.get(key) ?? 0) + 1);
     try {
-      const result = await this.deps.accounts.run(account.id, {
-        program: 'gh',
-        args: argv,
-        timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
-      });
-      await this.#record(caller, result.exitCode === 0 ? 'succeeded' : 'failed', {
-        command: verdict.command,
-        account: account.id,
-        ...(repo === undefined ? {} : { repo }),
-        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-      });
-      return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
-    } catch (error) {
-      // The seam under this one is narrower than this policy and says so in a sentence: pass that sentence on, cut to
-      // what an answer may carry (a long unknown flag makes a long sentence, and an over-long one would be a 500).
-      if (error instanceof ApiError && error.code === GIT_ACCOUNT_CODES.invalidRequest && error.status === 403)
-        return refused(error.message.slice(0, MAX_REFUSAL_LENGTH), { account: account.id });
-      // Any other failure is still a call somebody made as that account: one record (no argument, body or folder), then the error.
-      await this.#record(caller, 'failed', {
-        command: verdict.command,
-        account: account.id,
-        ...(repo === undefined ? {} : { repo }),
-      });
-      throw error;
+      return await work();
     } finally {
       const left = (this.#running.get(key) ?? 1) - 1;
       if (left <= 0) this.#running.delete(key);
@@ -152,7 +471,15 @@ export class GhRunner {
   async #record(
     caller: GhCaller,
     outcome: 'succeeded' | 'refused' | 'failed',
-    detail: { command: string; account?: string; repo?: string; exitCode?: number },
+    detail: {
+      command: string;
+      account?: string;
+      repo?: string;
+      exitCode?: number;
+      consent?: string;
+      consentRef?: string;
+      reason?: string;
+    },
   ): Promise<void> {
     const { account, ...rest } = detail;
     await this.deps
@@ -170,11 +497,36 @@ export class GhRunner {
 const pick = (accounts: readonly GitAccount[], wanted: string): GitAccount | undefined =>
   accounts.find(account => account.id === wanted || account.login.toLowerCase() === wanted.toLowerCase());
 
-/** `owner/name` from a project's recorded remote, only when it is a github.com repository. */
-function repoOf(remote: string | undefined): string | undefined {
-  const match = remote === undefined ? null : GITHUB_REPO.exec(remote);
-  return match === null || match === undefined ? undefined : `${match[1] as string}/${match[2] as string}`;
-}
-
 const signedInAs = (account: GitAccount): string =>
   `github.com\n  ✓ Logged in to github.com as ${account.login} (Ferretry)\n  - Token scopes: ${account.scopes.join(', ') || 'none'}\n`;
+
+/** Where a merge's consent came from, as the audit line says it: the kind and the one id that names it (never a line of text). */
+function consentDetail(source: MergeConsentSource): { consent: string; consentRef?: string } {
+  switch (source.kind) {
+    case 'session-grant':
+      return { consent: 'session-grant', consentRef: source.ferret };
+    case 'owner-yes':
+      return { consent: 'owner-yes', consentRef: source.ask };
+  }
+}
+
+type Gate =
+  | {
+      readonly ok: true;
+      readonly argv: readonly string[];
+      readonly source?: MergeConsentSource;
+      readonly target?: MergeTarget;
+    }
+  | { readonly ok: false; readonly sentence: string; readonly reason?: Reason };
+
+const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
+const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';
+const BY_NUMBER =
+  'Name the pull request by its number or its address so Ferretry knows exactly which one: `gh pr merge 12`.';
+
+/** The pull request of a branch, when exactly one is open. */
+const branchPull = (body: unknown): number | undefined => {
+  const rows = Array.isArray(body) ? (body as { number?: unknown }[]) : [];
+  const only = rows.length === 1 ? rows[0]?.number : undefined;
+  return typeof only === 'number' && Number.isSafeInteger(only) && only > 0 ? only : undefined;
+};

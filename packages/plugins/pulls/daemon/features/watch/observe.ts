@@ -1,13 +1,15 @@
 import { err, ok, type Result } from '@ferretry/std';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import { PULLS_CODES, WatchedPullSchema, type RepoRef, type WatchedPull } from '../../../contract/index.ts';
-import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts';
-import { foldCi, type CiSignal } from './ci-fold.ts';
+import type { GithubClient, PagedAnswer, ReadAnswer, ReadFailure, Reading } from '../../adapters/github/client.ts';
+import { nextPagePath } from '../../adapters/github/link.ts';
+import { fingerprintChecks, foldCi, isActiveSignal, type CiSignal } from './ci-fold.ts';
 import {
   CheckRunsSchema,
   parseEach,
   RawPullSchema,
   RawReviewSchema,
+  RepoRunsSchema,
   WorkflowRunsSchema,
   type RawPull,
 } from './github-shapes.ts';
@@ -43,9 +45,45 @@ export interface Observation {
   /** Open now, plus any earlier PR whose end could not be read yet (it is looked at again next tick). */
   readonly pulls: readonly WatchedPull[];
   readonly ended: readonly Ended[];
+  /** Workflow runs queued or running in the repository now, whether or not a PR is open for them. */
+  readonly activeRuns: number;
 }
 
 type Reader = Pick<GithubClient, 'get' | 'getAll'>;
+
+/** Whether the project still reads this repository as this account, as it is RIGHT NOW (asked afresh each time). */
+export type LinkGuard = () => Promise<boolean>;
+
+/** What a read answers when the link went before it was made: nothing was asked of GitHub. The caller drops the look. */
+const LINK_GONE: ReadFailure = {
+  code: PULLS_CODES.noAccount,
+  message: 'the project no longer reads this repository as this account',
+};
+
+/**
+ * The ONE place the link is rechecked: every GitHub read of an observation (the list, each sub-resource, each page of a
+ * paged list, each ended-PR lookup) goes through this reader, so none can start after the link was removed.
+ */
+function guarded(github: Reader, linked: LinkGuard): Reader {
+  const get = async (reading: Reading): Promise<Result<ReadAnswer, ReadFailure>> =>
+    (await linked()) ? github.get(reading) : err(LINK_GONE);
+  const getAll = async (reading: Reading, maxPages = 1): Promise<Result<PagedAnswer, ReadFailure>> => {
+    const items: unknown[] = [];
+    let path: string | undefined = reading.path;
+    let allCached = true;
+    for (let page = 0; page < maxPages && path !== undefined; page += 1) {
+      const read = await get({ ...reading, path });
+      if (!read.ok) return read;
+      if (!Array.isArray(read.value.body))
+        return err({ code: PULLS_CODES.github, message: 'GitHub answered something other than a list' });
+      items.push(...(read.value.body as unknown[]));
+      allCached &&= read.value.fromCache;
+      path = nextPagePath(read.value.link);
+    }
+    return ok({ items, fromCache: allCached, truncated: path !== undefined });
+  };
+  return { get, getAll };
+}
 
 const base = (target: WatchTarget): string => `/repos/${target.repo.owner}/${target.repo.name}`;
 
@@ -112,8 +150,63 @@ async function describe(
     mine,
     requestedMe: requested.some(user => user.login.toLowerCase() === target.login.toLowerCase()),
     comments: mine ? comments.value.length : 0,
+    checks: fingerprintChecks([
+      ...(CheckRunsSchema.safeParse(checks.value).data?.check_runs ?? []),
+      ...(WorkflowRunsSchema.safeParse(runs.value).data?.workflow_runs ?? []),
+    ]),
   });
   return ok(built.success ? built.data : undefined);
+}
+
+/** How many branch-named PR lookups one look makes at most (a poke names few; this bounds a hostile list). */
+const MAX_BRANCH_LOOKUPS = 8;
+
+/**
+ * The PRs of the branches an edge named, read DIRECTLY (not through the newest-30 list): an open one is described and kept
+ * even when it is past that window, one that just ended is returned as ended when it is one of the account's own.
+ */
+async function resolveBranches(
+  github: Reader,
+  target: WatchTarget,
+  branches: readonly string[],
+  open: Set<number>,
+  known: ReadonlySet<number>,
+): Promise<Result<{ readonly pulls: WatchedPull[]; readonly ended: Ended[] }, ReadFailure>> {
+  const pulls: WatchedPull[] = [];
+  const ended: Ended[] = [];
+  for (const branch of branches.slice(0, MAX_BRANCH_LOOKUPS)) {
+    const head = encodeURIComponent(`${target.repo.owner}:${branch}`);
+    const read = await github.get({
+      project: target.project,
+      account: target.account,
+      path: `${base(target)}/pulls?state=all&head=${head}&sort=updated&direction=desc&per_page=5`,
+    });
+    if (!read.ok) return err(read.error);
+    for (const raw of parseEach(Array.isArray(read.value.body) ? read.value.body : [], RawPullSchema)) {
+      if (raw.state === 'open') {
+        if (open.has(raw.number)) continue;
+        const one = await describe(github, target, raw);
+        if (!one.ok) return err(one.error);
+        open.add(raw.number);
+        if (one.value !== undefined) pulls.push(one.value);
+      } else if (!known.has(raw.number) && raw.user?.login.toLowerCase() === target.login.toLowerCase()) {
+        // Never seen open, and already over: told once, as it ended.
+        const one = await describe(github, target, raw);
+        if (!one.ok) return err(one.error);
+        const merged = raw.merged_at !== null && raw.merged_at !== undefined;
+        if (one.value !== undefined)
+          ended.push({ pull: { ...one.value, state: merged ? 'merged' : 'closed' }, merged });
+      }
+    }
+  }
+  return ok({ pulls, ended });
+}
+
+/** Workflow runs queued or running now, any branch, from ONE conditional read of the repository's latest runs. */
+async function activeRunsOf(github: Reader, target: WatchTarget): Promise<Result<number, ReadFailure>> {
+  const read = await objectOf(github, target, `${base(target)}/actions/runs?per_page=20`);
+  if (!read.ok) return err(read.error);
+  return ok((RepoRunsSchema.safeParse(read.value).data?.workflow_runs ?? []).filter(isActiveSignal).length);
 }
 
 /**
@@ -123,13 +216,17 @@ async function describe(
  *
  * ANY failed read fails the repository (`err`), so the caller keeps what it saw last and tells nobody anything: a PR is
  * never reported merged because a read failed. The one exception is a missing sub-resource (a repository with Actions
- * off), which reads as empty.
+ * off), which reads as empty. Every read first asks `linked` afresh: a link removed mid-pass means no further read, and the
+ * result is `err(LINK_GONE)`.
  */
 export async function observeRepo(
-  github: Reader,
+  client: Reader,
   target: WatchTarget,
   previous: readonly WatchedPull[],
+  linked: LinkGuard,
+  branches: readonly string[] = [],
 ): Promise<Result<Observation, ReadFailure>> {
+  const github = guarded(client, linked);
   const list = await github.get({
     project: target.project,
     account: target.account,
@@ -150,9 +247,18 @@ export async function observeRepo(
     }
   }
 
+  // The branches an edge named: their PRs are read directly, so one past the newest 30 (or just merged) is still checked.
+  const known = new Set(previous.map(old => old.number));
+  const named = await resolveBranches(github, target, branches, new Set(raws.map(raw => raw.number)), known);
+  if (!named.ok) return err(named.error);
+  pulls.push(...named.value.pulls);
+  // CI where no PR is open: one conditional read of the latest runs, for every repository.
+  const active = await activeRunsOf(github, target);
+  if (!active.ok) return err(active.error);
+
   // An own PR that is no longer in the list: closed, merged, or only past the first page. Ask GitHub which.
-  const open = new Set(raws.map(raw => raw.number));
-  const ended: Ended[] = [];
+  const open = new Set([...raws.map(raw => raw.number), ...named.value.pulls.map(pull => pull.number)]);
+  const ended: Ended[] = [...named.value.ended];
   let failing = false;
   for (const old of previous) {
     if (open.has(old.number) || !old.mine) continue;
@@ -168,8 +274,15 @@ export async function observeRepo(
     });
     failing = !read.ok;
     const raw = read.ok ? RawPullSchema.safeParse(read.value.body) : undefined;
-    if (raw === undefined || !raw.success || raw.data.state === 'open') {
+    if (raw === undefined || !raw.success) {
       pulls.push(old);
+      continue;
+    }
+    if (raw.data.state === 'open') {
+      // Still open, only past the newest-30 window: read it afresh so it never goes stale.
+      const fresh = await describe(github, target, raw.data);
+      failing = !fresh.ok;
+      pulls.push(fresh.ok && fresh.value !== undefined ? fresh.value : old);
       continue;
     }
     ended.push({ pull: old, merged: raw.data.merged_at !== null && raw.data.merged_at !== undefined });
@@ -179,5 +292,5 @@ export async function observeRepo(
     pulls.length > MAX_RETAINED_PULLS
       ? [...pulls].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, MAX_RETAINED_PULLS)
       : pulls;
-  return ok({ pulls: kept, ended });
+  return ok({ pulls: kept, ended, activeRuns: active.value });
 }

@@ -1,4 +1,4 @@
-import type { Instant, Result } from '@ferretry/std';
+import type { Duration, Instant, Result } from '@ferretry/std';
 import type { ChildEnvironment, FencedPath, FolderRefusal } from '../bound.ts';
 import type { StateFileDef } from '../define.ts';
 import type { FerretId } from '../ids.ts';
@@ -27,6 +27,13 @@ export type RootName =
    * it (`{ subfolder: 'homes/<id>' }`: one runtime's harness home and nothing beside it).
    */
   | 'fleet'
+  /**
+   * The folder an owner (or a ferret) writes ADDED plugins in (`<home>/plugins`, one folder per plugin id: `manifest.ts` and its
+   * halves): Plugin Host alone, even if another plugin declares it. Internal and writable, made `0700` by the kernel, and reached
+   * as `fleet` is: a handle may be scoped to ONE relative folder (`{ subfolder: '<id>' }`). Nothing in it is read as a secret;
+   * Plugin Host runs only a copy the owner approved, never a file read from here.
+   */
+  | 'plugin-sources'
   /**
    * One harness's OWN home on this machine, as the harness itself resolves it (`CLAUDE_CONFIG_DIR` or `~/.claude`,
    * `CODEX_HOME` or `~/.codex`), for the first-run import's scan: an owner's root, READ-ONLY, Runtimes alone. The
@@ -82,12 +89,13 @@ export interface RootFileHandle {
   readonly path: string;
   stat(): Promise<RootStat | undefined>;
   lstat(): Promise<RootLstat | undefined>;
-  readText(limitBytes?: number): Promise<string>;
-  readBytes(limitOrWindow?: number | RootReadWindow): Promise<Uint8Array>;
+  readText(limitBytes?: number, limits?: RootReadLimits): Promise<string>;
+  readBytes(limitOrWindow?: number | RootReadWindow, limits?: RootReadLimits): Promise<Uint8Array>;
   fileIdentity(): Promise<RootIdentity | undefined>;
   readDurable<T = RootDurableRead>(
     limitBytes?: number,
     hold?: (read: RootDurableHeld) => Promise<T>,
+    limits?: RootReadLimits,
   ): Promise<T | undefined>;
 }
 
@@ -135,6 +143,20 @@ export interface RootReadWindow {
 export interface RootTail {
   readonly bytes: Uint8Array;
   readonly size: number;
+}
+
+/**
+ * The deadline and cut rule of one root read (CORE-1); the byte cap stays the read method's own `limitBytes` /
+ * `maxBytes`, the one name for it. Optional: the host applies 60 s and 1 MiB when a caller names none, and a read cut at
+ * the cap is an error unless `allowTruncated` is set, as for a child.
+ *
+ * A cut `readText` / `readBytes` answer is a string or bytes and cannot say it was cut: a caller that must know reads with
+ * `readDurable` (`truncated`) instead.
+ */
+export interface RootReadLimits {
+  readonly timeout?: Duration;
+  /** Accept a read cut at the byte cap: the answer says it was cut (`truncated`, where the result can carry it) instead of failing. */
+  readonly allowTruncated?: true;
 }
 
 /** The longest window or tail one root read returns (today's rollout tail is 256 KiB). */
@@ -205,6 +227,8 @@ export interface RootOpenedBytes {
 export interface RootDurableRead {
   readonly bytes: Uint8Array;
   readonly identity: RootIdentity;
+  /** `true` when `limits.allowTruncated` was passed and the file was cut at `limitBytes` (CORE-1). */
+  readonly truncated?: true;
 }
 
 /** The `hold` argument of {@link RootHandle.readDurable}: what was read, and a question the caller asks while the file is still held. */
@@ -256,17 +280,17 @@ export interface RootHandle {
    */
   readonly internal: boolean;
   resolve(relative: string): Result<FencedPath, FolderRefusal>;
-  readText(path: FencedPath, limitBytes?: number): Promise<string>;
+  readText(path: FencedPath, limitBytes?: number, limits?: RootReadLimits): Promise<string>;
   /**
    * The whole file (up to `limitBytes`), or, with a {@link RootReadWindow}, `length` bytes from `offset` (today's
    * Codex rollout index head window). A window longer than {@link MAX_ROOT_WINDOW_BYTES} is refused.
    */
-  readBytes(path: FencedPath, limitOrWindow?: number | RootReadWindow): Promise<Uint8Array>;
+  readBytes(path: FencedPath, limitOrWindow?: number | RootReadWindow, limits?: RootReadLimits): Promise<Uint8Array>;
   /**
    * The last `maxBytes` of a file (at most {@link MAX_ROOT_WINDOW_BYTES}) and its size, from one open (today's
    * rollout tail window): fenced exactly as `readBytes`.
    */
-  readTail(path: FencedPath, maxBytes: number): Promise<RootTail>;
+  readTail(path: FencedPath, maxBytes: number, limits?: RootReadLimits): Promise<RootTail>;
   /**
    * Opens the file at the name ONCE and keeps the descriptor ({@link RootOpenedBytes}): fenced exactly as `readBytes`,
    * and the leaf is looked at without following a link, so a link at the name (inside the root too) is refused
@@ -286,6 +310,8 @@ export interface RootHandle {
    * (`exclusive`: by `link(2)`, losing reports `exists`; otherwise by rename); and the folder is synced last. The temp
    * name is never left behind, and a name this call did not create is never removed. Every step goes through the
    * fenced, descriptor-reached folder: no link is followed.
+   * On `agent-homes`, an exclusive publish also refuses links in every parent below its scoped base: the literal
+   * placement is reached by a no-follow descriptor descent (today's Antigravity unified-session marker).
    */
   publish(path: FencedPath, bytes: Uint8Array, options?: RootPublishOptions): Promise<RootPublished>;
   /**
@@ -301,6 +327,7 @@ export interface RootHandle {
     path: FencedPath,
     limitBytes?: number,
     hold?: (read: RootDurableHeld) => Promise<T>,
+    limits?: RootReadLimits,
   ): Promise<T | undefined>;
   /**
    * Syncs one folder's entries, with `parent` the folder's own parent first (when that parent is still inside the root).
@@ -330,9 +357,12 @@ export interface RootHandle {
   copyShared(tree: SharedTree, to: FencedPath, options?: TreeCopyOptions): Promise<SharedTreeCopied>;
   /**
    * Makes ONE symlink at `to` to a {@link SharedCredential}'s file. Only on `agent-homes`, only by the plugin the credential
-   * was minted for, only on a handle scoped to one subfolder (a ferret's home; the kernel does not know which ferret, so
-   * the credential is bound to the receiver, not to a ferret), only at `<that folder>/<file>` (the
-   * credential's own name, one level) and only when nothing is at `to`. The file must still be the very one minted (same
+   * was minted for, only on a handle scoped to one direct ferret folder (a supplied ferret identity must match its name;
+   * Antigravity requires that identity), only at the kernel's placement for this file. The capability is bound to the
+   * receiver, not to a particular ferret. Owned and
+   * Codex files go at `<that folder>/<file>`; Antigravity's token and optional onboarding record go under
+   * `<that folder>/home/.gemini/antigravity-cli/` (onboarding at `cache/onboarding.json`). Normally nothing may be at `to`;
+   * a fresh host Antigravity mint may reuse the exact existing symlink to its host file. The file must still be the very one minted (same
    * device and inode, one name): otherwise `changed`. Never a copy. This is the ONE call that does not ask the private-place
    * fence about the TARGET (the sign-in file is pinned by inode); the link's PLACE is fenced as usual. The credential is
    * SINGLE-USE: the first link that stays spends it, and any later link with it (after an unlink, or into another
@@ -340,6 +370,11 @@ export interface RootHandle {
    * it placed (by the link itself, not its name): `rename` on `agent-homes` refuses (`link_escape`, nothing written) to
    * move it, or a folder holding it, out of the home it was linked into; removing it (`unlink`, `remove`) stays allowed.
    * A link made stays until its holder removes it: revoking the credential stops new links only (a declared GAP).
+   * Antigravity creation and cleanup require descriptor paths; hosts without them fail closed `no_descriptor_reach`.
+   * Codex retains its checked-path fallback. A failed proof first quarantines the leaf under a unique private name,
+   * then removes only the matching symlink. A captured replacement stays quarantined, never deleted.
+   * These are placement proofs: later host-side pathname changes, including replacing a source with a symlink, can
+   * redirect a running child's existing link. New mints recheck; an already running child is not confined by them.
    */
   linkCredential(credential: SharedCredential, to: FencedPath): Promise<void>;
   /**
@@ -406,13 +441,22 @@ export interface RootHandle {
    */
   checkPrivateChain(path: FencedPath): Promise<Result<void, DirectoryChainProblem>>;
   list(path: FencedPath): Promise<readonly string[]>;
-  /** The folder's names with each leaf's own kind, size, mode and hard-link count (a link is listed, never entered). */
-  entries(path: FencedPath): Promise<readonly RootEntry[]>;
+  /**
+   * The folder's names with each leaf's own kind, size, mode and hard-link count (a link is listed, never entered).
+   * `strict` propagates directory realpath errors instead of treating them as an empty listing.
+   */
+  entries(path: FencedPath, options?: { readonly strict?: boolean }): Promise<readonly RootEntry[]>;
   stat(path: FencedPath): Promise<RootStat | undefined>;
   /** The leaf's own kind (a link is `symlink`); its parents are resolved and fenced as for every call. */
   lstat(path: FencedPath): Promise<RootLstat | undefined>;
   /** `mkdir -p` inside the root; a new folder gets `mode` (default `0o700`). */
   makeDirectory(path: FencedPath, options?: { readonly mode?: number }): Promise<void>;
+  /**
+   * Exclusively creates ONE 0700 directory in a daemon-owned 0700 parent of a writable internal root.
+   * Returns device/inode from the creating descriptor, before releasing the parent; never adopts an existing entry.
+   * The caller must recheck this identity before use and pass it to `remove`. Optional only for test doubles.
+   */
+  createDirectory?(path: FencedPath): Promise<RootIdentity>;
   /** The real path of an EXISTING name, links resolved, checked again to be inside the root. */
   realPath(path: FencedPath): Promise<FencedPath>;
   /**
@@ -430,8 +474,32 @@ export interface RootHandle {
    * syscall, so a folder that holds any entry (a link included) is refused `not_empty` and nothing is removed, never
    * recursing. A file or link at the name behaves as without the option. A folder without descriptor reach is refused
    * `no_descriptor_reach` exactly as above (the option never widens what a host without reach may remove).
+   * Identity-bound removal reports `deleted` only after actual deletion and verified absence; an absent entry reports
+   * `already_missing`. Neither absence alone nor a successful no-op proves this caller deleted a checkout.
    */
-  remove(path: FencedPath, options?: { readonly onlyIfEmpty?: boolean }): Promise<void>;
+  remove(
+    path: FencedPath,
+    options?: {
+      readonly onlyIfEmpty?: boolean;
+      readonly expectedIdentity?: RootIdentity;
+      /** Veto before each unlink/rmdir, after any directory preflight. Throwing preserves remaining entries. */
+      readonly beforeDelete?: () => Promise<void>;
+    },
+  ): Promise<void | 'deleted' | 'already_missing'>;
+  /**
+   * Work/worktrees only: moves a directory to a `.fy-remove-*` sibling through its held parent, without following
+   * links. Checks the expected device/inode before AND after the move. A source swapped inside rename is restored
+   * with an exclusive move when possible, otherwise preserved at `to`, and refused `changed`; it is never deleted.
+   * The caller durably records the identity and destination before calling, then removes with `expectedIdentity`.
+   * `beforeRename` vetoes after asynchronous preflight, immediately before either rename syscall.
+   * Optional for test doubles; every production handle supplies it (other roots refuse `read_only`).
+   */
+  quarantineRename?(
+    from: FencedPath,
+    to: FencedPath,
+    expectedIdentity: RootIdentity,
+    beforeRename?: () => Promise<void>,
+  ): Promise<void>;
   /**
    * A symlink at `at` (today's "stored once, never copied" link from a runtime home to the host's credential or
    * history) whose text is the REAL path of `target` in one of THIS plugin's own root handles — the rule `copyTree`'s
@@ -575,11 +643,26 @@ export interface SharedCredential {
 }
 
 /** What {@link RootsPort.shareCredential} shares. */
-export type SharedCredentialSource = {
-  /** One plain segment under the `credentials` root: the login's own folder. */
-  readonly folder: string;
-  /** A basename listed in the minter's `permissions.shareCredentials`. */
-  readonly file: string;
-  /** The plugin id that alone may materialize it (`'codex'`). */
-  readonly receiver: string;
-};
+export type SharedCredentialSource =
+  | {
+      /** One plain segment under the `credentials` root: the login's own folder. */
+      readonly folder: string;
+      /** A basename listed in the minter's `permissions.shareCredentials`. */
+      readonly file: string;
+      /** The plugin id that alone may materialize it (`'codex'`). */
+      readonly receiver: string;
+    }
+  | {
+      /**
+       * The person's OWN sign-in (`store: host`), in a home the KERNEL names, never a path the caller gives. Codex:
+       * `auth.json` in `CODEX_HOME` (absolute), else `~/.codex`, only to `codex`. Antigravity: the unified token or
+       * `cache/onboarding.json` in `~/.gemini/antigravity-cli`, only to `antigravity`. Only a regular file with one
+       * name and no link on the way; it is linked, never opened for its contents, so a refresh by the ferret writes through the
+       * link into the person's own file (shared in place). The refusals are the same as for an owned one; a missing host file is `absent`.
+       */
+      readonly host: 'codex' | 'antigravity';
+      /** `auth.json`, `antigravity-oauth-token-unified` or `onboarding.json`, listed in `permissions.shareCredentials`. */
+      readonly file: string;
+      /** Only the host's matching plugin id. */
+      readonly receiver: string;
+    };

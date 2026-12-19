@@ -1,7 +1,15 @@
-import type { FerretDetails, FerretRecord, FerretState } from '../../../contract/index.ts';
+import {
+  type FerretDetails,
+  type FerretId,
+  type FerretRecord,
+  type FerretState,
+  recordedHarnessOf,
+} from '../../../contract/index.ts';
 import type { SessionConfig } from '../protocol/session.ts';
 import type { SessionStatus } from '../protocol/session-base.ts';
 import { reviveRuling } from '../protocol/session-revive.ts';
+import { type SessionId, tryParseSessionId } from '../session-id.ts';
+import { launchMode } from '../session/peers/fleet.ts';
 
 /**
  * The supervision fields today's start wrote into every session document it made (today's `SESSION_START_DEFAULTS`,
@@ -59,15 +67,18 @@ const ON_ITS_WAY_UP: ReadonlySet<SessionStatus> = new Set<SessionStatus>(['creat
  * and neither does a reconcile (`cause: 'reconcile'`, a registry read at arm that may be stale): a failure the lifecycle
  * wrote stays failed. `kill_failed` is NEVER moved by these edges (today's transition table lets it go only to
  * `stopped`): it says a stop was not confirmed, and no registry edge confirms one, so clearing it would erase the only
- * record that an old pane may still be alive. Pure.
+ * record that an old pane may still be alive. A `login_ended` document stays so when the stop edge is an agent that died on an
+ * ended login (`endedOnLogin`, the registry's own `login_ended` cause), and any other stop ends it as usual. Pure.
  */
 export function lifecycleStatus(
   current: SessionStatus,
   state: FerretState,
   cause: 'lifecycle' | 'reconcile' = 'lifecycle',
+  endedOnLogin = false,
 ): SessionStatus | undefined {
   if (current === 'kill_failed') return undefined;
-  const ended = reviveRuling(current).revivable;
+  // `login_ended` is not revivable in place, yet a new run (the start edge, after the login is restored) must bring it back.
+  const ended = reviveRuling(current).revivable || current === 'login_ended';
   switch (state) {
     case 'starting':
       return ended && cause === 'lifecycle' ? 'starting' : undefined;
@@ -75,6 +86,9 @@ export function lifecycleStatus(
     case 'idle':
       return ON_ITS_WAY_UP.has(current) ? 'running' : undefined;
     case 'stopped':
+      // An agent that died on an ended login keeps (or, when the sweep missed it, takes) the status: it is what Warden moves and the restore resumes by.
+      if (endedOnLogin) return current === 'login_ended' ? undefined : 'login_ended';
+      if (current === 'login_ended') return 'stopped';
       return ended ? undefined : 'stopped';
   }
 }
@@ -99,14 +113,14 @@ export function sessionDocument(seed: SessionDocumentSeed, now: string): Session
     ...(options?.label === undefined ? {} : { label: options.label }),
     ...(record.parent === undefined ? {} : { parent: record.parent }),
     agent: record.runtime ?? record.harness,
-    harness: record.harness === 'codex' ? 'codex' : 'claude',
+    harness: recordedHarnessOf(record.harness),
     modelHint: options?.model ?? '',
     ...(options?.model === undefined
       ? { launchModelSource: 'account-default' as const }
       : { model: options.model, launchModelSource: 'requested' as const }),
     ...(options?.effort === undefined ? {} : { launchReasoningEffort: options.effort }),
     ...(options?.fast === undefined ? {} : { launchFast: options.fast }),
-    mode: record.mode ?? 'auto',
+    mode: launchMode(record.mode),
     remoteControl: false,
     harnessFlags: [...(options?.harnessFlags ?? [])],
     cwd: record.folder,
@@ -145,4 +159,31 @@ export function withLifecycleStatus(
   if (next === 'stopped') return { ...document, status: next, finishedAt: now };
   const { finishedAt: _ended, ...kept } = document;
   return next === 'starting' || next === 'running' ? { ...kept, status: next } : { ...document, status: next };
+}
+
+/**
+ * The sessions a boot pass can still act on, found WITHOUT reading a document: every ferret the registry holds that is not
+ * `stopped`, plus every indexed session whose indexed status is not an ended one (or is not known). The second set is what
+ * keeps a crash between the registry's `stopped` write and the document's own from hiding a document left `starting` or
+ * `running`: the index holds the status each document write left, in memory. A session ended in both places is the rest
+ * of the fleet (10,000 documents read at every boot, before this).
+ */
+export function unsettledSessions(
+  registry: {
+    list(): readonly Pick<FerretRecord, 'id' | 'state'>[];
+    get(id: FerretId): Pick<FerretRecord, 'state'> | undefined;
+  },
+  indexed: readonly { readonly id: SessionId; readonly status?: string | undefined }[],
+): ReadonlySet<SessionId> {
+  const found = new Set<SessionId>();
+  for (const session of indexed) {
+    const state = registry.get(session.id as unknown as FerretId)?.state;
+    const ended = session.status !== undefined && reviveRuling(session.status as SessionStatus).revivable === true;
+    if ((state !== undefined && state !== 'stopped') || !ended) found.add(session.id);
+  }
+  for (const record of registry.list()) {
+    const id = tryParseSessionId(record.id);
+    if (id !== undefined && record.state !== 'stopped') found.add(id);
+  }
+  return found;
 }

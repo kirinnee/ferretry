@@ -2,6 +2,7 @@ import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
 import { useRouter } from '@ferretry/app';
 import type { ProjectsClient } from '../lib/client.ts';
 import { ProjectDetailPage } from './project-detail.tsx';
+import { ProjectSettingsPage } from './project-settings-page.tsx';
 import { ProjectsPage } from './projects-page.tsx';
 
 /** The daemon the current route names; a project screen is only ever reached through one. */
@@ -32,5 +33,17 @@ export const createProjectScreen = (client: ProjectsClient): AppComponent<Screen
       NO_DAEMON
     ) : (
       <ProjectDetailPage client={client} daemon={daemon} projectId={id} />
+    );
+  };
+
+/** The `project-settings` screen: one project's setup answers, changeable later (B5-19 S11). */
+export const createProjectSettingsScreen = (client: ProjectsClient): AppComponent<ScreenProps> =>
+  function ProjectSettingsScreen({ params }) {
+    const daemon = useDaemon();
+    const id = params.id;
+    return daemon === undefined || id === undefined ? (
+      NO_DAEMON
+    ) : (
+      <ProjectSettingsPage client={client} daemon={daemon} projectId={id} />
     );
   };

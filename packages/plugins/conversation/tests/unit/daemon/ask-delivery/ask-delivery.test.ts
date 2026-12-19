@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AskNotTypedError } from '@ferretry/core-asks/contract';
+import { AskNotTypedError } from '@ferretry/core-asks/contract/v2';
 import { err, ok } from '@ferretry/std';
 import { askDeliveryOf } from '../../../../daemon/delivery/adapters/ask-delivery.ts';
 

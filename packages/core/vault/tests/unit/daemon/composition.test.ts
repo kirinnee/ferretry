@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
-import { AsksChanged, AskIdSchema } from '@ferretry/core-asks/contract';
+import { type AsksApiV2, AskIdSchema, AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { FakeGate, ferretStanding } from '@ferretry/core-gate/contract/testing';
 import {
@@ -13,8 +13,7 @@ import {
 import { definePlugin, implementDaemon, route } from '@ferretry/kernel/manifest';
 import { ferret, owner, standInAdmission, type TestHost, testHost } from '@ferretry/kernel/testing';
 import {
-  HoldsFile,
-  InputRequestFiles,
+  InputAnswersCursorFile,
   InputHoldsPort,
   InputTargets,
   OutputGuardPort,
@@ -38,7 +37,7 @@ afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
 });
 
-async function setup(beforeRestore?: (host: TestHost) => void) {
+async function setup(beforeRestore?: (host: TestHost) => void, wrap?: (asks: AsksApiV2) => AsksApiV2) {
   const target = new AliasedTerminal('terminal', 'dev');
   const built = Promise.withResolvers<void>();
   const send = Promise.withResolvers<void>();
@@ -77,7 +76,8 @@ async function setup(beforeRestore?: (host: TestHost) => void) {
   });
   let guard: OutputGuard;
   const admission = standInAdmission(() => owner());
-  const asks = new FakeAsks();
+  const store = new StubAsksV2Store();
+  const asks = wrap === undefined ? store.view('vault') : wrap(store.view('vault'));
   const gate = new FakeGate();
   const host = await testHost({
     plugins: [vault, terminals],
@@ -120,74 +120,131 @@ async function setup(beforeRestore?: (host: TestHost) => void) {
         submit: false,
       },
     });
-  return { host, api, id, request, target, deliver, built, send, guard, asks, gate };
+  return { host, api, id, request, target, deliver, built, send, guard, asks, store, gate };
 }
 
 describe('the composed Vault input half', () => {
-  test('I78 I84 replay retains the original attempt id and releases all terminal aliases together', async () => {
-    const { host, deliver, id } = await setup();
+  test('no lock after an answer: the ferret reads the terminal at once, under every alias, and a restart changes nothing', async () => {
+    const { host, deliver } = await setup();
     expect((await deliver()).status).toBe(200);
+    const alias = { ...TERMINAL, key: '%3' };
+    const holds = host.provided(InputHoldsPort);
+    for (const act of ['read', 'wait', 'stream'] as const) {
+      expect(holds.decide(TERMINAL, act, 'ferret')).toBe('allow');
+      expect(holds.decide(alias, act, 'ferret')).toBe('allow');
+    }
+    expect(holds.decide(TERMINAL, 'read', 'owner-tools')).toBe('allow');
+    const quarantines = await host.request('GET', `/v1/ferrets/${FERRET}/input-quarantines`);
+    expect(quarantines.status).toBe(404);
     const restarted = await host.restart();
     hosts.push(restarted);
     await restarted.runJob('inputs-restore');
-    const alias = { ...TERMINAL, key: '%3' };
-    expect(restarted.provided(InputHoldsPort).decide(alias, 'read', 'ferret')).toEqual({ refused: 'quarantined' });
-    expect((await restarted.request('POST', `/v1/ferrets/${FERRET}/input-quarantines/dev/end`)).status).toBe(200);
     expect(restarted.provided(InputHoldsPort).decide(alias, 'read', 'ferret')).toBe('allow');
     expect(restarted.provided(InputHoldsPort).decide(TERMINAL, 'read', 'ferret')).toBe('allow');
-    const lines = (host.state('vault').raw(HoldsFile) ?? '')
-      .trim()
-      .split('\n')
-      .map(line => JSON.parse(line));
-    expect(lines[0]?.hold).toBe(`${id}/1`);
-    expect(new Set(lines.map(line => line.hold)).size).toBe(1);
-    expect(lines.every(line => line.names.join(',') === 'dev,%3')).toBe(true);
-    const twice = await restarted.restart();
-    hosts.push(twice);
-    await twice.runJob('inputs-restore');
-    expect(twice.provided(InputHoldsPort).decide(alias, 'read', 'ferret')).toBe('allow');
   });
-  for (const damage of ['damaged', 'missing'] as const) {
-    test(`I82 durable hold evidence survives a ${damage} request record independently`, async () => {
-      const { host, deliver, id } = await setup();
-      expect((await deliver()).status).toBe(200);
-      const folder = host.state('vault');
-      expect(folder.raw(HoldsFile)).toContain('began');
-      if (damage === 'damaged') folder.plant(InputRequestFiles, '{broken', id);
-      else folder.files.delete(`input-requests/${id}.json`);
-      const restarted = await host.restart();
-      hosts.push(restarted);
-      if (damage === 'damaged') await expect(restarted.runJob('inputs-restore')).rejects.toThrow();
-      else await restarted.runJob('inputs-restore');
-      expect(restarted.provided(InputHoldsPort).decide(TERMINAL, 'read', 'ferret')).toEqual({ refused: 'quarantined' });
-      // A global fallback alone is insufficient: the original durable holds must have been recovered too.
-      const response = await restarted.request('GET', `/v1/ferrets/${FERRET}/input-quarantines`);
-      expect(response.status).toBe(200);
-      expect(response.body).toContain('dev');
-    });
-  }
   test('I53 owner-dismissed asks cancel the current pending input and prevent any later delivery', async () => {
-    const { host, asks, gate, api, id, request, target, deliver } = await setup();
-    const askId = AskIdSchema.parse(request.agendaItemId);
-    // An open-card notification cannot withdraw it.
-    host.emit(AsksChanged, { ferret: request.sessionId, askId, state: 'open' });
+    const { host, store, gate, api, id, request, target, deliver } = await setup();
+    const ask = AskIdSchema.parse(request.agendaItemId);
+    // A wake-up with nothing dismissed cannot withdraw it.
+    host.emit(AsksChangedV2, { ask });
     await host.settle();
     expect(await api.inputState(id)).toBe('pending');
-    await asks.close({ ferret: request.sessionId, id: askId }, 'dismissed');
-    host.emit(AsksChanged, { ferret: request.sessionId, askId, state: 'closed' });
+    await store.view('agenda').answer(ask, { effect: 'dismiss' }, { requestId: 'owner-dismiss-1', by: 'host' });
+    host.emit(AsksChangedV2, { ask });
     await host.settle();
     expect(await api.inputState(id)).toBe('cancelled');
     expect((await deliver()).status).toBe(410);
     expect(target.live.writes()).toBe(0);
-    host.emit(AsksChanged, { ferret: request.sessionId, askId, state: 'closed' });
+    // The same dismissal read again (a second wake-up) ends nothing twice.
+    host.emit(AsksChangedV2, { ask });
     await host.settle();
     expect(gate.audits.filter(event => event.event === 'input.cancelled')).toHaveLength(1);
   });
-  test('I82 the composed Vault locks reads before exposing inputHolds, until restore completes', async () => {
+  test('an owner dismissal whose wake-up was missed is read by the next sweep, once', async () => {
+    const { host, store, gate, api, id, request, deliver } = await setup();
+    const ask = AskIdSchema.parse(request.agendaItemId);
+    await store.view('agenda').answer(ask, { effect: 'dismiss' }, { requestId: 'owner-dismiss-2', by: 'host' });
+    // No wake-up reached Vault: the answers feed, read from its durable cursor, ends the request.
+    expect(await api.inputState(id)).toBe('pending');
+    await host.runJob('inputs-sweep');
+    expect(await api.inputState(id)).toBe('cancelled');
+    await host.runJob('inputs-sweep');
+    expect(gate.audits.filter(event => event.event === 'input.cancelled')).toHaveLength(1);
+    expect((await deliver()).status).toBe(410);
+  });
+  test('an owner dismissal that landed while Vault was off leaves no request to type into after a restart', async () => {
+    const { host, store, id, request } = await setup();
+    const ask = AskIdSchema.parse(request.agendaItemId);
+    await store.view('agenda').answer(ask, { effect: 'dismiss' }, { requestId: 'owner-dismiss-3', by: 'host' });
+    const restarted = await host.restart();
+    hosts.push(restarted);
+    await restarted.runJob('inputs-restore');
+    await restarted.settle();
+    expect(await restarted.provided(VaultPort).inputState(id)).not.toBe('pending');
+    const listed = await restarted.request('GET', `/v1/ferrets/${FERRET}/input-requests`);
+    expect(listed.json<{ requests: InputRequest[] }>().requests).toEqual([]);
+  });
+  test('an answers feed that cannot be read is said and never thrown: the job and the wake-up still finish', async () => {
+    const { host, api, id } = await setup(undefined, real => ({
+      ...real,
+      registerSource: real.registerSource.bind(real),
+      raise: real.raise.bind(real),
+      close: real.close.bind(real),
+      show: real.show.bind(real),
+      find: real.find.bind(real),
+      tell: real.tell?.bind(real) as never,
+      answers: async () => {
+        throw new Error('asks is down');
+      },
+    }));
+    host.emit(AsksChangedV2, {});
+    await host.settle();
+    await host.runJob('inputs-sweep');
+    expect(host.logs.filter(entry => entry.level === 'warn' && entry.message.includes('asks is down'))).not.toEqual([]);
+    expect(await api.inputState(id)).toBe('pending');
+  });
+  test('a damaged cursor is said, and the request is left as it was', async () => {
+    const { host, api, id } = await setup(before => before.state('vault').plant(InputAnswersCursorFile, '{broken'));
+    await host.runJob('inputs-sweep');
+    expect(host.logs.some(entry => entry.level === 'warn' && entry.message.includes('cursor is unreadable'))).toBe(
+      true,
+    );
+    expect(await api.inputState(id)).toBe('pending');
+  });
+  test('an input card is never answered as an ask: the generic answer is refused and the request stays pending', async () => {
+    const { store, api, id, request } = await setup();
+    const ask = AskIdSchema.parse(request.agendaItemId);
+    const owner = store.view('agenda');
+    await expect(
+      owner.answer(ask, { effect: 'approve' }, { requestId: 'approve-1', by: 'host' }),
+    ).rejects.toMatchObject({
+      code: 'source_refused',
+    });
+    await expect(
+      owner.answer(ask, { effect: 'choose', choice: 'x' }, { requestId: 'choose-1', by: 'host' }),
+    ).rejects.toMatchObject({
+      code: 'source_refused',
+    });
+    expect((await store.view('vault').show(ask))?.state).toBe('open');
+    expect(await api.inputState(id)).toBe('pending');
+  });
+  test('only the owner ends a request: a plugin or a lead cannot dismiss the input card', async () => {
+    const { host, store, api, id, request } = await setup();
+    const ask = AskIdSchema.parse(request.agendaItemId);
+    store.leads.set(FERRET, 'a-lead');
+    for (const who of ['plugin-a', 'a-lead', FERRET])
+      await expect(
+        store.view(who).answer(ask, { effect: 'dismiss' }, { requestId: `dismiss-${who}`, by: 'host' }),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+    host.emit(AsksChangedV2, { ask });
+    await host.settle();
+    expect(await api.inputState(id)).toBe('pending');
+  });
+  test('no replay lock: the composed Vault refuses no read before restore completes (owner 2026-12-17)', async () => {
     const { host } = await setup(before => {
       const holds = before.provided(InputHoldsPort);
-      expect(holds.decide(TERMINAL, 'read', 'ferret')).toEqual({ refused: 'quarantined' });
-      expect(holds.decide({ kind: 'page' as TargetKind, key: 'login' }, 'read', 'ferret')).toEqual({ refused: 'held' });
+      expect(holds.decide(TERMINAL, 'read', 'ferret')).toBe('allow');
+      expect(holds.decide({ kind: 'page' as TargetKind, key: 'login' }, 'read', 'ferret')).toBe('allow');
     });
     expect(host.provided(InputHoldsPort).decide(TERMINAL, 'read', 'ferret')).toBe('allow');
   });
@@ -252,22 +309,18 @@ describe('the composed Vault input half', () => {
     expect(await redaction.read(scope => scope.text(VALUE))).not.toContain(VALUE);
   });
 
-  test('I74 a real input hold withholds an earlier guarded response; ending it allows a fresh read', async () => {
+  test('I74 an answer withholds no earlier guarded response: the read that was in flight still goes through', async () => {
     const { host, deliver, built, send, guard } = await setup();
     const earlier = host.request('GET', '/v1/input-test/read');
     await built.promise;
     const stamp = guard.stamp([TERMINAL]);
     expect((await deliver()).status).toBe(200);
-    expect(guard.stillShowable(stamp)).toBe(false);
-    expect(host.provided(InputHoldsPort).decide(TERMINAL, 'read', 'ferret')).toEqual({ refused: 'quarantined' });
-    send.resolve();
-    const withheld = await earlier;
-    expect(withheld.status).toBe(409);
-    expect(withheld.body).toContain(WITHHELD_SENTENCE);
-    const held = guard.stamp();
-    expect((await host.request('POST', `/v1/ferrets/${FERRET}/input-quarantines/dev/end`)).status).toBe(200);
-    expect(guard.stillShowable(held)).toBe(false);
+    expect(guard.stillShowable(stamp)).toBe(true);
     expect(host.provided(InputHoldsPort).decide(TERMINAL, 'read', 'ferret')).toBe('allow');
+    send.resolve();
+    const answered = await earlier;
+    expect(answered.status).toBe(200);
+    expect(answered.body).not.toContain(WITHHELD_SENTENCE);
     expect((await host.request('GET', '/v1/input-test/read')).status).toBe(200);
   });
 

@@ -18,10 +18,12 @@ import {
   type BoardGroupOf,
   buildTree,
   flattenTree,
+  groupTaskCount,
 } from '../lib/board-view.ts';
 import { BoardTask } from './board-task.tsx';
 import { BoardIcon } from './board-icons.tsx';
 import { BoardLane } from './board-lane.tsx';
+import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
 import { archiveRowsOf, TableRows } from './board-table.tsx';
 
 /** What every view needs to draw and wire a task. */
@@ -34,6 +36,22 @@ export interface BoardTaskEnv {
   readonly places: ReadonlyMap<string, BoardTaskPlace>;
   /** A phone: thumb-sized tasks. */
   readonly touch?: boolean;
+  /** Reads the next page of one lane of a board ("Show more"); absent, no lane offers it. */
+  readonly loadMore?: (group: BoardGroupOf, laneId: string) => void;
+  /** Reads the next page of every lane that has one; `moreAny` says some lane has. */
+  readonly loadMoreAll?: () => void;
+  readonly moreAny?: boolean;
+}
+
+/** The last row of a lane (or a list) that has another page: one press reads it. */
+export function ShowMore({ onMore, what }: { readonly onMore: () => void; readonly what: string }) {
+  return (
+    <li className="fy-board-lane__more" data-show-more="">
+      <button className="kt-btn" data-variant="ghost" onClick={onMore} type="button">
+        Show more{what === '' ? '' : ` ${what}`}
+      </button>
+    </li>
+  );
 }
 
 interface PlacedProps {
@@ -72,6 +90,8 @@ export interface KanbanViewProps {
   readonly projectName: (group: BoardGroupOf) => string;
   /** The Closed lane is not drawn (closed is hidden by default). */
   readonly hideClosed: boolean;
+  /** The page's project filter, so a project's heading can narrow the board to it and back. */
+  readonly focus?: BoardProjectFocus | undefined;
 }
 
 function KanbanBoard({
@@ -87,12 +107,15 @@ function KanbanBoard({
   return (
     <div className="fy-board-kanban">
       {lanes.map(lane => (
-        <BoardLane category={lane.category} count={lane.cards.length} density="page" key={lane.id} name={lane.name}>
+        <BoardLane category={lane.category} count={lane.total} density="page" key={lane.id} name={lane.name}>
           {lane.cards.length === 0 ? (
             <li className="fy-board-lane__empty">Nothing here</li>
           ) : (
             lane.cards.map(task => <PlacedTask card={task} env={env} key={task.key} />)
           )}
+          {lane.more && env.loadMore !== undefined ? (
+            <ShowMore onMore={() => env.loadMore?.(group, lane.id)} what="" />
+          ) : null}
         </BoardLane>
       ))}
       {group.unplaced.length === 0 ? null : (
@@ -106,21 +129,23 @@ function KanbanBoard({
   );
 }
 
-/** One row of lanes per project (and machine); with a single project the heading is left out. */
-export function KanbanView({ model, env, projectName, hideClosed }: KanbanViewProps) {
-  const headed = model.groups.length > 1;
+/** One headed row of lanes per project (and machine): the project is always named, however few there are. */
+export function KanbanView({ model, env, projectName, hideClosed, focus }: KanbanViewProps) {
+  const several = model.groups.length > 1;
   return (
     <div className="fy-board-rows">
       {model.groups.map(group => (
-        <section aria-label={headed ? projectName(group) : 'Board'} className="fy-board-project" key={group.key}>
-          {headed ? (
-            <h2 className="fy-board-project__head">
-              {projectName(group)}
-              {model.multiMachine ? <span className="fy-board-project__machine">{group.machine}</span> : null}
-            </h2>
-          ) : null}
+        <BoardProject
+          count={groupTaskCount(group, hideClosed)}
+          focus={focus}
+          key={group.key}
+          machine={model.multiMachine ? group.machine : null}
+          name={projectName(group)}
+          projectId={group.projectId}
+          several={several}
+        >
           <KanbanBoard env={env} group={group} hideClosed={hideClosed} />
-        </section>
+        </BoardProject>
       ))}
     </div>
   );
@@ -154,6 +179,9 @@ export function TreeView({ model, env }: TreeViewProps) {
           lane={env.places.get(row.card.key)?.laneName ?? row.card.task.laneId}
         />
       ))}
+      {env.moreAny === true && env.loadMoreAll !== undefined ? (
+        <ShowMore onMore={() => env.loadMoreAll?.()} what="tasks" />
+      ) : null}
     </ul>
   );
 }

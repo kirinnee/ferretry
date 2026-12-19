@@ -1,0 +1,494 @@
+import { describe, expect, test } from 'bun:test';
+import { formatCutOnlyTurn, splitVoice } from '@ferretry/plugin-conversation/contract';
+import { createLiveReader, type LiveRow } from '../../../app/lib/voice-mode/live-reader.ts';
+import { speakableSegments } from '../../../app/lib/voice-chat/speakable.ts';
+import { createTailReader } from '../../../contract/index.ts';
+
+/**
+ * Which `<voice>` lines of a streaming reply are new, which are KNOWN to be progress, and what became of each. Pure: no clock,
+ * no browser.
+ */
+
+const person = (id = 'u1', text = '(voice) check the build'): LiveRow => ({ id, kind: 'user', text });
+const ferret = (text: string, id = 'a1'): LiveRow => ({ id, kind: 'assistant', text });
+const tool = (id = 't1'): LiveRow => ({ id, kind: 'tool', text: 'ran a command' });
+const LIVE = { live: true, visible: true } as const;
+
+describe('the reader of finished voice lines', () => {
+  test('the first look only learns what is there: history is never said', () => {
+    const reader = createLiveReader();
+    const history = [person('u0'), ferret('<voice>Old news.</voice>', 'a0')];
+    expect(reader.observe(history, LIVE).lines).toEqual([]);
+    expect(reader.observe(history, LIVE).lines).toEqual([]);
+  });
+
+  test('a copy the daemon has not confirmed is looked at in silence, and the first live look is then a first look', () => {
+    const reader = createLiveReader();
+    const rows = [person(), ferret('<voice>Cached.</voice>')];
+    expect(reader.observe(rows, { ...LIVE, live: false }).lines).toEqual([]);
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+  });
+
+  test('lines arrive in order as they close: the first of the turn, then the rest as plain lines', () => {
+    const reader = createLiveReader();
+    expect(reader.observe([person('u0')], LIVE).lines).toEqual([]);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], LIVE).lines).toEqual([
+      { id: 'a1#0', text: 'On it.', kind: 'first' },
+    ]);
+    // The same text again says nothing more.
+    expect(reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], LIVE).lines).toEqual([]);
+    const grown = ferret('<voice>On it.</voice>\n\nRan the tests.\n\n<voice>Tests are running.</voice>');
+    expect(reader.observe([person('u0'), ask, grown], LIVE).lines).toEqual([
+      { id: 'a1#1', text: 'Tests are running.', kind: 'line' },
+    ]);
+    const done = ferret('<voice>On it.</voice>\n\n<voice>Tests are running.</voice>\n\n<voice>All green.</voice>');
+    expect(reader.observe([person('u0'), ask, done], LIVE).lines).toEqual([
+      { id: 'a1#2', text: 'All green.', kind: 'line' },
+    ]);
+  });
+
+  test('a line still being written (no closing tag) is not said until it closes', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret('<voice>Half a sen')], LIVE).lines).toEqual([]);
+    expect(reader.observe([person('u0'), ask, ferret('<voice>Half a sentence.</voice>')], LIVE).lines).toEqual([
+      { id: 'a1#0', text: 'Half a sentence.', kind: 'first' },
+    ]);
+  });
+
+  test('a new message from the person starts a new turn: its first line is first again', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const one = [person('u1'), ferret('<voice>One.</voice>', 'a1')];
+    expect(reader.observe(one, LIVE).lines).toEqual([{ id: 'a1#0', text: 'One.', kind: 'first' }]);
+    const two = [...one, person('u2'), ferret('<voice>Two.</voice>', 'a2')];
+    expect(reader.observe(two, LIVE).lines).toEqual([{ id: 'a2#0', text: 'Two.', kind: 'first' }]);
+  });
+
+  test('code that teaches the tag, and a tab nobody is looking at, are never said', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret('Use `<voice>hi</voice>` like so.')], LIVE).lines).toEqual([]);
+    expect(
+      reader.observe([person('u0'), ask, ferret('Use `<voice>hi</voice>` like so.\n\n<voice>Hidden.</voice>')], {
+        ...LIVE,
+        visible: false,
+      }).lines,
+    ).toEqual([]);
+    // Consumed in silence: it is not said on return either.
+    expect(
+      reader.observe([person('u0'), ask, ferret('Use `<voice>hi</voice>` like so.\n\n<voice>Hidden.</voice>')], LIVE)
+        .lines,
+    ).toEqual([]);
+  });
+});
+
+describe('which lines are KNOWN to be progress', () => {
+  const begin = () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    return reader;
+  };
+
+  test('words the ferret worked past (a tool call came after them) are progress, once', () => {
+    const reader = begin();
+    const ask = person('u1');
+    const narration = ferret('<voice>Reading the logs.</voice>', 'a1');
+    // Said, and not progress yet: the turn may still end on it.
+    expect(reader.observe([person('u0'), ask, narration], LIVE).progress).toEqual([]);
+    expect(reader.observe([person('u0'), ask, narration, tool()], LIVE).progress).toEqual(['a1#0']);
+    expect(reader.observe([person('u0'), ask, narration, tool()], LIVE).progress).toEqual([]);
+  });
+
+  test('the lines of the last message are never progress, however many there are', () => {
+    const reader = begin();
+    const ask = person('u1');
+    const result = ferret('<voice>First part.</voice>\n\n<voice>Second part.</voice>', 'a2');
+    const looked = reader.observe([person('u0'), ask, tool(), result], LIVE);
+    expect(looked.lines.map(line => line.text)).toEqual(['First part.', 'Second part.']);
+    expect(looked.progress).toEqual([]);
+  });
+
+  test('a message from before the next turn is not progress of that turn, and a tool of the next turn is not evidence about it', () => {
+    const reader = begin();
+    const ask = person('u1');
+    const result = ferret('<voice>All green.</voice>', 'a1');
+    expect(reader.observe([person('u0'), ask, result], LIVE).progress).toEqual([]);
+    const next = person('u2');
+    const rows = [person('u0'), ask, result, next, tool('t9'), ferret('<voice>Next one.</voice>', 'a2')];
+    const looked = reader.observe(rows, LIVE);
+    expect(looked.progress).toEqual([]);
+  });
+
+  test('a tool a turn ago says nothing about words after it', () => {
+    const reader = begin();
+    const ask = person('u1');
+    const looked = reader.observe([person('u0'), ask, tool(), ferret('<voice>Done.</voice>', 'a2')], LIVE);
+    expect(looked.progress).toEqual([]);
+  });
+});
+
+describe('a closed block followed by an answer whose closing tag never came', () => {
+  const row = '<voice>On it.</voice>\n\nWork is done. Everything passes.\n\n<voice>All three checks pass.';
+  const pick = (markdown: string) => ({ markdown, rows: [{ id: 'a1', text: markdown }] });
+
+  test('while the row is the last one it is still arriving: only the closed block is said', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret(row)], LIVE).lines).toEqual([
+      { id: 'a1#0', text: 'On it.', kind: 'first' },
+    ]);
+  });
+
+  test('a row with anything after it is finished: its unclosed answer is a line of its own, once', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    reader.observe([person('u0'), ask, ferret(row)], LIVE);
+    const looked = reader.observe([person('u0'), ask, ferret(row), tool()], LIVE);
+    expect(looked.lines).toEqual([{ id: 'a1#1', text: 'All three checks pass.', kind: 'line' }]);
+    expect(reader.observe([person('u0'), ask, ferret(row), tool()], LIVE).lines).toEqual([]);
+  });
+
+  test('at the end of the turn the answer is read once, with what was said live left out', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('played');
+    expect(reader.unsaid(pick(row))).toBe('<voice>All three checks pass.</voice>');
+    expect(reader.unsaid(pick(row))).toBe('');
+  });
+
+  test('an answer that is only an unclosed block is read whole at the end of the turn', () => {
+    const reader = createLiveReader();
+    const only = '<voice>The whole answer, never closed.';
+    expect(reader.unsaid(pick(only))).toBe(only);
+  });
+});
+
+describe('what the end-of-turn reading still has to say', () => {
+  const text = '<voice>On it.</voice>\n\n<voice>All green.</voice>';
+  /** The reply the reading picked: one row, `a1`, whose lines are `a1#0` and `a1#1`. */
+  const pick = (markdown: string, id = 'a1') => ({ markdown, rows: [{ id, text: markdown }] });
+
+  test('text nothing of which was said live is read as it stands', () => {
+    const reader = createLiveReader();
+    expect(reader.unsaid(pick(text))).toBe(text);
+    expect(reader.unsaid(pick('No spoken lines here.'))).toBe('No spoken lines here.');
+    expect(reader.unsaid(pick(''))).toBe('');
+  });
+
+  test('a line being said, or played, is not said again; when all of them were, nothing is', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const first = reader.accepted('a1#0');
+    reader.accepted('a1#1');
+    expect(reader.unsaid(pick(text))).toBe('');
+    first('played');
+    expect(reader.unsaid(pick(text))).toBe('');
+  });
+
+  test('a line that was not played (it failed, was talked over or the stream went) is read, and only that one', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('played');
+    reader.accepted('a1#1')('unplayed');
+    expect(reader.unsaid(pick(text))).toBe('<voice>All green.</voice>');
+  });
+
+  test('a line hushed by the tab going to the background counts as said, heard or not: it is never read again', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('hushed');
+    reader.accepted('a1#1')('hushed');
+    expect(reader.unsaid(pick(text))).toBe('');
+  });
+
+  test('a line dropped on purpose is never read again, a line never handed over is', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('dropped');
+    expect(reader.unsaid(pick(text))).toBe('<voice>All green.</voice>');
+    reader.accepted('a1#1')('played');
+    expect(reader.unsaid(pick(text))).toBe('');
+  });
+
+  test('what became of a line of an earlier turn is not taken for this turn’s', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const settle = reader.accepted('a1#1');
+    reader.observe([person('u0'), person('u1')], LIVE);
+    settle('played');
+    expect(reader.unsaid(pick('<voice>All green.</voice>'))).toBe('<voice>All green.</voice>');
+  });
+
+  test('reset forgets everything: the next look is a first look', () => {
+    const reader = createLiveReader();
+    const rows = [person(), ferret('<voice>Hello.</voice>')];
+    reader.observe([person()], LIVE);
+    expect(reader.observe(rows, LIVE).lines).toHaveLength(1);
+    reader.accepted('a1#0');
+    reader.reset();
+    expect(reader.unsaid(pick('<voice>Hello.</voice>'))).toBe('<voice>Hello.</voice>');
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+  });
+});
+
+describe('a line is known by its id, not its words', () => {
+  test('a result that opens with the very sentence a progress line said keeps its own line: only the progress line is progress', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const progress = ferret('<voice>The build passed.</voice>', 'a1');
+    reader.observe([person('u0'), ask, progress], LIVE);
+    const result = ferret('<voice>The build passed.</voice>\n\n<voice>The release is ready.</voice>', 'a2');
+    const looked = reader.observe([person('u0'), ask, progress, tool(), result], LIVE);
+    expect(looked.lines.map(line => line.id)).toEqual(['a2#0', 'a2#1']);
+    expect(looked.progress).toEqual(['a1#0']);
+  });
+
+  test('a repeated sentence in two rows is two lines: what became of one is not what became of the other', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('played');
+    const second = { markdown: '<voice>Same.</voice>', rows: [{ id: 'a2', text: '<voice>Same.</voice>' }] };
+    expect(reader.unsaid(second)).toBe('<voice>Same.</voice>');
+  });
+});
+
+describe('a reply that is still being said when the turn ends', () => {
+  const reply = { markdown: '<voice>All green.</voice>', rows: [{ id: 'a1', text: '<voice>All green.</voice>' }] };
+
+  test('a late failure of the only line hands the reading back, once, and it then says the line', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const settle = reader.accepted('a1#0');
+    let again = 0;
+    expect(reader.unsaid(reply, () => (again += 1))).toBe('');
+    expect(again).toBe(0);
+    settle('failed');
+    expect(again).toBe(1);
+    expect(reader.unsaid(reply)).toBe('<voice>All green.</voice>');
+  });
+
+  test('a line that plays, or is talked over, hands nothing back; what the reading took is not taken twice', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const settle = reader.accepted('a1#0');
+    let again = 0;
+    expect(reader.unsaid(reply, () => (again += 1))).toBe('');
+    settle('played');
+    expect(again).toBe(0);
+    const other = createLiveReader();
+    other.observe([person('u0')], LIVE);
+    const failing = other.accepted('a1#0');
+    other.accepted('a1#1');
+    const two = {
+      markdown: '<voice>On it.</voice>\n\n<voice>All green.</voice>',
+      rows: [{ id: 'a1', text: '<voice>On it.</voice>\n\n<voice>All green.</voice>' }],
+    };
+    let retried = 0;
+    expect(other.unsaid(two, () => (retried += 1))).toBe('');
+    failing('failed');
+    expect(retried).toBe(1);
+    // The failed line is read now; the other is still being said, and a failure of it is handed back as well.
+    expect(other.unsaid(two, () => (retried += 1))).toBe('<voice>On it.</voice>');
+    expect(other.unsaid(two)).toBe('');
+  });
+});
+
+describe('a peer message after the turn', () => {
+  const peer = (id = 'p1'): LiveRow => ({ id, kind: 'user', text: 'a note from another ferret', peer: true });
+  const answer = '<voice>Everything passes.';
+  const pick = { markdown: answer, rows: [{ id: 'a1', text: answer }] };
+
+  test('never replays an answer the end-of-turn reading already took', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret(answer)], LIVE).lines).toEqual([]);
+    expect(reader.unsaid(pick)).toBe(answer);
+    expect(reader.observe([person('u0'), ask, ferret(answer), peer()], LIVE).lines).toEqual([]);
+    expect(reader.observe([person('u0'), ask, ferret(answer), peer(), peer('p2')], LIVE).lines).toEqual([]);
+  });
+
+  test('does not finish a row still arriving: its open block stays silent', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret('<voice>Half an ans'), peer()], LIVE).lines).toEqual([]);
+  });
+});
+
+describe('a literal closing tag in inline code of an answer owed at the end of the turn', () => {
+  const row = '<voice>On it.</voice>\n\n<voice>Type `</voice>` and then run the checks.';
+  const closedLines = (text: string, final: boolean): readonly string[] =>
+    splitVoice(text, { final }).flatMap(piece => (piece.kind === 'voice' && !piece.open ? [piece.text] : []));
+
+  test('Auto-read says the whole answer, not the words before the tag', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('played');
+    const reading = reader.unsaid({ markdown: row, rows: [{ id: 'a1', text: row }] });
+    expect(
+      speakableSegments(reading)
+        .segments.map(segment => segment.text)
+        .join(' '),
+    ).toContain('and then run the checks.');
+  });
+
+  test('the Tail stream says the whole answer too', () => {
+    const reader = createTailReader(closedLines);
+    reader.record({ recordId: 'u1', kind: 'user', text: 'go' });
+    const opened = reader.record({ recordId: 'a1', kind: 'assistant-text', text: row });
+    for (const line of opened.lines) reader.accepted(line.id);
+    const ended = reader.record({ recordId: 'x1', kind: 'turn', text: 'end' });
+    expect(closedLines(ended.reading ?? '', true)).toEqual(['Type </voice> and then run the checks.']);
+  });
+});
+
+describe('the reply to a bare stop is shown and never spoken', () => {
+  const stop = person('u1', formatCutOnlyTurn('[cut after: "Almost"]'));
+
+  test('no live line of that turn is said, tagged or not, and the end-of-turn reading says nothing', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const rows = [person('u0'), stop, ferret('<voice>Waiting.</voice>')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    const plain = [person('u0'), stop, ferret('Waiting.')];
+    expect(reader.unsaid({ markdown: 'Waiting.', rows: [{ id: 'a1', text: 'Waiting.' }] })).toBe('');
+    expect(reader.unsaid({ markdown: 'Done. n.' })).toBe('');
+    expect(reader.observe(plain, LIVE).lines).toEqual([]);
+  });
+
+  test('the next message of the person starts a turn that is spoken again', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.observe([person('u0'), stop, ferret('Waiting.')], LIVE);
+    const rows = [person('u0'), stop, ferret('Waiting.'), person('u2'), ferret('<voice>On it.</voice>', 'a2')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([{ id: 'a2#0', text: 'On it.', kind: 'first' }]);
+  });
+
+  test('a plain cut note alone (the mute) does not silence the reply to it', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const rows = [person('u0'), person('u1', '[cut after: "Almost"]'), ferret('<voice>Fine.</voice>')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([{ id: 'a1#0', text: 'Fine.', kind: 'first' }]);
+  });
+});
+
+describe('a growing reply draft and the message that covers it (docs/reply-streaming.md)', () => {
+  const draft = (text: string): LiveRow => ({ id: 'draft:d1', kind: 'assistant', text });
+  const covering = (text: string): LiveRow => ({ id: 'a9', speechId: 'draft:d1', kind: 'assistant', text });
+  /** What the voice hook does with each line: hands it to the voice, which plays it. */
+  const hand = <Looked extends { lines: readonly { id: string }[] }>(
+    reader: ReturnType<typeof createLiveReader>,
+    looked: Looked,
+  ): Looked => {
+    for (const line of looked.lines) reader.accepted(line.id)('played');
+    return looked;
+  };
+
+  test('draft grows -> 2 lines spoken -> final row with speechId lands -> nothing re-spoken -> turn end says only the unclosed rest', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const one = '<voice>On it.</voice>\n\nLooking at the log.';
+    expect(hand(reader, reader.observe([person('u0'), ask, draft(one)], LIVE)).lines).toEqual([
+      { id: 'draft:d1#0', text: 'On it.', kind: 'first' },
+    ]);
+    const two = `${one}\n\n<voice>Found the cause.</voice>\n\nThe fix is small and`;
+    expect(hand(reader, reader.observe([person('u0'), ask, draft(two)], LIVE)).lines).toEqual([
+      { id: 'draft:d1#1', text: 'Found the cause.', kind: 'line' },
+    ]);
+    // The final row lands, in the same look the draft goes, under the draft's speech id: both lines are already said.
+    const final = `${two} safe.`;
+    const looked = reader.observe([person('u0'), ask, covering(final)], LIVE);
+    expect(looked.lines).toEqual([]);
+    // The turn ends: the reply has only the two closed lines and an unclosed rest, so the reading owes nothing of the lines said.
+    const reading = reader.unsaid({ markdown: final, rows: [{ id: 'a9', speechId: 'draft:d1', text: final }] });
+    expect(reading).toBe('');
+  });
+
+  test('the answer that never closed a line is still said once at turn end', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const text = 'The whole answer, written without a tag.';
+    expect(hand(reader, reader.observe([person('u0'), ask, draft(text)], LIVE)).lines).toEqual([]);
+    reader.observe([person('u0'), ask, covering(text)], LIVE);
+    expect(reader.unsaid({ markdown: text, rows: [{ id: 'a9', speechId: 'draft:d1', text }] })).toBe(text);
+  });
+
+  test('the unclosed block of the final message is the rest said at turn end, after the lines already spoken', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    hand(reader, reader.observe([person('u0'), ask, draft('<voice>On it.</voice>\n\nWorking.')], LIVE));
+    const final = '<voice>On it.</voice>\n\nWorking.\n\n<voice>All done, it works.';
+    expect(reader.observe([person('u0'), ask, covering(final)], LIVE).lines).toEqual([]);
+    expect(reader.unsaid({ markdown: final, rows: [{ id: 'a9', speechId: 'draft:d1', text: final }] })).toBe(
+      '<voice>All done, it works.</voice>',
+    );
+  });
+
+  test('without a speech id the covering row is a new row (the keying is what prevents the double)', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    hand(reader, reader.observe([person('u0'), ask, draft('<voice>On it.</voice>')], LIVE));
+    const plain: LiveRow = { id: 'a9', kind: 'assistant', text: '<voice>On it.</voice>' };
+    expect(reader.observe([person('u0'), ask, plain], LIVE).lines).toEqual([
+      { id: 'a9#0', text: 'On it.', kind: 'line' },
+    ]);
+  });
+
+  test('a covering row after a tool call still reports progress under the draft id', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const text = '<voice>Checking.</voice>';
+    reader.observe([person('u0'), ask, covering(text)], LIVE);
+    expect(reader.observe([person('u0'), ask, covering(text), tool()], LIVE).progress).toEqual(['draft:d1#0']);
+  });
+});
+
+describe("a multi-block turn: an earlier block is not spoken again under the next block's draft id", () => {
+  /** The rows the chat draws (`withDraft`): a block that was already there keeps its own id; the new draft is its own row. */
+  const hand = <Looked extends { lines: readonly { id: string }[] }>(
+    reader: ReturnType<typeof createLiveReader>,
+    looked: Looked,
+  ): Looked => {
+    for (const line of looked.lines) reader.accepted(line.id)('played');
+    return looked;
+  };
+
+  test('a1 spoken, tool, a2, tool, then draft d3 speaks ITS OWN first closed line live and nothing of a1 again', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const a1 = ferret('<voice>Let me check the logs.</voice>', 'a1');
+    const a2 = ferret('Reading the file now.', 'a2');
+    expect(hand(reader, reader.observe([person('u0'), ask, a1], LIVE)).lines).toEqual([
+      { id: 'a1#0', text: 'Let me check the logs.', kind: 'first' },
+    ]);
+    hand(reader, reader.observe([person('u0'), ask, a1, tool('t1'), a2, tool('t2')], LIVE));
+    const base = [person('u0'), ask, a1, tool('t1'), a2, tool('t2')];
+    // The draft's first frame is short: it is its own row and a1 stays a1 (not stamped with the draft's id).
+    expect(
+      hand(reader, reader.observe([...base, { id: 'draft:d3', kind: 'assistant', text: '<voice>Let me' }], LIVE)).lines,
+    ).toEqual([]);
+    // Its first line closes: spoken live, once, under the draft's id.
+    const grown = '<voice>Let me see what the build says.</voice>\n\nChecking';
+    expect(
+      hand(reader, reader.observe([...base, { id: 'draft:d3', kind: 'assistant', text: grown }], LIVE)).lines,
+    ).toEqual([{ id: 'draft:d3#0', text: 'Let me see what the build says.', kind: 'line' }]);
+    // Its message lands (stamped with the draft's id): nothing of a1 or the draft's line is spoken again.
+    const a3: LiveRow = { id: 'a3', speechId: 'draft:d3', kind: 'assistant', text: `${grown} the output.` };
+    expect(reader.observe([...base, a3], LIVE).lines).toEqual([]);
+    expect(reader.observe([...base, a3], LIVE).lines).toEqual([]);
+  });
+});

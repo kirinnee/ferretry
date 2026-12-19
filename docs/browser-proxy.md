@@ -46,8 +46,13 @@ browserProxy:
   signs in, how many addresses it skips, or that there is no proxy). It has write-only **Username** and **Password**
   fields: what is typed is stored through `POST /v1/secrets` under `PROXY_USER` / `PROXY_PASSWORD` when you press
   **Save and test** or **Test proxy** (the value goes to the daemon, is never returned and is cleared from the form once
-  stored), and the setting points at that name. **Save and test** stores what was typed, saves the setting, then tests the
-  saved proxy at once. A credential that is already stored shows as a masked, read-only box with
+  stored), and the setting points at that name. **Save and test** tries the proxy as typed first and saves it only if it works,
+  except when its sign-in names a secret the saved settings do not name yet: the daemon reads a proxy's secrets only
+  for the settings in effect (for a test and a launch alike), so that sign-in cannot be tried first. It is stored,
+  the setting is saved (held for the owner), the proxy in effect stays, and **Test proxy** tries the new one once you
+  confirm it. **Test proxy** says so, and stores nothing, for such a sign-in. The proxy path reads only
+  `PROXY_USER` and `PROXY_PASSWORD`: any other secret name in a proxy setting (the captcha solver's key included)
+  is refused before it is looked up. A credential that is already stored shows as a masked, read-only box with
   **Replace** and **Remove**, never the value; Remove detaches it from the proxy and leaves the secret in the store
   (Settings › Secrets deletes it). A small **Use a different stored secret** link opens the two secret-name boxes. The
   store keeps values of at least 8 characters (a redaction rule), so a shorter one gets a one-line error on that field
@@ -92,7 +97,22 @@ page with an error rather than a direct connection.
   addresses; use a proxy whose exit you trust to look the way you need.
 - **A missing `machine.yaml`** is read as "no proxy": a machine that has never been set up goes direct. An
   invalid file is refused at edit time by `fy config check`.
-- **One proxy per machine.** There is no per-site or per-agent routing beyond the bypass list.
+- **One proxy per machine, unless an identity has its own.** An identity's `proxy:` entry in `browsers.yaml`
+  (`identities.<key>.proxy`, the same shape) replaces the machine's for that identity's Chrome, and a credentialed one gets its
+  own sign-in relay. Setting or changing one is a loosening, held for the owner like the machine's. There is no per-site or
+  per-agent routing beyond the bypass list.
+  - **Where it is set.** Settings › Browser › **Identities** adds an identity, with an optional proxy **address** of its own
+    (`identities.<key>.proxy.url`): the app writes it into `browsers.yaml` through the config write, the daemon holds it for the
+    owner, and the row says "Waits for you" until it is confirmed. The list shows each identity's proxy **by name only**
+    (`host:port`, and whether it is the identity's own or the machine's) — never a credential or a secret name. Credentials for an
+    identity's proxy are `${secret:NAME}` references written in the file; the form does not take them.
+    A running identity's **Now** label comes from its launch proxy. When that differs from the configured setting,
+    **Next launch** shows the new setting separately, including a switch to or from direct traffic.
+  - **A credentialed proxy launches** for either: the daemon reads the proxy's `${secret:NAME}` references through the kernel's own-secret
+    rule at the moment the browser starts, uses the values only to answer the proxy's sign-in, and they never reach a ferret, a page,
+    a log or a transcript. **Only `PROXY_USER` and `PROXY_PASSWORD` can be named** (the two Browsers declares, and the ones the app
+    stores under): any other name refuses the launch with a sentence naming it and those two, never a value. **GAP:** per-proxy names
+    need a kernel permission that matches a name pattern, which belongs to the proxy pool work, not here.
 
 ## Test proxy
 
@@ -125,3 +145,6 @@ starting the agent browser.
   and the proxy it started with).
 - **The test endpoint** is `api64.ipify.org`, reached over TLS through the proxy. A proxy that cannot reach it
   fails the test even if it is fine for other sites.
+- **The location endpoint** is `ipinfo.io`, reached the same way, and asked only when a stealth browser starts behind a
+  proxy ([browser-mode.md](browser-mode.md#stealth)): it answers the country and time zone of the exit address, which set the
+  browser's zone and language. It sees the exit address, which every site the browser visits sees too, and nothing else.

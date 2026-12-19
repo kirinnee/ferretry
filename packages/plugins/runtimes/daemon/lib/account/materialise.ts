@@ -18,11 +18,13 @@
  *   filled in by the wrapper at launch, because only then is it known.
  * - **history** — one pool per harness, always (`sharedHistoryPoolRequests`).
  *
- * WHAT IS NEVER REMOVED. A config directory is shared with the harness and the person: Claude's
- * `/memory` writes `CLAUDE.md` there. So a destination the profile no longer fills is swept only on
- * evidence it is this plan's own — a link (only the plan makes links there), or a name the previous
- * apply recorded in `.fy/materialised.json`. A regular file or directory with neither stays. Codex's
- * own `skills/.system` is never swept.
+ * WHAT IS NEVER REMOVED OR REPLACED. A config directory is shared with the harness and the person: Claude's
+ * `/memory` writes `CLAUDE.md` there, and the person adds skills, notes and servers. ONE rule covers every removal and
+ * every replacement: an entry is taken away only when what is there NOW is provably what Ferretry wrote there — the
+ * record of THIS runtime (`.fy/materialised.json`) names the exact path, and the entry still matches what it recorded
+ * (a file: the same hash; a link: the same stamp; a folder: written by Ferretry). Anything else stays, and is named.
+ * Neither a link, nor a header, nor text that matches what would be written proves anything. Codex's own
+ * `skills/.system` is never swept.
  *
  * A runtime that cannot launch — Auto mode on a Claude that does not accept it (O4), a profile with
  * nothing for its harness (P5), a credential with no store to reach (G5) — still materialises. Its
@@ -35,8 +37,8 @@ import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import { looksSecret, namesCredential } from '@ferretry/std/credential-words';
 import type { z } from 'zod';
-import type { CompactAtSchema } from '../../../contract/index.ts';
-import { HARNESS_ASSETS, HARNESS_OWNED_SKILL_ENTRIES, harnessAsset } from '../assets.ts';
+import type { CompactAtSchema, RuntimesHarnessKit } from '../../../contract/index.ts';
+import { harnessAsset, ownedSkillEntriesOf } from '../assets.ts';
 import {
   buildFleetManifest,
   type FleetManifestModel,
@@ -44,23 +46,17 @@ import {
   type HarnessKind,
 } from '../manifest.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
-import {
-  CODEX_CATALOG_FORMAT,
-  CODEX_MODEL_CATALOG_FILE,
-  codexCatalogArguments,
-  codexCatalogModels,
-  renderCodexModelCatalog,
-} from '../models/codex-catalog.ts';
 import { type RuntimeModels, runtimeModels } from '../models/runtime.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
 import { type SettingsObject, serializeSettings } from '../settings.ts';
-import { sharedHistoryPoolDirectory, sharedHistoryPoolRequests } from '../shared-history.ts';
+import { sharedHistoryPoolRequests } from '../shared-history.ts';
 import { CREDENTIAL_ENV } from '../foreign.ts';
 import {
   MANAGED_MARKER,
   RUNTIME_NAME_ENV,
   renderCommandScript,
+  autonomousPreparation,
   renderRuntimeWrapperScript,
   STATE_HOME_ENV,
 } from '../wrappers.ts';
@@ -70,6 +66,12 @@ import {
   CLAUDE_JSON_FILE,
   type ClaudeStatuslineCommand,
   componentPartialSupport,
+  type KitRefusal,
+  kitlessAdaptation,
+  plumbingOf,
+  priorServersOf,
+  runtimeKitRefusal,
+  SKILLS_STORE_DIRECTORY,
 } from './adapt.ts';
 import {
   CODEX_CREDENTIAL_FILE,
@@ -80,11 +82,19 @@ import {
   resolveCredentialStore,
 } from './credentials.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
-import { applyFixedLayer, type FixedLayer, fixedLayerFor } from './fixed-layer.ts';
+import {
+  applyFixedLayer,
+  CODEX_KILL_RULES_FILE,
+  type FixedLayer,
+  fixedLayerOf,
+  permissionModeOf,
+} from './fixed-layer.ts';
 import { assignRuntimeIds, type RuntimeIds, runtimeIdsPath, serializeRuntimeIds } from './ids.ts';
-import { HARNESS_DISPLAY_NAMES, resolveProfile } from './layering.ts';
+import { resolveProfile } from './layering.ts';
 import type { AccountModel } from './schema.ts';
 import { runtimeHarness } from './scope.ts';
+import { displayNameOf, kindOrUndefined } from '../harness-kind.ts';
+import { runtimeExtras, sqliteHomeOf, usesSqliteHome } from './runtime-extras.ts';
 
 const DIRECTORY_MODE = 0o700;
 const EXECUTABLE_MODE = 0o755;
@@ -98,6 +108,9 @@ export const MATERIALISED_RECORD_FILE = 'materialised.json';
 
 /** The `--settings` overlay a Claude agent runtime launches with when the fixed layer needs one. */
 export const FIXED_SETTINGS_FILE = 'fixed.json';
+
+/** The folder of a Codex home Codex reads its rules from: the one place a rule outranks the approval policy. */
+const CODEX_RULES_DIRECTORY = 'rules';
 
 /** The folder the fixed layer is computed for while planning; the wrapper fills in the real one. */
 const LAUNCH_FOLDER_PLACEHOLDER = '/ferretry-launch-folder';
@@ -146,6 +159,8 @@ export interface MaterialiseInput {
    * imported, never one a PATH happens to put first (docs/harness-paths.md).
    */
   readonly harnessCommands?: Readonly<Partial<Record<HarnessKind, string>>>;
+  /** What each harness's own plugin hands Runtimes (`RuntimesHarnessKit`); a harness with none has no entry. */
+  readonly kits?: ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /** The person's own Codex home (`hostCodexHome`); absent when it cannot be named. */
   readonly hostCodexHome?: string;
   /** Whether the installed Claude accepts `--permission-mode auto` (O4). */
@@ -193,7 +208,6 @@ interface PlannedRuntime {
   readonly harness: HarnessKind;
   readonly credential: string;
   readonly profile: string;
-  readonly agent: boolean;
   readonly home: string;
   readonly wrapper: string;
   readonly models: readonly FleetManifestModel[];
@@ -206,8 +220,10 @@ interface PlannedRuntime {
   readonly secretEnv: Readonly<Record<string, string>>;
   /** The login's, profile's and model variables whose value names no secret (an MCP check fills `${VAR}` from them). */
   readonly launchEnv?: Readonly<Record<string, string>>;
-  /** Why it cannot launch, when it cannot. */
+  /** Why it cannot launch at all, when it cannot. */
   readonly blocked?: string;
+  /** Why it cannot start an AUTO ferret only: every other launch is still admitted. */
+  readonly autoRefusal?: string;
 }
 
 const sorted = (record: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
@@ -228,6 +244,7 @@ function publishedModels(derived: RuntimeModels): {
         ...(derived.catalog === undefined ? {} : { displayName: model.label }),
         ...(model.tier === undefined ? {} : { tier: model.tier }),
         ...(model.context === undefined ? {} : { context: model.context }),
+        ...(model.contextOwn === undefined ? {} : { contextOwn: model.contextOwn }),
         ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
         ...(derived.catalog === undefined ? {} : { efforts: model.efforts }),
         ...(model.defaultEffort === undefined ? {} : { defaultEffort: model.defaultEffort }),
@@ -261,9 +278,6 @@ function withoutLaunchFolder(layer: FixedLayer): FixedLayer {
   return { ...rest, args, entries: layer.entries.filter(entry => entry.purpose !== 'trust') };
 }
 
-/** The top-level name an entry occupies in the config directory. */
-const topLevel = (dest: string): string => dest.split('/')[0] as string;
-
 /**
  * Plan the whole format-1 fleet. Throws {@link FleetMaterialiseError} naming every problem when the
  * configuration asks for something no apply can write; never writes anything itself.
@@ -274,7 +288,6 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
   const runtimeNames = Object.keys(model.runtimes).toSorted();
   const ids = assignRuntimeIds(runtimeNames, input.ids, input.mint);
   const fleet = layout.fleetDirectory;
-  const codexSqliteHome = joinPath(sharedHistoryPoolDirectory(fleet, 'codex'), 'sqlite');
   const loginStores = new Map((input.loginStores ?? []).map(store => [store.id, store] as const));
   const credentialStorePaths = {
     userHome: layout.userHome,
@@ -284,6 +297,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     components: model.components,
     ...(input.bodies?.skillFrontmatter === undefined ? {} : { skillFrontmatter: input.bodies.skillFrontmatter }),
     ...(input.bodies?.instructions === undefined ? {} : { instructionBodies: input.bodies.instructions }),
+    kits: input.kits,
   });
 
   const operations: FleetWriteOperation[] = [
@@ -294,8 +308,12 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
   ];
 
   // A Ferretry-kept login's store is Logins' (it makes the directory a sign-in writes into): nothing is created for one here.
-  if (runtimeNames.some(name => model.credentials[model.runtimes[name]?.credential ?? '']?.harness === 'codex')) {
-    operations.push({ kind: 'directory', path: codexSqliteHome, mode: DIRECTORY_MODE });
+  // The directory is each such harness's own, made once however many runtimes share it.
+  for (const kind of new Set(
+    runtimeNames.map(name => kindOrUndefined(model.credentials[model.runtimes[name]?.credential ?? '']?.harness ?? '')),
+  )) {
+    if (kind !== undefined && usesSqliteHome(kind))
+      operations.push({ kind: 'directory', path: sqliteHomeOf(fleet, kind), mode: DIRECTORY_MODE });
   }
 
   const now = Date.parse(input.generatedAt);
@@ -322,12 +340,32 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     const wrapper = joinPath(layout.binDirectory, name);
     const reasons: string[] = [];
     reasons.push(...(runtimeDisable(model, name, now, binary, input.budgetHolds)?.clauses ?? []));
+    // A derived runtime whose pinned model is gone, or whose pins nobody could read, is refused by name: never moved to the live default.
+    if (runtime.refused !== undefined) reasons.push(runtime.refused);
 
-    const store = resolveCredentialStore(runtime.credential, credential, credentialStorePaths, harness, loginStores);
-    if ('unavailable' in store)
-      reasons.push(`its login "${runtime.credential}" cannot be reached: ${store.unavailable}`);
-    if (store.store === 'environment' && store.problem !== undefined) {
-      reasons.push(`its login "${runtime.credential}" cannot launch: ${store.problem}`);
+    // What this harness's own plugin hands Runtimes (absent when its plugin is off); every group below is given it.
+    const kit = input.kits?.get(harness);
+    // A runtime whose plugin gives no kit is published unavailable and writes nothing; every other runtime is planned as usual.
+    // ...and so is one of either harness whose kit gives no launch line (E-276 PR 8, PR 9), or a Claude kit with no command or home
+    // variable (PR 13), in the same words: ONE decision, made before the credential store.
+    const kitMissing: KitRefusal | undefined = runtimeKitRefusal(harness, kit);
+    const store = resolveCredentialStore(
+      runtime.credential,
+      credential,
+      credentialStorePaths,
+      input.kits,
+      harness,
+      loginStores,
+    );
+    // The typed refusal is the ONE reason a runtime gets when ANY kit member it needs is missing, whatever store its login is in (environment, stored or host):
+    // its login then has nothing further to say, and the reason is never said twice.
+    if (kitMissing !== undefined) reasons.push(kitMissing.message);
+    else {
+      if ('unavailable' in store)
+        reasons.push(`its login "${runtime.credential}" cannot be reached: ${store.unavailable}`);
+      if (store.store === 'environment' && store.problem !== undefined) {
+        reasons.push(`its login "${runtime.credential}" cannot launch: ${store.problem}`);
+      }
     }
 
     const availableModels = input.availableModels?.[runtime.credential];
@@ -351,52 +389,55 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       reasons.push(
         resolved.availability.reason === 'empty'
           ? `profile "${runtime.profile}" has no layers`
-          : `nothing in profile "${runtime.profile}" applies to ${HARNESS_DISPLAY_NAMES[harness]}`,
+          : `nothing in profile "${runtime.profile}" applies to ${displayNameOf(harness)}`,
       );
     }
     for (const unread of resolved.settings.unread) {
       problems.push({ runtime: name, message: `settings "${unread}" could not be read` });
     }
 
-    // The fixed layer, for an agent: computed for a placeholder folder, which never reaches a file.
+    // The fixed layer: computed for a placeholder folder, which never reaches a file.
     let fixed: FixedLayer | undefined;
-    if (runtime.agent) {
-      const result =
-        harness === 'claude'
-          ? fixedLayerFor({
-              harness,
-              agentPermissions: model.machine.agentPermissions,
-              cwd: LAUNCH_FOLDER_PLACEHOLDER,
-              acceptsAutoPermissionMode: input.acceptsAutoPermissionMode,
-              fyCommand: input.fyCommand,
-            })
-          : fixedLayerFor({
-              harness,
-              agentPermissions: model.machine.agentPermissions,
-              cwd: LAUNCH_FOLDER_PLACEHOLDER,
-              fyCommand: input.fyCommand,
-            });
-      if (result.ok) fixed = withoutLaunchFolder(result.layer);
-      else reasons.push(result.refusal.message);
-    }
+    const result = fixedLayerOf(
+      harness,
+      {
+        agentPermissions: permissionModeOf(kit),
+        cwd: LAUNCH_FOLDER_PLACEHOLDER,
+        acceptsAutoPermissionMode: input.acceptsAutoPermissionMode,
+        fyCommand: input.fyCommand,
+      },
+      kit,
+    );
+    if (result.ok) fixed = withoutLaunchFolder(result.layer);
+    // A missing kit (`harness-unsupported`) refuses the WHOLE runtime above, so it is never also an auto refusal. Any other
+    // refusal is an auto launch the harness cannot honour: it refuses THAT launch only, so the person's own run and an
+    // interactive ferret never get the fixed layer and are not stopped by it.
+    const autoRefusal =
+      kitMissing !== undefined || result.ok || result.refusal.kind === 'harness-unsupported'
+        ? undefined
+        : result.refusal.message;
     const launch = fixed === undefined ? undefined : applyFixedLayer(resolved, fixed);
 
-    const adapted = adaptProfile({
-      resolved,
-      plumbing:
-        harness === 'claude'
-          ? { harness, statusLine: input.claudeStatusline }
-          : { harness, sqliteHome: codexSqliteHome },
-      bodies: {
-        ...(input.bodies?.instructions === undefined ? {} : { instructions: input.bodies.instructions }),
-        ...(input.bodies?.hooks === undefined ? {} : { hooks: input.bodies.hooks }),
-        // A skill item whose `SKILL.md` the caller could not read has no copy in the asset tree: nothing to link.
-        ...(input.bodies?.skillFrontmatter === undefined
-          ? {}
-          : { skillItems: new Set(Object.keys(input.bodies.skillFrontmatter)) }),
-      },
-      ...(launch === undefined ? {} : { settings: launch.settings }),
-    });
+    const adapted =
+      kitMissing !== undefined
+        ? kitlessAdaptation(harness)
+        : adaptProfile({
+            resolved,
+            plumbing: plumbingOf(
+              harness,
+              { claudeStatusline: input.claudeStatusline, codexSqliteHome: sqliteHomeOf(fleet, harness) },
+              kit,
+            ),
+            kit,
+            bodies: {
+              ...(input.bodies?.instructions === undefined ? {} : { instructions: input.bodies.instructions }),
+              ...(input.bodies?.hooks === undefined ? {} : { hooks: input.bodies.hooks }),
+              // A skill item whose `SKILL.md` the caller could not read has no copy in the asset tree: nothing to link.
+              ...(input.bodies?.skillFrontmatter === undefined
+                ? {}
+                : { skillItems: new Set(Object.keys(input.bodies.skillFrontmatter)) }),
+            },
+          });
     for (const problem of adapted.problems) problems.push({ runtime: name, message: problem.message });
 
     // The launch environment: the credential's, the profile's, the MCP servers' forwarded secrets,
@@ -411,7 +452,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       Object.entries(resolved.env).map(([variable, { value }]) => [variable, value]),
     );
     const env: Record<string, string> = {
-      ...credentialLaunchEnvironment(store),
+      ...credentialLaunchEnvironment(store, input.kits),
       ...derived.env,
       ...profileEnv,
       ...adapted.launchEnv,
@@ -431,32 +472,48 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     env[CREDENTIAL_ENV] = runtime.credential;
     env[RUNTIME_NAME_ENV] = name;
     env[STATE_HOME_ENV] = layout.stateHome;
-    if (harness === 'codex') env.CODEX_SQLITE_HOME = codexSqliteHome;
-
-    // Codex's own picker lists OpenAI's models and knows nothing of this login's provider, so a runtime on
-    // a third-party catalog is given the catalog as the list to offer (docs/model-catalog.md). A person's
-    // own `model_catalog_json` is theirs, and stands.
-    const codexModels = harness === 'codex' ? codexCatalogModels(derived) : undefined;
-    const codexCatalog =
-      codexModels === undefined || 'model_catalog_json' in adapted.settings.value
-        ? undefined
-        : renderCodexModelCatalog(codexModels, derived.default);
-    const codexCatalogPath = joinPath(joinPath(home, RUNTIME_STATE_DIRECTORY), CODEX_MODEL_CATALOG_FILE);
-
-    operations.push(
-      ...configDirectoryOperations({
-        home,
-        harness,
-        codexCatalog,
-        entries: adapted.entries,
-        absent: adapted.absent,
-        settings: adapted.settings,
-        claudeJson: adapted.claudeJson,
-        overlay: fixed?.claudeSettingsOverlay,
-        credentialLink: codexCredentialLink(home, store),
-        layout,
-      }),
+    // What only this harness's runtime has (Codex's shared history database, and a catalog of the login's own models).
+    const extras = runtimeExtras(
+      harness,
+      {
+        sqliteHome: sqliteHomeOf(fleet, harness),
+        statePath: joinPath(home, RUNTIME_STATE_DIRECTORY),
+        derived,
+        settings: adapted.settings.value,
+      },
+      kit,
     );
+    Object.assign(env, extras.env);
+    const codexCatalog = extras.catalog;
+
+    // An unavailable runtime for want of its kit writes nothing into its home.
+    if (kitMissing === undefined)
+      operations.push(
+        ...configDirectoryOperations({
+          home,
+          codexCatalog,
+          entries: adapted.entries,
+          absent: adapted.absent,
+          settings: adapted.settings,
+          claudeJson: adapted.claudeJson,
+          // A callback: a harness whose document keeps no prior servers never filters them.
+          priorServers: priorServersOf(
+            harness,
+            () =>
+              Object.fromEntries(
+                Object.entries(model.components.mcp).filter(
+                  ([serverName]) => !resolved.mcp.some(contribution => contribution.layer.name === serverName),
+                ),
+              ),
+            kit,
+          ),
+          overlay: fixed?.claudeSettingsOverlay,
+          codexRules: fixed?.codexRules,
+          credentialLink: codexCredentialLink(home, store),
+          layout,
+          kit,
+        }),
+      );
 
     const fixedSettingsArgs =
       fixed?.claudeSettingsOverlay === undefined
@@ -464,7 +521,12 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         : ['--settings', joinPath(joinPath(home, RUNTIME_STATE_DIRECTORY), FIXED_SETTINGS_FILE)];
     const { models, modelCatalog, defaultModel } = publishedModels(derived);
     const compactAt = runtime.compactAt ?? model.profiles[runtime.profile]?.compactAt;
+    const launchPrefix = [...credentialLaunchArguments(store, defaultModel !== null), ...(extras.catalog?.args ?? [])];
+    // The wrapper refuses only what stops EVERY launch. An auto launch the harness cannot honour is refused inside the
+    // wrapper's auto block and published as `autoRefusal`, so a start admits it per launch mode and the runtime stays
+    // available for every other mode.
     const blocked = reasons.length === 0 ? undefined : reasons.join('; ');
+    const wrapperBlocked = blocked;
     operations.push({
       kind: 'file',
       path: wrapper,
@@ -472,22 +534,25 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         name,
         id: entry.id,
         harness,
-        agent: runtime.agent,
         configDirectory: home,
         env,
-        args: [
-          ...credentialLaunchArguments(store, defaultModel !== null),
-          ...(codexCatalog === undefined ? [] : codexCatalogArguments(codexCatalogPath)),
-          ...(launch === undefined ? resolved.flags.map(flag => flag.flag) : [...launch.args, ...fixedSettingsArgs]),
-        ],
+        // What the person's own run, and an interactive ferret, gets: the profile's flags and nothing of the fixed layer.
+        args: [...launchPrefix, ...resolved.flags.map(flag => flag.flag)],
         defaultModel: defaultModel ?? undefined,
-        seedFirstRun: runtime.agent && harness === 'claude',
-        trustLaunchFolder: runtime.agent && harness === 'codex',
+        // What a ferret started in auto mode gets instead (the wrapper runs it only for FY_SESSION_MODE=auto).
+        autonomous:
+          launch === undefined || kitMissing !== undefined
+            ? { refusal: result.ok ? '' : result.refusal.message }
+            : {
+                args: [...launchPrefix, ...launch.args, ...fixedSettingsArgs],
+                ...autonomousPreparation(harness, kit),
+              },
         fyCommand: input.fyCommand,
         secretsFile: model.advanced.secretsFile,
         harnessCommand: input.harnessCommands?.[harness],
+        kit,
         signInLink: codexWrapperLink(home, store),
-        refusal: blocked,
+        refusal: wrapperBlocked,
       }),
       mode: EXECUTABLE_MODE,
     });
@@ -498,12 +563,11 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       harness,
       credential: runtime.credential,
       profile: runtime.profile,
-      agent: runtime.agent,
       home,
       wrapper,
       models,
       ...(modelCatalog === undefined ? {} : { modelCatalog }),
-      ...(codexCatalog === undefined ? {} : { codexCatalog: CODEX_CATALOG_FORMAT }),
+      ...(codexCatalog === undefined ? {} : { codexCatalog: codexCatalog.format }),
       defaultModel,
       ...(compactAt === undefined ? {} : { compactAt }),
       secretEnv: sorted(
@@ -511,6 +575,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       ),
       ...(Object.keys(plainLaunchEnv).length === 0 ? {} : { launchEnv: sorted(plainLaunchEnv) }),
       ...(blocked === undefined ? {} : { blocked }),
+      ...(autoRefusal === undefined ? {} : { autoRefusal }),
     });
   }
 
@@ -537,7 +602,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       return {
         id: runtime.id,
         kind: runtime.harness,
-        mode: runtime.agent ? 'auto' : 'interactive',
+        // Every runtime is launched by Ferretry; the session's own mode (auto | interactive) is chosen per launch.
+        mode: 'auto',
         wrapper: runtime.wrapper,
         home: runtime.home,
         displayName: runtime.name,
@@ -550,6 +616,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         unavailableReason: reason ?? null,
         secretEnv: runtime.secretEnv,
         ...(runtime.launchEnv === undefined ? {} : { launchEnv: runtime.launchEnv }),
+        ...(runtime.autoRefusal === undefined ? {} : { autoRefusal: runtime.autoRefusal }),
       };
     }),
     runtimes: planned.map(runtime => ({
@@ -558,7 +625,6 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       harness: runtime.harness,
       credential: runtime.credential,
       profile: runtime.profile,
-      agent: runtime.agent,
       wrapper: runtime.wrapper,
       models: runtime.models,
       defaultModel: runtime.defaultModel,
@@ -574,23 +640,28 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     manifest,
     manifestPath: layout.manifestPath,
     operations,
-    sharedHistoryRequests: sharedHistoryPoolRequests(fleet, { claude: homesOf('claude'), codex: homesOf('codex') }),
+    sharedHistoryRequests: sharedHistoryPoolRequests(fleet, homesOf),
     ids,
   };
 }
 
 interface ConfigDirectoryInput {
   readonly home: string;
-  readonly harness: HarnessKind;
   readonly entries: readonly AdaptedEntry[];
   readonly absent: readonly string[];
   readonly settings: ReturnType<typeof adaptProfile>['settings'];
   readonly claudeJson: SettingsObject | undefined;
+  /** The machine's MCP servers the profile in effect does not have, as they would be written. */
+  readonly priorServers: Readonly<Record<string, SettingsObject>>;
   readonly overlay: SettingsObject | undefined;
-  /** The text of the model catalog file a Codex runtime on a third-party provider reads. */
-  readonly codexCatalog: string | undefined;
+  /** The text of the rules file a Codex agent runtime's home holds (`rules/ferretry.rules`: the commands it forbids). */
+  readonly codexRules: string | undefined;
+  /** The model catalog file a Codex runtime on a third-party provider reads: its name and text. */
+  readonly codexCatalog: { readonly file: string; readonly text: string } | undefined;
   readonly credentialLink: ReturnType<typeof codexCredentialLink>;
   readonly layout: FleetLayout;
+  /** What this harness's plugin hands Runtimes (its own skill entries are read from it). */
+  readonly kit: RuntimesHarnessKit | undefined;
 }
 
 /**
@@ -599,10 +670,10 @@ interface ConfigDirectoryInput {
  * record the next apply reads.
  */
 function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetWriteOperation[] {
-  const { home, harness, layout } = input;
+  const { home, layout } = input;
   const state = joinPath(home, RUNTIME_STATE_DIRECTORY);
   const record = joinPath(state, MATERIALISED_RECORD_FILE);
-  const skillsDest = (harnessAsset(HARNESS_ASSETS, harness, 'skills') as { readonly dest: string }).dest;
+  const skillsDest = (harnessAsset(input.kit, 'skills') as { readonly dest: string }).dest;
   const skillEntries = input.entries.filter(entry => entry.dest.startsWith(`${skillsDest}/`));
   const ownEntries = input.entries.filter(entry => !entry.dest.startsWith(`${skillsDest}/`));
   const skillsContainer = joinPath(home, skillsDest);
@@ -610,31 +681,44 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
   const operations: FleetWriteOperation[] = [
     { kind: 'directory', path: home, mode: DIRECTORY_MODE },
     { kind: 'directory', path: state, mode: DIRECTORY_MODE },
-    // Ferretry's corner is wholly its own, so it is swept outright, down to what this apply writes.
+    // Ferretry's corner is a folder the person can write in too (a note, a log): only the names the last apply recorded
+    // may go, down to what this apply writes.
     {
       kind: 'prune-directory',
       path: state,
       keep: [
         MATERIALISED_RECORD_FILE,
         ...(input.overlay === undefined ? [] : [FIXED_SETTINGS_FILE]),
-        ...(input.codexCatalog === undefined ? [] : [CODEX_MODEL_CATALOG_FILE]),
+        ...(input.codexCatalog === undefined ? [] : [input.codexCatalog.file]),
       ],
+      record,
+      recordedAs: RUNTIME_STATE_DIRECTORY,
     },
-    // The config directory is not: only a link, or a name the last apply recorded, is removed.
-    { kind: 'prune-directory', path: home, keep: [], only: input.absent, record },
+    // The config directory is not Ferretry's either: only a name the last apply recorded, still as it was written.
+    {
+      kind: 'prune-directory',
+      path: home,
+      keep: [],
+      only: input.absent,
+      record,
+      // A link an earlier Ferretry made, before the record held links, is still provably its own.
+      ownLinksUnder: layout.assetsDirectory,
+    },
   ];
 
-  for (const entry of ownEntries) operations.push(entryOperation(entry, home, layout));
+  for (const entry of ownEntries) operations.push(entryOperation(entry, home, layout, record));
 
   operations.push({ kind: 'directory', path: skillsContainer, mode: DIRECTORY_MODE });
-  for (const entry of skillEntries) operations.push(entryOperation(entry, home, layout));
+  for (const entry of skillEntries) operations.push(entryOperation(entry, home, layout, record));
   operations.push({
     kind: 'prune-directory',
     path: skillsContainer,
-    keep: [
-      ...skillEntries.map(entry => entry.dest.slice(skillsDest.length + 1)),
-      ...HARNESS_OWNED_SKILL_ENTRIES[harness],
-    ],
+    keep: [...skillEntries.map(entry => entry.dest.slice(skillsDest.length + 1)), ...ownedSkillEntriesOf(input.kit)],
+    // Skills the person or the harness added by hand live here too: only what the last apply recorded may go.
+    record,
+    recordedAs: skillsDest,
+    // A link to a skill that an earlier Ferretry made, before the record held links, is still provably Ferretry's.
+    ownLinksUnder: expandAssetPath(SKILLS_STORE_DIRECTORY, layout.userHome, layout.assetsDirectory),
   });
 
   operations.push({
@@ -653,10 +737,12 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       format: 'json',
       layers: [{ from: 'inline', settings: input.claudeJson }],
       mode: PRIVATE_FILE_MODE,
-      // Claude keeps its own state in this file, so all of it survives — except the keys the profile
-      // owns outright, which are replaced whole so a removed MCP server leaves too.
+      // Claude keeps its own state in this file, and so does the person (their own MCP servers): all of it survives.
+      // The MCP servers the profile wrote are folded in by name, so one the profile drops leaves too — and only that one.
       preserveExisting: true,
       replaceKeys: Object.keys(input.claudeJson),
+      record,
+      priorMembers: { mcpServers: input.priorServers },
     });
   }
   if (input.overlay !== undefined) {
@@ -665,14 +751,28 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       path: joinPath(state, FIXED_SETTINGS_FILE),
       content: serializeSettings(input.overlay, 'json'),
       mode: PRIVATE_FILE_MODE,
+      unlessUnrecorded: { record, key: `${RUNTIME_STATE_DIRECTORY}/${FIXED_SETTINGS_FILE}`, byName: true },
     });
+  }
+  if (input.codexRules !== undefined) {
+    operations.push(
+      { kind: 'directory', path: joinPath(home, CODEX_RULES_DIRECTORY), mode: DIRECTORY_MODE },
+      {
+        kind: 'file',
+        path: joinPath(home, CODEX_KILL_RULES_FILE),
+        content: input.codexRules,
+        mode: PRIVATE_FILE_MODE,
+        unlessUnrecorded: { record, key: CODEX_KILL_RULES_FILE, byName: true },
+      },
+    );
   }
   if (input.codexCatalog !== undefined) {
     operations.push({
       kind: 'file',
-      path: joinPath(state, CODEX_MODEL_CATALOG_FILE),
-      content: input.codexCatalog,
+      path: joinPath(state, input.codexCatalog.file),
+      content: input.codexCatalog.text,
       mode: PRIVATE_FILE_MODE,
+      unlessUnrecorded: { record, key: `${RUNTIME_STATE_DIRECTORY}/${input.codexCatalog.file}`, byName: true },
     });
   }
   if (input.credentialLink !== undefined) {
@@ -683,29 +783,53 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       source: input.credentialLink.target,
       path: input.credentialLink.path,
       dangling: true,
+      unlessUnrecorded: { record, key: CODEX_CREDENTIAL_FILE, namedLinkIsOurs: true },
     });
   }
 
+  // The names this apply puts in the home. What each one IS — a file's hash, a link's stamp, a folder — is read off the disk by
+  // the provisioner when it writes this record, so the record can only ever vouch for what is really there.
   const recorded: MaterialisedRecord = {
     version: 1,
     entries: [
       ...new Set([
-        ...ownEntries.map(entry => topLevel(entry.dest)),
+        ...[...ownEntries, ...skillEntries].map(entry => entry.dest),
+        ...(input.overlay === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${FIXED_SETTINGS_FILE}`]),
+        ...(input.codexCatalog === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${input.codexCatalog.file}`]),
+        ...(input.codexRules === undefined ? [] : [CODEX_KILL_RULES_FILE]),
         ...(input.credentialLink === undefined ? [] : [CODEX_CREDENTIAL_FILE]),
       ]),
     ].toSorted(),
   };
   // After the sweep, so the sweep read the PREVIOUS apply's record.
-  operations.push({ kind: 'file', path: record, content: `${JSON.stringify(recorded)}\n`, mode: PRIVATE_FILE_MODE });
+  operations.push({
+    kind: 'file',
+    path: record,
+    content: `${JSON.stringify(recorded)}\n`,
+    mode: PRIVATE_FILE_MODE,
+    recordsMaterialised: true,
+  });
   return operations;
 }
 
 /** One adapted entry as the write that puts it in the config directory. */
-function entryOperation(entry: AdaptedEntry, home: string, layout: FleetLayout): FleetWriteOperation {
+function entryOperation(entry: AdaptedEntry, home: string, layout: FleetLayout, record: string): FleetWriteOperation {
   const path = joinPath(home, entry.dest);
-  if (entry.kind === 'generated') return { kind: 'file', path, content: entry.content, mode: PRIVATE_FILE_MODE };
+  // Nothing the plan did not put there is replaced: a file edited since it was written, or one somebody else made.
+  const unlessUnrecorded = { record, key: entry.dest, ownLinksUnder: layout.assetsDirectory };
+  if (entry.kind === 'generated') {
+    return {
+      kind: 'file',
+      path,
+      content: entry.content,
+      mode: PRIVATE_FILE_MODE,
+      unlessUnrecorded,
+    };
+  }
   const source = expandAssetPath(entry.source, layout.userHome, layout.assetsDirectory);
-  return entry.kind === 'link' ? { kind: 'symlink', source, path } : { kind: 'copy', source, path };
+  return entry.kind === 'link'
+    ? { kind: 'symlink', source, path, unlessUnrecorded }
+    : { kind: 'copy', source, path, unlessUnrecorded };
 }
 
 /**
@@ -732,11 +856,11 @@ function commandOperations(
     const runtime = byName.get(command.runtime);
     if (runtime !== undefined) commands.push({ wrapper: command.wrapper, runtime, flags: command.flags });
   }
-  for (const [alias, byHarness] of Object.entries(advanced.aliases).toSorted(([left], [right]) =>
+  for (const [alias, perHarness] of Object.entries(advanced.aliases).toSorted(([left], [right]) =>
     left < right ? -1 : 1,
   )) {
     for (const runtime of planned) {
-      const flags = byHarness[runtime.harness];
+      const flags = perHarness[runtime.harness];
       if (flags === undefined) continue;
       commands.push({
         wrapper: `${alias}-${runtime.name}`,

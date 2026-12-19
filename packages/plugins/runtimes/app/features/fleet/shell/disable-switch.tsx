@@ -10,9 +10,10 @@
  */
 
 import type { Disabled } from '../../../../contract/index.ts';
+import { Spinner, useBusyAction } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
 import { cn } from '../../../ui.ts';
-import { Button, useNow } from '../../../ui.ts';
+import { Button, SelectBox, useNow } from '../../../ui.ts';
 import { runtimeActionRefusal } from '../runtimes/runtime-actions-model.ts';
 import { followInApp } from './machine-route.ts';
 import { type AccountChanges, ChangeApplyPanel } from './apply-change-panel.tsx';
@@ -124,6 +125,8 @@ export function DisableSwitch({
     await onChanged();
   };
 
+  const switching = useBusyAction(toggle);
+
   const control = (
     <span
       className="relative z-10 inline-flex shrink-0"
@@ -136,9 +139,10 @@ export function DisableSwitch({
         aria-checked={!off}
         aria-label={`${name}: ${off ? 'off' : 'on'} for new starts`}
         {...(off ? { 'aria-describedby': `${id}-note` } : {})}
-        disabled={!online || lockedToLogin || refusal !== null}
+        disabled={!online || lockedToLogin || refusal !== null || switching.pending}
+        aria-busy={switching.pending || undefined}
         title={refusal ?? undefined}
-        onClick={() => void toggle()}
+        onClick={switching.run}
         className="-my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control px-1 disabled:cursor-not-allowed disabled:opacity-60"
         data-disable-toggle=""
       >
@@ -149,12 +153,16 @@ export function DisableSwitch({
             off ? 'border-border-strong bg-surface-2' : 'border-accent bg-accent',
           )}
         >
-          <span
-            className={cn(
-              'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
-              off ? 'translate-x-[2px] bg-muted' : 'translate-x-[18px] bg-accent-fg',
-            )}
-          />
+          {switching.spinner ? (
+            <Spinner size={16} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />
+          ) : (
+            <span
+              className={cn(
+                'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
+                off ? 'translate-x-[2px] bg-muted' : 'translate-x-[18px] bg-accent-fg',
+              )}
+            />
+          )}
         </span>
         {/* The state in words beside the track: a switch with no word is a bare shape. */}
         <span className="ml-2 min-w-[1.75rem] text-left text-meta font-semibold text-fg" data-switch-word="">
@@ -196,9 +204,9 @@ export function DisableSwitch({
           The switch is locked here: {refusal}
         </p>
       )}
-      {failed === null ? null : (
+      {failed === null && switching.error === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-err" data-disable-error="">
-          {failed}
+          {failed ?? switching.error}
         </p>
       )}
 
@@ -224,19 +232,15 @@ export function DisableSwitch({
             <label htmlFor={`${id}-until`} className="text-ui font-semibold text-fg">
               Switch back on
             </label>
-            <select
-              id={`${id}-until`}
-              className="kt-input"
-              value={choice}
-              onChange={event => setChoice(event.target.value as UntilChoice)}
-              data-disable-until=""
-            >
-              {UNTIL_CHOICES.map(option => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            <span className="contents" data-disable-until="">
+              <SelectBox
+                id={`${id}-until`}
+                label="Switch back on"
+                value={choice}
+                onChange={next => setChoice(next as UntilChoice)}
+                options={UNTIL_CHOICES.map(option => ({ value: option.value, label: option.label }))}
+              />
+            </span>
             {choice === 'date' ? (
               <>
                 <input

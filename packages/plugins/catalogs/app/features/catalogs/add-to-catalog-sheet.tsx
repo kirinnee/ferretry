@@ -17,7 +17,7 @@ import { CircleAlert } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
-import { Button, Loading } from '@ferretry/app/ui';
+import { Button, Loading, SelectBox } from '@ferretry/app/ui';
 import { formatBytes, plural } from './catalog-review-model.ts';
 import { MarkedText, ReviewBody, WarningList } from './catalog-review-view.tsx';
 import { CatalogSheet, FailureLine, SharingOffPanel } from './catalog-parts.tsx';
@@ -133,7 +133,9 @@ export function AddToCatalogSheet({
   const [newName, setNewName] = useState('');
   const [preview, setPreview] = useState<SharedItemPreview | null>(initial ?? null);
   const [note, setNote] = useState<string | null>(notice ?? null);
-  const [busy, setBusy] = useState(false);
+  /** Which press is working, so only that button shows the spinner; null when nothing is. */
+  const [working, setWorking] = useState<'preview' | 'add' | 'current' | null>(null);
+  const busy = working !== null;
   const [failure, setFailure] = useState<OwnerRefusal | null>(null);
   const [landed, setLanded] = useState<Landed | null>(null);
   const [madeCurrent, setMadeCurrent] = useState<number | null>(null);
@@ -187,7 +189,7 @@ export function AddToCatalogSheet({
   const runPreview = async (event?: FormEvent): Promise<void> => {
     event?.preventDefault();
     if (draft === null || (publish === undefined && problem !== null)) return;
-    setBusy(true);
+    setWorking('preview');
     setFailure(null);
     setNote(null);
     try {
@@ -207,7 +209,7 @@ export function AddToCatalogSheet({
       setPreview(null);
       setFailure(ownerRefusal(error));
     } finally {
-      setBusy(false);
+      setWorking(null);
     }
   };
 
@@ -225,7 +227,7 @@ export function AddToCatalogSheet({
 
   const add = async (): Promise<void> => {
     if (preview === null || draft === null) return;
-    setBusy(true);
+    setWorking('add');
     setFailure(null);
     try {
       const client = await createClient(connection);
@@ -249,7 +251,7 @@ export function AddToCatalogSheet({
         await rereadExisting(draft.catalogId, existing.itemId, refusal.sentence);
       } else setFailure(refusal);
     } finally {
-      setBusy(false);
+      setWorking(null);
     }
   };
 
@@ -275,7 +277,7 @@ export function AddToCatalogSheet({
 
   const makeSameCurrent = async (): Promise<void> => {
     if (publish === undefined || sameAs === undefined || itemCurrent === null) return;
-    setBusy(true);
+    setWorking('current');
     setFailure(null);
     try {
       await makeVersionCurrent(await createClient(connection), publish.itemId, sameAs, itemCurrent);
@@ -284,7 +286,7 @@ export function AddToCatalogSheet({
     } catch (error) {
       setFailure(ownerRefusal(error));
     } finally {
-      setBusy(false);
+      setWorking(null);
     }
   };
 
@@ -296,7 +298,7 @@ export function AddToCatalogSheet({
 
   const plan = draft === null ? null : previewPlan(draft, eligible);
   const readLabel = plan === null ? 'Preview' : previewButtonLabel(plan);
-  const previewLabel = preview !== null ? 'Read again' : busy ? 'Reading…' : readLabel;
+  const previewLabel = preview !== null ? 'Read again' : readLabel;
   const offerCurrent =
     versionTools.makeCurrent &&
     publish !== undefined &&
@@ -345,25 +347,25 @@ export function AddToCatalogSheet({
                   <label htmlFor={pickerId} className="text-meta font-semibold text-muted">
                     Catalog
                   </label>
-                  <select
-                    id={pickerId}
-                    className="kt-input"
-                    value={choice?.kind === 'existing' ? choice.catalogId : '__new'}
-                    onChange={event =>
-                      event.target.value === '__new'
-                        ? choose({ kind: 'new', name: newName })
-                        : choose({ kind: 'existing', catalogId: event.target.value })
-                    }
-                    data-catalog-picker=""
-                  >
-                    {eligible.map(catalog => (
-                      <option key={catalog.id} value={catalog.id}>
-                        {catalog.name} ·{' '}
-                        {plural(catalog.items.filter(item => item.withdrawnAt === undefined).length, 'item')}
-                      </option>
-                    ))}
-                    <option value="__new">A new catalog…</option>
-                  </select>
+                  <div data-catalog-picker="">
+                    <SelectBox
+                      id={pickerId}
+                      label="Catalog"
+                      value={choice?.kind === 'existing' ? choice.catalogId : '__new'}
+                      onChange={next =>
+                        next === '__new'
+                          ? choose({ kind: 'new', name: newName })
+                          : choose({ kind: 'existing', catalogId: next })
+                      }
+                      options={[
+                        ...eligible.map(catalog => ({
+                          value: catalog.id,
+                          label: `${catalog.name} · ${plural(catalog.items.filter(item => item.withdrawnAt === undefined).length, 'item')}`,
+                        })),
+                        { value: '__new', label: 'A new catalog…' },
+                      ]}
+                    />
+                  </div>
                 </div>
               ) : (
                 <p className="m-0 text-cell text-muted">
@@ -401,6 +403,8 @@ export function AddToCatalogSheet({
                 type="submit"
                 variant={preview === null ? 'primary' : 'ghost'}
                 size={preview === null ? 'md' : 'sm'}
+                busy={working === 'preview'}
+                busyLabel="Reading…"
                 disabled={busy || problem !== null}
                 data-catalog-preview=""
               >
@@ -412,11 +416,13 @@ export function AddToCatalogSheet({
               type="button"
               variant={preview === null ? 'primary' : 'ghost'}
               size={preview === null ? 'md' : 'sm'}
+              busy={working === 'preview'}
+              busyLabel="Reading…"
               disabled={busy}
               onClick={() => void runPreview()}
               data-catalog-preview=""
             >
-              {preview !== null ? 'Read again' : busy ? 'Reading…' : 'Preview'}
+              {preview !== null ? 'Read again' : 'Preview'}
             </Button>
           )}
           {note === null ? null : (
@@ -447,6 +453,8 @@ export function AddToCatalogSheet({
                 <Button
                   type="button"
                   variant="primary"
+                  busy={working === 'current'}
+                  busyLabel="Making it current…"
                   disabled={busy}
                   onClick={() => void makeSameCurrent()}
                   data-catalog-make-current={sameAs}
@@ -467,11 +475,13 @@ export function AddToCatalogSheet({
               <Button
                 type="button"
                 variant="primary"
+                busy={working === 'add'}
+                busyLabel="Saving…"
                 disabled={!state.enabled}
                 onClick={() => void add()}
                 data-catalog-add=""
               >
-                {busy ? 'Saving…' : publish === undefined ? 'Add to catalog' : 'Publish update'}
+                {publish === undefined ? 'Add to catalog' : 'Publish update'}
               </Button>
             </div>
           )}

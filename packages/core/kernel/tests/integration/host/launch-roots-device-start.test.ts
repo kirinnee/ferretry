@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { deviceStanding, FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -71,7 +71,7 @@ const world = async (plant = true) => {
     everyDirectory: true,
     plugins: [real('ferrets'), real('projects'), harnessPlugin(new FakeHarness()), runnerPlugin(runner)],
     gate: new StandInAdmission(standing),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   // The registry as a registration wrote it (the registration itself walks the machine's folders; not this test's subject).
   const id = '00000000-0000-4000-8000-000000000001';
@@ -181,7 +181,7 @@ test('R-0332 B2 a relayed loopback caller is remote: governed like a device, nev
     everyDirectory: true,
     plugins: [real('ferrets'), real('projects'), harnessPlugin(new FakeHarness()), runnerPlugin(runner)],
     gate: new StandInAdmission(relayed),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   host.putRoot('imports', 'work/alpha/README.md', 'fixture');
   expect(

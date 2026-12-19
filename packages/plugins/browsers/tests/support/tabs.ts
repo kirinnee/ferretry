@@ -28,7 +28,9 @@ export function cleanNavigation(address: string, at = 0): NavigationEvidence {
     overflow: false,
     frames: [origin],
     taintSeq: 0,
+    linked: false,
     watchedSince: at,
+    documentAt: at,
     totals: { links: {}, lost: 0 },
   };
 }
@@ -40,6 +42,8 @@ export function cleanNavigation(address: string, at = 0): NavigationEvidence {
  */
 export class Tabs {
   readonly calls: string[] = [];
+  /** What a picture answers (base64); a test of a large picture sets it. */
+  screenshotBase64 = 'iVBOR';
   /** What each `type` put where, in order. */
   readonly typed: { readonly pageId: string; readonly text: string }[] = [];
   /** What the browser says a `type` did (a password field, an identifier box on a host). */
@@ -125,6 +129,14 @@ export class Tabs {
     this.exited(1);
   }
 
+  private readonly closedListeners = new Set<(pageId: string) => void>();
+
+  /** A person closes a tab in Chrome, without a daemon call or a fresh page snapshot. */
+  chromeClose(pageId: string): void {
+    this.pages = this.pages.filter(page => page.id !== pageId);
+    for (const listener of this.closedListeners) listener(pageId);
+  }
+
   /** Streams one frame from a page to whoever watches that page. */
   emit(pageId: string): void {
     for (const listener of this.casts.get(pageId) ?? []) listener({ dataBase64: 'AAAA', width: 1, height: 1, pageId });
@@ -152,6 +164,9 @@ export class Tabs {
 
   readonly automation: BrowserAutomation = {
     unexpectedExit: this.exit,
+    onPageClosed: listener => {
+      this.closedListeners.add(listener);
+    },
     clearClipboard: async () => this.clearAnswer,
     inputText: async pageId => {
       this.calls.push(`inputText:${pageId}`);
@@ -175,7 +190,7 @@ export class Tabs {
       await this.readGate;
       return { ...this.acted(`read-${options?.mode ?? 'text'}`, pageId), text: 'hello' };
     },
-    screenshot: async pageId => ({ ...this.acted('screenshot', pageId), screenshotBase64: 'iVBOR' }),
+    screenshot: async pageId => ({ ...this.acted('screenshot', pageId), screenshotBase64: this.screenshotBase64 }),
     upload: async pageId => this.acted('upload', pageId),
     download: async pageId => ({
       ...this.acted('download', pageId),
@@ -242,7 +257,7 @@ export class Tabs {
         id,
         url: options.url ?? 'about:blank',
         title: '',
-        ...(options.incognito === true ? { incognito: true } : {}),
+        incognito: options.incognito === true,
       });
       return this.acted(`new${options.incognito === true ? '-incognito' : ''}`, id);
     },

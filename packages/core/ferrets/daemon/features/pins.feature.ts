@@ -6,12 +6,22 @@ import { callerIsAgent } from '../lib/ferrets/launch-origin.ts';
 import { PinService } from '../lib/pins/index.ts';
 import { pinRoutes } from '../lib/runtime/mounts/pins.ts';
 import { sessionPinRoutes } from '../lib/runtime/mounts/session-pin.ts';
-import { resolveAgentAddress } from '../../contract/agent-address.ts';
 import { callerFerret } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, registry, ready, agentPins, pinClock, pathFerret, reviveArchived, publishChanged } = f;
+  const {
+    kernel,
+    registry,
+    ready,
+    agentPins,
+    pinClock,
+    pathFerret,
+    reviveArchived,
+    publishChanged,
+    resolveFerret,
+    archivedSummary,
+  } = f;
   // Pins (a3's handlers): the owner's sidebar pins (agent-pins.json) and each ferret's note board (<ferret>/pins.json).
   const pinnedReader = withPinned(
     {
@@ -24,11 +34,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
       get: async reference => {
         await ready();
-        const resolution = resolveAgentAddress(
-          reference,
-          registry.list().map(ferret => ({ id: ferret.id, name: ferret.name, status: ferret.state })),
-        );
-        return resolution.kind === 'session' ? registry.summary(resolution.id as FerretId) : undefined;
+        // An archived ferret is still a ferret a person can pin (that is what brings it back): its summary is read by id.
+        const found = resolveFerret(reference);
+        return found === undefined ? undefined : (registry.summary(found) ?? (await archivedSummary(found)));
       },
     },
     agentPins,

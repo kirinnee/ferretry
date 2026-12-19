@@ -113,8 +113,7 @@ describe('parseSttSettings', () => {
         enhancementProvider: 'groq',
         enhancementModel: ' llama-3.3 ',
         shortcut: { code: 'KeyD', key: 'd', modifiers: ['Alt'] },
-        engine: 'parakeet',
-        liveWordsOptIn: false,
+        engine: 'parakeet-tdt-110m',
       }),
     );
 
@@ -127,8 +126,7 @@ describe('parseSttSettings', () => {
       enhancementProvider: 'groq',
       enhancementModel: 'llama-3.3',
       shortcut: { code: 'KeyD', key: 'd', modifiers: ['Alt'] },
-      engine: 'parakeet',
-      liveWordsOptIn: false,
+      engine: 'parakeet-tdt-110m',
       afterDictation: 'review',
     });
   });
@@ -155,7 +153,7 @@ describe('parseSttSettings', () => {
     should(DEFAULT_STT_SETTINGS.format).equal(1);
     should(Object.keys(DEFAULT_STT_SETTINGS)).not.containEql('v');
     const storage = new MemoryStorage(null);
-    new SttSettingsStore(storage).update({ engine: 'parakeet' });
+    new SttSettingsStore(storage).update({ engine: 'parakeet-tdt-110m' });
     const written = JSON.parse(storage.writes.at(-1) ?? '{}') as Record<string, unknown>;
     should(written.format).equal(1);
     should(written).not.have.property('v');
@@ -163,20 +161,10 @@ describe('parseSttSettings', () => {
 
   it('reads no older payload: a `v` record of any number resets to the defaults, never converted', () => {
     for (const v of [1, 2]) {
-      const raw = JSON.stringify({ v, engine: 'parakeet', dictionary: ['tmux'], afterDictation: 'insert' });
+      const raw = JSON.stringify({ v, engine: 'parakeet-tdt-110m', dictionary: ['tmux'], afterDictation: 'insert' });
       should(parseSttSettings(raw)).deepEqual(DEFAULT_STT_SETTINGS);
       should(new SttSettingsStore(new MemoryStorage(raw)).get()).deepEqual(DEFAULT_STT_SETTINGS);
     }
-  });
-
-  it('keeps live words OFF by default, and ignores the old default an earlier build left behind', () => {
-    should(DEFAULT_STT_SETTINGS.liveWordsOptIn).be.false();
-    should(parseSttSettings(stored({})).liveWordsOptIn).be.false();
-    // An earlier build defaulted to on and wrote `liveWords: true` for everyone, so it proves no choice.
-    should(parseSttSettings(stored({ engine: 'parakeet', liveWords: true })).liveWordsOptIn).be.false();
-    should(parseSttSettings(stored({ liveWordsOptIn: 'yes' })).liveWordsOptIn).be.false();
-    // A choice made after this shipped is honoured, and survives a round trip through storage.
-    should(parseSttSettings(stored({ liveWordsOptIn: true })).liveWordsOptIn).be.true();
   });
 
   it('reads every catalog model as an engine, and only those and browser voice', () => {
@@ -191,7 +179,15 @@ describe('parseSttSettings', () => {
 
   it('reads the voice engine, and leaves an unknown or absent one unchosen', () => {
     should(parseSttSettings(stored({ engine: 'browser' })).engine).equal('browser');
-    should(parseSttSettings(stored({ engine: 'whisper' })).engine).be.null();
+    should(parseSttSettings(stored({ engine: 'not-an-engine' })).engine).be.null();
+  });
+
+  it('reads an engine this build removed as nothing chosen, and keeps the rest of the settings', () => {
+    for (const removed of ['parakeet', 'sherpa-zipformer-en', 'moonshine-tiny-en', 'moonshine-base-en']) {
+      const settings = parseSttSettings(stored({ engine: removed, dictionary: ['tmux'] }));
+      should(settings.engine).be.null();
+      should(settings.dictionary).eql(['tmux']);
+    }
     should(parseSttSettings(stored({})).engine).be.null();
     should(DEFAULT_STT_SETTINGS.engine).be.null();
   });
@@ -297,14 +293,6 @@ describe('SttSettingsStore', () => {
     should(next.enabled).be.true();
     should(store.persisted).be.true();
     should(JSON.parse(storage.writes[0] as string)).have.property('enhancement', false);
-  });
-
-  it('keeps an explicit live-words choice across a reload, and starts a stale default at off', () => {
-    const storage = new MemoryStorage(stored({ engine: 'parakeet', liveWords: true }));
-    const first = new SttSettingsStore(storage);
-    should(first.get().liveWordsOptIn).be.false();
-    first.update({ liveWordsOptIn: true });
-    should(new SttSettingsStore(storage).get().liveWordsOptIn).be.true();
   });
 
   it('normalises a patch on the way in', () => {

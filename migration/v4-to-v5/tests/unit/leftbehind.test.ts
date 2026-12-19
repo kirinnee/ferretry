@@ -8,25 +8,26 @@ import { summarise } from '../../src/report.ts';
 import { advance, makeSandbox, type Sandbox } from './migrate-harness.ts';
 
 /**
- * Owner ruling !A516 ("Leave them"): five things are NOT carried to v5 (harness chat history is carried, in the pool). The migration prompt (before the owner confirms)
+ * Owner ruling !A516 ("Leave them"): six things are NOT carried to v5 (harness chat history is carried, in the pool). The migration prompt (before the owner confirms)
  * and the final report must say so in short plain lines, and say where v4's home stays. Text and report only: the
  * converter carries nothing new. Fake homes only.
  */
-const FIVE = [
+const OWNER_RULED = [
   'browser sign-ins',
   'named agent terminals',
   'Warden machine agenda item',
   'default routing prompt before your own routing words',
   'Gate kept-bucket and grant audit history',
+  'every agenda ask, answer and history (Asks start empty in 5.0)',
 ] as const;
 const lacks = (text: string, needle: string): boolean => !text.toLowerCase().includes(needle.toLowerCase());
 // "kept-bucket" is the Gate's own term for an audit store, not a claim.
 const CLAIMS_CARRIED = /\b(carried over|converted|moved|kept(?!-bucket))\b/i;
 
 describe('the shared list', () => {
-  test('names exactly the five owner-ruled items, in plain words', () => {
-    expect(LEFT_BEHIND).toHaveLength(5);
-    for (const needle of FIVE)
+  test('names exactly the six owner-ruled items, in plain words', () => {
+    expect(LEFT_BEHIND).toHaveLength(6);
+    for (const needle of OWNER_RULED)
       expect(LEFT_BEHIND.some(line => line.toLowerCase().includes(needle.toLowerCase()))).toBe(true);
   });
 
@@ -57,13 +58,13 @@ describe('the converter report', () => {
     });
     if (result.kind !== 'done') throw new Error('expected done');
     const printed = summarise(result.report);
-    for (const needle of FIVE) expect(printed).toContain(needle);
+    for (const needle of OWNER_RULED) expect(printed).toContain(needle);
     expect(printed).toContain(`kept untouched at ${from}`);
     expect(printed).toContain('FY_HOME=<copy>');
     expect(result.report.leftBehind).toEqual([...LEFT_BEHIND]);
     // Every left-behind line is a "-" item; none of them says it was carried.
     const items = printed.split('\n').filter(line => line.startsWith('  - '));
-    expect(items).toHaveLength(5);
+    expect(items).toHaveLength(6);
     for (const line of items) expect(line).not.toMatch(CLAIMS_CARRIED);
   });
 
@@ -109,7 +110,7 @@ describe('the converter report', () => {
       now: () => new Date('2026-11-14T01:00:00.000Z'),
     });
     if (result.kind !== 'done') throw new Error('expected done');
-    for (const needle of FIVE) expect(summarise(result.report)).toContain(needle);
+    for (const needle of OWNER_RULED) expect(summarise(result.report)).toContain(needle);
   });
 });
 

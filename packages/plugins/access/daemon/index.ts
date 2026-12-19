@@ -4,6 +4,8 @@ import { HOSTED_APP_ORIGIN, StepUpStages } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { type AccessHost, AccessRuntime } from './runtime.ts';
 import { pairingRedirectBoot } from './adapters/pairing/boot-redirect-sweep.ts';
+import { StateAskBuzzLedger } from './adapters/push/state-ask-buzz-ledger.ts';
+import { AskBuzzer } from './lib/push/ask-buzz.ts';
 import { notificationsDoctor } from './lib/push/health.ts';
 import { accessPortFor } from './lib/push/reach.ts';
 
@@ -42,6 +44,12 @@ export default implementDaemon(manifest, {
       },
     });
     const route = (key: string) => access.handler(key);
+    const askBuzzer = new AskBuzzer({
+      ledger: new StateAskBuzzLedger(ctx.kernel.state),
+      buzz: async (words, cancelled) => await access.buzzUnlessCancelled(words, cancelled),
+      now: () => ctx.kernel.clock.now(),
+      warn: message => ctx.kernel.log.warn(message),
+    });
     return {
       ...pairingRedirectBoot(),
       routes: {
@@ -51,10 +59,12 @@ export default implementDaemon(manifest, {
         'GET /v1/pair/devices': route('GET /v1/pair/devices'),
         'DELETE /v1/pair/devices/:deviceId': route('DELETE /v1/pair/devices/:deviceId'),
         'PATCH /v1/pair/devices/:deviceId/grants': route('PATCH /v1/pair/devices/:deviceId/grants'),
+        'PATCH /v1/pair/devices/:deviceId/unlock': route('PATCH /v1/pair/devices/:deviceId/unlock'),
         'GET /v1/pair/identity': route('GET /v1/pair/identity'),
         'POST /v1/pair/redirect': route('POST /v1/pair/redirect'),
         'GET /v1/passkeys': route('GET /v1/passkeys'),
         'POST /v1/passkeys': route('POST /v1/passkeys'),
+        'POST /v1/passkeys/failure': route('POST /v1/passkeys/failure'),
         'POST /v1/passkeys/options': route('POST /v1/passkeys/options'),
         'POST /v1/passkeys/registration-window': route('POST /v1/passkeys/registration-window'),
         'GET /v1/push/subscriptions': route('GET /v1/push/subscriptions'),
@@ -65,6 +75,16 @@ export default implementDaemon(manifest, {
         'POST /v1/step-up/options': route('POST /v1/step-up/options'),
         'POST /v1/unlock': route('POST /v1/unlock'),
         'POST /v1/unlock/options': route('POST /v1/unlock/options'),
+      },
+      subscribers: {
+        // A raise, a close or a change: an ask that is a buzzing moment (a card's ask, a notice that asked for the phone) makes its one buzz.
+        // A change that names no ask (machine-wide) is not a raise, so it buzzes nothing.
+        'asks.v2.changed': async ({ ask }) => {
+          if (ask === undefined) return;
+          const full = await ctx.needs.asks.show(ask).catch(() => undefined);
+          if (full === undefined || full.state !== 'open') return void (await askBuzzer.settle(ask));
+          await askBuzzer.buzz(full);
+        },
       },
       // Whether this daemon can buzz a phone (today's `notifications` row): enrolled devices and the newest push.
       doctor: { notifications: notificationsDoctor(() => access.pushHealth()) },

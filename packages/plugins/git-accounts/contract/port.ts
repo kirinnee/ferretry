@@ -1,5 +1,6 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
+import type { GitPullEnqueue, GitPullMerge } from './merge.ts';
 import { z } from 'zod';
 
 /**
@@ -40,6 +41,33 @@ export interface GitApiAnswer {
   readonly headers: GitApiHeaders;
 }
 
+/** A job of a GitHub Actions run, named by repository and job id. */
+export interface GitJobRef {
+  readonly owner: string;
+  readonly repo: string;
+  readonly jobId: number;
+}
+/** A job's log as plain text: the LAST `maxBytes` of it, and whether the front was cut. */
+export interface GitJobLog {
+  readonly text: string;
+  readonly truncated: boolean;
+  /** How many bytes were read from the provider (all of the log unless it ran past the seam's own ceiling). */
+  readonly totalBytes: number;
+  /**
+   * True when the read stopped at the seam's ceiling before GitHub's last byte: `text` is then the last part of what
+   * could be read, not the log's end (a failure at the very end is missing). Never a claim that the log ended.
+   */
+  readonly endMissing: boolean;
+}
+/** What a job log may be at most, whatever a caller asks (the seam keeps the tail). */
+export const GIT_JOB_LOG_MAX_BYTES = 8 * 1024 * 1024;
+export const GIT_JOB_LOG_DEFAULT_BYTES = 2 * 1024 * 1024;
+/**
+ * Where GitHub keeps a job's log: the logs endpoint answers 302 to a short-lived signed address on one of these hosts.
+ * The token is NEVER sent there (the address is the credential). A host suffix is a whole label: `x.blob.core.windows.net`.
+ */
+export const GIT_JOB_LOG_HOSTS = ['*.actions.githubusercontent.com', '*.blob.core.windows.net'] as const;
+
 /** One `gh` run with an account's token in the child's environment. The token is never an argument or an answer. */
 export interface GitRunSpec {
   /** The program; `gh` only (the declared spawn). */
@@ -61,6 +89,24 @@ export interface GitAccountsApi {
   /** The provider's API on an account's behalf, over a fixed set of paths. */
   api(account: GitAccountId, call: GitApiCall): Promise<GitApiAnswer>;
   /**
+   * A job's log as text. The token goes to `api.github.com` only; GitHub answers with ONE redirect to a signed blob
+   * address (`GIT_JOB_LOG_HOSTS`, `https:` only), which is fetched WITHOUT the token or any cookie. Only the last
+   * `maxBytes` (default 2 MiB, at most 8 MiB) are kept. A second redirect, another host or `http:` is refused.
+   */
+  jobLog(account: GitAccountId, job: GitJobRef, options?: { readonly maxBytes?: number }): Promise<GitJobLog>;
+  /**
+   * Merges ONE pull request as the account: `PUT /repos/{owner}/{name}/pulls/{number}/merge` and no other PUT (`api()`
+   * has none, on purpose). The caller has already decided the merge may happen: consent is the caller's to check, and
+   * the person's merge route is the only caller outside Git accounts' own `gh`. `sha` pins the head that was shown.
+   */
+  mergePull(account: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer>;
+  /**
+   * Joins a pull request to its repository's merge queue as the account: the one `enqueuePullRequest` GraphQL mutation,
+   * built here with fixed text (`api()` refuses every merging mutation). The answer is GitHub's own GraphQL body: a
+   * `200` with `errors` is a refusal. Consent is the caller's to check, as it is for `mergePull`.
+   */
+  enqueuePull(account: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer>;
+  /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.
    */
@@ -68,11 +114,11 @@ export interface GitAccountsApi {
   /** Records the public halves of the keys registered for an account (so removing the account deletes them too). */
   recordKeys(account: GitAccountId, keys: GitAccountKeys): Promise<void>;
   /**
-   * The ssh-agent socket that holds this account's own key (the one Ferretry made), started on first ask with the key
-   * loaded. `undefined` when the account has no such key (none, or the person's own key, which the host's agent holds).
-   * A path is not a secret: whoever can open the socket can ask it to sign or to authenticate, never to hand the key over.
+   * The ssh-agent socket that holds the key Ferretry made for this PROJECT on this account, started on first ask with the key
+   * loaded. `undefined` when there is no such key. A path is not a secret: whoever can open the socket can ask it to sign or
+   * to authenticate, never to hand the key over.
    */
-  agentSocket(account: GitAccountId): Promise<string | undefined>;
+  agentSocket(account: GitAccountId, project: string): Promise<string | undefined>;
   /** A `known_hosts` file pinning GitHub's published host keys (`GITHUB_HOST_KEYS`), for `UserKnownHostsFile`. */
   knownHostsFile(): Promise<string>;
 }
@@ -80,7 +126,7 @@ export const GitAccountsPort = definePort<GitAccountsApi>('git-accounts');
 
 /**
  * What `api()` forwards, by method. REST reads and writes on `api.github.com` and the one GraphQL endpoint; a `DELETE`
- * only for the two kinds of registered key (so no plugin can delete a repository or a branch through here). Whoever
+ * only for the kinds of registered key and one repository webhook by number (so no plugin can delete a repository or a branch through here). Whoever
  * holds the seam acts with `repo` scope, so only a daemon half that needs it should `use` this plugin.
  */
 const REST = /^\/(?!graphql(?:\/|$))[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/u;
@@ -88,7 +134,13 @@ export const GITHUB_API_RULES = {
   GET: [REST],
   POST: [REST, /^\/graphql$/u],
   PATCH: [REST],
-  DELETE: [/^\/user\/keys\/[0-9]{1,20}$/u, /^\/user\/ssh_signing_keys\/[0-9]{1,20}$/u],
+  DELETE: [
+    /^\/user\/keys\/[0-9]{1,20}$/u,
+    /^\/user\/ssh_signing_keys\/[0-9]{1,20}$/u,
+    /^\/user\/gpg_keys\/[0-9]{1,20}$/u,
+    // P16: a repository's own webhook, by number, so a hook Ferretry made can be removed (nothing else of a repository).
+    /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/hooks\/[0-9]{1,20}$/u,
+  ],
 } as const satisfies Record<GitApiCall['method'], readonly RegExp[]>;
 
 /** A plain query string after the path: plain characters only, bounded. */

@@ -1,0 +1,21 @@
+2026-12-06T23:00:56.690Z world up: 10 big board items; results go to /tmp/perf-pr1-rig/resume
+2026-12-06T23:00:56.693Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 14.4)
+2026-12-06T23:01:39.094Z [clean] chat resume run 1: 10/10 shown, 524674 B down for 23360 B missed
+2026-12-06T23:02:16.427Z [clean] chat resume run 2: 10/10 shown, 519886 B down for 23360 B missed
+2026-12-06T23:02:53.561Z [clean] chat resume run 3: 10/10 shown, 521279 B down for 23360 B missed
+2026-12-06T23:02:53.579Z [clean] chatResume took 110 s
+2026-12-06T23:02:53.670Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 2 TCP sockets owned, 0 with a non-loopback peer
+2026-12-06T23:02:53.672Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 28.0)
+2026-12-06T23:04:19.921Z [A] chat resume run 1: 10/10 shown, 31951 B down for 23360 B missed
+2026-12-06T23:05:46.004Z [A] chat resume run 2: 10/10 shown, 33032 B down for 23390 B missed
+2026-12-06T23:07:24.637Z [A] chat resume run 3: 10/10 shown, 32957 B down for 23390 B missed
+2026-12-06T23:07:24.642Z [A] chatResume took 267 s
+2026-12-06T23:07:24.718Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 3 TCP sockets owned, 0 with a non-loopback peer
+2026-12-06T23:07:24.720Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 19.3)
+2026-12-06T23:13:30.000Z [B] chat resume run 1: 10/10 shown, 35801 B down for 23390 B missed
+2026-12-06T23:16:05.896Z [B] chat resume run 2: 10/10 shown, 26509 B down for 23390 B missed
+2026-12-06T23:18:42.087Z [B] chat resume run 3: 10/10 shown, 26041 B down for 23390 B missed
+2026-12-06T23:18:42.093Z [B] chatResume took 671 s
+2026-12-06T23:18:42.172Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 2 TCP sockets owned, 0 with a non-loopback peer
+2026-12-06T23:18:42.174Z done
+2026-12-06T23:18:42.174Z peak RSS of the rig process (the sandbox daemon is in it): 1516 MB

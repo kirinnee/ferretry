@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import {
+  base64UrlLength,
   bytesEqual,
   concatBytes,
   fromBase64Url,
@@ -75,5 +76,42 @@ describe('relay byte helpers', () => {
     should(bytesEqual(new Uint8Array([1]), new Uint8Array([1, 2]))).be.false();
     should(isAllZero(new Uint8Array(4))).be.true();
     should(isAllZero(new Uint8Array([0, 0, 1]))).be.false();
+  });
+});
+
+describe('base64url spelling of many bytes', () => {
+  /** The encoder this replaced, byte per `fromCharCode`: the reference the chunked one must equal. */
+  const reference = (bytes: Uint8Array): string => {
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  };
+  // A fixed generator, so a failure names an input that comes back.
+  const random = (size: number): Uint8Array => {
+    let state = 0x2545f491;
+    return Uint8Array.from({ length: size }, () => {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      return state >>> 24;
+    });
+  };
+
+  it('should spell exactly what the byte-per-character encoder spelled, at every awkward size', () => {
+    for (const size of [0, 1, 2, 3, 4, 5, 6, 7, 255, 256, 257, 30_719, 30_720, 30_721, 32_767, 32_768, 32_769]) {
+      should(toBase64Url(random(size))).equal(reference(random(size)));
+    }
+    const large = random(200_003);
+    should(toBase64Url(large)).equal(reference(large));
+  });
+
+  it('should spell a view onto a larger buffer as only its own bytes', () => {
+    const backing = random(100_000);
+    const view = backing.subarray(7, 70_001);
+    should(toBase64Url(view)).equal(reference(Uint8Array.from(view)));
+  });
+
+  it('should report the spelled length without spelling it', () => {
+    for (const size of [0, 1, 2, 3, 4, 5, 6, 100, 30_721]) {
+      should(base64UrlLength(size)).equal(toBase64Url(random(size)).length);
+    }
   });
 });

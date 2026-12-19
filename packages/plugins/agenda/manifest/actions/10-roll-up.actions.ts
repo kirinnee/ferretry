@@ -23,11 +23,47 @@ const PAGING: readonly VerbOptionDecl[] = [
 
 export default manifestFragment({
   routes: [
+    // AT-REST REASON FOR `keep: true` (and for no longer `noStore`; docs/security/held-inbox-roll-up.md). `noStore`
+    // said "may carry credentials, working-tree bytes, or a live feed whose value is freshness". None holds here:
+    //  - what is served is authored ask text only (`guard`: no pane, page or vault text); an `input` task's words are already
+    //    swapped for the list's fixed sentences, so a secret's name, length and origin are never in a row;
+    //  - the app reads it as `view=summary`, whose rows leave off the long prose (premise, decided, still open, impact,
+    //    context, the main tab, the ferret's tabs, the folded detail), so what lands on disk is the title, the reason,
+    //    the ask and its options, the questions, the form fields, steps, links, the history entries, your replies, the
+    //    answer receipts, who raised it and when, and the revisions' names, bounded by the store's
+    //    512 KiB per entry (a larger page is simply not held) and 4 MiB per machine;
+    //  - freshness is kept honest by the etag: a held page is drawn at once, marked "As of" when old, and replaced or
+    //    confirmed (`304`) by the next read, so a stale page is never what is acted on (an answer names its ask's version).
+    // An ask's words can still quote anything the ferret saw: the same accepted risk the Inbox's offline copy carried.
     route('GET /v1/agenda/open', {
       minimum: 'operator',
       caller: 'person',
-      noStore: true,
+      keep: true,
+      compress: true,
       audit: { skip: 'a read of the roll-up' },
+      guard: { none: 'asks are authored text; no pane, page or vault text' },
+    }),
+    // THE ASK READS (G1): what the Agenda screens read, a v2 Find page, one ask, and a child page of it. The same at-rest reason as the
+    // roll-up above: authored ask text only (an `input` ask is covered by its fixed sentences), held on the device and asked for again with its etag.
+    route('GET /v1/agenda/asks', {
+      minimum: 'operator',
+      caller: 'person',
+      keep: true,
+      audit: { skip: 'a read of the ask list' },
+      guard: { none: 'asks are authored text; no pane, page or vault text' },
+    }),
+    route('GET /v1/agenda/asks/:ask', {
+      minimum: 'operator',
+      caller: 'person',
+      noStore: true,
+      audit: { skip: 'a read of one ask' },
+      guard: { none: 'asks are authored text; no pane, page or vault text' },
+    }),
+    route('GET /v1/agenda/asks/:ask/:child', {
+      minimum: 'operator',
+      caller: 'person',
+      noStore: true,
+      audit: { skip: 'a read of one ask\u2019s tabs, messages or versions' },
       guard: { none: 'asks are authored text; no pane, page or vault text' },
     }),
     // `fy agenda clear` and its page button live in 50-clear-agents; the route stays here because a route's place in the

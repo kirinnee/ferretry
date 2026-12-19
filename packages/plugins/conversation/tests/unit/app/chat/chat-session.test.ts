@@ -11,17 +11,23 @@ import { ferretSummary } from '../../../support/app/ferret-view.ts';
  */
 
 describe('Ferrets’ summary, as the chat draws it', () => {
-  test('names the ferret: its id, its callsign, its task title and the runtime it runs on', () => {
-    const session = chatSessionOf(
-      ferretSummary('f1', { name: 'daisy', title: 'Fix the chat', runtime: 'claude-llm1' }),
-    );
+  test('names the ferret: its id, its callsign, its task title and the login it runs on', () => {
+    const session = chatSessionOf(ferretSummary('f1', { name: 'daisy', title: 'Fix the chat', login: 'llm1' }));
     expect(session.config).toEqual({
       id: 'f1',
       teammate: 'daisy',
       name: 'Fix the chat',
-      agent: 'claude-llm1',
+      login: 'llm1',
       harness: 'claude',
     });
+  });
+
+  test('keys the composer’s usage by the LOGIN, never by the runtime’s name (Usage’s feed is keyed by login)', () => {
+    const withBoth = chatSessionOf(ferretSummary('f1', { runtime: 'claude-llm1', login: 'llm1' }));
+    expect(withBoth.config.login).toBe('llm1');
+    expect(JSON.stringify(withBoth.config)).not.toContain('claude-llm1');
+    // A ferret with a runtime but no login has no feed row to look up: no key, so no guess.
+    expect(chatSessionOf(ferretSummary('f1', { runtime: 'claude-llm1' })).config.login).toBeUndefined();
   });
 
   test('spells the harness as the composer takes it: Codex is codex, Claude Code is claude', () => {
@@ -111,7 +117,10 @@ describe('Ferrets’ summary, as the chat draws it', () => {
 
   test('the prompt read is narrowed part by part: an unreadable part, a date without its state, or a non-object drops only itself', () => {
     expect(chatPromptOf('nope')).toBeUndefined();
-    expect(chatPromptOf({ turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({});
+    // A date without its state is no turn's date, but it is still when the last turn changed.
+    expect(chatPromptOf({ turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({
+      lastTurnAt: '2026-11-05T03:00:09.000Z',
+    });
     expect(
       chatPromptOf({
         turnState: 'bogus',
@@ -124,6 +133,7 @@ describe('Ferrets’ summary, as the chat draws it', () => {
     expect(chatPromptOf({ turnState: 'your-turn', turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({
       turnState: 'your-turn',
       turnStateAt: '2026-11-05T03:00:09.000Z',
+      lastTurnAt: '2026-11-05T03:00:09.000Z',
     });
   });
 
@@ -168,5 +178,14 @@ describe('a ferret the chat could not read', () => {
     expect(isUnread(session)).toBe(true);
     expect(sessionTurn(session)).toBeNull();
     expect(isUnread(chatSessionOf(ferretSummary('f1')))).toBe(false);
+  });
+});
+
+describe('a ferret with no terminal pane', () => {
+  test('carries when it started, only when its runner is not tmux', () => {
+    const acp = chatSessionOf(ferretSummary('f1', { runner: 'acp', createdAt: '2026-12-02T10:00:00.000Z' }));
+    expect(acp.agentProcess).toEqual({ startedAt: '2026-12-02T10:00:00.000Z' });
+    expect(chatSessionOf(ferretSummary('f1', { runner: 'tmux' })).agentProcess).toBeUndefined();
+    expect('agentProcess' in chatSessionOf(ferretSummary('f1'))).toBe(false);
   });
 });

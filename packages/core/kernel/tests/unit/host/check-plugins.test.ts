@@ -340,8 +340,8 @@ describe('workers: the kernel starts and stops each embedded worker', () => {
     );
     expect(out).toEqual(['workers      housekeeping, pdf-decrypt ready']);
     expect(started.map(entry => entry.options)).toEqual([
-      { name: 'housekeeping-probe', env: {} },
-      { name: 'pdf-decrypt-probe', env: {} },
+      { name: 'housekeeping-probe', env: {}, workerData: { ferretryProbe: true } },
+      { name: 'pdf-decrypt-probe', env: {}, workerData: { ferretryProbe: true } },
     ]);
     expect(terminated).toEqual(['file:///h.ts', 'file:///p.ts']);
   });
@@ -374,6 +374,20 @@ describe('workers: the kernel starts and stops each embedded worker', () => {
     ]);
   });
 
+  test('every worker that did not start is named, not only the first, after the ones that did', async () => {
+    const mixed = fakeWorkers((_, h) => h.message({ kind: 'ready' }));
+    const ok = fakeWorkers((_, h) => h.message({ probe: true }));
+    const port: WorkersPort = {
+      start: (url, options) => (url.href === 'file:///ok.ts' ? ok.port : mixed.port).start(url, options),
+    };
+    const workers = { a: new URL('file:///a.ts'), ok: new URL('file:///ok.ts'), b: new URL('file:///b.ts') };
+    expect(await lines(deps(withWorkers(workers), { workers: port }))).toEqual([
+      'workers      ok ready',
+      'workers      ! a did not start — it started but did not answer the probe.',
+      'workers      ! b did not start — it started but did not answer the probe.',
+    ]);
+  });
+
   test('R689 no embedded worker means no workers line at all, so a binary that carries none is seen', async () => {
     expect(await lines(deps([implementation('none', {})]))).toEqual([]);
   });
@@ -391,8 +405,9 @@ describe('nothing here runs at boot, and the check changes no exit code', () => 
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
       workers: {
-        start: () => {
-          calls.push('worker');
+        // The kernel's own receipt worker starts at boot (CORE-6d); it is not a plugin's, and it is not what this proves.
+        start: url => {
+          if (!String(url).includes('kernel-receipts')) calls.push('worker');
           throw new Error('no');
         },
       },
@@ -432,7 +447,7 @@ describe('nothing here runs at boot, and the check changes no exit code', () => 
     expect(calls).toEqual([]);
   });
 
-  test('R689 checkHost prints the home line, then the plugin lines, and a failed plugin line leaves the exit code alone', async () => {
+  test('R689 checkHost prints the home line, then the plugin lines, and a failed plugin line makes the exit non-zero', async () => {
     const root = mkdtempSync(join(tmpdir(), 'check-plugins-host-'));
     scratch.push(root);
     const out: string[] = [];
@@ -465,7 +480,7 @@ describe('nothing here runs at boot, and the check changes no exit code', () => 
         );
       },
     });
-    expect(code).toBe(0);
+    expect(code).toBe(1);
     expect(seenVerdict).toBe(0);
     expect(out[0]).toStartWith('state home');
     expect(out.at(-1)).toBe('webrtc       ! down');
@@ -846,7 +861,7 @@ describe('m1-m6: hardening', () => {
     expect(out).toEqual(['z            a evil x  ok  end']);
   });
 
-  test('R689 the worker probe is started with an empty environment and no grant', async () => {
+  test('R689 the worker probe is started with an empty environment, no grant and only the probe marker', async () => {
     let seen: unknown;
     const port: WorkersPort = {
       start: (_url, options): WorkerHandle => {
@@ -855,7 +870,7 @@ describe('m1-m6: hardening', () => {
       },
     };
     await lines(deps([implementation('w', { workers: { a: new URL('file:///a.ts') } })], { workers: port }));
-    expect(seen).toEqual({ name: 'a-probe', env: {} });
+    expect(seen).toEqual({ name: 'a-probe', env: {}, workerData: { ferretryProbe: true } });
     expect(Object.keys(seen as object)).not.toContain('state');
   });
 });

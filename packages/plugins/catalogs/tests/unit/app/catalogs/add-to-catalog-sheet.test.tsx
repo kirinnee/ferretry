@@ -14,7 +14,9 @@ import {
   sharedItem,
 } from '../support/catalog-views.ts';
 import { click, settle, typeInto } from '../support/dom-form.ts';
-import { mount } from '@ferretry/app/testing';
+import { mount, must } from '@ferretry/app/testing';
+import { choose as chooseOption } from '../support/select-box.ts';
+import { deferred } from '../support/shared-screens.ts';
 
 const connection = daemonConnection({ daemonId: 'alpha' });
 const source = { kind: 'skill', skill: '/home/k/.claude/skills/pdf-tools/SKILL.md' } as const;
@@ -120,6 +122,37 @@ describe('AddToCatalogSheet', () => {
     await view.unmount();
   });
 
+  it('Preview and Add each spin while they wait, once, and only the pressed one', async () => {
+    const reading = deferred<ReturnType<typeof itemPreview>>();
+    const saving = deferred<typeof published>();
+    saving.promise.catch(() => undefined);
+    const { fake, view } = await open({
+      'GET /v1/catalogs': list(ownedCatalog()),
+      [`POST /v1/catalogs/${CATALOG}/items/preview`]: () => reading.promise,
+      [`POST /v1/catalogs/${CATALOG}/items`]: () => saving.promise,
+    });
+    await click(q('[data-catalog-preview]'));
+    await click(q('[data-catalog-preview]'));
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-preview]')?.textContent).toContain('Reading…');
+    expect(fake.calls.filter(call => call.path.endsWith('/items/preview'))).toHaveLength(1);
+    reading.resolve(itemPreview());
+    await settle();
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBeNull();
+    await click(q('[data-catalog-add]'));
+    await click(q('[data-catalog-add]'));
+    expect(q('[data-catalog-add]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-add]')?.textContent).toContain('Saving…');
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBeNull();
+    expect(fake.calls.filter(call => call.method === 'POST' && call.path.endsWith('/items'))).toHaveLength(1);
+    saving.reject(new DaemonCallError(500, 'x', 'boom'));
+    await settle();
+    expect(q('[data-catalog-add]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-catalog-add]')?.textContent).toBe('Add to catalog');
+    expect(q('[data-catalog-failure]')).not.toBeNull();
+    await view.unmount();
+  });
+
   it('offers Preview again when the source changed since it was previewed', async () => {
     let previews = 0;
     const { view } = await open({
@@ -195,9 +228,7 @@ describe('AddToCatalogSheet', () => {
       'POST /v1/catalogs': () => second,
       [`POST /v1/catalogs/${second.id}/items`]: () => published,
     });
-    const picker = q('[data-catalog-picker]') as HTMLSelectElement;
-    picker.value = '__new';
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await chooseOption(must(q('[data-catalog-picker]'), 'the catalog box'), 'A new catalog…');
     await settle();
     await typeInto(q('[data-catalog-new-name]'), 'Fresh');
     await click(q('[data-catalog-preview]'));
@@ -257,9 +288,7 @@ describe('AddToCatalogSheet', () => {
       'GET /v1/catalogs': list(ownedCatalog(), second),
       [`POST /v1/catalogs/${second.id}/items/preview`]: () => itemPreview({ catalogId: second.id }),
     });
-    const picker = q('[data-catalog-picker]') as HTMLSelectElement;
-    picker.value = second.id;
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await chooseOption(must(q('[data-catalog-picker]'), 'the catalog box'), 'Other · 1 item');
     await settle();
     await click(q('[data-catalog-preview]'));
     expect(fake.calls.at(-1)?.path).toBe(`/v1/catalogs/${second.id}/items/preview`);

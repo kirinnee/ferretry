@@ -7,11 +7,14 @@
  * an apply is handed is what a real apply would be.
  */
 import { afterEach, describe, it } from 'bun:test';
+import { claudeRuntimesKit } from '../../../../claude-code/daemon/lib/runtimes-kit/index.ts';
+import { codexRuntimesKit } from '../../../../codex/daemon/lib/runtimes-kit/index.ts';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import should from 'should';
 import type { CallerGovernance, GrantRefusal } from '@ferretry/core-gate/contract';
+import { ApiError } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import { fakeLoginChanges } from '@ferretry/plugin-logins/contract/testing';
@@ -40,10 +43,11 @@ import { mcpOAuthSecretNames, sha256Hex } from '../../../daemon/lib/foreign.ts';
 import {
   type AccountDocumentReading,
   type ExecutorCaller,
-  FleetCatalogFreshStepUpRequired,
   FleetCatalogRefusal,
 } from '../../../daemon/lib/service/catalog-service.ts';
+import { assertRequestLiveBetweenWrites } from '../../../daemon/lib/service/apply-bracket.ts';
 import { failedApplySentence } from '../../../daemon/lib/service/failed-apply.ts';
+import { nothingToAdd, writeConfigOnly } from '../../../daemon/lib/service/setup-config-files.ts';
 import { ConfigWriteConflict, ConfigWriteInvalid } from '../../../daemon/lib/service/ports.ts';
 import {
   type CloneConfigFiles,
@@ -64,6 +68,10 @@ import { configReading, configTextOf, modelOfWrites } from '../support/config-re
 
 /** `setup/import.json`'s name in the fleet directory (private to the service). */
 const IMPORT_RECORD_FILE = 'setup/import.json';
+const IMPORT_KITS = new Map([
+  ['claude', claudeRuntimesKit],
+  ['codex', codexRuntimesKit],
+] as const);
 /** The most document text one Clone bundle carries (private to the service). */
 const CLONE_BUNDLE_MAX_BYTES = 384 * 1024;
 
@@ -75,7 +83,7 @@ const LAYOUT: FleetLayout = {
   homesDirectory: '/state/fleet/homes',
   assetsDirectory: '/state/fleet/assets',
   manifestPath: '/state/fleet/manifest.json',
-  defaultHomeDirectories: { claude: '/person/.claude', codex: '/person/.codex' },
+  defaultHomeDirectories: ['/person/.claude', '/person/.codex'],
 };
 
 const RECORD_PATH = `/state/fleet/${IMPORT_RECORD_FILE}`;
@@ -132,7 +140,7 @@ const SET_UP_MODEL = (): AccountModel =>
       modelSets: { claude: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
     },
     profiles: { default: { layers: ['instructions/main', 'skills/mine', 'modelSets/claude'] } },
-    runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: true } },
+    runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } },
   });
 
 const credentialRow = (id: string, email?: string): LoginView =>
@@ -154,6 +162,8 @@ const RUN_RESULT = {
 interface World {
   readonly service: FleetSetupService;
   readonly applied: { plan: FleetModelApplyPlan; documents: readonly FleetDocumentWrite[] }[];
+  /** The batches the config writer was handed directly (a change that submits no fleet plan). */
+  readonly configWrites: (readonly FleetDocumentWrite[])[];
   readonly secrets: Map<string, string>;
   /** The names this import itself filed (the Vault's mint ledger says so), and whether it may be asked about one. */
   readonly filed: Set<string>;
@@ -175,6 +185,8 @@ interface World {
     emails: () => Promise<LoginView[]>;
     plans: readonly ToolInstallPreview[];
     install: () => Promise<readonly ToolInstallOutcome[]>;
+    /** How many times the tool lookups were asked to look again past their cache. */
+    refreshes: number;
     documentError: unknown;
     scanError: unknown;
     locate: Partial<Record<'claude' | 'codex', string>>;
@@ -194,6 +206,7 @@ function world(
   options: { overrides?: Partial<FleetSetupServiceDeps>; catalog?: Partial<FleetSetupServiceDeps['catalog']> } = {},
 ): World {
   const applied: World['applied'] = [];
+  const configWrites: World['configWrites'] = [];
   const secrets = new Map<string, string>();
   const filed = new Set<string>();
   let minted = 0;
@@ -234,6 +247,7 @@ function world(
       },
     ],
     install: async () => [],
+    refreshes: 0,
     documentError: undefined,
     scanError: undefined,
     locate: { claude: '/usr/bin/claude' },
@@ -248,6 +262,7 @@ function world(
   let baseTurn: Promise<unknown> = Promise.resolve();
   const deps: FleetSetupServiceDeps = {
     catalog: {
+      kits: () => IMPORT_KITS,
       document: async () => {
         if (state.documentError !== undefined) throw state.documentError;
         return state.reading;
@@ -271,6 +286,11 @@ function world(
           return (await state.apply()) as never;
         },
       },
+      configWriter: {
+        write: async documents => {
+          configWrites.push([...documents]);
+        },
+      },
       layout: LAYOUT,
       mint: () => `00000000-0000-4000-8000-00000000000${++minted}`,
       now: () => Date.parse('2026-10-13T08:00:00.000Z'),
@@ -285,6 +305,9 @@ function world(
     },
     tools: {
       plans: harnesses => state.plans.filter(plan => harnesses.includes(plan.harness)),
+      refresh: async () => {
+        state.refreshes += 1;
+      },
       install: async () => await state.install(),
     },
     secrets: {
@@ -324,7 +347,7 @@ function world(
       update: async (path, change) => {
         const run = baseTurn.then(async () => {
           await Promise.resolve();
-          should(path).equal(BASE_PATH);
+          should([BASE_PATH, RECORD_PATH]).containEql(path);
           const next = change(state.assets[path]);
           if (next === undefined) return false;
           state.baseWrites.push(next);
@@ -344,6 +367,7 @@ function world(
   return {
     service: createFleetSetupSubsystem(deps),
     applied,
+    configWrites,
     secrets,
     filed,
     state,
@@ -443,6 +467,28 @@ describe('scan', () => {
     should(scan.importing).deepEqual({ available: true });
   });
 
+  it("should carry a pinned plan to the wire as pinned, so a surface says it is Ferretry's own copy", async () => {
+    const { service, state } = world();
+    state.plans = [
+      {
+        harness: 'codex',
+        installed: false,
+        plan: { harness: 'codex', kind: 'runnable', pinned: true, command: 'download Codex 1.2.3 (about 400 MB)' },
+      },
+    ];
+
+    const scan = SetupScanSchema.parse(await service.scan());
+
+    should(scan.tools).deepEqual([
+      {
+        harness: 'codex',
+        label: 'Codex',
+        installed: false,
+        install: { kind: 'runnable', command: 'download Codex 1.2.3 (about 400 MB)', pinned: true },
+      },
+    ]);
+  });
+
   it('should say whether the two tools hold the same instructions when both have some', async () => {
     // Arrange
     const same = world();
@@ -472,6 +518,17 @@ describe('scan', () => {
     should(identical.instructionsIdentical).equal(true);
     should(differing.instructionsIdentical).equal(false);
     should(single).not.have.property('instructionsIdentical');
+  });
+
+  it('should look the tools up again past the cache only when the scan is asked to be fresh', async () => {
+    const { service, state } = world();
+
+    await service.scan();
+    await service.scan({ fresh: false });
+    should(state.refreshes).equal(0);
+
+    await service.scan({ fresh: true });
+    should(state.refreshes).equal(1);
   });
 
   it('should show a tool with no package manager with the command to run by hand', async () => {
@@ -726,16 +783,21 @@ describe('exportBundle origin keys', () => {
     should(bundle.daemon).equal('daemon-source');
     should(Object.keys(bundle.keys).toSorted()).deepEqual([
       'instructions/far',
+      'instructions/ferretry-work-alone',
       'instructions/lost',
       'instructions/main',
       'login/claude-you',
       'modelSets/claude',
+      'modelSets/ferretry-claude',
+      'modelSets/ferretry-codex',
       'profile/default',
+      'profile/ferretry-claude',
+      'profile/ferretry-codex',
       'runtime/claude-default',
+      'settings/ferretry-claude-comfort',
       'skills/mine',
     ]);
-    for (const key of Object.values(bundle.keys)) should(key).match(ORIGIN_KEY_PATTERN);
-    should(new Set(Object.values(bundle.keys)).size).equal(8);
+    should(new Set(Object.values(bundle.keys)).size).equal(14);
     should(bundle.keys['runtime/claude-default']).equal(originKeyOfId('12345678-1234-4234-8234-123456789abc'));
     const stored = parseExportKeys(w.state.keysText);
     should(Object.keys(stored.items).toSorted()).deepEqual(
@@ -920,7 +982,7 @@ describe('the setup.import executor', () => {
     should(description).not.containEql(SECRET_VALUE);
     // The answer names the key it filed (the name, never the value).
     should(summary).equal(
-      'studio is ready · 1 runtime created: claude-default. Filed in the secret store: ANTHROPIC_API_KEY.',
+      '1 runtime created on studio: Claude · signed in on this machine. Filed in the secret store: ANTHROPIC_API_KEY.',
     );
     const paths = (applied[0]?.documents ?? []).map(document => document.path);
     should(paths).containEql('/state/config/model.yaml');
@@ -931,7 +993,44 @@ describe('the setup.import executor', () => {
     should(configTextOf(applied[0]?.documents ?? [])).containEql('Be kind.');
     should(secrets.get('ANTHROPIC_API_KEY')).equal(SECRET_VALUE);
     for (const document of applied[0]?.documents ?? []) should(document.content).not.containEql(SECRET_VALUE);
-    should(configTextOf(applied[0]?.documents ?? [])).containEql('"agent": true');
+    should(configTextOf(applied[0]?.documents ?? [])).not.containEql('"agent"');
+  });
+
+  it('should name every file an import left out, with its reason, in the preview and in the receipt', async () => {
+    // Arrange
+    const { service, state } = world();
+    state.folders['/person/.claude/skills/review'] = {
+      files: [{ path: 'SKILL.md', content: '---\nname: review\n---\n' }],
+      skipped: [
+        { path: 'big.bin', reason: 'it is too large' },
+        { path: 'assets/more.md', reason: 'the folder is larger than an import takes' },
+      ],
+    };
+
+    // Act
+    const { description, summary } = await importOnce(service);
+
+    // Assert
+    const sentence =
+      'Not imported: skills/review/big.bin (it is too large), skills/review/assets/more.md (the folder is larger than an import takes).';
+    should(description).containEql(sentence);
+    should(summary).containEql(sentence);
+  });
+
+  it('should name at most twenty left-out files and count the rest', async () => {
+    // Arrange
+    const { service, state } = world();
+    state.folders['/person/.claude/skills/review'] = {
+      files: [{ path: 'SKILL.md', content: '---\nname: review\n---\n' }],
+      skipped: Array.from({ length: 25 }, (_, index) => ({ path: `f${String(index)}.md`, reason: 'it is too large' })),
+    };
+
+    // Act
+    const { summary } = await importOnce(service);
+
+    // Assert
+    should(summary).containEql('skills/review/f19.md (it is too large), and 5 more.');
+    should(summary).not.containEql('f20.md');
   });
 
   it('should write none of what the person skipped, and move no secret whose env was skipped', async () => {
@@ -1024,10 +1123,13 @@ describe('the setup.import executor', () => {
     const named = world();
     await importOnce(named.service, IMPORT({ names: { 'claude-code': 'my-claude', codex: 'unused' } }));
     should(configTextOf(named.applied[0]?.documents ?? [])).containEql('my-claude');
+    // E-296: the name the person typed is recorded as theirs, so it is shown as typed.
+    should(configTextOf(named.applied[0]?.documents ?? [])).containEql('"namedByOwner": true');
 
     const same = world();
     await importOnce(same.service, IMPORT({ names: { 'claude-code': 'claude-default' } }));
     should(configTextOf(same.applied[0]?.documents ?? [])).containEql('claude-default');
+    should(configTextOf(same.applied[0]?.documents ?? [])).not.containEql('namedByOwner');
 
     const invalid = await catalogRefusal(
       world().service.executors.setup.describe(IMPORT({ names: { 'claude-code': 'no spaces' } }), MACHINE),
@@ -1094,6 +1196,8 @@ describe('the setup.import executor', () => {
       IMPORT({ acceptedUpdates: ['instructions/claude-instructions'], addDuplicates: true }),
     );
     should(description).containEql('Updates instructions/claude-instructions from its changed source.');
+    // Without `--only skills` the change is the plan it always was: the fleet manifest is always published.
+    should(applied[1]?.plan).not.have.property('keepManifestIfSame');
     const second = applied[1]?.documents ?? [];
     should(configTextOf(second)).containEql('Be kinder.');
     should(configTextOf(second)).containEql('claude-default-2');
@@ -1408,7 +1512,12 @@ describe('the setup.import executor', () => {
     const change = IMPORT();
     await service.executors.setup.describe(change, MACHINE);
     const failure = await catalogRefusal(service.executors.setup.execute(change, MACHINE), 'fleet_change_failed');
-    should(failure.message).equal('the manifest could not be written');
+    should(failure.message).startWith('the manifest could not be written.');
+    // E3: a key was filed before the fleet failed, so the answer says what landed and what did not.
+    should(failure.extra).eql({
+      landed: ['secret-store key ANTHROPIC_API_KEY'],
+      notLanded: ['the runtimes and fleet files', 'variables of login claude-you'],
+    });
   });
 
   it('should refuse an import that would leave a configuration this machine cannot read', async () => {
@@ -1460,6 +1569,53 @@ describe('the setup.import executor', () => {
     should(rolled).containEql('/state/config/model.yaml');
     should(rolled).containEql('NOT rolled back');
     should(rolled).not.containEql('nothing was left half-changed');
+  });
+
+  it('E3 fix2 lists the committed fleet AND the adapter-written configuration files as landed when only the shared history failed', async () => {
+    const config = ['/state/config/model.yaml', '/state/config/runtimes.yaml'];
+    const committed = (): FleetApplyFailureError =>
+      new FleetApplyFailureError({
+        kind: 'history-failed-after-commit',
+        failedHarness: 'claude',
+        reason: 'history is locked',
+        committed: { manifestPath: '/f/manifest.json' } as never,
+      });
+    const outcomeOf = async (build: () => Error): Promise<FleetCatalogRefusal> => {
+      const { service, state } = world();
+      state.apply = async () => {
+        throw build();
+      };
+      const change = IMPORT();
+      await service.executors.setup.describe(change, MACHINE);
+      return await catalogRefusal(service.executors.setup.execute(change, MACHINE), 'fleet_change_failed');
+    };
+
+    // The adapter wrote the configuration files, then the fleet committed, then its history failed.
+    const wrapped = await outcomeOf(() => new FleetApplyAfterConfigError(config, committed()));
+    const landed = (wrapped.extra as { landed: string[] }).landed;
+    const notLanded = (wrapped.extra as { notLanded: string[] }).notLanded;
+    should(landed).containEql('the runtimes and fleet files');
+    for (const path of config) should(landed).containEql(path);
+    should(notLanded).not.containEql('the runtimes and fleet files');
+    for (const path of config) should(notLanded).not.containEql(path);
+    should(wrapped.message).containEql('its manifest published');
+
+    // The same with no configuration file to write: the committed fleet is still what landed.
+    const bare = await outcomeOf(committed);
+    should((bare.extra as { landed: string[] }).landed).containEql('the runtimes and fleet files');
+    should((bare.extra as { notLanded: string[] }).notLanded).not.containEql('the runtimes and fleet files');
+
+    // A rollback is NOT a commit: the fleet did not land.
+    const rolled = await outcomeOf(
+      () =>
+        new FleetApplyAfterConfigError(
+          config,
+          new FleetApplyFailureError({ kind: 'rolled-back', failedOperation: 'copy', reason: 'disk full' }),
+        ),
+    );
+    const rolledExtra = (rolled.extra ?? {}) as { landed?: string[]; notLanded?: string[] };
+    should(rolledExtra.landed ?? []).not.containEql('the runtimes and fleet files');
+    should(rolledExtra.notLanded ?? ['the runtimes and fleet files']).containEql('the runtimes and fleet files');
   });
 
   it('R2-M1 failedApplySentence is true for every failure shape and says "nothing was left half-changed" only for a clean rollback', () => {
@@ -1973,7 +2129,7 @@ describe('the clone.import executor in update mode refuses what the review did n
         keys: { 'login/api': KEY_API },
         credentials: [{ id: 'api', harness: 'claude-code', store: 'environment', env: { NODE_OPTIONS: value } }],
         profiles: { default: { layers: [] } },
-        runtimes: { agent: { credential: 'api', profile: 'default', agent: false } },
+        runtimes: { agent: { credential: 'api', profile: 'default' } },
       });
     const w = world();
     const review = await w.service.reviewClone({ bundle: environment('--trace-warnings') });
@@ -2836,6 +2992,145 @@ intervalMinutes: 5
     should(w.applied).deepEqual([]);
   });
 
+  it('E3 answers a DISK ERROR on the second of three settings files with the landed and not-landed lists, not a bare 500', async () => {
+    const own = files({});
+    const write = own.port.write;
+    own.port.write = async (path, body, ifMatch, mayLoosen) => {
+      if (path === 'voice.yaml') throw new Error('no space left on device');
+      return await write(path, body, ifMatch, mayLoosen);
+    };
+    const w = await copied(own);
+    const bundle = await sourceAt();
+    const settings = [
+      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
+      { path: 'warden.yaml' as const, text: WARDEN },
+    ];
+
+    const failure = await catalogRefusal(
+      apply(w, bundle, settings, undefined, callerFor(REMOTE)),
+      'fleet_change_failed',
+    );
+
+    should(own.writes.map(entry => entry.path)).deepEqual(['learning.yaml']);
+    should(failure.extra).deepEqual({
+      landed: ['learning.yaml'],
+      notLanded: ['voice.yaml', 'warden.yaml', 'the runtimes and fleet files'],
+    });
+    should(failure.message).containEql('no space left on device');
+    should(failure.message).containEql(
+      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
+    );
+  });
+
+  describe('E3 names every kind of write an import made before it stopped', () => {
+    const stopped = (error: unknown): ApiError => {
+      should(error).be.instanceOf(ApiError);
+      return error as ApiError;
+    };
+    const listed = (error: ApiError, list: 'landed' | 'notLanded'): string[] => {
+      const words = error.extra?.[list];
+      return Array.isArray(words) ? words.map(String) : [];
+    };
+    const cut = (): never => {
+      throw new ApiError(499, 'the request ended', 'request_aborted');
+    };
+
+    it('a key in the secret store, when the request ends right after it', async () => {
+      const w = world();
+      let ended = false;
+      w.state.putSecret = async () => {
+        ended = true;
+      };
+      const caller: ExecutorCaller = { ...MACHINE, live: () => (ended ? cut() : undefined) };
+      const change = IMPORT();
+      await w.service.executors.setup.describe(change, MACHINE);
+
+      const aborted = stopped(await thrown(w.service.executors.setup.execute(change, caller)));
+
+      should(aborted.code).equal('request_aborted');
+      should(listed(aborted, 'landed')[0]).startWith('secret-store key ');
+      should(aborted.extra?.notLanded).containEql('the runtimes and fleet files');
+      should(aborted.message).containEql('Part of this change was applied: secret-store key ');
+    });
+
+    it('a login it created, when the request ends right after it', async () => {
+      const changes = fakeLoginChanges();
+      let ended = false;
+      const w = world({
+        catalog: {
+          loginChanges: {
+            ...changes,
+            apply: async id => {
+              const answer = await changes.apply(id);
+              ended = true;
+              return answer;
+            },
+          },
+        },
+      });
+      w.state.emails = async () => [];
+      const caller: ExecutorCaller = { ...MACHINE, live: () => (ended ? cut() : undefined) };
+      const change = IMPORT();
+      await w.service.executors.setup.describe(change, MACHINE);
+
+      const aborted = stopped(await thrown(w.service.executors.setup.execute(change, caller)));
+
+      should(listed(aborted, 'landed').some(word => word.startsWith('login '))).be.true();
+      should(aborted.extra?.notLanded).containEql('the runtimes and fleet files');
+    });
+
+    it('nothing at all, when it stopped before any write (no lists, the answer as it was)', async () => {
+      const w = world();
+      const caller: ExecutorCaller = { ...MACHINE, live: cut };
+      const change = IMPORT();
+      await w.service.executors.setup.describe(change, MACHINE);
+
+      const aborted = stopped(await thrown(w.service.executors.setup.execute(change, caller)));
+
+      should(aborted.extra).be.undefined();
+      should(aborted.message).equal('the request ended');
+    });
+  });
+
+  it('E3 answers a request that ended after the first of three settings files with exactly that file, not a bare 499', async () => {
+    const own = files({});
+    const write = own.port.write;
+    const controller = new AbortController();
+    own.port.write = async (path, body, ifMatch, mayLoosen) => {
+      const answer = await write(path, body, ifMatch, mayLoosen);
+      controller.abort(); // the request ends right after the first file landed
+      return answer;
+    };
+    const w = await copied(own);
+    const bundle = await sourceAt();
+    const settings = [
+      { path: 'learning.yaml' as const, text: 'enabled: false\n' },
+      { path: 'voice.yaml' as const, text: 'postProcessing:\n  provider: off\n' },
+      { path: 'warden.yaml' as const, text: WARDEN },
+    ];
+    const caller: ExecutorCaller = {
+      ...callerFor(REMOTE),
+      live: () => assertRequestLiveBetweenWrites({ signal: controller.signal }),
+    };
+
+    const error = await thrown(apply(w, bundle, settings, undefined, caller));
+
+    should(error).be.instanceOf(ApiError);
+    const aborted = error as ApiError;
+    should(aborted.status).equal(499);
+    should(aborted.code).equal('request_aborted');
+    should(own.writes.map(entry => entry.path)).deepEqual(['learning.yaml']);
+    should(aborted.extra).deepEqual({
+      landed: ['learning.yaml'],
+      notLanded: ['voice.yaml', 'warden.yaml', 'the runtimes and fleet files'],
+    });
+    should(aborted.message).containEql(
+      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, warden.yaml, the runtimes and fleet files.',
+    );
+    should(w.applied).deepEqual([]);
+  });
+
   it('should materialise a component that carries its own text or document, without reading a file for it', async () => {
     const own = files({});
     const w = await copied(own);
@@ -3015,19 +3310,18 @@ intervalMinutes: 5
     const controls = (patch: object) => [
       {
         path: 'controls' as const,
-        text: JSON.stringify({ agentPermissions: 'skip', agentControl: { files: true }, ...patch }),
+        text: JSON.stringify({ agentControl: { files: true }, ...patch }),
       },
     ];
 
-    it('should apply only the fields taken, in the copy’s own batch', async () => {
-      const own = files({});
+    it('should write the switches taken to limits.yaml, the file that holds them, and keep the rest of it', async () => {
+      const own = files({ 'limits.yaml': '# mine\nagentControl:\n  terminals: false\n' });
       const w = await copied(own);
       const bundle = await sourceAt();
-      const settings = controls({ agentPermissions: 'auto', agentControl: { files: false, browsers: false } });
+      const settings = controls({ agentControl: { files: false, browsers: false } });
       const review = await w.service.reviewClone({ bundle: bundle as never, settings }, REMOTE);
       const keys = Object.fromEntries(review.settings[0]?.keys.map(key => [key.key, key.outcome]) ?? []);
       should(keys).deepEqual({
-        agentPermissions: 'both',
         'agentControl.browsers': 'both',
         'agentControl.files': 'both',
       });
@@ -3035,31 +3329,71 @@ intervalMinutes: 5
         w,
         bundle,
         settings,
-        { controls: { 'agentControl.files': 'take', 'agentControl.browsers': 'keep', agentPermissions: 'keep' } },
+        { controls: { 'agentControl.files': 'take', 'agentControl.browsers': 'keep' } },
         callerFor(REMOTE),
       );
-      const machine = machineOf(w.applied[0]?.documents ?? []);
-      should(machine.agentControl.files).equal(false);
-      should(machine.agentControl.browsers).equal(true);
-      should(machine.agentPermissions).equal('skip');
-      should(own.writes).deepEqual([]);
+      // Runtimes holds no copy of the switches: the model carries none, and the file the owner keeps them in says it.
+      should(machineOf(w.applied[0]?.documents ?? [])).not.have.property('agentControl');
+      should(own.writes.map(write => write.path)).deepEqual(['limits.yaml']);
+      should(own.held.get('limits.yaml')).equal('# mine\nagentControl:\n  terminals: false\n  files: false\n');
       should(Object.keys(settingsOf(w, 'controls')).toSorted()).containEql('agentControl.files');
     });
 
-    it('should need a passkey to turn what agents may control back on from a remote device, and keep the change to retry', async () => {
+    it('should write nothing to limits.yaml when every switch is kept as it is here', async () => {
       const own = files({});
       const w = await copied(own);
-      const bundle = await sourceAt();
+      await apply(
+        w,
+        await sourceAt(),
+        controls({ agentControl: { files: false } }),
+        { controls: { 'agentControl.files': 'keep' } },
+        callerFor(REMOTE),
+      );
+      should(own.writes).deepEqual([]);
+    });
+
+    it('should hold a widening from a remote device for the owner, and write it at once at the machine', async () => {
       const settings = controls({ agentControl: { pageScripts: true } });
       const decisions = { controls: { 'agentControl.pageScripts': 'take' as const } };
-      const spent: Spent = { count: 0 };
-      const thrownError = await thrown(apply(w, bundle, settings, decisions, callerFor(REMOTE, {}, spent)));
-      should(thrownError).be.instanceOf(FleetCatalogFreshStepUpRequired);
+      const remote = files({});
+      remote.state.pending = true;
+      const held = await copied(remote);
+      const outcome = await apply(held, await sourceAt(), settings, decisions, callerFor(REMOTE));
+      should(remote.writes.map(write => [write.path, write.mayLoosen])).deepEqual([['limits.yaml', false]]);
+      should(remote.writes[0]?.text).containEql('pageScripts: true');
+      should(outcome).containEql('held until you confirm');
+      const here = files({});
+      const local = await copied(here);
+      await apply(local, await sourceAt(), settings, decisions, callerFor(AT_THE_MACHINE));
+      should(here.writes.map(write => [write.path, write.mayLoosen])).deepEqual([['limits.yaml', true]]);
+    });
+
+    it('should never let a ferret widen what agents may control by copying', async () => {
+      const own = files({});
+      const w = await copied(own);
+      const settings = controls({ agentControl: { pageScripts: true } });
+      const thrownError = await thrown(
+        apply(
+          w,
+          await sourceAt(),
+          settings,
+          { controls: { 'agentControl.pageScripts': 'take' } },
+          callerFor(AT_THE_MACHINE, { agent: true }),
+        ),
+      );
+      should(String((thrownError as { code?: unknown }).code)).equal('owner_only');
+      should(own.writes).deepEqual([]);
       should(w.applied).deepEqual([]);
-      // With a passkey proved for the act it goes through, and the proof is spent once.
-      await apply(w, bundle, settings, decisions, callerFor(REMOTE, { freshStepUp: true }, spent));
-      should(spent.count).equal(1);
-      should(machineOf(w.applied[0]?.documents ?? []).agentControl.pageScripts).equal(true);
+    });
+
+    it('should refuse the controls when limits.yaml cannot be read, and write nothing', async () => {
+      const own = files({ 'limits.yaml': 'agentControl: nope\n' });
+      const w = await copied(own);
+      const refusal = await w.service
+        .reviewClone({ bundle: (await sourceAt()) as never, settings: controls({}) }, REMOTE)
+        .catch((error: unknown) => error);
+      should(String((refusal as Error).message)).containEql('limits.yaml on this machine has a problem');
+      should(own.writes).deepEqual([]);
     });
 
     it('should refuse to widen what agents may control when the daemon cannot say what the caller may do', async () => {
@@ -3075,7 +3409,7 @@ intervalMinutes: 5
         ),
         'fleet_change_refused',
       );
-      should(refusal.message).containEql('cannot say whether this caller may widen what agents may control');
+      should(refusal.message).containEql('could not check whether this caller may change limits.yaml');
       should(w.applied).deepEqual([]);
     });
 
@@ -3195,7 +3529,9 @@ intervalMinutes: 5
       should(JSON.stringify(w.state.reading.model.credentials)).equal(loginsBefore);
       should(written.map(document => document.path).filter(path => /credential|\/logins\//u.test(path))).deepEqual([]);
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference is the literal text `${secret:NAME}`
-      for (const write of own.writes) should(write.text).containEql('${secret:JEV_API_KEY}');
+      // (limits.yaml, where the controls taken go, names no secret.)
+      for (const write of own.writes.filter(write => write.path === 'warden.yaml'))
+        should(write.text).containEql('${secret:JEV_API_KEY}');
       should(configTextOf(written)).not.containEql('sk-do-not-touch');
     }
   });
@@ -3245,7 +3581,7 @@ describe('API keys newer on the source', () => {
       ],
       components: {},
       profiles: { default: { layers: [] } },
-      runtimes: { agent: { credential: 'glm', profile: 'default', agent: false } },
+      runtimes: { agent: { credential: 'glm', profile: 'default' } },
       files: [],
       notCopied: [],
     }) as unknown as Record<string, unknown>;
@@ -3565,12 +3901,12 @@ describe('the setup.import executor, components another plugin owns', () => {
       'skills/claude-skills.yaml',
     ]);
     should(description).containEql('Hands 3 parts to the parts of Ferretry that own them');
-    should(summary).containEql('Written by the parts that own them:');
-    should(summary).containEql('mcp/github.yaml');
+    should(summary).containEql('Saved: your MCP servers, your Claude skills and settings.');
     const written = rawModelOf(applied[0]?.documents ?? []);
     should(Object.keys(written.components.mcp ?? {})).eql([]);
     should(Object.keys(written.components.skills ?? {})).eql([]);
-    should(Object.keys(written.components.settings ?? {})).eql([]);
+    // Only the built-in comfort settings: the stand-in holds the whole model in its files, the real ones never hold a built-in.
+    should(Object.keys(written.components.settings ?? {})).eql(['ferretry-claude-comfort']);
   });
 
   it('should hand the owner a document with the secret as a reference, never the value', async () => {
@@ -3608,9 +3944,9 @@ describe('the setup.import executor, components another plugin owns', () => {
     const { summary } = await importOnce(service);
 
     // Assert
-    should(summary).containEql('Written by the parts that own them: skills/claude-skills.yaml.');
-    should(summary).containEql('Held until you confirm: claude-code/settings/claude-settings.yaml.');
-    should(summary).containEql('Not written: mcp/github.yaml (the server is not valid).');
+    should(summary).containEql('Saved: your Claude skills.');
+    should(summary).containEql('Held until you confirm: your Claude settings.');
+    should(summary).containEql('Not written: your MCP servers (the server is not valid).');
     should(summary).not.containEql('settings file held');
     should(applied).have.length(1);
     const model = rawModelOf(applied[0]?.documents ?? []);
@@ -3643,7 +3979,7 @@ describe('the setup.import executor, components another plugin owns', () => {
     const { summary } = await importOnce(service);
 
     // Assert
-    should(summary).containEql('studio is ready');
+    should(summary).containEql('1 runtime created on studio');
     should(summary).containEql('Not written:');
     should(applied).have.length(1);
   });
@@ -3816,7 +4152,7 @@ describe('the setup.import executor builds the fleet from what the owners report
     const { summary } = await importOnce(service);
 
     // Assert
-    should(summary).containEql('Held until you confirm: mcp/github.yaml.');
+    should(summary).containEql('Held until you confirm: your MCP servers.');
     should(planText(applied)).not.containEql('server-github');
     const profiles = Object.values(rawModelOf(applied[0]?.documents ?? []).profiles);
     should(profiles.some(profile => profile.layers.includes('mcp/github'))).be.true();
@@ -3849,7 +4185,7 @@ describe('the setup.import executor builds the fleet from what the owners report
     const { summary } = await importOnce(service, IMPORT({ acceptedUpdates: ['mcp/github'], addDuplicates: true }));
 
     // Assert
-    should(summary).containEql('Held until you confirm: mcp/github.yaml.');
+    should(summary).containEql('Held until you confirm: your MCP servers.');
     const text = JSON.stringify(applied.slice(1).map(entry => entry.plan));
     should(text).containEql('server-github');
     should(text).not.containEql('server-github-newer');
@@ -3923,7 +4259,7 @@ describe('the setup.import executor, what an owner refuses', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
 
     // Assert
-    should(summary).containEql('Not written: claude-code/settings/claude-settings.yaml');
+    should(summary).containEql('Not written: your Claude settings');
     should(applied).have.length(1);
     const files = await tree(home);
     should(files.length).be.above(0);
@@ -4113,7 +4449,9 @@ describe('the setup.import executor, a skill an owner serves', () => {
   it('should keep what an owner created in the import record and hand it back with an accepted update', async () => {
     // Arrange — the Skills owner answers that it installed "review" for the first import.
     const door = reportingOwners(write =>
-      write.kind === 'skills' ? { outcome: 'written', created: ['review'] } : { outcome: 'written' },
+      write.kind === 'skills'
+        ? { outcome: 'written', created: ['review'], etags: { 'claude-skills': 'etag-written' } }
+        : { outcome: 'written' },
     );
     const { service, applied, state } = world({ overrides: { components: door.components } });
     door.bind(state);
@@ -4123,7 +4461,7 @@ describe('the setup.import executor, a skill an owner serves', () => {
     for (const document of first) state.assets[document.path] = document.content;
     state.reading = door.readingOf(first);
     const recorded = JSON.parse(state.assets[RECORD_PATH] ?? '{}') as {
-      components: Record<string, { owned?: string[] }>;
+      components: Record<string, { owned?: string[]; etags?: Record<string, string> }>;
     };
 
     // Act — the host's skill changes and the person accepts the update.
@@ -4139,9 +4477,11 @@ describe('the setup.import executor, a skill an owner serves', () => {
 
     // Assert
     should(recorded.components['skills/claude-skills']?.owned).eql(['review']);
+    should(recorded.components['skills/claude-skills']?.etags).eql({ 'claude-skills': 'etag-written' });
     const handed = door.calls.slice(before).filter(call => call.kind === 'skills');
     should(handed[0]?.replace).be.true();
     should(handed[0]?.owned).eql(['review']);
+    should(handed[0]?.etags).eql({ 'claude-skills': 'etag-written' });
     should(door.calls.slice(0, before).every(call => call.owned === undefined)).be.true();
   });
 
@@ -4254,6 +4594,34 @@ describe('the setup.import executor adds the harness env to the login the apply 
     };
   };
 
+  it('E3 names the published fleet as landed, and the login variables as not, when the request ends between them', async () => {
+    const fake = fakePort();
+    const w = world({ overrides: { loginEnvImport: fake.port } });
+    w.state.scans = envScan();
+    let ended = false;
+    w.state.apply = async () => {
+      ended = true;
+      return RUN_RESULT;
+    };
+    const caller: ExecutorCaller = {
+      ...MACHINE,
+      live: () => {
+        if (ended) throw new ApiError(499, 'the request ended', 'request_aborted');
+      },
+    };
+    const change = IMPORT();
+    await w.service.executors.setup.describe(change, MACHINE);
+
+    const aborted = (await thrown(w.service.executors.setup.execute(change, caller))) as ApiError;
+
+    should(aborted.code).equal('request_aborted');
+    should(aborted.extra?.landed).containEql('the runtimes and fleet files');
+    should(aborted.extra?.notLanded).eql(['variables of login claude-you']);
+    should(fake.asked).have.length(0);
+    should(JSON.stringify(aborted.extra)).not.containEql(SECRET_VALUE);
+    should(aborted.message).not.containEql(SECRET_VALUE);
+  });
+
   it('should hand the port the caller, the login, host text and the keys this apply filed, after the fleet is applied', async () => {
     const fake = fakePort();
     const w = world({ overrides: { loginEnvImport: fake.port } });
@@ -4320,7 +4688,7 @@ describe('the setup.import executor adds the harness env to the login the apply 
     const none = world();
     none.state.scans = envScan();
     should((await importOnce(none.service)).summary).equal(
-      'studio is ready · 1 runtime created: claude-default. Filed in the secret store: ANTHROPIC_API_KEY.',
+      '1 runtime created on studio: Claude · signed in on this machine. Filed in the secret store: ANTHROPIC_API_KEY.',
     );
   });
 
@@ -4517,4 +4885,230 @@ it('binds a reused Vault key to the login on retry', async () => {
   should(summary).containEql('Reused from an earlier import: ANTHROPIC_API_KEY.');
   should(requests).length(1);
   should(requests[0]?.minted).eql([{ name: 'ANTHROPIC_API_KEY', secretName: 'ANTHROPIC_API_KEY' }]);
+});
+
+describe('the setup.import executor keeps what the person made or edited (end B2)', () => {
+  it('should keep the etag of an ordinary owner write that names no created item, and hand it back on each successive update', async () => {
+    // Arrange — the MCP owner answers only an etag (no `created`), a new one at every write.
+    let writes = 0;
+    const door = reportingOwners(write =>
+      write.kind === 'mcp'
+        ? { outcome: 'written', etags: { [write.name]: `etag-${++writes}` } }
+        : { outcome: 'written' },
+    );
+    const { service, applied, state } = world({ overrides: { components: door.components } });
+    door.bind(state);
+    state.scans = settingsHost();
+    await importOnce(service);
+    const recordEtags = (): Record<string, string> | undefined =>
+      (
+        JSON.parse(state.assets[RECORD_PATH] ?? '{}') as {
+          components: Record<string, { etags?: Record<string, string> }>;
+        }
+      ).components['mcp/github']?.etags;
+    const settle = (index: number): void => {
+      const documents = applied[index]?.documents ?? [];
+      for (const document of documents) state.assets[document.path] = document.content;
+      state.reading = door.readingOf(documents);
+    };
+    settle(0);
+    const hostWith = (marker: string): readonly HostHarnessScan[] => {
+      const text = MCP_JSON.replace('server-github', marker);
+      return [
+        claudeScan({
+          settings: { kind: 'text', source: '/person/.claude/settings.json', text: HOST_SETTINGS, bytes: 9 },
+          mcp: { kind: 'text', source: '/person/.claude.json', text, bytes: text.length },
+        }),
+        codexScan(),
+      ];
+    };
+
+    // Assert — the first import's etag reached the record
+    should(recordEtags()).eql({ github: 'etag-1' });
+
+    // Act — two accepted updates in a row
+    state.scans = hostWith('server-github-v2');
+    const before = door.calls.length;
+    await importOnce(service, IMPORT({ acceptedUpdates: ['mcp/github'], addDuplicates: true }));
+    settle(1);
+    state.scans = hostWith('server-github-v3');
+    await importOnce(service, IMPORT({ acceptedUpdates: ['mcp/github'], addDuplicates: true }));
+
+    // Assert — each update was handed the etag the write before it answered, and the record moved on
+    const handed = door.calls.slice(before).filter(call => call.kind === 'mcp');
+    should(handed.map(call => call.etags)).eql([{ github: 'etag-1' }, { github: 'etag-2' }]);
+    settle(2);
+    should(recordEtags()).eql({ github: 'etag-3' });
+  });
+
+  it('should leave instructions the person edited here alone when the host file changes', async () => {
+    // Arrange — one import, then the person rewrites the instructions here and the host CLAUDE.md also changes.
+    const { service, applied, state } = world();
+    await importOnce(service);
+    const written = applied[0]?.documents ?? [];
+    for (const document of written) state.assets[document.path] = document.content;
+    const imported = modelOfWrites(written);
+    const edited = parseAccountModel({
+      ...imported,
+      components: {
+        ...imported.components,
+        instructions: {
+          ...imported.components.instructions,
+          'claude-instructions': {
+            ...imported.components.instructions['claude-instructions'],
+            text: 'MY OWN WORDS, written here.\n',
+          },
+        },
+      },
+    });
+    state.reading = configReading(edited, 'rev-2');
+    state.scans = [
+      claudeScan({
+        instructions: { kind: 'text', source: '/person/.claude/CLAUDE.md', text: 'Be kinder.\n', bytes: 11 },
+      }),
+      codexScan(),
+    ];
+
+    // Act
+    const offered = (await service.scan()).updates.map(update => update.reference);
+    const change = IMPORT({ acceptedUpdates: ['instructions/claude-instructions'], addDuplicates: true });
+    const refusal = await catalogRefusal(service.executors.setup.describe(change, MACHINE), 'fleet_change_refused');
+
+    // Assert — nothing is offered, and accepting one anyway writes none of the host's text over the person's
+    should(offered).eql([]);
+    should(refusal.message).containEql('no newer version of instructions/claude-instructions');
+    should(applied).have.length(1);
+  });
+
+  it('should still offer a host instructions change when the local text is as the import left it', async () => {
+    // Arrange
+    const { service, applied, state } = world();
+    await importOnce(service);
+    const written = applied[0]?.documents ?? [];
+    for (const document of written) state.assets[document.path] = document.content;
+    state.reading = configReading(modelOfWrites(written), 'rev-2');
+    state.scans = [
+      claudeScan({
+        instructions: { kind: 'text', source: '/person/.claude/CLAUDE.md', text: 'Be kinder.\n', bytes: 11 },
+      }),
+      codexScan(),
+    ];
+
+    // Act
+    const offered = (await service.scan()).updates.map(update => update.reference);
+
+    // Assert
+    should(offered).eql(['instructions/claude-instructions']);
+  });
+});
+
+describe('--only skills is configuration only', () => {
+  /** A machine one import set up, plus a hand-built profile and runtime of Claude's that carry no skills layer yet. */
+  async function lived() {
+    const w = world();
+    await importOnce(w.service);
+    const written = w.applied[0]?.documents ?? [];
+    for (const document of written) w.state.assets[document.path] = document.content;
+    const first = modelOfWrites(written);
+    const credential = Object.keys(first.credentials)[0] ?? '';
+    w.state.reading = configReading(
+      parseAccountModel({
+        ...first,
+        profiles: { ...first.profiles, lean: { layers: ['instructions/ferretry-work-alone'] } },
+        runtimes: { ...first.runtimes, 'claude-lean': { credential, profile: 'lean' } },
+      }),
+      'rev-2',
+    );
+    w.applied.length = 0;
+    return w;
+  }
+
+  it('should add the skills layer to a profile in use through the config writer, with no fleet plan and no record rewrite', async () => {
+    const w = await lived();
+    const record = w.state.assets[RECORD_PATH];
+    const change = IMPORT({ only: 'skills' });
+    should(await w.service.executors.setup.describe(change, MACHINE)).containEql('Profile lean gains skills/');
+    await w.service.executors.setup.execute(change, MACHINE);
+    // No fleet plan: no settings, no homes, no manifest.
+    should(w.applied).deepEqual([]);
+    should(w.configWrites).have.length(1);
+    should(configTextOf(w.configWrites[0] ?? [])).containEql('"lean"');
+    // The record said what it already said, so its file is not written again.
+    should(w.state.assets[RECORD_PATH]).equal(record);
+    should(w.state.baseWrites).deepEqual([]);
+  });
+  it('should say the profile it left alone, and why, when that is all there is, instead of "Nothing new to import"', async () => {
+    const w = await lived();
+    // Codex's runtime uses the same profile, so the Claude-only skills layer would make it Claude's alone.
+    const model = w.state.reading.model;
+    w.state.reading = configReading(
+      parseAccountModel({
+        ...model,
+        credentials: { ...model.credentials, 'codex-you': { harness: 'codex', store: 'host' } },
+        profiles: { ...model.profiles, lean: { layers: ['instructions/ferretry-work-alone'] } },
+        runtimes: { ...model.runtimes, 'codex-lean': { credential: 'codex-you', profile: 'lean' } },
+      }),
+      'rev-3',
+    );
+    const refusal = await catalogRefusal(
+      w.service.executors.setup.describe(IMPORT({ only: 'skills', include: ['claude-code'] }), MACHINE),
+      'fleet_change_refused',
+    );
+    should(refusal.message).containEql('Profile lean was left as it is');
+    should(refusal.message).endWith('Nothing else was imported.');
+    // Without the flag the plain words stay.
+    should(nothingToAdd({}, undefined, [{ text: 'x', leftAlone: true }])).equal('Nothing new to import.');
+    should(nothingToAdd(undefined, 'skills', [])).equal('Nothing was found to import.');
+    should(nothingToAdd({}, 'skills', [{ text: 'Not imported (--only skills): settings/x.' }])).equal(
+      'Nothing new to import.',
+    );
+  });
+
+  it('should write the record only when its bytes differ, and read the configuration again only after writing it', async () => {
+    const calls: string[] = [];
+    let record: string | undefined = 'same';
+    const deps = (reload: () => Promise<unknown>) => ({
+      catalog: {
+        configWriter: {
+          write: async (documents: readonly FleetDocumentWrite[]) => {
+            calls.push(`write ${documents.map(document => document.path).join(',')}`);
+          },
+        },
+        document: async () => {
+          calls.push('reload');
+          return await reload();
+        },
+      },
+      cloneBase: {
+        update: async (_path: string, change: (current: string | undefined) => string | undefined) => {
+          const next = change(record);
+          calls.push(`record ${next === undefined ? 'kept' : 'written'}`);
+          if (next !== undefined) record = next;
+          return next !== undefined;
+        },
+      },
+    });
+    const document = (path: string, content: string): FleetDocumentWrite => ({ path, content, mode: 0o600 });
+    const lives: number[] = [];
+    const caller = { live: () => lives.push(1) } as unknown as ExecutorCaller;
+    // A record that is already what it would be: kept. A profile only: written, then read again (a failed reload is not a failure).
+    await writeConfigOnly(
+      deps(async () => await Promise.reject(new Error('down'))),
+      '/r',
+      [document('/c/profiles/a.yaml', 'a'), document('/r', 'same')],
+      caller,
+    );
+    should(calls).deepEqual(['write /c/profiles/a.yaml', 'reload', 'record kept']);
+    should(lives).have.length(2);
+    // A record that changed alone: no configuration is written, nothing is read again.
+    calls.length = 0;
+    await writeConfigOnly(
+      deps(async () => undefined),
+      '/r',
+      [document('/r', 'new')],
+      undefined,
+    );
+    should(calls).deepEqual(['record written']);
+    should(record).equal('new');
+  });
 });

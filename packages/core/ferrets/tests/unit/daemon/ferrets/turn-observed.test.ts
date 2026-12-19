@@ -12,6 +12,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /** `FerretsService.turnObserved` (U4): a recorded turn moves a ferret that is working or idle, and nothing else. */
 
@@ -49,7 +50,7 @@ function fixture(records: readonly FerretRecord[]) {
     folder: path => ok(fenced(path)),
     changed: payload => void changes.push(payload),
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { registry, changes, service: new FerretsService(registry, new FerretTokenDirectory(), ports) };
 }

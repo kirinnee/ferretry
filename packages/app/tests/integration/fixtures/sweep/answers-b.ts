@@ -56,6 +56,23 @@ const limits = {
 
 // ─── updates ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+// The model feed (Settings › This machine › Updates & models): fresh, last read 25 minutes ago, nothing refused.
+// Times are relative to the page's clock, because the panel says how long ago the last read was.
+const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+const feed = {
+  status: {
+    state: 'fresh',
+    sequence: 9,
+    issuedAt: ago(90),
+    expires: new Date(Date.now() + 6 * 86_400_000).toISOString(),
+    readAt: ago(25),
+    modelCount: 412,
+    last: { at: ago(25), outcome: 'unchanged', sentence: 'model feed is up to date (sequence 9)' },
+    sentence: 'model feed from 1 h ago, 412 model ids',
+  },
+  models: { anthropic: ['claude-fable-5-2'], openai: ['gpt-6.2-sol'] },
+};
+
 const standalone = { kind: 'standalone', directory: '/opt/ferretry' };
 const update = {
   current: '4.28.0',
@@ -262,7 +279,15 @@ const wardenConfig = {
   layers: { jev: true, llm: true },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },
   caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 },
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: false,
+    closeLeftovers: true,
+    kill: true,
+  },
   jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 },
   events: { turnEnd: true, question: true, paneDied: true },
   investigation: { effort: 'low' },
@@ -277,6 +302,7 @@ const wardenConfig = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: 30_000,
 };
 const wardenConfigView = {
   config: wardenConfig,
@@ -405,6 +431,7 @@ const READS: Readonly<Record<string, unknown>> = {
   '/v1/terminals': holders,
   '/v1/cgroups/config': limits,
   '/v1/daemon/update': update,
+  '/v1/feed': feed,
   '/v1/browser/state': browserState,
   '/v1/pack': pack,
   '/v1/gc': tidy,

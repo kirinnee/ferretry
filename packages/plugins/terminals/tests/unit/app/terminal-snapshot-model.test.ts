@@ -4,12 +4,14 @@ import {
   FIT_MAX_FONT_PX,
   FIT_MIN_FONT_PX,
   fitFontPx,
+  fitIsReadable,
   formatSnapshotAge,
   formatSnapshotClock,
   paneColumns,
   readPaneSnapshot,
   SNAPSHOT_ROUTE,
   snapshotQuery,
+  trimBlankTail,
 } from '../../../app/components/terminal-snapshot-model.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
 import { DaemonCallError } from '@ferretry/app';
@@ -90,8 +92,8 @@ describe('reading a pane snapshot', () => {
 
 describe('snapshot freshness strings', () => {
   it('describes an error whether or not it is an Error', () => {
-    expect(describeSnapshotError(new Error('offline'))).toBe('offline');
-    expect(describeSnapshotError('offline')).toBe('offline');
+    expect(describeSnapshotError(new Error('offline'), 'the Console')).toBe('offline');
+    expect(describeSnapshotError('offline', 'the Console')).toBe('offline');
   });
 
   it('keeps the seconds visible instead of collapsing to bare minutes', () => {
@@ -122,5 +124,30 @@ describe('fit to width', () => {
     expect(fitFontPx(400, 342)).toBe(FIT_MIN_FONT_PX);
     expect(fitFontPx(0, 342)).toBe(FIT_MAX_FONT_PX);
     expect(fitFontPx(80, 0)).toBe(FIT_MAX_FONT_PX);
+  });
+});
+
+describe('when Fit is the default', () => {
+  it('is the default only while the fitted text stays at 10px or more', () => {
+    expect(fitIsReadable(80, 342)).toBe(false); // 7px on a phone
+    expect(fitIsReadable(160, 480)).toBe(false); // ~4.9px, clamped to the 6.5px floor: still not readable
+    expect(fitIsReadable(30, 342)).toBe(true); // capped at 12px
+    expect(fitIsReadable(56, 342)).toBe(true); // exactly >= 10px
+    expect(fitIsReadable(57, 342)).toBe(false);
+    expect(fitIsReadable(0, 342)).toBe(true); // nothing to fit
+    expect(fitIsReadable(80, 0)).toBe(true); // not measured yet
+  });
+});
+
+describe('the blank rows under a live capture', () => {
+  it('end the text at its last row with something on it', () => {
+    expect(trimBlankTail('one\ntwo\n\n  \n\n')).toBe('one\ntwo');
+    expect(trimBlankTail('one\n\ntwo   \n\n')).toBe('one\n\ntwo   ');
+    expect(trimBlankTail('one')).toBe('one');
+  });
+
+  it('leave a pane with nothing on any row as it came', () => {
+    expect(trimBlankTail('')).toBe('');
+    expect(trimBlankTail('\n \n\n')).toBe('\n \n\n');
   });
 });

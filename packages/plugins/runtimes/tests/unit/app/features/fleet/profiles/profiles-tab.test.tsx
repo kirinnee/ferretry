@@ -1,3 +1,4 @@
+import { closeBox, labelOf, openBox, optionsOpen } from '../../../../support/select-box.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { ProfileDraftView, ResolvedEntry } from '../../../../../../contract/index.ts';
 import { ProfilesTab } from '../../../../../../app/features/fleet/profiles/profiles-tab.tsx';
@@ -210,7 +211,8 @@ describe('ProfilesTab — the profile page', () => {
     await click(root, '[data-profile-item="mcp/github"] [data-item-remove]');
     expect(rows(root)).not.toContain('mcp/github');
     expect(text(root, '[data-profile-said]')).toBe('Removed github.');
-    expect(root.textContent).toContain('Unsaved: new sessions keep the saved contents');
+    expect(root.textContent).toContain('Unsaved changes');
+    expect(root.textContent).toContain('New sessions keep the saved contents');
 
     await submit(root);
     expect(stagedChanges(machine)).toEqual([
@@ -298,8 +300,11 @@ describe('ProfilesTab — the profile page', () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
     expect(root.querySelector('[data-profile-discard]')).toBeNull();
+    expect(root.querySelector('[data-unsaved-hint]'), 'nothing edited, no hint').toBeNull();
     await click(root, '[data-profile-item="mcp/github"] [data-item-remove]');
+    expect(root.querySelector('[data-unsaved-hint]')?.textContent, 'an edit says so').toBe('Unsaved changes');
     await click(root, '[data-profile-discard]');
+    expect(root.querySelector('[data-unsaved-hint]'), 'discarding clears it').toBeNull();
     expect(rows(root)).toContain('mcp/github');
     expect(text(root, '[data-profile-said]')).toBe('Changes discarded.');
   });
@@ -380,7 +385,7 @@ describe('ProfilesTab — the profile page', () => {
     await type(library, '[data-library-search]', 'zzz');
     expect(library.textContent).toContain('No components match.');
     await type(library, '[data-library-search]', '');
-    await choose(library, '[data-library-kind]', 'profile');
+    await choose(library, '[data-library-kind]', 'Profile');
     expect(library.querySelectorAll('[data-library-item]')).toHaveLength(2);
   });
 
@@ -592,10 +597,9 @@ describe('ProfilesTab — delete (E21)', () => {
     await click(root, '[data-profile-row="Old"]');
     await click(root, '[data-profile-delete]');
     expect(text(root, '[data-catalog-note="delete"]')).toContain('a, b move to:');
-    expect([...root.querySelectorAll('[data-profile-switch] option')].map(option => option.textContent)).toEqual([
-      'New · Generic',
-      'Other · Generic',
-    ]);
+    await openBox(q(root, '[data-profile-switch]'));
+    expect(optionsOpen().map(labelOf)).toEqual(['New · Generic', 'Other · Generic']);
+    await closeBox(q(root, '[data-profile-switch]'));
     await choose(root, '[data-profile-switch]', 'Other');
     const panel = q(root, '[data-catalog-note="delete"]');
     expect(text(panel, '[data-change-submit]')).toBe('Switch 2 runtimes and delete Old');

@@ -1,3 +1,4 @@
+import type { Duration } from '@ferretry/std';
 import type { StateFileDef } from '../define.ts';
 import type { FerretId } from '../ids.ts';
 import type { Cancel } from './clock.ts';
@@ -69,9 +70,38 @@ export interface WorkerStartOptions {
    * it sees only these variables, `{}` being none. `fyd --check` starts its probes with `{}`.
    */
   readonly env?: Readonly<Record<string, string>>;
+  /** Pool, time and size limits (CORE-2w); absent, the host defaults apply once the PR that enforces them lands. */
+  readonly limits?: WorkerLimits;
+}
+
+/**
+ * What a worker program is held to. `poolSize`: the most threads of this program running at once (default 1; a task waits
+ * its turn). `taskTimeout`: a task running longer is terminated and the thread replaced. `maxResultBytes`: a result
+ * larger than this is refused (the plan's default is 8 MiB).
+ */
+export interface WorkerLimits {
+  readonly poolSize?: number;
+  readonly taskTimeout?: Duration;
+  readonly maxResultBytes?: number;
+}
+
+/** What a supervised database worker says of itself: the part the host's doctor reads. */
+export interface StoreHealth {
+  readonly state: 'up' | 'restarting' | 'down' | 'closed';
+  /** Times the worker was terminated and reopened. */
+  readonly restarts: number;
+  /** The last sentence the supervisor recorded: why it restarted, or why it stopped. */
+  readonly lastError?: string;
 }
 
 export interface WorkersPort {
   /** A Bun worker thread from the subsystem's own package (a module URL resolved from the half). */
   start(moduleUrl: URL, options?: WorkerStartOptions): WorkerHandle;
+  /**
+   * A database store tells the host it is supervised, so the doctor can name it when its worker keeps dying: `health`
+   * is read at each doctor run; the returned cancel is called when the store closes. Absent: nothing is told.
+   */
+  track?(store: string, health: () => StoreHealth): Cancel;
+  /** A sentence about a store's worker for the host's log (a restart, or the stop). Absent: nothing is logged. */
+  warn?(store: string, sentence: string): void;
 }

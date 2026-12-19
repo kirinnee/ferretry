@@ -1,4 +1,5 @@
 import { afterEach, describe, it } from 'bun:test';
+import { factsOfRecorded } from '../../../support/daemon/harness-facts.ts';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { readFile, readdir, readlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -98,6 +99,7 @@ async function world() {
     join(dir, 'fy.ts'),
     `import { appendFileSync } from 'node:fs';
 process.on('SIGTERM', () => { appendFileSync(${JSON.stringify(events)}, 'attachment detached ' + Date.now() + '\\n'); process.exit(75); });
+appendFileSync(${JSON.stringify(events)}, 'attachment ready\\n');
 setInterval(() => undefined, 1000);
 `,
   );
@@ -133,6 +135,11 @@ setInterval(() => undefined, 1000);
       (await rows()).find(row => row.argv.startsWith('bun ') && row.argv.endsWith('fy.ts job attach abc123abc123'))
         ?.pid,
     'the attachment process',
+  );
+  // The argv shows before bun has run the script: signal only once the SIGTERM handler is registered (a loaded box).
+  await until(
+    async () => ((await readFile(events, 'utf8').catch(() => '')).includes('attachment ready') ? true : undefined),
+    'the attachment to be ready',
   );
   await until(
     async () => ((await rows()).some(row => row.argv.includes('sleep 300')) ? true : undefined),
@@ -170,7 +177,7 @@ describe('a move with a kept job, on a real tmux', () => {
       servers: { read: async () => [] },
       attachments: async () => await keeper.attachments(),
     });
-    const preflight = new MovePreflight(inventory);
+    const preflight = new MovePreflight(inventory, factsOfRecorded);
 
     // Act — the gate looks at the pane, mid-turn. PRODUCTION SHAPE: the state records no open tool calls (`undefined`), so the
     // shell Claude wrote its stdout to `tasks/<id>.output` for may be a foreground call and is NOT called a background job.
@@ -309,6 +316,7 @@ describe('a move with a kept job, on a real tmux', () => {
         servers: { read: async () => [] },
         attachments: async () => await keeper.attachments(),
       }),
+      factsOfRecorded,
     );
     let message: string | undefined;
     let attachmentGoneAtKill: boolean | undefined;

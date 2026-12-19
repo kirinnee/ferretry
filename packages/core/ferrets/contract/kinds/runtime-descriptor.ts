@@ -1,0 +1,44 @@
+import type { HarnessInstall, HarnessMissing } from './harness.ts';
+
+/** Public discovery only. Credentials stay behind the login/Vault launch path. */
+export interface HarnessRuntimeModels {
+  readonly choices: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly context?: number;
+    readonly reasoning?: boolean;
+    /** Native variant ids actually reported by this harness; absent means no effort control. */
+    readonly variants?: readonly string[];
+  }[];
+  /** Valid only when it exactly names a choice. No implicit first-choice default. */
+  readonly default?: string;
+}
+
+/** An opt-in to Runtimes' generic path. It grants no import, settings, MCP, asset or history support. */
+export interface HarnessRuntimeDescriptor {
+  readonly binary: string;
+  /**
+   * Who holds the harness's sign-in. `'machine'`: its own CLI, once per machine (the OS keyring), so Ferretry holds no credential:
+   * a runtime of it names no login record, spends none, and at most ONE exists. Absent: a login record is required, as always.
+   */
+  readonly signIn?: 'machine';
+  /** Environment variable names and paths relative to a private runtime home; never credential values. */
+  readonly homeEnv: Readonly<Record<string, string>>;
+  readonly detect: () => Promise<HarnessInstall | HarnessMissing>;
+  /** Arguments to the named package manager. Missing managers are not offered. */
+  readonly install?: Readonly<Partial<Record<'npm' | 'brew', readonly string[]>>>;
+  /**
+   * For a harness with no package manager of its own: the vendor release it installs itself, pinned and verified (see `installPinnedArchive`).
+   * `command` is the one sentence setup shows before it runs (a package-manager plan is preferred when both exist).
+   */
+  readonly installer?: {
+    readonly command: string;
+    /**
+     * A heavy install setup never folds into "install everything missing": first-run setup offers it on its own, its size
+     * first, and an empty answer leaves it out. It is still installable on demand (`machine install <tool>`, the app's Install).
+     */
+    readonly optIn?: true;
+    readonly run: () => Promise<{ readonly installed: boolean }>;
+  };
+  readonly models: (login: string) => Promise<HarnessRuntimeModels>;
+}

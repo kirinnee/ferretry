@@ -15,6 +15,7 @@ import {
 } from './wire.ts';
 
 export * from './wire.ts';
+export * from './host-tools.ts';
 export * from './slots.ts';
 export * from './step-host.ts';
 

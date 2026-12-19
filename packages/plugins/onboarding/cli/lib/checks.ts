@@ -11,6 +11,7 @@
  * GAP(connections): no Connections step or route exists yet (relay, phone), so there is no entry for them.
  */
 import { z } from 'zod';
+import { gapsOf, HostToolsViewSchema } from '../../contract/host-tools.ts';
 
 /** What a step's check saw. */
 export type Reading =
@@ -65,6 +66,33 @@ function harnessCheck(route: string, name: string): StepCheck {
 /** A login is "signed in" when it works now or only needs a refresh; a host login is the harness's own, linked. */
 const SIGNED_IN: ReadonlySet<string> = new Set(['ready', 'refresh_due']);
 
+/**
+ * The host tools card. Only a missing REQUIRED tool is a gap that holds the first run open (`onboard --check` exits 2): an
+ * optional tool that is missing loses one feature, so it is said in the `found` line and never blocks.
+ */
+const hostToolsCheck: StepCheck = {
+  route: 'GET /v1/onboarding/host-tools',
+  read(answer) {
+    const parsed = HostToolsViewSchema.safeParse(answer);
+    if (!parsed.success) return unreadable(parsed.error);
+    const gaps = gapsOf(parsed.data);
+    const blocking = gaps.filter(row => row.needed === 'required');
+    if (blocking.length === 0)
+      return {
+        kind: 'found',
+        line:
+          gaps.length === 0
+            ? 'Every tool Ferretry runs on is on this machine.'
+            : `Everything needed is here. ${gaps.map(row => row.line).join(' ')}`,
+      };
+    return {
+      kind: 'missing',
+      line: blocking.map(row => row.line).join(' '),
+      remedy: blocking.flatMap(row => (row.fix === undefined ? [] : [row.fix])).join(' '),
+    };
+  },
+};
+
 export const STEP_CHECKS: Readonly<Record<string, StepCheck>> = {
   'claude-code:harness': harnessCheck('GET /v1/claude-code/update', 'Claude Code'),
   'codex:harness': harnessCheck('GET /v1/codex/update', 'Codex'),
@@ -105,6 +133,7 @@ export const STEP_CHECKS: Readonly<Record<string, StepCheck>> = {
       };
     },
   },
+  'onboarding:host-tools': hostToolsCheck,
   'shells:nix': {
     route: 'GET /v1/shells/nix',
     read(answer) {

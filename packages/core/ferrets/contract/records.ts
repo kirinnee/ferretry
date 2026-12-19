@@ -1,4 +1,16 @@
+import { KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
+import {
+  isRecordedHarness,
+  type OpenRecordedHarness,
+  RECORDED_FAMILIES,
+  RECORDED_HARNESS_KEYS,
+  type RecordedFamily,
+  recordedHarnessOf,
+} from './harness-family.ts';
+
+// The family table lives zod-free beside this file, so a session worker can dispatch on it without loading zod.
+export * from './harness-family.ts';
 
 /**
  * Today's record shapes that Ferrets' files carry (§9.2), moved here so each has ONE owner: the daemon's protocol
@@ -21,7 +33,35 @@ export const StoredSessionIdSchema = z
   .brand<'SessionId'>();
 
 /** The harness family today's records name (`claude`, `codex`; today's `HarnessSchema`). */
-export const RecordedHarnessSchema = z.enum(['claude', 'codex']);
+export const RecordedHarnessSchema = z.enum(RECORDED_FAMILIES);
+
+/** A session document's harness (see {@link OpenRecordedHarness}): a family, or a third harness's own key. */
+export const OpenRecordedHarnessSchema = z
+  .string()
+  .regex(KEBAB_NAME, 'a harness is lowercase letters, digits and -')
+  .max(40)
+  .transform(value => value as OpenRecordedHarness);
+
+/** A plugin key the family table has a row for, as a wire value: any other key is refused at the boundary that uses it. */
+export const RecordedHarnessKeySchema = z.enum(RECORDED_HARNESS_KEYS);
+
+/** How a person reads each harness's product name (`Claude Code`, `Codex`). */
+const PRODUCT_NAME: Readonly<Record<RecordedFamily, string>> = { claude: 'Claude Code', codex: 'Codex' };
+/** How a person reads each harness's short name (`Claude`, `Codex`). */
+const SHORT_NAME: Readonly<Record<RecordedFamily, string>> = { claude: 'Claude', codex: 'Codex' };
+
+const nameOf = (names: Readonly<Record<RecordedFamily, string>>, harness: string): string => {
+  const family = recordedHarnessOf(harness);
+  return isRecordedHarness(family) ? names[family] : harness;
+};
+
+/**
+ * The product name of a harness, for a label. Total: a harness this table does not name is called by its own key, never
+ * by Claude's name. The harness's own `facts.displayName` (the registry) is the owner of the real name for a third one.
+ */
+export const harnessProductName = (harness: string): string => nameOf(PRODUCT_NAME, harness);
+/** The short name of a harness, for a sentence (`Claude`, `Codex`); an unnamed harness is called by its own key. */
+export const harnessShortName = (harness: string): string => nameOf(SHORT_NAME, harness);
 
 /** Where a session stands, as today's wire spells it (`SessionStatusSchema`): the fork's summary names one. */
 export const SessionStatusSchema = z.enum([
@@ -34,6 +74,8 @@ export const SessionStatusSchema = z.enum([
   'awaiting_user',
   'interrupted',
   'rate_limited',
+  /** Its login ended (expired, revoked, rejected): it waits for a sign-in, or a move to another login. */
+  'login_ended',
   'retrying',
   'kill_failed',
   'waiting',
@@ -247,7 +289,6 @@ export type FerretProjectId = z.infer<typeof FerretProjectIdSchema>;
 export type SessionSpawnOrigin = z.infer<typeof SessionSpawnOriginSchema>;
 export type WardenLineageSource = z.infer<typeof WardenLineageSourceSchema>;
 export type SessionProvenance = z.infer<typeof SessionProvenanceSchema>;
-export type TranscriptProvenance = z.infer<typeof TranscriptProvenanceSchema>;
 export type ConversationMessagePoint = z.infer<typeof ConversationMessagePointSchema>;
 export type ExactConversationMessagePoint = z.infer<typeof ExactConversationMessagePointSchema>;
 export type SessionTransferEdge = z.infer<typeof SessionTransferEdgeSchema>;

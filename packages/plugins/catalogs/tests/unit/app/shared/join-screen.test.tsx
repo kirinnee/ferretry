@@ -113,12 +113,28 @@ describe('a publisher this browser has not met', () => {
     await view.unmount();
   });
 
+  it('the passkey button spins while it waits, asks once, and stops with the reason when it fails', async () => {
+    const gate = deferred<ReturnType<typeof failedAttempt<undefined>>>();
+    const { view, calls } = await open({ ...fresh, ...joined(), addPasskey: async () => await gate.promise });
+    await click(q('[data-join-button]'));
+    await click(q('[data-passkey-step="add"]'));
+    await click(q('[data-passkey-step="add"]'));
+    expect(q('[data-passkey-step="add"]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-passkey-step="add"]')?.textContent).toBe('Working…');
+    expect(calls.filter(call => call === 'addPasskey')).toHaveLength(1);
+    gate.resolve(failedAttempt('unreachable', 'The passkey was not made.'));
+    await settle();
+    expect(q('[data-passkey-step="add"]')?.getAttribute('aria-busy')).toBeNull();
+    expect(text()).toContain('The passkey was not made.');
+    await view.unmount();
+  });
+
   it('says Joining… while it waits, and a refused link in the sentence the publisher owns', async () => {
     const gate = deferred<{ kind: 'refused'; sentence: string }>();
     const { view, calls } = await open({ ...fresh, join: async () => await gate.promise });
     await click(q('[data-join-button]'));
     expect(q('[data-join-button]')?.textContent).toBe('Joining…');
-    expect(q('[data-join-button]')?.hasAttribute('disabled')).toBe(true);
+    expect(q('[data-join-button]')?.getAttribute('aria-disabled')).toBe('true');
     expect(calls).toEqual(['begin', 'join']);
     gate.resolve({ kind: 'refused', sentence: JOIN_REFUSED_SENTENCE });
     await settle();
@@ -522,7 +538,7 @@ describe('a later invite for someone who already has a passkey', () => {
     await click(q('[data-join-button]'));
     await click(q('[data-join-prove-button]'));
     expect(q('[data-join-prove-button]')?.textContent).toBe('Working…');
-    expect(q('[data-join-prove-button]')?.hasAttribute('disabled')).toBe(true);
+    expect(q('[data-join-prove-button]')?.getAttribute('aria-disabled')).toBe('true');
     gate.resolve({ kind: 'joined', subscription: sub, proved: true });
     await settle();
     expect(q('h1')?.textContent).toBe("You're signing in as alice on box.example.test.");

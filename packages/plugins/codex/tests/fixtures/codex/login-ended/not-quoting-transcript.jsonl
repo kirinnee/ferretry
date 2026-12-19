@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-08T10:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"timestamp":"2026-12-08T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Your access token could not be refreshed. Please log out and sign in again. unexpected status 401 Unauthorized"}]}}
+{"timestamp":"2026-12-08T10:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":"Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again."}}
+{"timestamp":"2026-12-08T10:00:03.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":"done"}}

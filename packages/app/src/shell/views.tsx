@@ -3,6 +3,7 @@ import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, u
 import type { PanelRef, ScreenRef } from '../layout/engine.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
+import { FetchedPanel, inListOrder, useWalledPanels } from '../loading/panels.tsx';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
@@ -37,7 +38,7 @@ export function ShellLine({
  * instead: ten panels waiting on the same daemon are one bar, never ten stacked lines.
  */
 function Waiting({ page, label }: { readonly page: boolean; readonly label: string }) {
-  return <Loading kind={page ? 'page' : 'bar'} label={label} />;
+  return <Loading className="fy-loading--fill" kind={page ? 'page' : 'bar'} label={label} />;
 }
 
 /**
@@ -105,9 +106,14 @@ interface PluginViewProps {
   readonly fallback?: ReactNode;
   /** Drawn as one of a slot's panels, under the slot's own single `Suspense` ({@link PanelSlot}). */
   readonly shared?: boolean;
+  /**
+   * Drawn BESIDE the page (the side column's screen), not as the page: it waits on the shell's one top bar and never draws a
+   * page loader of its own, because the page itself already stands under the one centred loader.
+   */
+  readonly aside?: boolean;
 }
 
-export function PluginView({ daemon, plugin, section, id, props, fallback, shared }: PluginViewProps) {
+export function PluginView({ daemon, plugin, section, id, props, fallback, shared, aside }: PluginViewProps) {
   const { runtime } = useShell();
   useRuntimeVersion(runtime);
   // Who is drawn here (§1.1): this plugin, on a daemon, with its own reach into every paired daemon (S2).
@@ -115,31 +121,55 @@ export function PluginView({ daemon, plugin, section, id, props, fallback, share
   const title = runtime.titleOf(plugin);
   const stood = (line: ReactNode): ReactNode => (fallback === undefined ? line : fallback);
   const blocked = runtime.blockedLine(daemon, plugin);
-  const page = section === 'screens' || section === 'settings';
+  const page = aside !== true && (section === 'screens' || section === 'settings');
   // Still waiting for the daemon to say what it offers: a loader, not a sentence per view (a page of panels was a stack of
   // them). Held steady (`useHeldLoading`): never shown for a fast answer, never blinked off and on for a slow one.
   const waiting = blocked !== undefined && runtime.waiting(daemon, plugin);
   const said = useRef(blocked);
   if (waiting) said.current = blocked;
   const held = useHeldLoading(waiting);
-  if (held) return stood(<Waiting page={page} label={said.current ?? 'Loading…'} />);
-  if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>);
+  // The view this plugin has ALREADY drawn here. A plugin that has drawn is not swapped for the fallback while its daemon is
+  // only QUIET: the swap unmounted the whole view, composer included, and it came back fresh (chips lost, every mount
+  // effect run again). Its tree stays in place and the reason is said in a line above it. Only two states are quiet: the
+  // connection is lost (`unreachable`) or the daemon has not answered yet (`waiting`: connecting, plugin list unread). Every
+  // other block says the plugin may not or cannot run here (off, missing, a version or contract mismatch, an unreadable
+  // list, a refused device), so the view is NOT kept: it swaps to the fallback and a revoked view never stays usable.
+  const drawn = useRef<{ readonly at: string; readonly view: (p: Record<string, unknown>) => ReactNode } | undefined>(
+    undefined,
+  );
+  const at = `${daemon}\n${plugin}\n${section}\n${id}`;
+  let kept = drawn.current?.at === at ? drawn.current.view : undefined;
+  if (kept !== undefined && blocked !== undefined && !waiting && runtime.connection(daemon).kind !== 'unreachable') {
+    drawn.current = undefined;
+    kept = undefined;
+  }
+  if (kept === undefined) {
+    if (held) return stood(<Waiting page={page} label={said.current ?? 'Loading…'} />);
+    if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>);
+  }
+  // ONE tree shape for ready and for blocked-after-drawn: the line is the fragment's first child (`null` when ready), so going
+  // quiet and coming back never moves the view and React keeps it mounted. Where the view is drawn (S1): ITS daemon's
+  // machine, feed and authority, never the selected daemon's.
+  const drawnView = (Rendered: (p: Record<string, unknown>) => ReactNode, line?: string): ReactNode => (
+    <>
+      {line === undefined ? null : <ShellLine tone="warn">{line}</ShellLine>}
+      <ViewBoundary title={title} fallback={fallback} page={page} shared={shared === true}>
+        <WithPluginIdentity identity={identity}>
+          <WithViewPlace place={runtime.place(daemon)}>
+            <Rendered {...props} />
+          </WithViewPlace>
+        </WithPluginIdentity>
+      </ViewBoundary>
+    </>
+  );
+  if (kept !== undefined && blocked !== undefined) return drawnView(kept, blocked);
   const half = runtime.half(daemon, plugin);
   if (half === undefined || half.kind === 'skeleton') return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>);
   if (half.kind === 'failed') return stood(<ShellLine tone="warn">{title} could not start in this app.</ShellLine>);
   const view = half[section][id] as ((p: Record<string, unknown>) => ReactNode) | undefined;
   if (view === undefined) return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>);
-  const Rendered = view;
-  // Where the view is drawn (S1): ITS daemon's machine, feed and authority, never the selected daemon's.
-  return (
-    <ViewBoundary title={title} fallback={fallback} page={page} shared={shared === true}>
-      <WithPluginIdentity identity={identity}>
-        <WithViewPlace place={runtime.place(daemon)}>
-          <Rendered {...props} />
-        </WithViewPlace>
-      </WithPluginIdentity>
-    </ViewBoundary>
-  );
+  drawn.current = { at, view };
+  return drawnView(view);
 }
 
 /**
@@ -187,10 +217,13 @@ export function ScreenView({
   daemon,
   screen,
   params,
+  aside = false,
 }: {
   readonly daemon: string | undefined;
   readonly screen: ScreenRef;
   readonly params: Readonly<Record<string, string>>;
+  /** Drawn beside the page (the side column), so it waits on the top bar, not a second page loader. */
+  readonly aside?: boolean;
 }) {
   const daemonless = screen.path.startsWith('/');
   // A daemon-less screen is drawn without a daemon and ONLY without one: never under a `/d/<daemon>/` prefix.
@@ -202,7 +235,16 @@ export function ScreenView({
     );
   }
   if (daemonless) return <ShellLine>{skeletonSentence(screen.label)}</ShellLine>;
-  return <PluginView daemon={daemon} plugin={screen.plugin} section="screens" id={screen.id} props={{ params }} />;
+  return (
+    <PluginView
+      daemon={daemon}
+      plugin={screen.plugin}
+      section="screens"
+      id={screen.id}
+      props={{ params }}
+      aside={aside}
+    />
+  );
 }
 
 /**
@@ -236,16 +278,14 @@ export function PanelSlot({
   };
 }) {
   // Outside a shell (a plugin's own harness or suite) there is no layout, so no panel is placed.
-  const shell = useOptionalShell();
-  if (shell === null) return null;
-  const placed: readonly PanelRef[] = shell.plan.panels(slot);
+  const placed: readonly PanelRef[] = useSlotPanels(slot, daemon);
   const panels = include === undefined ? placed : placed.filter(include);
   if (panels.length === 0) return null;
   return (
     <div className="fy-slot" data-slot={slot} data-phone-active={phone?.active}>
       {/* ONE readiness gate for the whole slot: a panel whose view is still arriving holds the others back, so the slot
           draws once, together, under the one bar — never panel by panel. */}
-      <Suspense fallback={<Loading kind="bar" label={`Loading ${slot}…`} />}>
+      <Suspense fallback={<Loading kind="bar" />}>
         {panels.map(panel => (
           <div
             key={`${panel.plugin}.${panel.id}`}
@@ -259,14 +299,23 @@ export function PanelSlot({
                   'data-phone-shown': phone.active === `${panel.plugin}.${panel.id}` ? '' : undefined,
                 })}
           >
-            <PluginView
-              daemon={daemon}
-              plugin={panel.plugin}
-              section="panels"
-              id={panel.id}
-              props={subject === undefined ? { ...props } : { ...props, subject }}
-              shared
-            />
+            {panel.walled === true ? (
+              <FetchedPanel
+                daemon={daemon}
+                panel={panel.id}
+                plugin={panel.plugin}
+                {...(subject === undefined ? {} : { subject })}
+              />
+            ) : (
+              <PluginView
+                daemon={daemon}
+                plugin={panel.plugin}
+                section="panels"
+                id={panel.id}
+                props={subject === undefined ? { ...props } : { ...props, subject }}
+                shared
+              />
+            )}
           </div>
         ))}
       </Suspense>
@@ -313,10 +362,22 @@ export function PanelReplace({
   return <>{drawn}</>;
 }
 
-/** The panels the layout places in `slot` here, in order; none outside a shell. */
-export function useSlotPanels(slot: string): readonly PanelRef[] {
+/**
+ * The panels the layout places in `slot` here, in order; none outside a shell. With `daemon`, also the panels of the
+ * plugins that machine served and the app runs walled (`loading/panels.tsx`): only that machine's, never another's.
+ */
+export function useSlotPanels(slot: string, daemon?: string): readonly PanelRef[] {
   const shell = useOptionalShell();
-  return shell === null ? NO_PANELS : shell.plan.panels(slot);
+  const walled = useWalledPanels(daemon, slot);
+  return useMemo(() => {
+    if (shell === null) return NO_PANELS;
+    const placed = shell.plan.panels(slot);
+    if (walled.length === 0) return placed;
+    const named = shell.plan.named(slot);
+    return named === undefined
+      ? [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin))
+      : inListOrder(named, placed, walled);
+  }, [shell, slot, walled]);
 }
 const NO_PANELS: readonly PanelRef[] = [];
 

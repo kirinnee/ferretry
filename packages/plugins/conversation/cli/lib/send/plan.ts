@@ -53,8 +53,7 @@ export function planSend(flags: SendFlags, environment: SendEnvironment): SendPl
   const attachmentPaths = [...(flags.attachmentPaths ?? [])];
   // The wire contract requires a message: an attachment with no words is a file the agent was never
   // told what to do with.
-  if (message === '')
-    throw new CommandError('provide a message (arguments and/or --message-file) to send with the attachments');
+  if (message === '') throw new CommandError('no message: pass the text, --message-file <file>, or pipe it in');
 
   const caller = environment.callerFerret?.trim();
   if (flags.ask === true && (caller === undefined || caller === ''))
@@ -120,6 +119,7 @@ const WAIT_REASON_NOTES: Readonly<Record<QueueWaitReason, string>> = {
   unreadable: 'its screen cannot be read',
   stopped: 'it is not running',
   compacting: 'the agent is compacting its context',
+  typing: 'a person is typing in its terminal',
 };
 
 /**

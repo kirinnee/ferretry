@@ -1,6 +1,8 @@
 import { createContext, type ReactNode, useContext } from 'react';
-import type { PosterAnswer } from '../../../contract/index.ts';
+import type { PendingComment, PosterAnswer } from '../../../contract/index.ts';
+import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
 import type { PullAddress, PullsClient } from './api.ts';
+import type { PendingEntry } from './pending.ts';
 import type { DiffRange } from './quote.ts';
 
 /** What every composer under one PR page needs, and the three ways text reaches the page's comment draft. */
@@ -27,6 +29,23 @@ export interface ComposeValue {
   readonly commentOnLines: (range: DiffRange) => boolean;
   /** Opens a blank comment on the PR. */
   readonly openComment: () => void;
+  /** The pull request's author: GitHub does not let them approve it, and the Review sheet says so before they try. */
+  readonly author: string;
+  /** Line comments held for the next review, oldest first. */
+  readonly pending: readonly PendingEntry[];
+  /** Holds a line comment for the next review, against the head commit the page shows now. */
+  readonly addPending: (comment: PendingComment) => void;
+  readonly removePending: (key: string) => void;
+  /** Opens the Review sheet. */
+  readonly openReview: () => void;
+  /**
+   * Starts a message to a ferret with the selected text quoted in it (`range` heads a diff selection; `kept` is the
+   * selection itself, held in view while the message is open). `undefined` when this machine has no Conversation to send
+   * it through: then the selection offers no such action.
+   */
+  readonly sendToFerret: ((selected: string, range?: DiffRange, kept?: Range) => void) | undefined;
+  /** The machine's door to a ferret's message box (`conversation.enqueue-send`), when Conversation is there. */
+  readonly enqueueSend: ConversationEnqueueSend['enqueueSend'] | undefined;
 }
 
 const ComposeContext = createContext<ComposeValue | undefined>(undefined);

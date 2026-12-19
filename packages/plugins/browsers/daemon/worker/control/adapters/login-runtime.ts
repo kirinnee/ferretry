@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { BROWSER_MAX_HEIGHT, BROWSER_MAX_WIDTH, type BrowserViewport } from '../../../../contract/wire/browser.ts';
+import { DEFAULT_BROWSER_IDENTITY } from '../../../../contract/wire.ts';
 import { type ResolvedBrowserPorts } from '../../../proxy/wire/ports.ts';
 import {
   BrowserControlError,
@@ -246,14 +247,17 @@ export interface XvfbDisplayOptions extends BrowserLoginTiming {
  * (atomically, so a server that re-reads it on reset never sees a half-written file). The file is
  * removed on `close()`.
  *
- * The display is created ONCE and lives until the daemon stops, not until the window closes. The
- * runtime contract has no release hook, so a display torn down per window would either leak on every
- * failed open — `display()` succeeds before the spawns that can throw — or need a refcount nothing
- * in the contract can express. One long-lived virtual screen with nothing on it is the cheaper and
- * more honest of the two, and the composition root registers `close` beside every other acquisition.
+ * The machine's own display (the built-in `agent` identity's window) is created ONCE and lives until the
+ * daemon stops, not until the window closes: it has no per-window release, so one torn down per window
+ * would either leak on every failed open — `display()` succeeds before the spawns that can throw — or
+ * need a refcount nothing can express. One long-lived virtual screen with nothing on it is the cheaper
+ * and more honest of the two, and the composition root registers `close` beside every other acquisition.
+ * Any other identity's window takes a private display of its own, and the runtime's `releaseDisplay` hook
+ * gives it back when that window closes (see `releaseDisplay` below).
  */
 export class XvfbDisplay implements BrowserDisplayPort {
   private readonly timing: ReturnType<typeof resolveTiming>;
+  private readonly terminateGraceMs: number;
   private readonly spawn: (argv: readonly string[]) => XvfbChild;
   private taken: Promise<string> | undefined;
   private child: XvfbChild | undefined;
@@ -261,6 +265,7 @@ export class XvfbDisplay implements BrowserDisplayPort {
 
   constructor(private readonly options: XvfbDisplayOptions) {
     this.timing = resolveTiming(options, options.processes.clock);
+    this.terminateGraceMs = options.terminateGraceMs ?? DEFAULT_TIMING.terminateGraceMs;
     this.spawn =
       options.spawn ??
       (([program, ...args]) => {
@@ -299,7 +304,14 @@ export class XvfbDisplay implements BrowserDisplayPort {
     this.taken = undefined;
     await this.discardAuthority();
     if (child === undefined) return;
+    // Resolved only once the server has really exited, so a caller that waits for `close()` — an identity's
+    // slot, a daemon shutdown — is never left with an X server still running behind it. SIGTERM, a grace,
+    // then SIGKILL and one more bounded wait: an unreapable process must not hang the caller forever.
+    const watch = watchExit(child);
     child.kill('SIGTERM');
+    if (await awaitExit(watch, this.timing, this.terminateGraceMs)) return;
+    child.kill('SIGKILL');
+    await awaitExit(watch, this.timing, this.terminateGraceMs);
   }
 
   private async take(): Promise<string> {
@@ -414,6 +426,8 @@ export class XvfbDisplay implements BrowserDisplayPort {
 
 export interface BrowserLoginRuntimeOptions extends BrowserLoginTiming {
   readonly display: BrowserDisplayPort;
+  /** The screen of any OTHER identity's window: its own X server, taken when the window opens and closed with it. Absent, every identity shares `display`. */
+  readonly identityDisplay?: (identity: string) => BrowserDisplayPort;
   /** Where the one-shot VNC password file is written. The daemon's own browser directory, so the
    *  secret never lands in a world-readable temp path. */
   readonly secretsDirectory: string;
@@ -465,6 +479,8 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
   private readonly probePort: (port: number) => Promise<boolean>;
   private readonly freePortOf: () => Promise<number>;
   private readonly prover: ListenerProverPort;
+  /** The private screens other identities' windows hold right now. */
+  private readonly identityDisplays = new Map<string, BrowserDisplayPort>();
 
   constructor(private readonly options: BrowserLoginRuntimeOptions) {
     this.platform = options.platform ?? options.processes.platform;
@@ -497,18 +513,38 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
     this.prover = options.listenerProver;
   }
 
-  async display(): Promise<string> {
-    return await this.options.display.display();
+  async display(identity?: string): Promise<string> {
+    return await this.screenOf(identity).display();
   }
 
-  authority(): string | undefined {
-    return this.options.display.authority();
+  authority(identity?: string): string | undefined {
+    return this.screenOf(identity).authority();
   }
 
-  /** Releases the display this runtime took. Registered by the composition root, not by the window:
-   *  the display outlives any one window by design (see `XvfbDisplay`). */
+  /** An identity's own screen goes with its window; the machine's own outlives any window (see `XvfbDisplay`). */
+  async releaseDisplay(identity: string): Promise<void> {
+    const own = this.identityDisplays.get(identity);
+    this.identityDisplays.delete(identity);
+    await own?.close();
+  }
+
+  /** Releases every display this runtime took. Registered by the composition root, not by a window. */
   async close(): Promise<void> {
+    const own = [...this.identityDisplays.values()];
+    this.identityDisplays.clear();
+    await Promise.all(own.map(async display => await display.close().catch(() => undefined)));
     await this.options.display.close();
+  }
+
+  private screenOf(identity: string | undefined): BrowserDisplayPort {
+    if (identity === undefined || identity === DEFAULT_BROWSER_IDENTITY || this.options.identityDisplay === undefined)
+      return this.options.display;
+    let own = this.identityDisplays.get(identity);
+    if (own === undefined) {
+      own = this.options.identityDisplay(identity);
+      this.identityDisplays.set(identity, own);
+    }
+    return own;
   }
 
   chromeExecutable(): string {
@@ -658,6 +694,27 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
     while (!exited && this.timing.now() < deadline) await this.timing.sleep(this.timing.pollIntervalMs);
     if (!exited) child.kill('SIGKILL');
   }
+}
+
+/** Observes a child's exit without blocking on it; a rejected `exited` still means it is not running. */
+function watchExit(child: BrowserLoginChild): { readonly exited: () => boolean } {
+  let exited = false;
+  const settle = (): void => {
+    exited = true;
+  };
+  void child.exited.then(settle, settle);
+  return { exited: () => exited };
+}
+
+/** Polls until the watched child has exited or the grace is spent; whether it has. */
+async function awaitExit(
+  watch: { readonly exited: () => boolean },
+  timing: Required<Pick<BrowserLoginTiming, 'pollIntervalMs' | 'now' | 'sleep'>>,
+  graceMs: number,
+): Promise<boolean> {
+  const deadline = timing.now() + graceMs;
+  while (!watch.exited() && timing.now() < deadline) await timing.sleep(timing.pollIntervalMs);
+  return watch.exited();
 }
 
 /** A free loopback TCP port, taken by binding one and releasing it. */

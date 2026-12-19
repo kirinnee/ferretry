@@ -2,12 +2,13 @@
  * The three Trusted Types policies: what each accepts, what each refuses, and that a browser without
  * Trusted Types gets the same strings by the same rules.
  */
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createTrustedTypes,
   fragmentParsingPolicy,
+  isDurianWorkerScriptUrl,
   isHighlightMarkup,
   isWorkerScriptUrl,
   type TrustedTypePolicyFactoryLike,
@@ -15,6 +16,17 @@ import {
   trustedTypes,
   trustedWorkerUrl,
 } from '../../../src/security/trusted-types.ts';
+
+/**
+ * Where `vite` serves a speech worker in local development: Voice's workers live in its plugin folder, outside the app's
+ * root, so the dev server names them by absolute file path under `/@fs` (measured against a running dev server).
+ */
+const DEV = (engine: string, checkout = '/home/dev/ferretry'): string =>
+  `/@fs${checkout}/packages/plugins/voice/app/worker/${engine}-worker.ts?worker_file&type=module`;
+
+/** Where `vite` serves Conversation's Durian worker in local development: the same `/@fs` shape, its own folder and file. */
+const DEV_DURIAN = (checkout = '/home/dev/ferretry'): string =>
+  `/@fs${checkout}/packages/plugins/conversation/app/hypermedia/durian-worker.ts?worker_file&type=module`;
 
 /** A factory that wraps each made value, so a test can tell a policy's value from a plain string. */
 const factory = () => {
@@ -69,34 +81,148 @@ describe('isHighlightMarkup', () => {
 });
 
 describe('isWorkerScriptUrl', () => {
+  // Bun reads `import.meta.env` from the process environment; Vite's dev server sets DEV the same way for the page.
+  beforeEach(() => {
+    process.env.DEV = 'true';
+    process.env.FY_DURIAN_DEV_WORKER_URL = DEV_DURIAN();
+  });
+  afterEach(() => {
+    delete process.env.DEV;
+    delete process.env.FY_DURIAN_DEV_WORKER_URL;
+  });
+
   it('accepts the speech worker the build emits, and its dev-server address', () => {
-    expect(isWorkerScriptUrl('/assets/parakeet-worker-D-Ue--TH.js')).toBe(true);
-    expect(isWorkerScriptUrl('/src/worker/parakeet-worker.ts?worker_file&type=module')).toBe(true);
-    expect(isWorkerScriptUrl('/assets/whisper-worker-CgpPCptw.js')).toBe(true);
-    expect(isWorkerScriptUrl('/src/worker/whisper-worker.ts?worker_file&type=module')).toBe(true);
+    expect(isWorkerScriptUrl('/assets/sherpa-worker-D-Ue--TH.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('sherpa'))).toBe(true);
+    expect(isWorkerScriptUrl('/assets/google-worker-CgpPCptw.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('google'))).toBe(true);
     expect(isWorkerScriptUrl('/assets/sherpa-worker-BxnMm6wE.js')).toBe(true);
-    expect(isWorkerScriptUrl('/src/worker/sherpa-worker.ts?worker_file&type=module')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('sherpa'))).toBe(true);
     for (const url of [
-      '/assets/parakeet-worker-.js',
-      '/assets/parakeet-worker-abc.js?x=1',
-      'https://evil.test/assets/parakeet-worker-abc.js',
-      '/app/assets/parakeet-worker-abc.js',
+      '/assets/sherpa-worker-.js',
+      '/assets/sherpa-worker-abc.js?x=1',
+      'https://evil.test/assets/sherpa-worker-abc.js',
+      '/app/assets/sherpa-worker-abc.js',
       '/assets/other-worker-abc.js',
-      '/src/worker/parakeet-worker.ts',
+      DEV('sherpa').replace('?worker_file&type=module', ''),
     ]) {
       expect(isWorkerScriptUrl(url)).toBe(false);
     }
   });
 
-  it('accepts the Vosk speech worker the build emits, and its dev-server address', () => {
-    expect(isWorkerScriptUrl('/assets/vosk-worker-DonRcPBX.js')).toBe(true);
-    expect(isWorkerScriptUrl('/src/worker/vosk-worker.ts?worker_file&type=module')).toBe(true);
+  it('accepts the dev server\u2019s address of Voice\u2019s workers wherever the checkout is, and no other file or path', () => {
+    expect(isWorkerScriptUrl(DEV('sherpa', '/Users/jo-1/My Code/ferretry.worktrees/g22'))).toBe(true);
+    expect(isWorkerScriptUrl(DEV('google', '/home/dev/a.b_c-d'))).toBe(true);
+    // A URL parser writes a space as %20; any other escape is refused.
+    expect(isWorkerScriptUrl(DEV('google', '/home/dev/My%20Code'))).toBe(true);
+    // The shape measured from a running dev server in a worktree (a dot-led folder name).
+    expect(isWorkerScriptUrl(DEV('google', '/home/dev/Workspace/ferretry/.worktrees/g22'))).toBe(true);
     for (const url of [
-      '/assets/vosk-worker-.js',
-      '/assets/vosk-worker-abc.js?x=1',
-      'https://evil.test/assets/vosk-worker-abc.js',
-      '/assets/vosk-abc.js',
-      '/src/worker/vosk-worker.ts',
+      DEV('evil'),
+      DEV('sherpa', '/home/dev/../../etc'),
+      DEV('sherpa', '/home/dev/./x'),
+      DEV('sherpa', '/..'),
+      DEV('sherpa', '/home/dev/%2e%2e'),
+      DEV('sherpa', '/home/dev/a%2Fb'),
+      DEV('sherpa', '/home/dev//x'),
+      DEV('sherpa').replace('/@fs', '/@fsx'),
+      DEV('sherpa').replace('/plugins/voice/', '/plugins/other/'),
+      DEV('sherpa').replace('/app/worker/', '/app/lib/worker/'),
+      `https://evil.test${DEV('sherpa')}`,
+      `${DEV('sherpa')}&x=1`,
+      DEV('sherpa').replace('/@fs/', '/@fs/%2e%2e/'),
+      '/src/worker/sherpa-worker.ts?worker_file&type=module',
+    ]) {
+      expect(isWorkerScriptUrl(url)).toBe(false);
+    }
+  });
+
+  it('refuses the dev server address outside development mode (a release)', () => {
+    delete process.env.DEV;
+    expect(isWorkerScriptUrl(DEV('sherpa'))).toBe(false);
+    expect(() => trustedWorkerUrl(DEV('sherpa'))).toThrow(TypeError);
+  });
+
+  it('accepts the Durian worker chunk the build emits, and nothing near it', () => {
+    expect(isWorkerScriptUrl('/assets/durian-worker-DonRcPBX.js')).toBe(true);
+    expect(isDurianWorkerScriptUrl('/assets/durian-worker-a_b-9.js')).toBe(true);
+    expect(isDurianWorkerScriptUrl('/assets/sherpa-worker-abc.js')).toBe(false);
+    for (const url of [
+      '/assets/durian-worker-.js',
+      '/assets/durian-worker-abc.js?x=1',
+      '/assets/durian-worker-abc.js#x',
+      'https://evil.test/assets/durian-worker-abc.js',
+      '//evil.test/assets/durian-worker-abc.js',
+      '/app/assets/durian-worker-abc.js',
+      '/assets/sub/durian-worker-abc.js',
+      '/assets/durian-worker-abc.mjs',
+      '/assets/durian-worker-a/b.js',
+      '/assets/durian-worker-abc.js\n',
+      '/assets/durian-worker.js',
+      '/src/hypermedia/durian-worker.ts?worker_file&type=module',
+    ]) {
+      expect(isWorkerScriptUrl(url)).toBe(false);
+    }
+  });
+
+  it("accepts the Durian worker's dev-server address under the dev flag, and nothing near it", () => {
+    expect(isWorkerScriptUrl(DEV_DURIAN())).toBe(true);
+    expect(isDurianWorkerScriptUrl(DEV_DURIAN())).toBe(true);
+    expect(isWorkerScriptUrl(DEV_DURIAN('/home/dev/Workspace/ferretry/.worktrees/vb16'))).toBe(false);
+    expect(() => trustedWorkerUrl(DEV_DURIAN('/home/dev/Workspace/ferretry/.worktrees/vb16'))).toThrow(TypeError);
+    expect(trustedWorkerUrl(DEV_DURIAN())).toBe(DEV_DURIAN());
+    for (const url of [
+      DEV_DURIAN('/home/dev/../../etc'),
+      DEV_DURIAN('/home/dev//x'),
+      DEV_DURIAN('/home/dev/%2e%2e'),
+      DEV_DURIAN().replace('/@fs', '/@fsx'),
+      DEV_DURIAN().replace('/plugins/conversation/', '/plugins/other/'),
+      DEV_DURIAN().replace('/app/hypermedia/', '/app/lib/'),
+      DEV_DURIAN().replace('durian-worker.ts', 'other-worker.ts'),
+      `https://evil.test${DEV_DURIAN()}`,
+      `${DEV_DURIAN()}&x=1`,
+      DEV_DURIAN().replace('?worker_file&type=module', ''),
+    ]) {
+      expect(isWorkerScriptUrl(url)).toBe(false);
+    }
+  });
+
+  it('refuses the Durian worker dev address when the dev flag is off', () => {
+    delete process.env.DEV;
+    expect(isWorkerScriptUrl(DEV_DURIAN())).toBe(false);
+    expect(() => trustedWorkerUrl(DEV_DURIAN())).toThrow(TypeError);
+  });
+
+  it('accepts the Google transcriber worker the build emits, and its dev-server address', () => {
+    expect(isWorkerScriptUrl('/assets/google-worker-BTR2B3u1.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('google'))).toBe(true);
+    for (const url of [
+      '/assets/google-worker-.js',
+      '/assets/google-worker-abc.js?x=1',
+      'https://evil.test/assets/google-worker-abc.js',
+      '/assets/google-abc.js',
+      DEV('google').replace('?worker_file&type=module', ''),
+    ]) {
+      expect(isWorkerScriptUrl(url)).toBe(false);
+    }
+  });
+
+  it('refuses the speech workers this build no longer emits', () => {
+    for (const removed of ['parakeet', 'vosk', 'whisper']) {
+      expect(isWorkerScriptUrl(`/assets/${removed}-worker-DonRcPBX.js`)).toBe(false);
+      expect(isWorkerScriptUrl(DEV(removed))).toBe(false);
+    }
+  });
+
+  it('accepts the Opus speech-stream worker the build emits (V-2), and its dev-server address', () => {
+    expect(isWorkerScriptUrl('/assets/opus-worker-Bq2x9Lk_.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('opus'))).toBe(true);
+    for (const url of [
+      '/assets/opus-worker-.js',
+      '/assets/opus-worker-abc.js?x=1',
+      'https://evil.test/assets/opus-worker-abc.js',
+      '/assets/opus-abc.js',
+      DEV('opus').replace('?worker_file&type=module', ''),
     ]) {
       expect(isWorkerScriptUrl(url)).toBe(false);
     }

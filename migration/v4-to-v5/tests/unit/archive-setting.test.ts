@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { ARCHIVE_MAX_HOURS, ArchiveConfigFile, ArchiveSettingsSchema } from '@ferretry/core-ferrets/contract';
+import { RETENTION_MAX_HOURS, RetentionConfigFile, RetentionYamlSchema } from '@ferretry/kernel/contract';
 import { ARCHIVE_CONFIG, archiveSettingStep } from '../../src/steps/archive-setting.ts';
 import type { HostFacts } from '../../src/steps/index.ts';
 import { parseArchiveAfter, plistEnvironmentValue, systemdEnvironmentWords } from '../../src/v4/archive-after.ts';
@@ -38,19 +38,19 @@ const plist = (extra = '', home = f.from) =>
 
 const run = (env: Record<string, string | undefined> = {}, host: HostFacts | undefined = undefined) =>
   archiveSettingStep.run({ ...f.ctx(), host: host ?? { homeDirectory: user, env } });
-const archive = async (): Promise<unknown> => parse(await readFile(join(f.to, 'config', 'archive.yaml'), 'utf8'));
+const archive = async (): Promise<unknown> => parse(await readFile(join(f.to, 'config', 'retention.yaml'), 'utf8'));
 const written = () =>
-  stat(join(f.to, 'config', 'archive.yaml')).then(
+  stat(join(f.to, 'config', 'retention.yaml')).then(
     () => true,
     () => false,
   );
 
-test('a value in the documented systemd drop-in is carried to archive.yaml afterHours', async () => {
+test('a value in the documented systemd drop-in is carried to retention.yaml kinds.ferret.archiveAfter', async () => {
   await put(`${UNIT_DIR}/fyd.service`, unit());
   await put(`${UNIT_DIR}/fyd.service.d/archive.conf`, `[Service]\nEnvironment="${VARIABLE}=24"\n`);
   const report = await run();
   expect(report.status).toBe('converted');
-  expect(await archive()).toEqual({ afterHours: 24 });
+  expect(await archive()).toEqual({ format: 1, kinds: { ferret: { archiveAfter: '24h' } } });
   expect(report.kept[0]?.what).toContain('24 h');
   expect(report.kept[0]?.what).toContain('fyd.service.d/archive.conf');
 });
@@ -59,7 +59,7 @@ test('a value in the launchd plist EnvironmentVariables is carried', async () =>
   await put(PLIST, plist(`<key>${VARIABLE}</key>\n    <string>48</string>`));
   const report = await run();
   expect(report.status).toBe('converted');
-  expect(await archive()).toEqual({ afterHours: 48 });
+  expect(await archive()).toEqual({ format: 1, kinds: { ferret: { archiveAfter: '48h' } } });
   expect(report.kept[0]?.what).toContain('launchd plist');
 });
 
@@ -69,7 +69,7 @@ test('an invalid value writes nothing and says so, so the default stays off', as
     const report = await run();
     expect(report.status).toBe('converted');
     expect(report.kept).toEqual([]);
-    expect(report.note).toContain('archive.yaml not written');
+    expect(report.note).toContain('retention.yaml not written');
     expect(report.note).toContain('refuses');
     // The bad value itself is never echoed.
     expect(report.note).not.toContain(`=${bad}`);
@@ -101,13 +101,13 @@ test('order: a later drop-in beats an earlier one, drop-ins beat the unit, the s
   await put(`${UNIT_DIR}/fyd.service.d/20-b.conf`, `[Service]\nEnvironment="X=1" "${VARIABLE}=72"\n`);
   await put(PLIST, plist(`<key>${VARIABLE}</key><string>96</string>`));
   const report = await run({ [VARIABLE]: '120' });
-  expect(await archive()).toEqual({ afterHours: 72 });
+  expect(await archive()).toEqual({ format: 1, kinds: { ferret: { archiveAfter: '72h' } } });
   expect(report.kept[0]?.what).toContain('20-b.conf');
 });
 
 test('with no service definition the converter’s own environment is the fallback', async () => {
   const report = await run({ [VARIABLE]: ' 36 ' });
-  expect(await archive()).toEqual({ afterHours: 36 });
+  expect(await archive()).toEqual({ format: 1, kinds: { ferret: { archiveAfter: '36h' } } });
   expect(report.kept[0]?.what).toContain('environment');
 });
 
@@ -131,7 +131,7 @@ test('XDG_CONFIG_HOME moves where the unit is read from', async () => {
   await mkdir(join(xdg, 'systemd/user/fyd.service.d'), { recursive: true });
   await writeFile(join(xdg, 'systemd/user/fyd.service.d/archive.conf'), `[Service]\nEnvironment="${VARIABLE}=24"\n`);
   await run({}, { homeDirectory: user, configHome: xdg, env: {} });
-  expect(await archive()).toEqual({ afterHours: 24 });
+  expect(await archive()).toEqual({ format: 1, kinds: { ferret: { archiveAfter: '24h' } } });
 });
 
 test('a value v5 cannot hold (over a year) is not carried, and a dry run writes nothing', async () => {
@@ -173,21 +173,21 @@ test('the parse rule is v4’s own, and the readers handle the spellings systemd
   ).toBeUndefined();
 });
 
-test('the converter writes archive.yaml with the reader’s own schema, and what it writes parses with it', async () => {
-  // One fact, one owner: the step's target IS Ferrets' ArchiveConfigFile, never a restatement of it.
+test('the converter writes retention.yaml with the reader’s own schema, and what it writes parses with it', async () => {
+  // One fact, one owner: the step's target IS Ferrets' RetentionConfigFile, never a restatement of it.
   expect(ARCHIVE_CONFIG.shape).toBe('file');
-  expect(ARCHIVE_CONFIG.shape === 'file' ? ARCHIVE_CONFIG.file : undefined).toBe(ArchiveConfigFile.file);
-  expect(ARCHIVE_CONFIG.schema).toBe(ArchiveConfigFile.schema);
-  for (const hours of ['1', '24', String(ARCHIVE_MAX_HOURS)]) {
+  expect(ARCHIVE_CONFIG.shape === 'file' ? ARCHIVE_CONFIG.file : undefined).toBe(RetentionConfigFile.file);
+  expect(ARCHIVE_CONFIG.schema).toBe(RetentionConfigFile.schema);
+  for (const hours of ['1', '24', String(RETENTION_MAX_HOURS)]) {
     await f.clean();
     f = await fixture();
     user = join(f.root, 'user');
     await put(`${UNIT_DIR}/fyd.service`, unit());
     await put(`${UNIT_DIR}/fyd.service.d/archive.conf`, `[Service]\nEnvironment="${VARIABLE}=${hours}"\n`);
     expect((await run()).status).toBe('converted');
-    const read = ArchiveSettingsSchema.safeParse(await archive());
+    const read = RetentionYamlSchema.safeParse(await archive());
     expect(read.success).toBe(true);
-    expect(read.data).toEqual({ afterHours: Number(hours) });
+    expect(read.data).toEqual({ format: 1, kinds: { ferret: { archiveAfter: `${hours}h` } } });
   }
   // One past the reader's bound is not carried at all: nothing the reader would refuse is ever written.
   await f.clean();
@@ -196,7 +196,7 @@ test('the converter writes archive.yaml with the reader’s own schema, and what
   await put(`${UNIT_DIR}/fyd.service`, unit());
   await put(
     `${UNIT_DIR}/fyd.service.d/archive.conf`,
-    `[Service]\nEnvironment="${VARIABLE}=${String(ARCHIVE_MAX_HOURS + 1)}"\n`,
+    `[Service]\nEnvironment="${VARIABLE}=${String(RETENTION_MAX_HOURS + 1)}"\n`,
   );
   await run();
   expect(await written()).toBe(false);

@@ -1,3 +1,5 @@
+import type { GitReadMetadata } from '@ferretry/kernel/contract';
+
 /**
  * A directory a child is to be started in, held OPEN rather than named.
  *
@@ -30,6 +32,7 @@ export type GitWorkingDirectory = string | PinnedWorkingDirectory;
 interface PinnedWorktreeDirectory {
   /** Realpath of the object that was actually opened, for identity comparison only. */
   readonly rootReal: string;
+  readonly identity?: string;
   /** The held object in the form the Git runner can inherit. */
   readonly policyCwd: GitWorkingDirectory;
   close(): Promise<void>;
@@ -41,14 +44,18 @@ export interface WorktreeDirectoryPinner {
 }
 
 export interface GitInvocation {
+  readonly gitMetadata?: GitReadMetadata;
+  readonly signal?: AbortSignal;
   readonly args: readonly string[];
   /**
    * Working directory for the child.
    *
    * A caller reached from HTTP MUST pass a {@link PinnedWorkingDirectory} rather than a configured
    * pathname, for the reason spelled out there.
+   *
+   * ABSENT only for a read that names its repository with `--git-dir` and so needs no folder (the repository listing).
    */
-  readonly cwd: GitWorkingDirectory;
+  readonly cwd?: GitWorkingDirectory;
   readonly timeoutMs?: number;
   readonly maxStdoutBytes?: number;
   /** Bytes piped to stdin. Used by the commands that take a NUL-separated batch of paths that way. */
@@ -60,6 +67,11 @@ export interface GitInvocation {
    * defuse the magic itself — `./`-prefixing every path is how this repository does it.
    */
   readonly literalPathspecs?: boolean;
+  /**
+   * The command may see the owner's global Git config (`GIT_CONFIG_GLOBAL` is not closed). Only `git config --global
+   * --get core.excludesFile` asks for it: a read of one value that runs nothing (`contract/tree-git.ts`).
+   */
+  readonly readsGlobalConfig?: true;
 }
 
 export interface GitExecution {
@@ -79,6 +91,18 @@ export interface GitRunner {
 export type WorktreeFileType = 'directory' | 'file' | 'symlink' | 'other' | 'missing';
 
 export interface WorktreeFileSystem {
+  directoryIdentity(target: string): Promise<string | undefined>;
+  quarantineRename(
+    target: string,
+    quarantine: string,
+    expectedIdentity: string,
+    beforeRename?: () => Promise<void>,
+  ): Promise<void>;
+  removeTree(
+    target: string,
+    expectedIdentity: string,
+    beforeDelete?: () => Promise<void>,
+  ): Promise<'deleted' | 'already_missing'>;
   makeDirectory(target: string, mode: number): Promise<void>;
   realPath(target: string): Promise<string>;
   type(target: string): Promise<WorktreeFileType>;

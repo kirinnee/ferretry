@@ -41,7 +41,6 @@ import {
   type CloneSettingsAnalysis,
   type CloneSettingsInput,
   type CloneSettingsPlan,
-  controlsDocument,
   EMPTY_CLONE_SETTINGS_PLAN,
   planCloneSettings,
   reviewCloneSettings,
@@ -83,7 +82,12 @@ import {
 import { CloneRefusal } from '../account/clone-parts.ts';
 import { EMPTY_RUNTIME_IDS } from '../account/ids.ts';
 import type { FleetDocumentWrite, FleetModelApplyPlan } from '../provisioning.ts';
-import { configurationLanded, failedApplySentence } from './failed-apply.ts';
+import { notingLanded } from './apply-bracket.ts';
+import { type ApplyLedger, namingWhatLanded } from './apply-ledger.ts';
+import { configurationLanded, failedApplySentence, landedWithCommittedFleet } from './failed-apply.ts';
+import { importedPartLines, importSummary, type LeftOut, notImported, takeFolder } from './import-summary.ts';
+import { nothingToAdd, putConfigFile, writeConfigFiles, writeConfigOnly } from './setup-config-files.ts';
+import { reportLeft, writeVaultAndLogins } from './setup-vault-logins.ts';
 import {
   freeName,
   type HostHarnessScan,
@@ -91,18 +95,19 @@ import {
   type ImportPlan,
   type ImportRecord,
 } from '../account/import.ts';
-import { mergeImport, planImport } from '../account/import-plan.ts';
-import { HARNESS_DISPLAY_NAMES } from '../account/layering.ts';
+import { mergeImport, planImportRefusing, scansRefusing } from '../account/import-plan.ts';
 import { type ComponentWriter, handedText, withoutHookChanges } from '../account/owner-components.ts';
 import { parseImportRecord } from '../account/import-record.ts';
 import { composeOwned, handOver, type OwnedComponents, recordText, withoutHandedBodies } from './owner-hand-over.ts';
+import { displayNameOf, supportedKinds } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { type MaterialiseBodies, materialiseFleet } from '../account/materialise.ts';
-import { parseSettings, type SettingsObject } from '../settings.ts';
+import { parseSettings, settingsFormatOf, type SettingsObject } from '../settings.ts';
 import { skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
 import {
   CLONE_BUNDLE_KEYS_LIMIT,
   CLONE_REVIEW_STALE,
+  LIMITS_FILE,
   type CloneSettingsDoc,
   type CloneSettingsText,
   type AccountChange,
@@ -124,23 +129,23 @@ import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { ConfigText } from '../ports.ts';
 import { CREDENTIALS_DIRECTORY, harnessKey, harnessKind } from './foreign.ts';
-import type { ModelCatalogSources } from '../models/catalog.ts';
+import { type ModelCatalogSources, starterModelsOf } from '../models/catalog.ts';
 import { expandAssetPath } from '../paths.ts';
-import { ConfigWriteConflict, ConfigWriteInvalid, configFileWriteRefusal } from './ports.ts';
+import { configFileWriteRefusal } from './ports.ts';
+import { type LimitsReading, limitsWriteOf, readControls } from './clone-limits.ts';
 import {
   type AccountChangeExecutor,
   type AccountDocumentReading,
   budgetHoldsOf,
   type ExecutorCaller,
-  FleetCatalogFreshStepUpRequired,
   FleetCatalogRefusal,
   type FleetCatalogServiceDeps,
-  harnessCommandsOf,
 } from './catalog-service.ts';
-import { assertMayFileSecrets, fileSecrets, reusableSecrets, secretSentences, uniqueByName } from './setup-secrets.ts';
+import { harnessFactsOf } from './harness-facts.ts';
+import { assertMayFileSecrets, reusableSecrets, secretSentences, uniqueByName } from './setup-secrets.ts';
 import { type ToolInstallOutcome, type ToolInstallPreview, ToolInstallRefusal } from './tool-install.ts';
 import { toolOutcomeOnWire } from './tool-install-wire.ts';
-import { createLogins, importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
+import { importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
 
 // ── Refusals ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -158,6 +163,8 @@ interface UpdateAnalysis {
     readonly analysis: CloneSettingsAnalysis;
     /** The version of each file the comparison read: what the write is made against. */
     readonly etags: ReadonlyMap<CloneSettingsDoc, string>;
+    /** `limits.yaml` as the comparison read it, when the controls were sent: where the switches taken are written. */
+    readonly limits?: LimitsReading;
   };
 }
 
@@ -221,6 +228,7 @@ export type SetupCatalogDeps = Pick<
   | 'machineName'
   | 'credentials'
   | 'provisioner'
+  | 'configWriter'
   | 'layout'
   | 'mint'
   | 'now'
@@ -232,6 +240,7 @@ export type SetupCatalogDeps = Pick<
   | 'loginStores'
   | 'loginChanges'
   | 'budgetHolds'
+  | 'kits'
 >;
 
 export interface FleetSetupServiceDeps {
@@ -241,6 +250,8 @@ export interface FleetSetupServiceDeps {
   /** The tool installer (`tool-install.ts`): its plans, and an install a person asked for. */
   readonly tools: {
     plans(harnesses: readonly HarnessKind[]): readonly ToolInstallPreview[];
+    /** Look every tool up again now, past the lookup cache: an explicit "Check again" must not be told a stale answer. */
+    refresh?(): Promise<void>;
     install(
       request: ToolInstallRequest,
       governance: CallerGovernance | undefined,
@@ -315,8 +326,7 @@ const IMPORT_RECORD_FILE = 'setup/import.json';
 const CLONE_BUNDLE_MAX_BYTES = 384 * 1024;
 
 const DOCUMENT_MODE = 0o600;
-const HARNESSES: readonly HarnessKind[] = ['claude', 'codex'];
-const SETTINGS_FORMAT = { claude: 'json', codex: 'toml' } as const satisfies Record<HarnessKind, 'json' | 'toml'>;
+const HARNESSES: readonly HarnessKind[] = supportedKinds();
 
 type SetupChange = Extract<AccountChange, { kind: 'setup.import' }>;
 type CloneChange = Extract<AccountChange, { kind: 'clone.import' }>;
@@ -351,6 +361,7 @@ interface Composed extends LoginEnvPlan {
   readonly configWrites?: readonly ConfigWrite[];
   /** The imported components another plugin owns, handed to their owners at the apply (`owner-hand-over.ts`). */
   readonly owners?: OwnedComponents;
+  readonly skillsOnly?: true;
 }
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
@@ -363,13 +374,16 @@ export class FleetSetupService {
   // ── Scan ───────────────────────────────────────────────────────────────────────────────────────
 
   /** `GET /v1/fleet/setup/scan`: what the first run and Import again would find. No value of anything. */
-  async scan(): Promise<SetupScan> {
+  async scan(options: { readonly fresh?: boolean } = {}): Promise<SetupScan> {
+    if (options.fresh === true) await this.deps.tools.refresh?.();
     const catalog = this.deps.catalog;
     const reading = await this.#read();
-    const scans = await this.#scans();
-    const plan = planImport(scans, {
+    const refuse = (m: string) => new FleetSetupRefusal('fleet_setup_refused', m);
+    const plan = planImportRefusing(refuse, await this.#scans(refuse), {
+      kits: catalog.kits?.(),
       ...(reading.format === 'none' ? {} : { existing: reading.model }),
       ...(await this.#recordOption()),
+      starters: starterModelsOf(await this.deps.catalog.modelCatalogs?.()),
       digest: text => this.deps.digest(text),
     });
     return {
@@ -403,7 +417,7 @@ export class FleetSetupService {
 
   #tools(): SetupTool[] {
     return this.deps.tools.plans(HARNESSES).map(preview => {
-      const label = HARNESS_DISPLAY_NAMES[preview.harness];
+      const label = displayNameOf(preview.harness);
       if (preview.installed) return { harness: harnessKey(preview.harness), label, installed: true };
       const plan = preview.plan;
       return {
@@ -412,7 +426,7 @@ export class FleetSetupService {
         installed: false,
         install:
           plan.kind === 'runnable'
-            ? { kind: 'runnable', command: plan.command }
+            ? { kind: 'runnable', command: plan.command, ...(plan.pinned === true ? { pinned: true as const } : {}) }
             : { kind: 'no-package-manager', reason: plan.reason, manualCommand: plan.manualCommand },
       };
     });
@@ -587,49 +601,56 @@ export class FleetSetupService {
   }
 
   async #execute(change: object, composed: Composed, caller?: ExecutorCaller): Promise<string> {
+    return await namingWhatLanded(composed, (landed, ledger) =>
+      this.#carryOut(change, composed, landed, ledger, caller),
+    );
+  }
+
+  async #carryOut(
+    change: object,
+    composed: Composed,
+    landed: string[],
+    ledger: ApplyLedger,
+    caller?: ExecutorCaller,
+  ): Promise<string> {
     if (this.#described.get(change) !== composed.fingerprint) {
       throw new FleetCatalogRefusal(
         'fleet_change_stale',
         'what this would add changed on this machine after it was previewed; review it again',
       );
     }
-    // The Vault is written first: the caller's right to write it is settled before the first write.
-    assertMayFileSecrets(composed.secrets, caller, 'apply');
-    await fileSecrets((name, value) => this.deps.secrets.put(name, value), composed.secrets);
-    await createLogins(this.deps.catalog, composed);
-    // Settings files go first, each through the owner's door and against the version it was compared with. The
-    // record rides the batch after them, so it can only claim less than landed, never more. A write that loosens
-    // is held unless the caller is at this machine (`governed: false`); a remote caller confirms it as for any
-    // other held edit.
+    await writeVaultAndLogins(
+      { put: (name, value) => this.deps.secrets.put(name, value), catalog: this.deps.catalog },
+      composed,
+      caller,
+      ledger,
+    );
+    // Settings files go first, each through the owner's door against the version it was compared with; the record rides
+    // the batch after them (it can only claim less than landed). A write that loosens is held unless the caller is at
+    // this machine (`governed: false`); a remote caller confirms it as for any other held edit.
     const mayLoosen = caller?.governance?.governed === false;
-    let held = 0;
-    // The settings files that really landed (a held one did not): a later failure must say they are on disk.
-    const landed: string[] = [];
     // The imported components another plugin owns go to that plugin, each on its own: NOT all-or-none across owners.
     const handed = await handOver({
-      writer: this.deps.components,
+      writer: notingLanded(this.deps.components, landed),
       owners: composed.owners,
       applied: { model: composed.model, documents: composed.documents },
       secretValues: composed.secrets.map(secret => secret.value),
+      live: () => caller?.live?.(),
       // The fleet is built from what the owners report in effect after they wrote, not from the import's own model.
       inEffect: async () => (await this.#read()).model,
     });
-    landed.push(...handed.landed);
+    reportLeft(caller, handed.held, handed.refused);
     const { model, documents } = handed.applied;
-    for (const write of composed.configWrites ?? []) {
-      try {
-        const waiting = await this.#writeConfigFile(write, mayLoosen);
-        held += waiting;
-        if (waiting === 0) landed.push(write.path);
-      } catch (error) {
-        if (landed.length > 0 && error instanceof FleetCatalogRefusal) {
-          throw new FleetCatalogRefusal(error.code, `${error.message}; ${configurationLanded(landed)}`);
-        }
-        throw error;
-      }
-    }
-    await this.#applyModel(model, documents, landed);
-    const envSentences = await importLoginEnvs(this.deps.loginEnvImport, composed, caller);
+    const held = await writeConfigFiles(
+      composed.configWrites ?? [],
+      write => putConfigFile(write, mayLoosen),
+      caller,
+      landed,
+    );
+    if (composed.skillsOnly === true) await writeConfigOnly(this.deps, this.#recordPath(), documents, caller);
+    else await this.#applyModel(model, documents, landed, ledger, () => caller?.live?.());
+    ledger.fleet();
+    const envSentences = await importLoginEnvs(this.deps.loginEnvImport, composed, caller, ledger);
     const sentences = [
       composed.summary,
       ...secretSentences(
@@ -639,30 +660,10 @@ export class FleetSetupService {
       ...handed.sentences,
       ...envSentences,
     ];
+    reportLeft(caller, held, 0);
     if (held > 0)
       sentences.push(`${plural(held, 'settings file')} held until you confirm ${held === 1 ? 'it' : 'them'}.`);
     return sentences.join(' ');
-  }
-
-  /** One settings file through `PUT /v1/config/file`'s semantics. Answers 1 when the write was held. */
-  async #writeConfigFile(write: ConfigWrite, mayLoosen: boolean): Promise<number> {
-    try {
-      return (await write.put(write.path, write.text, write.etag, mayLoosen)).outcome === 'pending' ? 1 : 0;
-    } catch (error) {
-      if (error instanceof ConfigWriteConflict) {
-        throw new FleetCatalogRefusal(
-          'fleet_change_stale',
-          `${write.path} changed on this machine after it was reviewed; review it again`,
-        );
-      }
-      if (error instanceof ConfigWriteInvalid) {
-        throw new FleetCatalogRefusal(
-          'fleet_change_refused',
-          `${write.path} would not check on this machine, so it was not written: ${errorMessage(error)}`,
-        );
-      }
-      throw error;
-    }
   }
 
   // ── Import ─────────────────────────────────────────────────────────────────────────────────────
@@ -671,7 +672,8 @@ export class FleetSetupService {
     const catalog = this.deps.catalog;
     const reading = await this.#read();
     const existing = reading.format === 'none' ? undefined : reading.model;
-    const scans = await this.#scans();
+    const refuse = (sentence: string) => new FleetCatalogRefusal('fleet_change_refused', sentence);
+    const scans = await this.#scans(refuse);
     const installed = scans.filter(scan => scan.command !== undefined).map(scan => scan.harness);
     let existingSecrets: readonly string[];
     try {
@@ -683,10 +685,13 @@ export class FleetSetupService {
       );
     }
     const planning = {
+      kits: catalog.kits?.(),
       ...(change.include === undefined ? {} : { include: change.include.map(harnessKind) }),
       ...(change.skip === undefined ? {} : { skip: change.skip }),
+      ...(change.only === undefined ? {} : { only: change.only }),
       ...(existing === undefined ? {} : { existing }),
       ...(await this.#recordOption()),
+      starters: starterModelsOf(await this.deps.catalog.modelCatalogs?.()),
       existingSecrets,
       addDuplicates: change.addDuplicates === true ? installed : [],
       tickedEnv: tickedEnvOf(change),
@@ -694,29 +699,27 @@ export class FleetSetupService {
     } satisfies ImportOptions;
     // A retry after a failed apply: a key an earlier import filed with this very value is used again, not filed as `NAME_2`.
     // The keys of the updates the person accepted are filed by the apply too, so they are asked about as well.
-    const probe = planImport(scans, { ...planning, existingSecrets: [] });
-    const accepting = new Set<string>(change.acceptedUpdates ?? []);
+    const probe = planImportRefusing(refuse, scans, { ...planning, existingSecrets: [] });
+    const accepted = change.acceptedUpdates ?? [];
     const probed = uniqueByName([
       ...probe.secrets,
-      ...probe.updates.filter(update => accepting.has(update.reference)).flatMap(update => update.secrets),
+      ...probe.updates.filter(update => accepted.includes(update.reference)).flatMap(update => update.secrets),
     ]);
     const reusableSecretsHeld = await reusableSecrets(
       probed,
       existingSecrets,
       this.deps.secrets.filedSame?.bind(this.deps.secrets),
     );
-    const raw = planImport(scans, { ...planning, reusableSecrets: reusableSecretsHeld });
+    const raw = planImportRefusing(refuse, scans, { ...planning, reusableSecrets: reusableSecretsHeld });
     // The wire keys the names by the Ferrets harness key; the library keys them by its own word.
-    const given = change.names;
     const plan = this.#named(
       raw,
       {
-        ...(given?.['claude-code'] === undefined ? {} : { claude: given['claude-code'] }),
-        ...(given?.codex === undefined ? {} : { codex: given.codex }),
+        ...(change.names?.['claude-code'] === undefined ? {} : { claude: change.names['claude-code'] }),
+        ...(change.names?.codex === undefined ? {} : { codex: change.names.codex }),
       },
       reading.model,
     );
-    const accepted = change.acceptedUpdates ?? [];
     const offered = new Set(plan.updates.map(update => update.reference));
     const unknown = accepted.filter(reference => !offered.has(reference as LayerReferenceText));
     if (unknown.length > 0) {
@@ -734,14 +737,11 @@ export class FleetSetupService {
       Object.keys(plan.runtimes).length +
       updates.length;
     if (adds === 0) {
-      throw new FleetCatalogRefusal(
-        'fleet_change_refused',
-        existing === undefined ? 'Nothing was found to import.' : 'Nothing new to import.',
-      );
+      throw new FleetCatalogRefusal('fleet_change_refused', nothingToAdd(existing, change.only, plan.notes));
     }
     let model: AccountModel;
     try {
-      model = mergeImport(existing, plan, touched);
+      model = mergeImport(existing, plan, touched, catalog.kits?.());
     } catch (error) {
       throw new FleetCatalogRefusal(
         'fleet_change_refused',
@@ -751,6 +751,7 @@ export class FleetSetupService {
     // No hook is imported: a second guard behind the planner, so a hooks component never reaches a file or a profile.
     model = withoutHookChanges(reading.model, model);
     const assets: CloneFile[] = [];
+    const leftOut: LeftOut[] = [];
     for (const file of [...plan.files, ...updates.flatMap(update => update.files)]) {
       if (file.path.startsWith('components/hooks/')) continue;
       if (file.kind === 'write') {
@@ -758,7 +759,7 @@ export class FleetSetupService {
         continue;
       }
       const folder = await this.deps.readFolder(file.from);
-      for (const entry of folder.files) assets.push({ path: `${file.path}/${entry.path}`, content: entry.content });
+      leftOut.push(...takeFolder(folder, file.path, assets));
     }
     // The body a handed-over settings component was made from is never written under the fleet's assets.
     const written =
@@ -773,6 +774,8 @@ export class FleetSetupService {
       assetFiles: prefix => assets.filter(asset => asset.path.startsWith(prefix)),
       touched,
       ownedOf: reference => plan.record.components[reference]?.owned ?? [],
+      etagsOf: reference => plan.record.components[reference]?.etags ?? {},
+      ...(this.deps.catalog.kits === undefined ? {} : { kits: this.deps.catalog.kits() }),
       documents: async (next, outcome) =>
         await this.#documents(reading, next, written, [
           { path: this.#recordPath(), content: recordText(plan, updates, outcome) },
@@ -788,7 +791,7 @@ export class FleetSetupService {
       ...Object.entries(plan.credentials).map(([id, credential]) =>
         credential.store === 'host'
           ? `Login ${id}: shared with ${credential.harness} in your terminal — signing out in one signs out both.`
-          : `Login ${id}: a new ${HARNESS_DISPLAY_NAMES[credential.harness]} login that needs sign-in.`,
+          : `Login ${id}: a new ${displayNameOf(credential.harness)} login that needs sign-in.`,
       ),
       ...(plan.components.length > 0 ? [`Adds ${plural(plan.components.length, 'part')} of your setup.`] : []),
       ...(handed.length === 0
@@ -797,13 +800,14 @@ export class FleetSetupService {
             `Hands ${plural(handed.length, 'part')} to the parts of Ferretry that own them (${handed.map(write => write.file).join(', ')}).`,
           ]),
       ...updates.map(update => `Updates ${update.reference} from its changed source.`),
-      ...Object.keys(plan.profiles).map(name => `Profile ${name}.`),
+      ...importedPartLines(plan, existing, change.only !== undefined),
       ...(runtimes.length > 0 ? [`Runtimes: ${runtimes.join(', ')}.`] : []),
       ...plan.notes.map(note => note.text),
       ...secretSentences(
         secrets.map(secret => secret.name),
         reused,
       ),
+      ...notImported(leftOut),
     ];
     return {
       model,
@@ -811,10 +815,7 @@ export class FleetSetupService {
       secrets,
       reused,
       lines,
-      summary:
-        runtimes.length > 0
-          ? `${catalog.machineName()} is ready · ${plural(runtimes.length, 'runtime')} created: ${runtimes.join(', ')}.`
-          : `Imported into ${catalog.machineName()}.`,
+      summary: importSummary(catalog.machineName(), plan, reading.model, leftOut),
       fingerprint: this.#fingerprint(
         documents,
         planned.map(secret => this.deps.digest(`${secret.name}\n${secret.value}`)),
@@ -823,6 +824,7 @@ export class FleetSetupService {
         [...handed.map(write => this.deps.digest(handedText(write))), ...loginEnv.digests],
       ),
       ...(owners === undefined ? {} : { owners }),
+      ...(change.only === undefined ? {} : { skillsOnly: true as const }),
       ...loginEnv.fields,
     };
   }
@@ -853,7 +855,7 @@ export class FleetSetupService {
           `${wanted} is already a runtime on ${this.deps.catalog.machineName()}. Use ${freeName(wanted, taken)}?`,
         );
       }
-      runtimes[wanted] = runtime;
+      runtimes[wanted] = { ...runtime, namedByOwner: true };
     }
     return { ...plan, runtimes };
   }
@@ -1081,18 +1083,16 @@ export class FleetSetupService {
   ): Promise<NonNullable<UpdateAnalysis['settings']>> {
     const inputs: CloneSettingsInput[] = [];
     const etags = new Map<CloneSettingsDoc, string>();
+    let limits: LimitsReading | undefined;
     let effective: Awaited<ReturnType<CloneConfigFiles['effective']>> | undefined;
     for (const document of sent) {
+      const files = this.deps.configFiles;
       if (document.path === 'controls') {
-        inputs.push({
-          path: 'controls',
-          theirs: document.text,
-          mine: controlsDocument(model.machine),
-          mineExists: true,
-        });
+        const read = await readControls(files, model.machine);
+        limits = read.limits;
+        inputs.push({ path: 'controls', theirs: document.text, mine: read.mine, mineExists: true });
         continue;
       }
-      const files = this.deps.configFiles;
       if (files === undefined) {
         throw new CloneRefusal(`This machine cannot merge ${document.path} yet. Leave it out and copy the rest.`);
       }
@@ -1108,7 +1108,7 @@ export class FleetSetupService {
       });
     }
     const config = this.deps.configText;
-    return { analysis: analyseCloneSettings(inputs, base, config), etags };
+    return { analysis: analyseCloneSettings(inputs, base, config), etags, ...(limits === undefined ? {} : { limits }) };
   }
 
   /** Why this caller may not write a settings file, in words; none when it may (or, staging, only needs a passkey). */
@@ -1117,8 +1117,8 @@ export class FleetSetupService {
     path: CloneSettingsDoc,
     stage: 'describe' | 'apply',
   ): string | undefined {
-    // The controls are the machine's own settings: `fleet.configure`, which the change already demanded.
-    return path === 'controls' ? undefined : configFileWriteRefusal(governance, path, stage);
+    // The controls are the default runtime (`runtimes.yaml`) and `limits.yaml`'s switches: both the fleet's.
+    return configFileWriteRefusal(governance, path === 'controls' ? LIMITS_FILE : path, stage);
   }
 
   /** The documents this machine's own items own, as the export would carry them: what an update compares against. */
@@ -1179,7 +1179,7 @@ export class FleetSetupService {
       }
       throw error;
     }
-    // The controls taken are a smaller `machine.settings` change: only those fields, in the same batch.
+    // The default runtime taken is a smaller `machine.settings` change: only that field, in the same batch.
     let nextModel = plan.model;
     const controls = settingsPlan.controls;
     if (controls !== undefined) {
@@ -1193,31 +1193,27 @@ export class FleetSetupService {
           `Taking those controls would leave ${found.machine} with a setup it cannot read: ${first}. Nothing was changed.`,
         );
       }
-      // Turning what agents may control back ON needs a passkey proved for it from a remote device, and never
-      // a ferret: the rule `machine.settings` applies (docs/grants.md). Describing writes nothing, so it only says so.
-      if (stage === 'apply' && controls.widensAgentControl) {
-        if (caller?.agent === true) {
-          throw new ApiError(
-            403,
-            'a ferret cannot widen what ferrets may drive on this machine; the owner does',
-            'owner_only',
-          );
-        }
-        if (caller?.governance === undefined) {
-          throw new FleetCatalogRefusal(
-            'fleet_change_refused',
-            'this daemon cannot say whether this caller may widen what agents may control, so nothing was changed',
-          );
-        }
-        // CLAIMED before any file or the model is written, never read off the snapshot and spent after.
-        if (caller.governance.governed && !caller.claim()) throw new FleetCatalogFreshStepUpRequired();
+      // Turning what agents may control back ON is never a ferret's act: the rule `limits.yaml` applies (docs/grants.md).
+      if (stage === 'apply' && controls.widensAgentControl && caller?.agent === true) {
+        throw new ApiError(
+          403,
+          'a ferret cannot widen what ferrets may drive on this machine; the owner does',
+          'owner_only',
+        );
       }
     }
     const configWrites: ConfigWrite[] = [];
     const settingsFiles = this.deps.configFiles;
-    for (const file of settingsPlan.files) {
-      const etag = found.settings?.etags.get(file.path);
-      // A file with an etag was read through the port, so the port is there; the controls have neither.
+    // The switches taken are `limits.yaml`'s: edited as text (its comments and other keys stay) and written through the
+    // config door like any settings file, so a widening is held for the owner by that file's own rule.
+    const limitsWrite = limitsWriteOf(found.settings?.limits, controls?.taken.agentControl, found.machine);
+    const writes = [
+      ...settingsPlan.files.map(file => ({ ...file, etag: found.settings?.etags.get(file.path) })),
+      ...(limitsWrite === undefined ? [] : [limitsWrite]),
+    ];
+    for (const file of writes) {
+      const { etag } = file;
+      // A file with an etag was read through the port, so the port is there.
       if (etag === undefined || settingsFiles === undefined) continue;
       const issues = await settingsFiles.validate(file.path, file.text);
       const broken = issues.filter(issue => issue.severity === 'error');
@@ -1345,7 +1341,6 @@ export class FleetSetupService {
     return record === undefined ? {} : { record };
   }
 
-  /** The configuration files, then the asset documents, then any document by absolute path — each with what it expects. */
   /**
    * Where a document an update removes lives, refused unless it is inside the asset tree and outside every
    * place a login keeps its sign-in: the credential store, the runtime homes and the harnesses' own homes.
@@ -1358,7 +1353,7 @@ export class FleetSetupService {
     const fenced = [
       `${layout.fleetDirectory.replace(/\/+$/u, '')}/${CREDENTIALS_DIRECTORY}`,
       layout.homesDirectory,
-      ...Object.values(layout.defaultHomeDirectories),
+      ...layout.defaultHomeDirectories,
     ];
     if (file.split('/').includes('..') || !inside(layout.assetsDirectory) || fenced.some(inside)) {
       throw new FleetCatalogRefusal(
@@ -1449,7 +1444,9 @@ export class FleetSetupService {
     }
     if (plan.controls?.widensAgentControl === true) {
       lines.push(
-        `It turns on something agents may control on ${machine}, which asks for a passkey from another device.`,
+        `It turns on something agents may control on ${machine}; ${LIMITS_FILE} is written but ${
+          heldHere ? 'held until you confirm it' : 'takes effect now, as you are at the machine'
+        }.`,
       );
     }
     return lines;
@@ -1471,7 +1468,9 @@ export class FleetSetupService {
   async #applyModel(
     model: AccountModel,
     documents: readonly FleetDocumentWrite[],
-    landed: readonly string[],
+    landed: string[],
+    ledger: ApplyLedger,
+    live?: () => void,
   ): Promise<void> {
     const { catalog } = this.deps;
     let plan: FleetModelApplyPlan;
@@ -1485,7 +1484,7 @@ export class FleetSetupService {
         bodies: await this.#bodies(model, documents),
         claudeStatusline: catalog.claudeStatusline,
         fyCommand: catalog.fyCommand,
-        harnessCommands: harnessCommandsOf(harness => catalog.locate(harness)),
+        ...harnessFactsOf(catalog),
         ...(catalog.hostCodexHome === undefined ? {} : { hostCodexHome: catalog.hostCodexHome }),
         acceptsAutoPermissionMode: catalog.acceptsAutoPermissionMode,
         // An import or a clone publishes the logins a budget holds unavailable too, like every other publish.
@@ -1499,9 +1498,17 @@ export class FleetSetupService {
         landed.length === 0 ? errorMessage(error) : `${errorMessage(error)}; ${configurationLanded(landed)}`,
       );
     }
+    live?.(); // the model preparation above awaited: recheck the request right before the write
     try {
       await catalog.provisioner.apply(plan, documents);
     } catch (error) {
+      // A fleet that committed (its manifest is published) and only failed its history afterwards HAS landed, with
+      // the configuration files the adapter wrote first: the ledger says so.
+      const committed = landedWithCommittedFleet(error);
+      if (committed !== undefined) {
+        ledger.fleet();
+        landed.push(...committed);
+      }
       throw new FleetCatalogRefusal('fleet_change_failed', failedApplySentence(error, landed));
     }
   }
@@ -1514,8 +1521,8 @@ export class FleetSetupService {
       const path = expandAssetPath(file, catalog.layout.userHome, catalog.layout.assetsDirectory);
       return overlay.get(path) ?? (await catalog.readAsset(path));
     };
-    const parsed = (body: string | undefined, format: 'json' | 'toml'): SettingsObject | undefined => {
-      if (body === undefined) return undefined;
+    const parsed = (body: string | undefined, format: 'json' | 'toml' | undefined): SettingsObject | undefined => {
+      if (body === undefined || format === undefined) return undefined;
       try {
         return parseSettings(body, format);
       } catch {
@@ -1540,7 +1547,7 @@ export class FleetSetupService {
         continue;
       }
       if (component.file === undefined) continue;
-      const body = parsed(await text(component.file), SETTINGS_FORMAT[component.harness]);
+      const body = parsed(await text(component.file), settingsFormatOf(catalog.kits?.(), component.harness));
       if (body !== undefined) settings[name] = body;
     }
     const hooks: Record<string, SettingsObject> = {};
@@ -1575,15 +1582,13 @@ export class FleetSetupService {
     }
   }
 
-  async #scans(): Promise<readonly HostHarnessScan[]> {
-    try {
-      return await this.deps.scan();
-    } catch (error) {
-      throw new FleetSetupRefusal(
+  #scans(refuse: (sentence: string) => Error): Promise<readonly HostHarnessScan[]> {
+    const unreadable = (error: unknown) =>
+      new FleetSetupRefusal(
         'fleet_setup_unreadable',
         `this machine's own Claude Code and Codex setup could not be read: ${errorMessage(error)}`,
       );
-    }
+    return scansRefusing(() => this.deps.scan(), refuse, unreadable);
   }
 }
 

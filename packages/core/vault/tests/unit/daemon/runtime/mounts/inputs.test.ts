@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
-import { deviceStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
+import { deviceStanding, ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import type { ApiResponse, CallContext } from '@ferretry/kernel/contract';
 import should from 'should';
 import { InputRequestError } from '../../../../../daemon/lib/inputs/errors.ts';
@@ -14,9 +14,8 @@ const DIGEST = 'b'.repeat(64);
 const LIST = 'GET /v1/input-requests';
 const SHOT = 'GET /v1/ferrets/:ferretId/input-requests/:requestId/shot';
 const DELIVER = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver';
-const QUARANTINES = 'GET /v1/ferrets/:ferretId/input-quarantines';
-const END = 'POST /v1/ferrets/:ferretId/input-quarantines/:key/end';
 const CANCEL = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel';
+const OBSERVE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/observe';
 
 type Params = Record<string, string>;
 
@@ -50,13 +49,12 @@ function serviceOf(over: Record<string, unknown> = {}): {
   service: InputRequestService;
   seen: Record<string, unknown[][]>;
 } {
-  const seen: Record<string, unknown[][]> = { list: [], deliver: [], cancel: [], end: [], quarantines: [], shot: [] };
+  const seen: Record<string, unknown[][]> = { list: [], deliver: [], cancel: [], shot: [] };
   const service = {
     list: async (caller: unknown, ferret: unknown) => {
       seen.list?.push([caller, ferret]);
       return [{ id: REQUEST_ID }];
     },
-    resealed: (request: unknown) => request,
     targetOf: () => ({ kind: 'terminal', key: 'dev' }),
     shot: (caller: unknown, ferret: string, id: string) => {
       seen.shot?.push([caller, ferret, id]);
@@ -66,11 +64,6 @@ function serviceOf(over: Record<string, unknown> = {}): {
       seen.deliver?.push([ferret, id, body, caller]);
       return { id, deliveryId: crypto.randomUUID(), state: 'delivered', submitted: true };
     },
-    quarantines: (caller: unknown, ferret: string) => {
-      seen.quarantines?.push([caller, ferret]);
-      return [];
-    },
-    endQuarantine: async (caller: unknown, ferret: string, key: string) => void seen.end?.push([caller, ferret, key]),
     cancel: async (ferret: string, id: string, caller: unknown) => {
       seen.cancel?.push([ferret, id, caller]);
       return { id, state: 'cancelled' };
@@ -107,7 +100,7 @@ describe('the input routes: who is asking', () => {
     ]);
   });
 
-  it('should list one ferret’s cards under its id, and re-seal the list again when the dispatcher sends it', async () => {
+  it('should list one ferret’s cards under its id', async () => {
     const { service, seen } = serviceOf();
     const response = await inputRequestRoutes(service)['GET /v1/ferrets/:ferretId/input-requests'](
       callOf(ownerStanding(), undefined),
@@ -115,9 +108,6 @@ describe('the input routes: who is asking', () => {
 
     should(seen.list?.[0]?.[1]).equal(FERRET);
     should(json(response)).eql({ requests: [{ id: REQUEST_ID }] });
-    should(JSON.parse((response as unknown as { late: () => ApiResponse }).late().body)).eql({
-      requests: [{ id: REQUEST_ID }],
-    });
   });
 
   it('should refuse a ferret id or request id in the path that is not usable, before the service is asked', async () => {
@@ -184,15 +174,13 @@ describe('the input routes: what the service says', () => {
     }
   });
 
-  it('should list and end the quarantines of a ferret for the owner, and cancel a card', async () => {
+  it('should cancel a card for the owner, and serve no quarantine routes (they are deleted)', async () => {
     const { service, seen } = serviceOf();
     const routes = inputRequestRoutes(service);
 
-    should(json(await routes[QUARANTINES](callOf(ownerStanding(), undefined)))).eql({ quarantines: [] });
-    should(json(await routes[END](callOf(ownerStanding(), undefined, { key: 'dev' })))).eql({ ended: true });
+    should(Object.keys(routes).filter(key => key.includes('quarantine'))).eql([]);
     should(json(await routes[CANCEL](callOf(ownerStanding(), {})))).eql({ id: REQUEST_ID, state: 'cancelled' });
 
-    should(seen.end?.[0]?.slice(1)).eql([FERRET, 'dev']);
     should(seen.cancel?.[0]?.slice(0, 2)).eql([FERRET, REQUEST_ID]);
   });
 });
@@ -312,5 +300,73 @@ describe('the input routes: a deliver that needs more than the route’s own per
     );
 
     should(spent).equal(0);
+  });
+});
+
+describe('the input routes: looking at a card’s target again', () => {
+  const allow: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
+
+  it('should hand the service the owner, answer the request it returns, and take no body', async () => {
+    const seen: unknown[][] = [];
+    const { service } = serviceOf({
+      reobserve: async (ferret: string, id: string, caller: unknown) => {
+        seen.push([ferret, id, caller]);
+        return { id, state: 'pending' };
+      },
+    });
+    const response = await inputRequestRoutes(service)[OBSERVE](callOf(ownerStanding(), undefined));
+
+    should(json(response)).eql({ id: REQUEST_ID, state: 'pending' });
+    should(seen).eql([[FERRET, REQUEST_ID, { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' }]]);
+  });
+
+  it('should refuse a ferret before the service is asked, in the owner-only words', async () => {
+    const { service } = serviceOf({
+      reobserve: async () => {
+        throw new Error('the service must not be asked');
+      },
+    });
+
+    const error = await refusal(inputRequestRoutes(service)[OBSERVE](callOf(ferretStanding('f-1' as never), {})));
+
+    should(error?.status).equal(403);
+  });
+
+  it('should carry the service’s refusal as its HTTP status', async () => {
+    const { service } = serviceOf({
+      reobserve: async () => {
+        throw new InputRequestError('gone', 'the request is already cancelled');
+      },
+    });
+
+    const error = await refusal(inputRequestRoutes(service)[OBSERVE](callOf(ownerStanding(), {})));
+
+    should([error?.status, error?.code]).eql([410, 'gone']);
+  });
+
+  it('should need the browser permission to look at a page, and not to look at a terminal', async () => {
+    const asked: string[] = [];
+    const reobserve = async (_ferret: string, id: string) => {
+      asked.push(id);
+      return { id, state: 'pending' };
+    };
+    const deny: CallerGovernance['decide'] = demand =>
+      demand.capability === 'browser'
+        ? { allowed: false, refusal: 'step-up-required' }
+        : { allowed: true, refusal: 'granted' };
+    const spent = { fresh: 0 };
+
+    const page = serviceOf({ targetOf: () => ({ kind: 'page', key: 'app' }), reobserve }).service;
+    const refused = await inputRequestRoutes(page)[OBSERVE](callOf(governedDevice(deny, spent), {}));
+    const terminal = serviceOf({ reobserve }).service;
+    const allowed = await inputRequestRoutes(terminal)[OBSERVE](callOf(governedDevice(deny, spent), {}));
+    const pageAllowed = await inputRequestRoutes(page)[OBSERVE](callOf(governedDevice(allow, spent), {}));
+
+    should(refused.status).equal(403);
+    should(json(refused).demand).eql({ capability: 'browser', axis: 'use' });
+    should(allowed.status).equal(200);
+    should(pageAllowed.status).equal(200);
+    should(asked).eql([REQUEST_ID, REQUEST_ID]);
+    should(spent.fresh).equal(0);
   });
 });

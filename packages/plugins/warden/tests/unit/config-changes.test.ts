@@ -4,7 +4,7 @@
  * nothing by itself, and no sweep is armed here.
  */
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../support/asks.ts';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { WardenConfigChanged } from '../../contract/index.ts';
@@ -19,7 +19,7 @@ describe('warden.yaml changes are published', () => {
       kernel: fake.kernel,
       ferrets: new FakeFerrets(),
       conversation: fakeConversation(),
-      asks: new FakeAsks(),
+      asks: fakeAsks(),
       usage: () => undefined,
       board: () => undefined,
     });

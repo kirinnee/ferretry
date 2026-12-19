@@ -11,6 +11,7 @@ import type { DaemonList, PairedDaemon } from '@ferretry/app';
 import { createElement, useSyncExternalStore } from 'react';
 import type { CarrierPreferenceStore } from '../../lib/carrier-preference.ts';
 import { settingOf } from '../../lib/carrier-preference.ts';
+import { LinkModeStatus, type LinkModeStatusSource } from '../link-quality/link-mode-status.tsx';
 import { CarrierDropsCard, type CarrierDropsSource } from './carrier-drops-card.tsx';
 import { CarrierPreferenceSelector } from './carrier-preference-selector.tsx';
 
@@ -19,19 +20,26 @@ export interface DeviceConnectionPorts {
   readonly preferences: CarrierPreferenceStore;
   /** The sessions this browser lost; absent where nothing records them, which draws no card. */
   readonly drops?: CarrierDropsSource;
+  /** What this device's automatic slow-connection mode sees; absent where nothing measures the link, which draws no line. */
+  readonly linkMode?: LinkModeStatusSource;
   /** Whether this build can dial WebRTC at all. */
   readonly webrtc: boolean;
 }
 
 const machineName = (daemon: PairedDaemon): string => daemon.machine;
 
-export function DeviceConnectionPanel({ daemons, preferences, drops, webrtc }: DeviceConnectionPorts) {
+/** Whether the carrier set stored for this machine names a tunnel. */
+const publishesTunnel = (daemon: PairedDaemon): boolean =>
+  daemon.carriers.some(carrier => (carrier as { kind?: unknown } | null)?.kind === 'tunnel');
+
+export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, webrtc }: DeviceConnectionPorts) {
   const list = useSyncExternalStore(daemons.subscribe, daemons.snapshot, daemons.snapshot);
   const chosen = useSyncExternalStore(
     listener => preferences.subscribe(() => listener()),
     preferences.snapshot,
     preferences.snapshot,
   );
+  // With no machine paired there is nothing to reach and no link to measure: the section draws nothing.
   if (list.daemons.length === 0) return null;
   return (
     <section className="flex flex-col gap-3" aria-labelledby="device-connection-heading" data-device-connection="">
@@ -48,9 +56,11 @@ export function DeviceConnectionPanel({ daemons, preferences, drops, webrtc }: D
           value: settingOf(chosen[daemon.daemon]),
           onChange: value =>
             value === 'default' ? preferences.reset(daemon.daemon) : preferences.set(daemon.daemon, value),
-          availability: { webrtc },
+          // The set this device stores for the machine says whether a tunnel is published: with none, "Tunnel only" is greyed.
+          availability: { webrtc, tunnelPublished: publishesTunnel(daemon) },
         }),
       )}
+      {linkMode === undefined ? null : <LinkModeStatus source={linkMode} />}
       {drops === undefined
         ? null
         : list.daemons.map(daemon => (

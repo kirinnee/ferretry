@@ -33,12 +33,13 @@ import {
 import { type AstNode, type Check, type Finding, parseFile, runMain, walk } from '../gen/lib/check.ts';
 import {
   type ChangeRecord,
-  PARITY_CHANGES,
   TODAY_ROUTES,
+  isKeptRoute,
   isRestoredAct,
   isTightening,
   movedPairs,
-  readChanges,
+  readAllChanges,
+  withImplicitAdded,
 } from './descriptor-parity.ts';
 import { type JunitCase, inTier, junitCases, resultFiles } from './guarantees.ts';
 import { helperBinding, helperCallTitles } from './test-titles.ts';
@@ -152,7 +153,7 @@ function judge(was: DescriptorRow, now: DescriptorRow, recorded: boolean): Route
   const diffs = fieldDiffs(was, now);
   if (diffs.length === 0) return proven;
   if (!recorded) return { kind: 'unrecorded', text: `route changed with no record: ${showDiffs(diffs)}` };
-  const loose = diffs.filter(d => !isTightening(d, was, now) && !isRestoredAct(d, now));
+  const loose = diffs.filter(d => !isTightening(d, was, now) && !isRestoredAct(d, now) && !isKeptRoute(d, now));
   return loose.length === 0
     ? proven
     : { kind: 'loosened', text: `a recorded change is not a tightening: ${showDiffs(loose)}` };
@@ -444,9 +445,9 @@ export async function loadWorld(
   model: () => ReturnType<typeof import('../gen/registries.ts').buildModel>,
 ) {
   const today = (JSON.parse(readFileSync(join(root, TODAY_ROUTES), 'utf8')) as { rows: DescriptorRow[] }).rows;
-  const changesFile = join(root, PARITY_CHANGES);
-  const changes = existsSync(changesFile) ? readChanges(readFileSync(changesFile, 'utf8')) : new Map();
-  const next = (await model()).loaded.flatMap(s => rowsOf(s.manifest));
+  const packages = (await model()).loaded.map(s => ({ pkg: s.pkg.rel, rows: rowsOf(s.manifest) }));
+  const changes = withImplicitAdded(readAllChanges(root), today, packages);
+  const next = packages.flatMap(p => p.rows);
   return routeWorld(today, next, changes);
 }
 

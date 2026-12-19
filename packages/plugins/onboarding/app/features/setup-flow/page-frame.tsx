@@ -7,13 +7,21 @@
  *      and the page never show together, so nothing pops in;
  *   2. after STEP_SILENCE_MS of silence the cover adds "Skip this step": a page that never answers never blocks;
  *   3. `busy(label)` locks the whole footer (Next, Back, Later) and says what is happening; `done()` is recorded once;
- *   4. a step that does not declare `stepHost` is a LEGACY page (it never calls `ready()`): it is drawn with no cover, Next
+ *   4. (r11 O1, B5-9) the cover draws NOTHING for its first ONBOARDING_WAIT_MS (120 ms): it keeps the page's height and then shows the
+ *      loader, so a page that answers inside that beat never flashes one; once the loader is up it stays for its minimum
+ *      (fade + min, r11-1b G6), so an answer a few frames later does not blink it, and the page is drawn after it goes;
+ *   5. (r11 O1) a page that registered `commit` is SAVED by Next (contract rule 8): the footer is busy 'Saving…', and a save that
+ *      rejects (or throws while it is being prepared) keeps the page, shows the error in the footer line, where it stays on screen
+ *      with Next, and leaves Next ready to run it again;
+ *   6. a step that does not declare `stepHost` is a LEGACY page (it never calls `ready()`): it is drawn with no cover, Next
  *      enabled and done recorded on Next, so a page not yet written against StepHost is never trapped behind a cover.
- * Next, Back and Later are the shell's and live in the frame's footer row (Back · Later · Next), so every page has the same footer.
+ * Back and Later are the shell's and live in the step bar (‹ Back at the start, one quiet *Finish later* at the end), never in the
+ * footer; the footer holds ONE primary: Next, or - when the page registered its own act (`act`, contract rule 10) - that act in Next's
+ * place, with the page's one quiet action beside it. So every page has the same bar and the same footer.
  */
 import { PanelSlot, StepPageFrame, useSlotPanels } from '@ferretry/app';
-import { Badge, Button, Loading, useMotionAllowed } from '@ferretry/app/ui';
-import type { StepHost } from '@ferretry/kernel/contract';
+import { Badge, Button, Loading, useHeldLoading, useMotionAllowed } from '@ferretry/app/ui';
+import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
@@ -29,6 +37,8 @@ export interface FlowPageProps {
   readonly direction: 'forward' | 'back';
   readonly canBack: boolean;
   readonly segment: () => StepHost['segment'];
+  /** The AI tools ticked on "Which AI tools" in this run (`StepHost.picked`); absent until that page was answered. */
+  readonly picked?: () => readonly string[] | undefined;
   readonly remember: StepHost['remember'];
   readonly onDone: () => void;
   readonly onSkip: (why: 'not-needed' | 'already-set') => void;
@@ -36,6 +46,10 @@ export interface FlowPageProps {
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly onLater: () => void;
+  /** The words on the footer's Later button when the page has better ones ("Skip for now" on project setup); default "Later". */
+  readonly laterLabel?: string;
+  /** Called once when this visit has truly drawn its own content (the page said `ready()` or put up a `busy` label). */
+  readonly onShown?: () => void;
   /** The answers the machine did not take, and the way to try again. */
   readonly unsaved?: { readonly count: number; readonly retry: () => void } | undefined;
   /** Test seam: how long a page may stay silent. */
@@ -45,6 +59,13 @@ export interface FlowPageProps {
   /** What draws the page. The default is the plugin's own panel in the `onboarding.step` slot; a scene or test hands its own. */
   readonly render?: (host: StepHost) => ReactNode;
 }
+
+/**
+ * Every wait in the setup shows its spinner and its words this soon (B5-9: "still no loading indicator", with the 300 ms the app
+ * uses elsewhere). A wait that answers inside it still paints nothing, so a fast page does not flash a loader. Under 150 ms.
+ */
+export const ONBOARDING_WAIT_MS = 120;
+const COVER_DELAY_MS = ONBOARDING_WAIT_MS;
 
 /** The default report: a console warning, development builds only. */
 const devReport = (message: string): void => {
@@ -87,7 +108,28 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   // A legacy page (no `stepHost`) never says it is ready, so it starts ready and has no cover.
   const [ready, setReady] = useState(!step.stepHost);
   const [busy, setBusy] = useState<string | null>(null);
+  // The page said its own button is the way on (`holdNext`): the footer draws no Next until it says otherwise.
+  const [held, setHeld] = useState(false);
+  // The page's own act is the footer's primary (`act`): it replaces Next, so the page draws no primary of its own.
+  const [act, setAct] = useState<StepAct | null>(null);
   const [silent, setSilent] = useState(false);
+  // The loader is drawn only once the cover has waited COVER_DELAY_MS; before that the cover only holds the page's room.
+  const [loaderDue, setLoaderDue] = useState(false);
+  // Once the loader is up it stays for its minimum (`delay: 0`: the cover's own 300 ms already waited), so an answer a few
+  // frames after it came up does not blink it (r11-1b G6). The page stays hidden, and Next off, until the cover goes.
+  const loaderHeld = useHeldLoading(loaderDue && !ready, { delay: 0 });
+  const covered = !ready || loaderHeld;
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // What Next must save (contract rule 8), the act in flight, and whether the page is still on screen.
+  const commit = useRef<(() => Promise<void>) | null>(null);
+  const saving = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   // The host is made once per page: its calls reach the latest callbacks through this ref.
   const latest = useRef(props);
   latest.current = props;
@@ -111,9 +153,13 @@ export function FlowPage(props: FlowPageProps): ReactNode {
       get segment() {
         return latest.current.segment();
       },
+      get picked() {
+        return latest.current.picked?.();
+      },
       remember: patch => latest.current.remember(patch),
       ready: () => {
         flagless('ready');
+        if (!shown.current) latest.current.onShown?.();
         shown.current = true;
         setReady(true);
       },
@@ -136,9 +182,26 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         flagless('done');
         latest.current.onDone();
       },
+      commit: save => {
+        flagless('commit');
+        commit.current = save;
+        // A page registers its save again when its pick changes: a refusal of the old pick must not linger over the new one.
+        setSaveError(null);
+      },
+      holdNext: on => {
+        flagless('holdNext');
+        setHeld(on);
+      },
+      act: spec => {
+        flagless('act');
+        setAct(spec);
+      },
       busy: label => {
         flagless('busy');
-        if (label !== null) shown.current = true;
+        if (label !== null) {
+          if (!shown.current) latest.current.onShown?.();
+          shown.current = true;
+        }
         setBusy(label);
       },
       next: () => latest.current.onNext(),
@@ -147,20 +210,86 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   }, [step]);
   useEffect(() => {
     if (ready) return;
+    const timer = setTimeout(() => setLoaderDue(true), COVER_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [ready]);
+  useEffect(() => {
+    if (ready) return;
     const timer = setTimeout(() => setSilent(true), props.silenceMs ?? STEP_SILENCE_MS);
     return () => clearTimeout(timer);
   }, [ready, props.silenceMs]);
   const missing = useCallback(() => latest.current.onSkip('not-needed'), []);
-  const locked = !ready || busy !== null;
+  const locked = covered || busy !== null;
+  /** Next: a page with a save registered is saved first (rule 8); one without just moves on. Back and Later never save. */
+  const pressNext = useCallback((): void => {
+    const save = commit.current;
+    if (save === null) {
+      latest.current.onNext();
+      return;
+    }
+    if (saving.current) return;
+    saving.current = true;
+    shown.current = true;
+    setSaveError(null);
+    setBusy('Saving…');
+    // A save may throw while it is being prepared, before it hands back its promise: that is a failed save too.
+    new Promise<void>(resolve => resolve(save()))
+      .then(
+        () => {
+          if (!alive.current) return;
+          latest.current.onDone();
+          latest.current.onNext();
+        },
+        (error: unknown) => {
+          if (alive.current) setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
+        },
+      )
+      .finally(() => {
+        saving.current = false;
+        if (alive.current) setBusy(now => (now === 'Saving…' ? null : now));
+      });
+  }, []);
+  const pressBack = useCallback((): void => {
+    commit.current = null;
+    latest.current.onBack();
+  }, []);
   return (
     <StepPageFrame
       title={step.title}
       {...(progress === undefined ? {} : { progress })}
-      {...(canBack ? { back: { onClick: props.onBack, disabled: busy !== null } } : {})}
-      next={{ label: 'Next', disabled: locked, busy: busy !== null, onClick: props.onNext }}
-      {...(ready
+      {...(canBack ? { back: { onClick: pressBack, disabled: busy !== null } } : {})}
+      next={
+        act === null
+          ? { label: 'Next', disabled: locked, busy: busy !== null, hidden: held, onClick: pressNext }
+          : {
+              label: act.busy === true && act.busyLabel !== undefined ? act.busyLabel : act.label,
+              disabled: locked || act.disabled === true,
+              busy: busy !== null || act.busy === true,
+              onClick: act.onClick,
+            }
+      }
+      {...(act?.quiet === undefined
+        ? {}
+        : {
+            quiet: {
+              label: act.quiet.label,
+              disabled: locked || act.quiet.disabled === true,
+              onClick: act.quiet.onClick,
+            },
+          })}
+      {...(saveError === null
+        ? {}
+        : {
+            note: (
+              <p role="alert" className="fy-sf-note" data-flow-commit-error="">
+                {saveError}
+              </p>
+            ),
+          })}
+      {...(!covered
         ? {
             later: {
+              ...(props.laterLabel === undefined ? {} : { label: props.laterLabel }),
               title: 'Come back to this from Settings',
               disabled: busy !== null,
               onClick: props.onLater,
@@ -174,23 +303,29 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         data-direction={direction}
         data-motion={moving ? '' : undefined}
         data-flow-page={step.key}
-        data-ready={ready ? '' : undefined}
+        data-ready={covered ? undefined : ''}
       >
-        {ready ? <OnlyOnChip names={step.onlyOn} /> : null}
-        {ready ? null : (
+        {covered ? null : <OnlyOnChip names={step.onlyOn} />}
+        {covered ? (
           <div className="fy-sf-cover" data-flow-cover="">
-            <Loading kind="page" label="Checking what this step needs…" />
-            {silent ? (
-              <div className="fy-sf-silent" data-flow-silent="">
-                <p className="fy-sf-note">Still checking…</p>
-                <Button variant="ghost" onClick={() => props.onSkip('not-needed')} data-flow-skip="">
+            {loaderDue ? <Loading kind="page" label="Checking what this step needs…" /> : null}
+            {silent && !ready ? (
+              // C59 O8-4: a hint reads as a hint and the way out as a link (a quiet action, never a second button).
+              <p className="fy-sf-silent fy-sf-hint" data-flow-silent="">
+                Still checking.{' '}
+                <button
+                  type="button"
+                  className="fy-inline-action"
+                  onClick={() => props.onSkip('not-needed')}
+                  data-flow-skip=""
+                >
                   Skip this step
-                </Button>
-              </div>
+                </button>
+              </p>
             ) : null}
           </div>
-        )}
-        <div className="fy-sf-slot" hidden={!ready} data-flow-slot="">
+        ) : null}
+        <div className="fy-sf-slot" hidden={covered} data-flow-slot="">
           {props.render === undefined ? (
             <PluginPage step={step} daemon={daemon} host={host} onMissing={missing} />
           ) : (

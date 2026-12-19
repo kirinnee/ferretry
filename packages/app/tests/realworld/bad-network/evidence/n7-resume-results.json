@@ -1,0 +1,125 @@
+{
+  "clean": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [52222, 52291, 52291],
+      "failures": []
+    },
+    "chatOpenRead": {
+      "kind": "ms",
+      "values": [1196.9136739999994, 1009.6792999999961, 1056.4516069999954],
+      "failures": []
+    },
+    "resumeRoutes": {
+      "kind": "text",
+      "values": [
+        "GET /v1/agenda/open 351 KB ×1; GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/board/projects 1 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/browser 0 KB ×1; +16 more (1 KB)",
+        "GET /v1/agenda/open 351 KB ×1; GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/terminals 0 KB ×1; GET /v1/ferrets/:ferretId/pack 0 KB ×1; +7 more (0 KB)",
+        "GET /v1/agenda/open 351 KB ×1; GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/terminals 0 KB ×1; GET /v1/ferrets/:ferretId/pack 0 KB ×1; +9 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "resumeMissed": {
+      "kind": "bytes",
+      "values": [23360, 23360, 23360],
+      "failures": []
+    },
+    "resumeShown": {
+      "kind": "ms",
+      "values": [133, 580, 2058],
+      "failures": []
+    },
+    "resumeBytes": {
+      "kind": "bytes",
+      "values": [524674, 519886, 521279],
+      "failures": []
+    },
+    "resumeRatio": {
+      "kind": "text",
+      "values": ["22.5× the missed records", "22.3× the missed records", "22.3× the missed records"],
+      "failures": []
+    }
+  },
+  "A": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [52287, 52287, 52320],
+      "failures": []
+    },
+    "chatOpenRead": {
+      "kind": "ms",
+      "values": [10187.69314399999, 16461.311111999996, 15718.313846000005],
+      "failures": []
+    },
+    "resumeRoutes": {
+      "kind": "text",
+      "values": [
+        "GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/browser 0 KB ×1; GET /v1/ferrets/:ferretId/jobs 0 KB ×1; GET /v1/ferrets/:ferretId/terminals 0 KB ×1; GET /v1/ferrets/:ferretId/pack 0 KB ×1; GET /v1/ferrets/:ferretId/processes 0 KB ×1; +8 more (0 KB)",
+        "GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/jobs 0 KB ×1; GET /v1/ferrets/:ferretId/terminals 0 KB ×1; GET /v1/ferrets/:ferretId/pack 0 KB ×1; GET /v1/ferrets/:ferretId/processes 0 KB ×1; GET /v1/health 0 KB ×1; +7 more (0 KB)",
+        "GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/jobs 0 KB ×1; GET /v1/ferrets/:ferretId/terminals 0 KB ×1; GET /v1/ferrets/:ferretId/pack 0 KB ×1; GET /v1/ferrets/:ferretId/processes 0 KB ×1; GET /v1/health 0 KB ×1; +8 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "resumeMissed": {
+      "kind": "bytes",
+      "values": [23360, 23390, 23390],
+      "failures": []
+    },
+    "resumeShown": {
+      "kind": "ms",
+      "values": [12543, 5547, 9972],
+      "failures": []
+    },
+    "resumeBytes": {
+      "kind": "bytes",
+      "values": [31951, 33032, 32957],
+      "failures": []
+    },
+    "resumeRatio": {
+      "kind": "text",
+      "values": ["1.4× the missed records", "1.4× the missed records", "1.4× the missed records"],
+      "failures": []
+    }
+  },
+  "B": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [52487, 52487, 52487],
+      "failures": []
+    },
+    "chatOpenRead": {
+      "kind": "ms",
+      "values": [42950.003688000026, 87517.47237999993, 72980.39351299999],
+      "failures": []
+    },
+    "resumeRoutes": {
+      "kind": "text",
+      "values": [
+        "GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/processes 0 KB ×1; GET /v1/ferrets/:ferretId/prompt 0 KB ×1; GET /v1/ferrets/:ferretId/snapshot 0 KB ×1; GET /v1/browser/login 0 KB ×1; GET /v1/carriers 0 KB ×1; GET /v1/ferrets/:ferretId/sends 0 KB ×1",
+        "GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/browser 0 KB ×1; GET /v1/ferrets/:ferretId/jobs 0 KB ×1; GET /v1/ferrets/:ferretId/terminals 0 KB ×1; GET /v1/ferrets/:ferretId/pack 0 KB ×1; GET /v1/ferrets/:ferretId/processes 0 KB ×1; +8 more (0 KB)",
+        "GET /v1/ferrets/:ferretId/log-page 21 KB ×1; GET /v1/plugins 4 KB ×1; GET /v1/ferrets/:ferretId 0 KB ×1; GET /v1/ferrets/:ferretId/browser 0 KB ×1; GET /v1/ferrets/:ferretId/jobs 0 KB ×1; GET /v1/ferrets/:ferretId/terminals 0 KB ×1; GET /v1/ferrets/:ferretId/pack 0 KB ×1; GET /v1/ferrets/:ferretId/processes 0 KB ×1; +9 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "resumeMissed": {
+      "kind": "bytes",
+      "values": [23390, 23390, 23390],
+      "failures": []
+    },
+    "resumeShown": {
+      "kind": "ms",
+      "values": [88929, 17840, 32655],
+      "failures": []
+    },
+    "resumeBytes": {
+      "kind": "bytes",
+      "values": [35801, 26509, 26041],
+      "failures": []
+    },
+    "resumeRatio": {
+      "kind": "text",
+      "values": ["1.5× the missed records", "1.1× the missed records", "1.1× the missed records"],
+      "failures": []
+    }
+  }
+}

@@ -5,7 +5,8 @@ import manifest from '../manifest.ts';
 import { agendaCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
 import type { RuntimeClient } from './lib/agenda-runtime.ts';
-import { inboxBadgeOf, needsYouOf } from './lib/agenda-nav-badge.ts';
+import { inboxBadgeOf } from './lib/agenda-nav-badge.ts';
+import { needsYouOf } from './lib/needs-you-hook.ts';
 
 type Surfaces = {
   readonly screens: Record<string, AppComponent<ScreenProps>>;
@@ -62,10 +63,6 @@ const half = implementApp(manifest, {
         'ferret-agenda-mode': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['ferret-agenda-mode'] as AppComponent<PanelProps>,
         ),
-        // Conversation's `conversation.row-body` slot: an agenda message drawn as its card instead of its words.
-        'agenda-message': lazyComponent<PanelProps>(
-          async () => (await surfacesOf()).panels['agenda-message'] as AppComponent<PanelProps>,
-        ),
         // Drawn from `shell.navPanels` below (no machine), never from a machine's half.
         'needs-you': () => null,
       },
@@ -117,11 +114,27 @@ const notificationWatchView = lazyComponent<BackgroundViewProps>(
       .AgendaNotificationWatchView as AppComponent<BackgroundViewProps>,
 ) as NonNullable<ShellProvides['background']>[string];
 
+/**
+ * The answer outbox's host (`features/outbox`): mounted once per paired daemon at the frame root, so an answer queued before a
+ * reload goes out when the machine answers again, with no Agenda page open. It draws nothing.
+ */
+const outboxHostView = lazyComponent<BackgroundViewProps>(
+  async () =>
+    (await import('./features/outbox/agenda-outbox-host.ts')).agendaOutboxHost(
+      fleet,
+    ) as AppComponent<BackgroundViewProps>,
+) as NonNullable<ShellProvides['background']>[string];
+
 export default provideToShell(half, {
   commands: agendaCommands,
   fragments: [{ form: 'keyed', key: 'agenda' }],
   device: { 'deep-link': deepLinkView, 'notification-filter': filterBootView },
-  background: { 'notification-watch': notificationWatchView },
+  background: { 'notification-watch': notificationWatchView, 'outbox-host': outboxHostView },
+  // The person's own unpair: the answers still queued for that machine are not theirs to send any more (O2: never on a
+  // closed session, which a relay can forge). The roll-up this device holds of that machine is the shell's to wipe (the
+  // device's sealed held store goes on an unpair and on a `4403`), so nothing of it is dropped here; the answer outbox
+  // NEVER goes on a refusal (an answer the person gave is not lost to one, which a relay can forge).
+  forget: daemon => import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     'ferrets.needs-you': ({ client }) => needsYouOf(client),

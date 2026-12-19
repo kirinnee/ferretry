@@ -156,9 +156,6 @@ async function onDisk() {
       pluginId: 'usage',
       files: [COMPACTION_HISTORY_STATE],
       fs,
-      clock: { now: () => 0 as never },
-      kind: 'plugin',
-      liveTargets: false,
     });
     const port = state.createStatePort({
       home,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { useState } from 'react';
-import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { interact, type Mounted, mount, must, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { PullPageAnswerSchema, type ReviewThread } from '../../../contract/index.ts';
 import type { PullAddress, PullsClient } from '../../../app/features/compose/api.ts';
 import { useCompose } from '../../../app/features/compose/context.tsx';
@@ -21,6 +21,7 @@ const SECRET = 'my key is ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
 interface Call {
   readonly route: string;
   readonly body: Record<string, unknown> | undefined;
+  readonly headers: Record<string, string> | undefined;
 }
 
 const PAGE = PullPageAnswerSchema.parse({
@@ -67,17 +68,17 @@ function scripted(
   const calls: Call[] = [];
   const reads: string[] = [];
   const client: PullsClient = {
-    call: (async (route: string, init?: { body?: Record<string, unknown> }) => {
+    call: (async (route: string, init?: { body?: Record<string, unknown>; headers?: Record<string, string> }) => {
       if (route.startsWith('GET') && route.endsWith('/poster')) {
         if (login instanceof Error) throw login;
-        return { id: 'gha_4242', login: typeof login === 'function' ? login() : login };
+        return { id: 'github-4242', login: typeof login === 'function' ? login() : login };
       }
       if (route.startsWith('GET')) {
         reads.push(route);
         return await read(route, reads.length);
       }
-      calls.push({ route, body: init?.body });
-      return await onPost({ route, body: init?.body }, calls.length);
+      calls.push({ route, body: init?.body, headers: init?.headers });
+      return await onPost({ route, body: init?.body, headers: init?.headers }, calls.length);
     }) as PullsClient['call'],
   };
   return { client, calls, reads };
@@ -179,6 +180,46 @@ describe('the comment box', () => {
     await mounted.unmount();
   });
 
+  it('the link to a posted comment follows the "Open links in" setting', async () => {
+    const taken: string[] = [];
+    const provision = {
+      activate: (click: Event, target: { readonly href: string | undefined }): boolean => {
+        click.preventDefault();
+        taken.push(target.href ?? '');
+        return true;
+      },
+      open: () => undefined,
+      sheet: null,
+      destination: () => 'in-app',
+    };
+    const shell = { runtime: { linkProvision: () => provision, subscribe: () => () => undefined, version: () => 0 } };
+    const { client } = scripted(() => POSTED);
+    const mounted = await mount(
+      <ShellContext.Provider value={shell as never}>
+        <WithViewPlace place={{ daemon: 'desk', machine: 'Desk' } as never}>
+          <ComposeDock
+            address={ADDRESS}
+            client={client}
+            headSha={HEAD}
+            onChanged={() => undefined}
+            pullUrl="https://github.com/octo/demo/pull/7"
+          >
+            <Probe />
+          </ComposeDock>
+        </WithViewPlace>
+      </ShellContext.Provider>,
+    );
+    await press(mounted, '[data-compose-open]');
+    await ready(mounted);
+    await type(mounted, 'Looks good to me.');
+    await tap(mounted);
+    await settled(mounted, '[data-compose-posted]');
+    const link = must(mounted.container.querySelector('[data-compose-posted] a'), 'the posted link');
+    await interact(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(taken).toEqual([POSTED.url]);
+    await mounted.unmount();
+  });
+
   it('posts the text with a request id, no token, and clears the draft once it is on GitHub', async () => {
     const { client, calls } = scripted(() => POSTED);
     const changed: number[] = [];
@@ -190,10 +231,10 @@ describe('the comment box', () => {
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/comment');
-    expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(['account', 'body', 'requestId']);
-    expect(calls[0]?.body?.account).toEqual({ id: 'gha_4242', login: 'octo-fake' });
+    expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(['account', 'body']);
+    expect(calls[0]?.body?.account).toEqual({ id: 'github-4242', login: 'octo-fake' });
     expect(calls[0]?.body?.body).toBe('Looks good to me.');
-    expect(String(calls[0]?.body?.requestId)).toMatch(/^[A-Za-z0-9_-]{16,64}$/u);
+    expect(String(calls[0]?.headers?.['x-fy-request-id'])).toMatch(/^[A-Za-z0-9_-]{16,64}$/u);
     expect(mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]')?.value).toBe('');
     expect(mounted.container.querySelector('[data-compose-posted] a')?.getAttribute('href')).toBe(POSTED.url);
     expect(changed.length).toBeGreaterThan(0);
@@ -225,6 +266,35 @@ describe('the comment box', () => {
     await mounted.unmount();
   });
 
+  it('the post button spins while GitHub has the comment, and is free again after a refusal (B5-24)', async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    const { client, calls } = scripted(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const mounted = await open(client);
+    await press(mounted, '[data-compose-open]');
+    await ready(mounted);
+    await type(mounted, 'wait for it');
+    const button = postButton(mounted);
+    expect(button.getAttribute('aria-busy')).toBeNull();
+    await tap(mounted);
+    expect(calls).toHaveLength(1);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('.kt-btn__lead')).not.toBeNull();
+    // The words on the button still name the account while it works.
+    expect(button.textContent).toBe('Post as @octo-fake');
+    await interact(() => fail(refusal('forbidden', 'GitHub said no.')));
+    await settled(mounted, '[data-compose-failed]');
+    expect(postButton(mounted).getAttribute('aria-busy')).toBeNull();
+    expect(postButton(mounted).disabled).toBe(false);
+    expect(mounted.container.querySelector('[data-compose-failed]')?.textContent).toContain('GitHub said no.');
+    await mounted.unmount();
+  });
+
   it('the same words typed again after a post are a new comment with a new id', async () => {
     const { client, calls } = scripted(() => POSTED);
     const mounted = await open(client);
@@ -236,7 +306,7 @@ describe('the comment box', () => {
     await type(mounted, '+1');
     await tap(mounted);
     await settleUntil(() => calls.length === 2, 'second post', interact);
-    expect(calls[0]?.body?.requestId).not.toBe(calls[1]?.body?.requestId);
+    expect(calls[0]?.headers?.['x-fy-request-id']).not.toBe(calls[1]?.headers?.['x-fy-request-id']);
     await mounted.unmount();
   });
 
@@ -282,7 +352,7 @@ describe('the comment box', () => {
     await interact(() => anyway.click());
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(2);
-    expect(calls[1]?.body?.requestId).toBe(calls[0]?.body?.requestId);
+    expect(calls[1]?.headers?.['x-fy-request-id']).toBe(calls[0]?.headers?.['x-fy-request-id']);
     await mounted.unmount();
   });
 
@@ -307,9 +377,26 @@ describe('the comment box', () => {
     await tap(mounted);
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(2);
-    expect(calls[1]?.body?.requestId).not.toBe(calls[0]?.body?.requestId);
+    expect(calls[1]?.headers?.['x-fy-request-id']).not.toBe(calls[0]?.headers?.['x-fy-request-id']);
     await mounted.unmount();
   });
+
+  it.each(['in_flight', 'outcome_unknown'])(
+    'a 409 %s from the receipt reads the thread again (check), never "failed" and never a second post',
+    async code => {
+      const { client, calls, reads } = scripted(() => Promise.reject(refusal(code, 'the daemon kept a receipt')));
+      const mounted = await open(client);
+      await press(mounted, '[data-compose-open]');
+      await ready(mounted);
+      await type(mounted, 'maybe');
+      await tap(mounted);
+      await settled(mounted, '[data-compose-unknown] button');
+      expect(mounted.container.querySelector('[data-compose-failed]')).toBeNull();
+      expect(calls).toHaveLength(1);
+      expect(reads.length).toBeGreaterThan(0);
+      await mounted.unmount();
+    },
+  );
 
   it('a daemon "unknown" answer reads the same way, and a refusal is shown in the daemon’s own words', async () => {
     const { client } = scripted((_call, count) =>
@@ -601,8 +688,8 @@ describe('the account on the button', () => {
     await tap(mounted);
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(2);
-    expect(calls[0]?.body?.account).toEqual({ id: 'gha_4242', login: 'octo-fake' });
-    expect(calls[1]?.body?.account).toEqual({ id: 'gha_4242', login: 'someone-else' });
+    expect(calls[0]?.body?.account).toEqual({ id: 'github-4242', login: 'octo-fake' });
+    expect(calls[1]?.body?.account).toEqual({ id: 'github-4242', login: 'someone-else' });
     await mounted.unmount();
   });
 });

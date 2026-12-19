@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import {
-  ArchiveDocumentSchema,
   FerretHistoryEventSchema,
   ManagedWorktreeDocumentSchema,
   NamesDocumentSchema,
@@ -95,7 +94,7 @@ function forkReceipt() {
   } as const;
 }
 
-test('keeps journal data and order, callsign claims, archive facts, worktrees, intents and fork receipts', async () => {
+test('keeps journal data and order, callsign claims, worktrees, intents and fork receipts', async () => {
   await f.session();
   const events = [1, 2].map(sequence => ({
     schemaVersion: 1,
@@ -111,21 +110,6 @@ test('keeps journal data and order, callsign claims, archive facts, worktrees, i
   );
   const claims = [{ callsign: 'ferret-one', ownerId: 'f1', claimedAtMs: 1, expiresAtMs: 2 }];
   await f.put('state/callsigns.json', claims);
-  const sessions = {
-    f1: {
-      archivedAt: AT,
-      name: 'ferret-one',
-      configCreatedAt: AT,
-      configUpdatedAt: AT,
-      status: 'completed',
-      createdAt: AT,
-      updatedAt: AT,
-      lastSequence: 2,
-      journalLine: 2,
-      journal: { device: '1', inode: '2', size: 100, modifiedAtMs: 3 },
-    },
-  };
-  await f.put('state/archived-sessions.json', { version: 1, sessions });
   const common = {
     version: 1 as const,
     path: '/work/tree',
@@ -158,14 +142,14 @@ test('keeps journal data and order, callsign claims, archive facts, worktrees, i
     });
   expect(lines.map(event => event.sequence)).toEqual([1, 2]);
   expect(lines[1]?.data).toEqual(events[1]?.data);
-  for (const file of ['names.json', 'archive.json', 'worktrees.json', 'forks/plan1.json']) {
+  for (const file of ['names.json', 'worktrees.json', 'forks/plan1.json']) {
     expect((await output(file)).format).toBe(1);
     expect((await stat(join(f.to, 'state/ferrets', file))).mode & 0o777).toBe(0o600);
   }
   const { format: _namesFormat, ...namesBody } = await output('names.json');
   expect(NamesDocumentSchema.parse(namesBody).claims).toEqual(claims);
-  const { format: _archiveFormat, ...archiveBody } = await output('archive.json');
-  expect(ArchiveDocumentSchema.parse(archiveBody).sessions).toEqual(sessions);
+  // v5 keeps no archive document (the lineage index is the only record): v4's is not carried.
+  await expect(stat(join(f.to, 'state/ferrets/archive.json'))).rejects.toThrow();
   const { format: _registryFormat, ...registryBody } = await output('worktrees.json');
   expect(ManagedWorktreeDocumentSchema.parse(registryBody)).toEqual({ worktrees, intents });
   const { format: _forkFormat, ...forkBody } = await output('forks/plan1.json');

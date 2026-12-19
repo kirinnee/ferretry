@@ -15,6 +15,7 @@ import type { OwnerPayload, PrivateKeyHandle, RelayCrypto } from '../session/wir
 import type { ShellPluginClient } from '../client/daemon-client.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
 import type { LinkProvision } from '../ui/external-link.tsx';
+import type { ProseProvision } from '../prose/prose-view.tsx';
 import { PASSKEY_TAKERS, type PasskeyPorts, type PasskeyProvision } from '../passkey/passkey.ts';
 
 /**
@@ -40,12 +41,16 @@ import { PASSKEY_TAKERS, type PasskeyPorts, type PasskeyProvision } from '../pas
 export const CLAIM_TAKERS: readonly string[] = Object.freeze(['access']);
 /** The one plugin whose link behaviour the shell takes (S7): where a link opens is Browsers'. */
 export const LINK_TAKERS: readonly string[] = Object.freeze(['browsers']);
+/** The one plugin whose prose view the shell takes: how a ferret's text is drawn is Conversation's. */
+export const PROSE_TAKERS: readonly string[] = Object.freeze(['conversation']);
 /** The one plugin whose carriers the shell takes (§4.8: the carrier choice is Connections'). */
 export const CARRIER_TAKERS: readonly string[] = Object.freeze(['connections']);
 
 /** The key a `pair` session registers: its SPKI and the private half that proves this browser holds it. */
 export interface PairingKey {
   readonly deviceName: string;
+  /** What the person called the machine on the pair screen: the daemon keeps it when the machine has no name yet. */
+  readonly machineName?: string;
   /** The Ed25519 SubjectPublicKeyInfo, base64url. */
   readonly publicKey: string;
   readonly key: PrivateKeyHandle;
@@ -294,7 +299,24 @@ export interface BackgroundViewProps {
 export interface NavBadge {
   /** This machine's share; a sum of 0 draws no badge. */
   readonly count: () => number;
+  /** The count is a floor, not the whole (a read that did not reach the end): the pill says 'n+'. Absent means exact. */
+  readonly partial?: () => boolean;
   readonly subscribe: (changed: () => void) => () => void;
+}
+
+/** One optional link a plugin supplies to the phone's bottom bar. */
+export interface NavShortcut {
+  /** A name from the shell's icon set, supplied by the owning plugin. */
+  readonly icon: string;
+  readonly key: string;
+  readonly label: string;
+  readonly to: string;
+}
+
+/** A plugin's live bottom-bar links; snapshots keep their identity until the links change. */
+export interface NavShortcutsSource {
+  readonly subscribe: (changed: () => void) => () => void;
+  readonly snapshot: () => readonly NavShortcut[];
 }
 
 /** What a plugin app half may hand the shell. Each part is a factory over the {@link ConnectPorts}. */
@@ -324,6 +346,8 @@ export interface ShellProvides {
    * is allowed: a blocked, paused, skeleton or locked machine adds 0, and a machine never opened still counts.
    */
   readonly navBadges?: Readonly<Record<string, (ctx: AppHookContext) => NavBadge>>;
+  /** Any plugin: live bottom-bar links, built per allowed machine over its own background client, like nav badges. */
+  readonly navShortcuts?: (ctx: AppHookContext) => NavShortcutsSource;
   /**
    * Browsers only (`LINK_TAKERS`): where a tap on an external link opens, built PER DAEMON like an app hook, over
    * Browsers' own client there. `destination(href)` says what a tap will do ON THAT MACHINE before it happens (the
@@ -331,6 +355,13 @@ export interface ShellProvides {
    * is ignored.
    */
   readonly links?: (ctx: AppHookContext) => LinkProvision;
+  /**
+   * Conversation only (`PROSE_TAKERS`): how agent-written text is drawn — Durian hypermedia, parts and all. It is the
+   * view behind the shell's one `ProseView`, so a surface that is not Conversation's (the agenda) draws a ferret's text
+   * the way the chat does without importing Conversation. It is a view, not a factory: it needs no daemon, no client. It
+   * may suspend while it loads (the shell shows its Markdown meanwhile). Any other provider is ignored.
+   */
+  readonly prose?: ProseProvision;
   /** Access only. */
   readonly claims?: (ports: ConnectPorts) => DeviceClaims;
   /** Connections only. */
@@ -374,6 +405,13 @@ export interface ShellProvides {
    */
   readonly device?: Readonly<Record<string, View<DeviceViewProps>>>;
   /**
+   * Any plugin: small status indicators of THIS DEVICE (not of one machine), drawn in the top chrome — the phone's title bar,
+   * and the top row of the side bar (wide, and the phone's menu, so a page with no title bar still reaches them). Each is a
+   * compact control that draws nothing while it has nothing to say; it is drawn with no daemon and no client, like a device
+   * view, and may be drawn in more than one place at once, so it keeps no state of its own in the DOM.
+   */
+  readonly indicators?: Readonly<Record<string, View<Record<string, never>>>>;
+  /**
    * Any plugin: told when the person TAPPED a notification of a machine and the shell routed them there (S6), with that
    * machine's guarded client for this plugin (as a hook's) and the routed address plus the daemon's own tag of the line
    * tapped. It gets the routed URL and the tag — NEVER the push body, which the page never sees. Called only for a machine
@@ -390,6 +428,13 @@ export interface ShellProvides {
    * sends) is the plugin's to drop here. A throw or a rejection costs only this plugin.
    */
   readonly forget?: (daemon: string) => void | Promise<void>;
+  /**
+   * Any plugin: told, with the daemon's id only, each time a sealed session-end refuses this device (`4403`) or the
+   * address turns out to be another daemon — on whichever read met it first, not only this plugin's. The pairing and its
+   * key stay (this is NOT `forget`); what the plugin holds of that machine's content on this device (a cached copy) is
+   * its to drop here, and its own unsent work is not. A throw or a rejection costs only this plugin.
+   */
+  readonly refused?: (daemon: string) => void | Promise<void>;
 }
 
 /** An app half with its `shell` section. */
@@ -594,6 +639,16 @@ export function registeredForgets(
   });
 }
 
+/** Every plugin's `refused` hook, in registry order; a skeleton half provides none. */
+export function registeredRefuseds(
+  surfaces: readonly SurfaceEntry[],
+): readonly { readonly plugin: string; readonly refused: (daemon: string) => void | Promise<void> }[] {
+  return surfaces.flatMap(entry => {
+    const refused = shellProvidesOf(entry)?.refused;
+    return refused === undefined ? [] : [{ plugin: entry.id, refused }];
+  });
+}
+
 /** One plugin's device view, as the host mounts it. */
 export interface RegisteredDeviceView {
   readonly plugin: string;
@@ -605,6 +660,20 @@ export interface RegisteredDeviceView {
 export function registeredDeviceViews(surfaces: readonly SurfaceEntry[]): readonly RegisteredDeviceView[] {
   return surfaces.flatMap(entry =>
     Object.entries(shellProvidesOf(entry)?.device ?? {}).map(([id, view]) => ({ plugin: entry.id, id, view })),
+  );
+}
+
+/** One plugin's top-chrome indicator, as the shell draws it. */
+export interface RegisteredIndicator {
+  readonly plugin: string;
+  readonly id: string;
+  readonly view: View<Record<string, never>>;
+}
+
+/** Every plugin's top-chrome indicators, in registry order (a skeleton half provides none). */
+export function registeredIndicators(surfaces: readonly SurfaceEntry[]): readonly RegisteredIndicator[] {
+  return surfaces.flatMap(entry =>
+    Object.entries(shellProvidesOf(entry)?.indicators ?? {}).map(([id, view]) => ({ plugin: entry.id, id, view })),
   );
 }
 
@@ -674,6 +743,17 @@ export function registeredNavBadges(surfaces: readonly SurfaceEntry[]): readonly
   });
 }
 
+/** Every compiled half's optional bottom-bar source; a skeleton half contributes nothing. */
+export function registeredNavShortcuts(surfaces: readonly SurfaceEntry[]): readonly {
+  readonly plugin: string;
+  readonly provide: (ctx: AppHookContext) => NavShortcutsSource;
+}[] {
+  return surfaces.flatMap(entry => {
+    const provide = shellProvidesOf(entry)?.navShortcuts;
+    return provide === undefined ? [] : [{ plugin: entry.id, provide }];
+  });
+}
+
 /** The one link provider the registered halves gave (Browsers'; any other plugin's is ignored), or `undefined`. */
 export function registeredLinkProvider(
   surfaces: readonly SurfaceEntry[],
@@ -683,4 +763,24 @@ export function registeredLinkProvider(
     if (provide !== undefined && LINK_TAKERS.includes(entry.id)) return { plugin: entry.id, provide };
   }
   return undefined;
+}
+
+/**
+ * The prose view Conversation gave (any other plugin's is ignored) and the plugin that gave it, or `undefined`. The
+ * plugin is named because registered is not allowed: the half stays compiled in when a daemon's inventory turns the
+ * plugin off, so whether the view may draw is that machine's standing for `plugin`.
+ */
+export function registeredProseProvider(
+  surfaces: readonly SurfaceEntry[],
+): { readonly plugin: string; readonly prose: ProseProvision } | undefined {
+  for (const entry of surfaces) {
+    const prose = shellProvidesOf(entry)?.prose;
+    if (prose !== undefined && PROSE_TAKERS.includes(entry.id)) return { plugin: entry.id, prose };
+  }
+  return undefined;
+}
+
+/** The prose view Conversation gave (any other plugin's is ignored), or `undefined`. */
+export function registeredProse(surfaces: readonly SurfaceEntry[]): ProseProvision | undefined {
+  return registeredProseProvider(surfaces)?.prose;
 }

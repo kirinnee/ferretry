@@ -55,6 +55,7 @@ import { StateUnlockLedger } from './adapters/step-up/state-unlock-ledger.ts';
 import {
   type CapabilityGuard,
   DeviceGrantService,
+  DeviceUnlockService,
   decideCapability,
   describeGrantRefusal,
   type GrantEvaluation,
@@ -237,6 +238,8 @@ export class AccessRuntime {
       clientName,
       announce: async notice => await push.notify({ payload: notice }),
       settings: () => this.settings(),
+      // Per device (owner ruling 2026-12-17): a record that is gone or carries no flag asks, the safe reading.
+      unlockOn: deviceId => pairing?.deviceUnlock(deviceId) ?? true,
       unlocks: this.#unlockWrites(new StateUnlockLedger(kernel.state, state.daemonId)),
       passkeysChanged,
       rotation: {
@@ -283,6 +286,8 @@ export class AccessRuntime {
         // Accounts', which hears `access.devices-changed` (`revoked`) and suspends them.
         deviceState: [push, stepUp],
         connections: this.#connections,
+        // A worker dials out and stays: its live link is what keeps it from idling out (`PairingService.linked`).
+        linked: deviceId => this.#connections.isLive(deviceId),
         audit: grantAudit,
         idleExpiryDays: () => this.settings().idleExpiryDays,
       },
@@ -320,10 +325,19 @@ export class AccessRuntime {
         this.#moved();
       },
     });
+    const deviceUnlocks = new DeviceUnlockService({
+      devices: pairing,
+      audit: grantAudit,
+      clock: { nowMs: () => clock.nowMs() },
+      changed: () => {
+        this.#connections.recheckAll();
+        this.#moved();
+      },
+    });
     const guard = gateGuard(gate, clientName);
     const routes = new Map<string, RouteHandler>();
     for (const route of [
-      ...pairingRoutes(pairing, deviceGrants),
+      ...pairingRoutes(pairing, deviceGrants, deviceUnlocks),
       ...pairingRedirectRoutes(
         stateRedirectWriter(kernel.state, {
           nowMs: () => clock.nowMs(),
@@ -331,7 +345,7 @@ export class AccessRuntime {
         }),
       ),
       ...pushRoutes(push, guard),
-      ...this.#stepUpRoutes(stepUp),
+      ...this.#stepUpRoutes(stepUp, grantAudit),
     ])
       routes.set(routeKey(route), route.handle);
     if (unlockNotice !== undefined) kernel.log.warn(unlockNotice);
@@ -378,7 +392,7 @@ export class AccessRuntime {
    * The step-up routes, with each staged act's binding asked of its provider at the moment a device asks for the
    * challenge (G83, S90): absent provider, no challenge — the same as today's daemon built without that stage.
    */
-  #stepUpRoutes(stepUp: StepUpService): readonly ApiRoute[] {
+  #stepUpRoutes(stepUp: StepUpService, journal: JournalGrantAudit): readonly ApiRoute[] {
     const stage = (act: StagedStepUpAct): StagedStepUp | undefined => this.#deps.stages?.(act);
     return stepUpRoutes(
       stepUp,
@@ -386,8 +400,19 @@ export class AccessRuntime {
       { boundSubjectOf: id => stage('approve-task-plan')?.subjectOf?.(id, '') },
       { challengeOf: (id, deviceId) => stage('approve-sign-in-rule')?.challengeOf?.(id, deviceId) },
       { boundSubjectOf: (id, kind, deviceId) => stage('approve-paste-rule')?.subjectOf?.(id, deviceId, kind) },
-      note => {
-        // Said, not audited: a refusal is not a change, and the audit log is names of what happened to the machine.
+      async note => {
+        // A rejected verification is a security event; only the fixed refusal and proved device reach the journal.
+        if (note.reason === 'not-verified' && note.deviceId !== undefined) {
+          try {
+            await journal.record({
+              actor: `device:${note.deviceId}`,
+              changes: ['passkey.verification-refused=not-verified'],
+              at: this.#deps.kernel.clock.now(),
+            });
+          } catch {
+            this.#deps.kernel.log.warn('a passkey refusal could not be journalled');
+          }
+        }
         const { log } = this.#deps.kernel;
         const line = `a passkey request was refused: ${note.reason}`;
         const fields = { request: note.request, ...(note.deviceId === undefined ? {} : { deviceId: note.deviceId }) };
@@ -409,6 +434,13 @@ export class AccessRuntime {
           request: note.request,
           outcome: note.outcome,
           ...(note.deviceId === undefined ? {} : { deviceId: note.deviceId }),
+        });
+      },
+      async note => {
+        await journal.record({
+          actor: `device:${note.deviceId}`,
+          changes: [`passkey.browser-failed=${note.ceremony}:${note.reason}`],
+          at: this.#deps.kernel.clock.now(),
         });
       },
     );
@@ -483,7 +515,11 @@ export class AccessRuntime {
           end: () => watch.lapsed(),
         },
       );
-      return release;
+      // The link's END is a worker's last sighting; a browser's is nothing (an open tab is not a person).
+      return () => {
+        release();
+        this.#current?.pairing.linkEnded(holder);
+      };
     },
     seen: holder => this.#current?.pairing.seen(holder),
     rotateBy: holder => {
@@ -523,6 +559,7 @@ export class AccessRuntime {
         kind: 'device',
         holder,
         grants,
+        platform: wired.pairing.isWorker(holder) ? 'worker' : 'browser',
         ...(until === undefined || until <= epochMs(now) ? {} : { unlockedUntil: instantFromEpochMs(until) }),
       };
     },
@@ -563,27 +600,7 @@ export class AccessRuntime {
     },
     verifyStoredProof: async (proof, expectedChallenge) =>
       await (await this.ready()).stepUp.verifyStoredProof(proof, expectedChallenge),
-    buzz: async (message: Buzz) => {
-      const { push } = await this.ready();
-      // Parsed here, not trusted: an urgency or a hold time outside the schema is refused at the sender.
-      const buzz = BuzzSchema.parse(message);
-      // The hourly cap on high pushes, for EVERY plugin that buzzes: counted and decided in one synchronous step (no
-      // `await` between them); past a cap the push still goes, at normal priority.
-      const slot = buzz.urgency === 'high' ? this.#highPushes.take(buzz.ferret) : undefined;
-      let delivered = 0;
-      try {
-        const result = await push.notify({
-          payload: buzzPayload(buzz),
-          ...(slot?.high === true ? { urgency: 'high' as const } : {}),
-          ...(buzz.ttlSeconds === undefined ? {} : { ttlSeconds: Math.min(buzz.ttlSeconds, PUSH_URGENT_TTL_SECONDS) }),
-        });
-        delivered = result.delivered;
-        return delivered;
-      } finally {
-        // A slot is spent only on a push that reached a device.
-        if (delivered === 0) slot?.refund();
-      }
-    },
+    buzz: async (message: Buzz) => await this.buzzUnlessCancelled(message, () => false),
     clear: async (tags, except, ferret) => {
       const { push } = await this.ready();
       const payload = clearPayload(tags, ferret);
@@ -592,6 +609,36 @@ export class AccessRuntime {
       return result.delivered;
     },
   };
+
+  /**
+   * One buzz, sent through push. `cancelled` is read by the sender right before it dispatches, after its enrolment lookup:
+   * a buzz whose ask closed meanwhile sends nothing, reaches nobody and gives its high-push slot back.
+   */
+  async buzzUnlessCancelled(message: Buzz, cancelled: () => boolean): Promise<number> {
+    const { push } = await this.ready();
+    // Parsed here, not trusted: an urgency or a hold time outside the schema is refused at the sender.
+    const buzz = BuzzSchema.parse(message);
+    // The hourly cap on high pushes, for EVERY plugin that buzzes: counted and decided in one synchronous step (no
+    // `await` between them); past a cap the push still goes, at normal priority.
+    const slot = buzz.urgency === 'high' ? this.#highPushes.take(buzz.ferret) : undefined;
+    let delivered = 0;
+    try {
+      const result = await push.notify(
+        {
+          payload: buzzPayload(buzz),
+          ...(slot?.high === true ? { urgency: 'high' as const } : {}),
+          ...(buzz.ttlSeconds === undefined ? {} : { ttlSeconds: Math.min(buzz.ttlSeconds, PUSH_URGENT_TTL_SECONDS) }),
+        },
+        undefined,
+        cancelled,
+      );
+      delivered = result.delivered;
+      return delivered;
+    } finally {
+      // A slot is spent only on a push that reached a device.
+      if (delivered === 0) slot?.refund();
+    }
+  }
 
   #verifierProxy(): PasskeyVerifier {
     return {

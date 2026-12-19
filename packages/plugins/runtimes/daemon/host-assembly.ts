@@ -3,8 +3,8 @@
  * kernel now offers and the plugin declares in its manifest:
  *
  *  - the published fleet, read through the `fleet` root ({@link publishedFleet}) between applies (S67);
- *  - an ended Codex ferret's follow-up ({@link endedSeams}): the app-server supervisor over the fleet root and
- *    `kernel.processes`, and a runtime's published wrapper;
+ *  - what an ended ferret's follow-up stands on ({@link endedSeams}): the fleet root, `kernel.processes`, the clock and a
+ *    runtime's published wrapper, which each harness's own plugin acts on;
  *  - the machine's "Auto-resume after restart" switch, from Runtimes' own `runtimes.yaml`;
  *  - the catalogue and the setup over the files ({@link fileAssembly}): the file provisioner on the fleet root (its
  *    apply claim, its journal, the publication gate), the all-or-none config writer on `ConfigPort.writeAll`, and the
@@ -17,21 +17,28 @@
  * while one does), the tool installer, the secret store's list and put; each is a declared
  * GAP in `ports-pending.json`. The machine's name and id are the kernel's `identity`.
  */
-import type { FerretsApi, FerretState } from '@ferretry/core-ferrets/contract';
+import { effectiveAgentControl, type FerretsApi, type FerretState } from '@ferretry/core-ferrets/contract';
 import type { ConfigPort, KernelPorts, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import { type SecretName, SecretNameSchema, type VaultApi } from '@ferretry/core-vault/contract';
 import type { HookInvoker } from '@ferretry/kernel/manifest';
 import type { UsageApi } from '@ferretry/plugin-usage/contract';
 import { InstantSchema, milliseconds } from '@ferretry/std';
 import type { LoginsApi } from '@ferretry/plugin-logins/contract';
-import { PROFILE_COMPONENTS_KEY, PROFILE_ITEMS, type RuntimeCheckEnvironment } from '../contract/index.ts';
+import {
+  type KitEndHost,
+  PROFILE_COMPONENTS_KEY,
+  PROFILE_ITEMS,
+  type RuntimeCheckEnvironment,
+} from '../contract/index.ts';
 import { applyClaimFor } from './adapters/apply-claim.ts';
 import { componentWriters } from './adapters/component-writers.ts';
 import { configDirectoryOf, fileFleetCatalogDeps } from './adapters/account-model-files.ts';
 import { CommandCache } from './adapters/command-cache.ts';
+import { harnessAwareWhich } from './adapters/harness-lookup.ts';
+import { statePins } from './adapters/starter-pins.ts';
 import { HostPlatform } from './adapters/host-platform.ts';
 import { toolInstaller } from './adapters/tool-installer.ts';
-import { PROVIDER_ANSWER_MS, withinMs } from './adapters/profile-components.ts';
+import { harnessKits, PROVIDER_ANSWER_MS, withinMs } from './adapters/profile-components.ts';
 import { writeAllConfigWriter } from './adapters/config-write-all.ts';
 import { credentialMounts, FleetDisk, sourceMounts } from './adapters/fleet-disk.ts';
 import { FleetManifestUnreadableError, manifestIsUnreadable, readFleetManifest } from './adapters/manifest-file.ts';
@@ -39,18 +46,19 @@ import type { RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import type { AdapterHost } from './adapters/ports.ts';
 import { refuseBeforeWriting, runtimesConfigFiles } from './adapters/runtimes-config-files.ts';
 import { fleetMounts, harnessMounts, rootHostFiles } from './adapters/root-host-files.ts';
+import { SkillLinks } from './adapters/skill-link.ts';
 import { loginsLaunchStores, loginsModelCatalogs } from './adapters/model-sources.ts';
 import { fileFleetSetupDeps } from './adapters/setup-files.ts';
 import { unavailableSharedHistory } from './adapters/shared-history-unavailable.ts';
-import { type FleetManifest, harnessKindOfKey } from './lib/manifest.ts';
+import { hostFolderOf, supportedKinds } from './lib/harness-kind.ts';
+import type { AccountModel } from './lib/account/schema.ts';
+import { type FleetManifest, type HarnessKind, harnessKindOfKey } from './lib/manifest.ts';
 import { claudeStatuslineFor } from './lib/account/statusline.ts';
 import { assembleServices, unavailableSetupDeps } from './lib/service/assembly.ts';
-import { CodexAppServerSupervisor } from './lib/service/codex-runtime.ts';
 import type { FleetCatalogServiceDeps } from './lib/service/catalog-service.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import type { FleetSetupServiceDeps } from './lib/service/setup-service.ts';
 import { RuntimeSessionRecords, SESSION_STATUS_OF } from './adapters/runtime-session-records.ts';
-import type { RuntimeEndSeams } from './lib/service/runtime-end-supervision.ts';
 
 /** The published manifest's name in the fleet folder. */
 const MANIFEST_FILE = 'manifest.json';
@@ -160,25 +168,23 @@ export function manifestUnreadableProbe(
   };
 }
 
-/** What an ended Codex ferret's follow-up stands on, from the kernel's roots, processes and clock. */
+/** What an ended ferret's follow-up stands on, from the kernel's roots, processes and clock. */
 export function endedSeams(
   kernel: Pick<KernelPorts, 'roots' | 'processes' | 'clock'>,
   publication: FleetPublication = new FleetPublication(),
-): RuntimeEndSeams {
+): KitEndHost {
   const fleet = kernel.roots.root('fleet');
-  const supervisor = new CodexAppServerSupervisor({
+  return {
     inventory: {
       accounts: async () => (await publishedFleet(kernel.roots, fleet, publication)).manifest?.accounts ?? [],
     },
-    host: { fleet, processes: kernel.processes },
+    fleet,
+    processes: kernel.processes,
     homesDirectory: () => `${fleetDirectory(fleet)}/homes`,
     sleep: async ms =>
       await new Promise<void>(resolve => {
         kernel.clock.after(milliseconds(ms), resolve);
       }),
-  });
-  return {
-    supervisor,
     wrapperOf: async runtime =>
       (await publishedFleet(kernel.roots, fleet, publication)).manifest?.runtimes.find(
         published => published.name === runtime,
@@ -211,11 +217,13 @@ export function launchFactsSource(
           return {
             kind: account.kind,
             ...(typeof account.compactAt === 'number' ? { compactAt: account.compactAt } : {}),
+            ...(account.autoRefusal === undefined ? {} : { autoRefusal: account.autoRefusal }),
             windows: {
               ...(account.defaultModel === null ? {} : { defaultModel: account.defaultModel }),
               models: account.models.map(model => ({
                 id: model.id,
                 ...(model.context === undefined ? {} : { context: model.context }),
+                ...(model.contextOwn === undefined ? {} : { contextOwn: model.contextOwn }),
               })),
             },
           };
@@ -258,7 +266,8 @@ export function checkEnvironmentSource(
 }
 
 /** The harness homes a first run may read and a component may come from: the person's own, by the OS's home. */
-const harnessHomesOf = (userHome: string): readonly string[] => [`${userHome}/.claude`, `${userHome}/.codex`];
+const harnessHomesOf = (userHome: string): readonly string[] =>
+  supportedKinds().map(kind => `${userHome}/${hostFolderOf(kind)}`);
 
 /** Text files of the fleet folder (the clone record, the export keys), written atomically at `0600`. */
 function fleetTexts(disk: FleetDisk): AdapterHost['texts'] {
@@ -276,8 +285,11 @@ function fleetTexts(disk: FleetDisk): AdapterHost['texts'] {
   };
 }
 
+/** The harnesses a login can run on, by their command name. */
+const INSTALLABLE: readonly HarnessKind[] = supportedKinds();
+
 /** The harness commands every read asks about, looked up ahead (`./adapters/command-cache.ts`). */
-const HARNESS_COMMANDS = ['claude', 'codex', 'npm', 'brew', 'apt-get'] as const;
+const HARNESS_COMMANDS: readonly string[] = [...supportedKinds(), 'npm', 'brew', 'apt-get'];
 
 /** A Claude account file is a few KiB; a larger one is not read. */
 const MAX_ACCOUNT_FILE_BYTES = 1024 * 1024;
@@ -314,16 +326,18 @@ export function fleetHost(
   const fleet = kernel.roots.root('fleet');
   const directory = fleetDirectory(fleet);
   const userHome = kernel.paths.home();
+  const skillLinks = new SkillLinks(kernel.roots, { userHome, harnessHomes: harnessHomesOf(userHome) });
+  const followed = skillLinks.mounts();
   const disk = new FleetDisk({
     fleet,
     directory,
-    sources: sourceMounts(kernel.roots, directory, harnessHomesOf(userHome)),
+    sources: sourceMounts(kernel.roots, directory, harnessHomesOf(userHome), followed),
     credentials: credentialMounts(kernel.roots, directory),
   });
   const files = rootHostFiles(
     (
       (fleetOnly, homes) => (path: string) =>
-        fleetOnly(path) ?? homes(path)
+        fleetOnly(path) ?? homes(path) ?? followed(path)
     )(
       fleetMounts(kernel.roots, fleet, directory),
       harnessMounts(kernel.roots, harnessHomesOf(userHome), `${userHome}/.claude.json`),
@@ -342,6 +356,7 @@ export function fleetHost(
       // one looked up ahead of the read (`CommandCache`), and a command never looked up is not found.
       commands,
       disk,
+      skillLinks,
       now: () => kernel.clock.nowMs(),
       claimFor: manifestPath => applyClaimFor(disk, manifestPath, { now: () => kernel.clock.nowMs(), sleep }),
     },
@@ -358,6 +373,7 @@ export function fleetHost(
 export function fileAssembly(
   ctx: {
     readonly kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity'> &
+      Pick<KernelPorts, 'state'> &
       Partial<Pick<KernelPorts, 'spawn'>> & {
         readonly config: Pick<ConfigPort, 'writeAll' | 'collection' | 'file' | 'etag'>;
       };
@@ -374,7 +390,7 @@ export function fileAssembly(
        * unavailable and says so (a store that cannot be read refuses).
        */
       readonly vault?: Pick<VaultApi, 'names' | 'putNew' | 'filedSame'>;
-      readonly ferrets: Pick<FerretsApi, 'lastAutoResume' | 'runtimeRecords' | 'repointRuntime'> & {
+      readonly ferrets: Pick<FerretsApi, 'lastAutoResume' | 'runtimeRecords' | 'repointRuntime' | 'effectiveLimits'> & {
         list(): Promise<readonly { readonly state: FerretState }[]>;
       };
     };
@@ -387,25 +403,47 @@ export function fileAssembly(
 ): Pick<ReturnType<typeof assembleServices>, 'catalog' | 'setup'> & {
   /** The etag of one profile file right now: the revision a change to it is pinned to. */
   readonly profileEtag: (profile: string) => Promise<string>;
+  /** The harnesses installed here, as of the last lookup (`CommandCache`); the lookups are made ahead of every read. */
+  readonly installed: () => readonly HarnessKind[];
+  /** Looks the harness commands up ahead of a read of `installed`: the ONE lookup every read of it begins with. */
+  readonly primeInstalled: () => Promise<void>;
 } {
-  const commands = new CommandCache({ which: async name => await ctx.kernel.paths.which(name) }, () =>
-    ctx.kernel.clock.nowMs(),
-  );
   const platform = new HostPlatform(() => ctx.kernel.spawn);
+  const commands = new CommandCache(
+    {
+      which: harnessAwareWhich({
+        which: async (name, options) => await ctx.kernel.paths.which(name, options),
+        home: () => ctx.kernel.paths.home(),
+        platform,
+        // Ferretry's own pinned copy of a harness, when its plugin has one: found before PATH, read live from the kit.
+        pinned: name =>
+          harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY))
+            .get(name as HarnessKind)
+            ?.installer?.installed(),
+      }),
+    },
+    () => ctx.kernel.clock.nowMs(),
+  );
+  const installed = (): readonly HarnessKind[] => INSTALLABLE.filter(harness => commands.which(harness) !== undefined);
   const { host, directory } = fleetHost(ctx.kernel, commands);
   const home = directory.slice(0, directory.lastIndexOf('/'));
   const configDirectory = configDirectoryOf(home);
+  const primeCommands = async (model: AccountModel | undefined): Promise<void> => {
+    const wanted = new Set<string>(HARNESS_COMMANDS);
+    for (const component of Object.values(model?.components.mcp ?? {}))
+      if (component.command !== undefined) wanted.add(component.command);
+    await Promise.all([commands.prime(wanted), platform.prime()]);
+  };
   const config = runtimesConfigFiles({
     config: ctx.kernel.config,
     logins: ctx.needs.logins,
+    pins: statePins(ctx.kernel.state, sentence => {
+      ctx.kernel.log.warn(sentence);
+    }),
     components: hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY),
     within: withinMs((delay, fn) => ctx.kernel.clock.after(milliseconds(delay), fn), PROVIDER_ANSWER_MS),
-    prime: async model => {
-      const wanted = new Set<string>(HARNESS_COMMANDS);
-      for (const component of Object.values(model?.components.mcp ?? {}))
-        if (component.command !== undefined) wanted.add(component.command);
-      await Promise.all([commands.prime(wanted), platform.prime()]);
-    },
+    installed,
+    prime: primeCommands,
   });
   const unguarded = fileFleetCatalogDeps({
     host,
@@ -444,12 +482,16 @@ export function fileAssembly(
       const report = await ctx.needs.ferrets.lastAutoResume?.();
       return report === undefined || report === null ? null : { ...report, at: InstantSchema.parse(report.at) };
     },
+    // What agents may control is `limits.yaml`'s `agentControl`, Ferrets' file: read fresh, never a copy of it here.
+    agentControl: async () => effectiveAgentControl(await ctx.needs.ferrets.effectiveLimits?.()),
     // Usage's pauses in force now, synchronously (they are memory-only): a login its budget holds is published
     // unavailable, exactly as a disabled one is. Usage off (it is an optional need) holds nothing.
     budgetHolds: () =>
       Object.fromEntries(
         (ctx.uses?.usage.current()?.pauses() ?? []).map(held => [held.login as string, held.pause] as const),
       ),
+    // What each harness's plugin gives Runtimes for its own harness, read live with every materialisation and host import.
+    kits: () => harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
     // The setup's and the clone's own writes ask this; a catalogue apply asks the PLAN it applies (catalog-service.ts).
     preflight: refuseBeforeWriting(config),
   };
@@ -457,6 +499,7 @@ export function fileAssembly(
   // The tool installer: the plans say what is installed and the command a person would run; an explicit install runs that
   // command through the kernel's spawn (declared `brew` and `npm` only, an argv, never a shell or sudo).
   const installer = toolInstaller({
+    kits: () => harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
     commands,
     platform,
     spawn: () => ctx.kernel.spawn,
@@ -464,6 +507,10 @@ export function fileAssembly(
   });
   const tools: FleetSetupServiceDeps['tools'] = {
     plans: harnesses => installer.plans(harnesses),
+    // "Check again" asks past the ten-second lookup window, for the same names every read looks up.
+    refresh: async () => {
+      await Promise.all([commands.refresh(HARNESS_COMMANDS), platform.prime()]);
+    },
     install: async (request, governance) =>
       // The command the person was shown travels with the request (each entry's harness in the installer's own spelling), so
       // the installer can refuse a plan that changed since; dropping it here would leave that check never made.
@@ -512,6 +559,10 @@ export function fileAssembly(
     // or the absent sentinel: the kernel's own answer for Runtimes' own declared file, read when asked. (The files are
     // not Runtimes' to read: `config/` is no folder `host.files` mounts.)
     profileEtag: async profile => await ctx.kernel.config.etag(PROFILE_ITEMS as never, profile),
+    installed,
+    primeInstalled: async () => {
+      await primeCommands(undefined);
+    },
   };
 }
 

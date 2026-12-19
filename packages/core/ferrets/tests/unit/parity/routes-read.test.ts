@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { HandoverFiles, StartRequestsFile, WorktreesFile } from '../../../contract/index.ts';
+import { HandoverFiles, WorktreesFile } from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import { directory, FakeRootPinner, textFile, treeOf } from '../daemon/session/filesystem/support.ts';
 import { planIdFor, receiptAt, REQUEST_ID, transferPlan } from '../daemon/moves/handover/support.ts';
@@ -19,7 +19,7 @@ describe('the ferret list and one ferret', () => {
     const h = await host([record('lead'), record('helper', 'lead')]);
     const answer = await h.request('GET', '/v1/ferrets');
     expect(answer.status).toBe(200);
-    expect(answer.headers.get('cache-control')).toContain('no-store');
+    expect(answer.headers.get('cache-control') ?? '').not.toContain('no-store');
     const rows = answer.json<{ id: string; name: string; state: string; parent?: string; folder: string }[]>();
     expect(rows.map(row => row.id).sort()).toEqual(['helper', 'lead']);
     const helper = rows.find(row => row.id === 'helper');
@@ -81,8 +81,7 @@ describe('the start recovery read', () => {
     expect(wrong.json<{ code: string }>().code).toBe('request_id_reused');
     const unknown = await h.request('GET', '/v1/ferrets/by-request/never', { query: { payload: sha('{}') } });
     expect(unknown.status).toBe(404);
-    // The route never shadows a ferret: by-request is a literal, so a ferret named like it is not what answers.
-    expect(h.state('ferrets').raw(StartRequestsFile)).toContain('req-r0187');
+    // The reservation answered it from its own database, not from a ferret named like the literal `by-request`.
     await h.stop();
   });
 });
@@ -239,6 +238,8 @@ describe('the working-tree reads', () => {
   /** A Git stand-in that answers the viewer's commands for a repository with no commits: a.txt and src/b.txt are untracked. */
   const repoGit = async (_program: string, args: readonly string[]): Promise<Spawned> => {
     if (args.includes('--is-inside-work-tree')) return done(0, `true\n${REPO_ROOT}\n\n`);
+    // The file list first establishes the owner's global config is readable (&F6061 U2); exit 0 is "readable".
+    if (args.includes('config')) return done(0);
     if (args.includes('--verify')) return done(1);
     if (args.includes('--error-unmatch')) return done(1);
     if (args.includes('ls-files')) return done(0, `a.txt${NUL}src/b.txt${NUL}`);

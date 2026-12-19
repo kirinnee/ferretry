@@ -13,7 +13,7 @@ import {
   MAX_GATE_OPTIONS,
   type Workflow,
 } from '../../contract/index.ts';
-import { Loading, readPress } from '@ferretry/app/ui';
+import { ActionButton, Button, Loading, readPress, SelectBox } from '@ferretry/app/ui';
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useBoardActions, useBoardProjects } from '../hooks/use-board.ts';
@@ -149,7 +149,7 @@ function GateOptions({
           const value = outcomeValue(option.outcome);
           return (
             <li
-              className="relative grid gap-xs rounded-control border border-border bg-surface p-xs pr-14 sm:pr-8 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"
+              className="relative grid gap-xs rounded-panel border border-border bg-surface p-panel pr-14 sm:pr-8 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"
               key={option.id}
               data-gate-option={option.id}
             >
@@ -164,27 +164,22 @@ function GateOptions({
               <span className="hidden text-muted sm:inline" aria-hidden="true">
                 →
               </span>
-              <select
+              <SelectBox
                 className={`${fieldClass} w-full`}
-                aria-label={`Outcome of ${ordinal}`}
+                label={`Outcome of ${ordinal}`}
                 value={value}
                 disabled={busy}
-                onChange={event => {
-                  const outcome = outcomeFromValue(event.currentTarget.value);
+                onChange={next => {
+                  const outcome = outcomeFromValue(next);
                   if (outcome !== null) onChange(setGateOptionOutcome(draft, laneId, option.id, outcome));
                 }}
-              >
-                <option value="next">{OUTCOME_LABELS.next}</option>
-                {others.map(entry => (
-                  <option key={entry.id} value={`lane:${entry.id}`}>
-                    Go to {entry.name}
-                  </option>
-                ))}
-                <option value="reopen" disabled={reopenTaken(lane, option.id)}>
-                  {OUTCOME_LABELS['reopen-with-ask']}
-                </option>
-                <option value="close">{OUTCOME_LABELS.close}</option>
-              </select>
+                options={[
+                  { value: 'next', label: OUTCOME_LABELS.next },
+                  ...others.map(entry => ({ value: `lane:${entry.id}`, label: `Go to ${entry.name}` })),
+                  { value: 'reopen', label: OUTCOME_LABELS['reopen-with-ask'], disabled: reopenTaken(lane, option.id) },
+                  { value: 'close', label: OUTCOME_LABELS.close },
+                ]}
+              />
               <button
                 className="kt-btn kt-btn--sm absolute right-1 top-1"
                 type="button"
@@ -243,7 +238,7 @@ function TemplatePicker({
       <ul className="m-0 grid list-none gap-xs p-0 md:grid-cols-2">
         {TEMPLATE_ORDER.map(template => (
           <li
-            className="grid gap-xs rounded-control border border-border-strong bg-surface-2 p-control-x"
+            className="grid gap-xs rounded-panel border border-border-strong bg-surface-2 p-panel"
             key={template}
             data-lane-template={template}
           >
@@ -293,10 +288,7 @@ function LaneRow({
       ),
     );
   return (
-    <li
-      className="grid gap-xs rounded-control border border-border-strong bg-surface-2 p-control-x"
-      data-lane-row={lane.id}
-    >
+    <li className="grid gap-xs rounded-panel border border-border-strong bg-surface-2 p-panel" data-lane-row={lane.id}>
       <div className="flex flex-wrap items-center gap-xs">
         <input
           className={`${fieldClass} w-40 grow`}
@@ -306,19 +298,14 @@ function LaneRow({
           disabled={busy}
           onChange={event => onChange(renameLane(draft, lane.id, event.currentTarget.value))}
         />
-        <select
-          className={fieldClass}
-          aria-label={`Category of ${lane.name}`}
+        <SelectBox
+          className={`${fieldClass} !w-48`}
+          label={`Category of ${lane.name}`}
           value={lane.category}
           disabled={busy}
-          onChange={event => onChange(setLaneCategory(draft, lane.id, event.currentTarget.value as LaneCategory))}
-        >
-          {LANE_CATEGORIES.map(category => (
-            <option key={category} value={category}>
-              {CATEGORY_LABELS[category]}
-            </option>
-          ))}
-        </select>
+          onChange={next => onChange(setLaneCategory(draft, lane.id, next as LaneCategory))}
+          options={LANE_CATEGORIES.map(category => ({ value: category, label: CATEGORY_LABELS[category] }))}
+        />
         {canSwitchStage(lane) ? (
           <StageSwitch
             laneId={lane.id}
@@ -435,24 +422,21 @@ function DeletePrompt({
   const others = draft.lanes.filter(entry => entry.id !== laneId);
   return (
     <section
-      className="flex flex-wrap items-center gap-xs rounded-control border border-warn bg-surface-2 p-control-x"
+      className="flex flex-wrap items-center gap-xs rounded-panel border border-warn bg-surface-2 p-panel"
       aria-label={`Delete ${lane?.name ?? laneId}`}
       data-lane-delete={laneId}
     >
       <span className="text-ui text-fg">Delete “{lane?.name ?? laneId}”. Its tasks go to</span>
-      <select
-        className={fieldClass}
-        aria-label="Where its tasks go"
+      <SelectBox
+        className={`${fieldClass} !w-56 !max-w-full`}
+        label="Where its tasks go"
         value={target}
-        onChange={event => setTarget(event.currentTarget.value)}
-      >
-        <option value="">Choose a lane…</option>
-        {others.map(entry => (
-          <option key={entry.id} value={entry.id}>
-            {entry.name}
-          </option>
-        ))}
-      </select>
+        onChange={setTarget}
+        options={[
+          { value: '', label: 'Choose a lane…' },
+          ...others.map(entry => ({ value: entry.id, label: entry.name })),
+        ]}
+      />
       <button
         className="kt-btn kt-btn--sm"
         data-variant="danger"
@@ -527,7 +511,9 @@ function LaneSetEditor({
 }) {
   const [draft, setDraft] = useState<LaneDraft>(() => draftFromLaneSet(laneSet));
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Which write is running, so only the button that was pressed shows the spinner while every control stays off.
+  const [running, setRunning] = useState<'accept-proposed' | 'accept-change' | 'save' | null>(null);
+  const busy = running !== null;
   const [failure, setFailure] = useState<{ readonly message: string; readonly code: string | null } | null>(null);
   const problems = useMemo(() => draftProblems(laneSet, draft), [laneSet, draft]);
   const changed = draftChanged(laneSet, draft);
@@ -543,39 +529,46 @@ function LaneSetEditor({
     setFailure(null);
     setDraft(next);
   };
-  const run = async (write: () => ReturnType<LaneEditorActions['saveLanes']>) => {
-    setBusy(true);
+  const run = async (kind: NonNullable<typeof running>, write: () => ReturnType<LaneEditorActions['saveLanes']>) => {
+    setRunning(kind);
     setFailure(null);
-    const result = await write();
-    setBusy(false);
-    if (!result.ok) setFailure({ message: laneWriteMessage(result.error), code: result.error.code });
+    try {
+      const result = await write();
+      if (!result.ok) setFailure({ message: laneWriteMessage(result.error), code: result.error.code });
+    } finally {
+      setRunning(null);
+    }
   };
 
   return (
     <div className="grid gap-sm" data-lane-editor={project.id}>
       {proposed && (
         <section
-          className="flex flex-wrap items-center justify-between gap-sm rounded-control border border-border-strong bg-surface-2 p-control-x"
+          className="flex flex-wrap items-center justify-between gap-sm rounded-panel border border-border-strong bg-surface-2 p-panel"
           role="status"
           data-lane-banner="unconfirmed"
         >
           <span className="text-ui text-fg">Proposed by {names(laneSet.proposedBy)} · not confirmed yet</span>
-          <button
-            className="kt-btn kt-btn--sm"
-            data-variant="primary"
+          <Button
+            size="sm"
+            variant="primary"
             type="button"
+            busy={running === 'accept-proposed'}
+            busyLabel="Accepting…"
             disabled={busy || changed}
             title={changed ? 'Save or discard your edits first' : undefined}
-            onClick={() => void run(() => actions.acceptLanes(daemonId, project.id, laneSet.version))}
+            onClick={() =>
+              void run('accept-proposed', () => actions.acceptLanes(daemonId, project.id, laneSet.version))
+            }
           >
             Accept
-          </button>
+          </Button>
         </section>
       )}
 
       {pending !== undefined && (
         <section
-          className="flex flex-wrap items-center justify-between gap-sm rounded-control border border-border-strong bg-surface-2 p-control-x"
+          className="flex flex-wrap items-center justify-between gap-sm rounded-panel border border-border-strong bg-surface-2 p-panel"
           role="status"
           data-lane-banner="pending"
         >
@@ -603,20 +596,22 @@ function LaneSetEditor({
                 Cancel
               </button>
             )}
-            <button
-              className="kt-btn kt-btn--sm"
-              data-variant="primary"
+            <Button
+              size="sm"
+              variant="primary"
               type="button"
+              busy={running === 'accept-change'}
+              busyLabel="Accepting…"
               disabled={busy || changed}
               title={changed ? 'Save or discard your edits first' : undefined}
               onClick={() =>
                 warnings.length > 0 && !confirming
                   ? setConfirming(true)
-                  : void run(() => actions.acceptLanes(daemonId, project.id, pending.version))
+                  : void run('accept-change', () => actions.acceptLanes(daemonId, project.id, pending.version))
               }
             >
               {confirming ? 'Accept these changes' : 'Accept'}
-            </button>
+            </Button>
           </span>
         </section>
       )}
@@ -678,15 +673,16 @@ function LaneSetEditor({
       )}
 
       <div className="flex flex-wrap items-center gap-xs">
-        <button
-          className="kt-btn"
-          data-variant="primary"
+        <Button
+          variant="primary"
           type="button"
+          busy={running === 'save'}
+          busyLabel="Saving…"
           disabled={busy || !changed || problems.length > 0}
-          onClick={() => void run(() => actions.saveLanes(daemonId, project.id, draftToEdit(laneSet, draft)))}
+          onClick={() => void run('save', () => actions.saveLanes(daemonId, project.id, draftToEdit(laneSet, draft)))}
         >
           Save lanes
-        </button>
+        </Button>
         <button
           className="kt-btn"
           type="button"
@@ -802,14 +798,13 @@ export function LaneEditorPage({
         state?.status === 'error' ? (
           <p className="m-0 flex flex-wrap items-center gap-xs text-ui text-err" role="alert" data-lane-read-failed="">
             Could not read this machine’s lanes: {state.error ?? 'the read failed'}
-            <button
-              className="kt-btn kt-btn--sm"
+            <ActionButton
+              size="sm"
               data-lane-read-again=""
-              type="button"
-              onClick={() => void store.refreshProjects(connection, readPress(true))}
+              onAction={() => store.refreshProjects(connection, readPress(true))}
             >
               Try again
-            </button>
+            </ActionButton>
           </p>
         ) : (
           <Loading kind="page" label="Loading lanes…" />

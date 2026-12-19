@@ -88,4 +88,25 @@ describe('what keeps a finished session live', () => {
     should(peak).be.belowOrEqual(8);
     should(peak).be.above(1);
   });
+
+  it('should keep every session not yet answered for once the signal aborts, and ask the agenda nothing more', async () => {
+    const asked: string[] = [];
+    const controller = new AbortController();
+    controller.abort();
+    const kept = await sessionKeeps(
+      sources({
+        hasOpenAgendaItem: async id => {
+          asked.push(id);
+          return false;
+        },
+      }),
+      ['a', 'b'],
+      controller.signal,
+    );
+    should([...kept]).deepEqual([
+      ['a', 'agenda not answered in time'],
+      ['b', 'agenda not answered in time'],
+    ]);
+    should(asked).deepEqual([]);
+  });
 });

@@ -26,7 +26,8 @@ import { documentRelayDiscovery } from '../../../app/discovery/hosted-relay.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { BrowserNetwork, HandTimers, type ScriptedHost } from '../../support/browser-network.ts';
 import { kernelFixture } from '../../support/kernel-session.ts';
-import { carriedOver, rig } from '../../support/router-rig.ts';
+import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
+import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
 
 const shellCrypto = new WebCryptoRelayCrypto();
 const DIRECT = 'https://laptop.example.test';
@@ -62,6 +63,46 @@ describe('carrier control (R634)', () => {
     expect(carriedOver(r.fx)).toEqual(['/v1/tunnel direct', '/v1/tunnel direct', '/v1/carriers tunnel']);
     expect(winnerAfterControl).toBeUndefined();
     expect(r.router.choice(r.fx.daemonId)).toMatchObject({ ok: true, method: { kind: 'tunnel' } });
+    r.fx.layer.close();
+  });
+
+  test('the control lane feeds the live stats nothing, so its introducer is never named beside a tunnel that carries the page', async () => {
+    // Arrange — a published tunnel the page walks ("Tunnel only"), while control rides an introducer.
+    const seen: string[] = [];
+    const r = await rig(
+      {
+        [new URL(TUNNEL).host]: { kind: 'carries', carrier: 'tunnel' },
+        [new URL(DIRECT).host]: { kind: 'carries', carrier: 'direct' },
+        [new URL(RELAY).host]: { kind: 'carries', carrier: 'relay' },
+      },
+      [
+        { kind: 'tunnel', url: TUNNEL },
+        { kind: 'direct', url: DIRECT },
+        { kind: 'relay', url: RELAY },
+      ],
+      'tunnel',
+      null,
+      undefined,
+      {
+        stats: {
+          pinged: kind => void seen.push(`ping ${kind}`),
+          ponged: kind => void seen.push(`pong ${kind}`),
+          carried: (_daemon, kind) => void seen.push(`bytes ${kind}`),
+        },
+      },
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    // Act — a control request, then an ordinary read.
+    await transport.request({ method: 'GET', path: '/v1/tunnel' });
+    const afterControl = [...seen];
+    await transport.request({ method: 'GET', path: '/v1/carriers' });
+
+    // Assert — only the session that decides is counted; the control lane's direct bytes are not.
+    expect(afterControl).toEqual([]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen.map(line => line.split(' ')[1]))).toEqual(new Set(['tunnel']));
     r.fx.layer.close();
   });
 
@@ -506,6 +547,46 @@ const recording =
     return socket;
   };
 
+/**
+ * Holds back everything the carrier delivers on `socket` (its frames and its close) until `release`, then hands over
+ * the frames and the close in one turn. `arrived` settles once the socket has closed, the last thing a daemon does.
+ */
+const holdingDelivery = (socket: BrowserSocket) => {
+  const frames: { data: ArrayBuffer }[] = [];
+  let closeEvent: { code: number; reason: string } | undefined;
+  let notify: () => void = () => undefined;
+  const closed = new Promise<void>(resolve => {
+    notify = resolve;
+  });
+  let forwardMessage = socket.onmessage;
+  let forwardClose = socket.onclose;
+  let holding = true;
+  Object.defineProperty(socket, 'onmessage', {
+    get: () => (event: { data: ArrayBuffer }) => (holding ? void frames.push(event) : forwardMessage?.(event)),
+    set: handler => {
+      forwardMessage = handler;
+    },
+  });
+  Object.defineProperty(socket, 'onclose', {
+    get: () => (event: { code: number; reason: string }) => {
+      if (!holding) return forwardClose?.(event);
+      closeEvent = event;
+      notify();
+    },
+    set: handler => {
+      forwardClose = handler;
+    },
+  });
+  return {
+    arrived: () => closed,
+    release: () => {
+      holding = false;
+      for (const frame of frames) forwardMessage?.(frame);
+      if (closeEvent !== undefined) forwardClose?.(closeEvent);
+    },
+  };
+};
+
 describe('a republish fences by entry and keeps only still-published sessions (connections-app R2 finding 1)', () => {
   test('a walk whose entry a carrier refresh replaced is refused, while the refreshed one answers (today relay-carrier.test.ts:1291)', async () => {
     // Arrange — only the relay reaches the daemon; the daemon then republishes a second relay.
@@ -705,16 +786,39 @@ describe('a request lost under a session forgets the winner only when the carrie
 
   test('an accepted relay winner closed with the daemon’s refusal of the device under a GET keeps its choice', async () => {
     // Arrange
-    const { r, transport, sockets } = await relayWinner();
+    const { r, transport } = await relayWinner();
 
-    // Act — the relay session ends with `authRejected` while the read waits: the daemon's answer, not the carrier's.
+    // Act — the daemon seals its real refusal while the read waits.
     const read = transport.request({ method: 'GET', path: '/v1/slow' }).catch((error: unknown) => error);
     await pause();
-    sockets.get(RELAY_HOST)?.close(RELAY_CLOSE_CODES.authRejected, 'unknown device');
+    r.fx.layer.endMode('device');
     const failure = await read;
 
     // Assert — the read failed, and the winner was not forgotten for a refusal the carrier did not cause.
     expect(failure).toBeInstanceOf(Error);
+    expect(r.router.choice(r.fx.daemonId)).toMatchObject({ ok: true, method: { kind: 'relay' } });
+    r.fx.layer.close();
+  });
+
+  test('the rendezvous close landing while the daemon’s sealed refusal is still being opened keeps the choice', async () => {
+    // Arrange — the relay's socket holds back what the daemon sends, so the order the carrier delivers it in is the test's.
+    const { r, transport, sockets } = await relayWinner();
+    const relay = sockets.get(RELAY_HOST);
+    if (relay === undefined) throw new Error('no relay socket');
+    const held = holdingDelivery(relay);
+    const read = transport.request({ method: 'GET', path: '/v1/slow' }).catch((error: unknown) => error);
+    await pause();
+
+    // Act — the daemon seals its refusal and hangs up; then the verdict and the hang-up reach the browser in the same
+    // turn, so the close arrives before the browser has finished opening the verdict.
+    r.fx.layer.endMode('device');
+    await held.arrived();
+    held.release();
+    const failure = await read;
+    await pause();
+
+    // Assert — the read failed with the daemon's own answer, and the winner it came over is kept.
+    expect((failure as Error).message).toContain('unknown device credential');
     expect(r.router.choice(r.fx.daemonId)).toMatchObject({ ok: true, method: { kind: 'relay' } });
     r.fx.layer.close();
   });
@@ -771,6 +875,9 @@ const refusesAtHello = (real: BrowserSocket): BrowserSocket => {
 };
 
 describe('a stream the rendezvous refuses for its ceiling is not walked onward (connections-app R2 finding 3)', () => {
+  // A full link is dialled AGAIN on the same relay (a few times, after a wait) before the refusal is the stream's answer;
+  // the next relay is still never dialled.
+  const onlyThisRelay = Array.from({ length: 1 + BUSY_RETRIES_MAX }, () => RELAY_HOST);
   const streamOver = async (hostA: ScriptedHost, wrap: (network: BrowserNetwork) => (url: string) => BrowserSocket) => {
     const r = await rig(
       { [RELAY_HOST]: hostA, [RELAY_TWO_HOST]: { kind: 'carries', carrier: 'relay' } },
@@ -781,6 +888,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
       'relay',
       null,
       wrap,
+      (_fx, _network, timers) => promptBusyRetries(timers),
     );
     const transport = await r.connect();
     if (transport === undefined) throw new Error('no transport');
@@ -801,7 +909,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     );
 
     expect(ended).toBe('no daemon holds this rendezvous');
-    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
     r.fx.layer.close();
   });
 
@@ -815,7 +923,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     expect(code).toBe(4429);
     expect(code).toBe(RELAY_CLOSE_CODES.rendezvousBusy);
     expect(ended).toBe('no daemon holds this rendezvous');
-    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
     r.fx.layer.close();
   });
 
@@ -826,7 +934,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     });
 
     expect(ended).toBe('session limit reached');
-    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
     r.fx.layer.close();
   });
 

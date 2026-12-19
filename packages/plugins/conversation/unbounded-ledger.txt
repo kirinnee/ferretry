@@ -1,0 +1,24 @@
+# packages/plugins/conversation: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+10 packages/plugins/conversation/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); +1 the answers-feed cursor (train C4; one small document)
+1 packages/plugins/conversation/daemon/attachments/adapters/originals.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/conversation/daemon/attachments/worker/pdf-decrypt.worker.ts::whole-read  # today: whole file read
+1 packages/plugins/conversation/daemon/delivery/adapters/state-send-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
+15 packages/plugins/conversation/daemon/links/lib/conversation-index.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
+2 packages/plugins/conversation/daemon/links/lib/conversation-search-table.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
+1 packages/plugins/conversation/daemon/prompts/adapters/state-prompt-records.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/conversation/daemon/questions/adapters/state-answer-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
+3 packages/plugins/conversation/daemon/queue/adapters/state-queue-store.ts::walk  # today: two shard/carry lists (CORE-9/CORE-21 indexes replace them); bounded: one blob-folder list per ferret per daemon run (CORE-1e orphan sweep; holds only open >1 MiB messages)
+1 packages/plugins/conversation/daemon/queue/adapters/state-queue-store.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
+2 packages/plugins/conversation/daemon/reader/lib/session/reader.ts::whole-read  # today: whole file read
+1 packages/plugins/conversation/daemon/renders/adapters/render-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/conversation/manifest/actions/40-questions.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/conversation/manifest/actions/50-compact-at.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/conversation/manifest/actions/52-fork.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/conversation/manifest/actions/55-hypermedia.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+3 packages/plugins/conversation/manifest/actions/60-attachments.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/conversation/manifest/actions/70-renders.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/conversation/manifest/actions/75-drafts.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/conversation/manifest/actions/80-links.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/conversation/manifest/actions/85-search-routes.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)

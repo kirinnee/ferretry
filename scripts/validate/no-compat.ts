@@ -34,8 +34,25 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
       'refuses by name; lead decision 2026-11-07 (DECISIONS-1 item 6)',
   ],
   [
-    'packages/plugins/runtimes/daemon/lib/account/fixed-layer.ts#CODEX_HIDDEN_NOTICES',
-    "Codex's own [notice] config key names, which spell 'migration'; the harness defines them, not Ferretry",
+    'packages/plugins/logins/daemon/lib/catalog/suggestions.ts#MODELS_DEV_RETIRING_STATUS',
+    "models.dev's own `status` word for a model on its way out, read by name when the build trims the database; " +
+      "published as the catalog's own word `retiring`",
+  ],
+  [
+    'packages/plugins/logins/daemon/lib/catalog/suggestions.ts#LITELLM_RETIRES_FIELD',
+    "LiteLLM's own field name for the day a model goes away, read by name when the build adds dates; published as `retires`",
+  ],
+  [
+    'packages/cli/src/lib/renamed-verbs.ts#RENAMED#migrate',
+    'the v4 verb word a person types, named only to point at its 5.0 replacement (fy ferret move); it runs nothing',
+  ],
+  [
+    'packages/plugins/codex/daemon/lib/runtimes-kit/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt5_1_migration_prompt',
+    "Codex's own [notice] config key, which spells 'migration'; the harness defines it, not Ferretry",
+  ],
+  [
+    'packages/plugins/codex/daemon/lib/runtimes-kit/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt-5.1-codex-max_migration_prompt',
+    "Codex's own [notice] config key, which spells 'migration'; the harness defines it, not Ferretry",
   ],
 ]);
 
@@ -100,9 +117,11 @@ export const check: Check = {
       if (ctx.packageId !== undefined && pkg.id !== ctx.packageId) continue;
       for (const file of sourceFiles(pkg, { tests: false })) {
         if (areaOf(pkg, file) === 'generated') continue;
-        findings.push(...compatIn(file, relative(ws.root, file).split(sep).join('/')));
+        const where = relative(ws.root, file).split(sep).join('/');
+        findings.push(...ctx.cache.get('no-compat', file, where, () => compatIn(file, where)));
       }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

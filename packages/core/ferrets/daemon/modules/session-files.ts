@@ -47,8 +47,10 @@ import { SessionProvenanceRecorder, type SessionAncestry } from '../lib/session/
 import { resolveWardenLineage } from '../lib/session/provenance/lineage.ts';
 import { SessionProvenanceStamper } from '../lib/session/provenance/stamper.ts';
 import type { SessionSpawnRequest } from '../lib/session/provenance/types.ts';
-import { SessionConfigSchema } from '../lib/protocol/session.ts';
+import { SessionConfigSchema, SessionStateSchema } from '../lib/protocol/session.ts';
+import { currentLaunchFast } from '../lib/session/launch/index.ts';
 import { markedHealth } from '../lib/ferrets/health-mark.ts';
+import { endedDocument, restoredDocument } from '../lib/ferrets/login-ended.ts';
 import { MEDIA_FOLDER, QUESTION_ASKED_FILE } from '../lib/ferrets/session-stores/pane-files.ts';
 import { repointedSessionConfig, sessionRuntimeFacts } from '../lib/ferrets/runtime-repoint.ts';
 
@@ -186,7 +188,9 @@ export class SessionFiles {
     this.stamper = new SessionProvenanceStamper(deps.clock);
     // STRICT, unlike `provenance.read` (which answers "no stamp" for the session's OWN damaged document, as today's
     // recorder does): a damaged or vanished ancestor throws, so a start is refused and a resume writes nothing.
-    this.ancestry = new StorageSessionAncestry(deps.storage, deps.fleet);
+    this.ancestry = new StorageSessionAncestry(deps.storage, deps.fleet, (id, reason) =>
+      deps.log.warn(`${reason}: it is skipped, and a start that descends from it is refused`, { ferret: id }),
+    );
     this.recorder = new SessionProvenanceRecorder(this.stamper, this.provenance, this.ancestry);
     this.environment = {
       read: async id => await this.environmentStore(id).read(id),
@@ -220,6 +224,13 @@ export class SessionFiles {
         );
         return parsed.success ? parsed.data : undefined;
       },
+      // What the session is ON for fast mode (`currentLaunchFast`): a relaunch asks for it, not for the start's answer.
+      launchFast: async ferret => {
+        const id = parseSessionId(ferret);
+        const config = SessionConfigSchema.safeParse(await this.deps.storage.readConfig(id).catch(() => undefined));
+        const state = SessionStateSchema.safeParse(await this.deps.storage.readState(id).catch(() => undefined));
+        return config.success && state.success ? currentLaunchFast(config.data, state.data) : undefined;
+      },
       // Records (or drops) the ferret's own choice: the one field changes, every other keeps its value, and the storage
       // writes the document atomically. A missing or damaged config is refused by the storage, never rebuilt from nothing.
       setCompactAt: async (ferret, value) => {
@@ -233,6 +244,16 @@ export class SessionFiles {
         let changed = false;
         await this.deps.storage.updateState(parseSessionId(ferret), current => {
           const next = markedHealth(current, stalled);
+          changed = next !== undefined;
+          return next ?? current;
+        });
+        return changed;
+      },
+      // Logins' mark: the `login_ended` status alone, decided on what the locked read-modify-write reads.
+      markLogin: async (ferret, mark) => {
+        let changed = false;
+        await this.deps.storage.updateState(parseSessionId(ferret), current => {
+          const next = mark === 'ended' ? endedDocument(current) : restoredDocument(current);
           changed = next !== undefined;
           return next ?? current;
         });
@@ -268,6 +289,7 @@ export class SessionFiles {
         return await this.turnStore(id).list(id, options);
       },
       queued: async (ferret, payload, sendId) => await this.writeQueued(parseSessionId(ferret), payload, sendId),
+      readQueued: async (ferret, sendId) => await this.readQueued(parseSessionId(ferret), sendId),
       writeTurn: async (ferret, document, by) => await this.writeSendTurn(parseSessionId(ferret), document, by),
       clearMarkers: async ferret => await this.turnStore(parseSessionId(ferret)).clearMarkers(parseSessionId(ferret)),
       attachmentsFolder: async ferret => {
@@ -275,7 +297,22 @@ export class SessionFiles {
         if (!named.ok) throw new Error('the attachments folder of this ferret could not be named');
         return named.value;
       },
+      attachmentFile: async (ferret, attachmentId, filename) => {
+        if (!/^[\w-]+$/u.test(attachmentId) || !/^[\w.-]+$/u.test(filename) || filename === '.' || filename === '..')
+          return undefined;
+        try {
+          const root = this.attachmentsRoot(parseSessionId(ferret));
+          const named = root.resolve(`${attachmentId}/${filename}`);
+          if (!named.ok) return undefined;
+          // Open through the attachment scope's no-follow descriptor descent, including the leaf.
+          await root.readBytes(named.value, 1, { allowTruncated: true });
+          return named.value;
+        } catch {
+          return undefined;
+        }
+      },
       attach: async (ferret, files) => await this.writeAttachments(parseSessionId(ferret), files),
+      media: async (ferret, files) => await this.writeMedia(parseSessionId(ferret), files),
     };
   }
 
@@ -461,6 +498,25 @@ export class SessionFiles {
     return named.value;
   }
 
+  /** The most bytes of a queued message read back: it is the person's words, so a larger file is not one this reads. */
+  private static readonly QUEUED_READ_LIMIT = 4_194_304;
+
+  /** `channel/queued-<send id>.md` as {@link writeQueued} filed it (its closing newline off); `undefined` when absent, unnamed or unreadable. */
+  private async readQueued(id: SessionId, sendId: string): Promise<string | undefined> {
+    try {
+      const relative = queuedPayloadFile(sendId);
+      const root = this.deps.roots.root(FERRET_SESSIONS_ROOT, { subfolder: `${id}/channel` });
+      const named = relative === undefined ? undefined : root.resolve(relative.slice('channel/'.length));
+      if (named === undefined || !named.ok) return undefined;
+      const bytes = await root.readBytes(named.value, SessionFiles.QUEUED_READ_LIMIT + 1);
+      return bytes.length > SessionFiles.QUEUED_READ_LIMIT
+        ? undefined
+        : new TextDecoder().decode(bytes).replace(/\n$/u, '');
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * The files a start was given (`start -f`) or a send carries, written into the ferret's own `attachments/` folder
    * THROUGH A HANDLE SCOPED TO THAT FOLDER ALONE (`attachmentsRoot`): the kernel proves, at every filesystem call, that no
@@ -479,6 +535,29 @@ export class SessionFiles {
           : undefined;
       const path = relative === undefined ? undefined : root.resolve(relative);
       if (path === undefined || !path.ok) throw new Error('an attachment of this ferret could not be named');
+      return { path: path.value, contents: file.contents };
+    });
+    await new OwnFolder(this.root(id)).ensure();
+    await new OwnFolder(root).ensure();
+    await this.requirePrivateAnchor(root);
+    for (const { path, contents } of named)
+      await root.publish(path, typeof contents === 'string' ? new TextEncoder().encode(contents) : contents, {
+        mode: 0o600,
+      });
+  }
+
+  /**
+   * Files a plugin made, written into the ferret's own `media/` folder THROUGH A HANDLE SCOPED TO THAT FOLDER ALONE
+   * (`mediaRoot`), the same way {@link writeAttachments} writes `attachments/`: the folder is made a real `0700`
+   * directory, a link anywhere above it or a folder that is not private refuses before the first file, and each file is
+   * published durably and `0600` through a temporary name. Media is flat: a name that is not bare writes nothing.
+   */
+  private async writeMedia(id: SessionId, files: readonly OpeningFile[]): Promise<void> {
+    const root = this.mediaRoot(id);
+    const named = files.map(file => {
+      const bare = /^[^/\\\0]+$/u.test(file.name) && file.name !== '.' && file.name !== '..';
+      const path = bare && file.folder === undefined ? root.resolve(file.name) : undefined;
+      if (path === undefined || !path.ok) throw new Error('a media file of this ferret could not be named');
       return { path: path.value, contents: file.contents };
     });
     await new OwnFolder(this.root(id)).ensure();

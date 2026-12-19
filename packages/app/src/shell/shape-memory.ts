@@ -1,6 +1,6 @@
 import { PROTOCOL } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import type { Inventory } from '../client/inventory.ts';
+import { type Inventory, saidNothing } from '../client/inventory.ts';
 import { localKey } from '../storage/names.ts';
 import { type KeyValueStore, readRecord, removeRecord, writeRecord } from '../storage/records.ts';
 import { GrantRowSchema, type GrantRow } from './grants-cache.ts';
@@ -18,7 +18,8 @@ import { GrantRowSchema, type GrantRow } from './grants-cache.ts';
  *   nothing for a plugin until the LIVE plugin list has answered (`DaemonClient` admits on the live read only).
  * - **Keyed by daemon AND device.** One record per daemon, holding the device id it was learned under: another device
  *   id (a re-pair) reads as nothing, and the next live answer replaces the record. It is removed on unpair, on a re-pair and whenever the daemon answers anything but
- *   a plugin list or a grants list (refused, protocol mismatch, locked, unreadable).
+ *   a plugin list or a grants list (refused, protocol mismatch, locked, unreadable grants). A plugin list read that got no
+ *   answer at all (`saidNothing`: a daemon restarting, an unauthenticated `4426`) preserves both.
  * - **Storage may be refused** (a private window, a sandbox): every call is total and falls back to "nothing remembered".
  */
 const RememberedSchema = z.strictObject({
@@ -26,6 +27,7 @@ const RememberedSchema = z.strictObject({
   inventory: z
     .strictObject({
       protocol: z.literal(PROTOCOL),
+      simpleMode: z.literal(true).optional(),
       plugins: z
         .array(z.strictObject({ id: z.string().min(1).max(64), on: z.boolean(), contract: z.string().max(128) }))
         .max(256),
@@ -64,14 +66,18 @@ export class ShapeMemory {
             inventory: {
               kind: 'read',
               entries: new Map(held.inventory.plugins.map(p => [p.id, { on: p.on, contract: p.contract }])),
+              ...(held.inventory.simpleMode === true ? { simpleMode: true as const } : {}),
             },
           }),
       ...(held.grants === undefined ? {} : { grants: new Map(held.grants.map(row => [row.capability, row])) }),
     };
   }
 
-  /** A live plugin list: a `read` is remembered, anything else forgets the whole shape of that machine. */
+  /** A live list is remembered; an unauthenticated 4426 preserves it; other failed reads forget the shape. */
   saveInventory(daemon: string, deviceId: string, inventory: Inventory): void {
+    // A read that got no answer (a daemon restarting, or a pre-handshake 4426, which is unauthenticated) erases nothing:
+    // the next open still knows what this device was told last.
+    if (saidNothing(inventory)) return;
     if (inventory.kind !== 'read') {
       this.clear(daemon);
       return;
@@ -82,6 +88,7 @@ export class ShapeMemory {
       deviceId,
       inventory: {
         protocol: PROTOCOL,
+        ...(inventory.simpleMode === true ? { simpleMode: true as const } : {}),
         plugins: [...inventory.entries].map(([id, entry]) => ({ id, on: entry.on, contract: entry.contract })),
       },
     });

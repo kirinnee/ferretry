@@ -48,28 +48,37 @@ import type { HarnessKind } from '../manifest.ts';
 import { type MaterialiseBodies, materialiseFleet } from '../account/materialise.ts';
 import { nextDisableExpiry } from '../account/disabled.ts';
 import type { BudgetHolds } from '../account/disabled-runtime.ts';
-import { parseSettings, type SettingsObject } from '../settings.ts';
-import {
-  type AccountChange,
-  type ApplyOutcome,
-  type AutoResumeSummary,
-  type AccountChangeOutcome,
-  type AccountChangePreview,
-  type AccountChangeView,
-  type AgentControl,
-  type CatalogFormat,
-  type CatalogRefusalCode,
-  type ComponentCatalog,
-  type LayeredProfileCatalog,
-  type MachineAuthority,
-  type MachineView,
-  type ProfileDraftRequest,
-  type ProfileDraftView,
-  type RunningSession,
-  type RuntimeCatalog,
+import { parseSettings, settingsFormatOf, type SettingsObject } from '../settings.ts';
+import type {
+  AccountChange,
+  ApplyOutcome,
+  AutoResumeSummary,
+  AccountChangeOutcome,
+  AccountChangePreview,
+  AccountChangeView,
+  AgentControl,
+  CatalogFormat,
+  CatalogRefusalCode,
+  ComponentCatalog,
+  LayeredProfileCatalog,
+  MachineAuthority,
+  MachineView,
+  ProfileDraftRequest,
+  ProfileDraftView,
+  RunningSession,
+  RuntimeCatalog,
+  RuntimesHarnessKit,
 } from '../../../contract/index.ts';
 import { cap, type CallerGovernance } from '@ferretry/core-gate/contract';
 import { ApiError } from '@ferretry/kernel/contract';
+import {
+  type ApplyAct,
+  type ApplyBracket,
+  type ApplyLeft,
+  assertRequestLive,
+  assertRequestLiveBetweenWrites,
+  partlyAppliedOf,
+} from './apply-bracket.ts';
 import {
   type CatalogFacts,
   componentCatalog,
@@ -81,6 +90,7 @@ import {
   runtimesUsingCredential,
 } from './catalog.ts';
 import type { RuntimeRename, SessionStatus } from './foreign.ts';
+import { harnessFactsOf } from './harness-facts.ts';
 import { failedApplySentence } from './failed-apply.ts';
 import { expandAssetPath, joinPath } from '../paths.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
@@ -92,7 +102,14 @@ import {
   type LoginRuntimePreview,
   type LoginsApi,
 } from '@ferretry/plugin-logins/contract';
-import { loginChangeOf, modelAfterLoginChange, movedSentence, REFUSAL_CODES } from './login-changes.ts';
+import {
+  loginChangeOf,
+  loginRuntimePreview,
+  modelAfterLoginChange,
+  movedSentence,
+  REFUSAL_CODES,
+} from './login-changes.ts';
+import { supportedKinds } from '../harness-kind.ts';
 import type { RuntimeConfigWriter } from './ports.ts';
 import {
   type AccountChangeFacts,
@@ -124,6 +141,8 @@ export class FleetCatalogRefusal extends Error {
   constructor(
     readonly code: CatalogRefusalCode,
     message: string,
+    /** Facts the answer carries beside its sentence (`landed` / `notLanded` of a partly applied change, `applying`). */
+    readonly extra?: Readonly<Record<string, unknown>>,
   ) {
     super(message);
     this.name = 'FleetCatalogRefusal';
@@ -142,20 +161,6 @@ export class FleetCatalogFreshStepUpRequired extends Error {
     super('turning an agent control back on from a remote device needs a passkey confirmation for it');
     this.name = 'FleetCatalogFreshStepUpRequired';
   }
-}
-
-const AGENT_CONTROL_KINDS: readonly (keyof AgentControl)[] = [
-  'terminals',
-  'browsers',
-  'files',
-  'ferretrySettings',
-  'pageScripts',
-];
-
-/** Whether `next` turns ON a kind `current` did not already allow — the half of a write that ever
- *  needs a fresh passkey. Unchanged values, a narrowed kind and a kind left out never count. */
-function agentControlWidened(current: AgentControl, next: Partial<AgentControl>): boolean {
-  return AGENT_CONTROL_KINDS.some(kind => !current[kind] && next[kind] === true);
 }
 
 /** What `apply` needs to enforce the fresh-passkey rule above. Absent reads as "no proof to take" — never as
@@ -182,6 +187,8 @@ export interface AccountDocumentReading {
    * the list of the reading it was made from; nothing else answers for it.
    */
   readonly unreadable: readonly string[];
+  /** Plain sentences about a saved setting read as unset (a default runtime that is no longer here); absent: none. */
+  readonly notices?: readonly string[];
   /**
    * The environment logins whose variables stand in, in THIS reading. A model that names one (a runtime using it) is
    * never written ({@link standInsNamedBy}); a change that stops using it is.
@@ -211,6 +218,18 @@ export interface ExecutorCaller {
    * agent control. Asked once, before the widening is written; `false` for a caller with no proof to take.
    */
   claim(): boolean;
+  /**
+   * Told, by name, what an executor left unfinished or waiting while it still answered `200` (a file held for the
+   * owner, a file or a login's variables refused): structured state the boundary logs, so no sentence is ever parsed.
+   * Absent: nobody listens.
+   */
+  left?(state: ApplyLeft): void;
+  /**
+   * Called before EACH owner write (the Vault, a login, a component, a settings file, a login's variables): throws
+   * `499 request_aborted` once the request has ended, so an apply that already started stops before its next write.
+   * What landed before stays landed (the owners' files are not one transaction). Absent: nobody can end the apply.
+   */
+  live?(): void;
 }
 
 /** A first-run import or a clone, carried out by its own executor (U15). */
@@ -239,6 +258,8 @@ export interface FleetCatalogServiceDeps {
   ids(): Promise<RuntimeIds | undefined>;
   /** The harness command this daemon's one rule resolves. Nothing is launched to find it. */
   locate(harness: HarnessKind): string | undefined;
+  /** What each harness's own plugin hands Runtimes, read live. Absent: no plugin gives any. */
+  kits?(): ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /**
    * Whether every wrapper file this plan would write already holds exactly that content on disk. A
    * republish whose manifest is unchanged still has to rewrite a wrapper whose harness path moved, which
@@ -300,6 +321,8 @@ export interface FleetCatalogServiceDeps {
   publishedManifest?(): Promise<unknown>;
   /** The last auto-resume pass after a restart, for the Machine view; `null` when none has run. */
   lastAutoResume?(): Promise<AutoResumeSummary | null>;
+  /** What agents may control now: `limits.yaml` is Ferrets' file, and the Machine view shows what it says, never a copy. */
+  agentControl?(): Promise<AgentControl>;
   /**
    * The logins their spend budget holds now (docs/budgets.md), published unavailable exactly as a disabled
    * login is. Absent: no budget holds anything.
@@ -343,18 +366,6 @@ const countRunningSessions = (statuses: readonly SessionStatus[]): number => sta
  * Whether a planned manifest says what the published one already says, the moment it was made
  * aside. Anything else that differs — a model, a default, a catalog — is worth publishing again.
  */
-/** The absolute path each located harness resolved to, which a wrapper execs instead of a bare name. */
-export function harnessCommandsOf(
-  locate: (harness: HarnessKind) => string | undefined,
-): Partial<Record<HarnessKind, string>> {
-  const claude = locate('claude');
-  const codex = locate('codex');
-  return {
-    ...(claude === undefined ? {} : { claude }),
-    ...(codex === undefined ? {} : { codex }),
-  };
-}
-
 function sameManifest(planned: { readonly generatedAt: string }, published: unknown): boolean {
   if (published === null || typeof published !== 'object') return false;
   const { generatedAt: _planned, ...next } = planned;
@@ -364,12 +375,9 @@ function sameManifest(planned: { readonly generatedAt: string }, published: unkn
 
 // ── Component bodies ─────────────────────────────────────────────────────────────────────────────
 
-/** The document format each harness's settings file is in. */
-const SETTINGS_FORMAT = { claude: 'json', codex: 'toml' } as const satisfies Record<HarnessKind, 'json' | 'toml'>;
-
 /** A document that parses, or nothing: an unreadable body is reported by the plan, not here. */
-function parsed(text: string | undefined, format: 'json' | 'toml'): SettingsObject | undefined {
-  if (text === undefined) return undefined;
+function parsed(text: string | undefined, format: 'json' | 'toml' | undefined): SettingsObject | undefined {
+  if (text === undefined || format === undefined) return undefined;
   try {
     return parseSettings(text, format);
   } catch {
@@ -405,6 +413,8 @@ type ChangePayload =
       /** A change to one login, held by Logins under `loginChangeId`; a removal's runtimes move first, as `before`. */
       readonly kind: 'login';
       readonly loginChangeId: string;
+      /** Logins' reference additions, computed from the held derived writes at staging. */
+      readonly addsSecretReferences: boolean;
       /** What Logins called the change at staging, said again when it lands. */
       readonly summary: string;
       readonly before?: Extract<ChangePayload, { kind: 'apply' }>;
@@ -426,6 +436,7 @@ const PROPOSAL_CODES = {
   expired: 'fleet_change_expired',
   consumed: 'fleet_change_consumed',
   exhausted: 'fleet_change_refused',
+  applying: 'fleet_change_consumed',
 } as const satisfies Record<FleetProposalRefusal['problem'], CatalogRefusalCode>;
 
 const COMMITTED: ReadonlySet<string> = new Set(['committed', 'committed-with-history-failure']);
@@ -500,22 +511,14 @@ export class FleetCatalogService {
     if (onIt.size === 0) return [];
     const candidate = modelAfterLoginChange(reading.model, change);
     const catalog = runtimeCatalog(candidate, await this.#facts({ ...reading, model: candidate }));
-    return catalog.runtimes
-      .filter(runtime => onIt.has(runtime.name))
-      .map(runtime => ({
-        name: runtime.name,
-        harness: runtime.harness,
-        agent: runtime.agent,
-        launch: runtime.launch.available
-          ? { available: true }
-          : { available: false, ...(runtime.launch.reason === undefined ? {} : { reason: runtime.launch.reason }) },
-      }));
+    return catalog.runtimes.filter(runtime => onIt.has(runtime.name)).map(loginRuntimePreview);
   }
 
   /** `GET /v1/fleet/machine`, with what this caller may do to it. */
   async machine(governance: CallerGovernance | undefined): Promise<MachineView> {
     const reading = await this.#read();
-    return machineView(reading.model, await this.#facts(reading), machineAuthority(governance));
+    const view = machineView(reading.model, await this.#facts(reading), machineAuthority(governance));
+    return reading.notices === undefined ? view : { ...view, notices: [...reading.notices] };
   }
 
   /** `GET /v1/fleet/components`. */
@@ -614,7 +617,7 @@ export class FleetCatalogService {
         bodies: await this.#bodies(reading.model),
         claudeStatusline: this.deps.claudeStatusline,
         fyCommand: this.deps.fyCommand,
-        harnessCommands: harnessCommandsOf(this.deps.locate),
+        ...harnessFactsOf(this.deps),
         ...(this.deps.hostCodexHome === undefined ? {} : { hostCodexHome: this.deps.hostCodexHome }),
         acceptsAutoPermissionMode: this.deps.acceptsAutoPermissionMode,
         ...this.#budgetHolds(),
@@ -673,19 +676,18 @@ export class FleetCatalogService {
    * Spend, then await: two applies arriving together must not both find it pending. If it never reaches
    * the host — the configuration moved — it is put back, because nothing about the host changed.
    *
-   * `freshStepUp` is the one extra rule on top of the ordinary `fleet.configure` step-up: a
-   * `machine.settings` change that turns "what agents may control" back ON, for a caller this host
-   * does not govern, needs a passkey proved for THIS act — mirroring minting a pairing code and
-   * widening a device (`docs/grants.md`). Turning one off, and every act at the machine itself, never
-   * asks for it; `agentControlWidened` is the one test, run against the model as it is RIGHT NOW,
-   * never the one a stale preview was shown against.
+   * `freshStepUp` is the one extra rule on top of the ordinary `fleet.configure` step-up: a clone that
+   * takes "what agents may control" and turns one back ON, for a caller this host does not govern, needs a
+   * passkey proved for THIS act (`docs/grants.md`). `machine.settings` no longer carries that fact: it
+   * is `limits.yaml`'s, written through the kernel's config route.
    */
   async apply(
     id: string,
     governance: CallerGovernance | undefined,
     freshStepUp?: FreshStepUpContext,
+    bracket?: ApplyBracket,
   ): Promise<AccountChangeOutcome> {
-    return await this.#exclusively(async () => await this.#applyReviewed(id, governance, freshStepUp));
+    return await this.#exclusively(async () => await this.#applyReviewed(id, governance, freshStepUp, bracket));
   }
 
   /**
@@ -715,43 +717,55 @@ export class FleetCatalogService {
     id: string,
     governance: CallerGovernance | undefined,
     freshStepUp?: FreshStepUpContext,
+    bracket?: ApplyBracket,
   ): Promise<AccountChangeOutcome> {
     if (governance === undefined) {
       throw new ApiError(403, 'this daemon cannot say whether this caller may change the fleet', 'forbidden');
     }
+    // A request that ended while it waited its turn writes nothing and consumes nothing.
+    // Only an id this catalogue holds is ever named in the log (`apply-act.ts`); anything else is a fixed code there.
+    if (this.#changes.knows(id)) bracket?.known?.();
+    assertRequestLive(bracket);
     const record = this.#proposals(() => this.#changes.consume(id));
-    let widensAgentControl = false;
+    const kind = record.mutation.kind;
+    let act: ApplyAct | undefined;
     try {
-      const model = await this.#assertCurrent(record);
-      if (record.mutation.kind === 'machine.settings') {
-        widensAgentControl = agentControlWidened(model.machine.agentControl, record.mutation.agentControl);
-        if (widensAgentControl && freshStepUp?.agent === true)
-          throw new ApiError(
-            403,
-            'a ferret cannot widen what ferrets may drive on this machine; the owner does',
-            'owner_only',
-          );
-        // CLAIMED here, before anything is written: of two requests admitted on one proof exactly one widens. The
-        // refusal restores the PROPOSAL (below), never the proof: a claimed proof is used up even if the act fails.
-        if (widensAgentControl && governance.governed && freshStepUp?.claim() !== true) {
-          throw new FleetCatalogFreshStepUpRequired();
-        }
-      }
+      // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
+      // current-model check, so no path runs an import outside it.
+      // Logins holds the exact derived edit; checking the submitted credential shape misses preset metadata.
+      const addsSecretReference = record.payload.kind === 'login' && record.payload.addsSecretReferences;
+      act = bracket?.open?.(kind, addsSecretReference);
+      await this.#assertCurrent(record);
+      assertRequestLive(bracket);
     } catch (error) {
+      act?.end();
       this.#changes.restore(record);
       throw error;
     }
     const caller: ExecutorCaller = {
       governance,
       agent: freshStepUp?.agent === true,
-      claim: () => freshStepUp?.claim() === true,
+      // `act.covered` is read LIVE each time: an act that ended (the request ended) never covers a later claim.
+      claim: () => act?.covered === true || freshStepUp?.claim() === true,
+      live: () => assertRequestLiveBetweenWrites(bracket),
+      ...(bracket?.left === undefined ? {} : { left: (state: ApplyLeft) => bracket.left?.(state, kind) }),
     };
     let outcome: AccountChangeOutcome;
     try {
       outcome = await this.#execute(record, caller);
     } catch (error) {
+      // Cut short after some of it landed, for ANY reason: the change stays spent, and a re-read says what landed and what did not.
+      const partial = partlyAppliedOf(error);
+      if (partial !== undefined) {
+        record.landed = partial.landed;
+        record.notLanded = partial.notLanded;
+      }
       // Refused before anything was written, asking for a passkey: the same change can be applied once it is proved.
       if (error instanceof FleetCatalogFreshStepUpRequired) this.#changes.restore(record);
+      // The request ended and no write had landed (a failure after a first write always names what landed, above): the
+      // change is NOT spent. A re-read says it was not applied and a retry may run it; it is never "already applied".
+      if (partial === undefined && error instanceof ApiError && error.code === 'request_aborted')
+        this.#changes.restore(record);
       // Logins refused the change it held (it keeps it reviewable), and no runtime had moved: so does this one.
       if (
         error instanceof FleetCatalogRefusal &&
@@ -769,6 +783,9 @@ export class FleetCatalogService {
       )
         this.#changes.restore(record);
       throw error;
+    } finally {
+      this.#changes.settle(record);
+      act?.end();
     }
     return outcome;
   }
@@ -813,7 +830,7 @@ export class FleetCatalogService {
         continue;
       }
       if (component.file === undefined) continue;
-      const body = parsed(await text(component.file), SETTINGS_FORMAT[component.harness]);
+      const body = parsed(await text(component.file), settingsFormatOf(this.deps.kits?.(), component.harness));
       if (body !== undefined) settings[name] = body;
     }
     const hooks: Record<string, SettingsObject> = {};
@@ -854,7 +871,7 @@ export class FleetCatalogService {
     return {
       format: reading.format,
       machineName: this.deps.machineName(),
-      tools: { claude: this.deps.locate('claude'), codex: this.deps.locate('codex') },
+      tools: Object.fromEntries(supportedKinds().map(kind => [kind, this.deps.locate(kind)])) as CatalogFacts['tools'],
       runningSessions: await this.#runningSessions(),
       runtimeIds: await this.#runtimeIds(),
       skipped: this.#skipped,
@@ -866,7 +883,9 @@ export class FleetCatalogService {
       missingCommands,
       credentialStatus: await this.#credentialStatus(),
       acceptsAutoPermissionMode: this.deps.acceptsAutoPermissionMode,
+      ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
       lastAutoResume: (await this.deps.lastAutoResume?.()) ?? null,
+      ...(this.deps.agentControl === undefined ? {} : { agentControl: await this.deps.agentControl() }),
       now: this.deps.now(),
       ...this.#budgetHolds(),
       ...(await this.#modelCatalogs()),
@@ -947,6 +966,7 @@ export class FleetCatalogService {
         machineName: this.deps.machineName(),
         runningSessions: await this.#runningSessions(),
         settingsBodies: (await this.#bodies(reading.model)).settings ?? {},
+        ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
         ...runtimeFacts,
       });
     } catch (error) {
@@ -984,7 +1004,7 @@ export class FleetCatalogService {
         bodies,
         claudeStatusline: this.deps.claudeStatusline,
         fyCommand: this.deps.fyCommand,
-        harnessCommands: harnessCommandsOf(this.deps.locate),
+        ...harnessFactsOf(this.deps),
         ...(this.deps.hostCodexHome === undefined ? {} : { hostCodexHome: this.deps.hostCodexHome }),
         ...(await this.#modelCatalogs()),
         ...(await this.#loginStores()),
@@ -1093,7 +1113,7 @@ export class FleetCatalogService {
     const after = runtimeCatalog(candidate, await this.#facts({ ...reading, model: candidate }, bodies));
     return after.runtimes
       .filter(runtime => textUsers.has(runtime.name) || before.get(runtime.name) !== JSON.stringify(runtime))
-      .map(runtime => ({ name: runtime.name, harness: runtime.harness, agent: runtime.agent, launch: runtime.launch }));
+      .map(runtime => ({ name: runtime.name, harness: runtime.harness, launch: runtime.launch }));
   }
 
   /**
@@ -1124,6 +1144,7 @@ export class FleetCatalogService {
       payload: {
         kind: 'login',
         loginChangeId: view.id,
+        addsSecretReferences: view.addsSecretReferences === true,
         summary: view.summary,
         ...(before === undefined ? {} : { before: before.payload }),
         preview,
@@ -1186,7 +1207,6 @@ export class FleetCatalogService {
       runtimes: rows.map(runtime => ({
         name: runtime.name,
         harness: runtime.harness,
-        agent: runtime.agent,
         launch: runtime.launch,
       })),
       ...orphanedSecrets,
@@ -1426,7 +1446,7 @@ export class FleetCatalogService {
       return work();
     } catch (error) {
       throw error instanceof FleetProposalRefusal
-        ? new FleetCatalogRefusal(PROPOSAL_CODES[error.problem], error.message)
+        ? new FleetCatalogRefusal(PROPOSAL_CODES[error.problem], error.message, error.extra)
         : error;
     }
   }

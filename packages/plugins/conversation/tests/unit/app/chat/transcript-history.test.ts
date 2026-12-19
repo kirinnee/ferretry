@@ -24,7 +24,7 @@ import { ferretView } from '../../../support/app/ferret-view.ts';
  * sees is every message exactly once, in order, however the pages and the polls interleave.
  */
 
-const page = (log: string, start: number, file = 'f1'): LogPage => ({ log, start, file });
+const page = (log: string, start: number, file = 'f1', end = start): LogPage => ({ log, start, end, file });
 
 describe('the history model', () => {
   test('a tail with nothing older held is simply the history', () => {
@@ -96,6 +96,8 @@ class PagingDaemon {
   /** Whether pages say where each line came from, as a daemon with search does. */
   offsets = true;
   failOlder: unknown;
+  /** The most events one answer holds whatever `limit` says: the daemon's byte budget cutting a page short. */
+  perPage: number | undefined;
 
   constructor(count: number) {
     this.count = count;
@@ -120,7 +122,7 @@ class PagingDaemon {
     }
     if (options.file !== undefined && options.file !== this.file)
       throw Object.assign(new Error('stale'), { status: 409, code: 'log_cursor_stale' });
-    const limit = options.limit ?? 200;
+    const limit = Math.min(options.limit ?? 200, this.perPage ?? Number.POSITIVE_INFINITY);
     const size = this.count * STRIDE;
     const before = Math.min(options.before ?? size, size);
     const from = options.from ?? 0;
@@ -130,9 +132,10 @@ class PagingDaemon {
     const trimmed = kept > first;
     const indexes = Array.from({ length: end - kept }, (_, offset) => kept + offset);
     return {
-      v: 1,
+      v: 2,
       ferret: 's-1',
       log: indexes.map(index => this.line(index)).join('\n'),
+      end: end * STRIDE,
       ...(this.offsets ? { offsets: indexes.map(index => index * STRIDE) } : {}),
       // The tail begins at its first record; a page that dropped nothing begins at its floor.
       start: options.before === undefined || trimmed ? kept * STRIDE : from,
@@ -197,7 +200,7 @@ describe('scrolling a chat back to its first message', () => {
     expect(view.texts()).toEqual(messages(0, 1_050));
   });
 
-  test('keeps the older history joined while the agent writes, reading only the gap the tail left', async () => {
+  test('keeps the older history joined while the agent writes, reading only what was appended', async () => {
     const daemon = new PagingDaemon(600);
     const view = chat(daemon);
     await view.control.initial;
@@ -210,8 +213,8 @@ describe('scrolling a chat back to its first message', () => {
     view.control.stop();
 
     expect(view.texts()).toEqual(messages(200, 650));
-    // The tail, then the 50 records between where the history ended and where the new tail begins.
-    expect(daemon.calls).toEqual([{}, { before: 450 * STRIDE, from: 400 * STRIDE, limit: 2_000, file: 'f1' }]);
+    // One forward read from where the tail ended: the 50 new records, not the tail again.
+    expect(daemon.calls).toEqual([{ from: 600 * STRIDE, file: 'f1' }]);
   });
 
   test('joins an older page that was in flight while the tail moved, without a hole between them', async () => {
@@ -388,10 +391,11 @@ describe('offsets and jumping back to a search hit', () => {
       startChatRefresh({
         api: {
           logPage: async (_id, options) => ({
-            v: 1,
+            v: 2,
             ferret: 's-1',
             log: options?.before === undefined ? '[00:00:00] user/message: tail' : '',
             start: options?.before === undefined ? 1_000_000 : options.before - step,
+            end: options?.before === undefined ? 1_000_001 : options.before,
             file: 'f1',
             offsets: options?.before === undefined ? [1_000_000] : [],
           }),
@@ -411,5 +415,162 @@ describe('offsets and jumping back to a search hit', () => {
     await stuck.initial;
     expect(await stuck.loadUntil(0, 'f1')).toBe(false);
     stuck.stop();
+  });
+});
+
+describe('reading the transcript forward from the byte the held tail ended at', () => {
+  test('a refresh that holds a tail asks from=end and its file, never the whole tail again', async () => {
+    const daemon = new PagingDaemon(600);
+    const view = chat(daemon);
+    await view.control.initial;
+    expect(daemon.calls).toEqual([{}]);
+
+    daemon.calls.length = 0;
+    await view.control.refresh();
+    daemon.count = 603;
+    await view.control.refresh();
+    view.control.stop();
+
+    // The first answered nothing new; the second moved the cursor to where the first one's end was.
+    expect(daemon.calls).toEqual([
+      { from: 600 * STRIDE, file: 'f1' },
+      { from: 600 * STRIDE, file: 'f1' },
+    ]);
+    expect(view.texts()).toEqual(messages(400, 603));
+  });
+
+  test('a read cut to the newest limit fills the bytes it skipped by the backward reads, in order and once', async () => {
+    const daemon = new PagingDaemon(600);
+    const view = chat(daemon);
+    await view.control.initial;
+    await view.control.loadOlder();
+    expect(view.texts()).toEqual(messages(200, 600));
+
+    // 600 records since the cursor: the daemon answers the newest 200 and says it began later than `from`.
+    daemon.count = 1_200;
+    daemon.calls.length = 0;
+    await view.control.refresh();
+    view.control.stop();
+
+    expect(daemon.calls).toEqual([
+      { from: 600 * STRIDE, file: 'f1' },
+      { before: 1_000 * STRIDE, from: 600 * STRIDE, limit: 2_000, file: 'f1' },
+    ]);
+    expect(view.texts()).toEqual(messages(200, 1_200));
+  });
+
+  test('a 409 log_cursor_stale drops the history and reads the tail of the new file', async () => {
+    const daemon = new PagingDaemon(600);
+    const view = chat(daemon);
+    await view.control.initial;
+    await view.control.loadOlder();
+
+    daemon.file = 'f2';
+    daemon.calls.length = 0;
+    await view.control.refresh();
+    view.control.stop();
+
+    // The forward read was refused (stale), and nothing from the old file is left on screen.
+    expect(daemon.calls).toEqual([{ from: 600 * STRIDE, file: 'f1' }, {}]);
+    expect(view.texts()).toEqual(messages(400, 600));
+  });
+
+  test('a forward read that fails for another reason is the refresh failing, not a silent new tail', async () => {
+    const daemon = new PagingDaemon(600);
+    const errors: (string | null)[] = [];
+    const control = startChatRefresh({
+      api: {
+        get: async () => ferretView('s-1'),
+        logPage: async (id: string, options?: LogPageOptions) => {
+          if (options?.from !== undefined) throw new Error('offline');
+          return await daemon.logPage(id, options);
+        },
+      },
+      ferretId: 's-1',
+      environment,
+      onTranscript: () => undefined,
+      onSession: () => undefined,
+      onError: message => errors.push(message),
+    });
+    await control.initial;
+    await control.refresh();
+    control.stop();
+
+    expect(errors.at(-1)).toContain('offline');
+    expect(daemon.calls).toEqual([{}]);
+  });
+
+  test('the transcript is drawn when its own read lands, while the ledger read is still out', async () => {
+    const daemon = new PagingDaemon(600);
+    const drawn: string[][] = [];
+    const control = startChatRefresh({
+      api: {
+        get: async () => ferretView('s-1'),
+        logPage: async (id: string, options?: LogPageOptions) => await daemon.logPage(id, options),
+        // The ledger never answers.
+        sends: () => new Promise<never>(() => undefined),
+      },
+      ferretId: 's-1',
+      environment,
+      onTranscript: next => drawn.push(next.map(entry => entry.text)),
+      onSession: () => undefined,
+      onError: () => undefined,
+    });
+    // Let every read that can answer do so; the refresh as a whole cannot settle.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    control.stop();
+
+    expect(drawn.at(-1)).toEqual(messages(400, 600));
+  });
+});
+
+describe('pages the daemon cut short by its byte budget', () => {
+  test('scrolling back meets every message once and in order, though no page holds a full limit', async () => {
+    const daemon = new PagingDaemon(400);
+    daemon.perPage = 60;
+    const view = chat(daemon);
+    await view.control.initial;
+    expect(view.texts()).toEqual(messages(340, 400));
+
+    let loads = 0;
+    while (view.status() === 'more' && loads < 20) {
+      await view.control.loadOlder();
+      loads += 1;
+    }
+    view.control.stop();
+
+    expect(view.status()).toBe('start');
+    expect(loads).toBe(6);
+    expect(view.texts()).toEqual(messages(0, 400));
+  });
+
+  test('a jump to a hit reads as many cut pages as it takes to reach it', async () => {
+    const daemon = new PagingDaemon(900);
+    daemon.perPage = 120;
+    const view = chat(daemon);
+    await view.control.initial;
+
+    const reached = await view.control.loadUntil(100 * STRIDE, 'f1');
+    view.control.stop();
+
+    expect(reached).toBe(true);
+    const first = Number(view.texts()[0]?.slice(1));
+    expect(view.texts()).toEqual(messages(first, 900));
+    expect(first).toBeLessThanOrEqual(100);
+  });
+
+  test('a forward read cut short fills the bytes it skipped, in several cut reads, in order and once', async () => {
+    const daemon = new PagingDaemon(300);
+    daemon.perPage = 100;
+    const view = chat(daemon);
+    await view.control.initial;
+    expect(view.texts()).toEqual(messages(200, 300));
+
+    // 250 new records: the forward read answers the newest 100; the gap before them takes two cut reads.
+    daemon.count = 550;
+    await view.control.refresh();
+    view.control.stop();
+
+    expect(view.texts()).toEqual(messages(200, 550));
   });
 });

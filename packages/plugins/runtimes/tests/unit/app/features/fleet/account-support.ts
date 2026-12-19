@@ -29,16 +29,11 @@ export const machine = (overrides: Partial<MachineView> = {}): MachineView =>
     name: 'studio-mac',
     format: 'present',
     setUp: true,
-    agentPermissions: 'auto',
     defaultRuntime: 'claude-default',
     agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-    browserMode: 'headless',
-    browserProxy: null,
     browserPorts: 'random',
     browserFirewallFailure: 'warn',
     autoResume: true,
-    agendaMode: false,
-    publicUsageFeed: false,
     lastAutoResume: null,
     tools: [
       { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
@@ -81,7 +76,6 @@ export const runtime = (overrides: Partial<RuntimeView> & { name: string }): Run
   harness: 'claude-code',
   credential: { id: 'claude-personal', store: 'host', label: 'personal', status: 'ready' },
   profile: 'Default',
-  agent: false,
   stack: stack('claude-code'),
   modelSet: modelSet(
     [
@@ -119,7 +113,6 @@ export const RUNTIMES: RuntimeCatalog = RuntimeCatalogSchema.parse({
     runtime({
       name: 'claude-agent',
       profile: 'Agent work',
-      agent: true,
       fixedLayer: {
         agentPermissions: 'auto',
         entries: [

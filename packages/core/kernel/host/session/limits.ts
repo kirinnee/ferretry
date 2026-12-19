@@ -3,6 +3,7 @@
  * policies. Copied from today's `link.ts`; the reasoning for each is kept with it.
  */
 
+import { SOCKET_CLOSES } from '../../contract/socket.ts';
 import { toBase64Url } from './wire/binary.ts';
 import { ACCESS_LEASE_SECONDS, ACCESS_RENEW_LEAD_SECONDS, MAX_SESSION_SECONDS } from './wire/vocabulary.ts';
 
@@ -59,7 +60,7 @@ export const SESSION_STREAM_CLOSES = {
   /** The viewer stopped keeping up and the stream may not lose what it would have to drop. */
   slowReader: { code: 1013, reason: 'stream reader fell behind' },
   /** The grant this stream was opened under no longer allows it. */
-  notAllowed: { code: 1008, reason: 'this stream is no longer allowed' },
+  notAllowed: SOCKET_CLOSES.admissionLost,
 } as const;
 
 /** The one public reason a lapsed lease ends a session with; it says nothing about the holder. */
@@ -85,3 +86,10 @@ export const UNKNOWN_HOLDER_KEY = toBase64Url(
     0xc2, 0x97, 0xb1, 0x4b, 0x4f, 0xd0,
   ]),
 );
+
+/**
+ * The most sealed host-link bytes the layer holds for a peer that is slow to take them. Past it `write` takes nothing and
+ * the bus's own transport holds the frame (it never waits, docs/process-bus.md rule 3), so a stalled host never grows
+ * this session without bound. Four full records.
+ */
+export const LINK_MAX_BUFFERED_BYTES = 256 * 1_024;

@@ -51,9 +51,12 @@ class FakeTransport {
   }
 }
 const list = 'GET /v1/git-accounts';
-const start = 'POST /v1/git-accounts/github/device';
-const poll = 'GET /v1/git-accounts/github/device/:flowId';
+const start = 'POST /v1/git-accounts/:provider/device';
+const poll = 'GET /v1/git-accounts/:provider/device/:flowId';
 const flowId = 'flow_0123456789abcdef';
+// What goes on the wire: the route templates above with `:provider` filled in.
+const startRequest = 'POST /v1/git-accounts/github/device';
+const pollRequest = `GET /v1/git-accounts/github/device/${flowId}`;
 const surfaces = [...CORE, surface('git-accounts', [list, start, poll])];
 const grants = Object.freeze({ 'secrets.configure': 'confirm', 'secrets.use': 'allow', stepUpWindowMinutes: 0 });
 const codeSelector = '[data-testid="git-user-code"]';
@@ -75,10 +78,10 @@ for (const scenario of [
       if (request.method === 'GET' && request.path === '/v1/grants') return json(grants);
       const route = `${request.method} ${request.path}`;
       if (route === list) return json(connected ? [hubot] : []);
-      if (route !== start && route !== poll.replace(':flowId', flowId)) throw new Error(`Unexpected ${route}`);
+      if (route !== startRequest && route !== pollRequest) throw new Error(`Unexpected ${route}`);
       if (!proof) return json({ code: 'grant_step_up_required', error: 'Confirm with your passkey' }, 403);
       proof = false;
-      if (route === start)
+      if (route === startRequest)
         return json({
           provider: 'github',
           flowId,
@@ -145,9 +148,9 @@ for (const scenario of [
       expect(prompts).toEqual(['explicit', 'explicit']);
       expect(q(mounted.container, '[data-testid="git-done"]').textContent).toContain('Connected @hubot-fake');
       const paths = transport.paths();
-      expect(paths.filter(path => path === start)).toHaveLength(2); // One refusal, one confirmed start.
+      expect(paths.filter(path => path === startRequest)).toHaveLength(2); // One refusal, one confirmed start.
       expect(paths.filter(path => path.startsWith('GET /v1/git-accounts/github/device/'))).toEqual(
-        Array(3).fill(poll.replace(':flowId', flowId)),
+        Array(3).fill(pollRequest),
       );
       expect((await client.readGrants({ noPause: true })).answer?.body).toEqual(before);
       expect(

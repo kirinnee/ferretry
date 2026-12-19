@@ -39,10 +39,18 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const shown = async (id: 'console' | 'processes' | 'terminals', subject = 'agent-session'): Promise<Mounted> => {
+const shown = async (
+  id: 'console' | 'processes' | 'terminals',
+  subject = 'agent-session',
+  extra: Readonly<Record<string, unknown>> = {},
+): Promise<Mounted> => {
   const Panel = must(half().panels?.[id], `the ${id} panel`);
   const view = await mount(
-    createElement(Suspense, { fallback: null }, createElement(Panel as FunctionComponent<PanelProps>, { subject })),
+    createElement(
+      Suspense,
+      { fallback: null },
+      createElement(Panel as FunctionComponent<PanelProps>, { subject, ...extra }),
+    ),
   );
   open.push(view);
   await settle();
@@ -57,6 +65,18 @@ describe('the Terminals app half mounts the workspace surfaces today drew', () =
     expect(view.container.textContent).toContain('PANE-LINE-ONE');
     expect(view.container.querySelector('[data-console-input]')).not.toBeNull();
     expect(calls).toContain('GET /v1/ferrets/:ferretId/snapshot');
+  });
+
+  it("a ferret with no pane (dsh) gets the Agent process card in the Console's place, and never reads or draws a pane", async () => {
+    calls.length = 0;
+    const view = await shown('console', 'dsh-session', {
+      agentProcess: { state: 'working', startedAt: '2026-12-02T10:00:00.000Z' },
+    });
+    expect(view.container.querySelector('[data-agent-process]')).not.toBeNull();
+    expect(view.container.textContent).toContain('Working on a turn');
+    expect(view.container.querySelector('[data-console-input]')).toBeNull();
+    expect(view.container.querySelector('[aria-label="Terminal keys"]')).toBeNull();
+    expect(calls).toEqual([]);
   });
 
   it('a panel with no ferret draws nothing', () => {

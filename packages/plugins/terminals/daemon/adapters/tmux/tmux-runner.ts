@@ -14,6 +14,8 @@ import {
   type RunnerHeldAt,
   type RunnerPaneIdentity,
   type RunnerPaneObservation,
+  type RunnerReplyPane,
+  RUNNER_REPLY_PANE_LINES,
   type Runner,
   type RunnerDelivery,
   type RunnerDeliveryFailure,
@@ -38,33 +40,42 @@ import {
   type SpawnPort,
 } from '@ferretry/kernel/contract';
 import { targetRef } from '@ferretry/core-vault/contract';
+import type { WorktreeGuard } from '../../lib/terminal/worktree-guard.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
+import { agentScopeInCommand, LAUNCH_WRAPPER_PROGRAMS, MANAGER_ENVIRONMENT_NAMES } from '../../lib/cgroups/scope.ts';
 import { sessionTarget } from '../../lib/tmux/address.ts';
 import { tmuxStartDirectory } from '../../lib/tmux/format-escape.ts';
 import { maskedScreen } from '../../lib/tmux/screen-mask.ts';
+import { DEAD_REPLY_PANE, FreshReads, parsePaneSize, replyPaneOf } from '../../lib/tmux/reply-pane.ts';
 import { PANE_EXIT_FACTS, parsePaneExits } from '../../lib/tmux/pane-exit.ts';
 import { killSessionArguments, paneActivityFormat, remainOnExitArguments } from '../../lib/tmux/commands.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
-import { TmuxController } from '../../lib/tmux/controller.ts';
+import { harnessController, harnessTurnLook, launchChainOf, type LaunchChain } from '../../lib/tmux/harness-screen.ts';
 import type { ProcessTreeRead } from '../../lib/session/processes/ports.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import { scriptLine } from '../../lib/tmux/script.ts';
 import { guardedWriteArguments, GUARD_REFUSED } from '../../lib/tmux/write-guard.ts';
+import { DEV_CHANNELS_ON_SCREEN } from '../../lib/tmux/startup.ts';
 import { TERMINAL_TMUX_PREFIX } from '../../lib/terminal/runtime-policy.ts';
-import { paneBlockingDialog } from '../../lib/tmux/harness-dialog.ts';
+import { paneBlockingDialog, readDialogFrame } from '../../lib/tmux/harness-dialog.ts';
 import { paneBlockingPermission } from '../../lib/tmux/permission-prompt.ts';
 import { LaunchGuardRefusal, RealHarnessRefusedError, type TmuxLaunchGuard } from '../../lib/tmux/harness-guard.ts';
 import { TMUX_PROGRAM } from './kernel-tmux-process.ts';
+import type { DoomedProcess, ProcessSnapshot } from './session-tree-end.ts';
+import { SessionStop } from './session-stop.ts';
 import { captureFrame, ComposerUnconfirmedError, type DeliverySleep } from './composer-fill.ts';
+import { observePane } from './pane-observation.ts';
+import type { TypingHold } from '../../lib/session/console/index.ts';
 import {
   type CapturedFrame,
   capturedFrameIsCurrent,
   paneShowsActiveWork,
+  paneShowsQuestionForm,
   paneShowsStartupWait,
   paneStateFrom,
   parsePaneActivity,
 } from '../../lib/tmux/pane.ts';
-import { type FrameDigest, turnLookOf } from '../../lib/tmux/turn-look.ts';
+import type { FrameDigest } from '../../lib/tmux/turn-look.ts';
 import {
   PaneDeliveryError,
   type PaneNotReadyCause,
@@ -76,7 +87,6 @@ import {
 import { TmuxPaneQueue } from './pane-queue.ts';
 import { ComposerActs } from './composer-acts.ts';
 
-/** A read waits for nothing. */
 const noSleep: DeliverySleep = async () => undefined;
 
 /**
@@ -123,7 +133,7 @@ const BLOCKED_SENTENCES: Readonly<Record<BindingBlock, string>> = {
 };
 
 /**
- * A write the runner's own act was refused (a Vault hold, a quarantine, an input card, or no hold check at all), with
+ * A write the runner's own act was refused (a Vault hold, an input card, or no hold check at all), with
  * NOTHING of the payload typed: the kernel's closed code, carried as the runner contract's `held` failure and said in
  * the kernel's fixed sentence.
  */
@@ -139,20 +149,9 @@ class PaneHeldError extends PaneDeliveryError {
 const STOP_KEYS: ReadonlySet<string> = new Set(HARNESS_STOP_KEYS);
 
 /**
- * The `runners:tmux` provider (§2.3): a ferret's harness runs in its own tmux session, `fy-<ferret>`, on Terminals'
- * tmux server, and its HANDLE IS THE PANE ID (`%12`).
- *
- * WHY THE PANE ID: tmux never reuses one while its server lives, and Ferrets persists the handle in `ferret.json`, so a
- * restarted daemon finds the pane again by asking tmux about exactly that id (`attach`) — never by a name a person or
- * a second launch could have taken meanwhile. A v4→v5 switch hands v5 the pane ids of the panes already running, and
- * `attach` adopts each WITHOUT restarting it (spine D15).
- *
- * THE ENVIRONMENT NEVER PASSES THROUGH THIS PLUGIN. `spec.env` is the Vault's opaque handle: the kernel's spawn adapter
- * opens it for the ONE tmux client that runs the launch, and tmux copies exactly the variables the handle names
- * (`update-environment`, set for this launch and put back in the same script) from that client into the new
- * session. The names are not secret (`ChildEnvironment.names` is "for the launch record"); the values exist only in
- * that client's environment and the pane's. The server is started first, from a client WITHOUT the handle, so a
- * server this launch starts can never inherit a ferret's values into its global environment.
+ * Tmux runner on the daemon's private server; persisted pane ids identify launches and attach adopts them (spine D15).
+ * The Vault opens the opaque environment for ONE launch client; update-environment copies its named values into the
+ * pane. The server is started from a client without that handle, so its global environment never holds those values.
  */
 
 /** tmux session names for ferrets (today's `tmuxSessionPrefix` and `maxTmuxSessionNameLength`). */
@@ -162,6 +161,16 @@ const MAX_TMUX_SESSION_NAME_LENGTH = 80;
 /** A pane id as tmux prints one. */
 const PANE_ID = /^%(?:0|[1-9][0-9]*)$/u;
 const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+/**
+ * The two names a pane's `systemd-run --user --scope` (the ferret-limits wrapper) finds the user manager by. The kernel
+ * gives them, and only them, to every `tmux` client it spawns (its `MANAGER_ENVIRONMENT_NAMES`; a test holds the two
+ * lists equal), so a server this daemon starts already has them. They are ALSO copied into each new ferret session from
+ * the launching client, and kept in the server's `update-environment` afterwards, because a server started by an older
+ * build has neither in its global environment and lives on across a daemon update: without them the wrapper exits 1
+ * before the harness runs ("Failed to connect to bus: No medium found"). Neither is a secret: no value is a credential.
+ */
+export const PANE_MANAGER_NAMES: readonly string[] = MANAGER_ENVIRONMENT_NAMES;
 
 /** What tmux is asked about a pane: id, process, dead, the session holding it, and when that session began. */
 const PANE_FACTS = '#{pane_id}|#{pane_pid}|#{pane_dead}|#{session_name}|#{session_created}';
@@ -179,7 +188,7 @@ export function ferretTmuxSession(ferret: string): string {
   return sessionTarget(`${FERRET_TMUX_PREFIX}${ferret}`.slice(0, MAX_TMUX_SESSION_NAME_LENGTH));
 }
 
-interface PaneFacts {
+export interface PaneFacts {
   readonly paneId: string;
   readonly pid: number;
   readonly dead: boolean;
@@ -209,6 +218,32 @@ function parsePaneFacts(line: string): PaneFacts | undefined {
  * Whether the pane read now is still the exact pane a binding was made for: live, same session, process, birth and
  * foreground program, with a cursor row to compare. The row itself may differ; the write's own guard compares it.
  */
+/**
+ * The programs a launch passes through on its way to the harness, at the pane's one pid: the tmux child before its exec,
+ * then the planner's own wrappers (`LAUNCH_WRAPPER_PROGRAMS`, the one list the launch planner draws on).
+ */
+const LAUNCH_CHAIN: ReadonlySet<string> = new Set([TMUX_PROGRAM, ...LAUNCH_WRAPPER_PROGRAMS]);
+
+/**
+ * Whether `current` is the next step of the launch `original` was bound mid-way through: the same pane, process and
+ * session, alive, bound while the pane ran a program of the launch chain, and now running another program of it or the
+ * EXPECTED harness. Anything else — a shell, another program, a harness that was never the one launched — is not a step
+ * of the launch. A pane with no chain recorded (not launched here, or a spec that named none) has no steps.
+ */
+function launchStep(current: PaneFacts, original: PaneFacts, chain: LaunchChain | undefined): boolean {
+  if (chain === undefined || original.command === undefined || current.command === undefined) return false;
+  const onTheWay = (program: string): boolean => LAUNCH_CHAIN.has(program) || chain.through.has(program);
+  return (
+    !current.dead &&
+    current.session === original.session &&
+    current.pid === original.pid &&
+    current.created === original.created &&
+    current.cursorRow !== undefined &&
+    onTheWay(original.command) &&
+    (onTheWay(current.command) || current.command === chain.harness)
+  );
+}
+
 function sameBinding(current: PaneFacts, original: PaneFacts): boolean {
   return (
     !current.dead &&
@@ -233,11 +268,11 @@ function cursorOf(stdout: string): readonly [number, number] | readonly [] {
  * `has-session -t =<name>` answers `no current target` instead of `can't find session`. With any session there the
  * lookup proceeds and the ordinary `can't find session` answers. Either way the named session is not there.
  */
-function isServerEmpty(stderr: string): boolean {
+export function isServerEmpty(stderr: string): boolean {
   return /^no current target\b/imu.test(stderr);
 }
 
-function isFerretSession(session: string): boolean {
+export function isFerretSession(session: string): boolean {
   return session.startsWith(FERRET_TMUX_PREFIX) && !session.startsWith(TERMINAL_TMUX_PREFIX);
 }
 
@@ -251,12 +286,26 @@ export interface PaneProcessHost {
   /** Descendants of `rootPid`, parents before children, each with its own start. */
   tree(rootPid: number): Promise<ProcessTreeRead>;
   signal(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void;
-  /** Pids that are never signalled whatever the tree says: this daemon and every parent of it. Read fresh per call. */
+  /** This daemon FIRST, then every parent: never signal any of them. Read fresh per call. */
   protectedPids(): Promise<readonly number[]>;
+  /** Recorded launch identities, proved against the original ferret id; absent id permits no Linux sweep. */
+  scopeMembers?(scope: string, ferret?: string): Promise<readonly DoomedProcess[]>;
+  /** A pane descendant's pinned identity and exact manager-verified ownership, independently of any stored record. */
+  ownedProcess?(pid: number, ferret: string): Promise<ProcessSnapshot | undefined>;
+  /** Linux: start, parent and exact cgroup from one pinned proc directory. */
+  processOf?(pid: number): Promise<ProcessSnapshot | undefined>;
 }
 
 export interface TmuxRunnerOptions {
+  /** Terminals' durable launch scopes, keyed by exact tmux session name; independent of the pane's lifetime. */
+  readonly scopes?: {
+    scopeOf(session: string): Promise<string | undefined>;
+    recordScope(session: string, scope: string | undefined): Promise<void>;
+  };
+  readonly worktrees?: WorktreeGuard;
   readonly tmux: TmuxCommandPort;
+  /** Whether a person is typing into a pane; every observation says so. */
+  readonly typing?: TypingHold;
   readonly spawn: SpawnPort;
   readonly socketPath: string;
   readonly instantOf: (epochSeconds: number) => Instant;
@@ -280,8 +329,19 @@ export interface TmuxRunnerOptions {
    * signal). Absent: `identify` names the pane without a start, and `signalDescendant` signals nothing.
    */
   readonly processes?: PaneProcessHost;
+  /** Waits `ms` (the kernel clock in the daemon). Absent: no waiting, so a stop's grace and steps pass at once (a fixture). Only a stop's waits use it. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /**
+   * How long a POLITE stop waits, after the harness's interrupt, for the session to end by itself before it ends it as a
+   * `now` stop does (default 5 s). A stop is only ever reported done once the session and every process under it are gone.
+   */
+  readonly politeGraceMs?: number;
+  /** How long each step of ending a stubborn process tree waits (default 2 s per step); tests shorten it. */
+  readonly treeEnd?: { readonly stepMs: number; readonly pollMs: number };
   /** Where a refused launch is said. */
   readonly log?: Pick<Log, 'warn'>;
+  /** Told once a stop of `ferret` has ended its session: its pane leaves Terminals' state and its ring is compacted. A failure is only logged. */
+  readonly ended?: (ferret: string) => Promise<void>;
   /**
    * The turn watch's read (`Runner.look`, U4): every look is an act on the pane (`kernel.act(terminal %n, 'read')`, so a
    * hold refuses it), its screen masked inside one `Redaction.read` before it is parsed. Absent: `look` answers nothing.
@@ -305,26 +365,33 @@ export class TmuxRunner implements Runner {
   readonly key = 'tmux' as RunnerKey;
   /** One launch at a time: `update-environment` is a server-wide option, set and put back inside one launch. */
   #launching: Promise<unknown> = Promise.resolve();
-
-  /**
-   * The last frame each watched pane was captured in (today's `PaneFrames`), by pane id: a look asks tmux ONE question
-   * for the pane's activity stamp and captures the screen again only when that stamp says it may have changed. Held as
-   * tmux printed it and masked on every look, so a value the Vault learns later is masked in a frame captured before.
-   * Forgotten when the pane is gone, dead, or stopped (politely or not).
-   */
+  /** Frames by pane id: recaptured when activity changes, remasked on every look, forgotten when gone or stopped. */
   readonly #frames = new Map<string, CapturedFrame>();
-
-  /**
-   * Moved as every stop ENDS (after it forgot the frame again). A look keeps the frame it captured only when this did not
-   * move while it ran: a look in flight across a stop's end would otherwise put back the pane text the stop forgot, and
-   * after a stop the watch never looks again to forget it. A look that lands before the stop ends is forgotten by it.
-   */
+  /** A stop increments this after forgetting its frame: an in-flight look may never put that frame back. */
   #stopEpoch = 0;
+  /** One capture per pane for a pane draft, held for 150 ms (`replyPane`). */
+  readonly #replyReads = new FreshReads<RunnerReplyPane | undefined>();
 
-  constructor(private readonly options: TmuxRunnerOptions) {}
+  readonly #launches = new Map<string, LaunchChain>();
+  readonly #stopper: SessionStop;
+  private controller(port: TmuxCommandPort, handle: RunnerHandle) {
+    return harnessController(port, this.#launches.get(handle));
+  }
+
+  constructor(private readonly options: TmuxRunnerOptions) {
+    this.#stopper = new SessionStop(options, handle => this.facts(handle));
+  }
 
   async start(spec: RunSpec): Promise<Result<RunningFerret, StartRefusal>> {
-    const launch = this.#launching.then(async () => await this.launch(spec));
+    const launch = this.#launching.then(async () =>
+      this.options.worktrees === undefined
+        ? await this.launch(spec)
+        : await this.options.worktrees.launch<Result<RunningFerret, StartRefusal>>(
+            spec.cwd,
+            () => err('failed'),
+            async () => await this.launch(spec),
+          ),
+    );
     this.#launching = launch.catch(() => undefined);
     return await launch;
   }
@@ -334,18 +401,32 @@ export class TmuxRunner implements Runner {
     return await this.start(spec);
   }
 
-  async attach(handle: RunnerHandle): Promise<Result<RunningFerret, AttachRefusal>> {
+  async attach(
+    handle: RunnerHandle,
+    harness?: string,
+    screenReader?: RunSpec['screenReader'],
+    ferret?: FerretId,
+  ): Promise<Result<RunningFerret, AttachRefusal>> {
     if (!PANE_ID.test(handle)) return err('unsupported');
     const facts = await this.facts(handle);
     if (facts === undefined || facts.dead) return err('gone');
     if (!isFerretSession(facts.session)) return err('not-a-ferret');
+    if (!TmuxRunner.owns(facts, ferret)) return err('mismatch');
+    if (harness !== undefined && (this.#launches.get(handle)?.key !== harness || screenReader !== undefined))
+      this.#launches.set(handle, {
+        through: new Set(),
+        harness: facts.command ?? '',
+        key: harness,
+        screenReader,
+      });
     // Adopted as it is: nothing is sent to the pane, nothing restarted.
     const running: RunningFerret = {
       handle,
       ...(facts.pid > 0 ? { pid: facts.pid } : {}),
       startedAt: facts.created > 0 ? this.options.instantOf(facts.created) : this.options.now(),
     };
-    await this.options.remember?.(facts.session.slice(FERRET_TMUX_PREFIX.length), running);
+    if (ferret !== undefined) this.#stopper.rememberPane(ferret, handle);
+    await this.options.remember?.(ferret ?? facts.session.slice(FERRET_TMUX_PREFIX.length), running);
     return ok(running);
   }
 
@@ -377,6 +458,37 @@ export class TmuxRunner implements Runner {
     return (
       /can't find session/iu.test(present.stderr) || isServerEmpty(present.stderr) || isTmuxServerAbsent(present.stderr)
     );
+  }
+
+  /**
+   * The live pane of the ferret's own session (`Runner.paneOf`): asked by the session name, every target the exact `=name`.
+   * A server or session that is proved not there, or one that holds only dead panes, is `'gone'`; any refusal that proves
+   * nothing (a socket this daemon may not open, a server that went away mid-request) is `undefined`. Only asks. It trusts
+   * the session name alone: ids carry random bytes, and only a process on the daemon's own tmux socket could pre-create `fy-<id>`,
+   * which could already drive every pane there.
+   */
+  async paneOf(ferret: FerretId): Promise<RunnerHandle | 'gone' | undefined> {
+    let session: string;
+    try {
+      session = ferretTmuxSession(ferret);
+    } catch {
+      return undefined;
+    }
+    const listed = await this.options.tmux
+      .execute(['list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_id}|#{pane_dead}'])
+      .catch(() => undefined);
+    if (listed === undefined) return undefined;
+    if (listed.code !== 0)
+      return /can't find session/iu.test(listed.stderr) ||
+        isServerEmpty(listed.stderr) ||
+        isTmuxServerAbsent(listed.stderr)
+        ? 'gone'
+        : undefined;
+    const live = listed.stdout
+      .split('\n')
+      .map(line => line.trim().split('|'))
+      .find(([id, dead]) => id !== undefined && PANE_ID.test(id) && dead === '0');
+    return live === undefined ? 'gone' : (live[0] as RunnerHandle);
   }
 
   /**
@@ -523,10 +635,10 @@ export class TmuxRunner implements Runner {
     const pane = await this.guardedPane(handle, ferret);
     // In particular, ComposerUnconfirmedError and PaneStrandedError propagate without a retry: typed is not lost.
     try {
-      return await new TmuxPaneDelivery(new TmuxController(pane.port), pane.sleep).deliver(
+      return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).deliver(
         pane.session,
         delivery.text,
-        { resumeMenuChoice: delivery.resumeMenuChoice },
+        { resumeMenuChoice: delivery.resumeMenuChoice, harness: this.#launches.get(handle)?.key ?? '' },
         delivery.beforeWrite,
       );
     } catch (error) {
@@ -540,9 +652,11 @@ export class TmuxRunner implements Runner {
    * types nothing), re-checked against the exact live pane in the write, and never raw. A caller must not wrap it again.
    */
   async queue(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome> {
+    if (this.#launches.get(handle)?.screenReader !== undefined)
+      throw new PaneNotReadyError('This harness exposes no native queue', 'busy');
     const pane = await this.guardedPane(handle, ferret);
     try {
-      return await new TmuxPaneQueue(new TmuxController(pane.port), pane.sleep).queue(pane.session, text);
+      return await new TmuxPaneQueue(this.controller(pane.port, handle), pane.sleep).queue(pane.session, text);
     } catch (error) {
       throw typedNotLost(error, pane.written());
     }
@@ -561,12 +675,12 @@ export class TmuxRunner implements Runner {
    * longer the one bound is a stop at a gone ferret pane). A hold that refused the press is its closed code.
    */
   async stopTurn(handle: RunnerHandle, stop: RunnerStop, ferret?: FerretId): Promise<RunnerStopOutcome> {
-    return await this.#stop(handle, stop, false, ferret);
+    return await this.#stop(handle, stop, stop.refuseOverPrompt === true, ferret);
   }
 
   /**
    * `stopTurn`'s press. `overPrompt: false` is the person's own interrupt (today's rule: pressed whenever
-   * `shouldPressStopKey` says so). `true` is a send-now's stop: the frame read INSIDE the act must also show no
+   * `shouldPressStopKey` says so). `true` is a send-now's stop and an unattended caller's (`RunnerStop.refuseOverPrompt`): the frame read INSIDE the act must also show no
    * blocking prompt and no startup wait, since a permission that came up after the caller's own read can sit beneath a
    * still-drawn active-work line, and Escape would then answer it "no" for the person. Nothing is pressed then.
    */
@@ -579,12 +693,15 @@ export class TmuxRunner implements Runner {
     // Closed by the contract's type; refused here as well, so no caller can make this press another key.
     if (!STOP_KEYS.has(stop.key)) throw new PaneDeliveryError('that is not a harness stop key');
     const pane = await this.guardedPane(handle, ferret);
-    const tmux = new TmuxController(pane.port);
+    const tmux = this.controller(pane.port, handle);
     try {
       const before = await captureFrame(tmux, pane.session).catch(() => undefined);
       if (before === undefined || !before.alive || before.dead)
         throw new PaneNotReadyError('the ferret pane is no longer live', 'exited');
       const working = paneShowsActiveWork(before.visible);
+      // EVERY stop, the person's own and voice's included: an open structured-question form takes the stop key as its
+      // cancel, so it is withheld whatever the idle rule says, and the caller is told the form is why.
+      if (paneShowsQuestionForm(before.visible) !== undefined) return { pressed: false, working, questionOpen: true };
       if (overPrompt && (blockedByDialog(before.visible) || paneShowsStartupWait(before.visible)))
         return { pressed: false, working };
       if (!shouldPressStopKey(working, stop)) return { pressed: false, working };
@@ -613,7 +730,24 @@ export class TmuxRunner implements Runner {
   async settled(handle: RunnerHandle, ferret?: FerretId): Promise<'settled' | 'timed-out'> {
     const pane = await this.guardedPane(handle, ferret);
     const reading = onlyReads(pane.port, 'a startup wait writes nothing');
-    return await new TmuxPaneDelivery(new TmuxController(reading), pane.sleep).waitStartupSettled(pane.session);
+    return await new TmuxPaneDelivery(this.controller(reading, handle), pane.sleep).waitStartupSettled(pane.session);
+  }
+
+  /**
+   * `Runner.answerDevChannels`: Claude Code's development-channels confirm, answered at launch through the SAME guarded
+   * binding a delivery uses (its one key is acted on under `kernel.act(terminal %n, 'keys')`), and nothing else.
+   */
+  async answerDevChannels(handle: RunnerHandle, ferret?: FerretId): Promise<'answered' | 'absent'> {
+    // The key is written only if tmux still finds the dialog on screen IN the write: a screen redrawn since the frame
+    // that recognised it (the selection moved, another dialog drawn over it) is declined, never answered blind.
+    const pane = await this.guardedPane(handle, ferret, DEV_CHANNELS_ON_SCREEN);
+    try {
+      return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).answerDevChannels(pane.session);
+    } catch (error) {
+      // The pane is the same but the screen is not the dialog any more: nothing was pressed, and nothing is answered.
+      if (pane.written().blocked === 'moved') return 'absent';
+      throw error;
+    }
   }
 
   /**
@@ -636,26 +770,19 @@ export class TmuxRunner implements Runner {
   private async readingPane(
     handle: RunnerHandle,
     ferret?: FerretId,
-  ): Promise<{ readonly tmux: TmuxController; readonly session: string }> {
+  ): Promise<{ readonly tmux: ReturnType<typeof harnessController>; readonly session: string }> {
     const pane = await this.guardedPane(handle, ferret);
-    return { tmux: new TmuxController(onlyReads(pane.port, 'a pane read writes nothing')), session: pane.session };
-  }
-
-  /** A blocking prompt's words, masked inside one `Redaction.read`; with no redaction bound, a fixed sentence. */
-  private async maskedObservation(seen: RunnerPaneObservation): Promise<RunnerPaneObservation> {
-    const { blockingPrompt, ...rest } = seen;
-    if (blockingPrompt === undefined) return seen;
-    const redaction = this.options.look?.redaction;
-    if (redaction === undefined) return { ...rest, blockingPrompt: 'a prompt on its screen' };
-    const [masked] = await redaction.read(scope => scope.lines([blockingPrompt]));
-    return { ...rest, blockingPrompt: masked ?? 'a prompt on its screen' };
+    return {
+      tmux: this.controller(onlyReads(pane.port, 'a pane read writes nothing'), handle),
+      session: pane.session,
+    };
   }
 
   /** Today's `TmuxSendTerminal.observe`: one read of the pane for a send. Total: nothing live reads `undefined`. */
   async observe(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneObservation | undefined> {
     try {
-      const { tmux, session } = await this.readingPane(handle, ferret);
-      return await this.maskedObservation(await new ComposerActs(tmux, session, noSleep).observe());
+      const ports = { tmux: this.options.tmux, redaction: this.options.look?.redaction, typing: this.options.typing };
+      return await observePane(ports, await this.readingPane(handle, ferret), handle);
     } catch {
       return undefined;
     }
@@ -671,7 +798,7 @@ export class TmuxRunner implements Runner {
   async clearComposer(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<RunnerComposerCleared> {
     const pane = await this.guardedPane(handle, ferret);
     try {
-      return await new ComposerActs(new TmuxController(pane.port), pane.session, pane.sleep).clearComposer(text);
+      return await new ComposerActs(this.controller(pane.port, handle), pane.session, pane.sleep).clearComposer(text);
     } catch (error) {
       throw typedNotLost(error, { ...pane.written(), typings: 0 });
     }
@@ -686,7 +813,7 @@ export class TmuxRunner implements Runner {
   ): Promise<RunnerComposerSubmitted> {
     const pane = await this.guardedPane(handle, ferret);
     try {
-      return await new ComposerActs(new TmuxController(pane.port), pane.session, pane.sleep).submitComposer(
+      return await new ComposerActs(this.controller(pane.port, handle), pane.session, pane.sleep).submitComposer(
         text,
         strict,
       );
@@ -708,7 +835,7 @@ export class TmuxRunner implements Runner {
     if (!stopped.pressed) return await this.observe(handle, ferret);
     const pane = await this.guardedPane(handle, ferret).catch(() => undefined);
     if (pane !== undefined)
-      await new TmuxPaneDelivery(new TmuxController(pane.port), pane.sleep)
+      await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep)
         .waitReady(pane.session)
         .catch(() => undefined);
     return await this.observe(handle, ferret);
@@ -736,7 +863,7 @@ export class TmuxRunner implements Runner {
           };
         const [visible, history, cursor] = await Promise.all([
           tmux.execute(['capture-pane', '-p', '-t', handle]),
-          tmux.execute(['capture-pane', '-p', '-S', '-', '-t', handle]),
+          tmux.execute(['capture-pane', '-p', '-S', `-${String(FORM_HISTORY_LINES)}`, '-t', handle]),
           tmux.execute(['display-message', '-p', '-t', handle, '#{cursor_x}|#{cursor_y}']),
         ]);
         const [cursorX, cursorY] = cursor.code === 0 ? cursorOf(cursor.stdout) : [];
@@ -759,6 +886,7 @@ export class TmuxRunner implements Runner {
               visible: state.visible,
               history: state.history,
               ...(blockingOf(shown) === undefined ? {} : { blocking: blockingOf(shown) }),
+              ...(blockingOf(shown) === 'dialog' ? { dialog: readDialogFrame(shown) } : {}),
               ...(cursorX === undefined || cursorY === undefined ? {} : { cursorX, cursorY }),
             } satisfies RunnerFormCapture as never,
           };
@@ -770,6 +898,39 @@ export class TmuxRunner implements Runner {
   }
 
   /**
+   * Reply streaming: ONE masked capture of the live ferret pane for a pane draft (`Runner.replyPane`), like
+   * {@link TmuxRunner.formCapture} in every guard (one `read` act, a pane that is gone, dead, held or not the ferret's own
+   * answers `undefined`/dead, nothing written) but holding its answer for 150 ms so any number of readers cost one capture.
+   */
+  async replyPane(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerReplyPane | undefined> {
+    const watch = this.options.look;
+    if (watch === undefined || !PANE_ID.test(handle)) return undefined;
+    return await this.#replyReads.get(`${handle}|${ferret ?? ''}`, Date.parse(this.options.now()), async () => {
+      const tmux = this.options.tmux;
+      const acted = await watch
+        .act(targetRef('terminal', handle), 'read', async () => {
+          const facts = await this.facts(handle);
+          if (facts === undefined || !isFerretSession(facts.session) || !TmuxRunner.owns(facts, ferret))
+            return { kind: 'content' as const };
+          if (facts.dead) return { kind: 'content' as const, data: DEAD_REPLY_PANE as never };
+          const [shown, size] = await Promise.all([
+            tmux.execute(['capture-pane', '-p', '-S', `-${String(RUNNER_REPLY_PANE_LINES)}`, '-t', handle]),
+            tmux.execute(['display-message', '-p', '-t', handle, '#{pane_width}|#{pane_height}']),
+          ]);
+          const shape = size.code === 0 ? parsePaneSize(size.stdout) : undefined;
+          if (shown.code !== 0 || shape === undefined) return { kind: 'content' as const };
+          return await watch.redaction.read(async scope => ({
+            kind: 'content' as const,
+            data: replyPaneOf(await maskedScreen(scope, shown.stdout, watch.yieldToLoop), shape) as never,
+          }));
+        })
+        .catch(() => undefined);
+      if (acted === undefined || !acted.ok) return undefined;
+      return acted.value.data === undefined ? undefined : (acted.value.data as unknown as RunnerReplyPane);
+    });
+  }
+
+  /**
    * Structured questions: ONE key of the closed {@link FORM_KEYS} typed at the pane through the guarded binding (every
    * write is `kernel.act(terminal %n, 'keys')`, so a Vault hold types nothing and rejects `held`), exactly as `deliver`'s.
    */
@@ -778,7 +939,7 @@ export class TmuxRunner implements Runner {
       throw new TypeError('that key is not one a form is driven with');
     const pane = await this.guardedPane(handle, ferret);
     try {
-      await new TmuxController(pane.port).sendKey(pane.session, key);
+      await this.controller(pane.port, handle).sendKey(pane.session, key);
     } catch (error) {
       throw typedNotLost(error, { ...pane.written(), typings: 0 });
     }
@@ -790,7 +951,7 @@ export class TmuxRunner implements Runner {
       throw new TypeError('that key is not one a model picker is driven with');
     const pane = await this.guardedPane(handle, ferret);
     try {
-      await new TmuxController(pane.port).sendKey(pane.session, key);
+      await this.controller(pane.port, handle).sendKey(pane.session, key);
     } catch (error) {
       throw typedNotLost(error, { ...pane.written(), typings: 0 });
     }
@@ -800,7 +961,7 @@ export class TmuxRunner implements Runner {
   async formPaste(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<void> {
     const pane = await this.guardedPane(handle, ferret);
     try {
-      await new TmuxController(pane.port).paste(pane.session, text);
+      await this.controller(pane.port, handle).paste(pane.session, text);
     } catch (error) {
       throw typedNotLost(error, pane.written());
     }
@@ -855,9 +1016,10 @@ export class TmuxRunner implements Runner {
         const visible = frame.visible;
         return await watch.redaction.read(async scope => ({
           kind: 'content' as const,
-          data: turnLookOf(
+          data: harnessTurnLook(
             paneStateFrom(activity, await maskedScreen(scope, visible, watch.yieldToLoop)),
             watch.digest,
+            this.#launches.get(handle),
           ) as never,
         }));
       })
@@ -873,6 +1035,8 @@ export class TmuxRunner implements Runner {
   private async guardedPane(
     handle: RunnerHandle,
     ferret?: FerretId,
+    /** Text every write of this binding requires to still be on the screen, re-proved by tmux in the write itself. */
+    onScreen?: readonly string[],
   ): Promise<{
     readonly port: TmuxCommandPort;
     readonly session: string;
@@ -896,7 +1060,16 @@ export class TmuxRunner implements Runner {
     const guard = this.options.delivery;
     // No act runner bound: nothing may write here (fail closed), said as the kernel's own code for it.
     if (guard === undefined) throw new PaneHeldError('holds_unavailable');
-    const command = original.command;
+    // The binding's program is the one the pane runs when the FIRST key is sent, not when the binding was made: a first
+    // turn is bound while the launch's wrappers are still exec'ing at the pane's one pid (`systemd-run --user --scope`
+    // takes ~60 ms to reach the harness), and a program pinned then made the harness's own first frame read as a pane
+    // that was no longer live, so every limited ferret's first turn failed untyped. Until a write is attempted, a pane
+    // bound while it ran a launch wrapper moves along the launch chain only: another wrapper keeps waiting and the
+    // harness the launch spec named is pinned. Any other program (a shell, a harness that exited) is not adopted and the
+    // read answers "no longer live". From the first write on the program is fixed, and the server compares every write.
+    const chain = this.#launches.get(handle);
+    let binding = original;
+    let wrote = false;
     let observed = original;
     let typings = 0;
     let refused: RefusalCode | undefined;
@@ -904,7 +1077,7 @@ export class TmuxRunner implements Runner {
     /** After the server's guard refused a write: `moved` when only the cursor row differs from the bound pane. */
     const whyRefused = async (): Promise<BindingBlock> => {
       const now = await this.facts(handle, true).catch(() => undefined);
-      return now !== undefined && sameBinding(now, original) ? 'moved' : 'gone';
+      return now !== undefined && sameBinding(now, binding) ? 'moved' : 'gone';
     };
     // Reuse today's delivery unchanged. Its commands use a validated session name, but every target is rebound to
     // this exact live handle, so a changed active pane or a replacement session cannot receive the message.
@@ -915,7 +1088,9 @@ export class TmuxRunner implements Runner {
           // Cleanup must still work after a disappearing pane or a refused paste.
           if (args[0] === 'delete-buffer') return await this.options.tmux.execute(args, stdin);
           const current = await this.facts(handle, true);
-          if (current === undefined || !sameBinding(current, original)) {
+          if (!writing && !wrote && current !== undefined && launchStep(current, binding, chain)) binding = current;
+          if (writing) wrote = true;
+          if (current === undefined || !sameBinding(current, binding)) {
             if (writing) blocked ??= 'gone';
             return { code: 1, stdout: '', stderr: 'the ferret pane is no longer live' };
           }
@@ -931,10 +1106,11 @@ export class TmuxRunner implements Runner {
             handle,
             {
               panePid: original.pid,
-              command,
+              command: binding.command ?? '',
               cursorRow: observed.cursorRow ?? -1,
               session: original.session,
               sessionCreated: original.created,
+              ...(onScreen === undefined ? {} : { onScreen }),
             },
             scriptLine(
               args[0] === 'load-buffer'
@@ -976,9 +1152,7 @@ export class TmuxRunner implements Runner {
   }
 
   /**
-   * Whether the pane `facts` describes is `ferret`'s own. A pane id is not an identity: the private server hands `%0` out
-   * again after it restarts, so a handle a record kept can name ANOTHER ferret's pane, and a stop through it would end
-   * that ferret. With no `ferret` the caller vouches for the handle itself (a launch cleaning up a pane it just made).
+   * The exact session proves ownership; a reused pane ID does not. Omitted `ferret` trusts a newly launched handle.
    */
   private static owns(facts: PaneFacts, ferret: FerretId | undefined): boolean {
     return ferret === undefined || facts.session === ferretTmuxSession(ferret);
@@ -986,110 +1160,28 @@ export class TmuxRunner implements Runner {
 
   async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void> {
     if (!PANE_ID.test(handle)) return;
-    // Any stop forgets the pane text kept for the look: a polite one only interrupts, but the pane text is not kept.
-    // Forgotten again as it ends, so no look that overlaps the stop keeps any (`#stopEpoch`).
     this.#frames.delete(handle);
+    this.#launches.delete(handle);
     try {
-      const facts = await this.facts(handle);
-      // Nothing, or ANOTHER ferret's pane (or a person's shell), behind this handle: the pane id says nothing about this
-      // ferret, so nothing is pressed or killed through it. Its own session is stopped by its exact name, as v4 did.
-      if (facts === undefined || !TmuxRunner.owns(facts, ferret)) {
-        if (ferret !== undefined) await this.stopByName(ferret, how);
-        return;
-      }
-      if (how === 'polite' && !facts.dead) {
-        // The harness's own interrupt first; the session goes once the pane is dead or the caller asks again `now`.
-        // A refusal is thrown: a polite stop that reached nothing is never taken for one that did.
-        const pressed = await this.options.tmux.execute(['send-keys', '-t', handle, 'C-c']);
-        if (pressed.code !== 0)
-          throw new Error(
-            `could not interrupt ${facts.session}: ${pressed.stderr.trim() || `tmux exited ${String(pressed.code)}`}`,
-          );
-        return;
-      }
-      // Only a ferret's session is ever killed through a handle: a pane id of a person's shell is not ours to end.
-      if (isFerretSession(facts.session)) {
-        const killed = await this.options.tmux.execute(killSessionArguments(facts.session));
-        // A session that went away between the read and the kill is the stop already made; any other refusal is not.
-        if (killed.code !== 0 && !/can't find session/iu.test(killed.stderr) && !isTmuxServerAbsent(killed.stderr))
-          throw new Error(
-            `could not stop ${facts.session}: ${killed.stderr.trim() || `tmux exited ${String(killed.code)}`}`,
-          );
-      }
+      await this.#stopper.stop(handle, how, ferret);
+      if (ferret !== undefined) await this.#forgetEnded(ferret);
     } finally {
       this.#stopEpoch += 1;
       this.#frames.delete(handle);
     }
   }
 
-  /**
-   * Stops `ferret`'s own session by its EXACT name (`=fy-<id>`: a bare name is a prefix match that could name another
-   * ferret's), for a handle that does not lead to it. Polite sends the harness's interrupt to a session that still has a live
-   * pane and otherwise (every pane dead, or `now`) kills the session. A session that is not there stops nothing.
-   */
-  private async stopByName(ferret: FerretId, how: 'polite' | 'now'): Promise<void> {
-    let session: string;
+  /** The stop proved the session and every helper gone: the launch scope and the pane's state go too. Never fails the stop. */
+  async #forgetEnded(ferret: string): Promise<void> {
     try {
-      session = ferretTmuxSession(ferret);
-    } catch {
-      return;
-    }
-    const exact = `=${session}`;
-    // Only an ANSWER that the session is not there stops nothing. A has-session that throws, or fails any other way, proves
-    // nothing about the session, and returning quietly would let the caller settle a possibly live ferret `stopped`.
-    const present = await this.options.tmux.execute(['has-session', '-t', exact]).catch((error: unknown) => {
-      throw new Error(
-        `could not check whether ${session} is running (${error instanceof Error ? error.message : String(error)}), so it was not stopped; it may still be running`,
-      );
-    });
-    if (present.code !== 0) {
-      if (
-        /can't find session/iu.test(present.stderr) ||
-        isServerEmpty(present.stderr) ||
-        isTmuxServerAbsent(present.stderr)
-      )
-        return;
-      const why = present.stderr.trim() || `tmux exited ${String(present.code)}`;
-      this.options.log?.warn(`Could not check whether ${session} is running, so it was not stopped: ${why}`, {
-        session,
+      await this.#stopper.recordScope(ferret, undefined);
+      await this.options.ended?.(ferret);
+    } catch (error) {
+      this.options.log?.warn('could not drop an ended pane from terminals.json', {
+        ferret,
+        error: error instanceof Error ? error.message : String(error),
       });
-      throw new Error(
-        `could not check whether ${session} is running (${why}), so it was not stopped; it may still be running`,
-      );
     }
-    if (how === 'polite') {
-      const panes = await this.options.tmux
-        .execute(['list-panes', '-s', '-t', exact, '-F', '#{pane_dead}'])
-        .catch((error: unknown) => ({
-          code: 1,
-          stdout: '',
-          stderr: error instanceof Error ? error.message : String(error),
-        }));
-      // A failed read is not proof that no pane is live: it says nothing, and the answer to nothing is not a kill.
-      // `can't find session` IS an answer (the session ended between the check and the read: already stopped).
-      if (panes.code !== 0) {
-        if (/can't find session/iu.test(panes.stderr) || isTmuxServerAbsent(panes.stderr)) return;
-        const why = panes.stderr.trim() || `tmux exited ${String(panes.code)}`;
-        this.options.log?.warn(`Could not read the panes of ${session}, so it was not stopped: ${why}`, { session });
-        throw new Error(
-          `could not read the panes of ${session} (${why}), so it was not stopped; it may still be running`,
-        );
-      }
-      const live = panes.stdout.split('\n').some(line => line.trim() === '0');
-      if (live) {
-        // `send-keys` wants a PANE target: `=fy-<id>` alone is parsed as a pane name and tmux answers "can't find pane",
-        // while `=fy-<id>:` is the exact session's active pane. A refusal is thrown, so a polite stop that reached
-        // nothing is never taken for one that did (the caller would settle the ferret `stopped` over a running session).
-        const pressed = await this.options.tmux.execute(['send-keys', '-t', `${exact}:`, 'C-c']);
-        if (pressed.code !== 0)
-          throw new Error(`could not interrupt ${session}: ${pressed.stderr.trim() || `tmux exited ${pressed.code}`}`);
-        return;
-      }
-    }
-    const killed = await this.options.tmux.execute(['kill-session', '-t', exact]);
-    // A session that went away between the check and the kill is the stop already made; any other refusal is not.
-    if (killed.code !== 0 && !/can't find session/iu.test(killed.stderr) && !isTmuxServerAbsent(killed.stderr))
-      throw new Error(`could not stop ${session}: ${killed.stderr.trim() || `tmux exited ${killed.code}`}`);
   }
 
   async signal(handle: RunnerHandle, signal: 'interrupt' | 'terminate', ferret?: FerretId): Promise<void> {
@@ -1121,6 +1213,8 @@ export class TmuxRunner implements Runner {
     const names = spec.env.names.filter(name => ENVIRONMENT_NAME.test(name));
     if (names.length !== spec.env.names.length) return err('failed');
     const session = ferretTmuxSession(spec.ferret);
+    // Only names this launch carries, and only plain names (the same test as above): nothing else is ever removed.
+    const scrub = (spec.sessionScrub ?? []).filter(name => names.includes(name));
     try {
       await this.options.launchGuard?.check({
         session,
@@ -1176,11 +1270,15 @@ export class TmuxRunner implements Runner {
     if (before.code !== 0) return err('unavailable');
     const [exitEmptyLine = '', ...optionLines] = before.stdout.split('\n');
     const exitEmpty = exitEmptyLine.trim() === 'off' ? 'off' : 'on';
-    const kept = optionLines
+    const read = optionLines
       .join('\n')
       .split(/\s+/u)
       .map(name => name.trim())
       .filter(name => name !== '');
+    // What is put back: the server's own list plus the manager names, so a later session (an agent terminal or job,
+    // whose client carries them too) is given them as well. Only the launch's OWN names are ever taken out again.
+    const kept = [...read, ...PANE_MANAGER_NAMES.filter(name => !read.includes(name))];
+    await this.#stopper.recordScope(spec.ferret, agentScopeInCommand(command));
     const script = [
       scriptLine(['set-option', '-g', 'update-environment', [...kept, ...names].join(' ')]),
       scriptLine([
@@ -1197,6 +1295,8 @@ export class TmuxRunner implements Runner {
         program,
         ...args,
       ]),
+      // The pane has copied its environment at fork: what the spec says must not outlive that is removed from the SESSION now.
+      ...scrub.map(name => scriptLine(['set-environment', '-t', `=${session}`, '-u', name])),
       scriptLine(['set-option', '-g', 'update-environment', kept.join(' ')]),
       scriptLine(['set-option', '-s', 'exit-empty', exitEmpty]),
     ].join('');
@@ -1228,6 +1328,10 @@ export class TmuxRunner implements Runner {
       ...(Number.isInteger(process) && process > 0 ? { pid: process } : {}),
       startedAt: this.options.now(),
     };
+    const chain = launchChainOf(spec);
+    this.#stopper.rememberPane(spec.ferret, running.handle);
+    if (chain === undefined) this.#launches.delete(paneId);
+    else this.#launches.set(paneId, chain);
     await this.options.remember?.(spec.ferret, running);
     return ok(running);
   }
@@ -1235,6 +1339,12 @@ export class TmuxRunner implements Runner {
 
 /** The most scrollback characters a form capture masks: the masker refuses a screen past its cap, so the tail is kept. */
 const FORM_HISTORY_CHARS = 200_000;
+
+/**
+ * The scrollback LINES a form capture asks tmux for (the tail only, not the whole history): the characters above
+ * at 80 columns (D: 200,000 / 80); a wider pane reaches the character cap first, and `tailAtLine` still applies it.
+ */
+const FORM_HISTORY_LINES = 2_500;
 
 /** The last `max` characters of `text`, starting at a line boundary so no half line is read. */
 function tailAtLine(text: string, max: number): string {

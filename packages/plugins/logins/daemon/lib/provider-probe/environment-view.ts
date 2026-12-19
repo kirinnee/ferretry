@@ -11,7 +11,7 @@
 import type { Credential } from '../shared/credential.ts';
 import { cloudCredentialSentence, cloudCredentialVariable, parseCloudCredential } from '../shared/environment.ts';
 import { credentialCodexProvider, credentialVariables } from '../shared/halves.ts';
-import { type HarnessKind, harnessKey } from '../shared/harness.ts';
+import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 import { looksLikeRawSecret, looksSecret } from '../../../contract/secret-shape.ts';
 import type { LoginEnvironment, LoginEnvironmentVariable } from '../../../contract/index.ts';
@@ -95,7 +95,7 @@ function testAct(credential: Credential, preset: ProviderPreset | undefined): Lo
       available: false,
       reason:
         credential.preset === undefined
-          ? 'This login was not made from a preset, so Ferretry does not know a safe way to test it. Start an agent on it to check.'
+          ? 'Can’t test this one here. Start an agent with it to check.'
           : `Preset ${credential.preset} is not on this machine any more, so Ferretry does not know how to test this login.`,
     };
   }
@@ -116,7 +116,7 @@ function variablesView(credential: Credential, held: ReadonlySet<string> | undef
   const shared = Object.entries(credential.env ?? {})
     .toSorted(byName)
     .map(([name, value]) => variableView(name, value, held));
-  const own = (['claude', 'codex'] as const).flatMap(harness =>
+  const own = supportedKinds().flatMap(harness =>
     Object.entries(credential[harness]?.env ?? {})
       .toSorted(byName)
       .map(([name, value]) => variableView(name, value, held, harness)),

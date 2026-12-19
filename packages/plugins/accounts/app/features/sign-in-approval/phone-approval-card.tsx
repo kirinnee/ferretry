@@ -6,6 +6,7 @@
  */
 
 import { Smartphone, TriangleAlert } from '../../shell.tsx';
+import { Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { PhoneApproval } from '../../../contract/routes/index.ts';
 import {
@@ -31,6 +32,7 @@ export function PhoneApprovalCard({ approval, now, onRefuse, onViewPage }: Phone
   const [failure, setFailure] = useState<string | null>(null);
 
   const refuse = async (): Promise<void> => {
+    if (sending) return;
     setSending(true);
     setFailure(null);
     try {
@@ -62,7 +64,7 @@ export function PhoneApprovalCard({ approval, now, onRefuse, onViewPage }: Phone
         {model.asked}
       </p>
       {model.number === undefined ? null : (
-        <div className="flex flex-col gap-1 rounded-control border border-border bg-surface-2 p-4 text-center">
+        <div className="flex flex-col gap-1 rounded-panel border border-border bg-surface-2 p-4 text-center">
           <span
             aria-label={`Number ${model.number}`}
             role="img"
@@ -78,7 +80,7 @@ export function PhoneApprovalCard({ approval, now, onRefuse, onViewPage }: Phone
       )}
       {model.number !== undefined || words.noNumber === undefined ? null : (
         <div
-          className="flex flex-col gap-2 rounded-control border border-border bg-surface-2 p-3"
+          className="flex flex-col gap-2 rounded-panel border border-border bg-surface-2 p-panel"
           data-phone-approval-no-number={model.terminal ? 'terminal' : model.steered ? 'steered' : 'page'}
         >
           <p className="m-0 text-ui text-fg">{words.noNumber}</p>
@@ -110,15 +112,16 @@ export function PhoneApprovalCard({ approval, now, onRefuse, onViewPage }: Phone
       )}
       {model.canRefuse ? (
         <div className="flex justify-end">
-          <button
-            className="kt-btn min-h-[44px]"
+          <Button
+            busy={sending}
+            busyLabel="Stopping…"
+            className="min-h-[44px]"
             data-phone-approval-refuse=""
-            disabled={sending}
             onClick={() => void refuse()}
             type="button"
           >
-            {sending ? 'Stopping…' : PHONE_APPROVAL_REFUSE_WORDS}
-          </button>
+            {PHONE_APPROVAL_REFUSE_WORDS}
+          </Button>
         </div>
       ) : null}
     </div>

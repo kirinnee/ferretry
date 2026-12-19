@@ -42,22 +42,6 @@ export const notGoodLaneOf = (laneSet: DeclaredLanes | null): string | null => {
   );
 };
 
-/**
- * THE OWNER'S ANSWER IN FLIGHT ON ONE CARD. The pressed control turns its icon into a spinner (the label stays,
- * so nothing moves under the next tap) and every answer on the card is disabled until the move settles; a
- * refusal is said on the card. `null` pressed and `null` error is a card at rest.
- */
-type BoardAnswer = 'done' | 'not-good' | 'send-back' | 'move';
-
-export interface BoardAnswerState {
-  /** The control whose move is in flight; every answer on the card is disabled while it is not `null`. */
-  readonly pressed: BoardAnswer | null;
-  /** Why the last move of this card did not go through. */
-  readonly error: string | null;
-}
-
-export const ANSWER_AT_REST: BoardAnswerState = { pressed: null, error: null };
-
 export type BoardDone =
   /** Close the card: move it to the project's Closed lane. */
   | { readonly kind: 'done'; readonly laneId: string }

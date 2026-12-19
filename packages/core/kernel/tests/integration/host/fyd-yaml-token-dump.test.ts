@@ -14,6 +14,9 @@ afterEach(() => {
   for (const parent of parents.splice(0)) rmSync(parent, { recursive: true, force: true });
 });
 
+/** The two shapes the library prints: a `| <DOC>` / `| "text"` line per token, a `type: "…"` object per CST token. */
+const isDumpLine = (line: string): boolean => line.startsWith('| ') || line.startsWith('  type: "');
+
 test('fyd --check with LOG_TOKENS and LOG_STREAM set prints no yaml token dump', () => {
   const parent = mkdtempSync(join(tmpdir(), 'fyd-token-dump-'));
   parents.push(parent);
@@ -27,14 +30,26 @@ test('fyd --check with LOG_TOKENS and LOG_STREAM set prints no yaml token dump',
     env: { ...process.env, FY_HOME: home, FY_PORT: '0', LOG_TOKENS: '1', LOG_STREAM: '1' },
     timeout: 90_000,
   });
-  const printed = `${child.stdout.toString()}\n${child.stderr.toString()}`;
-  expect(child.exitCode).toBe(0);
-  // the check ran (so the parse paths were exercised) ...
-  expect(printed).toContain('a Ferretry home');
-  expect(printed).toContain('workers');
-  // ... and neither shape the library prints: a `| <DOC>` / `| "text"` line per token, a `type: "…"` object per CST token.
-  // Counted, not matched on the text, so a failure says how many lines leaked and not the whole dump.
-  const lines = printed.split('\n');
+  const lines = `${child.stdout.toString()}\n${child.stderr.toString()}`.split('\n');
+  // The leak is judged FIRST, on whatever the child printed before it ended, however it ended. Counted, not matched on
+  // the text, so a failure says how many lines leaked and not the whole dump.
   expect(lines.filter(line => line.startsWith('| ')).length).toBe(0);
   expect(lines.filter(line => line.startsWith('  type: "')).length).toBe(0);
+  // How the child ended. A failure names the signal, whether the spawn's own timeout sent it, and the child's last
+  // lines (a dumped line is never among them), so a red run explains itself.
+  const ended = {
+    exitCode: child.exitCode,
+    signalCode: child.signalCode ?? null,
+    exitedDueToTimeout: child.exitedDueToTimeout ?? false,
+  };
+  const tail = lines.filter(line => line.trim() !== '' && !isDumpLine(line)).slice(-20);
+  expect(ended.exitCode === 0 ? ended : { ...ended, tail }).toEqual({
+    exitCode: 0,
+    signalCode: null,
+    exitedDueToTimeout: false,
+  });
+  // the check ran, so the parse paths were exercised
+  const printed = lines.join('\n');
+  expect(printed).toContain('a Ferretry home');
+  expect(printed).toContain('workers');
 });

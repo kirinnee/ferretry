@@ -209,7 +209,7 @@ describe('S14 m3 every HTML page the build emits is checked, not just this one',
     const dir = mkdtempSync(join(tmpdir(), 'fy-get-started-'));
     try {
       // The shape `build:fy-render-shell` writes: one inline script, pinned by its own meta CSP, absent from `/*`.
-      for (const shell of ['fy-render-sandbox.html', 'fy-render-html.html'])
+      for (const shell of ['fy-render-sandbox.html', 'fy-render-html.html', 'mcp-app.html'])
         writeFileSync(
           join(dir, shell),
           '<meta http-equiv="Content-Security-Policy" content="x"><script>shell()</script>',
@@ -240,6 +240,7 @@ describe('S14 m3 every HTML page the build emits is checked, not just this one',
   it('m1 the `!` paths are read from _headers, in both spellings', () => {
     expect(hasOwnPolicy('fy-render-sandbox.html', headers)).toBe(true);
     expect(hasOwnPolicy('fy-render-html.html', headers)).toBe(true);
+    expect(hasOwnPolicy('mcp-app.html', headers)).toBe(true);
     expect(hasOwnPolicy('index.html', headers)).toBe(false);
     expect(hasOwnPolicy('oauth/callback.html', headers)).toBe(false);
   });
@@ -347,6 +348,7 @@ describe('every emitted HTML page starts with the early-arrival script', () => {
   it('the real pages pass, and the generated sandbox shells are exempt only because _headers sandboxes them', () => {
     expect(isSandboxedByHeader('fy-render-sandbox.html', headers)).toBe(true);
     expect(isSandboxedByHeader('fy-render-html.html', headers)).toBe(true);
+    expect(isSandboxedByHeader('mcp-app.html', headers)).toBe(true);
     expect(isSandboxedByHeader('index.html', headers)).toBe(false);
     expect(build(real(), asBundle({ 'index.html': landing, 'app/index.html': appPage })).error).toBeUndefined();
   });

@@ -90,3 +90,16 @@ describe('NotificationMutePanel', () => {
     expect(rowOf(again, HOME)?.textContent).toBe('Mute');
   });
 });
+
+describe('NotificationMutePanel by default', () => {
+  it('uses the browser’s own filter store for a machine’s mute when none is handed in', async () => {
+    const harness = deviceViewHarness({ plugin: 'agenda', fragments: [] });
+    harness.setRows([fakeReachRow({ daemon: HOME, machine: 'Home', client: {} as never })]);
+    mounted = await mount(
+      <harness.Harness>
+        <NotificationMutePanel />
+      </harness.Harness>,
+    );
+    expect(mounted.container.querySelectorAll('[data-machine-mute]')).toHaveLength(1);
+  });
+});

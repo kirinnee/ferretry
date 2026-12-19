@@ -2,9 +2,11 @@ import type { FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import type { LaunchOrigin } from '../launch-origin.ts';
+import type { ConversationSource } from '../kinds/conversation-stage.ts';
 import { CompactAtSchema } from '../view/compact-at.ts';
 import {
   FerretCardIdSchema,
+  FerretPurposeSchema,
   type FerretRole,
   type FerretSummary,
   FerretTitleSchema,
@@ -12,6 +14,7 @@ import {
   type PackId,
 } from '../ids.ts';
 import type { RunnerHandle } from '../kinds.ts';
+import type { PackedConversation } from '../kinds/harness.ts';
 
 /**
  * The most free-form harness flags one start may carry, and the longest one may be (today's `protocol/src/lib/
@@ -75,6 +78,8 @@ export const StartOptionsSchema = z.strictObject({
   title: FerretTitleSchema.optional(),
   /** An ownership label (`start --label`). */
   label: z.string().min(1).optional(),
+  /** What the ferret is for (`new --purpose`): the fixed list Usage groups spend by; a lead may pass it to its helpers. */
+  purpose: FerretPurposeSchema.optional(),
   /** An EXISTING card the new ferret works on (`start --card`, `new --card`): assigned to it, no second card made. */
   card: FerretCardIdSchema.optional(),
   /** The model, as the runtime lists it (alias or full id). */
@@ -145,7 +150,16 @@ export interface StartRequest {
   readonly prompt?: string;
   /** Start bound to an existing harness conversation (§6.2). */
   readonly harnessConversation?: string;
-  readonly by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden';
+  /**
+   * Start on a conversation that arrived from another machine (C-45, Relocate's import): the harness writes it into THIS
+   * ferret's own home during the launch (`Harness.unpackConversation`) and the ferret resumes it. Only the owner's start may
+   * carry one, never together with `harnessConversation`, and only a harness that can unpack takes it: every other case is
+   * refused before the first write. A pack that the harness then refuses fails the launch like any other start failure.
+   */
+  /** Relocate stages a stopped record; the source must confirm its durable fence before the owner resumes it. */
+  readonly relocated?: PackedConversation & { readonly pending?: true };
+  readonly conversationSource?: ConversationSource;
+  readonly by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden' | 'loop';
   /**
    * `fy start --detach` (v4's meaning): answer as soon as the ferret is recorded (`starting`); the launch carries on in the
    * background and a launch that fails settles the ferret as a failed start, as any other does. A request-only fact: it is
@@ -160,6 +174,8 @@ export type StartFailure =
   | { readonly code: 'refused' | 'unservable_model'; readonly reason: string } // a start.decide taker said no, or a test-mode runner refused a real harness (`real_harness`) (`unservable_model`: what the start asked of its model cannot be given)
   | { readonly code: 'folder'; readonly reason: string } // WorkFolders refused the folder
   | { readonly code: 'harness_unavailable' | 'runner_unavailable' | 'login_unavailable'; readonly reason: string }
+  /** A well-shaped harness key that no installed plugin declares: the request is wrong, not the machine (a 4xx, never a 503). */
+  | { readonly code: 'harness_not_installed'; readonly reason: string }
   | { readonly code: 'state_home' | 'state_home_unresolved'; readonly reason: string } // a ferret's start in (or through a link to) the state home, or the fence could not be built (an agent start only)
   | { readonly code: 'failed'; readonly reason: string };
 
@@ -212,6 +228,12 @@ export interface ResumeOptions {
    * through the ordinary launch, all in this one resume. Any other consumer is refused with a sentence, nothing resumed.
    */
   readonly replaceLiveTerminal?: boolean;
+  /**
+   * The resume delivers a message that was QUEUED (the Mailbox's own, after the ferret was busy), not a person's act of
+   * the moment: it is never the owner's revive, however the message's origin reads, so it cannot lift a stop the owner
+   * made in between. Attribution of nothing else: it changes no admission.
+   */
+  readonly queued?: true;
 }
 
 /** Why a move did not happen (today's `SessionMoveFailure` words and sentence). */
@@ -231,6 +253,8 @@ export interface MoveOptions {
   readonly model?: string;
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
+  /** Refuse under the move lock if the ferret has left the source the caller validated. */
+  readonly expectedAgent?: string;
   readonly conversation?: 'resume' | 'fresh' | 'previous' | 'convert';
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;
@@ -240,13 +264,33 @@ export interface MoveOptions {
   readonly movedBy?: string;
 }
 
+/**
+ * What makes a start idempotent. With a `requestId` the start uses its reservation (made here if `reserve` was not called):
+ * the same id twice, even at the same moment or across a daemon crash, is ONE ferret. A loop run's id is its request id.
+ * `digest` is of the request: when `reserve` was called first, its digest stands; without either, the daemon digests the request.
+ */
+export interface StartCall {
+  readonly requestId: string;
+  readonly digest?: string;
+}
+
 /** Starting, stopping, resuming, adopting and moving a ferret: the lifecycle the Ferrets service owns. */
 export interface LifecycleApi {
   /**
    * Starts a ferret FOR `origin`: who the start is for, as the admitted credential decided it (required, no default). An
    * agent's start never binds a folder inside the daemon's state home.
    */
-  start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
+  start(request: StartRequest, origin: LaunchOrigin, call?: StartCall): Promise<Result<FerretId, StartFailure>>;
+  /**
+   * Reserves the id a start with this `requestId` WILL have, durably and idempotently, BEFORE anything is spawned (kept
+   * until the start finishes and 7 days after). The same `requestId` and `digest` answer the same id; the same `requestId`
+   * with another digest is refused `digest-mismatch`. A caller that crashes between `reserve` and `start` replays both and
+   * the start re-attaches to the one ferret: it probes the runner for the pre-minted id's pane, and only spawns when none is there.
+   */
+  reserve(
+    requestId: string,
+    digest: string,
+  ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
   /** Stops a ferret; `reason` is recorded in its history (today's default: "stopped by client"). */
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
   /**
@@ -280,4 +324,11 @@ export interface LifecycleApi {
     options: MoveOptions,
     caller?: FerretId,
   ): Promise<Result<FerretSummary, MoveFailure>>;
+  /**
+   * Additive (r11 S10, in-process only: no route, no capability): offers a title made from the ferret's conversation (the
+   * Conversation plugin's, from the first exchange or the CLI's own generated title). Written only while the ferret's title is
+   * not the owner's, and recorded as `auto`: `adopted` when it was written, `kept` when the owner's title (or the same one) stood
+   * or the offer was empty. A title is bounded and stripped of control characters as any other is.
+   */
+  adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
 }

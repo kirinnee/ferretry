@@ -5,7 +5,7 @@ import { KeyedSerialExecutor } from '../../../../../daemon/adapters/storage/keye
 import type { DaemonStorage } from '../../../../../daemon/adapters/storage/session-storage.ts';
 import { AgentPinService } from '../../../../../daemon/lib/agent-pins/service.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
-import { memoryStorage, sessionConfig, sessionState } from '../../../../support/daemon/storage.ts';
+import { known, memoryStorage, sessionConfig, sessionState } from '../../../../support/daemon/storage.ts';
 import { AgentPinsFile } from '../../../../../contract/index.ts';
 
 /**
@@ -22,8 +22,9 @@ const KID = parseSessionId('kid-1');
 const NOW = '2026-11-06T12:00:00.000Z';
 
 async function world() {
-  const { storage, folder } = await memoryStorage();
+  const { storage, folder, lineage } = await memoryStorage();
   for (const id of [LEAD, KID]) {
+    known(lineage, id);
     await storage.writeConfig(id, sessionConfig(id, { mode: 'auto', ...(id === KID ? { parent: LEAD } : {}) }));
     await storage.writeState(id, sessionState(id, { status: 'completed', finishedAt: '2026-11-01T00:00:00Z' }));
     await storage.append(id, 'session.created', {});

@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { err, type Instant, ok } from '@ferretry/std';
 import {
+  type MergeConsentSetting,
   type ProjectId,
   type ProjectInfo,
   ProjectInfoSchema,
@@ -13,6 +14,10 @@ export interface FakeProjectsOptions {
   readonly now?: () => Instant;
   /** Mints the next id; the default is a counter that makes valid uuids. */
   readonly newId?: () => string;
+  /** What a project's settings say about a ferret merging, by project id; absent = `ask`. */
+  readonly mergeConsent?: Readonly<Record<string, MergeConsentSetting>>;
+  /** The home profile a project's settings name, by project id; absent = none (the machine's default profile). */
+  readonly homeProfiles?: Readonly<Record<string, string>>;
 }
 
 const uuidFor = (n: number): string => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -47,11 +52,22 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
       projects.push(record);
       return ok(record);
     },
+    settings: async () => undefined,
+    setAccounts: async (id, accounts) => {
+      const at = projects.findIndex(project => project.id === id);
+      const found = projects[at];
+      if (found === undefined) return err({ code: 'not_found', message: `no project ${id}` });
+      const next = { ...found, ...(accounts.length === 0 ? {} : { accounts: [...new Set(accounts)] }) };
+      projects[at] = next;
+      return ok(next);
+    },
     remove: async id => {
       const at = projects.findIndex(project => project.id === id);
       const [removed] = at === -1 ? [] : projects.splice(at, 1);
       return removed === undefined ? err({ code: 'not_found', message: `no project ${id}` }) : ok(removed);
     },
+    mergeConsent: async id => options.mergeConsent?.[id] ?? 'ask',
+    homeProfileOf: async id => options.homeProfiles?.[id],
   };
 }
 

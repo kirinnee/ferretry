@@ -12,6 +12,7 @@ import {
 import { type FerretsPorts, FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 const record = (id: string, state: FerretState): FerretRecord => ({
   format: 1,
@@ -49,7 +50,7 @@ function service(records: readonly FerretRecord[], texts: ReadonlyMap<string, st
       return texts.get(ferret);
     },
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { asked, service: new FerretsService(new FerretRegistry(records), new FerretTokenDirectory(), ports) };
 }

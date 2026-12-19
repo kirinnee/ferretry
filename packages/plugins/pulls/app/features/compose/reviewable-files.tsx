@@ -9,6 +9,7 @@ import type { PullAddress, PullsClient } from './api.ts';
 import { useMaybeCompose } from './context.tsx';
 import { DiffSelectionScope } from './scopes.tsx';
 import { ReplyBox } from './reply-box.tsx';
+import { ResolveButton } from './resolve-button.tsx';
 
 /** Which rows the files' hunks draw: asked of the parser E5 owns, one file's patch read once and only when asked. */
 function rowsOf(files: readonly PullFile[]): DiffRows {
@@ -36,19 +37,22 @@ export function ReviewableFiles({
   daemon,
   address,
   pull,
+  refresh = 0,
 }: {
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
   readonly pull: PullDetail;
+  /** Moves when the page saw this PR change: the files and the threads are read again. */
+  readonly refresh?: number;
 }) {
   // A second, conditional read of the same files (a `304` for the daemon): the thread placement needs the hunks' rows.
-  const files = usePullFiles(client, address.project, address, address.number).state;
+  const files = usePullFiles(client, address.project, address, address.number, refresh).state;
   const reload = useMaybeCompose()?.threadsReload;
   const threads = useThreads(client, {
     ...address,
     updatedAt: pull.updatedAt,
-    ...(reload === undefined ? {} : { reload }),
+    reload: (reload ?? 0) + refresh,
   });
   const placement = useMemo(() => {
     if (files.status !== 'ready') return undefined;
@@ -93,12 +97,20 @@ export function ReviewableFiles({
           lineExtras={lineExtras}
           number={address.number}
           project={address.project}
+          refresh={refresh}
           repo={{ provider: 'github', owner: address.owner, name: address.name }}
         />
       </DiffSelectionScope>
       {placement !== undefined && (
         <div data-compose-extras="">
-          <OutdatedThreads placement={placement} />
+          <OutdatedThreads
+            actions={thread => (
+              <div className="flex flex-wrap items-center gap-xs px-sm pb-xs">
+                <ResolveButton thread={thread} />
+              </div>
+            )}
+            placement={placement}
+          />
         </div>
       )}
     </div>

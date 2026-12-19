@@ -13,6 +13,7 @@ import type {
   CloneBundle,
   CloneReview,
   CloneReviewRequest,
+  AgentControl,
   MachineView,
   SetupScan,
   ToolInstallResult,
@@ -21,16 +22,32 @@ import type {
 /** A tool this machine knows, as the runtimes contract spells it. */
 export type MachineHarness = MachineView['tools'][number]['harness'];
 
+/** The command shown for one harness before the person confirmed. */
+export interface ToolShown {
+  readonly harness: MachineHarness;
+  readonly command: string;
+}
+
 export interface IMachineGateway {
   machine(): Promise<MachineView>;
   stage(change: AccountChange): Promise<AccountChangeView>;
   apply(changeId: string): Promise<AccountChangeOutcome>;
   scan(): Promise<SetupScan>;
-  installTools(harnesses: readonly MachineHarness[]): Promise<ToolInstallResult>;
+  /** `shown` is the command the person was shown for each harness; the daemon refuses one that has since changed. */
+  installTools(harnesses: readonly MachineHarness[], shown: readonly ToolShown[]): Promise<ToolInstallResult>;
   exportBundle(): Promise<CloneBundle>;
   reviewClone(request: CloneReviewRequest): Promise<CloneReview>;
   /** Whether a record of that source existed. */
   forgetCloneSource(source: string): Promise<boolean>;
+  /**
+   * Sets one "What agents may control" switch where it lives, `agentControl` in `limits.yaml` (Ferrets' file: Runtimes
+   * holds no copy, so a `machine.settings` change would be refused). `held`: saved, but a widening waits for the owner.
+   */
+  setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
+  /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
+  agendaMode(): Promise<boolean | null>;
+  /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
+  setAgendaMode(on: boolean): Promise<'applied' | 'held'>;
 }
 
 /** The slice of the terminal these verbs print through. */

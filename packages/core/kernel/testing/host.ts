@@ -1,4 +1,10 @@
-import { posix } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, posix } from 'node:path';
+import { bunWorkers } from '../host/adapters/process.ts';
+import { workersFor } from '../host/permissions.ts';
+import { testPublicDoor } from './public-door.ts';
+import { missingFakeSentence } from './missing-fake.ts';
 import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
@@ -30,8 +36,11 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
-  isCredentialFolder,
-  isCredentialReceiver,
+  credentialScope,
+  CREDENTIAL_DESCRIPTOR_REQUIRED,
+  credentialDestination,
+  credentialSourcePath,
+  credentialSourceRefusal,
   credentialHomeLinkVerdict,
   isMintedInode,
   PlacedCredentialLinks,
@@ -53,6 +62,9 @@ import type { DaemonContext } from '../manifest/implement.ts';
 import { projectFilesScope } from '../manifest/project-files.ts';
 import { PROJECT_SOURCES, projectFileKey, projectFilesHandle } from './project-files.ts';
 import { failureResponse } from '../host/responses.ts';
+import { callerOf } from '../contract/once.ts';
+import { ExactlyOnce } from '../host/receipts/exactly-once.ts';
+import { memoryReceiptDb } from './memory-receipts.ts';
 import type {
   ContractSurface,
   FetchPort,
@@ -65,7 +77,7 @@ import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from '../host/adapte
 import { undeclaredHostFacts } from '../host/adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from '../host/adapters/self-counters.ts';
 import { nodeFs } from '../host/adapters/node-fs.ts';
-import { gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from '../host/paths.ts';
+import { bindProgram, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from '../host/paths.ts';
 import { handleReaders, locateCommand, whichCommand, whichForCommand } from '../host/which.ts';
 import {
   NO_PROCESS_TABLE,
@@ -77,10 +89,12 @@ import {
 import { undeclaredUpdateHost } from '../host/adapters/update-host.ts';
 import { PRODUCT_BINARIES } from '../host/binaries.ts';
 import { NO_HOST_FACTS } from '../host/no-host-facts.ts';
-import type { DaemonTimings, LoopPort } from '../contract/ports.ts';
+import type { DaemonTimings, LoopPort, RelayDirectoryChoice } from '../contract/ports.ts';
+import { HOSTED_RELAY_DIRECTORY } from '../host/relay-directory.ts';
 import { DEFAULT_DAEMON_TIMINGS } from '../host/session/timings.ts';
 import {
   addedSecretReferenceSentences,
+  declaredSecrets,
   exactNetworkHosts,
   ownSecretsPort,
   secretReferencesIn,
@@ -162,6 +176,8 @@ import {
   type ItemReachOf,
   NO_ITEMS,
   PermissionError,
+  pinnedSpawn,
+  pinnedSpawnOptions,
   type ResolverOf,
   spawnPermitted,
 } from '../host/permissions.ts';
@@ -169,12 +185,14 @@ import { configOwnedKinds, itemReach } from '../host/items.ts';
 import { scratchPort } from '../host/scratch.ts';
 import { type DetachedCall, detachedAsked, detachedHandle, detachedRefusal } from '../host/detached.ts';
 import { PinRegistry } from '../host/pins.ts';
-import { type SessionRootPinner, unsupportedPlatform } from '../contract/pinned.ts';
+import { mayWritePin, mintRootPin } from '../host/pin-authority.ts';
+import { type HeldRoot, type SessionRootPinner, unsupportedPlatform } from '../contract/pinned.ts';
 import { matchingHook } from '../host/hooks.ts';
 import { CORE_IDS, type FerretId } from '../contract/ids.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from '../host/needer.ts';
 import type { ScratchPort } from '../contract/ports.ts';
 import { testIdentity } from './identity.ts';
+import { FakeRetention } from './retention.ts';
 import type { IdentitySigner } from '../contract/session.ts';
 import type {
   CallContext,
@@ -184,6 +202,7 @@ import type {
   RouteHandler,
 } from '../contract/route.ts';
 import type { DoctorFinding } from '../contract/kernel.ts';
+import type { PluginInventoryEntry } from '../contract/ports/plugins.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
 import type { SocketAccept, SocketDownstream, SocketHandler } from '../contract/socket.ts';
 import type { DoctorRun, DaemonImplementation, HookInvoker, ToolHandler, ToolResult } from '../manifest/implement.ts';
@@ -255,6 +274,9 @@ export interface TestHostOptions {
   readonly websocket?: (url: URL) => WebSocketClient;
   /** Answers `kernel.carrierListener.open` (the test host binds no listener of its own). Without it an open fails. */
   readonly carrierListener?: CarrierListenerPort;
+  /** A fake delegate for connector tool tests; production dispatch is covered by the real-host integration suite. */
+  readonly delegate?: KernelPorts['delegate'];
+  readonly publicDoor?: import('../contract/ports/public-door.ts').PublicDoorPort;
   /** What `kernel.bind.current()` answers (a live read, so a test may bind "after" the plugin is built). Default: not bound. */
   readonly bind?: () => BoundAddress | undefined;
   /** Answers `RootHandle.pin` (with the path the test root resolved). Without it a pin is refused. */
@@ -302,6 +324,13 @@ export interface TestHostOptions {
    */
   readonly harnessHomeFolders?: (folder: string) => RootHandle;
   /**
+   * The person's own Codex home, as the kernel names it (`hostCodexHomeOf`), for a host sign-in (`{ host: 'codex' }`): its
+   * `auth.json` is the world file at `<this>/auth.json`. Default: none named, so every host mint is `absent`.
+   */
+  readonly hostCodexHome?: string;
+  /** The owner's `.gemini/antigravity-cli`, supplied by the test world, never a plugin. */
+  readonly hostAntigravityHome?: string;
+  /**
    * The state home `kernel.paths.stateHomeHolding` judges against, a folder on the REAL disk: the production fence
    * (name, link hops, real path, identity) runs over it, so a test plants real folders and links. Default: none
    * (the world has no home, so nothing is held). `stateHomeHolding` below wins when given.
@@ -309,6 +338,8 @@ export interface TestHostOptions {
   readonly stateHome?: string;
   /** An overriding fake for `kernel.paths.stateHomeHolding`: the home name for a path it holds, `undefined` for one it does not; it may throw. */
   readonly stateHomeHolding?: (absolutePath: string) => Promise<string | undefined>;
+  /** Explicit synthetic installed-program bindings; absent, the real trust rules run against the disk. */
+  readonly bindProgram?: import('../contract/ports.ts').PathsPort['bindProgram'];
   /** The absolute paths `kernel.paths.which` finds executable. Default: none. */
   readonly executables?: readonly string[];
   /** The `PATH` `kernel.paths.which` searches after the caller's own folders. Default: none. */
@@ -346,6 +377,8 @@ export interface TestHostOptions {
   readonly updateHost?: UpdateHostPort;
   /** What `kernel.timings` answers. Default: the shipped numbers (`DEFAULT_DAEMON_TIMINGS`). */
   readonly timings?: DaemonTimings;
+  /** What `kernel.relayDirectory` answers. Default: the build's hosted directory. */
+  readonly relayDirectory?: RelayDirectoryChoice;
   /** What `kernel.loop.blockedMs()` answers. Default: 0 (the loop never blocked). */
   readonly loopBlockedMs?: () => number;
   /** What `kernel.loop.observe` does with an observer. Default: nothing is ever heard (the test host runs no tick). */
@@ -354,6 +387,10 @@ export interface TestHostOptions {
   readonly vault?: Readonly<Record<string, string>>;
   /** The contract hash per package, as `kernel.contract.hash()` answers its own plugin (`surface` is `'member'` for the member-surface hash). Default: `unhashed`. */
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
+  /** What `kernel.plugins.inventory()` answers. Default: the halves under test, each on, with no client hash. */
+  readonly pluginInventory?: () => readonly PluginInventoryEntry[];
+  /** What `kernel.plugins.claimedSegments()` answers. Default: none. */
+  readonly claimedSegments?: () => readonly string[];
 }
 
 export interface TestResponse {
@@ -368,6 +405,8 @@ export interface RequestInit2 {
   readonly query?: Readonly<Record<string, string | readonly string[]>>;
   readonly headers?: Readonly<Record<string, string>>;
   readonly as?: TestCaller;
+  /** The request's own lifecycle (`ApiRequest.signal`): a carried caller that left aborts it. Absent: never aborted. */
+  readonly signal?: AbortSignal;
 }
 
 export interface OpenSocket {
@@ -381,6 +420,8 @@ export interface TestHost {
   readonly clock: DrivenClock;
   /** What `kernel.identity` answers; `kernel.signer` signs with this identity's throwaway key (gated as the real host). */
   readonly identity: IdentityPort;
+  /** What plugins offered to `kernel.retention`, and a way to drive it by kind. */
+  readonly retention: FakeRetention;
   readonly minted: TestMintedIds;
   /** Every `kernel.act` decision, in order. */
   readonly acts: readonly ActRecord[];
@@ -484,6 +525,9 @@ interface World {
   generation: number;
   readonly roots: Map<string, string>;
   readonly config: Map<string, unknown>;
+  /** Where worker-db files live (made on first use); a restart keeps it, the last `stop()` removes it. */
+  workerHome?: string;
+  restarting?: boolean;
 }
 
 const actorScope = new AsyncLocalStorage<{ readonly actor: Actor; readonly standing?: CallStanding }>();
@@ -502,6 +546,10 @@ function maskScope(secrets: readonly string[]): RedactionScope {
   const text = (s: string): string =>
     secrets.reduce((out, secret) => (secret === '' ? out : out.split(secret).join('*'.repeat(secret.length))), s);
   return {
+    secretNamesIn: async bytes =>
+      secrets.flatMap((secret, i) =>
+        secret !== '' && Buffer.from(bytes).includes(Buffer.from(secret)) ? [`TEST_SECRET_${String(i)}`] : [],
+      ),
     text,
     lines: lines => lines.map(text),
     cells: grid => ({ columns: grid.columns, rows: grid.rows.map(row => text(row.join('')).split('')) }),
@@ -600,7 +648,16 @@ async function start(world: World): Promise<TestHost> {
   };
   const stopHandlers: (() => void | Promise<void>)[] = [];
   const stopController = new AbortController();
+  /** The worker threads plugins started and the temp folder their files live in (ended by `host.stop()`). */
+  const workerThreads = {
+    live: new Set<{ terminate(): Promise<void> }>(),
+    add<Handle extends { terminate(): Promise<void> }>(handle: Handle): Handle {
+      this.live.add(handle);
+      return handle;
+    },
+  };
   const jobs = new Map<string, (signal: AbortSignal) => Promise<void>>();
+  const retention = new FakeRetention();
   const configListeners = new Map<string, Set<() => void>>();
   /** The value of the edit held at each config path (`write` keeps it so the next edit is made to it, as on a disk). */
   const heldValues = new Map<string, { readonly etag: string; readonly value: unknown }>();
@@ -1529,6 +1586,8 @@ async function start(world: World): Promise<TestHost> {
   /** Every credential a test plugin minted: the key of its file in the flat world and the stand-in inode it had. */
   const sharedCredentials = new SharedCredentials<{
     readonly file: string;
+    readonly destination: string;
+    readonly idempotent: boolean;
     readonly inode: bigint;
     readonly reach: () => { readonly key: string; readonly inode: bigint };
   }>();
@@ -1611,11 +1670,18 @@ async function start(world: World): Promise<TestHost> {
           return refuseShared('not_permitted');
         if (!mayHoldRoot(manifest.id, 'credentials') || !(manifest.permissions?.roots ?? []).includes('credentials'))
           return refuseShared('not_permitted');
-        if (!isCredentialFolder(source.folder) || !isCredentialReceiver(source.receiver))
-          return refuseShared('not_own');
-        const key = `/credentials/${source.folder}/${source.file}`;
+        const host = 'host' in source;
+        if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
+        const hostHome = host
+          ? source.host === 'antigravity'
+            ? options.hostAntigravityHome
+            : options.hostCodexHome
+          : undefined;
+        if (host && hostHome === undefined) return refuseShared('absent');
+        const folder = host ? (hostHome as string) : `/credentials/${source.folder}`;
+        const key = `${folder}/${host ? credentialSourcePath(source) : source.file}`;
         const reach = (): { readonly key: string; readonly inode: bigint } => {
-          if (testLinks.has(key) || testLinks.has(`/credentials/${source.folder}`)) return refuseShared('not_own');
+          if (testLinks.has(key) || testLinks.has(folder)) return refuseShared('not_own');
           if (!world.roots.has(key)) return refuseShared('absent');
           const found = { kind: 'file', links: testHardLinks.has(key) ? 2 : 1 };
           if (credentialFileRefusal(found) !== undefined) return refuseShared('not_own');
@@ -1624,7 +1690,13 @@ async function start(world: World): Promise<TestHost> {
         return sharedCredentials.mint(
           source.file,
           source.receiver,
-          { file: source.file, inode: reach().inode, reach },
+          {
+            file: source.file,
+            destination: credentialDestination(source),
+            idempotent: host && source.host === 'antigravity',
+            inode: reach().inode,
+            reach,
+          },
           life,
         );
       },
@@ -1646,7 +1718,7 @@ async function start(world: World): Promise<TestHost> {
         const rootFolders = pool?.folders ?? testMadeFolders;
         const rootFolderExists = (path: string): boolean =>
           rootFolders.has(path) ||
-          [...rootFiles.keys(), ...rootLinks.keys(), ...rootFolders].some(key => key.startsWith(path + '/'));
+          [...rootFiles.keys(), ...rootLinks.keys(), ...rootFolders].some(key => key.startsWith(`${path}/`));
         if (!(manifest.permissions?.roots ?? []).includes(name) || !mayHoldRoot(manifest.id, name)) {
           // The real host's refusal for the one root whose twin is the real rules (`testing/project-files.ts`).
           if (name === 'project-files') throw new RootError('not_declared');
@@ -1707,8 +1779,18 @@ async function start(world: World): Promise<TestHost> {
             ? absolute(scope.subfolder, 'a root')
             : undefined;
         const below = anchoredFolder(named) === undefined && scope?.within !== undefined ? undefined : scoped;
+        // The `imports` root anchors at the absolute folder it was scoped to, as production does: two folders are two places,
+        // so a registry that asks whether the home is the project (`resolve('')` + `realPath`) is not told they are one.
+        const anchor = name === 'imports' && anchoredFolder(named) !== undefined ? named : undefined;
         const prefix =
-          pool?.base ?? (below === undefined ? undefined : below === '' ? `/${name}` : `/${name}/${below}`);
+          pool?.base ??
+          (anchor !== undefined
+            ? `/${name}${anchor === '/' ? '' : anchor}`
+            : below === undefined
+              ? undefined
+              : below === ''
+                ? `/${name}`
+                : `/${name}/${below}`);
         const fileStat = (path: string) => ({
           kind: 'file' as const,
           size: pool?.read(path)?.length ?? (rootFiles.get(path) ?? '').length,
@@ -1820,7 +1902,18 @@ async function start(world: World): Promise<TestHost> {
             rootFiles.set(path, new TextDecoder().decode(bytes));
           },
           publish: async (path, bytes, publishOptions) => {
-            if (publishOptions?.exclusive === true && rootFiles.has(path)) return { outcome: 'exists' };
+            if (name === 'agent-homes' && publishOptions?.exclusive === true) {
+              const place = ownPath(path);
+              const parts = place.split('/');
+              if (parts.slice(0, -1).some((_, index) => rootLinks.has(parts.slice(0, index + 1).join('/'))))
+                throw new RootError('link_escape');
+              if (options.noDescriptorReach === true) throw new RootError('no_descriptor_reach');
+            }
+            if (
+              publishOptions?.exclusive === true &&
+              (rootFiles.has(path) || rootLinks.has(path) || rootFolderExists(path))
+            )
+              return { outcome: 'exists' };
             if (pool === undefined) rootFiles.set(path, new TextDecoder().decode(bytes));
             else pool.write(path, bytes);
             nextInode += 1n;
@@ -1880,11 +1973,17 @@ async function start(world: World): Promise<TestHost> {
             const minted = claim.entry;
             try {
               // One ferret's home and nothing wider; the link lands at `<that home>/<file>` and nowhere else.
-              if (prefix === undefined || scoped === undefined || scoped === '') throw new RootError('outside');
+              if (prefix === undefined || !credentialScope(manifest.id, scope?.subfolder, scope?.ferret))
+                throw new RootError('outside');
+              if (options.noDescriptorReach === true)
+                throw new RootError('no_descriptor_reach', CREDENTIAL_DESCRIPTOR_REQUIRED);
               const place = ownPath(to);
-              if (!credentialPlacement(prefix, minted.file, place)) throw new RootError('outside');
+              if (!credentialPlacement(prefix, minted.destination, place)) throw new RootError('outside');
               // As production: no link on the way to the home (the root, the home or any folder between): `link_escape`.
-              const steps = prefix.split('/').map((_, at, all) => all.slice(0, at + 1).join('/'));
+              const steps = place
+                .slice(0, place.lastIndexOf('/'))
+                .split('/')
+                .map((_, at, all) => all.slice(0, at + 1).join('/'));
               if (steps.some(step => step !== '' && rootLinks.has(step))) throw new RootError('link_escape');
               const reached = (() => {
                 try {
@@ -1895,9 +1994,18 @@ async function start(world: World): Promise<TestHost> {
               })();
               if (!isMintedInode({ device: 1n, inode: minted.inode }, { device: 1n, inode: reached.inode }))
                 throw new RootError('changed');
-              if (rootFiles.has(place) || rootLinks.has(place) || rootFolderExists(place))
+              const reusing = minted.idempotent && rootLinks.get(place) === reached.key;
+              if (rootFiles.has(place) || (!reusing && rootLinks.has(place)) || rootFolderExists(place))
                 throw new RootError('outside');
               rootLinks.set(place, reached.key);
+              // Mirror the production after-placement proof and cleanup, including reuse of a pre-existing link.
+              try {
+                const after = minted.reach();
+                if (after.key !== reached.key || after.inode !== reached.inode) throw new RootError('changed');
+              } catch {
+                if (rootLinks.get(place) === reached.key) rootLinks.delete(place);
+                throw new RootError('changed');
+              }
               placedCredentialLinks.place(place, reached.key);
             } catch (error) {
               claim.release();
@@ -2070,7 +2178,12 @@ async function start(world: World): Promise<TestHost> {
           realPath: async path => {
             const reached = followLinks(path);
             if (!rootFiles.has(reached) && !rootFolderExists(reached)) throw new Error(`no such file ${path}`);
-            return reached as FencedPath;
+            // An anchored folder's real path is spelled from the machine's root, not from this flat world's `/imports`.
+            return (
+              anchor !== undefined && prefix !== undefined && pool === undefined
+                ? posix.join(anchor, reached.slice(prefix.length))
+                : reached
+            ) as FencedPath;
           },
           // A folder's DIRECT children (a made empty folder too, a link by its own name), sorted, as the real host lists
           // them; a link to a folder is listed as the folder it reaches.
@@ -2105,6 +2218,13 @@ async function start(world: World): Promise<TestHost> {
           remove: async (path, removeOptions) => {
             if (isReadOnlyRoot(name)) throw new RootError('read_only');
             const named = ownPath(path);
+            const expected = removeOptions?.expectedIdentity;
+            if (
+              expected !== undefined &&
+              (rootFolderExists(named) || rootFiles.has(named) || rootLinks.has(named)) &&
+              (!rootFolderExists(named) || expected.device !== 1n || expected.inode !== fileInode(named))
+            )
+              throw new RootError('changed');
             // The root itself (`resolve('.')`) is a folder like any other: `onlyIfEmpty` refuses it while anything is in
             // it, and without the option everything goes with it (the flat world has no base folder to be left missing).
             if (named === `${prefix}/.`) {
@@ -2319,8 +2439,20 @@ async function start(world: World): Promise<TestHost> {
           },
           pin: async (path, pinOptions) => {
             // The test world keeps no state home, so its pin fences nothing beneath the root.
-            const held = await pins.pin(manifest.id, path, pinOptions);
-            return Object.freeze({ ...held, fenced: async (rels: readonly string[]) => rels.map(() => false) });
+            const judge = () => mayWritePin(manifest, name, admission, actorScope.getStore());
+            const source = ownPath(path);
+            const identity = fileInode(source);
+            const held = await mintRootPin(pins, manifest.id, path, pinOptions, isReadOnlyRoot(name), judge);
+            const write: NonNullable<HeldRoot['withWritePin']> = async use => {
+              if (!judge() || rootLinks.has(source) || fileInode(source) !== identity)
+                throw new PermissionError('The caller cannot write this held root.', 'pin_write_required');
+              return await pins.withWritePin(manifest.id, held.policyCwd, judge, use);
+            };
+            return Object.freeze({
+              ...held,
+              fenced: async (rels: readonly string[]) => rels.map(() => false),
+              withWritePin: write,
+            });
           },
         };
         testHandles.set(handle, {
@@ -2416,7 +2548,7 @@ async function start(world: World): Promise<TestHost> {
                   let at = pool.base;
                   pool.folders.add(at);
                   for (const segment of segments) {
-                    at += '/' + segment;
+                    at += `/${segment}`;
                     if (pool.files.has(at))
                       throw new RootError(method === 'ensurePrivateDirectory' ? 'outside' : 'link_escape');
                     pool.folders.add(at);
@@ -2492,6 +2624,9 @@ async function start(world: World): Promise<TestHost> {
           deliver(event.name, payload);
         },
       },
+      retention: retention.portFor(manifest.id, fn => {
+        stopHandlers.push(fn);
+      }),
       jobs: {
         add(job) {
           jobs.set(job.id, signal => job.run(signal));
@@ -2501,13 +2636,20 @@ async function start(world: World): Promise<TestHost> {
           if (run !== undefined) track(run(stopController.signal));
         },
       },
-      workers: {
-        start() {
-          throw new Error('the test host starts no workers; test the worker module directly');
+      // A REAL worker thread over a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
+      // Granted only what the manifest declares (`workersFor`); every thread and the folder end with `host.stop()`.
+      workers: workersFor(
+        { start: (url, workerOptions) => workerThreads.add(bunWorkers().start(url, workerOptions)) },
+        () => (def, name) => {
+          world.workerHome ??= mkdtempSync(join(tmpdir(), 'fy-test-workers-'));
+          const path = join(world.workerHome, manifest.id, name ?? def.path);
+          mkdirSync(dirname(path), { recursive: true });
+          return { path, label: `${manifest.id}/${def.name}` };
         },
-      },
+      ),
       spawn: {
         async run(program, args, spawnOptions) {
+          args = Object.freeze([...args]);
           if (detachedAsked(spawnOptions))
             refuseDetached(manifest, itemsOf, 'run', program, spawnOptions, resolversOf(manifest.id));
           if (
@@ -2516,11 +2658,16 @@ async function start(world: World): Promise<TestHost> {
               itemsOf,
               program,
               resolversOf(manifest.id),
+              args,
             )
           )
             throw new Error(`${manifest.id}: spawn ${program} is not declared`);
           if (options.spawn === undefined) throw new Error(`${manifest.id}: spawn ${program} with no spawn fake`);
-          return options.spawn(program, args, spawnOptions);
+          return options.spawn(
+            program,
+            args,
+            pinnedSpawnOptions(manifest.id, program, args, spawnOptions, pins, manifest.permissions?.readOnlySpawn),
+          );
         },
         async runBytes(program, args, spawnOptions) {
           if (detachedAsked(spawnOptions))
@@ -2540,6 +2687,7 @@ async function start(world: World): Promise<TestHost> {
           };
         },
         start(program, args, spawnOptions): ChildHandle {
+          args = Object.freeze([...args]);
           if (detachedAsked(spawnOptions)) {
             refuseDetached(manifest, itemsOf, 'start', program, spawnOptions, resolversOf(manifest.id));
             if (options.detachedStart === undefined)
@@ -2553,9 +2701,22 @@ async function start(world: World): Promise<TestHost> {
               itemsOf,
               program,
               resolversOf(manifest.id),
+              args,
             )
-          )
-            return options.start(program, args, spawnOptions);
+          ) {
+            const judged = pinnedSpawn(
+              manifest.id,
+              program,
+              args,
+              spawnOptions,
+              pins,
+              manifest.permissions?.readOnlySpawn,
+            );
+            // The real host cannot preflight a read pin's Git filters before a `start`, so it refuses one; so does this.
+            if (judged.readGit)
+              throw new Error(`${manifest.id}: may not start a long-lived git on a read-only pinned root`);
+            return options.start(program, args, judged.options);
+          }
           if (options.start !== undefined) throw new Error(`${manifest.id}: spawn ${program} is not declared`);
           throw new Error(
             `${manifest.id}: the test host does not start long-lived ${program}; fake the port that does`,
@@ -2584,11 +2745,23 @@ async function start(world: World): Promise<TestHost> {
           return options.websocket(parsed);
         },
       },
+      delegate: {
+        call: async (principal, request) => {
+          if (
+            manifest.id !== 'connector' ||
+            manifest.permissions?.delegate === undefined ||
+            options.delegate === undefined
+          )
+            throw new Error(`${manifest.id}: no declared delegate fake`);
+          return options.delegate.call(principal, request);
+        },
+      },
       carrierListener: options.carrierListener ?? {
         open: async () => {
           throw new Error(`${manifest.id}: open a carrier listener with no carrierListener fake`);
         },
       },
+      publicDoor: testPublicDoor(manifest, options.publicDoor),
       bind: { current: () => options.bind?.() },
       identity,
       paths: gatedWhich(
@@ -2602,6 +2775,13 @@ async function start(world: World): Promise<TestHost> {
             manifest.permissions?.whichOverrides,
             Object.freeze({
               home: () => options.ownerHome ?? '/home/owner',
+              bindProgram:
+                options.bindProgram ??
+                (async (path: string) =>
+                  await bindProgram(
+                    nodeFs(() => 'x'),
+                    path,
+                  )),
               // The real lookup (`host/which.ts`) over the test world: an executable is one the test named in
               // `options.executables`, and `PATH` is `options.searchPath`.
               which: async (name: string, whichOptions?: { readonly directories?: readonly string[] }) =>
@@ -2719,14 +2899,16 @@ async function start(world: World): Promise<TestHost> {
         options.processes ?? NO_PROCESS_TABLE,
       ),
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
+      relayDirectory: options.relayDirectory ?? HOSTED_RELAY_DIRECTORY,
       loop: {
         blockedMs: options.loopBlockedMs ?? (() => 0),
         observe: options.loopObserve ?? ((): (() => void) => () => {}),
+        observeWork: (): (() => void) => () => {},
       },
       // the real order: declared, named by its own config (as the test world holds it), then the Vault stand-in;
       // `send` places the value through this plugin's own fetch guard and `options.fetch`, as the real host does
       secrets: ownSecretsPort(
-        manifest.permissions?.secrets ?? [],
+        declaredSecrets(manifest.permissions),
         () => ownedReferences(manifest),
         () => (options.vault === undefined ? undefined : { resolve: async name => options.vault?.[name] }),
         {
@@ -2752,6 +2934,12 @@ async function start(world: World): Promise<TestHost> {
           if (!usesBound.done) throw new Error('the post-build snapshot is not frozen during build');
           return snapshot;
         },
+      },
+      plugins: {
+        claimedSegments: () => options.claimedSegments?.() ?? [],
+        inventory: () =>
+          options.pluginInventory?.() ??
+          manifests.map(entry => ({ id: entry.id, version: entry.version, core: entry.core, on: true })),
       },
       lifecycle: {
         onStop: fn => {
@@ -2805,7 +2993,7 @@ async function start(world: World): Promise<TestHost> {
         needer,
         fake === undefined ? 'provided' : 'fake',
       );
-      if (value === undefined) throw new Error(`testHost: ${manifest.id} needs ${field} (${token.name}); pass a fake`);
+      if (value === undefined) throw new Error(missingFakeSentence(manifest.id, field, token.name));
       needs[field] = value;
     }
     const uses: Record<string, { current(): unknown }> = {};
@@ -2869,7 +3057,9 @@ async function start(world: World): Promise<TestHost> {
     readonly key: string;
   }
   const routeTable = new RouteTable<Mounted>(
-    built.flatMap(b => (b.manifest.actions?.routes ?? []).map(r => ({ ...r, plugin: b }))),
+    built.flatMap(b =>
+      (b.manifest.actions?.routes ?? []).filter(r => r.door === undefined).map(r => ({ ...r, plugin: b })),
+    ),
   );
   const socketTable = new RouteTable<Mounted>(
     built.flatMap(b => (b.manifest.actions?.sockets ?? []).map(r => ({ ...r, plugin: b }))),
@@ -2907,6 +3097,7 @@ async function start(world: World): Promise<TestHost> {
       }),
       arrival: testArrival(caller),
       ...(principal === undefined ? {} : { principal }),
+      ...(init.signal === undefined ? {} : { signal: init.signal }),
       text: async limit => {
         if (limit !== undefined && body.length > limit)
           throw new ApiError(413, 'The request body is too large.', 'too_large');
@@ -2948,6 +3139,14 @@ async function start(world: World): Promise<TestHost> {
     };
     return { ...built, late: late as never };
   };
+
+  // The receipts of `idempotent` routes, as the daemon keeps them (CORE-6b), in memory and on the test clock.
+  const receiptDb = memoryReceiptDb(() => clock.nowMs());
+  const receipts = new ExactlyOnce({
+    db: async () => receiptDb,
+    nowMs: () => clock.nowMs(),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+  });
 
   const host: TestHost = {
     identity,
@@ -3005,9 +3204,25 @@ async function start(world: World): Promise<TestHost> {
         return toTestResponse(errorResponse(500, `no handler for ${route.key}`, 'internal_error'));
       const call = { request, params: found.params, ...decision.standing } as CallContext;
       const caller = callers.get(request) ?? owner();
+      const idempotent = route.idempotent;
       return toTestResponse(
         await actorScope.run({ actor: actorOf(caller), standing: decision.standing }, () =>
-          runHandler(() => handler(call), route.guard, route.noStore),
+          runHandler(
+            () =>
+              idempotent === undefined
+                ? handler(call)
+                : receipts.serve(
+                    {
+                      request,
+                      route: `${route.method} ${route.path}`,
+                      caller: callerOf(decision.standing, request),
+                      idempotent,
+                    },
+                    (given, once) => handler({ ...call, request: given, ...(once === undefined ? {} : { once }) }),
+                  ),
+            route.guard,
+            route.noStore,
+          ),
         ),
       );
     },
@@ -3110,7 +3325,9 @@ async function start(world: World): Promise<TestHost> {
       for (const state of world.states.values()) state.armCrash();
     },
     async restart() {
+      world.restarting = true;
       await host.stop().catch(() => undefined);
+      world.restarting = false;
       return start(world);
     },
     provided<Api>(token: PortToken<Api>, as?: string | Needer): Api {
@@ -3187,10 +3404,14 @@ async function start(world: World): Promise<TestHost> {
     setRootFolder(name, relative, facts) {
       testChainFacts.set(rootKey(name, relative), facts);
     },
+    retention,
     async stop() {
       if (stopController.signal.aborted) return;
       stopController.abort();
       for (const fn of [...stopHandlers].reverse()) await fn();
+      for (const handle of workerThreads.live) await handle.terminate().catch(() => undefined);
+      if (world.workerHome !== undefined && world.restarting !== true)
+        rmSync(world.workerHome, { recursive: true, force: true });
     },
   };
   return host;

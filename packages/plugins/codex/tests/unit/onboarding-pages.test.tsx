@@ -2,13 +2,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
-import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import app from '../../app/index.ts';
 import manifest from '../../manifest.ts';
 import { ABSENT_VIEW } from '../../contract/testing/index.ts';
 import type { HarnessCliView } from '../../contract/index.ts';
-import { readConfigText } from '@ferretry/std/yaml';
-import { modeOf, signInFacts, withMode } from '../../app/features/onboarding/onboarding-api.ts';
 import { createRoot } from '../support/dom.ts';
 import { type StepHarness, stepHarness } from '@ferretry/plugin-onboarding/contract/testing';
 
@@ -83,24 +80,11 @@ const press = async (container: HTMLElement, selector: string) => {
 };
 
 describe('the declared steps', () => {
-  test('the Codex segment is eleven daemon steps, orders 40 to 50, in the group "Codex"', () => {
+  test('the Codex segment is one daemon step, order 40, in the group "Codex"', () => {
     const steps: readonly { id: string; order: number; group?: string; side?: string }[] = manifest.onboarding ?? [];
-    expect(steps.map(step => step.order)).toEqual([40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
+    expect(steps.map(step => step.order)).toEqual([40]);
     expect(steps.every(step => step.group === 'Codex' && (step.side ?? 'daemon') === 'daemon')).toBe(true);
-    expect(steps.map(step => step.id)).toEqual([
-      'installed',
-      'sign-in',
-      'import-choice',
-      'import-settings',
-      'import-model-set',
-      'import-instructions',
-      'import-skills',
-      'import-mcp',
-      'conversations',
-      'import-run',
-      'permission',
-    ]);
-    expect(steps.some(step => step.id === 'harness')).toBe(false);
+    expect(steps.map(step => step.id)).toEqual(['installed']);
   });
 });
 
@@ -193,295 +177,105 @@ describe('installed', () => {
     expect(container.querySelector('[data-install-command]')?.textContent).toBe('brew install codex');
     expect(container.querySelector('[data-install-recheck]')).not.toBeNull();
   });
-});
 
-describe('sign-in', () => {
-  const codexLogin = (
-    word: 'ready' | 'refresh_due' | 'needs_sign_in' | 'checking',
-    extra: { readonly id?: string; readonly disabled?: true; readonly canSignIn?: boolean } = {},
-  ) =>
-    sampleLogin(extra.id ?? 'codex-main', {
-      harness: 'codex',
-      harnesses: ['codex'],
-      status: {
-        word,
-        label: word === 'ready' ? 'Ready' : 'Sign in',
-        reason: word === 'ready' ? 'access_current' : 'not_signed_in',
-        explanation: 'fixture',
-        lastCheckInconclusive: false,
-      },
-      signIn:
-        (extra.canSignIn ?? word === 'needs_sign_in') ? { available: true } : { available: false, reason: 'fixture' },
-      ...(extra.disabled === true ? { disabled: { source: 'login' as const } } : {}),
-    });
-  const list = (...logins: ReturnType<typeof codexLogin>[]) => ({ format: 1, machine: 'fixture', logins });
-
-  test('is skipped when a Codex login is ready (a Claude login does not count)', async () => {
+  test('"Check again" asks the daemon for a fresh scan (past its lookup cache); opening the page does not', async () => {
     const harness = stepHarness();
-    await mount('sign-in', harness, () => list(codexLogin('ready'), sampleLogin('claude-main')));
-    expect(harness.decision).toBe('skipped');
-  });
-
-  test('a Claude-only machine still needs a Codex sign-in', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () => list(sampleLogin('claude-main')));
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).toContain('no Codex login');
-  });
-
-  test('a login that needs signing in is shown, never skipped', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () => list(codexLogin('needs_sign_in')));
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).toContain('Sign in to your Codex account on this machine');
-    expect(container.textContent).not.toContain('no Codex login');
-  });
-
-  test('a switched-off ready login is not signed in: the step is shown, never skipped', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () => list(codexLogin('ready', { disabled: true })));
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).toContain('no Codex login');
-  });
-
-  test('a login that is still being checked is not signed in: it says so and offers to check again', async () => {
-    const harness = stepHarness();
-    let reads = 0;
-    const { container } = await mount('sign-in', harness, () => {
-      reads += 1;
-      return list(codexLogin(reads === 1 ? 'checking' : 'ready'));
-    });
-    expect(harness.decision).toBe('shown');
-    expect(container.querySelector('[data-codex-checking]')).not.toBeNull();
-    await press(container, '[data-codex-retry]');
-    expect(harness.count('done')).toBe(1);
-    expect(container.textContent).toContain('Signed in as');
-  });
-
-  test('a login that needs signing in but cannot be signed in from here does not hide the add-login action', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () =>
-      list(codexLogin('needs_sign_in', { canSignIn: false })),
+    const manual = {
+      ...SCAN_MISSING,
+      tools: [
+        {
+          harness: 'codex',
+          label: 'Codex',
+          installed: false,
+          install: { kind: 'no-package-manager', reason: 'No npm here.', manualCommand: 'brew install codex' },
+        },
+      ],
+    };
+    const { container, calls } = await mount('installed', harness, route =>
+      route === 'GET /v1/codex/update' ? ABSENT_VIEW : manual,
     );
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).toContain('no Codex login');
-  });
+    const scanQueries = () =>
+      calls
+        .filter(call => call.route === 'GET /v1/runtimes/setup/scan')
+        .map(call => (call.options as { query?: unknown } | undefined)?.query);
+    expect(scanQueries()).toEqual([undefined]);
 
-  test('the facts pick the signable login among several, and ignore switched-off rows', () => {
-    const view = (...logins: ReturnType<typeof codexLogin>[]) => ({ format: 1 as const, machine: 'fixture', logins });
-    const stuck = codexLogin('needs_sign_in', { id: 'a', canSignIn: false });
-    const signable = codexLogin('needs_sign_in', { id: 'b' });
-    expect(signInFacts(view(stuck, signable))).toEqual({ state: 'needs-sign-in', login: signable });
-    expect(signInFacts(view(stuck, codexLogin('checking', { id: 'c' })))).toEqual({ state: 'checking' });
-    expect(signInFacts(view(codexLogin('needs_sign_in', { disabled: true })))).toEqual({ state: 'no-login' });
-    expect(signInFacts(view(codexLogin('refresh_due')))).toMatchObject({ state: 'signed-in' });
-    expect(
-      signInFacts(view(codexLogin('ready', { id: 'off', disabled: true }), codexLogin('ready', { id: 'on' }))),
-    ).toMatchObject({ state: 'signed-in' });
+    await press(container, '[data-install-recheck]');
+
+    expect(scanQueries().at(-1)).toEqual({ fresh: '1' });
   });
 });
 
-describe('import-choice', () => {
-  test('opens on Import everything and remembers it for the later pages', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('import-choice', harness, () => ({}));
-    expect(harness.decision).toBe('shown');
-    expect(harness.segment.importMode).toBe('everything');
-    expect(container.querySelector<HTMLInputElement>('input[value="everything"]')?.checked).toBe(true);
-    expect(container.querySelectorAll('input[type="radio"]').length).toBe(3);
-  });
-
-  test('a choice is remembered, not saved (the shell records Next); a returning page opens on the earlier choice', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('import-choice', harness, () => ({}));
+describe('waiting actions (B5-24)', () => {
+  const pending = async (container: HTMLElement, selector: string): Promise<void> => {
+    const button = container.querySelector<HTMLButtonElement>(selector);
+    if (button === null) throw new Error(`missing ${selector}`);
     await act(async () => {
-      container.querySelector<HTMLInputElement>('input[value="fresh"]')?.click();
+      button.click();
+      button.click();
     });
-    expect(harness.segment.importMode).toBe('fresh');
-    expect(harness.count('done')).toBe(0);
-    const again = stepHarness({ segment: { importMode: 'choose' } });
-    const second = await mount('import-choice', again, () => ({}));
-    expect(second.container.querySelector<HTMLInputElement>('input[value="choose"]')?.checked).toBe(true);
-  });
-});
-
-describe('permission', () => {
-  const file = (text: string, extra: Record<string, unknown> = {}) => ({
-    path: 'harness-codex.yaml',
-    exists: true,
-    text,
-    etag: 'e1',
-    absolutePath: '/home/fixture/config/harness-codex.yaml',
-    issues: [],
-    ...extra,
-  });
-  const radio = (container: HTMLElement, value: string) =>
-    container.querySelector<HTMLInputElement>(`input[value="${value}"]`);
-  const choose = async (container: HTMLElement, value: string) => {
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-busy')).toBe('true');
     await act(async () => {
-      radio(container, value)?.click();
+      await new Promise(resolve => setTimeout(resolve, 175));
     });
-    await act(async () => {});
+    expect(button.querySelector('[data-spinner]') !== null).toBe(true);
   };
-  const putOf = (calls: readonly Call[]) => calls.find(call => call.route === 'PUT /v1/config/file');
-  const putText = (calls: readonly Call[]) => (putOf(calls)?.options?.body as { text: string } | undefined)?.text ?? '';
-  const busyLabels = (harness: StepHarness) =>
-    harness.calls.filter(call => call.kind === 'busy').map(call => (call.kind === 'busy' ? call.label : ''));
-
-  test('opens on the config value (skip when unset), says what skip allows and names the real flag', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('permission', harness, () => file(''));
-    expect(radio(container, 'skip')?.checked).toBe(true);
-    expect(container.textContent).toContain('--dangerously-bypass-approvals-and-sandbox');
-    expect(container.textContent).toContain('without asking you, including deleting files');
-  });
-
-  test('choosing Auto writes only permissionMode, every other line kept', async () => {
-    const harness = stepHarness();
-    const text = 'binary: /opt/codex # mine\nsearchPaths:\n  - ~/bin\npermissionMode: skip\n';
-    const { container, calls } = await mount('permission', harness, route =>
-      route.startsWith('PUT') ? { outcome: 'applied' } : file(text),
-    );
-    await choose(container, 'auto');
-    expect(putOf(calls)).toBeUndefined();
-    await press(container, '[data-permission-use]');
-    expect(putOf(calls)?.options?.body).toEqual({
-      path: 'harness-codex.yaml',
-      text: 'binary: /opt/codex # mine\nsearchPaths:\n  - ~/bin\npermissionMode: auto\n',
-      etag: 'e1',
-    });
-    expect(harness.count('done')).toBe(1);
-  });
-
-  // Valid YAML spellings of "Auto" that a line pattern misreads, and the one-key edit that must not corrupt them.
-  const AUTO_FORMS: readonly (readonly [string, string])[] = [
-    ['a flow map', '{permissionMode: auto, dangerousRmWaiver: false}\n'],
-    ['a folded scalar', 'permissionMode: >-\n  auto\nbinary: /opt/codex\n'],
-    ['a quoted key', "'permissionMode': auto\nbinary: /opt/codex\n"],
-    ['a double-quoted key and value', '"permissionMode": "auto"\nbinary: /opt/codex\n'],
-    ['an inline comment', 'binary: /opt/codex\npermissionMode: auto # I chose this\n'],
-  ];
-  for (const [name, text] of AUTO_FORMS) {
-    test(`shows Auto for ${name}, and Skip writes exactly one valid permissionMode`, async () => {
+  for (const fails of [false, true]) {
+    test(`install sends once, shows a spinner and stops on ${fails ? 'failure' : 'success'}`, async () => {
+      const held = Promise.withResolvers<unknown>();
+      let found = false;
       const harness = stepHarness();
-      const { container, calls } = await mount('permission', harness, route =>
-        route.startsWith('PUT') ? { outcome: 'applied' } : file(text),
-      );
-      expect(radio(container, 'auto')?.checked).toBe(true);
-      expect(container.querySelector('[data-permission-words]')).toBeNull();
-      await choose(container, 'skip');
-      await press(container, '[data-permission-use]');
-      const written = putText(calls);
-      const read = readConfigText(written);
-      expect(read.ok).toBe(true);
-      expect(read.ok ? (read.read.value as { permissionMode?: string }).permissionMode : undefined).toBe('skip');
-      expect(written.match(/permissionMode/gu)?.length).toBe(1);
-      expect(harness.count('done')).toBe(1);
+      const { container, calls } = await mount('installed', harness, route => {
+        if (route === 'GET /v1/codex/update') return found ? FOUND : ABSENT_VIEW;
+        if (route === 'GET /v1/runtimes/setup/scan') return SCAN_MISSING;
+        return held.promise;
+      });
+      await pending(container, '[data-install-run]');
+      expect(calls.filter(call => call.route.startsWith('POST'))).toHaveLength(1);
+      await act(async () => {
+        found = !fails;
+        if (fails) held.reject(new Error('The machine refused the install.'));
+        else
+          held.resolve({
+            outcomes: [{ harness: 'codex', outcome: 'installed', command: 'npm install -g @openai/codex', output: [] }],
+          });
+      });
+      expect(container.querySelector('[data-spinner]') === null).toBe(true);
+      expect(harness.count('done')).toBe(fails ? 0 : 1);
+      expect(container.textContent).toContain(fails ? 'The machine refused the install.' : 'is installed');
+      if (fails) expect(container.querySelector<HTMLButtonElement>('[data-install-run]')?.disabled).toBe(false);
     });
-  }
 
-  test('an inline comment and the other keys survive the write', async () => {
-    const harness = stepHarness();
-    const { container, calls } = await mount('permission', harness, route =>
-      route.startsWith('PUT')
-        ? { outcome: 'applied' }
-        : file('# mine\nbinary: /opt/codex\npermissionMode: skip # keep\n'),
-    );
-    await choose(container, 'auto');
-    await press(container, '[data-permission-use]');
-    expect(putText(calls)).toBe('# mine\nbinary: /opt/codex\npermissionMode: auto # keep\n');
-  });
-
-  test('a quoted-key Skip is shown as Skip, not misread as unset', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('permission', harness, () => file('\'permissionMode\': "skip"\n'));
-    expect(radio(container, 'skip')?.checked).toBe(true);
-  });
-
-  test('a pick shows the whole consequence and the demo first, and writes nothing until "Use …" is pressed', async () => {
-    const harness = stepHarness();
-    const { container, calls } = await mount('permission', harness, route =>
-      route.startsWith('PUT') ? { outcome: 'applied' } : file('permissionMode: auto\n'),
-    );
-    expect(container.querySelector('[data-permission-words]')).toBeNull();
-    await choose(container, 'skip');
-    // The selection shows the warning (no approvals, no sandbox, deleting files, the real flag) and nothing was written.
-    expect(radio(container, 'skip')?.checked).toBe(true);
-    expect(container.querySelector('[data-permission-words="skip"]')?.textContent).toContain(
-      '--dangerously-bypass-approvals-and-sandbox',
-    );
-    expect(container.textContent).toContain('including deleting files');
-    expect(container.textContent).toContain('no approvals, no sandbox');
-    expect(putOf(calls)).toBeUndefined();
-    expect(container.querySelector('[data-demo="permission-skip"]')).not.toBeNull();
-    // Not answerable by default while the pick waits: the page holds the step busy, so Next cannot record it.
-    expect(busyLabels(harness).at(-1)).toBe('Press “Use …” or “Keep …” to continue');
-    expect(harness.count('done')).toBe(0);
-    await press(container, '[data-permission-use]');
-    expect(putText(calls)).toBe('permissionMode: skip\n');
-    expect(harness.count('done')).toBe(1);
-    expect(busyLabels(harness).at(-1)).toBeNull();
-  });
-
-  test('"Keep …" leaves Auto in place, writes nothing and answers the step', async () => {
-    const harness = stepHarness();
-    const { container, calls } = await mount('permission', harness, () => file('permissionMode: auto\n'));
-    await choose(container, 'skip');
-    await press(container, '[data-permission-cancel]');
-    expect(radio(container, 'auto')?.checked).toBe(true);
-    expect(container.querySelector('[data-permission-words]')).toBeNull();
-    expect(putOf(calls)).toBeUndefined();
-    expect(busyLabels(harness).at(-1)).toBeNull();
-    expect(harness.count('done')).toBe(1);
-  });
-
-  test('picking Auto while the Skip confirm is open drops the confirm', async () => {
-    const harness = stepHarness();
-    const { container, calls } = await mount('permission', harness, () => file('permissionMode: auto\n'));
-    await choose(container, 'skip');
-    await choose(container, 'auto');
-    expect(container.querySelector('[data-permission-confirm]')).toBeNull();
-    expect(putOf(calls)).toBeUndefined();
-    expect(busyLabels(harness).at(-1)).toBeNull();
-  });
-
-  test('a change the daemon holds is said, not shown as saved', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('permission', harness, route =>
-      route.startsWith('PUT') ? { outcome: 'pending' } : file('permissionMode: auto\n'),
-    );
-    await choose(container, 'skip');
-    await press(container, '[data-permission-use]');
-    expect(container.querySelector('[data-permission-note]')?.textContent).toContain('waiting for your confirmation');
-    expect(harness.count('done')).toBe(0);
-  });
-
-  const WITHHELD =
-    '# ‹hidden›: the text of this file is not shown because it holds a raw secret, which the owner must move into the secret store; edit it at the machine\n';
-  for (const [name, answer] of [
-    [
-      'withheld by the daemon',
-      file(WITHHELD, { issues: [{ message: 'the text of this file is not shown because x' }] }),
-    ],
-    ['withheld (only the comment line says so)', file(WITHHELD)],
-    ['not valid YAML', file('permissionMode: [auto\n')],
-    ['holding a mode this page does not know', file('permissionMode: yolo\n')],
-    ['a list, not a mapping', file('- permissionMode\n')],
-  ] as const) {
-    test(`a file ${name}: the mode is unknown, nothing is written, and it says where to change it`, async () => {
+    test(`check again sends once, shows a spinner and stops on ${fails ? 'failure' : 'success'}`, async () => {
+      const held = Promise.withResolvers<unknown>();
+      let reads = 0;
       const harness = stepHarness();
-      const { container, calls } = await mount('permission', harness, () => answer);
-      expect(harness.decision).toBe('shown');
-      expect(container.querySelector('[data-permission-unknown]')?.textContent).toContain(
-        'Change this at the machine: /home/fixture/config/harness-codex.yaml',
-      );
-      // Nothing is offered to pick when the mode cannot be read (the same as Claude Code's page).
-      expect(radio(container, 'skip')).toBeNull();
-      expect(radio(container, 'auto')).toBeNull();
-      expect(container.querySelector('[data-demo]')).toBeNull();
-      expect(putOf(calls)).toBeUndefined();
-      expect(container.querySelector('[data-permission-confirm]')).toBeNull();
-      expect(harness.count('done')).toBe(0);
+      const manual = {
+        ...SCAN_MISSING,
+        tools: [
+          {
+            harness: 'codex',
+            label: 'Codex',
+            installed: false,
+            install: { kind: 'no-package-manager', reason: 'No package manager.', manualCommand: 'fake-install' },
+          },
+        ],
+      };
+      const { container, calls } = await mount('installed', harness, route => {
+        if (route === 'GET /v1/codex/update') return reads++ === 0 ? ABSENT_VIEW : held.promise;
+        return manual;
+      });
+      await pending(container, '[data-install-recheck]');
+      expect(calls.filter(call => call.route === 'GET /v1/codex/update')).toHaveLength(2);
+      await act(async () => {
+        if (fails) held.reject(new Error('The machine refused the check.'));
+        else held.resolve(FOUND);
+      });
+      expect(container.querySelector('[data-spinner]') === null).toBe(true);
+      expect(harness.count('done')).toBe(fails ? 0 : 1);
+      expect(container.textContent).toContain(fails ? 'The machine refused the check.' : 'is installed');
+      if (fails) expect(container.querySelector<HTMLButtonElement>('[data-install-recheck]')?.disabled).toBe(false);
     });
   }
 });
@@ -509,32 +303,6 @@ describe('the panel', () => {
     expect(container.textContent).toBe('');
     expect(harness.calls).toEqual([]);
     expect(calls).toEqual([]);
-  });
-});
-
-describe('the permission text', () => {
-  test('modeOf reads every YAML spelling, defaults an absent key to skip, and says unknown for what it cannot read', () => {
-    expect(modeOf('permissionMode: auto\n')).toBe('auto');
-    expect(modeOf('permissionMode: "auto" # why\n')).toBe('auto');
-    expect(modeOf("'permissionMode': 'auto'\n")).toBe('auto');
-    expect(modeOf('{permissionMode: auto}\n')).toBe('auto');
-    expect(modeOf('permissionMode: >-\n  auto\n')).toBe('auto');
-    expect(modeOf('')).toBe('skip');
-    expect(modeOf('# only a comment\n')).toBe('skip');
-    expect(modeOf('binary: /x\n')).toBe('skip');
-    expect(modeOf('permissionMode: yolo\n')).toBeNull();
-    expect(modeOf('permissionMode: [auto\n')).toBeNull();
-    expect(modeOf('- auto\n')).toBeNull();
-  });
-  test('withMode replaces in place or appends, and touches nothing else', () => {
-    expect(withMode('', 'auto')).toBe('permissionMode: auto\n');
-    expect(withMode('binary: /x', 'auto')).toBe('binary: /x\npermissionMode: auto\n');
-    expect(withMode('permissionMode: skip\nbinary: /x\n', 'auto')).toBe('permissionMode: auto\nbinary: /x\n');
-    expect(withMode('permissionMode: skip # keep\n', 'auto')).toBe('permissionMode: auto # keep\n');
-  });
-  test('withMode refuses a text it cannot edit instead of guessing', () => {
-    expect(() => withMode('permissionMode: [auto\n', 'auto')).toThrow();
-    expect(() => withMode('permissionMode: auto\npermissionMode: skip\n', 'auto')).toThrow();
   });
 });
 
@@ -589,66 +357,6 @@ describe('installed: the press is bound to the plan on the screen', () => {
   });
 });
 
-describe('import steps after a reload', () => {
-  const IMPORT_STEPS = [
-    'import-settings',
-    'import-model-set',
-    'import-instructions',
-    'import-skills',
-    'import-mcp',
-    'import-run',
-  ];
-
-  test('a reload (the memory is empty) shows the kind page as its checklist: no chooser, nothing remembered, nothing answered', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('import-settings', harness, () => ({}));
-    expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-    expect(container.querySelector('[data-returned], [data-returned-continue]')).toBeNull();
-    expect(container.querySelectorAll('input[type="radio"]').length).toBe(0);
-    expect(harness.segment.importMode).toBeUndefined();
-    expect(container.querySelector('[data-codex-step="import-settings"]')).not.toBeNull();
-    // The page is shown and answered only by the footer's Next: nothing is done or skipped on its own.
-    expect(harness.decision).toBe('shown');
-    expect(harness.count('done')).toBe(0);
-    expect(harness.skippedWhy).toBeUndefined();
-    expect(harness.calls.some(call => call.kind === 'notNeeded')).toBe(false);
-  });
-
-  test('a fresh choice made in this run still passes the kind pages over, and a reload does not', async () => {
-    const fresh = stepHarness({ segment: { importMode: 'fresh' } });
-    await mount('import-skills', fresh, () => ({}));
-    expect(fresh.decision).toBe('passed-over');
-    const reloaded = stepHarness();
-    await mount('import-skills', reloaded, () => ({}));
-    expect(reloaded.decision).toBe('shown');
-  });
-
-  for (const id of IMPORT_STEPS) {
-    test(`${id} never draws a chooser and never skips or answers itself because the choice is missing`, async () => {
-      const harness = stepHarness();
-      const { container } = await mount(id, harness, () => ({}));
-      expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-      expect(harness.calls.some(call => call.kind === 'notNeeded')).toBe(false);
-      expect(harness.count('done')).toBe(0);
-    });
-  }
-
-  test('with the choice remembered, an import step goes straight to its own body', async () => {
-    const harness = stepHarness({ segment: { importMode: 'everything' } });
-    const { container } = await mount('import-mcp', harness, () => ({}));
-    expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-    expect(harness.count('skip')).toBe(0);
-    expect(harness.decision).toBe('passed-over');
-  });
-
-  test('conversations is asked in both modes, so it does not wait for the choice (it reads its answer back from the file)', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('conversations', harness, () => ({}));
-    expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-    expect(harness.decision).toBe('shown');
-  });
-});
-
 describe('no step is recorded as done without its page', () => {
   const ALL = (manifest.onboarding ?? []).map(step => step.id);
 
@@ -669,10 +377,10 @@ describe('no step is recorded as done without its page', () => {
     });
   }
 
-  test('with everything chosen and Codex missing, no import page skips itself (a skip outlives a change of mind), so the choice follows the person', async () => {
+  test('with Codex missing, the install page is the one shown', async () => {
     const shown: string[] = [];
     for (const id of ALL) {
-      const harness = stepHarness({ segment: { importMode: 'everything' } });
+      const harness = stepHarness();
       await mount(id, harness, route =>
         route === 'GET /v1/codex/update'
           ? ABSENT_VIEW
@@ -684,7 +392,6 @@ describe('no step is recorded as done without its page', () => {
       );
       if (harness.decision === 'shown') shown.push(id);
     }
-    // The five kind pages are passed over by the choice (notNeeded); the run page (Codex missing) is the one that skips.
-    expect(shown).toEqual(['installed', 'sign-in', 'import-choice', 'conversations', 'permission']);
+    expect(shown).toEqual(['installed']);
   });
 });

@@ -1,7 +1,10 @@
 import {
+  isPrereleaseVersion,
   latestReleaseApiUrl,
   parseGitHubLatestRelease,
+  parseGitHubNewestRelease,
   parseGitHubNewestTag,
+  releasesApiUrl,
   releaseTagsApiUrl,
 } from '@ferretry/plugin-updates/contract';
 import type { ILatestReleasePort, LatestReleaseAnswer } from '../../lib/update/ports.ts';
@@ -36,18 +39,20 @@ export class GitHubLatestRelease implements ILatestReleasePort {
     this.timeoutMs = options.timeoutMs ?? RELEASE_TIMEOUT_MS;
   }
 
-  async latest(): Promise<LatestReleaseAnswer> {
-    const body = await this.#read(latestReleaseApiUrl(this.product));
+  async latest(current?: string): Promise<LatestReleaseAnswer> {
+    const preview = current !== undefined && isPrereleaseVersion(current) ? current : undefined;
+    const body = await this.#read(preview === undefined ? latestReleaseApiUrl() : releasesApiUrl());
     if ('failed' in body) return { kind: 'failed', reason: body.failed };
-    const release = parseGitHubLatestRelease(body.json);
+    const release =
+      preview === undefined ? parseGitHubLatestRelease(body.json) : parseGitHubNewestRelease(body.json, preview);
     if (release === undefined) return { kind: 'failed', reason: 'GitHub named no published release' };
     return { kind: 'found', release };
   }
 
   async newestTag(): Promise<LatestReleaseAnswer> {
-    const body = await this.#read(releaseTagsApiUrl(this.product));
+    const body = await this.#read(releaseTagsApiUrl());
     if ('failed' in body) return { kind: 'failed', reason: body.failed };
-    const release = parseGitHubNewestTag(this.product, body.json);
+    const release = parseGitHubNewestTag(body.json);
     if (release === undefined) return { kind: 'failed', reason: 'GitHub named no release tag' };
     return { kind: 'found', release };
   }

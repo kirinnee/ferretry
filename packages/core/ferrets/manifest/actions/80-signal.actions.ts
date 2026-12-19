@@ -16,7 +16,8 @@ export default fragment({
   ],
   cli: [
     verb('wait <id>', {
-      summary: 'block until a ferret settles; exits 0 finished, 1 ended, 3 needs a human, 69 daemon lost, 124 timeout',
+      summary:
+        'block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 69 daemon lost, 124 timeout; an idle ferret keeps it waiting',
       args: [{ name: 'id', help: 'session id' }],
       options: [
         { flag: '--json', help: 'print the session state as one line of JSON' },
@@ -43,6 +44,11 @@ export default fragment({
         { flag: '--until <when>', help: 'waiting deadline as a duration (45m, 2h) or ISO timestamp' },
         { flag: '--on <condition>', help: 'what external condition is being waited for' },
         { flag: '--peer <id>', help: 'park until this teammate sends a reply' },
+        {
+          flag: '--for <duration>',
+          help: 'working: honest long work (45m, 2h; at most 4h) — it does not park you, and the Warden will not nudge you until then',
+        },
+        { flag: '--why <text>', help: 'working: a short reason for the long work, shown on your summary' },
         { flag: '--json', help: 'print the resulting session as JSON' },
       ],
     }),

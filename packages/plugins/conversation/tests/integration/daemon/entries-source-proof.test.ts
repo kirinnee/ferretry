@@ -44,7 +44,7 @@ describe('#45 BG-052 the harness’s queue records are evidence for the send tra
   });
 
   test('a search finds no queue record, and the rows of the conversation carry none', async () => {
-    const found = await source.search('f1', { needle: 'mid-turn', accept: () => true, limit: 5 });
+    const found = await source.search('f1', { needle: 'mid-turn', accept: async () => true, limit: 5 });
     expect(found.kind === 'read' ? found.events : 'unread').toEqual([]);
 
     const read = await source.read('f1');

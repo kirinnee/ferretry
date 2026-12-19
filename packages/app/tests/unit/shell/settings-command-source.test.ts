@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { Manifest } from '@ferretry/kernel/manifest';
+import { generated } from '../../../src/generated/surfaces.ts';
 import { settingsSource } from '../../../src/shell/command-sources.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { commandBarResults } from '../../../src/ui/command-bar-model.ts';
@@ -56,5 +57,24 @@ describe('settingsSource', () => {
     }
     commandBarResults([source], 'permissions').results[0]?.run();
     expect(went).toEqual(['/d/d1/settings/runtimes/agents']);
+  });
+});
+
+/** The owner looked for "components" (v4's word) and found nothing: the real tabs answer to the words they hold. */
+describe('settingsSource over the real plugin manifests', () => {
+  const source = settingsSource({ daemon: 'd1', surfaces: generated.surfaces, navigate: () => undefined });
+  const labelsFor = (query: string): readonly string[] =>
+    commandBarResults([source], query).results.map(entry => entry.label);
+
+  it('finds MCP servers by "components", "OAuth", "sign in" and "built from"', () => {
+    for (const query of ['components', 'component', 'MCP', 'OAuth', 'sign in', 'built from']) {
+      expect(labelsFor(query)).toContain('MCP servers');
+    }
+  });
+
+  it('finds Profiles by "components" and "built from"', () => {
+    for (const query of ['components', 'built from']) {
+      expect(labelsFor(query)).toContain('Profiles');
+    }
   });
 });

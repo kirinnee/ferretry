@@ -1,0 +1,23 @@
+# Kiro CLI on a Kiro API key (headless sign-in); the key is only ever a Vault reference, put in Kiro's own environment and nowhere else.
+label: Kiro API key
+harness: codex
+summary: The Kiro CLI signed in with a Kiro API key, on the models your Kiro plan includes.
+group: popular
+docs: https://kiro.dev/docs/getting-started/authentication/
+verified: '2026-12-02'
+unverified:
+  - 'Which Kiro plans can create an API key, and which models a key can use, depends on the plan; Ferretry could not check a real key.'
+  - 'Kiro tries its own browser sign-in first and the key second; Ferretry never drives the browser sign-in.'
+catalog: kiro
+env:
+  KIRO_API_KEY:
+    secretName: KIRO_API_KEY
+    description: the Kiro API key, handed to the Kiro CLI as KIRO_API_KEY
+test:
+  kind: none
+  reason: Kiro has no read-only call Ferretry can use to check a key without a sign-in, so the key is tried when a ferret starts.
+quota:
+  source: none
+  note: Kiro bills against your plan's credits; this build shows no remaining allowance.
+detect:
+  variables: [KIRO_API_KEY]

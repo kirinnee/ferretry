@@ -14,6 +14,18 @@ claude:
     sonnet: MiniMax-M3.1-Flash-Preview[1m]
     haiku: MiniMax-M3.1-Flash-Preview[1m]
   models:
+    - id: MiniMax-M4
+      price:
+        provider: minimax
+        input: 0.8
+        output: 3.1
+        cacheRead: 0.05
+        cacheWrite: 0.8
+        source: https://platform.minimax.io/docs/guides/pricing-paygo
+        verified: '2026-12-04'
+      label: MiniMax M4
+      tier: best
+      context: 1000000
     - id: MiniMax-M3
       price:
         provider: minimax
@@ -62,6 +74,18 @@ codex:
       context: 1000000
       reasoning: true
       default: true
+    - id: MiniMax-M4
+      price:
+        provider: minimax
+        input: 0.8
+        output: 3.1
+        cacheRead: 0.05
+        cacheWrite: 0.8
+        source: https://platform.minimax.io/docs/guides/pricing-paygo
+        verified: '2026-12-04'
+      label: MiniMax M4
+      tier: best
+      context: 1000000
     - id: MiniMax-M3
       price:
         provider: minimax

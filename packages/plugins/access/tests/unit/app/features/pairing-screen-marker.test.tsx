@@ -45,11 +45,14 @@ const cardWith = (overrides: Partial<Parameters<typeof AddDeviceCard>[0]> = {}) 
     view={{ devices: [], hostLocal: true, thisDeviceId: 'x', mayWiden: {} as never }}
     invite={null}
     nowMs={NOW}
+    form="laptop"
+    onChooseForm={() => {}}
     onMint={() => {}}
     onDiscardInvite={() => {}}
     onRevokeCode={() => {}}
     onRevokeDevice={() => {}}
     onChangeDeviceGrants={() => {}}
+    onChangeDeviceUnlock={() => {}}
     {...overrides}
   />
 );
@@ -139,14 +142,6 @@ describe('the pairing-screen marker', () => {
     const screen = await mount(screenElement());
     try {
       expect(markers()).toBe(0);
-      // The ways are radio cards (a label over a native radio), so the pasted way is chosen by pressing its card.
-      const reveal = must(
-        [...screen.container.querySelectorAll<HTMLLabelElement>('[data-pair-ways] label')].find(card =>
-          card.textContent?.includes('Paste a link'),
-        ) ?? null,
-        'the pasted way',
-      );
-      await interact(() => reveal.click());
       const input = must(
         screen.container.querySelector('input[aria-label="Pairing link"]'),
         'the paste field',

@@ -20,6 +20,23 @@ import { clickEvent, ferret, PROJECT, SWITCH_OFF, scripted } from '../app/suppor
 const ROUTES = {
   'GET /v1/projects': [PROJECT],
   'GET /v1/ferrets': [ferret('f-1', '/work/ferretry', { name: 'hayden' }), ferret('f-2', '/home/k/scratch')],
+  // The daemon judges the folders ferrets used; this one it offers as a plain folder.
+  'GET /v1/projects/suggestions': {
+    suggestions: [
+      {
+        path: '/home/k/scratch',
+        name: 'scratch',
+        kind: 'recent',
+        tier: 'plain',
+        repoCount: 0,
+        repoNames: [],
+        ferretsRan: true,
+      },
+    ],
+    dismissed: [],
+    folded: [],
+    scanning: false,
+  },
   'GET /v1/board/projects/:projectId/switch': SWITCH_OFF,
 };
 
@@ -47,7 +64,7 @@ const screen = async (id: 'projects' | 'project'): Promise<Mounted> => {
 
 describe('app parity', () => {
   test('S-0402 S-0351 S-0187 S-0188 the projects screen is the registry page', async () => {
-    expect(manifest.ui?.screens?.map(entry => entry.id)).toEqual(['projects', 'project']);
+    expect(manifest.ui?.screens?.map(entry => entry.id)).toEqual(['projects', 'project', 'project-settings']);
     // The built screen loads its view module and draws; the testing router names no daemon, so it asks for one.
     const built = await screen('projects');
     await settled(built, c => c.querySelector('[data-suspended]') === null, 'the screen module');
@@ -56,15 +73,15 @@ describe('app parity', () => {
 
     // Bound to a daemon, the registry page draws the registered row, the add form's disclosure and the discoveries.
     const page = await mount(routed(<ProjectsPage client={scripted(ROUTES)} daemon="workstation" />));
-    await settled(page, c => c.querySelector('[data-project-discovery]') !== null, 'the registry page');
+    await settled(page, c => c.querySelector('[data-project-suggestion]') !== null, 'the registry page');
     expect(must(page.container.querySelector('#projects-heading'), 'the heading').textContent).toBe('Projects');
     expect(must(page.container.querySelector('h3 a'), 'the registered row').getAttribute('href')).toBe(
       projectPath('workstation', PROJECT.id),
     );
     expect(page.container.querySelector('[aria-controls="add-project-form"]')).not.toBeNull();
     expect(
-      [...page.container.querySelectorAll('[data-project-discovery]')].map(row =>
-        row.getAttribute('data-project-discovery'),
+      [...page.container.querySelectorAll('[data-project-suggestion]')].map(row =>
+        row.getAttribute('data-project-suggestion'),
       ),
     ).toEqual(['/home/k/scratch']);
     await page.unmount();
@@ -107,11 +124,24 @@ describe('app parity', () => {
     await settled(detail, c => c.querySelector('[data-project-agents="ready"]') !== null, 'the ferret list');
     expect(
       [...detail.container.querySelectorAll('section[aria-label]')].map(node => node.getAttribute('aria-label')),
-    ).toEqual(['Provenance', 'GitHub accounts', 'Board', 'Active ferrets', 'Files of this project’s ferrets']);
+    ).toEqual([
+      'Provenance',
+      'Repositories',
+      'GitHub accounts',
+      'Merging',
+      'Board',
+      'Active ferrets',
+      'Branches & worktrees',
+      'Files',
+    ]);
+    // The Files section is the finder over the project's folder, and it draws (here: failing to read, since this daemon
+    // scripts no file routes) rather than being an older ferret-only list.
+    await settled(detail, c => c.querySelector('[data-finder-state]') !== null, 'the file finder');
+    expect(detail.container.querySelector('section[aria-label="Files"] [data-project-files]')).not.toBeNull();
     await detail.unmount();
 
     const hub = await mount(routed(<ProjectsPage client={scripted(ROUTES)} daemon="workstation" />));
-    await settled(hub, c => c.querySelector('[data-project-discoveries]') !== null, 'the discoveries');
+    await settled(hub, c => c.querySelector('[data-project-suggestions]') !== null, 'the discoveries');
     await interact(() =>
       must(hub.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure').dispatchEvent(
         clickEvent(),

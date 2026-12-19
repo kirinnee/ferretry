@@ -55,10 +55,17 @@ for pid in "${pids[@]}"; do
   wait "${pid}" || true
 done
 
+# THE DUMP NEVER DECIDES THE EXIT. A write error on stdout (a reader that went away, a stdout left O_NONBLOCK by a child)
+# must not end the step before the parts' own results are read, so `set -e` is off for the dump and the exit code comes
+# only from the .tsv files below. blocking_stdout makes the dump wait for a slow reader instead of failing with EAGAIN.
+# shellcheck source=scripts/ci/blocking-stdout.sh
+source "$(dirname "${BASH_SOURCE[0]}")/blocking-stdout.sh"
+blocking_stdout
+set +e
 printf '\n| Part | Exit | Duration |\n| --- | --- | --- |\n' >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 for part in "${parts[@]}"; do
   echo "📝 ${part} output"
-  cat "${directory}/${part}.log" 2>/dev/null || true
+  cat "${directory}/${part}.log" 2>/dev/null
   if [[ ! -f ${directory}/${part}.tsv ]]; then
     printf '%s\t%s\t%s\n' "${part}" "missing" "?" >"${directory}/${part}.tsv"
   fi

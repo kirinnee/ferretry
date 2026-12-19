@@ -7,6 +7,7 @@ import type { ReactTestInstance } from 'react-test-renderer';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
+import { withDurianReader } from '../../../support/durian-reader.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
@@ -32,7 +33,7 @@ const session = (id: string, status: string, overrides: Record<string, unknown> 
       teammate: `Teammate ${id}`,
       model: 'gpt-5.6-sol',
       modelHint: 'gpt-5.6',
-      agent: 'codex',
+      login: 'codex',
       mode: 'auto',
       cwd: `/work/${id}`,
       updatedAt: '1970-01-01T00:00:01.000Z',
@@ -60,6 +61,9 @@ class MemoryStorage implements DraftStorage {
     this.values.set(key, value);
   }
 }
+
+const contentOf = (node: ReactTestInstance): string =>
+  node.children.map(child => (typeof child === 'string' ? child : contentOf(child))).join('');
 
 const findText = (node: ReactTestInstance, text: string): ReactTestInstance[] =>
   node.findAll(item => item.children.includes(text));
@@ -209,17 +213,21 @@ describe('session screen components', () => {
     ]);
   });
 
-  test('renders transcript prose and daemon chrome with readable defaults and safe timestamps', () => {
+  test('renders transcript prose and daemon chrome with readable defaults and safe timestamps', async () => {
     const rows = render(
-      <>
-        <TranscriptRow entry={{ id: 'user', kind: 'user', text: 'A human message' }} />
-        <TranscriptRow
-          entry={{ at: Number.NaN, id: 'assistant', kind: 'assistant', text: 'A **rendered** response' }}
-        />
-        <TranscriptRow entry={{ id: 'tool', kind: 'tool', text: 'working tree clean' }} />
-        <TranscriptRow entry={{ id: 'notice', kind: 'notice', text: 'Daemon reconnected' }} />
-      </>,
+      withDurianReader(
+        <>
+          <TranscriptRow entry={{ id: 'user', kind: 'user', text: 'A human message' }} />
+          <TranscriptRow
+            entry={{ at: Number.NaN, id: 'assistant', kind: 'assistant', text: 'A **rendered** response' }}
+          />
+          <TranscriptRow entry={{ id: 'tool', kind: 'tool', text: 'working tree clean' }} />
+          <TranscriptRow entry={{ id: 'notice', kind: 'notice', text: 'Daemon reconnected' }} />
+        </>,
+      ),
     );
+    // The message is read by the Durian worker (here, in-process): its document arrives after the first paint.
+    await runAsync(() => Promise.resolve());
     expect(rows.root.findAllByProps({ 'data-transcript-kind': 'user' })[0]?.props.className).toContain(
       'fy-message-user',
     );
@@ -240,7 +248,7 @@ describe('session screen components', () => {
     expect(findText(rows.root, 'Assistant')).toHaveLength(1);
     expect(findText(rows.root, 'Tool')).toHaveLength(1);
     expect(findText(rows.root, 'Daemon')).toHaveLength(1);
-    expect(rows.root.findAllByType('strong').map(node => node.children.join(''))).toEqual(['rendered']);
+    expect(rows.root.findAllByType('strong').map(contentOf)).toEqual(['rendered']);
     expect(rows.root.findAllByType('time')).toHaveLength(0);
   });
 

@@ -1,7 +1,7 @@
 import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -101,7 +101,7 @@ async function boot(packs: ReturnType<typeof admitting>['plugin']): Promise<Test
     everyDirectory: true,
     plugins: [ferrets, harnessPlugin(new FakeHarness()), runnerPlugin(new FakeRunner()), packs, wardenPlugin],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
 }
 
@@ -169,9 +169,8 @@ describe('ruling #31b: the session-document writer, across a daemon restart', ()
     expect(stamped?.provenance).toBeDefined();
 
     // A Warden resume of the stopped child is asked of Packs on start.decide, as a resume, and relaunches it.
-    expect(
-      (await second.request('POST', `/v1/ferrets/${childId}/stop`, { query: { how: 'now' }, body: {} })).status,
-    ).toBeLessThan(300);
+    // The Warden's own stop: an owner's stop sticks, so a Warden resume of one is refused (docs/ferret-causes.md).
+    await second.provided(FerretsPort, 'warden').stop(ferretId(childId), 'now');
     await second.settle();
     const resumed = await second
       .provided(FerretsPort, 'warden')
@@ -189,9 +188,8 @@ describe('ruling #31b: the session-document writer, across a daemon restart', ()
     expect(started.status).toBeLessThan(300);
     const { id } = started.json<{ id: string }>();
     await host.settle();
-    expect(
-      (await host.request('POST', `/v1/ferrets/${id}/stop`, { query: { how: 'now' }, body: {} })).status,
-    ).toBeLessThan(300);
+    // The Warden's own stop: an owner's stop sticks, so a Warden resume of one is refused (docs/ferret-causes.md).
+    await host.provided(FerretsPort, 'warden').stop(ferretId(id), 'now');
     await host.settle();
     const files = host.state('ferrets').files;
     const state = JSON.parse(files.get(`${id}/state.json`) as string) as Record<string, unknown>;

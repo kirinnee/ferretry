@@ -78,6 +78,8 @@ const OUTSIDE_FERRETS: Readonly<Record<string, { readonly capability: string; re
   'POST /v1/lessons/scan': { capability: 'fleet', axis: 'configure' },
   // starts the ferret that rewrites the routing prompt
   'POST /v1/pack/routing/clean-up': { capability: 'fleet', axis: 'configure' },
+  // starts the moved ferret on the target (a person's one-time offer; the manifest declares fleet.configure)
+  'POST /v1/relocate/offers/:offerId/import': { capability: 'fleet', axis: 'configure' },
   // the runtime switch (also on RULING; listed so this list is the whole outside picture)
   'POST /v1/ferrets/:id/runtime': { capability: 'fleet', axis: 'configure' },
   // send: a card act and a skip message a ferret
@@ -86,6 +88,11 @@ const OUTSIDE_FERRETS: Readonly<Record<string, { readonly capability: string; re
   // the Warden starts an investigator and moves or stops ferrets: its own capability, which a --limited device never holds
   'POST /v1/warden/run': { capability: 'warden', axis: 'use' },
   'POST /v1/warden/investigate': { capability: 'warden', axis: 'use' },
+  // E10's round runner: putting a make task on rounds is what lets the runner start its builder, reviewers and fixers
+  // later (each round's ferrets are started under that run), so it asks what a start asks; stopping the rounds asks the
+  // run's live ferrets to stop
+  'POST /v1/rounds/:task/start': { capability: 'fleet', axis: 'configure' },
+  'POST /v1/rounds/:task/stop': { capability: 'fleet', axis: 'configure' },
 };
 
 /**
@@ -95,8 +102,10 @@ const OUTSIDE_FERRETS: Readonly<Record<string, { readonly capability: string; re
 const STARTERS: Readonly<Record<string, readonly string[]>> = {
   'packages/plugins/board/daemon/wiring.ts': ['POST /v1/board/cards/:cardId/start'],
   'packages/plugins/lessons/daemon/adapters/miner.ts': ['POST /v1/lessons/run', 'POST /v1/lessons/scan'],
+  'packages/plugins/loops/daemon/lib/rounds/adapters.ts': ['POST /v1/rounds/:task/start'],
+  'packages/plugins/loops/daemon/lib/rounds/runner.ts': ['POST /v1/rounds/:task/start'],
   'packages/plugins/packs/daemon/adapters/ferrets.ts': ['POST /v1/pack/routing/clean-up'],
-  'packages/plugins/warden/daemon/remedies.ts': ['POST /v1/warden/run'],
+  'packages/plugins/relocate/daemon/lib/import.ts': ['POST /v1/relocate/offers/:offerId/import'],
   'packages/plugins/warden/daemon/spawner.ts': ['POST /v1/warden/investigate'],
   'packages/plugins/warden/daemon/subsystem.ts': ['POST /v1/warden/run'],
 };
@@ -112,6 +121,7 @@ const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda/replies': AGENDA,
+  'PUT /v1/ferrets/:ferretId/agenda/:id': AGENDA,
   'PUT /v1/ferrets/:ferretId/agenda/:id/seen': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),

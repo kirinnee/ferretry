@@ -9,7 +9,7 @@ import type { FileOperations } from '../../../host/state/file-operations.ts';
 import { NodeFileOperations } from '../../../host/state/file-operations.ts';
 import { acquireHomeLock, StateHomeLockedError } from '../../../host/state/home-lock.ts';
 import { createNodeHostFs } from '../../../host/state/host-fs.ts';
-import { moveStateAside, openPluginState } from '../../../host/state/open-plugin-state.ts';
+import { openPluginState } from '../../../host/state/open-plugin-state.ts';
 import { createStatePort } from '../../../host/state/state-port.ts';
 import { JSONL_CHUNK_BYTES } from '../../../host/state/stream-lines.ts';
 
@@ -132,9 +132,6 @@ describe('the store on a real disk', () => {
       pluginId: 'demo',
       files: [newer],
       fs: createNodeHostFs(),
-      clock: { now: () => '2026-11-07T09:05:00.000Z' as never },
-      kind: 'core',
-      liveTargets: false,
     });
     expect(opened.damaged.map(d => d.reason)).toEqual(['lower_format']);
     expect(port.sqlite(db).query<{ id: number }>('SELECT id FROM t')).toEqual([{ id: 7 }]);
@@ -157,18 +154,6 @@ describe('the store on a real disk', () => {
     expect(again.query('SELECT name FROM sqlite_master')).toEqual([]);
     again.close();
     expect(port.damaged()).toEqual([]);
-  });
-
-  test('moving a plugin folder aside on a real disk is 0700 and keeps every file', async () => {
-    const home = await freshHome();
-    const fs = createNodeHostFs();
-    const port = createStatePort({ home, pluginId: 'demo', files, fs });
-    await port.write(counter, { count: 1 });
-    const to = join(home, 'state', 'demo-before-2026-11-07-0905');
-    await moveStateAside(fs, { from: join(home, 'state', 'demo'), to });
-    expect((await stat(to)).mode & 0o777).toBe(0o700);
-    expect(await readdir(to)).toEqual(['counter.json']);
-    expect(await readdir(join(home, 'state', 'demo'))).toEqual([]);
   });
 });
 

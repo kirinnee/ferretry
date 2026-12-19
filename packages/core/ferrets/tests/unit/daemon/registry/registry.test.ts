@@ -73,7 +73,7 @@ describe('ferret tokens', () => {
     expect(directory.ferretFor(first.entry.digest as BearerDigest)).toBeUndefined();
     expect(directory.ferretFor(second.entry.digest as BearerDigest)).toBe('f1' as FerretId);
     const before = directory.generation();
-    expect(directory.revoke('f1' as FerretId)).toBe(true);
+    expect(directory.revoke('f1' as FerretId, T0 as Instant)).toBe(true);
     expect(directory.generation()).toBeGreaterThan(before);
     expect(directory.ferretFor(second.entry.digest as BearerDigest)).toBeUndefined();
     expect(directory.ferretFor('zz' as BearerDigest)).toBeUndefined();
@@ -120,6 +120,16 @@ describe('the summary carries what the ferret was launched with', () => {
   });
 });
 
+describe('the summary carries what the ferret was started for', () => {
+  test('W-09 the purpose comes from its details; a ferret that named none shows none, never a guess', () => {
+    const registry = new FerretRegistry([record('a'), record('b')]);
+    registry.putDetails('a' as FerretId, { options: { purpose: 'planning' } });
+    expect(registry.summary('a' as FerretId)?.purpose).toBe('planning');
+    registry.putDetails('b' as FerretId, { options: { model: 'opus' } });
+    expect(registry.summary('b' as FerretId)?.purpose).toBeUndefined();
+  });
+});
+
 describe('the summary names how interactive the ferret is (the Agents filter and Clear all from agent ferrets read it)', () => {
   test('a converted ferret, whose record has no mode, shows the mode its details were started with', () => {
     const registry = new FerretRegistry([record('a'), record('b'), record('c')]);
@@ -134,5 +144,57 @@ describe('the summary names how interactive the ferret is (the Agents filter and
     const registry = new FerretRegistry([{ ...record('a'), mode: 'interactive' }]);
     registry.putDetails('a' as FerretId, { options: { mode: 'auto' } });
     expect(registry.summary('a' as FerretId)?.mode).toBe('interactive');
+  });
+});
+
+describe('list({ live: true })', () => {
+  test('answers the ferrets that are not stopped, in creation order, and follows a change of state', () => {
+    const registry = new FerretRegistry([
+      record('a'),
+      { ...record('b'), state: 'stopped' },
+      { ...record('c'), state: 'idle' },
+    ]);
+    expect(registry.list({ live: true }).map(summary => summary.id)).toEqual(['a', 'c'] as FerretId[]);
+    expect(registry.list().map(summary => summary.id)).toEqual(['a', 'b', 'c'] as FerretId[]);
+    registry.put({ ...record('a'), state: 'stopped' });
+    registry.put({ ...record('b'), state: 'starting' });
+    expect(registry.list({ live: true }).map(summary => summary.id)).toEqual(['b', 'c'] as FerretId[]);
+    expect(registry.list({ live: true, state: 'idle' }).map(summary => summary.id)).toEqual(['c'] as FerretId[]);
+  });
+});
+
+describe('list keeps its creation order until something moves', () => {
+  /** Counts the comparisons the sort makes, by watching `localeCompare` (the only thing the order is made with). */
+  const comparisons = <T>(run: () => T): { readonly value: T; readonly calls: number } => {
+    const original = String.prototype.localeCompare;
+    let calls = 0;
+    String.prototype.localeCompare = function (this: string, ...args: Parameters<string['localeCompare']>) {
+      calls += 1;
+      return original.apply(this, args);
+    };
+    try {
+      return { value: run(), calls };
+    } finally {
+      String.prototype.localeCompare = original;
+    }
+  };
+  const at = (id: string, createdAt: string): FerretRecord => ({ ...record(id), createdAt: createdAt as Instant });
+
+  test('a read between two changes sorts nothing, and a change is seen by the next read', () => {
+    const registry = new FerretRegistry(
+      Array.from({ length: 500 }, (_, index) => at(`f${index}`, `2026-12-0${(index % 9) + 1}T00:00:00.000Z`)),
+    );
+    const first = registry.list();
+    expect(comparisons(() => registry.list()).calls).toBe(0);
+    expect(comparisons(() => registry.list({ state: 'working' })).calls).toBe(0);
+
+    registry.put(at('early', '2026-11-01T00:00:00.000Z'));
+    expect(registry.list()[0]?.id).toBe('early' as FerretId);
+    expect(registry.list()).toHaveLength(first.length + 1);
+
+    registry.remove('early' as FerretId);
+    expect(registry.list()[0]?.id).not.toBe('early' as FerretId);
+    expect(registry.list()).toHaveLength(first.length);
+    expect(registry.list().map(summary => summary.id)).toEqual(first.map(summary => summary.id));
   });
 });

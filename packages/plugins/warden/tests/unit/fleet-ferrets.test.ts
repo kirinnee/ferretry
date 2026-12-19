@@ -60,6 +60,7 @@ describe('a ferret Ferrets says died is a failed session the revive can read (th
       stopped: { kind: 'stopped' },
       completed: { kind: 'completed' },
       clean_exit: { kind: 'clean_exit' },
+      login_ended: { kind: 'login_ended' },
     } as const satisfies Record<FerretEndCause['kind'], FerretEndCause>;
     const failed: readonly FerretEndCause['kind'][] = [
       'tmux_crashed',
@@ -76,6 +77,13 @@ describe('a ferret Ferrets says died is a failed session the revive can read (th
 
     // Assert
     should(readAsFailed).eql(Object.values(samples).map(cause => [cause.kind, failed.includes(cause.kind)]));
+  });
+
+  it('H2 should read an agent that died on an ended login as login_ended (not failed, not terminal), with nothing to revive', () => {
+    const ended = stopped({ kind: 'login_ended' });
+
+    should(session(ended).state.status).equal('login_ended');
+    should(reviveEventsOf(ended)).eql([]);
   });
 
   it('should read a stop, a finish and a clean exit as somebody’s decision, never failed', () => {
@@ -197,5 +205,34 @@ describe('the reflex is timed by each ferret’s own times and spares one that d
 
     // Assert
     should(reflexSettingsFor(target ?? {}, 30)).match({ nudgeAfterSeconds: 300, frozenAfterSeconds: 900 });
+  });
+});
+
+describe('long work a ferret declared (`fy signal working --for`) reaches the reflex without parking it', () => {
+  it('should hand the reflex the expected-until and leave the ferret unparked', () => {
+    // Arrange
+    const UNTIL = '2026-08-01T12:30:00.000Z';
+    const working = session(ferret({ id: ferretId('w'), working: { since: T0, until: UNTIL as never } }));
+    const plain = session(ferret({ id: ferretId('p') }));
+
+    // Act
+    const [w, p] = livenessTargets([working, plain]);
+
+    // Assert
+    should(w).match({ workingUntil: UNTIL, waiting: false });
+    should(p).not.have.property('workingUntil');
+  });
+
+  it('should drop the declaration once the ferret has stopped', () => {
+    // Arrange
+    const stopped = session(
+      ferret({ state: 'stopped', working: { since: T0, until: '2026-08-01T12:30:00.000Z' as never } }),
+    );
+
+    // Act
+    const [target] = livenessTargets([stopped]);
+
+    // Assert
+    should(target).not.have.property('workingUntil');
   });
 });

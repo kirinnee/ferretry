@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { LaunchPart } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal, type LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SharedTree } from '@ferretry/kernel/contract';
 import type { FerretSkillsInventory, SkillEntry, SkillsItem } from '../../contract/index.ts';
 import { composerSkills } from '../../daemon/lib/composer.ts';
-import { skillParts } from '../../daemon/lib/launch-parts.ts';
+import { launchSelection, skillParts } from '../../daemon/lib/launch-parts.ts';
 
 const items = new Map<string, SkillsItem>([
   ['all', { items: ['alpha', 'beta'] }],
@@ -67,5 +67,30 @@ describe('the composer list', () => {
       ['a', 'global', 'claude-code'],
       ['b', 'project', 'claude-code'],
     ]);
+  });
+});
+
+describe('the skills a launching runtime selects', () => {
+  test('the profile stack Runtimes reads for the runtime', async () => {
+    const selected = await launchSelection(async () => ({ skills: ['claude-skills'] }), 'claude-you');
+    expect([...selected]).toEqual(['claude-skills']);
+  });
+
+  test('none with Runtimes off, or for a runtime it does not know', async () => {
+    expect([...(await launchSelection(undefined, 'claude-you'))]).toEqual([]);
+    expect([...(await launchSelection(async () => undefined, 'gone'))]).toEqual([]);
+  });
+
+  test('a stack Runtimes cannot read refuses the launch in its sentence, never an empty selection', async () => {
+    const refused = await launchSelection(async () => {
+      throw new Error('claude-you: profile ghost does not exist');
+    }, 'claude-you').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(LaunchRefusal);
+    expect((refused as Error).message).toBe(
+      'the ferret was not started: the skills runtime claude-you selects could not be read (claude-you: profile ghost does not exist)',
+    );
   });
 });

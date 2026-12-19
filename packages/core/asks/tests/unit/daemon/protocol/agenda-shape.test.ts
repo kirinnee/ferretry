@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { AgendaTaskAnswer } from '../../../../daemon/lib/protocol/agenda.ts';
-import { agendaTaskAnswers, agendaShape, isDefaultAnswerLabel } from '../../../../daemon/lib/protocol/agenda-task.ts';
+import type { AgendaTaskAnswer } from '../../../../contract/snapshot/agenda.ts';
+import { agendaTaskAnswers, agendaShape, isDefaultAnswerLabel } from '../../../../contract/snapshot/agenda-task.ts';
 import {
   AGENDA_NEED_HEADING,
   AGENDA_SHAPE_ERRORS,
@@ -10,7 +10,7 @@ import {
   agendaEditShapeProblems,
   agendaShapeHelp,
   agendaShapeProblems,
-} from '../../../../daemon/lib/protocol/agenda-shape.ts';
+} from '../../../../contract/snapshot/agenda-shape.ts';
 
 const choice = { kind: 'multiple-choice' as const, options: [{ label: 'EU' }, { label: 'US' }] };
 const task = (fields: Omit<Parameters<typeof agendaTaskAnswers>[0], 'subject'>) => ({ subject: 'x', ...fields });

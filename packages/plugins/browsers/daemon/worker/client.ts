@@ -16,26 +16,27 @@ import {
   type BrowserClipboardRead,
   type BrowserCopyRead,
 } from '../pages/copy-contracts.ts';
-import {
-  type BrowserInputClearJob,
-  type BrowserInputClearOutcome,
-  type BrowserInputDocument,
-  type BrowserInputFacts,
-  type BrowserInputFieldPointer,
-  type BrowserInputObservation,
-  type BrowserInputOutcome,
-  type BrowserInputShot,
-  type BrowserInputValue,
-  type BrowserPushNumberRead,
+import type {
+  BrowserInputClearJob,
+  BrowserInputClearOutcome,
+  BrowserInputDocument,
+  BrowserInputFacts,
+  BrowserInputFieldPointer,
+  BrowserInputObservation,
+  BrowserInputOutcome,
+  BrowserInputShot,
+  BrowserInputValue,
+  BrowserPushNumberRead,
 } from '../target/lib/contracts.ts';
+import type { CaptchaAnswer, CaptchaWidget } from '../challenges/solver-page.ts';
 import { workerInputFields } from '../target/lib/worker-port.ts';
-import { type BrowserAutomation, type BrowserPageActed } from '../pages/automation.ts';
-import {
-  type BrowserClickOptions,
-  type BrowserReadOptions,
-  type BrowserScreenshotOptions,
-  type BrowserTypeOptions,
-  type BrowserUploadMode,
+import type { BrowserAutomation, BrowserPageActed } from '../pages/automation.ts';
+import type {
+  BrowserClickOptions,
+  BrowserReadOptions,
+  BrowserScreenshotOptions,
+  BrowserTypeOptions,
+  BrowserUploadMode,
 } from '../pages/page-acts.ts';
 import { BrowserFrameGovernor } from '../stream/frame-governor.ts';
 import {
@@ -53,9 +54,9 @@ import {
   type WorkerSnapshotResult,
   type WorkerStagedFile,
 } from './protocol.ts';
-import { type FrameClock } from '../stream/contracts.ts';
+import type { FrameClock } from '../stream/contracts.ts';
 import { PAGE_SCRIPT_ORIGIN_MAX_CHARS, type PageScript } from '../../contract/wire/page-script.ts';
-import { type PointerAct } from '../pages/pointer-acts.ts';
+import type { PointerAct } from '../pages/pointer-acts.ts';
 import { KernelFrameClock } from '../stream/frame-clock.ts';
 
 /** The longest a document id or an origin in a copy read may be, as the input bridge bounds them. */
@@ -117,6 +118,12 @@ export const FORWARDED_ENVIRONMENT = [
   'DBUS_SESSION_BUS_ADDRESS',
 ] as const;
 
+/** What tells a worker it drives a stealth identity's Chrome: it then connects through patchright-core (`worker/main.ts`). */
+const STEALTH_WORKER_ENVIRONMENT = { FY_BROWSER_WORKER_STEALTH: '1' } as const;
+
+/** What gives a worker's page ids a prefix of its own, so two identities' Chromes can never mint the same id (`worker/main.ts`). */
+const PAGE_PREFIX_ENVIRONMENT = 'FY_BROWSER_PAGE_PREFIX';
+
 /**
  * Starts the worker PROCESS with these arguments and exactly this environment: `kernel.spawn.start` of the worker
  * program (Node over the source entry, or the compiled worker), bound by the daemon half. A test hands in its own.
@@ -139,6 +146,10 @@ export interface WorkerClientOptions {
   readonly stageDirectory?: string;
   /** The environment the allowlist is taken from ({@link FORWARDED_ENVIRONMENT}); nothing else is forwarded. */
   readonly environment?: Readonly<Record<string, string | undefined>>;
+  /** A stealth identity's worker drives Chrome without the DevTools `Runtime.enable` leak ({@link STEALTH_WORKER_ENVIRONMENT}). */
+  readonly stealth?: boolean;
+  /** Put before every page id this worker mints (a non-default identity's), so page ids are unique across identities. */
+  readonly pagePrefix?: string;
   readonly readyTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   readonly shutdownTimeoutMs?: number;
@@ -154,7 +165,10 @@ interface PageCast {
   readonly listeners: Set<(frame: BrowserScreencastFrame) => void>;
   readonly governor: BrowserFrameGovernor<BrowserScreencastFrame>;
   token: string;
+  /** The last start asked for: a viewer joining queues its own behind it. */
   start?: Promise<void>;
+  /** Some start of this cast has landed, so the viewers it reached are streaming whatever a later join's start does. */
+  started: boolean;
 }
 
 interface Pending {
@@ -273,6 +287,7 @@ function unwrap<TSnapshot>(result: WorkerSnapshotResult<TSnapshot>): TSnapshot {
  * and the clocks.
  */
 export class BrowserWorkerClient implements BrowserAutomation {
+  private readonly closedListeners = new Set<(pageId: string) => void>();
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly ready = deferred<void>();
@@ -308,13 +323,18 @@ export class BrowserWorkerClient implements BrowserAutomation {
     return this.child.pid;
   }
 
+  onPageClosed(listener: (pageId: string) => void): void {
+    this.closedListeners.add(listener);
+  }
+
   /** Spawns the worker and waits for its ready record, killing it if that never arrives. */
   static async connect(options: WorkerClientOptions): Promise<BrowserWorkerClient> {
     const child = workerChannel(
-      options.start(
-        [options.endpoint, ...(options.stageDirectory === undefined ? [] : [options.stageDirectory])],
-        workerEnvironment(options.environment ?? {}),
-      ),
+      options.start([options.endpoint, ...(options.stageDirectory === undefined ? [] : [options.stageDirectory])], {
+        ...workerEnvironment(options.environment ?? {}),
+        ...(options.stealth === true ? STEALTH_WORKER_ENVIRONMENT : {}),
+        ...(options.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: options.pagePrefix }),
+      }),
     );
     const client = new BrowserWorkerClient(child, options);
     try {
@@ -464,6 +484,14 @@ export class BrowserWorkerClient implements BrowserAutomation {
     return this.inputs.pushNumberRead(pageId);
   }
 
+  captchaProbe(pageId: string): Promise<(CaptchaWidget & { readonly pageUrl: string }) | undefined> {
+    return this.inputs.captchaProbe(pageId);
+  }
+
+  captchaInject(pageId: string, answer: CaptchaAnswer): Promise<boolean> {
+    return this.inputs.captchaInject(pageId, answer);
+  }
+
   inputDocument(pageId: string): Promise<BrowserInputDocument> {
     return this.inputs.inputDocument(pageId);
   }
@@ -552,9 +580,9 @@ export class BrowserWorkerClient implements BrowserAutomation {
   }
 
   /**
-   * Joins ONE page's screencast. Viewers of the same page that arrive while its start is still in
-   * flight await the SAME request: reporting success off the back of an attempt that has not landed
-   * yet hands the second viewer a permanently black viewport and no error to explain it. Viewers of
+   * Joins ONE page's screencast. Each viewer of the same page waits for a start of its own, queued
+   * behind the one in flight: reporting success off the back of an attempt that has not landed (or
+   * failed) hands the viewer a permanently black viewport and no error to explain it. Viewers of
    * different pages each get their own stream and never see each other's frames.
    */
   async startScreencast(
@@ -564,19 +592,24 @@ export class BrowserWorkerClient implements BrowserAutomation {
   ): Promise<void> {
     const cast = this.castOf(pageId);
     cast.listeners.add(listener);
-    if (cast.start === undefined) {
-      cast.governor.bind(this.newToken(cast));
-      cast.start = this.request('startScreencast', { pageId, width: viewport.width, height: viewport.height }).then(
-        () => undefined,
-      );
-    }
-    const start = cast.start;
+    const request = (): Promise<void> =>
+      this.request('startScreencast', { pageId, width: viewport.width, height: viewport.height }).then(() => undefined);
+    // A viewer that joins a cast that is already running asks again, after the one in flight: Chrome sends a still page
+    // no frame of its own, so the newcomer (a screen that reconnected while its old stream was still counted) would
+    // otherwise wait for one for ever. The restart's first frame is inspected like any other and reaches every viewer.
+    // Each join's start is its own attempt, queued behind the one ahead whether that landed or not.
+    const previous = cast.start;
+    if (previous === undefined) cast.governor.bind(this.newToken(cast));
+    const start = previous === undefined ? request() : previous.then(request, request);
+    cast.start = start;
     try {
       await start;
+      cast.started = true;
     } catch (error) {
       cast.listeners.delete(listener);
-      // Every viewer waiting on this attempt fails together, and the next join starts a fresh one.
-      if (cast.start === start) {
+      // A failed start is this viewer's failure alone. The cast is stopped only when no start of it ever landed and no
+      // later join is queued: a viewer already streaming keeps its stream, and a queued viewer tries its own start.
+      if (cast.start === start && !cast.started) {
         cast.start = undefined;
         cast.governor.stop();
       }
@@ -698,6 +731,15 @@ export class BrowserWorkerClient implements BrowserAutomation {
         cast.governor.capture(cast.token, event.frame, () => this.acknowledgeFrame(event.ackId));
         return;
       }
+      case 'page-closed':
+        for (const listener of this.closedListeners) {
+          try {
+            listener(event.pageId);
+          } catch {
+            // A failing close watcher must not stop stdout: other closes and pending acts still need their answers.
+          }
+        }
+        return;
       case 'result':
         this.pending.get(event.id)?.resolve(event.result);
         this.pending.delete(event.id);
@@ -738,6 +780,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const cast: PageCast = {
       listeners,
       token: '',
+      started: false,
       governor: new BrowserFrameGovernor<BrowserScreencastFrame>(
         this.clock,
         {

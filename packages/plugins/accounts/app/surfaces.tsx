@@ -1,8 +1,9 @@
+import { useViewPlace } from '@ferretry/app';
 import type { PanelProps, RendererProps } from '@ferretry/kernel/manifest';
-import { AskOnScreenSchema } from '@ferretry/core-asks/contract';
-import { SignInApprovalRefSchema } from '../contract/wire.ts';
+import { SignInApprovalOnScreenSchema, signInApprovalRefOfKey } from '../contract/sign-in-approval-keys.ts';
 import { AccountsSurface } from './features/accounts/accounts-surface.tsx';
 import { AlwaysUseLine } from './features/accounts/always-use-line.tsx';
+import { IdentityAccounts } from './features/accounts/identity-accounts.tsx';
 import { DeviceRuleNote } from './features/secure-copy/device-rule-note.tsx';
 import { CopyRulesSurface } from './features/secure-copy/copy-rules-surface.tsx';
 import { SignInRuleOffer } from './features/secure-copy/sign-in-rule-offer.tsx';
@@ -10,10 +11,13 @@ import { SignInRuleSuggestionHost } from './features/secure-copy/sign-in-rule-su
 import { SignInRulesSurface } from './features/secure-copy/sign-in-rules-surface.tsx';
 import { TaskPlanHost } from './features/secure-copy/task-plan-host.tsx';
 import { TaskPlansSurface } from './features/secure-copy/task-plans-surface.tsx';
+import { OpenRequest } from './features/sign-in-approval/open-request.tsx';
 import { PhoneApprovalHost } from './features/sign-in-approval/phone-approval-host.tsx';
+import { RecipeProposalHost } from './features/sign-in-approval/recipe-proposal-host.tsx';
 import { InputCodesPanel } from './features/two-factor/input-codes-panel.tsx';
 import { TwoFactorSeedHost } from './features/two-factor/two-factor-seed-host.tsx';
 import type { RuleLinkHold } from './lib/rule-link.ts';
+import { requestCardOf } from './lib/sign-in-request.ts';
 import { type AccountsPasskeys, useAccountsPasskeys } from './passkeys.ts';
 import type { AccountsClient } from './shell.tsx';
 
@@ -57,6 +61,17 @@ export function secureCopyTab(client: AccountsClient, ruleLink?: RuleLinkHold) {
  * `access.device-note`: under a paired device's Revoke, the count of standing rules its passkey approved. The shell hands
  * the device's id as `subject`; a panel without one (nothing to count) draws nothing.
  */
+/**
+ * `browsers.identity-accounts`: under each browser identity in Settings › Browser, the accounts Accounts has noticed live there.
+ * The identity's key rides beside `subject` as a prop; the panel reads the one route and draws names and hosts.
+ */
+export function identityAccountsPanel(client: AccountsClient) {
+  return function IdentityAccountsPanel(slot: PanelProps) {
+    const identity = (slot as { readonly identity?: unknown }).identity;
+    return typeof identity === 'string' ? <IdentityAccounts client={client} identity={identity} /> : null;
+  };
+}
+
 export function deviceRuleNotePanel(client: AccountsClient) {
   return function DeviceRuleNotePanel({ subject }: { readonly subject?: string }) {
     return subject === undefined ? null : <DeviceRuleNote client={client} deviceId={subject} />;
@@ -103,30 +118,39 @@ export function alwaysUsePanel(client: AccountsClient) {
 /** Where to answer an ask whose kind has no card of its own. */
 const ANSWER_ELSEWHERE = {
   'rule-suspended': 'Approve it again under Settings › Secure copy › Standing sign-in rules, or answer it with fy.',
-  'recipe-proposal': 'Review the proposal under Settings › Accounts, on the sign-in it names, or answer it with fy.',
 } as const;
 const PLAIN_FALLBACK = 'Answer it with fy.';
 
 /**
  * `ask:sign-in-approval`: the daemon's own approval cards, drawn only from the daemon-set ref. A staged 2FA seed is the
- * owner's seed card; a task plan, a ferret's rule suggestion and an approve-on-phone push each have their
- * card, read from the daemon by id (never from the ask's text). A suspended rule and a recipe proposal are shown as the
- * daemon's words and where to act, as today's agenda showed them. A ref this half does not know draws plain.
+ * owner's seed card; a task plan, a ferret's rule suggestion, an approve-on-phone push and a ferret's recipe proposal
+ * (Approve / Decline, pinned to the text drawn) each have their card, read from the daemon by id (never from the ask's text).
+ * A suspended rule is shown as the daemon's words and where to act, as today's agenda showed it. A ref this half does not know draws plain.
  */
 export function signInApprovalRenderer(client: AccountsClient) {
   return function SignInApproval({ value }: RendererProps) {
-    return signInApprovalCard(client, value, useAccountsPasskeys(client));
+    return signInApprovalCard(client, value, useAccountsPasskeys(client), useViewPlace()?.daemon);
   };
 }
 
-/** The card for one ask, with the passkey asks of its machine (`undefined` where nothing can ask). */
-export function signInApprovalCard(client: AccountsClient, value: unknown, asks: AccountsPasskeys | undefined) {
-  const ask = AskOnScreenSchema.safeParse(value);
+/**
+ * The card for one ask, with the passkey asks of its machine (`undefined` where nothing can ask). On a machine the ask
+ * page knows (`daemon`), an approve-on-phone, a recipe suggestion and a 2FA key are answered in the Requests modal, which
+ * names the ferret, account, site and profile: the page draws the daemon's words and a button that opens it there.
+ */
+export function signInApprovalCard(
+  client: AccountsClient,
+  value: unknown,
+  asks: AccountsPasskeys | undefined,
+  daemon?: string,
+) {
+  const ask = SignInApprovalOnScreenSchema.safeParse(value);
   if (!ask.success) return null;
-  const ref = SignInApprovalRefSchema.safeParse(ask.data.ref);
+  const card = signInApprovalRefOfKey(ask.data.raiseKey);
   const { ferret, subject, why, context } = ask.data;
-  if (ref.success) {
-    const card = ref.data;
+  if (daemon !== undefined && ask.data.ask !== undefined && requestCardOf(ask.data.raiseKey) !== undefined)
+    return <OpenRequest daemon={daemon} ask={ask.data.ask} subject={subject} why={why} />;
+  if (card !== undefined) {
     if (card.kind === 'two-factor-seed')
       return (
         <TwoFactorSeedHost
@@ -157,11 +181,15 @@ export function signInApprovalCard(client: AccountsClient, value: unknown, asks:
       );
     if (card.kind === 'phone-approval')
       return <PhoneApprovalHost client={client} approvalId={card.id} ferret={ferret} />;
+    if (card.kind === 'recipe-proposal')
+      return <RecipeProposalHost client={client} signIn={card.signIn} proposal={card.proposal} />;
   }
   const where =
-    ref.success && (ref.data.kind === 'rule-suspended' || ref.data.kind === 'recipe-proposal')
-      ? ANSWER_ELSEWHERE[ref.data.kind]
-      : PLAIN_FALLBACK;
+    card?.kind === 'identity-relink'
+      ? 'Open Settings > Accounts, choose the account, then Link again under Where this account lives. Approve here only acknowledges the ask; it never restores the link.'
+      : card?.kind === 'rule-suspended'
+        ? ANSWER_ELSEWHERE[card.kind]
+        : PLAIN_FALLBACK;
   return (
     <section className="kt-panel p-panel" role="status" aria-label="Sign-in approval">
       <h3 className="m-0 text-row font-semibold text-fg">{subject}</h3>

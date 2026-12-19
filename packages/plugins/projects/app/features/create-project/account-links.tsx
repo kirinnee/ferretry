@@ -7,8 +7,12 @@
  */
 import { ConfirmToSee } from '@ferretry/app/ui';
 import { TriangleAlert, UserRound } from 'lucide-react';
-import { accountLinks, type ProjectInfo } from '../../../contract/index.ts';
+import { useState } from 'react';
+import { accountLinks, type ProjectInfo, type ProjectsConnectAccount } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
+import { setProjectAccounts } from './accounts-api.ts';
+import { AccountLinksEditor } from './account-links-editor.tsx';
+import { ConnectCard } from './connect-card.tsx';
 import { useGitAccounts } from './use-git-accounts.ts';
 
 export interface AccountLinksViewProps {
@@ -23,10 +27,20 @@ export interface AccountLinksViewProps {
 export function AccountLinksView({ project, existing, error, onConfirm }: AccountLinksViewProps) {
   const linked = project.accounts ?? [];
   if (linked.length === 0) {
+    // An unlinked project still needs the passkey press: the editor that links the FIRST account only opens once the
+    // account list has been read, so hiding the press here would leave that project with no way to be linked.
     return (
-      <p className="m-0 text-meta text-faint" data-project-accounts="none">
-        No GitHub account is linked to this project.
-      </p>
+      <div className="grid gap-xs">
+        <p className="m-0 text-meta text-faint" data-project-accounts="none">
+          No GitHub account is linked to this project.
+        </p>
+        {existing === null && onConfirm !== undefined && (
+          <ConfirmToSee
+            line="This machine wants your passkey before it shows its GitHub accounts, so one cannot be linked yet."
+            onConfirm={onConfirm}
+          />
+        )}
+      </div>
     );
   }
   if (existing === null && onConfirm !== undefined) {
@@ -84,16 +98,78 @@ export function AccountLinksView({ project, existing, error, onConfirm }: Accoun
   );
 }
 
-/** The links of one project, bound to a daemon's accounts. */
+/** The links of one project, bound to a daemon's accounts. Given `edit`, it also offers the control to change them. */
 export function ProjectAccountLinks({
   client,
   project,
+  edit,
+  startEditing = false,
+  connect,
 }: {
   readonly client: ProjectsClient;
   readonly project: Pick<ProjectInfo, 'accounts'>;
+  readonly edit?: {
+    readonly projectId: ProjectInfo['id'];
+    /** The daemon accepted a new list; the caller re-reads the project so the list above re-renders. */
+    readonly onSaved: () => void;
+  };
+  /** Open the editor as soon as the accounts are read (a caller whose own button already said "link"). */
+  readonly startEditing?: boolean;
+  /**
+   * Offer "Connect a GitHub account" when none is connected, through Git accounts' own card (what the create flow
+   * mounts). A connected account is linked to the project at once, as the create flow does. Absent, nothing is offered.
+   */
+  readonly connect?: { readonly provided: ProjectsConnectAccount | undefined };
 }) {
-  const { accounts, error, stepUp, confirm } = useGitAccounts(client);
+  const { accounts, error, stepUp, confirm, reload } = useGitAccounts(client);
+  const [editing, setEditing] = useState(startEditing);
+  const canEdit = edit !== undefined && accounts !== null && accounts.length > 0;
   return (
-    <AccountLinksView project={project} existing={accounts} error={error} onConfirm={stepUp ? confirm : undefined} />
+    <div className="grid gap-xs">
+      <AccountLinksView project={project} existing={accounts} error={error} onConfirm={stepUp ? confirm : undefined} />
+      {canEdit && editing ? (
+        <AccountLinksEditor
+          client={client}
+          project={{ id: edit.projectId, accounts: project.accounts }}
+          existing={accounts}
+          onSaved={() => {
+            setEditing(false);
+            edit.onSaved();
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        canEdit && (
+          <div>
+            <button
+              type="button"
+              className="kt-btn kt-btn--sm"
+              data-project-accounts-edit=""
+              onClick={() => setEditing(true)}
+            >
+              {(project.accounts ?? []).length === 0 ? 'Link an account' : 'Change accounts'}
+            </button>
+          </div>
+        )
+      )}
+      {connect !== undefined && edit !== undefined && accounts !== null && accounts.length === 0 ? (
+        <div data-project-accounts-connect="">
+          <ConnectCard
+            connected={0}
+            onConnected={accountId => {
+              // The account just connected is the one meant for this project: link it without a second press.
+              void setProjectAccounts(client, edit.projectId, [...(project.accounts ?? []), accountId]).then(
+                () => {
+                  reload();
+                  edit.onSaved();
+                },
+                () => reload(),
+              );
+            }}
+            provided={connect.provided}
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }

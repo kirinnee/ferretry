@@ -14,6 +14,9 @@
  * this task". It is read from the agenda items that name the task (`task`, or `relatedTasks` after a merge) and is
  * only ever `open`, never `asking`: the task's gate behaviour is the gate ask's alone. An answered ask is resolved,
  * so it is not read. A notice is context, never an ask, so it is not counted.
+ *
+ * Both reads together walk every agenda ledger, so they are made ONCE per Asks change (`asks.changed`, `invalidate`),
+ * not once per request: until Asks says something changed, a derivation does no Asks read at all.
  */
 import type { AskRef } from '../../../contract/index.ts';
 import type { Task, TaskId } from '../../../contract/index.ts';
@@ -39,19 +42,34 @@ export interface TaskAskReader {
   mentioned(): Promise<readonly OpenTaskAsk[]>;
 }
 
+/** What one read of Asks yielded. Only a read that fully succeeded is kept. */
+interface AskReads {
+  readonly gates: readonly OpenTaskAsk[];
+  readonly mentions: readonly OpenTaskAsk[];
+  readonly complete: boolean;
+}
+
 export class TaskAskLinks implements TaskAskLinkSource {
+  /** Bumped by every Asks change, so a read that began before one is never kept as the answer after it. */
+  private generation = 0;
+  private kept: { readonly generation: number; readonly reads: Promise<AskReads> } | undefined;
+
   constructor(
     private readonly asks: TaskAskReader,
     private readonly diagnostics: { warn(message: string): void },
   ) {}
 
+  /** Asks changed (`asks.changed`): the next derivation reads it again. */
+  invalidate(): void {
+    this.generation += 1;
+    this.kept = undefined;
+  }
+
   async asksFor(tasks: readonly Task[], signal?: AbortSignal): Promise<ReadonlyMap<TaskId, TaskAsks>> {
     signal?.throwIfAborted();
     const wanted = new Set<TaskId>(tasks.map(task => task.id));
     const found = new Map<TaskId, { open: AskRef[]; asking: AskRef[] }>();
-    const gates = await this.read(() => this.asks.open());
-    signal?.throwIfAborted();
-    const mentions = await this.read(() => this.asks.mentioned());
+    const { gates, mentions } = await this.reads();
     signal?.throwIfAborted();
     for (const item of gates) {
       if (item.notice === true || !wanted.has(item.cardId)) continue;
@@ -71,15 +89,31 @@ export class TaskAskLinks implements TaskAskLinkSource {
     return found;
   }
 
+  /** The kept read of Asks, or a new one every derivation in flight shares. A read that failed is not kept. */
+  private reads(): Promise<AskReads> {
+    const generation = this.generation;
+    if (this.kept?.generation === generation) return this.kept.reads;
+    const reads = (async (): Promise<AskReads> => {
+      const gates = await this.read(() => this.asks.open());
+      const mentions = await this.read(() => this.asks.mentioned());
+      return { gates: gates ?? [], mentions: mentions ?? [], complete: gates !== undefined && mentions !== undefined };
+    })();
+    this.kept = { generation, reads };
+    void reads.then(done => {
+      if (!done.complete && this.kept?.reads === reads) this.kept = undefined;
+    });
+    return reads;
+  }
+
   /** Asks that cannot be read costs the tasks their asks, never the board read (nor the other kind of ask). */
-  private async read(read: () => Promise<readonly OpenTaskAsk[]>): Promise<readonly OpenTaskAsk[]> {
+  private async read(read: () => Promise<readonly OpenTaskAsk[]>): Promise<readonly OpenTaskAsk[] | undefined> {
     try {
       return await read();
     } catch (error) {
       this.diagnostics.warn(
         `could not read the asks of the tasks: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return [];
+      return undefined;
     }
   }
 }

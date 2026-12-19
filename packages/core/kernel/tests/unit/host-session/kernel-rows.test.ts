@@ -436,6 +436,7 @@ describe('requests', () => {
     expect(client.end).toBeUndefined();
     // The daemon's own answer parts are one run, in order, `more` only until the last.
     fx.dispatch = async () => jsonResponse({ big: 'é'.repeat(80_000) });
+    client.returnsCredit = true;
     await client.send(req(2));
     await client.pump();
     const at = client.records.findIndex(record => record['t'] === 'res' && record['id'] === 2);

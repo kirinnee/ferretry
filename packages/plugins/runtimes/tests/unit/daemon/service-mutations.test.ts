@@ -3,6 +3,7 @@
  * and the sentences the person approving it reads. Every refusal is a sentence that names what to do instead.
  */
 import { describe, it } from 'bun:test';
+import { REAL_KITS } from '../../support/real-kits.ts';
 import should from 'should';
 import {
   type AccountChangeFacts,
@@ -13,7 +14,7 @@ import {
 } from '../../../daemon/lib/service/mutations.ts';
 import { type AccountModel, type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 
-const FACTS: AccountChangeFacts = { machineName: 'box', runningSessions: 0 };
+const FACTS: AccountChangeFacts = { machineName: 'box', runningSessions: 0, kits: REAL_KITS };
 
 /** A base document; `patch` overrides whole top-level keys. */
 const documentOf = (patch: Partial<AccountModelDocument> = {}): AccountModelDocument => ({
@@ -56,10 +57,10 @@ const documentOf = (patch: Partial<AccountModelDocument> = {}): AccountModelDocu
     'cx-twice': { layers: ['settings/cx-settings'] },
   },
   runtimes: {
-    'claude-default': { credential: 'claude-a', profile: 'plain', agent: true, clonedFromKey: 'k1' },
-    second: { credential: 'claude-b', profile: 'derived', agent: true },
-    'codex-run': { credential: 'codex-a', profile: 'codex-only', agent: true },
-    'dual-run': { credential: 'both', profile: 'claude-only', agent: true },
+    'claude-default': { credential: 'claude-a', profile: 'plain', clonedFromKey: 'k1' },
+    second: { credential: 'claude-b', profile: 'derived' },
+    'codex-run': { credential: 'codex-a', profile: 'codex-only' },
+    'dual-run': { credential: 'both', profile: 'claude-only' },
   },
   ...patch,
   machine: {
@@ -109,14 +110,13 @@ describe('runtime.put', () => {
     create: true,
     credential: 'claude-b',
     profile: 'plain',
-    agent: true,
     ...over,
   });
 
   it('should add a runtime and say it was added', () => {
     const edit = derive(put());
     should(edit.summary).equal('Add runtime fresh');
-    should(edit.model.runtimes.fresh).containEql({ credential: 'claude-b', profile: 'plain', agent: true });
+    should(edit.model.runtimes.fresh).containEql({ credential: 'claude-b', profile: 'plain' });
     should(edit.consequences).eql([]);
     should(edit.files).eql([]);
   });
@@ -142,6 +142,22 @@ describe('runtime.put', () => {
   it('should refuse a login or a profile that does not exist', () => {
     should(refusalOf(put({ credential: 'nope' }))).equal('no login nope exists on this machine');
     should(refusalOf(put({ profile: 'nope' }))).equal('no profile nope exists on this machine');
+  });
+
+  it('should refuse a CLI Runtimes has no behaviour for, by name, never as one of the two it knows', () => {
+    should(refusalOf(put({ harness: 'fake-third' }))).equal('fake-third is not supported here');
+  });
+
+  it("should refuse the library's own word `claude` as a wire key, and still take the keys claude-code and codex", () => {
+    should(refusalOf(put({ credential: 'both', harness: 'claude' }))).equal('claude is not supported here');
+    should(derive(put({ credential: 'both', harness: 'claude-code' })).model.runtimes.fresh).containEql({
+      credential: 'both',
+      harness: 'claude',
+    });
+    should(derive(put({ credential: 'both', harness: 'codex' })).model.runtimes.fresh).containEql({
+      credential: 'both',
+      harness: 'codex',
+    });
   });
 
   it('should refuse a CLI the login does not drive', () => {
@@ -177,7 +193,7 @@ describe('runtime.put', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        'claude-twin': { credential: 'claude-a', profile: 'plain', agent: true },
+        'claude-twin': { credential: 'claude-a', profile: 'plain' },
       },
     });
     should(refusalOf(put({ credential: 'claude-a', profile: 'plain' }), {}, model)).equal(
@@ -196,7 +212,6 @@ describe('runtime.put', () => {
         'claude-default': {
           credential: 'claude-a',
           profile: 'plain',
-          agent: true,
           disabled: { reason: 'budget' },
           compactAt: 200000,
           clonedFromKey: 'origin-1',
@@ -210,7 +225,6 @@ describe('runtime.put', () => {
         create: false,
         credential: 'claude-b',
         profile: 'base',
-        agent: true,
         harness: 'claude-code',
       },
       {},
@@ -228,13 +242,13 @@ describe('runtime.put', () => {
     should(edit.consequences).eql(['Running sessions keep the old setup until restarted.']);
   });
 
-  it('should make the first agent runtime the default for new agents', () => {
+  it('should make the first runtime the default for new agents, and leave the default alone after', () => {
     const model = modelOf({ runtimes: {} });
     const edit = derive(put({ name: 'first' }), {}, model);
     should(edit.model.machine.defaultRuntime).equal('first');
     should(edit.consequences).eql(["first is now this machine's default runtime for new agents."]);
-    const notAgent = derive(put({ name: 'plainer', agent: false }), {}, model);
-    should(notAgent.model.machine.defaultRuntime).be.undefined();
+    const later = derive(put({ name: 'plainer', addAnother: true }), {}, edit.model);
+    should(later.model.machine.defaultRuntime).equal('first');
   });
 });
 
@@ -280,6 +294,39 @@ describe('runtime.rename', () => {
         '`second keeps starting it: `--agent second` still works.',
       ].map(line => line.replace('`second keeps', 'second keeps')),
     );
+  });
+
+  it('should record who typed a runtime name: a rename and a typed add do, an edit keeps it, a made name never does (E-296)', () => {
+    const model = modelOf();
+    const renamed = derive(rename({ name: 'claude-default', to: 'claude-work' }), {}, model);
+    should(renamed.model.runtimes['claude-work']?.namedByOwner).equal(true);
+    should(model.runtimes['claude-default']?.namedByOwner).be.undefined();
+    const typed = derive({
+      kind: 'runtime.put',
+      name: 'claude-review',
+      create: true,
+      namedByOwner: true,
+      credential: 'claude-b',
+      profile: 'plain',
+    });
+    should(typed.model.runtimes['claude-review']?.namedByOwner).equal(true);
+    const made = derive({
+      kind: 'runtime.put',
+      name: 'claude-made',
+      create: true,
+      credential: 'claude-b',
+      profile: 'plain',
+    });
+    should(made.model.runtimes['claude-made']?.namedByOwner).be.undefined();
+    const own = modelOf({
+      runtimes: { 'claude-work': { credential: 'claude-a', profile: 'plain', namedByOwner: true } },
+    });
+    const edited = derive(
+      { kind: 'runtime.put', name: 'claude-work', create: false, credential: 'claude-a', profile: 'base' },
+      {},
+      own,
+    );
+    should(edited.model.runtimes['claude-work']?.namedByOwner).equal(true);
   });
 
   it('should carry the default runtime and each command that runs it to the new name', () => {
@@ -343,7 +390,7 @@ describe('runtime.disable and runtime.enable', () => {
       credentials: { ...documentOf().credentials, 'claude-b': { harness: 'claude', store: 'ferretry', disabled: {} } },
       runtimes: {
         ...documentOf().runtimes,
-        second: { credential: 'claude-b', profile: 'derived', agent: true, disabled: { reason: 'x' } },
+        second: { credential: 'claude-b', profile: 'derived', disabled: { reason: 'x' } },
       },
     });
     const edit = derive({ kind: 'runtime.enable', name: 'second' }, {}, model);
@@ -438,7 +485,7 @@ describe('profile.remove', () => {
       remove({ name: 'base', removeFromProfiles: true }),
       {},
       modelOf({
-        runtimes: { ...documentOf().runtimes, second: { credential: 'claude-b', profile: 'plain', agent: true } },
+        runtimes: { ...documentOf().runtimes, second: { credential: 'claude-b', profile: 'plain' } },
       }),
     );
     should(idle.consequences[0]).equal(
@@ -459,7 +506,7 @@ describe('profile.remove', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        'claude-twin': { credential: 'claude-b', profile: 'plain', agent: true },
+        'claude-twin': { credential: 'claude-b', profile: 'plain' },
       },
     });
     should(refusalOf(used, {}, model)).equal(
@@ -661,6 +708,16 @@ describe('component.put', () => {
     should(empty.model.components.settings.fresh).not.have.property('flags');
   });
 
+  it('should refuse `claude` as the wire key of a nested component input, before it is lowered', () => {
+    should(refusalOf(put({ kind: 'settings', harness: 'claude' }, { content: '{}' }))).equal(
+      'claude is not supported here',
+    );
+    should(refusalOf(put({ kind: 'hooks', harness: 'claude' }))).equal('claude is not supported here');
+    should(refusalOf(put({ kind: 'settings', harness: 'fake-third' }, { content: '{}' }))).equal(
+      'fake-third is not supported here',
+    );
+  });
+
   it('should refuse settings text that is not a valid document', () => {
     should(refusalOf(put({ kind: 'settings', harness: 'claude-code' }, { content: '{nope' }))).match(
       /^the settings fresh text is not valid JSON: /u,
@@ -819,7 +876,7 @@ describe('credential.remove (the Runtimes half)', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        third: { credential: 'claude-b', profile: 'plain', agent: true },
+        third: { credential: 'claude-b', profile: 'plain' },
       },
     });
     const edit = derive(remove({ switchRuntimes: { second: 'claude-a', third: 'claude-a' } }), {}, model);
@@ -845,7 +902,7 @@ describe('credential.remove (the Runtimes half)', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        third: { credential: 'claude-b', profile: 'plain', agent: true },
+        third: { credential: 'claude-b', profile: 'plain' },
       },
     });
     const edit = derive(
@@ -868,8 +925,8 @@ describe('credential.remove (the Runtimes half)', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        third: { credential: 'claude-b', profile: 'plain', agent: true },
-        fourth: { credential: 'claude-b', profile: 'plain', agent: true },
+        third: { credential: 'claude-b', profile: 'plain' },
+        fourth: { credential: 'claude-b', profile: 'plain' },
       },
     });
     should(refusalOf(remove(), {}, model)).equal(
@@ -881,7 +938,7 @@ describe('credential.remove (the Runtimes half)', () => {
     const one = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        third: { credential: 'claude-b', profile: 'plain', agent: true },
+        third: { credential: 'claude-b', profile: 'plain' },
       },
     });
     should(refusalOf(remove({ switchRuntimes: { second: 'claude-a' } }), {}, one)).equal(
@@ -893,8 +950,8 @@ describe('credential.remove (the Runtimes half)', () => {
     const model = modelOf({
       runtimes: {
         ...documentOf().runtimes,
-        'claude-default': { credential: 'claude-b', profile: 'plain', agent: true },
-        second: { credential: 'claude-a', profile: 'derived', agent: true },
+        'claude-default': { credential: 'claude-b', profile: 'plain' },
+        second: { credential: 'claude-a', profile: 'derived' },
       },
     });
     should(refusalOf(remove({ removeRuntimes: ['claude-default'] }), {}, model)).equal(
@@ -912,32 +969,14 @@ describe('credential.remove (the Runtimes half)', () => {
 describe('machine.settings', () => {
   const settings = (over: object = {}) => ({
     kind: 'machine.settings',
-    agentPermissions: 'skip',
     defaultRuntime: 'claude-default',
-    agentControl: { terminals: true, browsers: true, files: true },
     ...over,
   });
 
   it('should say nothing moved when nothing did', () => {
-    const edit = derive(
-      settings({
-        agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      }),
-    );
+    const edit = derive(settings());
     should(edit.summary).equal('Keep machine settings the same');
     should(edit.consequences).eql([]);
-  });
-
-  it('should change agent permissions and say how it reaches running sessions', () => {
-    const none = derive(settings({ agentPermissions: 'auto' }));
-    should(none.summary).equal('Set agent permissions to Auto mode');
-    should(none.consequences).eql(['Applies to new sessions.']);
-    should(derive(settings({ agentPermissions: 'auto' }), { runningSessions: 1 }).consequences).eql([
-      'Applies to new sessions. 1 running session keeps the old mode (Skip all permission checks) until restarted.',
-    ]);
-    should(derive(settings({ agentPermissions: 'auto' }), { runningSessions: 3 }).consequences).eql([
-      'Applies to new sessions. 3 running sessions keep the old mode (Skip all permission checks) until restarted.',
-    ]);
   });
 
   it('should change the default runtime, or put it back to automatic', () => {
@@ -947,41 +986,6 @@ describe('machine.settings', () => {
     const automatic = derive(settings({ defaultRuntime: null }));
     should(automatic.model.machine.defaultRuntime).be.undefined();
     should(automatic.summary).equal('Set the default runtime for new agents back to automatic');
-  });
-
-  it('should change what agents may control and say which', () => {
-    const edit = derive(
-      settings({ agentControl: { terminals: false, browsers: true, files: true, ferretrySettings: true } }),
-    );
-    should(edit.summary).equal('Set what agents may control (terminals off, ferretrySettings on)');
-    should(edit.consequences).eql(['Applies to an agent’s next action; nothing already running is interrupted.']);
-    should(edit.model.machine.agentControl).containEql({ terminals: false, ferretrySettings: true });
-  });
-
-  it('should change the browser mode', () => {
-    const edit = derive(settings({ browserMode: 'window' }));
-    should(edit.summary).equal('Set the browser mode to Real window');
-    should(edit.consequences).eql([
-      'Applies the next time the browser starts; a browser already running keeps its mode until it stops.',
-    ]);
-  });
-
-  it('should set, change and clear the browser proxy', () => {
-    const proxy = { url: 'http://proxy.invalid:3128' };
-    const set = derive(settings({ browserProxy: proxy }));
-    should(set.summary).equal('Set the browser proxy to http://proxy.invalid:3128');
-    should(set.model.machine.browserProxy).containEql(proxy);
-    should(set.consequences).eql([
-      'Applies the next time the browser starts; a browser already running keeps its network route until it stops.',
-    ]);
-    const withProxy = modelOf({ machine: { browserProxy: proxy } });
-    should(derive(settings({ browserProxy: withProxy.machine.browserProxy }), {}, withProxy).summary).equal(
-      'Keep machine settings the same',
-    );
-    const cleared = derive(settings({ browserProxy: null }), {}, withProxy);
-    should(cleared.summary).equal('Set the browser proxy off');
-    should(cleared.model.machine.browserProxy).be.undefined();
-    should(derive(settings({ browserProxy: null })).summary).equal('Keep machine settings the same');
   });
 
   it('should set browser ports in every spelling', () => {
@@ -1007,29 +1011,16 @@ describe('machine.settings', () => {
     should(derive(settings({ browserFirewallFailure: 'warn' })).summary).equal('Keep machine settings the same');
   });
 
-  it('should set auto-resume, agenda mode and the public usage feed', () => {
+  it('should set auto-resume', () => {
     const resume = derive(settings({ autoResume: false }));
     should(resume.summary).equal('Set auto-resume after restart off');
     should(resume.consequences).eql(['Applies the next time the daemon starts.']);
-    const agenda = derive(settings({ agendaMode: false }));
-    should(agenda.summary).equal('Set agenda mode for new ferrets off');
-    should(agenda.consequences).eql([
-      'Applies to ferrets started after this; ferrets that already exist keep their own switch.',
-    ]);
-    const on = derive(settings({ publicUsageFeed: true }));
-    should(on.summary).equal('Set the public usage feed on');
-    should(on.consequences[0]).match(/^Applies at once: any process on this host/u);
-    const off = derive(settings({ publicUsageFeed: false }), {}, modelOf({ machine: { publicUsageFeed: true } }));
-    should(off.summary).equal('Set the public usage feed off');
-    should(off.consequences).eql(['Applies at once: /usage and /metrics answer as paths the daemon does not have.']);
-    should(derive(settings({ autoResume: true, agendaMode: true })).summary).equal('Keep machine settings the same');
+    should(derive(settings({ autoResume: true })).summary).equal('Keep machine settings the same');
   });
 
   it('should join several moves into one summary', () => {
-    const edit = derive(settings({ agentPermissions: 'auto', browserMode: 'window', autoResume: false }));
-    should(edit.summary).equal(
-      'Set agent permissions to Auto mode; the browser mode to Real window; auto-resume after restart off',
-    );
+    const edit = derive(settings({ browserFirewallFailure: 'refuse', autoResume: false }));
+    should(edit.summary).equal('Set the loopback firewall failure policy to refuse; auto-resume after restart off');
   });
 });
 
@@ -1038,9 +1029,7 @@ describe('the schema and scope checks after a change', () => {
     should(
       refusalOf({
         kind: 'machine.settings',
-        agentPermissions: 'auto',
         defaultRuntime: 'ghost',
-        agentControl: { terminals: true, browsers: true, files: true },
       }),
     ).match(/^this change would leave the setup invalid: .*ghost/u);
   });
@@ -1075,7 +1064,7 @@ describe('the schema and scope checks after a change', () => {
         instructions: { notes: { file: 'components/instructions/notes.md' } },
       },
       profiles: { plain: { layers: ['instructions/notes'] } },
-      runtimes: { only: { credential: 'codex-a', profile: 'plain', agent: true } },
+      runtimes: { only: { credential: 'codex-a', profile: 'plain' } },
     });
     should(
       refusalOf(
@@ -1091,5 +1080,46 @@ describe('the schema and scope checks after a change', () => {
     ).equal(
       'Runtime only uses a Codex login, and this change would make its profile plain Claude only. Move it to another profile first.',
     );
+  });
+});
+
+describe('runtime.channel (the Replies control)', () => {
+  const withChannel = (channel?: 'typed' | 'protocol'): AccountModel =>
+    modelOf({
+      runtimes: {
+        ...documentOf().runtimes,
+        second: { credential: 'codex-a', profile: 'plain', ...(channel === undefined ? {} : { channel }) },
+      },
+    });
+
+  it('should write typed or protocol on the runtime and change nothing else', () => {
+    const typed = derive({ kind: 'runtime.channel', name: 'second', channel: 'typed' }, {}, withChannel());
+    should(typed.model.runtimes.second?.channel).equal('typed');
+    should(typed.summary).equal('Set how runtime second replies');
+    should(typed.consequences).eql([
+      'Ferrets already running keep their way of talking until they restart; new ones follow this.',
+    ]);
+    const protocol = derive({ kind: 'runtime.channel', name: 'second', channel: 'protocol' }, {}, withChannel('typed'));
+    should(protocol.model.runtimes.second).eql({ credential: 'codex-a', profile: 'plain', channel: 'protocol' });
+  });
+
+  it('should take the key out for default, so a later change of the default still reaches the runtime', () => {
+    const back = derive({ kind: 'runtime.channel', name: 'second', channel: 'default' }, {}, withChannel('protocol'));
+    should(back.model.runtimes.second).eql({ credential: 'codex-a', profile: 'plain' });
+  });
+
+  it('should refuse a runtime that does not exist', () => {
+    should(refusalOf({ kind: 'runtime.channel', name: 'ghost', channel: 'typed' })).equal(
+      'no runtime ghost exists on this machine',
+    );
+  });
+
+  it('should keep the channel when the runtime is changed with runtime.put', () => {
+    const put = derive(
+      { kind: 'runtime.put', name: 'second', create: false, credential: 'codex-a', profile: 'plain' },
+      {},
+      withChannel('protocol'),
+    );
+    should(put.model.runtimes.second?.channel).equal('protocol');
   });
 });

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { RunSpec } from '@ferretry/core-ferrets/contract';
 import { registeredCodex } from './registered.ts';
+import { seconds } from '@ferretry/std';
 
 /** ONE body, registered by two tiers: `lib/transcript/rollout.ts` (unit ledger) and the harness adapter (integration ledger). */
 export function registeredHarnessCases(): void {
@@ -26,7 +27,7 @@ export function registeredHarnessCases(): void {
     line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
 
   describe('the registered Codex harness', () => {
-    const LOADING = "Codex's model list is still loading; try again in about two minutes";
+    const LOADING = "Codex's model list is still loading; try again in a few seconds";
     const fastInput = (more: Record<string, unknown> = {}) => ({
       ferret: 'f1',
       name: 'wren',
@@ -66,36 +67,46 @@ export function registeredHarnessCases(): void {
       expect(box.warnings).toEqual([]);
     });
 
-    test('(no guarantees row) the held fast-start catalog is read by ONE job on the worker lane, once after start; there is no timer', () => {
+    test('(no guarantees row) O8-4 the held fast-start catalog is read by ONE job on the MAIN lane, five seconds after start (never the two-minute worker lane); there is no timer', () => {
       const box = fixture();
       box.buildHalf();
-      expect(box.jobs.map(job => job.id)).toEqual(['codex-fast-catalog']);
-      expect(box.jobs[0]).toMatchObject({ schedule: { onceAfterStart: true }, lane: 'worker' });
+      expect(box.jobs.map(job => job.id).toSorted()).toEqual(['codex-fast-catalog', 'codex-pin-refresh']);
+      const catalog = box.jobs.find(job => job.id === 'codex-fast-catalog');
+      expect(catalog).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(5) } });
+      expect(catalog).not.toHaveProperty('lane');
+      // The pinned copy's refresh after a daemon update moves the pin: one run a little after boot, also off the worker lane.
+      const refresh = box.jobs.find(job => job.id === 'codex-pin-refresh');
+      expect(refresh).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(30) } });
+      expect(refresh).not.toHaveProperty('lane');
     });
 
-    test('(no guarantees row) #35 with NOTHING persisted and no read landed, a fast Codex start is refused at once; a start that did not ask for fast is not', async () => {
+    test('(no guarantees row) #35 with NOTHING persisted and no read landed, a fast Codex start goes on without fast at once (E-266); a start that did not ask for fast is not', async () => {
       const box = fixture();
       const decide = decideOf(box.buildHalf());
-      expect(await decide(fastInput())).toEqual({ allow: false, reason: LOADING, code: 'unservable_model' });
+      expect(await decide(fastInput())).toEqual({
+        allow: false,
+        reason: `Started without Fast: ${LOADING}`,
+        code: 'fast_unverified',
+      });
       expect(await decide(fastInput({ fast: false }))).toEqual({ allow: true });
       expect(await decide(fastInput({ fast: undefined }))).toEqual({ allow: true });
       // Asking for the catalog is what the refusal triggers: the job is kicked, not waited for.
       expect(box.kicks).toEqual(['codex-fast-catalog']);
     });
 
-    test('(no guarantees row) r3 LOW-C once the boot read finds no Codex binary, a fast start is refused with "could not be found", not "still loading"; a non-fast start is not', async () => {
+    test('(no guarantees row) r3 LOW-C once the boot read finds no Codex binary, a fast start goes on without fast saying "could not be found", not "still loading"; a non-fast start is not', async () => {
       const box = fixture();
       box.missingCodex();
       const decide = decideOf(box.buildHalf());
       // Before any read has looked, the true answer is still "loading".
-      expect(await decide(fastInput())).toMatchObject({ allow: false, reason: LOADING });
+      expect(await decide(fastInput())).toMatchObject({ allow: false, reason: `Started without Fast: ${LOADING}` });
       const job = box.jobs.find(candidate => candidate.id === 'codex-fast-catalog');
       await job?.run(new AbortController().signal);
       expect(box.catalogChildren).toHaveLength(0);
       expect(await decide(fastInput())).toEqual({
         allow: false,
-        reason: 'Codex could not be found, so its fast mode cannot be checked',
-        code: 'unservable_model',
+        reason: 'Started without Fast: Codex could not be found, so its fast mode cannot be checked',
+        code: 'fast_unverified',
       });
       expect(await decide(fastInput({ fast: false }))).toEqual({ allow: true });
     });
@@ -132,7 +143,7 @@ export function registeredHarnessCases(): void {
       const box = fixture();
       box.freeSleep();
       const decide = decideOf(box.buildHalf());
-      expect(await decide(fastInput())).toMatchObject({ allow: false, reason: LOADING });
+      expect(await decide(fastInput())).toMatchObject({ allow: false, reason: `Started without Fast: ${LOADING}` });
       const job = box.jobs.find(candidate => candidate.id === 'codex-fast-catalog');
       await job?.run(new AbortController().signal);
       expect(box.catalogChildren).toHaveLength(1);
@@ -143,7 +154,12 @@ export function registeredHarnessCases(): void {
       expect(box.state.get('fastCatalog')).toMatchObject({ format: 1, choices: [{ value: 'gpt-6-sol' }] });
       // The read landed, so the next fast start is decided from it.
       expect(await decide(fastInput({ model: 'gpt-6-sol' }))).toEqual({ allow: true });
-      expect(await decide(fastInput({ model: 'gpt-x' }))).toEqual({ allow: true });
+      // A model the read list does not carry is not confirmed, so the start goes on without fast (E-266).
+      expect(await decide(fastInput({ model: 'gpt-x' }))).toEqual({
+        allow: false,
+        reason: "Started without Fast: Codex's model list does not include gpt-x, so its fast mode cannot be confirmed",
+        code: 'fast_unverified',
+      });
 
       const stopped = fixture();
       stopped.freeSleep();
@@ -192,7 +208,9 @@ export function registeredHarnessCases(): void {
       for (const [index, command] of box.commands.map(item => item.command).entries()) {
         expect(command).toContain(index === 1 ? 'approval_policy="never"' : 'approval_policy="on-request"');
         expect(command).toContain(index === 1 ? 'sandbox_mode="danger-full-access"' : 'sandbox_mode="workspace-write"');
-        expect(command).toContain('projects={"/work/project"={trust_level="trusted"}}');
+        expect(command).toContain(
+          'projects={"/work/project"={trust_level="trusted"},"/work"={trust_level="untrusted"}}',
+        );
         expect(command).toContain('--no-alt-screen');
         // File storage is forced on every launch: a sign-in kept in a keyring is one no link in this home could carry.
         const store = command.indexOf('cli_auth_credentials_store="file"');
@@ -258,7 +276,9 @@ export function registeredHarnessCases(): void {
         { id: 'import-native', folder: '/work/project', updatedAt: box.at },
       ]);
       expect(await harness.conversations.list('/other' as never)).toEqual([]);
-      expect(box.rootsUsed.every(root => ['agent-homes', 'harness-history'].includes(root.name))).toBe(true);
+      expect(box.rootsUsed.every(root => ['agent-homes', 'downloads', 'harness-history'].includes(root.name))).toBe(
+        true,
+      );
       expect(box.reads.every(path => path.endsWith('.jsonl') || path.endsWith('rollout-binding.json'))).toBe(true);
       expect((await box.build().transcript.read(spec.ferret)).length).toBe(entries.length);
     });
@@ -286,7 +306,9 @@ export function registeredHarnessCases(): void {
         'rollout-mine.jsonl',
       ]);
       expect(Object.keys(owner?.files ?? {}).sort()).toEqual(['entries', 'read', 'stat']);
-      expect(box.rootsUsed.every(root => ['agent-homes', 'harness-history'].includes(root.name))).toBe(true);
+      expect(box.rootsUsed.every(root => ['agent-homes', 'downloads', 'harness-history'].includes(root.name))).toBe(
+        true,
+      );
     });
 
     test('U5 a newest record larger than the tail window reads as a turn at work, never as no records', async () => {

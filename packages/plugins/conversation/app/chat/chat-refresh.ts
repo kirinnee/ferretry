@@ -1,11 +1,19 @@
 import type { ReadPress } from '@ferretry/app/ui';
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type QueuedMessage } from '@ferretry/core-mailbox/contract';
-import { type LogPageOptions, splitTranscriptImageMarkers, type TranscriptImageMarker } from '../../contract/index.ts';
+import { isGrantRefusal, type PluginClient } from '@ferretry/kernel/manifest';
+import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
+import type { AppRef } from '@ferretry/plugin-acp/contract';
+import { parseAppMarker } from '../render/mcp-app-marker.ts';
+import {
+  type LogPageOptions,
+  splitAppMarker,
+  splitCallMarker,
+  splitTranscriptImageMarkers,
+  type TranscriptImageMarker,
+} from '../../contract/index.ts';
 import { cancelSend, retrySend, submitSend } from './chat-reads.ts';
 import type { ChatSession } from './chat-session.ts';
-import { projectDeliveries } from './peer-delivery.ts';
-import { type TranscriptEntry } from './transcript-entries.ts';
+import { isHandoffRead, projectDeliveries } from './peer-delivery.ts';
+import type { TranscriptEntry } from './transcript-entries.ts';
 import { parseSlashCommandText, type SlashCommand, withCommandOutput } from '../composer/slash-commands.ts';
 import { classifySystemText } from './system-blocks.ts';
 import { IMAGE_READ_TOOL, type ToolResultData, type ToolUseData } from './tool-extract.ts';
@@ -19,14 +27,15 @@ import {
   oldestStart,
   type TranscriptHistory,
   type TranscriptHistoryStatus,
+  withAppend,
   withGap,
   withOlder,
   withTail,
 } from './transcript-history.ts';
+import { LOG_HEADER, newestHeldTail } from './held-tail.ts';
 import { readUserMessage } from './user-message.ts';
 import { fieldHash } from './session-chat-model.ts';
-
-const LOG_HEADER = /^(?:\[(\d{2}:\d{2}:\d{2})\] )?(user|assistant|developer|system|tool)\/([a-z-]+):(?: (.*))?$/u;
+import { isTurnFileNarration } from './turn-file-narration.ts';
 
 interface LogRecord {
   readonly clock?: string;
@@ -156,16 +165,18 @@ const userEntryFor = (
 };
 
 /** `Read({"path":"src/App.tsx"})` — the daemon's rendering of one tool call. */
-const TOOL_CALL = /^([^\s(]+)\(([\s\S]*)\)$/u;
+const TOOL_CALL = /^([^\n(]+)\(([\s\S]*)\)$/u;
 
 const toolUse = (text: string): ToolUseData => {
   const match = TOOL_CALL.exec(text.trim());
   if (match === null) return { name: text.trim() || 'tool' };
   const raw = match[2] as string;
+  // A Ferretry harness names a call by its title (`chart: show`), which has spaces; Claude's and Codex's names have none.
+  const name = (match[1] as string).trim() || 'tool';
   try {
-    return { name: match[1] as string, input: JSON.parse(raw) as unknown };
+    return { name, input: JSON.parse(raw) as unknown };
   } catch {
-    return { name: match[1] as string, input: raw };
+    return { name, input: raw };
   }
 };
 
@@ -242,6 +253,9 @@ interface ToolRun {
     result?: ToolResultData;
     ts?: string;
     orphanResult?: boolean;
+    app?: AppRef;
+    /** The ACP call id the harness named this call by (`[fy-call …]`), what an app pairs with. */
+    callId?: string;
   }[];
 }
 
@@ -538,6 +552,14 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     ...(copiedAt.get(current) ?? []),
   ];
   const entries: TranscriptEntry[] = [];
+  /**
+   * Every call a Ferretry harness named by its ACP id (`[fy-call …]`), whichever run it sits in. A result or an app pairs with the
+   * call whose id it names, so a row between them (a permission ask ends a run) never separates the two. The calls are the very
+   * objects their rows hold, so a pairing made after a row was written shows on that row.
+   */
+  const callsById = new Map<string, ToolRun['calls'][number]>();
+  /** The file of the last row drawn when it was a turn-file / queued-file pointer, with at most a plain read of that file since. */
+  let pointerPath: string | undefined;
   let run: ToolRun | null = null;
   const flush = (): void => {
     if (run !== null) entries.push(toolEntry(run));
@@ -554,6 +576,9 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     return { calls: [], anchors: [], ...(offset === undefined ? {} : { offset }) };
   };
   records.forEach((record, index) => {
+    // A turn that ended closes the pointer's window, though a turn marker is bookkeeping and shows no row.
+    if (isTurnRecord(record) && /^(?:completed|aborted)\b/u.test(record.lines.join('\n').trim()))
+      pointerPath = undefined;
     // A copy is left out like bookkeeping: it is not a row, and it does not end a tool run.
     if (isHiddenRecord(record) || copies.has(index)) return;
     current = index;
@@ -564,7 +589,38 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       const key = idFor(`${record.clock ?? ''}|${record.kind}|${text}`);
       if (record.kind === 'tool-call') {
         const at = instants[index];
-        run.calls.push({ key, use: toolUse(text), ...(at === undefined ? {} : { ts: new Date(at).toISOString() }) });
+        const named = splitCallMarker(text);
+        const use = toolUse(named.text);
+        if (pointerPath !== undefined && !isHandoffRead({ use }, pointerPath)) pointerPath = undefined;
+        const made = {
+          key,
+          use,
+          ...(named.call === undefined ? {} : { callId: named.call }),
+          ...(at === undefined ? {} : { ts: new Date(at).toISOString() }),
+        };
+        run.calls.push(made);
+        if (named.call !== undefined && !callsById.has(named.call)) callsById.set(named.call, made);
+        return;
+      }
+      // It belongs to the call whose ACP id it names and to no other: with no such call in the run (the call is outside the loaded
+      // page) it is an orphan with no input and no result, never lent another call's.
+      const named = splitAppMarker(text, parseAppMarker);
+      if (named.marked !== undefined) {
+        const { call, app } = named.marked;
+        const owner = callsById.get(call);
+        if (owner === undefined || owner.app !== undefined)
+          run.calls.push({ key, use: { name: 'result' }, app, orphanResult: true });
+        else owner.app = app;
+        return;
+      }
+      // A result that names its call (`[fy-call …]`) answers that call and no other, and a later result for the same call
+      // replaces an earlier one (the `in_progress` update is superseded by the real output). With no such call it is an orphan.
+      const answered = splitCallMarker(text);
+      if (answered.call !== undefined) {
+        const owner = callsById.get(answered.call);
+        if (owner === undefined)
+          run.calls.push({ key, use: { name: 'result' }, result: toolResult(answered.text), orphanResult: true });
+        else owner.result = toolResult(answered.text);
         return;
       }
       const waiting = run.calls.find(call => call.result === undefined && call.orphanResult !== true);
@@ -574,6 +630,7 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       return;
     }
     if (showsImages(record)) {
+      pointerPath = undefined;
       // Pictures read one after another are ONE `Read N images` call in the tool run, not a card each.
       if (run !== null || followedByImages(records, index, copies)) {
         run ??= open(record);
@@ -597,6 +654,8 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     // outright — and, like bookkeeping, it does not end a tool run.
     if (command?.kind === 'caveat') return;
     flush();
+    const announcing = pointerPath !== undefined;
+    pointerPath = undefined;
     const id = idFor(`${record.clock ?? ''}|${record.role}|${record.kind}|${text}`);
     if (command?.kind === 'command') {
       push(commandEntry(id, command.command), record);
@@ -614,8 +673,14 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       return;
     }
     const at = instants[index];
-    if (recordKind(record) === 'user') for (const entry of userEntriesFor(record, id, at)) push(entry, record);
-    else push(entryFor(record, id, at), record);
+    if (recordKind(record) === 'user') {
+      for (const entry of userEntriesFor(record, id, at)) {
+        push(entry, record);
+        pointerPath = entry.handoff?.path;
+      }
+    } else if (announcing && recordKind(record) === 'assistant' && isTurnFileNarration(text)) {
+      // The first words after a pointer only say the file is being read: the person never wrote them and they carry nothing.
+    } else push(entryFor(record, id, at), record);
   });
   flush();
   return entries;
@@ -674,8 +739,31 @@ export const transcriptEntriesFromLog = (
   return projectDeliveries(projectRecords(records, now), clientName);
 };
 
+/**
+ * WHAT THIS DEVICE HELD of one chat from its last visit, read with no request (`chat-reads.ts`): the transcript tail
+ * and, when held, the send ledger and the queue, with when the store last saw the daemon say the tail.
+ */
+export interface HeldChat {
+  readonly tail: LogPage;
+  readonly savedAt: number;
+  readonly sends?: readonly unknown[];
+  readonly queue?: readonly QueuedMessage[];
+}
+
+/** What {@link ChatRefreshInput.onHeld} draws: the held tail as rows, and the ledger and queue as they were. */
+export interface HeldPaint {
+  readonly entries: readonly TranscriptEntry[];
+  readonly savedAt: number;
+  readonly sends?: readonly unknown[];
+  readonly queue?: readonly QueuedMessage[];
+}
+
 /** What the refresh reads, bound to one daemon's client (`chat-reads.ts`). */
 export interface ChatReadApi {
+  /** What the device held from the last visit (no request). Optional: a reader with no store never asks. */
+  readonly held?: (id: string) => Promise<HeldChat | undefined>;
+  /** Holds the tail this chat assembled (the held tail plus what was appended) for the next return. Optional. */
+  readonly keep?: (id: string, tail: NonNullable<TranscriptHistory['tail']>) => Promise<void>;
   /** The ferret's view (`GET /v1/ferrets/:ferretId`). */
   readonly get: (id: string) => Promise<ChatSession>;
   /** One page of the transcript: the tail, or the page `before` a byte (`GET …/log-page`). */
@@ -743,6 +831,18 @@ export interface ChatRefreshInput {
   readonly intervalMs?: number;
   readonly environment: ChatRefreshEnvironment;
   readonly onTranscript: (entries: readonly TranscriptEntry[]) => void;
+  /**
+   * The chat as this device HELD it, drawn once at the start, before any read has answered, and never after the first
+   * live transcript has landed. DISPLAY ONLY: what it hands over is drawn and nothing is sent for it. Absent: the chat
+   * draws nothing until the daemon answers.
+   */
+  readonly onHeld?: (held: HeldPaint) => void;
+  /**
+   * The daemon refused this device the grant (`403 grant_*` other than a step-up), so what it held is not its to draw: the
+   * chat clears the held tail, and each of the ledger and the queue that was drawn from the held copy. Nothing held is
+   * painted after this, whichever order the refusal and the held peek answered in.
+   */
+  readonly onHeldDropped?: (drawn: { readonly sends: boolean; readonly queue: boolean }) => void;
   /**
    * Every good read's raw TAIL text, before it is parsed: what the session cache keeps for the next
    * open. Older pages the reader scrolled up through are not kept — the next open starts at the tail.
@@ -826,6 +926,9 @@ const JUMP_PAGES = 100;
 const GAP_PAGE_LIMIT = 2_000;
 const GAP_ROUNDS = 4;
 
+/** How long the first read waits for the held copy to be read from the device store before it asks for the whole tail. */
+const HELD_SEED_WAIT_MS = 300;
+
 /** A refusal with this HTTP status and code, read off whatever error class carried it. */
 const refusedWith = (reason: unknown, status: number, code: string): boolean =>
   typeof reason === 'object' &&
@@ -859,6 +962,24 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
   let older: 'idle' | 'loading' | 'error' = 'idle';
   let olderLoad: Promise<void> | null = null;
   let said: TranscriptHistoryStatus | undefined;
+  /** Whether a live read of the transcript has landed: the held copy is never drawn after it. */
+  let liveLanded = false;
+  /** Whether a live read of the ledger, or of the queue, has landed: a held one is never drawn over it. */
+  let liveSends = false;
+  let liveQueue = false;
+  /**
+   * The held chat, read from the device store ONCE per start: the paint and the first live read share it. No request.
+   * A reader with no store never asks.
+   */
+  const heldPeek: Promise<HeldChat | undefined> | undefined =
+    input.api.held === undefined ? undefined : input.api.held(input.ferretId).catch(() => undefined);
+  /** Whether the first live read has had its one chance to start from the held tail. */
+  let seeded = false;
+  /** Whether the daemon refused the grant: the held copy is dropped and never painted (a peek that answers late stays unpainted). */
+  let refused = false;
+  /** What {@link ChatRefreshInput.onHeld} drew from the held copy and no live read has replaced. */
+  let heldSendsDrawn = false;
+  let heldQueueDrawn = false;
 
   const historyStatus = (): TranscriptHistoryStatus => {
     if (history.tail === null) return 'unavailable';
@@ -887,7 +1008,7 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
       log = joinLogs(page.log, log);
       offsets = page.offsets === undefined || offsets === undefined ? undefined : [...page.offsets, ...offsets];
       if (page.start <= from)
-        return { log, start: page.start, file: page.file, ...(offsets === undefined ? {} : { offsets }) };
+        return { log, start: page.start, end: before, file: page.file, ...(offsets === undefined ? {} : { offsets }) };
       end = page.start;
     }
     return undefined;
@@ -899,6 +1020,11 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
    */
   const readTranscript = async (): Promise<{ readonly tail: string }> => {
     const logPage = input.api.logPage;
+    // No turn of the event loop is spent unless a held copy is to be waited for (the first read of a started refresh).
+    if (!seeded && heldPeek !== undefined) await seedFromHeld();
+    // Nothing held yet: the tail is asked for at once, with no turn of the event loop spent finding that out.
+    const appended = history.tail === null ? undefined : await readAppended();
+    if (appended !== undefined) return appended;
     const tail = await logPage(input.ferretId);
     const outcome = withTail(history, tail);
     if (outcome.kind === 'applied') history = outcome.history;
@@ -907,6 +1033,72 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
       history = gap === undefined ? { ...EMPTY_HISTORY, tail } : withGap(history, gap, tail);
     }
     return { tail: tail.log };
+  };
+
+  /**
+   * What the daemon appended since the tail we hold, read FORWARD from its `end`: a few hundred bytes when nothing
+   * moved, the new records when something did — never the 200-event tail again. `undefined` when only a fresh tail
+   * will do: nothing held yet, another file (the daemon said `409 log_cursor_stale`, so what was held is dropped), a
+   * gap that would not come whole, or a page that does not meet the tail.
+   */
+  const readAppended = async (): Promise<{ readonly tail: string } | undefined> => {
+    const logPage = input.api.logPage;
+    const held = history.tail;
+    if (held === null) return undefined;
+    let page: LogPage;
+    try {
+      page = await logPage(input.ferretId, { from: held.end, file: held.file });
+    } catch (reason) {
+      // A refused grant is read again as the whole tail, which is the read that drops what this device held.
+      if (!refusedWith(reason, 409, 'log_cursor_stale') && !isGrantRefusal(reason)) throw reason;
+      history = EMPTY_HISTORY;
+      return undefined;
+    }
+    const heldEnd = held.end;
+    let outcome = withAppend(history, page);
+    if (outcome.kind === 'gap') {
+      const gap = await readGap(logPage, outcome.from, outcome.before, outcome.file).catch(() => undefined);
+      const joined = gap === undefined ? undefined : withAppend(history, gap);
+      if (joined?.kind === 'applied') {
+        history = joined.history;
+        outcome = withAppend(history, page);
+      } else outcome = { kind: 'restart' };
+    }
+    if (outcome.kind !== 'applied') {
+      history = EMPTY_HISTORY;
+      return undefined;
+    }
+    history = outcome.history;
+    // The merged tail replaces the held one, so the NEXT return asks from where this one got to (fire and forget: a
+    // store that will not write costs only a longer read next time).
+    if (history.tail !== null && history.tail.end !== heldEnd && input.api.keep !== undefined) {
+      const bounded = newestHeldTail(history.tail);
+      if (bounded !== undefined) void input.api.keep(input.ferretId, bounded).catch(() => undefined);
+    }
+    return { tail: history.tail?.log ?? '' };
+  };
+
+  /**
+   * Starts the first live read from the tail this device held, so it asks only for what was appended after it
+   * (`readAppended`) instead of the whole tail again. The held tail's `end` and `file` are the daemon's own earlier
+   * answer, and the daemon proves them again on the forward read (`409 log_cursor_stale` when they name another file or
+   * a place past its end), which falls back to the whole tail. Once per start; nothing held, a refused grant or a
+   * store that is slow (HELD_SEED_WAIT_MS) leaves the history empty and the first read is the whole tail, as before.
+   */
+  const seedFromHeld = async (): Promise<void> => {
+    if (seeded) return;
+    seeded = true;
+    if (heldPeek === undefined || history.tail !== null) return;
+    const wait =
+      environment.setTimeout === undefined
+        ? undefined
+        : new Promise<undefined>(resolve => {
+            environment.setTimeout?.(() => resolve(undefined), HELD_SEED_WAIT_MS);
+          });
+    const held = await (wait === undefined ? heldPeek : Promise.race([heldPeek, wait]));
+    if (held === undefined || stopped || refused || history.tail !== null) return;
+    const placed = withTail(EMPTY_HISTORY, held.tail);
+    if (placed.kind === 'applied') history = placed.history;
   };
 
   /** The whole history as rows: its log, each line placed where the daemon said it came from. */
@@ -984,13 +1176,26 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
     return queueReadAt === undefined || now - queueReadAt >= QUEUE_FALLBACK_MS;
   };
 
+  /**
+   * The transcript read, drawn the moment it lands — never held back for the ledger, the queue or the session, which
+   * the same refresh is still waiting on (each is its own request, and the slowest decides when the rest could show).
+   */
+  const drawTranscript = async (): Promise<void> => {
+    const { tail } = await readTranscript();
+    if (stopped) return;
+    liveLanded = true;
+    input.onLog?.(tail);
+    input.onTranscript(historyEntries());
+    sayHistory();
+  };
+
   const read = (afterCurrent: boolean, withQueue: boolean): Promise<void> => {
     if (stopped || !environment.visible()) return Promise.resolve();
     if (inflight !== null) return afterCurrent ? inflight.then(() => read(false, withQueue)) : inflight;
 
     lastReadAt = environment.now?.() ?? lastReadAt;
     inflight = Promise.allSettled([
-      readTranscript(),
+      drawTranscript(),
       input.api.get(input.ferretId),
       // A daemon that cannot answer the ledger still shows its transcript: the sends are an overlay.
       input.api.sends?.(input.ferretId) ?? Promise.resolve(undefined),
@@ -1000,6 +1205,7 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
       .then(([logs, session, sends, queue]) => {
         if (stopped) return;
         if (queue.status === 'fulfilled' && queue.value !== undefined) {
+          liveQueue = true;
           input.onQueue?.(queue.value);
           queueReadAt = environment.now?.() ?? queueReadAt;
           queueFailures = 0;
@@ -1008,17 +1214,28 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
           queueRetryAt =
             (environment.now?.() ?? 0) + Math.min(QUEUE_RETRY_MS * 2 ** (queueFailures - 1), QUEUE_FALLBACK_MS);
         }
-        if (sends.status === 'fulfilled' && sends.value !== undefined) input.onSends?.(sends.value);
+        if (sends.status === 'fulfilled' && sends.value !== undefined) {
+          liveSends = true;
+          input.onSends?.(sends.value);
+        }
         if (sends.status === 'rejected') input.onSendsFailed?.(errorMessage(sends.reason));
+        if (
+          !refused &&
+          [logs, session, sends, queue].some(read => read.status === 'rejected' && isGrantRefusal(read.reason))
+        ) {
+          refused = true;
+          input.onHeldDropped?.({ sends: heldSendsDrawn && !liveSends, queue: heldQueueDrawn && !liveQueue });
+          heldSendsDrawn = false;
+          heldQueueDrawn = false;
+        }
         const errors: string[] = [];
         const quiet = input.quiet ?? (() => false);
         let silenced = false;
-        if (logs.status === 'fulfilled') {
-          input.onLog?.(logs.value.tail);
-          input.onTranscript(historyEntries());
-          sayHistory();
-        } else if (quiet(logs.reason)) silenced = true;
-        else errors.push(`Transcript: ${errorMessage(logs.reason)}`);
+        // A transcript that was read is already on screen (`drawTranscript`); only a failed one is left to say.
+        if (logs.status === 'rejected') {
+          if (quiet(logs.reason)) silenced = true;
+          else errors.push(`Transcript: ${errorMessage(logs.reason)}`);
+        }
         if (!silenced) input.onTranscriptUnbound?.(logs.status === 'rejected' && isTranscriptUnbound(logs.reason));
 
         if (session.status === 'fulfilled') {
@@ -1080,8 +1297,34 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
     }, NUDGE_SETTLE_MS);
   };
 
+  /**
+   * The held chat, drawn at once from the device store while the live reads are still in flight. It is paint only: it
+   * never enters `history` (the first live read asks for the whole tail, with the held etag, and confirms or replaces
+   * it), and it is dropped when a live read got there first.
+   */
+  const paintHeld = async (): Promise<void> => {
+    const held = await (heldPeek ?? Promise.resolve(undefined));
+    if (held === undefined || stopped || liveLanded || refused || input.onHeld === undefined) return;
+    const placed = withTail(EMPTY_HISTORY, held.tail);
+    if (placed.kind !== 'applied') return;
+    heldSendsDrawn = held.sends !== undefined && !liveSends;
+    heldQueueDrawn = held.queue !== undefined && !liveQueue;
+    input.onHeld({
+      entries: transcriptEntriesFromLog(
+        historyLog(placed.history),
+        undefined,
+        undefined,
+        historyOffsets(placed.history),
+      ),
+      savedAt: held.savedAt,
+      ...(held.sends === undefined || liveSends ? {} : { sends: held.sends }),
+      ...(held.queue === undefined || liveQueue ? {} : { queue: held.queue }),
+    });
+  };
+
   const interval = environment.setInterval(tick, Math.max(1_000, input.intervalMs ?? 3_000));
   const stopVisibility = environment.onVisibility(() => void refresh());
+  void paintHeld();
   const initial = refresh();
 
   const acted = (): void => {

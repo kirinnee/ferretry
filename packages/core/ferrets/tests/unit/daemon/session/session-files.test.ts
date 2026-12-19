@@ -14,7 +14,7 @@ import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { SessionConfigSchema } from '../../../../daemon/lib/protocol/session.ts';
 import type { RegisteredAncestor } from '../../../../daemon/adapters/session/provenance/storage-session-ancestry.ts';
 import { WARDEN_LABEL } from '../../../../daemon/lib/session/peers/warden-lifecycle.ts';
-import { memoryStorage, sessionConfig } from '../../../support/daemon/storage.ts';
+import { memoryStorage, sessionConfig, sessionState } from '../../../support/daemon/storage.ts';
 import { ok } from '@ferretry/std';
 import { FerretConfigFile, FerretHistoryFiles, type FerretRecord } from '../../../../contract/index.ts';
 import {
@@ -29,6 +29,7 @@ import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { createSessionEvent, encodeSessionEvent } from '../../../../daemon/lib/storage/journal.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 const NOW = '2026-11-08T10:00:00.000Z';
 const FERRET = parseSessionId('mw7bp88g-50e00159');
@@ -491,7 +492,7 @@ describe('unbuilt adapters: provenance', () => {
       folder: path => ok(fenced(path)),
       changed: () => {},
       vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-      asks: { open: async () => [] },
+      asks: NO_ASKS,
       session: subject.port,
     });
     return { resumed: await service.resume(child.id, undefined, { origin: PERSON_ORIGIN }), storage };
@@ -550,17 +551,16 @@ describe('unbuilt adapters: provenance', () => {
   });
 
   /**
-   * GAP(provenance), pinned. In 5.0 every ferret Ferrets' own service has stopped or resumed holds ONLY history.jsonl
-   * (daemon/index.ts `appendHistory` writes it; nothing writes config.json), and DaemonStorage indexes a folder holding
-   * only a journal on any sweep, replay or append. Today's strict rule then refuses every stamp. The read stays STRICT
-   * (relaxing it brings back the fail-open for a vanished document); the document writer that closes GAP(provenance)
-   * must write config.json before the first history event and give every ferret that already has a journal a
-   * document, or the first documented start after it lands is refused fleet-wide.
+   * In 5.0 every ferret Ferrets' own service has stopped or resumed holds ONLY history.jsonl (daemon/index.ts
+   * `appendHistory` writes it; nothing writes config.json), and DaemonStorage indexes a folder holding only a journal on
+   * any sweep, replay or append. That one unproven session is SKIPPED and said once in the log (2026-11-24: it used to
+   * refuse EVERY stamp fleet-wide); only a walk that reaches it is refused, and a start with no parent never does.
    */
-  test('GAP(provenance) an indexed session with no config.json refuses every stamp: a ferret holding only history.jsonl, once indexed, refuses a documented start and its resume writes nothing', async () => {
+  test('an indexed session with no config.json is skipped and logged once: a documented start and its resume still go on', async () => {
     // Arrange: OTHER is a registered service ferret whose folder holds only a journal, written as appendHistory does
     const kernel = await wired();
-    const { subject, storage, folder } = await files(kernel.roots, [], [{ id: OTHER, label: 'team' }]);
+    const warnings: string[] = [];
+    const { subject, storage, folder } = await files(kernel.roots, warnings, [{ id: OTHER, label: 'team' }]);
     await folder
       .port([FerretHistoryFiles])
       .append(FerretHistoryFiles, encodeSessionEvent(createSessionEvent(OTHER, 0, NOW, 'ferret.stopped', {})), OTHER);
@@ -580,10 +580,12 @@ describe('unbuilt adapters: provenance', () => {
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
 
-    // Assert: both refused by today's "disappeared" rule, and the documented ferret was stamped neither way
-    expect(start).toBe(`indexed session ${OTHER} disappeared while its spawn ancestry was being read`);
-    expect(resume).toBe(start);
-    expect(await storage.readConfig(FERRET)).toEqual(before);
+    // Assert: neither is refused, and the skipped session is said once, by id, however many snapshots were taken
+    expect(start).toBeUndefined();
+    expect(resume).toBeUndefined();
+    expect(await storage.readConfig(FERRET)).toBeDefined();
+    expect(before).toBeDefined();
+    expect(warnings.filter(line => line.includes(`indexed session ${OTHER} disappeared`))).toHaveLength(1);
   });
 
   /**
@@ -773,6 +775,28 @@ describe('c58-16 the ferret’s own compact-at is one field of its session confi
     expect('compactAt' in cleared).toBe(false);
     expect(cleared).toMatchObject({ label: 'team', agenda: true });
     expect(await subject.port.compactAt?.(ferretId(FERRET))).toBeUndefined();
+  });
+
+  test('U0c launchFast: the launched answer, until the harness reports a newer one (a live /fast), and nothing when never decided', async () => {
+    const { subject, storage } = await documented();
+    const read = async () => await subject.port.launchFast?.(ferretId(FERRET));
+    await storage.writeState(FERRET, sessionState(FERRET));
+    expect(await read()).toBeUndefined();
+
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, { launchFast: true }));
+    expect(await read()).toBe(true);
+
+    // A report from BEFORE the last decision is the old account's, and is ignored; one AFTER it is the owner's /fast.
+    await storage.writeState(
+      FERRET,
+      sessionState(FERRET, { observedFast: false, observedModelAt: '2000-01-01T00:00:00.000Z' }),
+    );
+    expect(await read()).toBe(true);
+    await storage.writeState(
+      FERRET,
+      sessionState(FERRET, { observedFast: false, observedModelAt: '2999-01-01T00:00:00.000Z' }),
+    );
+    expect(await read()).toBe(false);
   });
 
   test('a ferret with no session document is refused and none is made from nothing', async () => {

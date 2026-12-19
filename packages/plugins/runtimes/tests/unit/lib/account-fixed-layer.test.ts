@@ -8,16 +8,12 @@ import {
   AGENT_TOOLS_INSTRUCTION,
   ALWAYS_ON_SECTIONS,
   applyFixedLayer,
+  BROWSER_INSTRUCTION,
+  BROWSER_STEALTH_ENV,
   CLAUDE_NO_QUESTIONS_FLAG,
   CLAUDE_PROMPTS_SEEN,
-  CODEX_HIDDEN_NOTICES,
   CODEX_NO_ALT_SCREEN_FLAG,
-  claudeToolsConfig,
-  codexNoticeOverride,
-  codexToolsServer,
-  codexTrustOverride,
   FERRET_SECTIONS,
-  FERRETRY_MCP_ENV_VARS,
   type FixedLayer,
   type FixedLayerInput,
   fixedLayerFor,
@@ -38,6 +34,8 @@ import {
 import { type ResolvedProfile, resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { HarnessKind } from '../../../daemon/lib/manifest.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
+import { FERRETRY_MCP_ENV_VARS } from '../../../contract/index.ts';
 
 /** What every lead agent is told (a lead's notify, board and lessons rules come from the plugins, not the wrapper): the always-on sections, in order, joined as the wrapper joins them. */
 const leadInstruction = (fy: string): string =>
@@ -49,6 +47,13 @@ const CWD = '/home/me/work.repo';
 const FY = '/opt/fy/bin/fy';
 /** What every agent runtime is told, for the binary {@link FY} names. */
 const INSTRUCTION = AGENT_BASE_INSTRUCTION('fy');
+/** The commands no ferret may run (E176): by pattern or by name, one stray call stopped ~17 agents. */
+const CLAUDE_KILL_DENY = ['Bash(pkill:*)', 'Bash(killall:*)'];
+/** Claude's `--mcp-config` document for the tools server, as written out. */
+const claudeToolsConfig = (fy: string) => ({
+  mcpServers: { ferretry: { type: 'stdio', command: fy, args: ['mcp', 'serve'], env: { FY_TOKEN: '' } } },
+});
+
 /** What every Claude agent launch ends with: the tools server, and the instruction that names it. */
 const CLAUDE_TOOL_ARGS = [
   `--mcp-config={"mcpServers":{"ferretry":{"type":"stdio","command":"${FY}","args":["mcp","serve"],"env":{"FY_TOKEN":""}}}}`,
@@ -62,6 +67,20 @@ const CLAUDE_SEEN_ENTRIES = Object.entries(CLAUDE_PROMPTS_SEEN).map(([key, value
   key,
   value,
 }));
+/** The notice keys Codex's one-shot prompts are hidden by (read off codex-cli 0.156.1). */
+const CODEX_HIDDEN_NOTICES = [
+  'hide_full_access_warning',
+  'hide_world_writable_warning',
+  'hide_rate_limit_model_nudge',
+  'hide_gpt5_1_migration_prompt',
+  'hide_gpt-5.1-codex-max_migration_prompt',
+];
+/** Codex's `mcp_servers.ferretry` table, as written out. */
+const codexToolsServer = (fy: string) => ({
+  command: fy,
+  args: ['mcp', 'serve'],
+  env_vars: ['FY_HOME', 'FY_URL', 'FY_SESSION_ID', 'FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY'],
+});
 /** The measured `-c notice={…}` table hiding Codex's one-shot notices. */
 const CODEX_NOTICE_ARGS = [
   '-c',
@@ -80,7 +99,7 @@ const CODEX_TOOL_ARGS = [
 ];
 
 const layerOf = (input: FixedLayerInput): FixedLayer => {
-  const result = fixedLayerFor(input);
+  const result = fixedLayerFor(input, REAL_KITS);
   if (!result.ok) throw new Error(result.refusal.message);
   return result.layer;
 };
@@ -116,13 +135,16 @@ const profileWith = (
 describe('fixedLayerFor — Claude', () => {
   it('should launch Auto mode explicitly, with no questions and the trust and onboarding keys', () => {
     // Act
-    const actual = fixedLayerFor({
-      harness: 'claude',
-      agentPermissions: 'auto',
-      cwd: CWD,
-      fyCommand: FY,
-      acceptsAutoPermissionMode: true,
-    });
+    const actual = fixedLayerFor(
+      {
+        harness: 'claude',
+        agentPermissions: 'auto',
+        cwd: CWD,
+        fyCommand: FY,
+        acceptsAutoPermissionMode: true,
+      },
+      REAL_KITS,
+    );
 
     // Assert
     should(actual).deepEqual({
@@ -193,7 +215,7 @@ describe('fixedLayerFor — Claude', () => {
         ],
         args: ['--permission-mode', 'auto', '--disallowed-tools=AskUserQuestion', ...CLAUDE_TOOL_ARGS],
         claudeSettingsOverlay: {
-          permissions: { defaultMode: 'auto' },
+          permissions: { defaultMode: 'auto', deny: CLAUDE_KILL_DENY },
           remoteControlAtStartup: false,
           skipAutoPermissionPrompt: true,
         },
@@ -225,7 +247,7 @@ describe('fixedLayerFor — Claude', () => {
     ]);
     // The overlay names the mode too: a flag-settings mode is what keeps the auto-default dialog away.
     should(actual.claudeSettingsOverlay).deepEqual({
-      permissions: { defaultMode: 'bypassPermissions' },
+      permissions: { defaultMode: 'bypassPermissions', deny: CLAUDE_KILL_DENY },
       remoteControlAtStartup: false,
       skipDangerousModePermissionPrompt: true,
     });
@@ -255,13 +277,16 @@ describe('fixedLayerFor — Claude', () => {
 
   it('should refuse Auto mode on a Claude that does not accept it, naming the fix (O4)', () => {
     // Act
-    const actual = fixedLayerFor({
-      harness: 'claude',
-      agentPermissions: 'auto',
-      cwd: CWD,
-      fyCommand: FY,
-      acceptsAutoPermissionMode: false,
-    });
+    const actual = fixedLayerFor(
+      {
+        harness: 'claude',
+        agentPermissions: 'auto',
+        cwd: CWD,
+        fyCommand: FY,
+        acceptsAutoPermissionMode: false,
+      },
+      REAL_KITS,
+    );
 
     // Assert
     should(actual.ok).be.false();
@@ -273,7 +298,7 @@ describe('fixedLayerFor — Claude', () => {
 });
 
 describe('fixedLayerFor — Codex', () => {
-  it('should map Auto mode to on-request in the workspace, with the measured trust table', () => {
+  it('should map Auto mode to on-request in the workspace, with the measured trust table (the folder trusted, each folder above it untrusted)', () => {
     // Act
     const actual = layerOf({ harness: 'codex', agentPermissions: 'auto', cwd: CWD, fyCommand: FY });
 
@@ -284,19 +309,20 @@ describe('fixedLayerFor — Codex', () => {
       '-c',
       'sandbox_mode="workspace-write"',
       '-c',
-      `projects={"${CWD}"={trust_level="trusted"}}`,
+      `projects={"${CWD}"={trust_level="trusted"},"/home/me"={trust_level="untrusted"},"/home"={trust_level="untrusted"}}`,
       '--no-alt-screen',
       ...CODEX_NOTICE_ARGS,
       ...CODEX_TOOL_ARGS,
     ]);
     // One inline table, quoting the one key that is not a bare TOML key: measured to load in codex-cli 0.156.1.
-    should(codexNoticeOverride()).equal(CODEX_NOTICE_ARGS[1]);
     should(actual.claudeJson).be.undefined();
     should(actual.claudeSettingsOverlay).be.undefined();
     should(actual.entries.map(entry => [entry.target, entry.key, entry.value])).deepEqual([
       ['settings', 'approval_policy', 'on-request'],
       ['settings', 'sandbox_mode', 'workspace-write'],
       ['settings', `projects."${CWD}".trust_level`, 'trusted'],
+      ['settings', 'projects."/home/me".trust_level', 'untrusted'],
+      ['settings', 'projects."/home".trust_level', 'untrusted'],
       ['launch', CODEX_NO_ALT_SCREEN_FLAG, true],
       ...CODEX_HIDDEN_NOTICES.map(key => [
         'settings',
@@ -320,18 +346,45 @@ describe('fixedLayerFor — Codex', () => {
       'sandbox_mode="danger-full-access"',
     ]);
   });
+
+  it('should forbid pkill and killall in a rules file, whatever the permission mode (E176)', () => {
+    // Act
+    const auto = layerOf({ harness: 'codex', agentPermissions: 'auto', cwd: CWD, fyCommand: FY });
+    const skip = layerOf({ harness: 'codex', agentPermissions: 'skip', cwd: CWD, fyCommand: FY });
+
+    // Assert — a prefix rule per command, forbidden outright; no hook, no argument
+    for (const layer of [auto, skip]) {
+      should(layer.codexRules).match(/prefix_rule\(pattern=\[.pkill.\], decision=.forbidden./);
+      should(layer.codexRules).match(/prefix_rule\(pattern=\[.killall.\], decision=.forbidden./);
+    }
+    should(skip.args.join(' ')).not.match(/pkill|killall/);
+  });
+
+  it('should keep the ban narrow: a plain kill <pid> is denied by neither harness (E176)', () => {
+    // Act
+    const claude = layerOf({
+      harness: 'claude',
+      agentPermissions: 'skip',
+      cwd: CWD,
+      fyCommand: FY,
+      acceptsAutoPermissionMode: false,
+    });
+    const codex = layerOf({ harness: 'codex', agentPermissions: 'skip', cwd: CWD, fyCommand: FY });
+
+    // Assert — exactly the two commands, and no rule that would also match `kill`
+    should(claude.claudeSettingsOverlay?.permissions).have.property('deny', ['Bash(pkill:*)', 'Bash(killall:*)']);
+    should(codex.codexRules?.match(/pattern=\[.(\w+).\]/g)?.map(rule => rule.replace(/\W+/g, ' ').trim())).deepEqual([
+      'pattern pkill',
+      'pattern killall',
+    ]);
+  });
 });
 
-describe('tomlString and codexTrustOverride', () => {
+describe('tomlString', () => {
   it('should escape quotes, backslashes and control characters', () => {
     // Assert
     should(tomlString('a"b\\c\nd\u007f')).equal('"a\\"b\\\\c\\u000ad\\u007f"');
     should(tomlString('/plain/ü')).equal('"/plain/ü"');
-  });
-
-  it('should write the trust override as an inline table, whatever the folder holds', () => {
-    // Assert
-    should(codexTrustOverride('/a "b"')).equal('projects={"/a \\"b\\""={trust_level="trusted"}}');
   });
 });
 
@@ -422,7 +475,7 @@ describe('applyFixedLayer', () => {
     should(actual.settings).containDeep({
       approval_policy: 'never',
       sandbox_mode: 'danger-full-access',
-      projects: { [CWD]: { trust_level: 'trusted' } },
+      projects: { [CWD]: { trust_level: 'trusted' }, '/home/me': { trust_level: 'untrusted' } },
     });
   });
 
@@ -634,9 +687,8 @@ describe('passive learning', () => {
 });
 
 describe('hypermedia teaching', () => {
-  it('should be a per-ferret system prompt section and teach every form with one fenced example', () => {
+  it('should be a per-ferret system prompt section of at most 20 lines naming every sigil, the part fences and the check', () => {
     // Arrange
-    const forms = ['mermaid', 'svg', 'html', 'chart', 'task, board (live tasks), map, image, video, audio, pdf'];
     const teaching = HYPERMEDIA_INSTRUCTION('zz');
 
     // Act
@@ -646,8 +698,40 @@ describe('hypermedia teaching', () => {
     should(FERRETRY_MCP_ENV_VARS).not.containEql(HYPERMEDIA_ENV);
     should(FERRET_SECTIONS('zz')[0]).deepEqual({ id: 'hypermedia', env: HYPERMEDIA_ENV, text: teaching });
     should(HYPERMEDIA_ENV).equal('FY_HYPERMEDIA');
-    for (const form of forms) should(lines.some(line => line.startsWith(`- ${form}:`))).be.true();
-    should(lines).containDeepOrdered(['```fy-render', 'type: mermaid', '---', '```']);
+    // r12 H6: the format is Durian's Markdown with rich parts, so the prompt is short and points at the guide.
+    should(lines.length).be.belowOrEqual(20);
+    // Every reference sigil (docs/reference-standard.md §2), written as plain text.
+    for (const sigil of [':agent', '@file', '&F12', '^A3', '/skill', '$skill', '%terminal:dev', '%browser:app'])
+      should(teaching).containEql(sigil);
+    // Only what the app draws today is taught: every Durian part r12 H4 landed (`teaching-examples.test.tsx` in the
+    // conversation plugin draws the guide's examples) and `:::human`.
+    for (const part of [
+      '```terminal',
+      '```filetree',
+      '```editor',
+      '```tierlist',
+      '```alignment',
+      '```mermaid',
+      '```animation',
+      '`3d`',
+      '@step',
+      ':::tabs',
+      ':::accordion',
+      ':::human',
+    ])
+      should(teaching).containEql(part);
+    // Durian's `chart` fence and the `codewalk` are held as code, so neither is taught as a part (the chart that draws is the
+    // fy-render one, which the prompt says in so many words).
+    should(teaching).not.containEql('```chart');
+    should(teaching).not.containEql('codewalk');
+    // Charts, pictures, media, maps and live tasks are one fence kind, every type named (a diagram is the mermaid part).
+    should(teaching).containEql('fy-render');
+    should(teaching).containEql('`type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`');
+    should(teaching).containEql('a part named chart is shown as code');
+    // The spec is one command away, and so is the check; both are named with the binary.
+    should(teaching).containEql('`zz render guide <part>`');
+    should(teaching).containEql('`zz render check <file|->`');
+    should(teaching).not.containEql('`fy ');
     should(teaching).containEql('anything not simple');
     // The owner's three asks: reach for it when teaching, keep it inline, and tell it interactively.
     should(teaching).startWith('Hypermedia: to teach, explain or compare anything not simple');
@@ -662,24 +746,29 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql(
       'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point.',
     );
-    // fy-render draws in chat, agenda tabs and tasks, so "chat only" no longer contradicts the agenda's tabs.
-    should(teaching).containEql('Renders in chat, agenda tabs, tasks; never in repo files, docs, commits, PRs.');
+    // fy-render draws in the chat and in that ferret's Queue panel (docs/fy-render.md "Where a block renders"): the
+    // agenda, tasks, the Board, PR text and the standalone All-queues page show the block as code, so the teaching
+    // names the Queue panel and must not promise any of the others.
+    should(teaching).containEql(
+      "Draws in chat and the ferret's Queue panel; agenda, tasks, Board, PRs, All queues show code; never in files, docs, commits.",
+    );
+    should(teaching).containEql('Queue panel');
     should(teaching).not.containEql('Chat only');
+    should(teaching).not.containEql('agenda tabs');
+    should(teaching).not.containEql('Renders in chat, agenda');
     // The theme is the reader's: a ferret never paints a chart or a diagram.
-    should(teaching).containEql('{kind: bar|line|area|pie|…, x: […], series: [{name, data}]}');
-    // Map, media and chart's full spec are one command away, named with the binary.
-    should(teaching).containEql('full spec: `zz render guide chart`');
-    should(teaching).containEql('- task, board (live tasks), map, image, video, audio, pdf: `zz render guide <type>`');
-    should(teaching).not.containEql('`fy ');
+    should(teaching).containEql('no colours');
     should(teaching).containEql('auto-themed: no %%{init}%% or colours');
     // A phone column is narrow: a ferret is taught to draw top-down with short labels.
     should(teaching).containEql('flowchart TB');
     should(teaching).containEql('top-down, short labels');
     should(teaching).not.containEql('flowchart LR');
-    // In every prompt, so it is capped: 1,970 with the top-down hint, then cut to ~1,500 by moving map, media and
-    // chart's full spec behind `render guide` to make room for the Board section. The explainer rule (&C48) was paid
-    // for by tightening the first lines and the mermaid, svg and html lines: 1,320 → 1,209; then the html line's theme-token rule (&B163).
+    // A reference is a token the reader's proof gate turns into a chip, never a link an agent writes.
+    should(teaching).containEql('plain text, never links');
+    // In every prompt, so it is capped: 1,209 before r12 H6; the sigils and the check took it to 1,362 with one part, and teaching every part that draws (with Mermaid's own `%% @step`) to 1,542, under the integration cap of 1,550.
     should(teaching.length).be.below(1_550);
+    // Mermaid's step marker is a comment line; a bare `@step` inside a mermaid fence is one frame, not a step.
+    should(teaching).containEql('mermaid: `%% @step <caption>`');
   });
 });
 
@@ -737,7 +826,7 @@ describe('the always-on instruction', () => {
 });
 
 describe('AGENDA_INSTRUCTION', () => {
-  it('should teach what an agenda is first: one channel, the three-part test, search-check-open, split', () => {
+  it('should teach what an agenda is first: one channel, the three-part test, search-check-open, read', () => {
     // Act
     const text = AGENDA_INSTRUCTION('zz');
 
@@ -747,7 +836,7 @@ describe('AGENDA_INSTRUCTION', () => {
     // Dependent things are always one agenda: splitting them would make the owner decide half a thing.
     should(text).containEql('dependent things always share.');
     should(text).containEql('Search, check, then open (`zz search`): none fits→open, else closest.');
-    should(text).containEql('`split` misfits, `merge` items that share.');
+    should(text).containEql('`ls`, `show <id>` read them.');
   });
 
   it('should teach the one command that opens one, cold-readable, with the shape of every kind', () => {
@@ -778,24 +867,33 @@ describe('AGENDA_INSTRUCTION', () => {
     should(text).containEql('Owner reply/answer rests it;');
     // The ferret's answer ON the item brings it back; an owner's question is answered there, its options open.
     should(text).containEql('`answer <id> "…"` returns it.');
-    should(text).containEql('`rest <id> --why …`=working.');
     // The owner (&C48): "make sure the chat ALWAYS update their asks, their body"; tabs hold any kind, and steps and
     // explainers stay in them.
     // And READ → EDIT (the owner: "we need to read to know what needs to be updated"): every part, the ask's too.
+    // A-29 (the owner on !A404): asks stack on the one item, EVERY open ask stays floated, answered Q&A goes to History.
+    should(text).containEql('Ask/answer stack on ONE item.');
+    // The owner's rule as 5.0 does it (PR 3179): every update rewrites the WHOLE item through one document.
     should(text).containEql(
-      "Every update: `show <id> --yaml` whole, rewrite all that's stale (premise, context, ask, options, kind, still-open, each tab), then `patch <id> --file f`; chat points there.",
+      'Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `patch <id> --file f` (stale→show).',
     );
-    should(text).containEql('Tabs hold any kind (to-dos, steps, explainers), one each, serial stays one, kept there.');
+    // A merge is a close with a reason plus a patch of the target.
+    should(text).containEql('Merge: `done <from> --reason "merged into ^A<to>"`, `patch <to> --file`.');
+    // ^A304: the owner's chat words go VERBATIM onto the item, in a tab (there is no `log` verb to copy them).
+    should(text).containEql("Owner's words VERBATIM in tab `Conversation`; chat links it.");
+    should(text).not.containEql("rewrite all that's stale");
+    should(text).containEql(
+      'Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first.',
+    );
+    should(text).containEql('Tabs by kind, serial stays one; steps/explainers stay.');
     should(text).not.containEql('(main)');
     should(text).not.containEql('--back');
-    should(text).containEql("Only you mark it `done` when nothing's left.");
+    should(text).containEql("Only you mark `done` when nothing's left.");
     // No item type (the owner: "now agenda doesn't have a "main" type any more"): the stage chain is not taught.
     should(text).not.containEql('Type:');
     should(text).not.containEql('`--stage`');
-    // All discussion about an agenda lands in it, the owner's words verbatim (^A304), copied by `log` (DoD 16).
-    should(text).containEql(
-      'Chat: `log <id> --reply|--rest` logs their words verbatim; link it; unsure→closest, say so.',
-    );
+    // Only verbs 5.0 has: the removed ones are not taught (`merge` is a recipe over `done` and `patch`, not a verb).
+    for (const gone of ['split', 'agenda merge', 'rest <id>', 'log <id>', 'agenda edit', '--why', 'done <id> --reason'])
+      should(text).not.containEql(gone);
   });
 
   it("should keep the owner's two standing rules word for word: one agenda for a bug batch, and an owner's question answered on its item", () => {
@@ -814,9 +912,10 @@ describe('AGENDA_INSTRUCTION', () => {
     // Act
     const text = AGENDA_INSTRUCTION('zz');
 
-    // The conversation verbs ship on this branch, inside the unchanged section and total budgets.
-    should(text).containEql('`log <id> --reply|--rest`');
-    should(text).containEql('`split` misfits, `merge` items that share');
+    // Only the verbs 5.0 has (packages/core/asks/cli/index.ts): `add`, `answer`, `show`, `ls`, `done`.
+    should(text).containEql('`answer <id> "…"`');
+    should(text).containEql('`done <from> --reason "merged into ^A<to>"`');
+    should(text).containEql('`patch <id> --file f`');
     should(text).not.containEql('Attention');
     should(text).not.containEql('`fy ');
     // The retired rules: an agenda now evolves into a tracker, and a reply no longer parks it.
@@ -836,7 +935,8 @@ describe('AGENDA_INSTRUCTION', () => {
     // and `--term X=meaning` unquoted (cap 1,300 → 1,320). Then 1,338: the owner's always-rewrite and tabs-hold-anything
     // rules (&C48), paid for in part by the stage chain and `--stage` (cap 1,320 → 1,340); then 1,352 for read → edit,
     // paid for in part by the stage chain; review then restored the open line's value placeholders, so a copied command
-    // runs (1,380, cap 1,390).
+    // runs (1,380, cap 1,390). D3 taught `patch` (the rewrite-the-whole-item rule, the merge recipe, the owner's words in a
+    // tab): 1,386, paid for by dropping "chat points there", "answered", ", with answer", "the topic's" and "re-show" (review put "serial stays one" back; "unsure→closest, say so" lives in docs/agenda.md).
     should(AGENDA_INSTRUCTION('fy').length).be.below(1_390);
   });
 
@@ -954,6 +1054,12 @@ describe('launchInstructions', () => {
           chars: SET_UP_FERRETRY_INSTRUCTION(binary).length,
           digest: instructionDigest(SET_UP_FERRETRY_INSTRUCTION(binary)),
         },
+        // Never left out: the stealth variable is not set here, so it says the off words.
+        {
+          id: 'browser',
+          chars: BROWSER_INSTRUCTION.off.length,
+          digest: instructionDigest(BROWSER_INSTRUCTION.off),
+        },
         {
           id: 'hypermedia',
           chars: HYPERMEDIA_INSTRUCTION(binary).length,
@@ -984,7 +1090,7 @@ describe('launchInstructions', () => {
     should(pack?.chars).equal(PACK_INSTRUCTION('fy').length + 1 + line.length);
     should(pack?.digest).equal(instructionDigest(`${PACK_INSTRUCTION('fy')}\n${line}`));
     should(pack?.digest).not.equal(instructionDigest(PACK_INSTRUCTION('fy')));
-    should(off.sections.map(section => section.id)).deepEqual(['tools', 'settings']);
+    should(off.sections.map(section => section.id)).deepEqual(['tools', 'settings', 'browser']);
   });
 
   it.each([
@@ -1012,7 +1118,7 @@ describe('launchInstructions', () => {
     const launched = launchInstructions('fy', env);
 
     // Assert
-    should(launched.sections.map(section => section.id)).deepEqual(['tools', 'settings']);
+    should(launched.sections.map(section => section.id)).deepEqual(['tools', 'settings', 'browser']);
     should(launched.mode).equal('auto');
     should(launched.questions).be.false();
   });
@@ -1033,7 +1139,14 @@ describe('launchInstructions', () => {
     should(off.sections.map(section => section.id)).not.containEql('agenda');
     should(zero.sections.map(section => section.id)).not.containEql('agenda');
     should(yes.sections.map(section => section.id)).not.containEql('agenda');
-    should(on.sections.map(section => section.id)).deepEqual(['tools', 'settings', 'hypermedia', 'pack', 'agenda']);
+    should(on.sections.map(section => section.id)).deepEqual([
+      'tools',
+      'settings',
+      'browser',
+      'hypermedia',
+      'pack',
+      'agenda',
+    ]);
     // A per-ferret section carries a size and a fingerprint, so a changed word is told from a changed switch.
     should(on.sections.find(section => section.id === 'agenda')).deepEqual({
       id: 'agenda',
@@ -1053,12 +1166,12 @@ describe('launchInstructions', () => {
 });
 
 describe('SUB_FERRET_INSTRUCTION', () => {
-  it("should take the place of a lead's notify, board and agenda rules with two short lines that name the real verbs", () => {
+  it("should take the place of a lead's notify and agenda rules with one short line that names the real verbs", () => {
     // Act
     const text = SUB_FERRET_INSTRUCTION('zz');
 
     // Assert
-    should(text.split('\n')).have.length(2);
+    should(text.split('\n')).have.length(1);
     should(text).containEql('`zz send <lead-callsign> "<message>"`');
     should(text).containEql('Never raise agenda items or notify the owner;');
     should(text).containEql(
@@ -1066,30 +1179,20 @@ describe('SUB_FERRET_INSTRUCTION', () => {
     );
     should(text).containEql('batched a minute');
     should(text).containEql('Only a password, code or approval the daemon asks for reaches the owner from you.');
-    should(text).containEql('Link your PR `zz task link <id> --pr <url>` (or `--branch`)');
-    should(text).containEql('`zz task note`');
     should(text).containEql(
       'message your lead (`zz send <lead-callsign> "<message>"`) only for a result, a blocker or a decision it must make.',
     );
-    // The owner (&C48): "sub-ferrets and ferrets should update them!" — the one task edit a sub-ferret may make.
-    should(text).containEql(
-      'With a task: each step, `zz task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `zz task patch <id> --file f`; `zz task note` adds history.',
-    );
-    // The holder writes its own How to test now, so its report no longer carries the steps.
-    should(text).not.containEql('Your final report says how the owner tests it.');
-    should(text).containEql(
-      "it moves itself (start, PR, merge, `zz signal done`). Lead's task? `zz task claim <id>`, don't ask. No task? Make none.",
-    );
+    // The work switch (Board, Agenda, Loops) can be off: no task verb here. A helper's task lines are Board's own
+    // instruction (plugins/board/instructions/board-helper.md), given only while Board is on.
+    should(text).not.match(/task/iu);
     should(text).not.containEql('agenda add');
-    should(text).not.containEql('task move');
     should(text).not.match(/card/i);
   });
 
   it('should add the sub-ferret lines to the base prompt a lead gets alone', () => {
     // Assert
     should(leadInstruction('fy')).equal(AGENT_BASE_INSTRUCTION('fy'));
-    // 759 → 840 for the task-status line (&C48, cap 760 → 880).
-    should(SUB_FERRET_INSTRUCTION('fy').length).be.below(880);
+    should(SUB_FERRET_INSTRUCTION('fy').length).be.below(760);
   });
 
   it('should keep the agenda section out of a sub-ferret launch record, whatever FY_AGENDA says', () => {
@@ -1101,7 +1204,13 @@ describe('SUB_FERRET_INSTRUCTION', () => {
     });
 
     // Assert
-    should(launched.sections.map(section => section.id)).deepEqual(['tools', 'settings', 'sub-ferret', 'pack']);
+    should(launched.sections.map(section => section.id)).deepEqual([
+      'tools',
+      'settings',
+      'sub-ferret',
+      'browser',
+      'pack',
+    ]);
     should(launched.sections.find(section => section.id === 'sub-ferret')?.chars).equal(
       SUB_FERRET_INSTRUCTION('zz').length,
     );
@@ -1114,16 +1223,57 @@ describe('SUB_FERRET_INSTRUCTION', () => {
     should(launchInstructions('zz', { [SUB_FERRET_ENV]: '0', [AGENDA_ENV]: '1' }).sections.map(s => s.id)).deepEqual([
       'tools',
       'settings',
+      'browser',
       'agenda',
     ]);
   });
 });
 
-describe('the exact words of the Sub-ferret rules (snapshots)', () => {
-  it('should say exactly this for the Sub-ferret task line', () => {
-    should(SUB_FERRET_INSTRUCTION('fy').split('\n')[1]).equal(
-      "With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds history. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge, `fy signal done`). Lead's task? `fy task claim <id>`, don't ask. No task? Make none.",
+describe('the browser section follows FY_BROWSER_STEALTH', () => {
+  it("should say today's words exactly while stealth is off, missing or anything but 1", () => {
+    // Assert — the frozen words: a change here is a change to every ferret that has stealth off.
+    should(BROWSER_INSTRUCTION.off).equal('Never solve captchas, spoof a browser or identity.');
+    for (const env of [
+      {} as Record<string, string>,
+      { [BROWSER_STEALTH_ENV]: '0' },
+      { [BROWSER_STEALTH_ENV]: 'yes' },
+      { [BROWSER_STEALTH_ENV]: '' },
+    ])
+      should(launchInstructions('fy', env).sections.find(s => s.id === 'browser')).deepEqual({
+        id: 'browser',
+        chars: BROWSER_INSTRUCTION.off.length,
+        digest: instructionDigest(BROWSER_INSTRUCTION.off),
+      });
+  });
+
+  it('should say the new words, with a different digest, while stealth is 1, so a running ferret is marked outdated', () => {
+    // Act
+    const off = launchInstructions('fy', { [BROWSER_STEALTH_ENV]: '0' }).sections.find(s => s.id === 'browser');
+    const on = launchInstructions('fy', { [BROWSER_STEALTH_ENV]: '1' }).sections.find(s => s.id === 'browser');
+
+    // Assert
+    should(on).deepEqual({
+      id: 'browser',
+      chars: BROWSER_INSTRUCTION.on.length,
+      digest: instructionDigest(BROWSER_INSTRUCTION.on),
+    });
+    should(on?.digest).not.equal(off?.digest);
+    // The always-on text did not move with the switch.
+    should(launchInstructions('fy', {}).sections.filter(s => s.id !== 'browser')).deepEqual(
+      launchInstructions('fy', { [BROWSER_STEALTH_ENV]: '1' }).sections.filter(s => s.id !== 'browser'),
     );
+  });
+
+  it('should keep "never create passkeys" and "never spend money unattended" always on, and "never solve" only while off', () => {
+    should(AGENT_TOOLS_INSTRUCTION).containEql('Never create passkeys or spend money unattended.');
+    should(AGENT_TOOLS_INSTRUCTION).not.containEql('solve captchas');
+    should(BROWSER_INSTRUCTION.off).containEql('Never solve captchas');
+    should(BROWSER_INSTRUCTION.off).containEql('spoof a browser or identity');
+    should(BROWSER_INSTRUCTION.on).equal(
+      "On the owner's identities the browser passes bot checks and solves token checks (Turnstile, reCAPTCHA, hCaptcha) itself. You may try a simple picture puzzle shown in the page yourself; never use outside tools or services to solve or bypass a check, and never change the browser's identity. If a check stays, ask the owner (browser_ask_owner).",
+    );
+    should(BROWSER_INSTRUCTION.on).not.containEql('never solve a captcha');
+    should(BROWSER_INSTRUCTION.on).containEql('browser_ask_owner');
   });
 });
 
@@ -1140,7 +1290,6 @@ describe('the words every injected prompt uses for a piece of work', () => {
 
     // Assert — a person reads "task" (the glossary word); an input form is "an input", never "an input task".
     for (const prompt of prompts) should(prompt).not.match(/\bcards?\b/i);
-    should(SUB_FERRET_INSTRUCTION('fy')).containEql('`fy task claim <id>`');
     should(AGENT_BASE_INSTRUCTION('fy')).containEql('types each value in an input');
     should(AGENT_BASE_INSTRUCTION('fy')).not.containEql('input task');
   });

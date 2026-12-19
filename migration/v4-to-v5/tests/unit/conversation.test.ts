@@ -246,7 +246,7 @@ console.log(JSON.stringify({ text }));
     expect(JSON.parse(out)).toEqual({ text: '# FAKE assigned task\n' });
   });
 
-  test('writes the chat draft and agenda reply drafts (same ask ids) through the v5 snapshot schema', async () => {
+  test('writes the chat draft through the v5 snapshot schema and carries no agenda reply drafts', async () => {
     await f.session('f1');
     await f.put('state/shared-drafts/f1.json', draft('f1'));
     await f.put('state/shared-drafts/f1.items/A3.json', draft('f1', { slot: 'A3' }));
@@ -255,16 +255,18 @@ console.log(JSON.stringify({ text }));
 
     const document = DraftsDocumentSchema.parse(JSON.parse(await readFile(join(f.to, v5DraftsFile('f1')), 'utf8')));
     expect(v5DraftsFile('f1')).toBe('state/conversation/f1/drafts');
-    expect(Object.keys(document.items)).toEqual(['A3']);
-    expect(document.items.A3).toMatchObject({ v: 1, ferret: 'f1', slot: 'A3', text: 'FAKE draft text' });
-    expect(document.items.A3).not.toHaveProperty('sessionId');
+    // v5 reuses ask ids from A1, so a v4 reply draft would open on an unrelated new ask: none is carried.
+    expect(document.items).toEqual({});
     expect(DraftSnapshotSchema.parse(document.chat)).toEqual(document.chat!);
     expect(document.chat).toMatchObject({ v: 1, ferret: 'f1', generation: 'g1', rev: 3, text: 'FAKE draft text' });
     expect(document.chat).not.toHaveProperty('sessionId');
     expect(document.chat).not.toHaveProperty('slot');
     expect((await stat(join(f.to, v5DraftsFile('f1')))).mode & 0o777).toBe(0o600);
     expect(report.kept).toContainEqual({ what: 'chat drafts', count: 1 });
-    expect(report.kept).toContainEqual({ what: 'agenda reply drafts', count: 1 });
+    expect(report.kept.some(item => item.what === 'agenda reply drafts')).toBe(false);
+    expect(conversationStep.notCarried.map(item => item.what)).toContain(
+      'agenda reply drafts (state/shared-drafts/<sid>.items/)',
+    );
     expect(report.note).toContain('1 orphan draft(s) omitted');
     expect(await exists(v5DraftsFile('gone'))).toBe(false);
   });

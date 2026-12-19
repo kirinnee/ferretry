@@ -63,3 +63,13 @@ describe('what the device remembers of the stepper', () => {
     expect(readStepperMemory(undefined, 'd1')).toBeUndefined();
   });
 });
+
+describe('a skipped stepper is remembered', () => {
+  it('round-trips `skipped`, and reads an older entry (without it) as not skipped', () => {
+    const store = memoryStore();
+    writeStepperMemory(store, 'd1', { facts: FACTS, dismissed: false, seenOpen: true, skipped: true });
+    expect(readStepperMemory(store, 'd1')?.skipped).toBe(true);
+    writeStepperMemory(store, 'd2', { facts: FACTS, dismissed: false, seenOpen: true });
+    expect(readStepperMemory(store, 'd2')?.skipped).toBeUndefined();
+  });
+});

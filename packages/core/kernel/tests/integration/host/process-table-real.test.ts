@@ -28,13 +28,32 @@ function sleeper(marker: string) {
   return child;
 }
 
+/**
+ * A fresh child's `/proc/<pid>/{cmdline,environ}` read empty until its `exec` has replaced the image, so a read right
+ * after `Bun.spawn` can race it on a loaded box (CI run 48298861982 saw `commandLine` answer `undefined`). The
+ * adapter's answer is right — an unreadable process is "leave it running" — so the test asks again until the child
+ * is the `sleep` it started, and fails with the last answer if it never is.
+ */
+async function settled<T>(ask: () => Promise<T>, ready: (answer: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 10_000;
+  let answer = await ask();
+  while (!ready(answer) && Date.now() < deadline) {
+    await Bun.sleep(10);
+    answer = await ask();
+  }
+  return answer;
+}
+
 describe.skipIf(!linux)('the process table on the real /proc', () => {
   const table = () => hostProcessTable({ platform: 'linux', uid, self: process.pid, parent: process.ppid });
 
   test('the command line of a process of this user is read from /proc, and its owner is proved by stat', async () => {
     const child = sleeper('FY_TABLE_TEST_A');
 
-    const line = await table().commandLine(child.pid);
+    const line = await settled(
+      async () => await table().commandLine(child.pid),
+      answer => answer?.includes('sleep') === true,
+    );
 
     expect(line).toContain('sleep');
     expect(line).toContain('30');
@@ -47,7 +66,10 @@ describe.skipIf(!linux)('the process table on the real /proc', () => {
   test('the processes whose environment holds an entry are found, and this one’s is among them', async () => {
     const child = sleeper('FY_TABLE_TEST_B');
 
-    const users = await table().withEnvironment(['FY_TABLE_TEST_B=yes']);
+    const users = await settled(
+      async () => await table().withEnvironment(['FY_TABLE_TEST_B=yes']),
+      answer => answer?.includes(child.pid) === true,
+    );
 
     expect(users).toContain(child.pid);
     expect(users).not.toContain(process.pid);
@@ -115,7 +137,10 @@ describe.skipIf(Bun.which('ps') === null)('the process table asked of the real p
   test('a process of this user has its command line from ps, with its uid proved', async () => {
     const child = sleeper('FY_TABLE_TEST_D');
 
-    const line = await table().commandLine(child.pid);
+    const line = await settled(
+      async () => await table().commandLine(child.pid),
+      answer => answer?.includes('sleep') === true,
+    );
 
     expect(line).toContain('sleep');
   });

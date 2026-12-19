@@ -1,0 +1,9 @@
+{
+  "name": "ferretry-dsh-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The exact dsh release Ferretry installs, with every dependency pinned by package-lock.json (npm ci checks each tarball's sha512).",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.5"
+  }
+}

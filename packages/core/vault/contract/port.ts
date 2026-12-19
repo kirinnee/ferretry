@@ -61,6 +61,24 @@ export interface SecureCopyCommandOutcome {
 export type PutNewOutcome = 'stored' | 'exists';
 
 /**
+ * THE ONE GETTER (docs/secrets.md › The one exception), and so NOT a member of {@link VaultApi}: a type that every caller
+ * holds cannot carry a getter. Only MCP and the ChatGPT sign-in may declare `permissions.revealMinted` (the kernel's boot
+ * refuses any other plugin that does) and are handed it; it reads {@link mintedValueOf} to find out. It answers the current value of
+ * a secret the Vault's mint ledger says THIS caller filed (`put` / `putNew`), or `undefined` for a name not held, an
+ * owner's value, another plugin's and a value written since by anybody else. It adds nothing the caller did not already
+ * hold when it minted the value. A store that cannot be read raises.
+ */
+export interface MintedValueReader {
+  mintedValue(name: SecretName): Promise<string | undefined>;
+}
+
+/** The getter, for the one plugin the Vault handed it; `undefined` for every other caller. */
+export const mintedValueOf = (api: VaultApi): MintedValueReader | undefined =>
+  typeof (api as Partial<MintedValueReader>).mintedValue === 'function'
+    ? (api as VaultApi & MintedValueReader)
+    : undefined;
+
+/**
  * The Vault port (§2.2, §3.7): secrets by NAME only. There is no getter, and none may be added (it would delete the
  * feature): `run` executes a command with the values in that child's environment and returns masked output;
  * `authorizeFetch` places ONE named secret on ONE request to an allowlisted host and returns only what came back.
@@ -69,6 +87,12 @@ export interface VaultApi {
   names(): Promise<readonly SecretSummary[]>;
   /** Whether a secret of this name is held. Never its value. */
   has(name: SecretName): Promise<boolean>;
+  /**
+   * Presence only for Relocate's target preflight. Handed to Relocate alone: a name must be referenced by this
+   * runtime, as Runtimes answers afresh inside the Vault. Unrelated and missing names both answer false.
+   * This grants no listing, use, value, length or digest, and does not widen `has` or `names` for any caller.
+   */
+  hasForRuntime?(runtime: string, name: SecretName): Promise<boolean>;
   /** A value in; person-only at the route. */
   put(name: SecretName, value: string): Promise<void>;
   remove(name: SecretName): Promise<boolean>;
@@ -119,7 +143,11 @@ export interface VaultApi {
   childEnvironment(
     ferret: FerretId,
     env: Readonly<Record<string, string>>,
-  ): Promise<Result<ChildEnvironment, { readonly unknown: readonly SecretName[] }>>;
+    /** Refuse an Anthropic subscription credential for this launch; enforced INSIDE the sealed use path on all resolved variable values. */
+    refuseSubscriptionLogin?: boolean,
+  ): Promise<
+    Result<ChildEnvironment, { readonly unknown: readonly SecretName[]; readonly code?: 'subscription_login' }>
+  >;
   /**
    * {@link childEnvironment} for ONE command started for `runtime`: besides what the caller may use, the secrets that
    * runtime's profile references (`ProfileSecrets`, Runtimes' answer) are allowed, for this call only; nothing is kept,
@@ -146,6 +174,13 @@ export interface VaultApi {
    * it (any other plugin could only cancel cards with it). Additive: absent, a waiting paste is refused when it is allowed.
    */
   pageTakenOver?(ferret: FerretId, keys: readonly string[]): Promise<void>;
+  /**
+   * WHICH PAGE A BROWSER IDENTITY IS ON, told by Browsers (W-124 U6): the identity's key, the top frame's host, the hosts it
+   * passed through and whether its address moved; keys, hosts and a time, never a path, a value or a page's text. It is
+   * handed on to whichever service provides `input.saved` (Accounts), which learns which identity a sign-in lives in.
+   * Browsers alone is handed it. Additive: absent, nothing is told. Never throws: a report nobody takes is dropped.
+   */
+  pageNoticed?(report: unknown): Promise<void>;
   /**
    * A page script is about to run, anywhere on the machine (today's `RuleSignInGrants.running`): until the returned
    * call, every page card counts as scripted. Memory only: a restart ends every script.

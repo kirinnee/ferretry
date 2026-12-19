@@ -1,10 +1,11 @@
 import { unarmedHostFacts } from '../../support/daemon/host-facts.ts';
-import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import type { LimitsFile } from '@ferretry/core-ferrets/contract';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import * as hostFacts from '../../../daemon/adapters/cgroups/host-facts.ts';
+import { ProcCgroupPlacements } from '../../../daemon/adapters/cgroups/proc-placements.ts';
 import { SpawnCgroupCommands } from '../../../daemon/adapters/cgroups/spawn-cgroup-commands.ts';
 import { buildTerminals } from '../../../daemon/index.ts';
 import { CgroupLaunchPlanner, EnforcementRuntime, FleetMemoryWatcher } from '../../../daemon/lib/cgroups/index.ts';
@@ -12,9 +13,23 @@ import { GIBIBYTE, LimitsViewSchema } from '../../../daemon/lib/protocol/limits.
 import manifest from '../../../manifest.ts';
 import { ALL_ON, fakeFerrets, fakeVault, FERRET, ScriptedTmux } from '../../support/daemon/half.ts';
 
-afterEach(() => mock.restore());
+// The daemon names the user manager's bus to `busctl` from its own environment, which a CI runner may not have.
+const BUS = process.env.DBUS_SESSION_BUS_ADDRESS;
+beforeEach(() => {
+  process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/run/user/1000/bus';
+});
+afterEach(() => {
+  mock.restore();
+  if (BUS === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+  else process.env.DBUS_SESSION_BUS_ADDRESS = BUS;
+});
 
-async function subject(effectiveLimits?: () => Promise<LimitsFile>, platform = 'linux') {
+async function subject(
+  effectiveLimits?: () => Promise<LimitsFile>,
+  platform = 'linux',
+  tmuxAnswer?: ConstructorParameters<typeof ScriptedTmux>[0],
+  ownCgroup?: string,
+) {
   spyOn(hostFacts, 'hostCgroupFacts').mockResolvedValue({
     platform,
     unifiedHierarchy: platform === 'linux',
@@ -23,14 +38,16 @@ async function subject(effectiveLimits?: () => Promise<LimitsFile>, platform = '
     memoryCeilingBytes: 8 * GIBIBYTE,
     ceilingSource: 'fixture',
     swapBytes: 0,
+    ...(ownCgroup === undefined ? {} : { ownCgroup }),
   });
   const commands: { program: string; args: readonly string[] }[] = [];
-  const tmux = new ScriptedTmux();
+  const tmux = new ScriptedTmux(tmuxAnswer);
   let caller: 'ferret' | 'owner' = 'ferret';
   const ferrets = fakeFerrets();
   if (effectiveLimits !== undefined) ferrets.effectiveLimits = effectiveLimits;
   const plugin = implementDaemon(manifest, {
-    build: ctx => buildTerminals(ctx, { tmux, socketPath: '/fixture/state/terminals/tmux.sock' }),
+    build: ctx =>
+      buildTerminals(ctx, { realPath: async path => path, tmux, socketPath: '/fixture/state/terminals/tmux.sock' }),
   });
   const host = await testHost({
     hostFacts: unarmedHostFacts,
@@ -161,6 +178,88 @@ describe('production Terminals resource composition', () => {
     expect(execute.mock.calls.some(([args]) => args.includes(`MemoryHigh=${GIBIBYTE / 8}`))).toBe(true);
     expect(execute.mock.calls.some(([args]) => args.includes(`MemoryMax=${GIBIBYTE / 4}`))).toBe(true);
     await host.stop();
+  });
+
+  it('moves the terminal server into a scope of its own on its tick, once, whatever the limits say', async () => {
+    const daemon = '/user.slice/user-1000.slice/user@1000.service/app.slice/fyd.service';
+    const placement = spyOn(ProcCgroupPlacements.prototype, 'placement').mockResolvedValue(`0::${daemon}\n`);
+    const execute = spyOn(SpawnCgroupCommands.prototype, 'execute').mockResolvedValue({
+      code: 0,
+      stdout: 'o "/job/1"\n',
+      stderr: '',
+    });
+    const { host, tmux } = await subject(
+      undefined,
+      'linux',
+      args => (args[0] === 'display-message' && args[2] === '#{pid}' ? { stdout: '4242\n' } : {}),
+      daemon,
+    );
+
+    await host.runJob('tmux-server-placement');
+    await host.runJob('tmux-server-placement');
+
+    expect(placement.mock.calls[0]?.[0]).toBe(4242);
+    const asked = execute.mock.calls.map(([argv]) => argv).filter(argv => argv.includes('StartTransientUnit'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('4242');
+    expect(tmux.calls.some(call => call[0] === 'display-message' && call[2] === '#{pid}')).toBe(true);
+    await host.stop();
+  });
+
+  it('moves the terminal server into its own scope BEFORE the command that makes the first pane runs', async () => {
+    // Arrange: the server reads as the daemon's until the manager has run the move, then as the scope's (FT-15a).
+    const daemon = '/user.slice/user-1000.slice/user@1000.service/app.slice/fyd.service';
+    const moved = '/user.slice/user-1000.slice/user@1000.service/app.slice/x-tmux-1.scope';
+    const events: string[] = [];
+    let at = daemon;
+    spyOn(ProcCgroupPlacements.prototype, 'placement').mockImplementation(async () => `0::${at}\n`);
+    spyOn(SpawnCgroupCommands.prototype, 'execute').mockImplementation(async argv => {
+      if (argv.includes('StartTransientUnit')) {
+        events.push(`move ${argv.slice(0, 2).join(' ')}`);
+        at = moved;
+      }
+      return { code: 0, stdout: 'o "/job/1"\n', stderr: '' };
+    });
+    const { host, tmux } = await subject(
+      async () => ({ enabled: false }),
+      'linux',
+      args => {
+        if (args[0] === 'display-message') return { stdout: '4242\n' };
+        if (args[0] === 'new-session') events.push('new-session');
+        return {};
+      },
+      daemon,
+    );
+
+    // Act
+    const result = await host.tool('terminal_open', { name: 'dev' });
+
+    // Assert
+    expect(result.isError).not.toBe(true);
+    expect(events).toEqual(['move busctl --address=unix:path=/run/user/1000/bus', 'new-session']);
+    expect(tmux.calls.some(call => call[0] === 'new-session')).toBe(true);
+    await host.stop();
+  });
+
+  it('asks nothing of a user manager where there is none to ask, and asks again after a refusal', async () => {
+    const execute = spyOn(SpawnCgroupCommands.prototype, 'execute').mockResolvedValue({
+      code: 1,
+      stdout: '',
+      stderr: 'refused',
+    });
+    spyOn(ProcCgroupPlacements.prototype, 'placement').mockResolvedValue('0::/fyd.service\n');
+    const pid = (args: readonly string[]) => (args[2] === '#{pid}' ? { stdout: '4242\n' } : {});
+    const mac = await subject(undefined, 'darwin', pid);
+    const unplaced = await subject(undefined, 'linux', pid);
+    const refused = await subject(undefined, 'linux', pid, '/fyd.service');
+
+    await mac.host.runJob('tmux-server-placement');
+    await unplaced.host.runJob('tmux-server-placement');
+    expect(execute.mock.calls.some(([argv]) => argv.includes('StartTransientUnit'))).toBe(false);
+    await refused.host.runJob('tmux-server-placement');
+    await refused.host.runJob('tmux-server-placement');
+    expect(execute.mock.calls.filter(([argv]) => argv.includes('StartTransientUnit'))).toHaveLength(2);
+    await Promise.all([mac.host.stop(), unplaced.host.stop(), refused.host.stop()]);
   });
 
   it('passes the effective memory caps to the macOS memory watcher on each tick', async () => {

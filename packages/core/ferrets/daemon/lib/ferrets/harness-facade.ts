@@ -11,6 +11,7 @@ import {
   type PickerKey,
   type HarnessDeliveryFailure,
   type HarnessFile,
+  type Harness,
   type HarnessForm,
   type HarnessInterrupted,
   type HarnessQueueOptions,
@@ -26,11 +27,20 @@ import {
   type RunnerHeldAt,
   type RunnerLook,
   type RunnerPaneObservation,
+  type RunnerReplyPane,
+  type RunnerRequestAnswer,
+  type RunnerRequestOutcome,
   type TranscriptReader,
 } from '../../../contract/index.ts';
 import { isFileBackedQueue, queuedMessageInstruction } from '../protocol/turn-handoff.ts';
 import type { FerretRegistry } from '../registry/registry.ts';
 import type { FerretsPorts } from './service.ts';
+
+/** The optional Auto check is a fact of the installed harness member, never a list of harness names. */
+export function harnessFacts(harness: Harness | undefined): Harness['facts'] | undefined {
+  if (harness === undefined) return undefined;
+  return harness.autoLaunchRefusal === undefined ? harness.facts : { ...harness.facts, checksAutoLaunch: true };
+}
 
 /**
  * What the harness facade takes from Ferrets, handed in whole so it holds no state of its own and reaches no global:
@@ -54,7 +64,22 @@ export interface HarnessFacadeDeps {
  */
 function midTurn(look: RunnerLook | undefined): boolean {
   if (look === undefined) return false;
-  return look.working && !look.atPrompt && !look.permission && look.prompt === undefined && look.dialog === undefined;
+  return (
+    look.working &&
+    !look.atPrompt &&
+    !look.permission &&
+    look.prompt === undefined &&
+    (look.dialog === undefined || loginEndedDialog(look.dialog))
+  );
+}
+
+/**
+ * A `login-ended` dialog is only a HINT (Logins' own file read decides): a harness whose reader cannot read its whole
+ * screen (kiro, agy) keeps showing it after the person signed in again while the ferret works, so it never makes a
+ * working look "not busy". It is the same kind `isLoginEndedHint` names, read off the look's plain data.
+ */
+function loginEndedDialog(dialog: RunnerLook['dialog']): boolean {
+  return typeof dialog === 'object' && dialog !== null && !Array.isArray(dialog) && dialog.kind === 'login-ended';
 }
 
 /**
@@ -96,7 +121,7 @@ export async function openHarness(
    */
   const pane = (): Result<{ readonly handle: RunnerHandle; readonly runner: Runner }, HarnessRefusal> => {
     const handle = registry.get(ferret)?.handle as RunnerHandle | undefined;
-    const runner = ports.runner();
+    const runner = ports.runner(ferret);
     if (handle === undefined) return err({ refused: 'no_pane' });
     if (runner === undefined) return err({ refused: 'plugin_unavailable' });
     return ok({ handle, runner });
@@ -149,6 +174,7 @@ export async function openHarness(
   };
   const attachmentsFolder = ports.session?.attachmentsFolder?.bind(ports.session);
   const attach = ports.session?.attach?.bind(ports.session);
+  const media = ports.session?.media?.bind(ports.session);
   return {
     deliver: async (delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>> => {
       const found = pane();
@@ -218,7 +244,7 @@ export async function openHarness(
       if (queued.ok) ports.delivered?.(ferret);
       return queued;
     },
-    interrupt: async (): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
+    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -231,7 +257,17 @@ export async function openHarness(
       const whenIdle = record?.mode === 'interactive' && stop.safeWhenIdle;
       try {
         // As `deliver`: the runner acts on this pane for its one keystroke, so it is NOT wrapped in a second act here.
-        return ok(await stopTurn(handle, { key: stop.key, whenIdle }, ferret));
+        return ok(
+          await stopTurn(
+            handle,
+            {
+              key: stop.key,
+              whenIdle,
+              ...(options?.refuseOverPrompt === true ? { refuseOverPrompt: true as const } : {}),
+            },
+            ferret,
+          ),
+        );
       } catch (error) {
         const failure = runnerDeliveryFailure(error);
         if (failure?.kind === 'held') return err({ refused: failure.code });
@@ -311,6 +347,16 @@ export async function openHarness(
             );
           },
         }),
+    // The same file write into THIS ferret's own `media/` folder (`FY_MEDIA_DIR`): the answer is each name as
+    // `src: media:<name>` takes it.
+    ...(media === undefined
+      ? {}
+      : {
+          deliverMedia: async (files: readonly HarnessFile[]): Promise<readonly string[]> => {
+            await media(ferret, files);
+            return files.map(file => file.name);
+          },
+        }),
     // ── the structured-question acts (additive). The writes are the runner's own guarded ones (not wrapped in a second
     // act here, for the reason `deliver` is not); the reads write nothing. No answer carries pane text but `capture`'s.
     askedQuestion: async (): Promise<AskedQuestionFile | undefined> => {
@@ -322,6 +368,16 @@ export async function openHarness(
       const harness = record === undefined ? undefined : ports.harness(record.harness);
       const stamp = await harness?.transcriptStamp?.(ferret).catch(() => undefined);
       return { ...asked, ...(stamp === undefined ? {} : { transcript: stamp.file }) };
+    },
+    answerRequest: async (
+      requestId: string,
+      answer: RunnerRequestAnswer,
+    ): Promise<Result<RunnerRequestOutcome | 'unsupported', HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      if (runner.answerRequest === undefined) return ok('unsupported');
+      return ok(await runner.answerRequest(handle, requestId, answer, ferret));
     },
     form: {
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {
@@ -358,6 +414,15 @@ export async function openHarness(
         return await written(async () => await paste(handle, text, ferret));
       },
     } satisfies HarnessForm,
+    replyPane: async (): Promise<Result<RunnerReplyPane, HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      const capture = runner.replyPane?.bind(runner);
+      if (capture === undefined) return err({ refused: 'plugin_unavailable' });
+      const seen = await capture(handle, ferret).catch(() => undefined);
+      return seen === undefined ? err({ refused: 'no_pane' }) : ok(seen);
+    },
     // Bound to the ferret this seam was opened for: there is no target to name, so it cannot read another ferret's.
     transcript: {
       read: async (after, limit) => await reader().read(ferret, after, limit),

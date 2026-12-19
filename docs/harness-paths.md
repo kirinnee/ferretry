@@ -5,6 +5,13 @@ the host it is running on, what an operator may say about that, and what it repo
 
 It is about **where the harnesses are**, and — since the wrapper pins the answer — **which one a session runs**. A start still resolves an account to the **absolute wrapper path the fleet manifest publishes** and launches that, never a harness command. See [CLAUDE.md](../CLAUDE.md) for why that rule exists. What changed is the last step: the wrapper itself no longer runs the harness by name (see "Which one a session runs" below).
 
+> **5.0 status (docs lag the code).** The 5.0 code reads the harness program from `binary` and `searchPaths` in
+> `config/harness-claude-code.yaml` and `config/harness-codex.yaml` (`packages/plugins/claude-code/contract/index.ts`,
+> and Codex's beside it); any change to either is held for the owner. The `harness` block in `config/daemon.json` and the
+> `FY_CLAUDE_BIN` / `FY_CODEX_BIN` / `FY_HARNESS_PATH` variables described below are 4.x surfaces the 5.0 code does not
+> read. This page still describes the 4.x surfaces and the `packages/daemon` / `packages/fleet` paths; it is a declared
+> GAP, not a rewrite, until the resolution rule is re-verified against the plugins.
+
 ## The bug this exists for
 
 The daemon located a harness with a `which`-style lookup against **its own** environment. A daemon
@@ -59,7 +66,16 @@ One rule, in the order an operator would expect it, applied per harness:
 1. **explicit override** — the path they named, from `FY_<KIND>_BIN` or `harness.paths.<kind>`.
 2. **extra search path** — `<directory>/<kind>` for each declared directory, the environment's
    first, then the document's.
+   **Codex only: pinned copy** — between 2 and 3, the copy Ferretry itself installed when somebody ticked Codex on a
+   machine that had none (`downloads/codex/current` names its folder; a look at the disk, nothing is run). It is
+   found ahead of `PATH` only because it exists, and it never exists unless it was asked for.
 3. **inherited environment** — the ordinary `PATH` lookup this daemon has always done.
+4. **install folders** — only when 1–3 found nothing: `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`,
+   `~/.nix-profile/bin`, `${XDG_STATE_HOME:-~/.local/state}/nix/profile/bin`, `/usr/local/bin`, and
+   `/opt/homebrew/bin` on macOS. A daemon's `PATH` is captured when its unit file is written, so a tool installed
+   afterwards into a folder `PATH` never listed would otherwise stay invisible until a restart. Every harness uses this list; it has one owner (`packages/core/ferrets/contract/harness-fallback.ts`), shared by the setup
+   scan and the Claude Code and Codex lookups. The setup scan cannot read `XDG_STATE_HOME` (Runtimes may not start
+   `printenv`), so it searches `~/.local/state` there; the two Agent CLI lookups use the real value.
 
 **The environment outranks the document**, per harness. Somebody repairing a service-managed daemon
 edits the unit file, and a document that quietly outranked it would make that edit look ignored —
@@ -76,6 +92,7 @@ operator-named binary as a side effect of a health check is not something this d
 `--version` that hung would hang the boot. The one exception is a person LOOKING: Settings › Agent CLIs and `fy harness status`
 run the located file's `--version`, isolated and bounded, to show which version it is
 ([updating.md](updating.md) › "Updating Claude Code and Codex"). No report the daemon makes on its own does.
+Reading `HOME`/`XDG_STATE_HOME` and the platform may run `printenv` / `uname -s` (fixed system programs, 10 s bound); the harness itself is never run.
 
 **A declaration is read once per boot; the lookup is not.** Declarations are configuration and
 change when the daemon is restarted, exactly like every other value in that document. Whether a

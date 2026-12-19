@@ -2,9 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTerminalFont, terminalFontLoader } from '../../../app/components/terminal-font-loader.ts';
+import { FONT_WAIT_MS, loadTerminalFont, terminalFontLoader } from '../../../app/components/terminal-font-loader.ts';
 import { TERMINAL_FONT_FACE, terminalFontFamily } from '../../../app/lib/terminal-font.ts';
-import { THEME_FAMILIES } from '@ferretry/app';
+import { PALETTES } from '@ferretry/app';
 import { ensureDom, readThemeCss } from '@ferretry/app/testing';
 
 // These suites read the document directly; register one before any hook or test runs.
@@ -33,7 +33,8 @@ describe('the terminal font stack', () => {
     // Every family must declare a stack, or inherit one — the base stack is the first.
     expect(monoStacks.length).toBeGreaterThan(0);
     expect(themes).toContain(`--font-mono`);
-    expect(THEME_FAMILIES.length).toBe(11);
+    // The catalog owns how many families exist; this guard only proves there is something to check.
+    expect(PALETTES.length).toBeGreaterThan(0);
     for (const stack of monoStacks) {
       const family = terminalFontFamily(stack);
       expect(family.endsWith(`"${TERMINAL_FONT_FACE}", monospace`)).toBe(true);
@@ -90,6 +91,40 @@ describe('loading the bundled face', () => {
       `${TERMINAL_FONT_FACE} 700 jetbrains-mono-latin-700-normal.woff2`,
     ]);
     expect(added).toHaveLength(2);
+  });
+
+  it('never waits forever on a font request that never answers: the terminal opens with the theme stack', async () => {
+    const added: unknown[] = [];
+    const hung = {
+      fonts: { add: (face: FontFace) => (added.push(face), undefined as never) },
+      createFace: () => ({ load: () => new Promise<FontFace>(() => undefined) }),
+    };
+    await terminalFontLoader(() => hung, 20)();
+    expect(added).toEqual([]);
+    expect(FONT_WAIT_MS).toBe(3000);
+  });
+
+  it('tells a listener about each face that lands after the wait ran out, and stops when it unsubscribes', async () => {
+    const added: unknown[] = [];
+    const release: Array<() => void> = [];
+    const held = {
+      fonts: { add: (face: FontFace) => (added.push(face), undefined as never) },
+      createFace: () => ({ load: () => new Promise<FontFace>(resolve => release.push(() => resolve({} as FontFace))) }),
+    };
+    const load = terminalFontLoader(() => held, 10);
+    const arrivals: number[] = [];
+    const stayed = load.onArrival(() => arrivals.push(added.length));
+    const left = load.onArrival(() => arrivals.push(-1));
+    left();
+    await load();
+    expect(arrivals).toEqual([]);
+    release[0]?.();
+    await Bun.sleep(0);
+    release[1]?.();
+    await Bun.sleep(0);
+    // Each face is announced once it is in the document, so a listener that measures sees it.
+    expect(arrivals).toEqual([1, 2]);
+    stayed();
   });
 
   it('never fails the terminal: no font API, or a face that will not load, leaves the theme stack', async () => {

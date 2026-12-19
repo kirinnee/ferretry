@@ -4,7 +4,7 @@ import manifest from '../../manifest.ts';
 describe('agenda manifest', () => {
   test('declares only the owner-facing routes; item routes are Asks’ and push subscriptions are Access’; push/seen is Agenda’s', () => {
     const keys = manifest.actions.routes.map(route => route.key);
-    expect(keys).toHaveLength(8);
+    expect(keys).toHaveLength(11);
     expect(keys.filter(key => key.includes('/push'))).toEqual(['POST /v1/push/seen']);
     expect(keys.some(key => /\/agenda(\/|$)/.test(key) && key.includes(':ferret/agenda'))).toBe(false);
   });

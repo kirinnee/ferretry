@@ -15,6 +15,10 @@ set -euo pipefail
 
 chrome="$(command -v google-chrome || command -v chromium || true)"
 [[ -z ${chrome} ]] && echo "ℹ️ no Chrome on PATH; nothing to warm" && exit 0
+# The build every visual number in this run came from (the runner's Chrome is not pinned: style-pairs read 15.67 on a
+# nix 154 Chrome and 14.855 on the runner's). Into the step summary too, so a run's page names it.
+echo "🌐 Chrome for this run: ${chrome}: $(timeout 20 "${chrome}" --version 2>/dev/null || echo 'version unknown')" |
+  tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 profile="$(mktemp -d)"
 trap 'rm -rf "${profile}"' EXIT

@@ -6,14 +6,14 @@
  * asks again every few seconds so Send comes back by itself. The last request read is kept: once it is sent the daemon
  * stops listing it, and the card must still say what happened rather than vanish.
  *
- * WHICH REQUEST. The ask carries the ferret and the request id (`ref.request`) the Agenda raised the card for, and the
- * host binds that request and no other: two open requests with the same prompt are told apart by the id. An ask with
+ * WHICH REQUEST. The ask carries the ferret and either the request id (`ref.request`) or its own card id (`ask`, the
+ * request's `agendaItemId`), and the host binds that request and no other: two open requests with the same prompt are told apart by the id. An ask with
  * no id, or an id the ferret no longer lists, says the request is no longer open; it never binds another request.
  */
-import { AskOnScreenSchema } from '@ferretry/core-asks/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loading } from '@ferretry/app/ui';
 import { listInputRequests } from '../../lib/input-api.ts';
+import { InputOnScreenSchema } from '../../lib/input-on-screen.ts';
 import type { InputRequest } from '../../../contract/index.ts';
 import type { VaultClient } from '../../shell.tsx';
 import { InputCard } from './input-card.tsx';
@@ -40,16 +40,18 @@ type Read =
 /** Whether a listed request is the one this ask is the card of: the one whose id the ask carries. */
 export function isAskRequest(
   request: InputRequest,
-  ask: { readonly ref: { readonly [key: string]: unknown } },
+  ask: { readonly ref: { readonly [key: string]: unknown }; readonly ask?: string | undefined },
 ): boolean {
-  return typeof ask.ref.request === 'string' && request.id === ask.ref.request;
+  if (typeof ask.ref.request === 'string') return request.id === ask.ref.request;
+  return ask.ask !== undefined && request.agendaItemId === ask.ask;
 }
 
 export function InputCardHost({ client, value, agentName, onDone, onHold }: InputCardHostProps) {
-  const ask = AskOnScreenSchema.safeParse(value);
+  const ask = InputOnScreenSchema.safeParse(value);
   const ferret = ask.success ? ask.data.ferret : undefined;
   const isAsk = ask.success;
   const askRequest = ask.success && typeof ask.data.ref.request === 'string' ? ask.data.ref.request : undefined;
+  const askCard = ask.success ? ask.data.ask : undefined;
   const name = agentName ?? (ask.success ? ask.data.ferretName : undefined);
   const [read, setRead] = useState<Read>({ kind: 'loading' });
   const settled = useRef(false);
@@ -61,7 +63,10 @@ export function InputCardHost({ client, value, agentName, onDone, onHold }: Inpu
       const open = listed.find(
         each =>
           each.kind === 'open' &&
-          isAskRequest(each.request, { ref: askRequest === undefined ? {} : { request: askRequest } }),
+          isAskRequest(each.request, {
+            ref: askRequest === undefined ? {} : { request: askRequest },
+            ask: askCard,
+          }),
       );
       const unreadable = listed.find(each => each.kind === 'unreadable' && each.id === askRequest);
       setRead(previous =>
@@ -80,7 +85,7 @@ export function InputCardHost({ client, value, agentName, onDone, onHold }: Inpu
           : { kind: 'failed', text: cause instanceof Error ? cause.message : String(cause) },
       );
     }
-  }, [client, ferret, isAsk, askRequest]);
+  }, [client, ferret, isAsk, askRequest, askCard]);
 
   useEffect(() => {
     void refresh();

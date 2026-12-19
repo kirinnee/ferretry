@@ -4,6 +4,7 @@
  */
 
 import {
+  HarnessScopeSchema,
   type AccountChange,
   type ComponentCatalog,
   ComponentCatalogSchema,
@@ -28,7 +29,7 @@ type ComponentInput = Omit<ComponentView, 'partial' | 'warnings' | 'usedBy' | 'e
 
 /** A component's scope defaults to the harness it names, as the daemon derives it for every kind but a model set. */
 export const component = (input: ComponentInput): ComponentView => ({
-  scope: input.harness ?? 'generic',
+  scope: HarnessScopeSchema.parse(input.harness ?? 'generic'),
   partial: [],
   warnings: [],
   usedBy: { profiles: [], runtimes: [] },
@@ -230,7 +231,6 @@ export const runtime = (name: string, profileName: string): RuntimeView => ({
   harness: 'claude-code',
   credential: { id: 'personal', store: 'host' },
   profile: profileName,
-  agent: false,
   stack: stack('claude-code'),
   modelSet: { source: 'harness-default' },
   launch: { available: true },

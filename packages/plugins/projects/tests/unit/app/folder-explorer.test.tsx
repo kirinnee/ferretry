@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, pressKey, settleUntil } from '@ferretry/app/testing';
 import { FolderPicker } from '../../../app/features/folder-explorer/folder-picker.tsx';
 import { explorerViewPreference } from '../../../app/features/folder-explorer/explorer-view-preference.ts';
+import { BROAD_ROOT_WARNING } from '../../../app/lib/registration-model.ts';
 import { type Call, clickEvent, refusal, scripted, typeInto } from './support/client.ts';
 
 const LIST = 'GET /v1/projects/folders';
@@ -305,6 +306,86 @@ describe('FolderExplorer', () => {
     expect(mounted.container.querySelector('[data-explorer-path]')).toBeNull();
     await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
     await settled(mounted, () => opened.at(-1) === '/home/k/work', 'the next folder');
+    await mounted.unmount();
+  });
+});
+
+describe('FolderExplorer path box', () => {
+  const pathInput = (mounted: Mounted): HTMLInputElement =>
+    must(mounted.container.querySelector<HTMLInputElement>('[data-explorer-path-box] input'), 'the path box');
+  const submit = (mounted: Mounted) =>
+    interact(() =>
+      must(mounted.container.querySelector('[data-explorer-path-box]'), 'the path form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      ),
+    );
+  const type = (mounted: Mounted, value: string) => interact(() => typeInto(pathInput(mounted), value));
+
+  it('shows the open folder as ~, types a path through to the daemon and follows the listing', async () => {
+    const calls: Call[] = [];
+    // Like the daemon, expand `~` to the home folder.
+    const mounted = await open(calls, {
+      [LIST]: (call: Call) =>
+        call.query?.path === undefined
+          ? listingFor(call)
+          : listingFor({ ...call, query: { ...call.query, path: call.query.path.replace(/^~/, '/home/k') } }),
+    });
+    expect(pathInput(mounted).value).toBe('~');
+    await type(mounted, '~/work');
+    await submit(mounted);
+    await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work opened');
+    expect(calls.at(-1)?.query?.path).toBe('~/work');
+    expect(crumbs(mounted)).toEqual(['/home/k', '/home/k/work']);
+    expect(pathInput(mounted).value).toBe('~/work');
+    await mounted.unmount();
+  });
+
+  it("states the daemon's refusal under the box, keeps the old listing, and Escape restores", async () => {
+    const calls: Call[] = [];
+    const sentence = 'that folder is not there, or cannot be listed';
+    const mounted = await open(calls, {
+      [LIST]: (call: Call) => {
+        if (call.query?.path === '/etc') throw refusal(403, sentence, 'folder_refused');
+        return listingFor(call);
+      },
+    });
+    await type(mounted, '/etc');
+    await submit(mounted);
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
+    expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toBe(sentence);
+    expect(names(mounted)).toEqual(['work']);
+    expect(crumbs(mounted)).toEqual(['/home/k']);
+    await interact(() => pressKey(pathInput(mounted), 'Escape'));
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') === null, 'the refusal cleared');
+    expect(pathInput(mounted).value).toBe('~');
+    await mounted.unmount();
+  });
+});
+
+describe('FolderExplorer: the broad-root warning (F6061 U4)', () => {
+  const broadListing = (call: Call) => ({ ...listingFor(call), broad: true as const });
+
+  it('warns when the open folder is a broad root, with the one shared sentence, and not for an ordinary folder', async () => {
+    explorerViewPreference.write('auto');
+    const mounted = await open([], {
+      [LIST]: (call: Call) => ((call.query?.path ?? '/home/k') === '/home/k' ? broadListing(call) : listingFor(call)),
+    });
+    expect(must(mounted.container.querySelector('[data-explorer-broad]'), 'the warning').textContent).toContain(
+      BROAD_ROOT_WARNING,
+    );
+    expect(mounted.container.querySelector('[data-explorer-broad]')?.getAttribute('role')).toBe('status');
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work opened');
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('says nothing when the caller is not registering the folder (warnBroad off)', async () => {
+    explorerViewPreference.write('auto');
+    const client = scripted({ [LIST]: broadListing });
+    const mounted = await mount(<FolderPicker client={client} onChoose={() => {}} warnBroad={false} />);
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
     await mounted.unmount();
   });
 });

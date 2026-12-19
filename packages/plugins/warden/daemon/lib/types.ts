@@ -8,6 +8,7 @@
  * session in a status the warden had never heard of.
  */
 
+import type { RecordedFamily } from '@ferretry/core-ferrets/contract';
 import type { SessionStatus, SessionTurnState } from './protocol.ts';
 
 /** Label that marks a fleet-warden session. Warden sessions — and everything
@@ -38,6 +39,13 @@ interface WardenDeclaredWait {
   readonly condition?: string;
   readonly peer?: string;
   readonly peerName?: string;
+}
+
+/** A teammate's declared long work (`fy signal working --for`): not parked, expected quiet until `until`. */
+interface WardenDeclaredWork {
+  readonly since?: string;
+  readonly until: string;
+  readonly why?: string;
 }
 
 /** Per-life-sign timestamps the sus classifiers reason over. */
@@ -84,7 +92,7 @@ export interface WardenSessionConfig {
   readonly credentialRevoked?: boolean;
   readonly agent?: string;
   /** The harness the session runs, as its configuration records it: what a move must stay on. */
-  readonly harness?: 'claude' | 'codex';
+  readonly harness?: RecordedFamily;
   readonly model?: string;
   /**
    * The model a start RESOLVED when the account pinned none.
@@ -138,6 +146,7 @@ export interface WardenSessionState {
   readonly turnStateAt?: string;
   readonly reason?: string;
   readonly waiting?: WardenDeclaredWait;
+  readonly working?: WardenDeclaredWork;
   readonly quota?: { readonly resetAt?: number };
 }
 

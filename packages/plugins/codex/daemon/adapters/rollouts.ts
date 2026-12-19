@@ -11,16 +11,43 @@ import type {
   TranscriptEntry,
   TurnUsage,
 } from '@ferretry/core-ferrets/contract';
-import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import { err, ok, seconds, type Instant, type JsonValue, type Result } from '@ferretry/std';
+import {
+  MAX_ROOT_WINDOW_BYTES,
+  type FencedPath,
+  type FerretId,
+  type KernelPorts,
+  type RedactionScope,
+  type RootHandle,
+  type RootOpenedBytes,
+} from '@ferretry/kernel/contract';
+import {
+  err,
+  ok,
+  type ReplyRecord,
+  type ReplyTurn,
+  replyTurnOf,
+  seconds,
+  type Instant,
+  type JsonValue,
+  type Result,
+} from '@ferretry/std';
 import { CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
+import { cutRollout, rolloutName } from '../lib/fork.ts';
 import { CodexTranscriptParser } from '../lib/transcript/codex.ts';
 import { ProofCache } from '../lib/transcript/proof-cache.ts';
 import { selectCodexRollout } from '../lib/transcript/rollout.ts';
 import { markCutWindow, tailRecordOf } from '../lib/transcript/tail-record.ts';
+import type { TranscriptEvent } from '../lib/transcript/types.ts';
+import { forkSource, forkWindow, holdForkSource } from './fork-source.ts';
 
 /** The largest rollout copy-on-link copies: a copy is held whole in memory (the owner's rollouts are tens of MB at most). */
 const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
+
+/**
+ * The largest rollout a transcript or usage read takes whole (G: other machines; M on one box: p99 9.1 MB, max 540 MB).
+ * A cut rollout would keep its head and lose the newest turns, so a longer one is said to be too long, never cut.
+ */
+const MAX_ROLLOUT_BYTES = 16 * 1024 * 1024;
 
 /** Said when a copy is asked for while the owner's own Codex history is switched off (or its setting cannot be trusted). */
 const HOST_HISTORY_OFF = "Showing Codex's conversations from this computer is turned off.";
@@ -39,17 +66,37 @@ const PROOF_REUSE_MS = 5_000;
 /** How much of the end of a rollout one tail read takes: a turn's records are near the end. */
 const TAIL_READ_BYTES = 512 * 1024;
 const decoder = new TextDecoder();
-/** The value with every string in it passed through `mask` (keys and shape untouched). */
-const scrubStrings = (value: unknown, mask: (text: string) => string): unknown => {
-  if (typeof value === 'string') return mask(value);
-  if (Array.isArray(value)) return value.map(item => scrubStrings(item, mask));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([name, each]) => [name, scrubStrings(each, mask)]));
+/** How much of a reply's front a turn's newest reply keeps, masked: only its first sixty letters and digits are ever compared. */
+const REPLY_FRONT_CHARS = 400;
+/** How long a ferret's turn summary may sit unread before it is forgotten (it is also dropped the moment the stamp moves). */
+const TURN_KEEP_MS = 60_000;
+/**
+ * The scope's `textAsync` when it has one (sliced by work, the event loop handed a turn between slices), else its `text`.
+ * A rollout's strings reach hundreds of KiB (a tool output, a failure message), and the synchronous `text` cannot hand the
+ * loop back.
+ */
+const maskText = async (scope: RedactionScope, text: string): Promise<string> =>
+  scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
+/** The value with every string in it masked (keys and shape untouched), each ON ITS OWN. */
+const scrubStrings = async (value: unknown, scope: RedactionScope): Promise<unknown> => {
+  if (typeof value === 'string') return await maskText(scope, value);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) items.push(await scrubStrings(item, scope));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const fields: Array<[string, unknown]> = [];
+    for (const [name, each] of Object.entries(value)) fields.push([name, await scrubStrings(each, scope)]);
+    return Object.fromEntries(fields);
+  }
   return value;
 };
 const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
 interface Rollout {
+  /** A fork's strict no-link proof keeps this descriptor from the header through the final snapshot. */
+  readonly opened?: RootOpenedBytes;
   readonly id: string;
   readonly file: FencedPath;
   readonly folder: string;
@@ -61,6 +108,33 @@ interface OwnedRollout extends Rollout {
   readonly text: string;
 }
 
+/** A rollout over {@link MAX_ROLLOUT_BYTES}: the transcript says so instead of showing nothing. */
+interface TooLargeRollout extends Rollout {
+  readonly tooLarge: true;
+}
+
+const isTooLarge = (rollout: OwnedRollout | TooLargeRollout): rollout is TooLargeRollout => 'tooLarge' in rollout;
+
+/** Said when a followed rollout is another file now, or shorter than what was read: the transcript starts again from its first byte. */
+const ROLLOUT_RESTARTED =
+  "This Codex session's log was replaced or cut short, so its transcript starts again from the beginning.";
+
+/** Where a follow stands in its rollout: the next unread byte, the line and the event it begins at (an event id uses both). */
+interface FollowPosition {
+  /** A rollout over the cap: said once, followed no further. */
+  readonly stopped: boolean;
+  readonly id: string;
+  readonly file: FencedPath;
+  readonly offset: number;
+  /** The 1-based number of the line at `offset`. */
+  readonly line: number;
+  /** How many events the lines before `offset` held. */
+  readonly index: number;
+  readonly restarts: number;
+}
+
+const ROLLOUT_TOO_LARGE = `This Codex session's log is over ${String(MAX_ROLLOUT_BYTES / (1024 * 1024))} MiB, so its transcript is not shown.`;
+
 /** `length` bytes from `offset`, or nothing when the file is gone or refused. */
 async function window(root: RootHandle, file: FencedPath, offset: number, length: number): Promise<string | undefined> {
   return await root
@@ -69,15 +143,45 @@ async function window(root: RootHandle, file: FencedPath, offset: number, length
     .catch(() => undefined);
 }
 
+/** The bytes of `file` from `offset` up to `until`, in windows the root allows; `undefined` when a window cannot be read. */
+async function readFrom(
+  root: RootHandle,
+  file: FencedPath,
+  offset: number,
+  until: number,
+): Promise<Uint8Array | undefined> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (offset + total < until) {
+    const length = Math.min(MAX_ROOT_WINDOW_BYTES, until - offset - total);
+    const chunk = await root.readBytes(file, { offset: offset + total, length }).catch(() => undefined);
+    if (chunk === undefined) return undefined;
+    if (chunk.byteLength === 0) break;
+    chunks.push(chunk);
+    total += chunk.byteLength;
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes;
+}
+
 /**
  * Whether the rollout's head or tail window contains `needle` (today's `contains`): `undefined` when a window it needed
  * could not be read, which the transcript reader takes as "no" and a recorded proof takes as doubt.
  */
 async function contains(root: RootHandle, rollout: Rollout, needle: string): Promise<boolean | undefined> {
-  const head = await window(root, rollout.file, 0, HEAD_BYTES);
+  const read = async (offset: number, length: number): Promise<string | undefined> =>
+    rollout.opened === undefined
+      ? await window(root, rollout.file, offset, length)
+      : await forkWindow(rollout.opened, offset, length);
+  const head = await read(0, HEAD_BYTES);
   if (head?.includes(needle) === true) return true;
   if (rollout.size <= HEAD_BYTES) return head === undefined ? undefined : false;
-  const tail = await window(root, rollout.file, Math.max(HEAD_BYTES, rollout.size - TAIL_BYTES), TAIL_BYTES);
+  const tail = await read(Math.max(HEAD_BYTES, rollout.size - TAIL_BYTES), TAIL_BYTES);
   if (tail?.includes(needle) === true) return true;
   return head === undefined || tail === undefined ? undefined : false;
 }
@@ -135,10 +239,12 @@ async function walkRollouts(
   directory: string,
   absent?: () => Promise<boolean>,
   only?: WalkFilter,
+  bindFiles?: Binding,
 ): Promise<{ readonly found: readonly Rollout[]; readonly complete: boolean }> {
   const pending = [directory];
   const found: Rollout[] = [];
   let visited = 0;
+  let inspected = 0;
   let complete = true;
   while (pending.length > 0 && found.length < MAX_ROLLOUTS && visited++ < MAX_DIRECTORIES) {
     const relative = pending.shift() as string;
@@ -169,16 +275,42 @@ async function walkRollouts(
       // Codex names a rollout `rollout-<time>-<id>.jsonl`: a walk for ONE conversation opens only the files that say it.
       // (The header is still what proves it; a name is never identity.)
       if (only?.id !== undefined && !name.endsWith(`-${only.id}.jsonl`)) continue;
+      if (bindFiles !== undefined && ++inspected > MAX_ROLLOUTS) {
+        complete = false;
+        break;
+      }
       const child = root.resolve(childRelative);
       if (!child.ok) {
         complete = false;
         continue;
       }
-      const head = await window(root, child.value, 0, HEAD_BYTES);
+      const opened = bindFiles === undefined ? undefined : await holdForkSource(root, child.value);
+      const head =
+        bindFiles === undefined
+          ? await window(root, child.value, 0, HEAD_BYTES)
+          : await forkWindow(opened, 0, HEAD_BYTES);
       const meta = head === undefined ? undefined : metadata(head);
-      if (meta === undefined) complete = false;
-      else {
-        found.push({ id: meta.id, folder: meta.cwd, file: child.value, modified: entry.modified, size: entry.size });
+      if (meta === undefined) {
+        complete = false;
+        await opened?.close();
+      } else {
+        const candidate: Rollout = {
+          id: meta.id,
+          folder: meta.cwd,
+          file: child.value,
+          modified: entry.modified,
+          size: entry.size,
+          ...(opened === undefined ? {} : { opened }),
+        };
+        if (bindFiles !== undefined && bindFiles.native === undefined) {
+          const correlated = await contains(root, candidate, `${bindFiles.home}/codex-correlation/unreachable`);
+          if (correlated !== true) {
+            if (correlated === undefined) complete = false;
+            await opened?.close();
+            continue;
+          }
+        }
+        found.push(candidate);
         if (found.length >= MAX_ROLLOUTS) break;
       }
     }
@@ -194,15 +326,62 @@ export class CodexRollouts {
     private readonly historyHome: () => Promise<string | undefined>,
     /** Whether the owner's own history may be read at all, asked live at each call (config `hostHistory`). */
     private readonly hostHistory: () => boolean = () => true,
+    /**
+     * The real path a name reaches, links followed (`undefined` when it reaches nothing): how a ferret's `sessions` link is
+     * proved to lead to this daemon's pool. A composition with none cannot prove it and takes the link as it is.
+     */
+    private readonly realPath?: (path: string) => Promise<string | undefined>,
   ) {}
 
-  /** Asked at every call, so a switch turned off stops the next read; a setting that cannot be read counts as off. */
-  private hostHistoryOn(): boolean {
+  /**
+   * What the ferret's `sessions` name is: `none` when it is not a link (the ferret's own folder, or nothing yet), `pool` when
+   * it is a link that leads to this daemon's history pool, `stale` when it is a link that leads anywhere else (or nowhere): a
+   * program that follows it would find none of what the pool holds, and a write through it would land outside the pool.
+   */
+  async sessionsLink(ferret: FerretId): Promise<'none' | 'pool' | 'stale'> {
+    const own = this.owner(ferret);
+    const at = own.resolve('sessions');
+    if (!at.ok) return 'none';
+    const found = await own.lstat(at.value).catch(() => undefined);
+    if (found?.kind !== 'symlink') return 'none';
+    if (this.realPath === undefined) return 'pool';
     try {
-      return this.hostHistory();
+      const pool = this.kernel.roots.historyPool();
+      const sessions = pool.resolve('sessions');
+      if (!sessions.ok) return 'stale';
+      const expected = await pool.realPath(sessions.value);
+      return (await this.realPath(at.value)) === String(expected) ? 'pool' : 'stale';
     } catch {
-      return false;
+      return 'stale';
     }
+  }
+
+  /**
+   * Every rollout file this ferret's history holds for conversation `native` (a pooled ferret reads the pool), as the paths
+   * a root of that history names them; `undefined` when none was found and the walk did not see everything.
+   */
+  async filesOf(ferret: FerretId, native: string): Promise<readonly string[] | undefined> {
+    try {
+      const where = await this.sessions(ferret);
+      const walked = await walkRollouts(
+        where.root,
+        where.directory,
+        where.pooled ? async () => false : async () => await this.sessionsAbsent(ferret),
+        where.pooled ? { id: native } : undefined,
+      );
+      const files = walked.found.filter(rollout => rollout.id === native).map(rollout => String(rollout.file));
+      return files.length === 0 && !walked.complete ? undefined : files;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Asked at every call, so a switch turned off stops the next read. The caller's function is total: a setting that cannot be
+   * read counts as off where it is built (`hostHistoryNow` in `harness/parts/context.ts`, the one place this class is made).
+   */
+  private hostHistoryOn(): boolean {
+    return this.hostHistory();
   }
 
   private owner(ferret: FerretId): RootHandle {
@@ -316,6 +495,8 @@ export class CodexRollouts {
   async has(ferret: FerretId, native: string): Promise<boolean | undefined> {
     try {
       const where = await this.sessions(ferret);
+      // A link that does not lead to the pool finds none of the pool's conversations, whatever the pool holds.
+      if (where.pooled && (await this.sessionsLink(ferret)) === 'stale') return false;
       // A pooled ferret resumes a conversation any ferret on this harness wrote: it is looked for in the pool, by the one
       // id (the file name narrows the walk; the header still proves it).
       const walked = await walkRollouts(
@@ -358,6 +539,7 @@ export class CodexRollouts {
   /** Drops what was proved about this ferret (a relaunch, a stop): the next read proves it afresh. */
   forget(ferret: FerretId): void {
     this.#proved.forget(ferret);
+    this.#turns.forget(ferret);
   }
 
   /**
@@ -383,6 +565,7 @@ export class CodexRollouts {
   private async proveAfresh(
     ferret: FerretId,
     strict = false,
+    bindFiles = false,
   ): Promise<{ readonly root: RootHandle; readonly rollout: Rollout; readonly binding: Binding } | undefined> {
     const where = await this.sessions(ferret);
     const root = where.root;
@@ -402,35 +585,46 @@ export class CodexRollouts {
       where.directory,
       where.pooled ? async () => false : async () => await this.sessionsAbsent(ferret),
       where.pooled ? { since: binding.since, id: binding.native } : undefined,
+      bindFiles ? binding : undefined,
     );
-    if (strict && !walked.complete) return undefined;
-    const candidates = walked.found;
-    let chosen: Rollout | undefined;
-    if (binding.native !== undefined) {
-      const matches = candidates.filter(candidate => candidate.id === binding.native);
-      chosen = matches.length === 1 ? matches[0] : undefined;
-    } else {
-      const needle = `${binding.home}/codex-correlation/unreachable`;
-      const evidence = [];
-      for (const candidate of candidates) {
-        const correlated = await contains(root, candidate, needle);
-        // A window that could not be read may hide this launch's marker: doubt, for a recorded proof.
-        if (strict && correlated === undefined) return undefined;
-        evidence.push({ id: candidate.id, file: candidate.file, correlated: correlated === true });
+    let held: Rollout | undefined;
+    try {
+      if (strict && !walked.complete) return undefined;
+      const candidates = walked.found;
+      let chosen: Rollout | undefined;
+      if (binding.native !== undefined) {
+        const matches = candidates.filter(candidate => candidate.id === binding.native);
+        chosen = matches.length === 1 ? matches[0] : undefined;
+      } else {
+        const needle = `${binding.home}/codex-correlation/unreachable`;
+        const evidence = [];
+        for (const candidate of candidates) {
+          const correlated = await contains(root, candidate, needle);
+          // A window that could not be read may hide this launch's marker: doubt, for a recorded proof.
+          if (strict && correlated === undefined) return undefined;
+          evidence.push({ id: candidate.id, file: candidate.file, correlated: correlated === true });
+        }
+        const selected = selectCodexRollout(evidence, { baseline: binding.baseline });
+        chosen = selected === undefined ? undefined : candidates.find(candidate => candidate.file === selected.file);
       }
-      const selected = selectCodexRollout(evidence, { baseline: binding.baseline });
-      chosen = selected === undefined ? undefined : candidates.find(candidate => candidate.file === selected.file);
+      if (chosen === undefined) return undefined;
+      // A proof older than PROOF_REUSE_MS is proved again before it is used, so it is dead weight: dropped here.
+      this.#proved.remember(ferret, { ...chosen, opened: undefined }, Date.parse(this.kernel.clock.now()));
+      held = chosen;
+      return { root, rollout: chosen, binding };
+    } finally {
+      for (const candidate of walked.found) if (candidate !== held) await candidate.opened?.close();
     }
-    if (chosen === undefined) return undefined;
-    // A proof older than PROOF_REUSE_MS is proved again before it is used, so it is dead weight: dropped here.
-    this.#proved.remember(ferret, chosen, Date.parse(this.kernel.clock.now()));
-    return { root, rollout: chosen, binding };
   }
 
-  private async owned(ferret: FerretId): Promise<OwnedRollout | undefined> {
+  private async owned(ferret: FerretId): Promise<OwnedRollout | TooLargeRollout | undefined> {
     const found = await this.proved(ferret);
     if (found === undefined) return undefined;
-    const text = await found.root.readText(found.rollout.file).catch(() => undefined);
+    const text = await found.root.readText(found.rollout.file, MAX_ROLLOUT_BYTES).catch((error: unknown) => {
+      if ((error as { refusal?: string } | undefined)?.refusal === 'too_large') return null;
+      return undefined;
+    });
+    if (text === null) return { ...found.rollout, tooLarge: true };
     return text === undefined ? undefined : { ...found.rollout, text };
   }
 
@@ -498,7 +692,7 @@ export class CodexRollouts {
     if (partial) lines.shift();
     lines.pop();
     // The one sentence a record may carry is masked whole, then cut, before it leaves the harness.
-    const records = await this.kernel.redaction.read(scope => {
+    const records = await this.kernel.redaction.read(async scope => {
       const parsed: HarnessTailRecord[] = [];
       for (const [index, line] of lines.entries()) {
         try {
@@ -507,7 +701,12 @@ export class CodexRollouts {
             line: index + 1,
             sessionId: found.rollout.id,
           }).events) {
-            const record = tailRecordOf(event, text => scope.text(text));
+            // The failure message is the one text a tail record reads: masked whole (sliced) BEFORE its first line is cut.
+            const masked =
+              event.kind === 'error'
+                ? { ...event, error: { ...event.error, message: await maskText(scope, event.error.message) } }
+                : event;
+            const record = tailRecordOf(masked, text => text);
             if (record !== undefined) parsed.push(record);
           }
         } catch {
@@ -522,15 +721,58 @@ export class CodexRollouts {
     return { kind: 'read', records: markCutWindow(records, partial).slice(-limit) };
   };
 
-  private events(rollout: OwnedRollout) {
-    // Ignore only the unflushed suffix, so a partially appended record is seen once it is complete.
-    const lines = rollout.text.split('\n');
+  /** The turn summary each ferret's rollout last gave, with the stamp (file, size, mtime) it was read at. */
+  readonly #turns = new ProofCache<FerretId, { readonly stamp: string; readonly turn: ReplyTurn | undefined }>(
+    TURN_KEEP_MS,
+  );
+
+  /**
+   * Where the ferret's newest turn stands in its rollout (`docs/reply-streaming.md`): the instant the turn started, how many
+   * agent messages with words it holds, and the front of the newest one, MASKED. Read from the END of the file and only
+   * when the stamp moved, so asking every 150 ms while a reply streams costs one stat. `undefined`: no rollout is proved, it
+   * cannot be read, or its newest window holds no turn start.
+   */
+  readonly replyTurn = async (ferret: FerretId): Promise<ReplyTurn | undefined> => {
+    // A rollout that cannot be read is a throw, which `Harness.replyDraft` reads as "no draft".
+    const found = await this.proved(ferret, true);
+    if (found === undefined) return undefined;
+    const stamp = `${found.rollout.file}|${found.rollout.size}|${found.rollout.modified}`;
+    const nowMs = Date.parse(this.kernel.clock.now());
+    const kept = this.#turns.fresh(ferret, nowMs);
+    if (kept?.stamp === stamp) return kept.turn;
+    const read = await found.root.readTail(found.rollout.file, TAIL_READ_BYTES);
+    const lines = decoder.decode(read.bytes).split('\n');
+    if (read.size > read.bytes.length) lines.shift();
     lines.pop();
+    const records: ReplyRecord[] = this.#eventsOf(lines, found.rollout, 1).flatMap(event => {
+      const at = event.timestamp ?? found.rollout.modified;
+      if (event.kind === 'turn' && event.state === 'started') return [{ at, role: 'user', text: 'turn' }];
+      return event.kind === 'message' && event.role === 'assistant'
+        ? [{ at, role: 'assistant', text: event.text }]
+        : [];
+    });
+    const summary = replyTurnOf(records);
+    const newest = summary?.newest;
+    const turn =
+      summary === undefined || newest === undefined
+        ? summary
+        : {
+            ...summary,
+            newest: await this.kernel.redaction.read(async scope =>
+              maskText(scope, newest.slice(0, REPLY_FRONT_CHARS)),
+            ),
+          };
+    this.#turns.remember(ferret, { stamp, turn }, nowMs);
+    return turn;
+  };
+
+  /** The events of complete rollout lines; `firstLine` is the 1-based number of `lines[0]` in the file. */
+  #eventsOf(lines: readonly string[], rollout: Rollout, firstLine: number) {
     return lines.flatMap((line, index) => {
       try {
         return this.#parser.parseRecord(JSON.parse(line), {
           source: rollout.file,
-          line: index + 1,
+          line: firstLine + index,
           sessionId: rollout.id,
         }).events;
       } catch {
@@ -539,45 +781,164 @@ export class CodexRollouts {
     });
   }
 
+  private events(rollout: OwnedRollout) {
+    // Ignore only the unflushed suffix, so a partially appended record is seen once it is complete.
+    const lines = rollout.text.split('\n');
+    lines.pop();
+    return this.#eventsOf(lines, rollout, 1);
+  }
+
+  /** Entries for events; `firstIndex` is how many events the file held before them (an id that has no block index uses it). */
+  #entriesOf(events: readonly TranscriptEvent[], rollout: Rollout, firstIndex: number): TranscriptEntry[] {
+    return events.map(
+      (event, index): TranscriptEntry => ({
+        id: `${rollout.id}:${event.line}:${event.blockIndex ?? firstIndex + index}:${event.kind}`,
+        at: (event.timestamp ?? rollout.modified) as Instant,
+        role: event.role === 'developer' ? 'system' : event.role,
+        ...('text' in event ? { text: event.text } : {}),
+        data: event as unknown as JsonValue,
+      }),
+    );
+  }
+
+  /**
+   * Each string is masked ON ITS OWN, never the page's JSON: a secret holding a quote, a backslash, a newline or a
+   * control character is ESCAPED by JSON.stringify and so would not match its own words (ports-pending, G162). Through
+   * `textAsync` (sliced by work), because one string reaches the rollout's size.
+   */
+  async #masked(entries: readonly TranscriptEntry[]): Promise<TranscriptEntry[]> {
+    return await this.kernel.redaction.read(async scope => {
+      const masked: TranscriptEntry[] = [];
+      for (const entry of entries)
+        masked.push({
+          ...entry,
+          ...(entry.text === undefined ? {} : { text: await maskText(scope, entry.text) }),
+          ...(entry.data === undefined ? {} : { data: (await scrubStrings(entry.data, scope)) as JsonValue }),
+        });
+      return masked;
+    });
+  }
+
   readonly transcript: Harness['transcript'] = {
     read: async (ferret, after, limit) => {
       const rollout = await this.owned(ferret);
       if (rollout === undefined) return [];
-      const entries = this.events(rollout).map(
-        (event, index): TranscriptEntry => ({
-          id: `${rollout.id}:${event.line}:${event.blockIndex ?? index}:${event.kind}`,
-          at: (event.timestamp ?? rollout.modified) as Instant,
-          role: event.role === 'developer' ? 'system' : event.role,
-          ...('text' in event ? { text: event.text } : {}),
-          data: event as unknown as JsonValue,
-        }),
-      );
+      if (isTooLarge(rollout))
+        return after === undefined
+          ? [
+              {
+                id: `${rollout.id}:too-large`,
+                at: rollout.modified,
+                role: 'system',
+                text: ROLLOUT_TOO_LARGE,
+              },
+            ]
+          : [];
+      const entries = this.#entriesOf(this.events(rollout), rollout, 0);
       const start = after === undefined ? 0 : entries.findIndex(entry => entry.id === after) + 1;
       if (after !== undefined && start === 0) return [];
       const page = entries.slice(start, limit === undefined ? undefined : start + Math.max(0, limit));
-      // Each string is masked ON ITS OWN, never the page's JSON: a secret holding a quote, a backslash, a newline or a
-      // control character is ESCAPED by JSON.stringify and so would not match its own words (ports-pending, G162).
-      return await this.kernel.redaction.read(scope =>
-        page.map(
-          (entry): TranscriptEntry => ({
-            ...entry,
-            ...(entry.text === undefined ? {} : { text: scope.text(entry.text) }),
-            ...(entry.data === undefined ? {} : { data: scrubStrings(entry.data, scope.text) as JsonValue }),
-          }),
-        ),
-      );
+      return await this.#masked(page);
     },
     find: async (ferret, id) => (await this.transcript.read(ferret)).find(entry => entry.id === id),
     follow: (ferret, signal) => this.follow(ferret, signal),
   };
 
+  /**
+   * The first read of a follow: the whole rollout (at most {@link MAX_ROLLOUT_BYTES}, as `transcript.read`), and where the
+   * next one starts. A rollout over the cap is said to be too long once and then followed no further, as before.
+   */
+  async #followStart(ferret: FerretId): Promise<{ entries: TranscriptEntry[]; position: FollowPosition } | undefined> {
+    const found = await this.proved(ferret);
+    if (found === undefined) return undefined;
+    const { rollout, root } = found;
+    const tooLarge = (): { entries: TranscriptEntry[]; position: FollowPosition } => ({
+      entries: [{ id: `${rollout.id}:too-large`, at: rollout.modified, role: 'system', text: ROLLOUT_TOO_LARGE }],
+      position: { stopped: true, id: rollout.id, file: rollout.file, offset: 0, line: 1, index: 0, restarts: 0 },
+    });
+    // A stat over the cap needs no read at all (a read would take the cap plus one byte only to refuse).
+    if (rollout.size > MAX_ROLLOUT_BYTES) return tooLarge();
+    const bytes = await readFrom(root, rollout.file, 0, rollout.size);
+    if (bytes === undefined) return undefined;
+    // Only complete lines are read: the unflushed suffix waits for the next poll.
+    const end = bytes.lastIndexOf(0x0a) + 1;
+    const lines = decoder.decode(bytes.subarray(0, end)).split('\n');
+    lines.pop();
+    const events = this.#eventsOf(lines, rollout, 1);
+    return {
+      entries: await this.#masked(this.#entriesOf(events, rollout, 0)),
+      position: {
+        stopped: false,
+        id: rollout.id,
+        file: rollout.file,
+        offset: end,
+        line: lines.length + 1,
+        index: events.length,
+        restarts: 0,
+      },
+    };
+  }
+
+  /**
+   * What the rollout holds past `position`, read from its byte offset only: a poll of a 100 MB rollout reads what was
+   * appended, never the file again. A rollout that is another file now, or shorter than what was read, starts again from
+   * its first byte with a sentence saying so (the entries then repeat ids already shown: a restart, not a duplicate).
+   */
+  async #followStep(
+    ferret: FerretId,
+    position: FollowPosition,
+  ): Promise<{ entries: TranscriptEntry[]; position: FollowPosition } | undefined> {
+    if (position.stopped) return undefined;
+    const found = await this.proved(ferret);
+    if (found === undefined) return undefined;
+    const { rollout, root } = found;
+    if (rollout.id !== position.id || rollout.file !== position.file || rollout.size < position.offset) {
+      const started = await this.#followStart(ferret);
+      if (started === undefined) return undefined;
+      const restarts = position.restarts + 1;
+      const notice: TranscriptEntry = {
+        id: `${rollout.id}:restarted:${String(restarts)}`,
+        at: rollout.modified,
+        role: 'system',
+        text: ROLLOUT_RESTARTED,
+      };
+      return {
+        entries: [notice, ...started.entries],
+        position: { ...started.position, restarts },
+      };
+    }
+    // A rollout that grew past the cap while followed is not read any more, as it was not before.
+    if (rollout.size > MAX_ROLLOUT_BYTES) return undefined;
+    if (rollout.size === position.offset) return undefined;
+    const bytes = await readFrom(root, rollout.file, position.offset, rollout.size);
+    if (bytes === undefined) return undefined;
+    const end = bytes.lastIndexOf(0x0a) + 1;
+    // No complete line yet: the harness has not finished writing one.
+    if (end === 0) return undefined;
+    const lines = decoder.decode(bytes.subarray(0, end)).split('\n');
+    lines.pop();
+    const events = this.#eventsOf(lines, rollout, position.line);
+    return {
+      entries: await this.#masked(this.#entriesOf(events, rollout, position.index)),
+      position: {
+        ...position,
+        offset: position.offset + end,
+        line: position.line + lines.length,
+        index: position.index + events.length,
+      },
+    };
+  }
+
   private async *follow(ferret: FerretId, signal: AbortSignal): AsyncIterable<TranscriptEntry> {
-    let after: string | undefined;
+    let position: FollowPosition | undefined;
     while (!signal.aborted) {
-      for (const entry of await this.transcript.read(ferret, after)) {
-        if (signal.aborted) return;
-        after = entry.id;
-        yield entry;
+      const step = position === undefined ? await this.#followStart(ferret) : await this.#followStep(ferret, position);
+      if (step !== undefined) {
+        position = step.position;
+        for (const entry of step.entries) {
+          if (signal.aborted) return;
+          yield entry;
+        }
       }
       if (!signal.aborted)
         await this.kernel.clock.sleep(seconds(1), signal).catch(error => {
@@ -589,7 +950,7 @@ export class CodexRollouts {
   readonly usage: Harness['usage'] = {
     turns: async (ferret, since) => {
       const rollout = await this.owned(ferret);
-      if (rollout === undefined) return [];
+      if (rollout === undefined || isTooLarge(rollout)) return [];
       const turns: TurnUsage[] = [];
       let model: string | undefined;
       let turn = 0;
@@ -613,7 +974,9 @@ export class CodexRollouts {
           cacheWriteTokens: event.usage.cacheCreationInputTokens,
         });
       }
-      return await this.kernel.redaction.read(scope => JSON.parse(scope.text(JSON.stringify(turns))) as TurnUsage[]);
+      return await this.kernel.redaction.read(
+        async scope => JSON.parse(await maskText(scope, JSON.stringify(turns))) as TurnUsage[],
+      );
     },
   };
 
@@ -654,6 +1017,53 @@ export class CodexRollouts {
       return refuse('The rollout could not be copied.');
     }
   }
+  /**
+   * Fork (`Harness.fork`): the ferret's PROVED rollout, cut at a turn into a NEW rollout in the shared pool, under a new id
+   * and today's day folder, keyed to the folder the new ferret works in. The source is only read: never written, moved or
+   * locked. The new file is created only if nothing is at its name. No discard is offered: a failed start keeps the copy
+   * for the owner, because a pathname identity check followed by removal cannot protect a concurrent replacement.
+   */
+  readonly fork: NonNullable<Harness['fork']> = async (from, at, into) => {
+    const found = await this.proveAfresh(from, true, true);
+    if (found === undefined)
+      throw new Error('this ferret has no conversation of its own yet, so there is nothing to fork');
+    const { binding } = found;
+    try {
+      if (found.rollout.size > MAX_IMPORT_BYTES) throw new Error('the conversation is too large to copy (over 256 MB)');
+      let pool: RootHandle;
+      try {
+        pool = this.kernel.roots.historyPool();
+      } catch {
+        throw new Error('this Codex keeps no shared history, so it cannot hold a forked conversation');
+      }
+      const id = crypto.randomUUID();
+      const text = await forkSource(found.rollout.opened, MAX_IMPORT_BYTES);
+      if (
+        metadata(text)?.id !== found.rollout.id ||
+        (binding.native === undefined && !text.includes(`${binding.home}/codex-correlation/unreachable`))
+      )
+        throw new Error('the source conversation no longer matches its proved header and binding');
+      const cut = cutRollout(text, at, {
+        id,
+        folder: into.folder,
+        marker: `${binding.home}/codex-correlation/unreachable`,
+      });
+      if (cut.kind === 'refused') throw new Error(cut.reason);
+      const name = rolloutName(id, new Date(this.kernel.clock.now()));
+      const file = pool.resolve(name);
+      const folder = pool.resolve(name.slice(0, name.lastIndexOf('/')));
+      if (!file.ok || !folder.ok) throw new Error('the forked conversation cannot be placed in the shared history');
+      await pool.makeDirectory(folder.value, { mode: 0o700 });
+      await pool.writeBytes(file.value, new TextEncoder().encode(cut.text), { exclusive: true });
+      return {
+        from,
+        ...(at === undefined ? {} : { at }),
+        harnessConversation: id,
+      };
+    } finally {
+      await found.rollout.opened?.close();
+    }
+  };
 
   readonly conversations: Harness['conversations'] = {
     list: async folder => {
@@ -666,7 +1076,7 @@ export class CodexRollouts {
         .filter(file => folder === undefined || file.folder === folder)
         .map(file => ({ id: file.id, folder: file.folder, updatedAt: file.modified }));
       return await this.kernel.redaction.read(
-        scope => JSON.parse(scope.text(JSON.stringify(found))) as FoundConversation[],
+        async scope => JSON.parse(await maskText(scope, JSON.stringify(found))) as FoundConversation[],
       );
     },
   };

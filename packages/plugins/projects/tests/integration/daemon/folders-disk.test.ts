@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { KernelPorts, SpawnPort } from '@ferretry/kernel/contract';
+import { ApiError, type KernelPorts, type SpawnPort } from '@ferretry/kernel/contract';
 import { nodeFs } from '../../../../../core/kernel/host/adapters/node-fs.ts';
 import { platformRootPinner } from '../../../../../core/kernel/host/adapters/pinned/index.ts';
 import { restrictSpawn } from '../../../../../core/kernel/host/permissions.ts';
@@ -81,9 +81,22 @@ async function world() {
     { home: ferretryHome, plugin: 'projects', worktrees: `${ferretryHome}-w` },
     ['imports'],
     () => undefined,
-    { pins },
+    { pins, pinWrite: () => true }, // Synthetic caller with WRITE authority; Gate's device matrix is tested separately.
   );
-  const spawn = restrictSpawn('projects', ['mkdir', 'rmdir'], hostSpawn, undefined, pins);
+  const started: string[] = [];
+  const spawn = restrictSpawn(
+    'projects',
+    ['mkdir', 'rmdir'],
+    {
+      ...hostSpawn,
+      run: async (program, args, options) => {
+        started.push(program);
+        return await hostSpawn.run(program, args, options);
+      },
+    },
+    undefined,
+    pins,
+  );
   const kernel = { roots, paths: { home: () => user }, spawn } as unknown as Pick<
     KernelPorts,
     'roots' | 'paths' | 'spawn'
@@ -95,8 +108,13 @@ async function world() {
       browser,
       folders: { mayName: async path => roots.root('imports', { subfolder: path }).resolve('').ok },
     });
-  return { user, parent, ferretryHome, outside, real, explorerOver, explorer: explorerOver() };
+  return { user, parent, ferretryHome, outside, real, started, explorerOver, explorer: explorerOver() };
 }
+
+/** The outside-home gate of a caller who may not (a use-only remote device): it refuses. */
+const deny = async () => {
+  throw new ApiError(403, 'needs configure', 'grant_step_up_required');
+};
 
 const failure = async (run: () => Promise<unknown>) => {
   try {
@@ -205,12 +223,32 @@ describe('the explorer over the real imports root', () => {
     );
   });
 
-  test('a link out of the home, a link to a file out there, a dangling link, an outside path: one answer', async () => {
+  test('the sign-in look is bounded BY CONSTRUCTION: it asks for each known marker by name, so how wide a folder is decides nothing', async () => {
+    const w = await world();
+    // Made by the shell, not by thousands of promises: the file count is the point, and a test that allocates that much would
+    // move when the garbage collector runs in the tests around it.
+    const fill = async (folder: string, count: number) => {
+      await mkdir(join(w.user, folder), { recursive: true });
+      const made = Bun.spawn(['sh', '-c', `seq -f n%g ${count} | xargs touch`], { cwd: join(w.user, folder) });
+      expect(await made.exited).toBe(0);
+    };
+    await fill('wide', 5001);
+    await fill('wide-with-key', 5001);
+    await writeFile(join(w.user, 'wide-with-key', 'id_ed25519'), 'not a key');
+    // no marker seen, but the listing was cut at the bound: said as `'partial'` (a differently spelled marker is not ruled out)
+    expect(await w.real.holdsSignIn(join(w.user, 'wide'))).toBe('partial');
+    expect(await w.real.holdsSignIn(join(w.user, 'wide-with-key'))).toBe(true);
+    // a wide ordinary folder is shown in its parent's listing; one that holds a marker is not
+    const names = (await w.explorer.list('~', false)).entries.map(entry => entry.name);
+    expect(names).toContain('wide');
+    expect(names).not.toContain('wide-with-key');
+  });
+
+  test('a caller that fails the gate: a link out of the home, an outside path, whether or not it exists, is one answer; a dangling link is the one refusal', async () => {
     const w = await world();
     const paths = [
       '~/to-outside',
       '~/to-outside-file',
-      '~/to-absent',
       w.outside,
       `${w.outside}/deep`,
       `${w.outside}/file.txt`,
@@ -221,10 +259,14 @@ describe('the explorer over the real imports root', () => {
     ];
     const answers = [];
     for (const path of paths) {
-      const refused = await failure(() => w.explorer.list(path, false));
+      const refused = await failure(() => w.explorer.list(path, false, deny));
       answers.push(`${refused.status} ${refused.code} ${refused.message}`);
     }
-    expect(new Set(answers)).toEqual(new Set(['403 folder_refused that folder is not there, or cannot be listed']));
+    expect(new Set(answers)).toEqual(new Set(['403 grant_step_up_required needs configure']));
+    // A dangling link never resolves, so it never reaches the gate (GAP stated in `browse.ts`).
+    expect((await failure(() => w.explorer.list('~/to-absent', false, deny))).code).toBe('folder_refused');
+    // Nothing the gate refused was read: the outside folder is still whole.
+    expect((await readdir(w.outside)).sort()).toEqual(['deep', 'file.txt']);
     // A link to a private folder is refused as one; a link that stays inside the home is listed by where it really is.
     expect((await failure(() => w.explorer.list('~/to-ssh', false))).code).toBe('folder_refused');
     expect((await w.explorer.list('~/to-code', false)).path).toBe(join(w.user, 'code'));
@@ -246,7 +288,7 @@ describe('the explorer over the real imports root', () => {
     expect((await failure(() => w.explorer.make({ parent: '~/.config', name: 'GH' }))).code).toBe('private_folder');
     expect((await failure(() => w.explorer.make({ parent: '~/to-outside', name: 'x' }))).code).toBe('folder_refused');
     expect((await failure(() => w.explorer.make({ parent: w.outside, name: 'x' }))).code).toBe('folder_refused');
-    expect(await readdir(w.outside)).toEqual(['deep', 'file.txt']);
+    expect((await readdir(w.outside)).sort()).toEqual(['deep', 'file.txt']);
     expect(await readdir(join(w.user, '.ssh'))).toEqual(['id_work_ed25519']);
   });
 
@@ -261,7 +303,8 @@ describe('the explorer over the real imports root', () => {
         },
       }),
     );
-    expect((await failure(() => racing.list('~/Documents', false))).code).toBe('folder_refused');
+    // For a caller that fails the gate the swap is the gate's refusal; for the owner at the machine it is a listing of the outside folder only because the policy allows it.
+    expect((await failure(() => racing.list('~/Documents', false, deny))).code).toBe('grant_step_up_required');
   });
 
   test('a folder swapped for a link to an outside file, or for nothing, after the check is the one refusal, never "not a folder"', async () => {
@@ -275,7 +318,7 @@ describe('the explorer over the real imports root', () => {
         },
       }),
     );
-    expect((await failure(() => asFile.list('~/Documents', false))).code).toBe('folder_refused');
+    expect((await failure(() => asFile.list('~/Documents', false, deny))).code).toBe('folder_refused');
     const gone = w.explorerOver(
       meddling(w.real, {
         afterFirstJudgment: async () => {
@@ -302,7 +345,7 @@ describe('the explorer over the real imports root', () => {
     expect((await failure(() => racing.list('~/Documents', true))).code).toBe('folder_refused');
   });
 
-  test('the parent swapped for a link after it was checked: the folder is made in the folder that was held, never outside', async () => {
+  test('SEC-K1 a swap between the folder read and mkdir refuses before any write; both trees stay unchanged', async () => {
     const w = await world();
     const parent = join(w.user, 'code');
     const racing = w.explorerOver(
@@ -313,11 +356,11 @@ describe('the explorer over the real imports root', () => {
         },
       }),
     );
-    // What was made went into the held folder (now `code-moved`); the path no longer reaches it, so it is taken back.
     const refused = await failure(() => racing.make({ parent: '~/code', name: 'x' }));
-    expect(refused.status).toBe(403);
+    expect(refused.status).toBe(422);
     expect(await readdir(join(w.user, '.ssh'))).toEqual(['id_work_ed25519']);
     expect(await readdir(`${parent}-moved`)).not.toContain('x');
+    expect(w.started).not.toContain('mkdir');
   });
 
   test('the new folder swapped for a link at the moment it is made is taken back, and nothing outside is touched', async () => {
@@ -333,8 +376,8 @@ describe('the explorer over the real imports root', () => {
       }),
     );
     const refused = await failure(() => racing.make({ parent: '~/code', name: 'y' }));
-    expect(refused.status).toBe(403);
-    expect(await readdir(w.outside)).toEqual(['deep', 'file.txt']);
+    expect(refused.status).toBe(422);
+    expect((await readdir(w.outside)).sort()).toEqual(['deep', 'file.txt']);
   });
 
   test('a private folder kept elsewhere in the home and linked from its usual name is private at both names (stow style)', async () => {

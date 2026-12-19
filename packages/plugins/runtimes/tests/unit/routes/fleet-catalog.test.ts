@@ -28,6 +28,7 @@ import {
 import { type CatalogFacts, componentCatalog, runtimeCatalog } from '../../../daemon/lib/service/catalog.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import { type Hosted, hostRuntimes, PROPOSAL_ID } from './support.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
 
 const ID = PROPOSAL_ID;
 
@@ -35,16 +36,11 @@ const MACHINE: MachineView = {
   name: 'studio',
   format: 'present',
   setUp: true,
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
   lastAutoResume: null,
   tools: [],
   runtimeCount: 1,
@@ -57,16 +53,10 @@ const VIEW: AccountChangeView = {
   revision: 'absent',
   change: {
     kind: 'machine.settings',
-    agentPermissions: 'skip',
     defaultRuntime: null,
-    agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-    browserMode: 'headless',
-    browserProxy: null,
     browserPorts: 'random',
     browserFirewallFailure: 'warn',
     autoResume: true,
-    agendaMode: false,
-    publicUsageFeed: false,
   },
   summary: 'Set agent permissions to Skip all permission checks',
   consequences: ['Applies to new sessions.'],
@@ -366,6 +356,28 @@ describe('the fleet catalogue mount', () => {
     should(json(stale).code).equal('fleet_change_stale');
   });
 
+  it('E3 carries the landed and not-landed lists of a partly applied change on the answer, beside its sentence', async () => {
+    // Arrange
+    const extra = { landed: ['learning.yaml'], notLanded: ['voice.yaml', 'the runtimes and fleet files'] };
+    const { assembly } = stub({
+      read: async () => {
+        throw new FleetCatalogRefusal('fleet_change_consumed', 'was only partly applied', extra);
+      },
+    });
+    const hosted = await hostRuntimes(assembly);
+
+    // Act
+    const answer = await hosted.host.request('GET', `/v1/runtimes/proposals/${ID}`);
+
+    // Assert
+    should(answer.status).equal(409);
+    should(json(answer)).deepEqual({
+      ...extra,
+      error: 'was only partly applied',
+      code: 'fleet_change_consumed',
+    });
+  });
+
   it('should refuse a catalog.install on the public route however it is spelled: only the installer produces one', async () => {
     // Arrange — a forged install: a path out of the skill's folder, and a made-up provenance.
     const { assembly, calls } = stub();
@@ -501,6 +513,7 @@ const LEAK_FACTS: CatalogFacts = {
   runningSessions: 0,
   userHome: '/home/person',
   acceptsAutoPermissionMode: true,
+  kits: REAL_KITS,
 };
 
 describe('the components read — no credential in a flag or argument for any caller (R-0082, #39, #40)', () => {
@@ -584,8 +597,8 @@ const DROPPED_MODEL = parseAccountModel({
   },
   profiles: { cl: { layers: ['settings/cl'] }, cx: { layers: ['settings/cx'] } },
   runtimes: {
-    'claude-run': { credential: 'claude-a', profile: 'cl', agent: true },
-    'codex-run': { credential: 'codex-a', profile: 'cx', agent: true },
+    'claude-run': { credential: 'claude-a', profile: 'cl' },
+    'codex-run': { credential: 'codex-a', profile: 'cx' },
   },
 });
 

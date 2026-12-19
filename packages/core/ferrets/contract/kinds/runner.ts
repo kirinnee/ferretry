@@ -9,15 +9,104 @@ import type { RunnerKey } from '../ids.ts';
 /** Where a running ferret is, as its runner names it (Terminals: the tmux pane id, `%12`). Not a secret. */
 export type RunnerHandle = Brand<string, 'RunnerHandle'>;
 
+/** A harness reads its own composer. A runner never selects this reader from screen text. */
+export interface HarnessScreenReading {
+  readonly working: boolean;
+  readonly atPrompt: boolean;
+  /** null means unreadable: no legacy parser may replace this answer. */
+  readonly composer: {
+    readonly text: string;
+    readonly placeholder: boolean | undefined;
+    readonly pasted: boolean;
+  } | null;
+  /**
+   * A hint, never a verdict: the exact sentence the harness printed when its sign-in is gone. It makes the observer's look
+   * carry a `login-ended` dialog so Logins reads the login's own file now; the file, not the screen, decides.
+   */
+  readonly loginEnded?: string;
+}
+export interface HarnessScreenReader {
+  readonly key: string;
+  read(frame: {
+    readonly visible: string;
+    readonly attributed?: string;
+    readonly cursorX?: number;
+    readonly cursorY?: number;
+  }): HarnessScreenReading;
+}
+
 /** What a runner starts: the harness's command, in the work folder, with the Vault-resolved environment. */
 export interface RunSpec {
   readonly ferret: FerretId;
   readonly command: readonly string[];
   readonly cwd: FencedPath;
   readonly env: ChildEnvironment;
+  /**
+   * Env NAMES (a subset of `env.names`) a runner that keeps a session environment removes from it right after the pane is
+   * made: the pane has already copied them, and a secret handed over as environment (Claude's 1-year token) must not stay
+   * readable to every client of the runner's server. Absent: nothing is removed.
+   */
+  readonly sessionScrub?: readonly string[];
+  /**
+   * The programs `command` execs through at the pane's one pid, in order, by the name the kernel reports for each,
+   * ending in the harness itself (Claude: `env`, `sh`, `claude`). A runner may bind a first turn to the pane while it is
+   * still on this chain and pin the harness once it runs; absent, a pane is bound to whatever it runs when first read.
+   */
+  readonly execChain?: readonly string[];
+  /**
+   * The registered key of the harness this pane runs (`claude-code`, `codex`, or a third plugin's own): the ONE identity
+   * a runner may key a harness-specific answer on. Absent, or a key the family table has no row for, and the runner
+   * answers none of a harness's own screens: what the pane prints may confirm a known family, never choose one.
+   */
+  readonly harness?: string;
+  /** Provided by that exact registered harness; a mismatched key is refused as unreadable. */
+  readonly screenReader?: HarnessScreenReader;
   /** The ferret's limits (`limits.yaml`), as the kernel's spawn port applies them. */
   readonly limits?: JsonValue;
+  /** Only for a harness whose {@link Harness.runner} is `acp`: how the agent is spoken to. The runner parses it again. */
+  readonly acp?: AcpLaunch;
 }
+
+/** One MCP server an ACP agent is told about on `session/new` and `session/resume`. Env and header values may be `${secret:NAME}` references. */
+export type AcpMcpServer =
+  | {
+      readonly name: string;
+      readonly command: string;
+      readonly args: readonly string[];
+      readonly env: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly name: string;
+      readonly type: 'http' | 'sse';
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+    };
+
+/**
+ * What a harness says about HOW its agent is spoken to over ACP (the `acp` runner's whole launch input beyond the
+ * command): the MCP servers handed over with the session, how a stored session is reopened, whether a permission is
+ * asked of a person or the one-time allow is taken, and the config options set once the session exists.
+ */
+export interface AcpLaunch {
+  readonly mcpServers: readonly AcpMcpServer[];
+  /** `session/resume` restores a session without replaying it; `session/load` replays it (the runner drops the replay). */
+  readonly resume: 'session/resume' | 'session/load';
+  /** `ask`: a person answers every request. `allow-once`: the runner takes the agent's one-time allow, never an `always`. */
+  readonly permissions: 'ask' | 'allow-once';
+  /** Config options set once the session exists: `model` and `reasoning_effort` (dsh), `thought_level` (Antigravity) and `effortLevel` (Kiro) are the ids a harness may name. */
+  readonly config?: {
+    readonly model?: string;
+    readonly reasoning_effort?: string;
+    readonly thought_level?: string;
+    readonly effortLevel?: string;
+  };
+}
+
+/** A person's answer to a held permission request: one of the choices its card showed, or a refusal. */
+export type RunnerRequestAnswer = { readonly kind: 'choice'; readonly number: number } | { readonly kind: 'deny' };
+
+/** What answering a held request did: it went to the agent, the request is no longer the one held, or the choice is not one offered. */
+export type RunnerRequestOutcome = 'answered' | 'gone' | 'invalid_choice';
 
 export interface RunningFerret {
   readonly handle: RunnerHandle;
@@ -115,12 +204,21 @@ export interface HarnessStop {
 export interface RunnerStop {
   readonly key: HarnessStopKey;
   readonly whenIdle: boolean;
+  /**
+   * Press nothing when the pane the key would land on shows a blocking prompt or a startup wait, read INSIDE the act: a
+   * permission that came up beneath a still-drawn work line would take Escape as "no". What an unattended caller asks for.
+   */
+  readonly refuseOverPrompt?: true;
 }
 
-/** What a stop did: whether the key was pressed, and whether the pane still showed active work after (unread: absent). */
+/**
+ * What a stop did: whether the key was pressed, and whether the pane still showed active work after (unread: absent).
+ * `questionOpen` says the key was withheld because the pane showed an open structured-question form, whose cancel it is.
+ */
 export interface RunnerStopOutcome {
   readonly pressed: boolean;
   readonly working?: boolean;
+  readonly questionOpen?: true;
 }
 
 /**
@@ -166,7 +264,13 @@ export interface Runner {
    */
   stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void>;
   resume(spec: RunSpec, harnessConversationId: string): Promise<Result<RunningFerret, StartRefusal>>;
-  attach(handle: RunnerHandle): Promise<Result<RunningFerret, AttachRefusal>>;
+  /** The harness owner supplies the reader. A persisted binding must also prove the pane belongs to `ferret`. */
+  attach(
+    handle: RunnerHandle,
+    harness?: string,
+    screenReader?: HarnessScreenReader,
+    ferret?: FerretId,
+  ): Promise<Result<RunningFerret, AttachRefusal>>;
   alive(handle: RunnerHandle, ferret?: FerretId): Promise<boolean>;
   /**
    * A raw process signal: `interrupt` is the runner's own interrupt key (tmux: `C-c`), which can QUIT a harness at an
@@ -207,6 +311,15 @@ export interface Runner {
    */
   settled?(handle: RunnerHandle, ferret?: FerretId): Promise<'settled' | 'timed-out'>;
   /**
+   * Additive (P0): Claude Code's "WARNING: Loading development channels" confirm, which every launch that loads
+   * Ferretry's channel shows, answered with its first row ("I am using this for local development") and NOTHING else.
+   * Watches the pane behind `handle`, boundedly, from its launch: `answered` once that exact dialog took its one key,
+   * `absent` when the pane reached its prompt, showed any OTHER screen that asks something, or the bound passed (nothing
+   * pressed). Rejects when the pane is gone. The key goes through the runner's guarded binding like any write. Absent:
+   * the confirm waits for a first turn's delivery, or a person, to answer it.
+   */
+  answerDevChannels?(handle: RunnerHandle, ferret?: FerretId): Promise<'answered' | 'absent'>;
+  /**
    * Additive (U3, today's `PaneScreenReader.text`): what the pane behind `handle` last showed, dead or alive, so a
    * harness can explain a start that failed ({@link Harness.startFailure}). It only reads, and the text is handed to the
    * harness only: it is never logged, stored or quoted in any answer. A handle with nothing behind it answers `''`.
@@ -222,6 +335,12 @@ export interface Runner {
    * ferret's (a stale handle) is unknown too (`undefined`): its process tree is not told for this ferret.
    */
   identify?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneIdentity | 'gone' | undefined>;
+  /**
+   * Additive (ACP): the same sentence, read again and never consumed, for as long as the cut-off turn is still the ferret's last word
+   * (until its next prompt). It is what the live readout shows for a ferret a restart cut off, after it was resumed too: the
+   * proof is the runner's own durable record, not a cause that a resume clears. Absent: nothing to say.
+   */
+  interrupted?(ferret: FerretId): Promise<string | undefined>;
   /**
    * Additive (c58-37, the Warden's "ask to stop background jobs"): ONE signal to ONE pid, delivered only if that pid, with
    * this start, descends from this pane's root at the moment of the call. `false`: not delivered (not a descendant, the
@@ -299,6 +418,16 @@ export interface Runner {
    */
   formCapture?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerFormCapture | undefined>;
   /**
+   * Additive (reply streaming, `docs/reply-streaming.md`): ONE capture of the live ferret pane behind `handle` for a
+   * harness's PANE DRAFT: the screen and at most {@link RUNNER_REPLY_PANE_LINES} lines of scrollback, MASKED inside one
+   * `Redaction.read` before they leave, everything inside ONE `kernel.act(terminal %n, 'read')` (a hold refuses it:
+   * `undefined`). Reads only. It is asked about every 150 ms while a reader watches a working turn, so the runner holds one
+   * capture per pane for at most 150 ms: any number of readers cost one. `undefined` for a handle with nothing live behind
+   * it, a pane that is not a ferret's own, or a held or unreadable read. It is a SEPARATE member from {@link Runner.formCapture}, whose
+   * use is the question form's alone. Absent: the pane's reply cannot be drafted.
+   */
+  replyPane?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerReplyPane | undefined>;
+  /**
    * Additive (structured questions): ONE key of {@link FORM_KEYS} typed at the pane, guarded exactly as `deliver`'s
    * writes are (`kernel.act(terminal %n, 'keys')` by the runner itself, so a Vault hold types NOTHING). Rejects with a
    * {@link RunnerDeliveryFailure} as `deliver` does. Absent: the form cannot be driven.
@@ -322,6 +451,13 @@ export interface Runner {
    */
   gone?(ferret: FerretId): Promise<boolean>;
   /**
+   * Additive (F0, a start replayed after a crash): the LIVE pane of `ferret`'s own terminal, asked by the ferret's session name
+   * and never by a handle: `handle` when one is there, `'gone'` ONLY when {@link Runner.gone}'s proof holds or the session has no
+   * live pane, `undefined` for any answer that proves nothing. It only asks. Absent: the runner's processes do not outlive
+   * the daemon, so a replayed start finds nothing to adopt and spawns.
+   */
+  paneOf?(ferret: FerretId): Promise<RunnerHandle | 'gone' | undefined>;
+  /**
    * Additive (dead pane): whether the runner PROVES that the pane `handle` of `ferret` is still THERE but its program
    * has ended (tmux: `remain-on-exit` keeps the pane, `pane_dead` is 1), and how it ended. `undefined` for a live pane,
    * for a pane that is not that ferret's own, for a terminal that is not there at all (that is {@link Runner.gone}'s
@@ -339,6 +475,25 @@ export interface Runner {
    * pane's screen is never kept.
    */
   deadScreen?(ferret: FerretId, handle: RunnerHandle): Promise<string | undefined>;
+  /**
+   * Additive (ACP): answers the permission request the runner holds for `ferret` and whose digest is `requestId` (the
+   * `id` its {@link RunnerLook.request} carried) with the person's choice, instead of key presses on a pane. `gone` when
+   * the held request is not that one (answered, replaced, or the agent ended), so nothing is sent; `invalid_choice` when
+   * the choice is not one of the options the card showed. Absent: the runner's requests are pane prompts, answered by keys.
+   */
+  answerRequest?(
+    handle: RunnerHandle,
+    requestId: string,
+    answer: RunnerRequestAnswer,
+    ferret?: FerretId,
+  ): Promise<RunnerRequestOutcome>;
+  /**
+   * Additive (ACP, a restart's cut-off turn): a plain sentence when the runner PROVES this ferret's agent was cut off
+   * mid-turn because the daemon restarted (a runner whose agent cannot outlive the daemon), or `undefined`. It is
+   * asked when the ferret is settled as gone and becomes the reason the journal says; the runner also records it in
+   * the ferret's own transcript, once, so a turn that did not finish is never silently lost. Absent: no such proof.
+   */
+  interruption?(ferret: FerretId): Promise<string | undefined>;
 }
 
 /**
@@ -412,6 +567,8 @@ export interface RunnerPaneObservation {
   readonly blockingPrompt?: string;
   /** Input typed in the composer and not submitted: anything typed now would be submitted joined to it. */
   readonly draft?: string;
+  /** A PERSON pressed a key in this pane within the last few seconds (the Console's keys, or `tmux attach`'s). */
+  readonly typing?: boolean;
 }
 
 /** Where a pane shows a message held: typed in the composer, or in the harness's own queue (today's `SendHeldAt`). */
@@ -459,12 +616,39 @@ export interface RunnerFormCapture {
    */
   readonly blocking?: 'permission' | 'dialog' | undefined;
   /**
+   * What the runner's dialog reader read on that SAME frame when `blocking` is `'dialog'`: the title, how many rows it
+   * has and its footer line. A caller that must act on the screen it is looking at (a key that dismisses a notice) takes
+   * these from here and keeps no second parse of `visible`, so it can never disagree with the reader. Pane words held
+   * for the one decision; never logged or stored.
+   */
+  readonly dialog?: { readonly title: string; readonly options: number; readonly footer: string } | undefined;
+  /**
    * Additive (stuck-send snapshot): where tmux put the cursor on the VISIBLE frame, zero-based, when it said. The
    * cursor is what tells a composer's placeholder from typed input, so a frame kept to explain a send that could not be
    * typed is unreadable without it. Absent when tmux did not answer.
    */
   readonly cursorX?: number | undefined;
   readonly cursorY?: number | undefined;
+}
+
+/** The most lines of scrollback (above the visible screen) one {@link Runner.replyPane} capture carries. */
+export const RUNNER_REPLY_PANE_LINES = 400;
+
+/**
+ * ONE capture of a ferret's pane for a pane draft ({@link Runner.replyPane}): the scrollback and the screen as one
+ * MASKED text. It is the harness's own evidence and goes to its draft parser only; it is never logged, stored or put on a
+ * record.
+ */
+export interface RunnerReplyPane {
+  readonly alive: boolean;
+  /** The pane exists but its process is gone. */
+  readonly dead: boolean;
+  /** The harness is visibly mid-turn on the VISIBLE frame (`paneShowsActiveWork`, computed by the runner, which owns that fact). */
+  readonly activeWork: boolean;
+  /** The pane's width in columns: what a harness's own hard wraps were made at. */
+  readonly columns: number;
+  /** Up to {@link RUNNER_REPLY_PANE_LINES} lines of scrollback and then the visible screen, masked. */
+  readonly screen: string;
 }
 
 /** How many of a frame's last lines {@link RunnerLook.status} carries (the live readout's status window). */

@@ -419,7 +419,7 @@ test('PROBE a service link through ".." after a link into the planted .codex is 
   expect(wire.hits).toEqual([]);
   expect(stepOf(result, 'archive-setting')?.note).toContain('the service file points into a terminal sign-in folder');
   expect(
-    await stat(join(f.to, 'config/archive.yaml')).then(
+    await stat(join(f.to, 'config/retention.yaml')).then(
       () => true,
       () => false,
     ),
@@ -437,7 +437,7 @@ test('a service definition that is a link into a Nix-store-like folder is read; 
   await canaries();
   const linked = await whole();
   expect(wire.hits).toEqual([]);
-  expect(await readFile(join(f.to, 'config/archive.yaml'), 'utf8')).toContain('afterHours: 24');
+  expect(await readFile(join(f.to, 'config/retention.yaml'), 'utf8')).toContain('archiveAfter: 24h');
   expect(stepOf(linked, 'archive-setting')?.note ?? '').not.toContain('terminal sign-in folder');
 });
 
@@ -445,7 +445,7 @@ test('a service definition that is a link into the planted .codex is refused wit
   const unit = join(userHome, '.config/systemd/user/fyd.service');
   await mkdir(dirname(unit), { recursive: true });
   await canaries();
-  // The canary is made readable here, so a converter that DID follow the link would write afterHours: 9.
+  // The canary is made readable here, so a converter that DID follow the link would write archiveAfter: 9h.
   await chmod(join(userHome, '.codex'), 0o700);
   await chmod(join(userHome, '.codex/service-canary.conf'), 0o600);
   await symlink(join(userHome, '.codex/service-canary.conf'), unit);
@@ -455,7 +455,7 @@ test('a service definition that is a link into the planted .codex is refused wit
     'the service file points into a terminal sign-in folder, so it was not read',
   );
   expect(
-    await stat(join(f.to, 'config/archive.yaml')).then(
+    await stat(join(f.to, 'config/retention.yaml')).then(
       () => true,
       () => false,
     ),
@@ -475,7 +475,7 @@ test('a service folder or drop-in reached through a link, at any level, into the
   expect(wire.hits).toEqual([]);
   expect(stepOf(result, 'archive-setting')?.note).toContain('so it was not read');
   expect(
-    await stat(join(f.to, 'config/archive.yaml')).then(
+    await stat(join(f.to, 'config/retention.yaml')).then(
       () => true,
       () => false,
     ),

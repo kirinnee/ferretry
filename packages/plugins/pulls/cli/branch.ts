@@ -1,0 +1,36 @@
+/**
+ * The branch a folder is on, read as TEXT from `.git/HEAD` (a linked worktree's `.git` is a file that names its own gitdir).
+ * No `git` is run. The read is bounded to 4 KiB.
+ */
+import type { CliContext } from '@ferretry/kernel/manifest';
+import type manifest from '../manifest.ts';
+
+const BRANCH = /^ref: refs\/heads\/([A-Za-z0-9._][A-Za-z0-9._/-]{0,199})$/u;
+const GITDIR_LINE = /^gitdir: (.+)$/mu;
+const MAX_GIT_TEXT = 4096;
+
+type Files = Pick<CliContext<typeof manifest>, 'exists' | 'readText'>;
+
+const textOf = async (path: string, files: Files): Promise<string> =>
+  ((await files.readText?.(path, MAX_GIT_TEXT).catch(() => '')) ?? '').slice(0, MAX_GIT_TEXT);
+
+const branchIn = async (head: string, files: Files): Promise<string | undefined> =>
+  BRANCH.exec((await textOf(head, files)).trim())?.[1];
+
+/** The branch checked out in `cwd` (climbing at most 8 folders to find `.git`), or `undefined` (detached, none, odd name). */
+export async function branchOfFolder(cwd: string, files: Files): Promise<string | undefined> {
+  if (files.exists === undefined || files.readText === undefined) return undefined;
+  let folder = cwd;
+  for (let up = 0; up < 8; up += 1) {
+    const dot = `${folder === '/' ? '' : folder}/.git`;
+    if (await files.exists(`${dot}/HEAD`)) return await branchIn(`${dot}/HEAD`, files);
+    const pointer = GITDIR_LINE.exec(await textOf(dot, files))?.[1]?.trim();
+    if (pointer !== undefined) {
+      const gitdir = pointer.startsWith('/') ? pointer : `${folder === '/' ? '' : folder}/${pointer}`;
+      return await branchIn(`${gitdir.replace(/\/+$/u, '')}/HEAD`, files);
+    }
+    if (folder === '/' || folder === '') break;
+    folder = folder.slice(0, Math.max(folder.lastIndexOf('/'), 0)) || '/';
+  }
+  return undefined;
+}

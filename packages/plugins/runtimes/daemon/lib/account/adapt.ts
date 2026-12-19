@@ -14,7 +14,7 @@
  * | Settings     | `settings.json`, deep-merged                       | `config.toml`, deep-merged                     |
  * | Hooks        | the `hooks` block of `settings.json`               | `hooks.json` (link for one, generated for more) |
  *
- * Every destination name is read from `../assets.ts`'s per-harness table, the one owner of where a
+ * Every destination name is read from `../assets.ts`, built from each harness's own plugin: the one owner of where a
  * harness expects a document, so version 1 and version 2 can never disagree about a path.
  *
  * **Link or generate.** A destination with ONE source is a link into the asset tree, so editing the
@@ -46,15 +46,30 @@
  */
 import { secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { mcpOAuthSecretNames } from '../foreign.ts';
-import { harnessAsset, HARNESS_ASSETS, HARNESS_OWNED_SKILL_ENTRIES, type HarnessAssetTable } from '../assets.ts';
+import { type AssetsKit, harnessAsset, ownedSkillEntriesOf } from '../assets.ts';
+import {
+  isSseUrl,
+  type KitPlumbingEntry,
+  type KitServerEnvironment,
+  type RuntimesHarnessKit,
+} from '../../../contract/harness-kit.ts';
+import { unsupportedHarnessSentence } from '../../../contract/harness-words.ts';
+import {
+  displayNameOf,
+  harnessKeyOfKind,
+  kindOf,
+  kitDocumentsOf,
+  neededKitMembers,
+  supportedKinds,
+  UnsupportedHarnessError,
+} from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { isAssetTreeReference } from '../paths.ts';
 import { deepMergeSettings, type SettingsFormat, type SettingsObject, serializeSettings } from '../settings.ts';
-import { CODEX_CREDENTIAL_STORE_FILE, CODEX_CREDENTIAL_STORE_KEY } from './credentials.ts';
+import { isBuiltinInstructions } from './builtin-autonomous.ts';
 import {
   type Contribution,
   type FlatLayer,
-  HARNESS_DISPLAY_NAMES,
   type PartialSupport,
   pathsOverlap,
   type ResolvedProfile,
@@ -72,14 +87,16 @@ import type { Components, LayerReferenceText, McpComponent } from './schema.ts';
  */
 export type ClaudeStatuslineCommand = (ownCommand?: string) => string;
 
-/** The plumbing facts only the caller knows, per harness. */
-export type AdaptPlumbing =
-  | { readonly harness: 'claude'; readonly statusLine: ClaudeStatuslineCommand }
-  | {
-      readonly harness: 'codex';
-      /** The shared history pool's SQLite directory (`CODEX_SQLITE_HOME`), so every runtime shares it. */
-      readonly sqliteHome: string;
-    };
+/**
+ * The plumbing facts only the caller knows: a harness's plugin reads the one it is given (a status line for one, a history
+ * directory for another) and ignores the rest.
+ */
+export interface AdaptPlumbing {
+  readonly harness: HarnessKind;
+  readonly statusLine?: ClaudeStatuslineCommand;
+  /** The shared history pool's SQLite directory, so every runtime that keeps one shares it. */
+  readonly sqliteHome?: string;
+}
 
 /** Component bodies the caller read, by component name. */
 export interface ComponentBodies {
@@ -103,8 +120,8 @@ export interface AdaptInput {
    * `applyFixedLayer(...).settings` (`./fixed-layer.ts`), so the fixed layer's keys are in the file too.
    */
   readonly settings?: SettingsObject;
-  /** Defaults to {@link HARNESS_ASSETS}; injected so a caller can substitute one. */
-  readonly assets?: HarnessAssetTable;
+  /** The kit the harness's own plugin gives this runtime (how it spells MCP servers and its documents). */
+  readonly kit: RuntimesHarnessKit | undefined;
 }
 
 // ── Outputs ──────────────────────────────────────────────────────────────────────────────────────
@@ -124,6 +141,11 @@ export type AdaptedEntry =
       readonly dest: string;
       readonly content: string;
       readonly from: readonly LayerReferenceText[];
+      /**
+       * Set when the content is ONLY Ferretry's built-in text (nobody asked for it): the apply then writes it where there
+       * is nothing, or where Ferretry's own earlier text is, and leaves any other file at `dest` exactly as it is.
+       */
+      readonly builtinOnly?: true;
     };
 
 /** A key written into every runtime that is not behaviour (§8.3), and so never shown as a layer. */
@@ -217,12 +239,12 @@ export const CLAUDE_JSON_FILE = '.claude.json';
 const HOOK_SCRIPTS_FALLBACK_DEST = 'hooks';
 
 /** Where a hooks document lands as its own file. Claude has none: its hooks live in `settings.json`. */
-const hooksFileDest = (assets: HarnessAssetTable, harness: HarnessKind): string | undefined =>
-  harnessAsset(assets, harness, 'hooks')?.dest;
+const hooksFileDest = (kit: AssetsKit | undefined): string | undefined => harnessAsset(kit, 'hooks')?.dest;
 
-const destOf = (assets: HarnessAssetTable, harness: HarnessKind, field: 'memory' | 'skills' | 'settings') =>
-  // Present for both harnesses by the table's own declaration.
-  harnessAsset(assets, harness, field) as NonNullable<ReturnType<typeof harnessAsset>>;
+/** Where a document lands: what the kit says, or (a kit that names no settings file or instructions file) where the harness has always kept it. */
+const destOf = (harness: HarnessKind, kit: AssetsKit | undefined, field: 'memory' | 'skills' | 'settings') =>
+  // Present for every harness: the kit says them, or `kitDocumentsOf` does, and the skills folder is every harness's.
+  harnessAsset(kit, field, kitDocumentsOf(harness)) as NonNullable<ReturnType<typeof harnessAsset>>;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -240,10 +262,12 @@ const quoted = (references: readonly string[]): string => references.map(referen
  * Several instructions as the one generated document a harness reads: oldest first, so newer
  * guidance is read last (§3.4), under a line that says where to edit them instead.
  */
+const GENERATED_INSTRUCTIONS_MARKER = '<!-- Generated from ';
+
 export function concatenateInstructions(
   parts: readonly { readonly reference: LayerReferenceText; readonly body: string }[],
 ): string {
-  const header = `<!-- Generated from ${parts.map(part => part.reference).join(', ')}. Edit those components, not this file. -->`;
+  const header = `${GENERATED_INSTRUCTIONS_MARKER}${parts.map(part => part.reference).join(', ')}. Edit those components, not this file. -->`;
   return `${[header, ...parts.map(part => part.body.trim())].join('\n\n')}\n`;
 }
 
@@ -279,33 +303,36 @@ function adaptInstructions(
     parts.push({ reference: layer.reference, body });
   }
   if (parts.length < instructions.length) return undefined;
+  const builtinOnly = instructions.every(({ layer }) => isBuiltinInstructions(layer.name, bodies[layer.name]));
   return {
     kind: 'generated',
     dest,
     content: concatenateInstructions(parts),
     from: parts.map(part => part.reference),
+    ...(builtinOnly ? { builtinOnly: true as const } : {}),
   };
 }
 
 // ── MCP servers ──────────────────────────────────────────────────────────────────────────────────
 
+export { isSseUrl };
+
 /**
- * Whether a server reached at `url` speaks the older SSE transport rather than streamable HTTP. Read
- * from the path's last segment (`…/sse`), the convention every SSE server Ferretry has seen follows.
+ * What the kit of `harness` gives for `member`. A harness Runtimes has no behaviour for is refused by name whatever kit it
+ * is handed, and a known harness without its kit (or without that member) is refused too: no kit stands in for another's.
  */
-export function isSseUrl(url: string): boolean {
-  const pathname = new URL(url).pathname.replace(/\/+$/, '');
-  return pathname.split('/').at(-1)?.toLowerCase() === 'sse';
+function kitMember<M extends 'renderMcpServer' | 'configDocuments' | 'plumbing'>(
+  harness: string,
+  kit: RuntimesHarnessKit | undefined,
+  member: M,
+): NonNullable<RuntimesHarnessKit[M]> {
+  kindOf(harness);
+  const given = kit?.[member];
+  if (given === undefined) throw new UnsupportedHarnessError(harness);
+  return given;
 }
 
-interface ServerEnvironment {
-  /** Variables written as literal values. */
-  readonly literal: Readonly<Record<string, string>>;
-  /** Variables forwarded from the launch environment by name, because their value names a secret. */
-  readonly forwarded: readonly string[];
-}
-
-const splitEnvironment = (env: Readonly<Record<string, string>>): ServerEnvironment => {
+const splitEnvironment = (env: Readonly<Record<string, string>>): KitServerEnvironment => {
   const literal: Record<string, string> = {};
   const forwarded: string[] = [];
   for (const [name, value] of Object.entries(env)) {
@@ -316,36 +343,25 @@ const splitEnvironment = (env: Readonly<Record<string, string>>): ServerEnvironm
 };
 
 /**
- * One server as Claude's `mcpServers` entry. A server signed in to from Ferretry carries its token as an
- * `Authorization` header that names a launch variable — Claude expands `${VAR}` in a server's headers
- * (INFERRED, docs/mcp-oauth.md) — so the document holds a variable name, never a value.
+ * Servers as the plan would write them for `harness`, whether or not the profile in effect has them. It is how an upgrade
+ * proves an old server of the machine's was Ferretry's: it is written exactly so, and nobody else wrote it that way.
  */
-function claudeServer(server: McpComponent, env: ServerEnvironment, bearer: string | undefined): SettingsObject {
-  if (server.url !== undefined)
-    return {
-      type: isSseUrl(server.url) ? 'sse' : 'http',
-      url: server.url,
-      ...(bearer === undefined ? {} : { headers: { Authorization: `Bearer \${${bearer}}` } }),
-    };
-  const variables = { ...env.literal, ...Object.fromEntries(env.forwarded.map(name => [name, `\${${name}}`])) };
-  return {
-    type: 'stdio',
-    command: server.command,
-    args: server.args ?? [],
-    ...(Object.keys(variables).length > 0 ? { env: variables } : {}),
-  };
-}
-
-/** One server as Codex's `[mcp_servers.<name>]` table; a signed-in one names its token's variable. */
-function codexServer(server: McpComponent, env: ServerEnvironment, bearer: string | undefined): SettingsObject {
-  if (server.url !== undefined)
-    return { url: server.url, ...(bearer === undefined ? {} : { bearer_token_env_var: bearer }) };
-  return {
-    command: server.command,
-    ...(server.args !== undefined && server.args.length > 0 ? { args: server.args } : {}),
-    ...(Object.keys(env.literal).length > 0 ? { env: env.literal } : {}),
-    ...(env.forwarded.length > 0 ? { env_vars: env.forwarded } : {}),
-  };
+export function renderMcpComponents(
+  harness: HarnessKind,
+  components: Readonly<Record<string, McpComponent>>,
+  kit: RuntimesHarnessKit | undefined,
+): Readonly<Record<string, SettingsObject>> {
+  const contributions = Object.entries(components).map(([name, component]) => ({
+    layer: {
+      reference: `mcp/${name}` as LayerReferenceText,
+      componentKind: 'mcp' as const,
+      name,
+      origin: `mcp/${name}` as LayerReferenceText,
+      via: [],
+    },
+    component,
+  }));
+  return adaptMcp(harness, contributions, {}, [], kit);
 }
 
 function adaptMcp(
@@ -353,6 +369,7 @@ function adaptMcp(
   servers: readonly Contribution<McpComponent>[],
   launchEnv: Record<string, string>,
   problems: AdaptProblem[],
+  kit: RuntimesHarnessKit | undefined,
 ): Readonly<Record<string, SettingsObject>> {
   const owners = new Map<string, LayerReferenceText>();
   const reported = new Set<string>();
@@ -385,8 +402,8 @@ function adaptMcp(
       bearer = names.variable;
       launchEnv[bearer] = secretReference(names.access);
     }
-    rendered[layer.name] =
-      harness === 'claude' ? claudeServer(component, env, bearer) : codexServer(component, env, bearer);
+    // Each harness's own plugin spells its servers; one without that member cannot.
+    rendered[layer.name] = kitMember(harness, kit, 'renderMcpServer')(component, env, bearer);
   }
   return rendered;
 }
@@ -436,11 +453,10 @@ interface AdaptedHooks {
 }
 
 function adaptHooks(
-  harness: HarnessKind,
   hooks: ResolvedProfile['hooks'],
   bodies: Readonly<Record<string, SettingsObject>>,
   baseSettings: SettingsObject,
-  assets: HarnessAssetTable,
+  kit: AssetsKit | undefined,
   problems: AdaptProblem[],
 ): AdaptedHooks {
   const entries: AdaptedEntry[] = [];
@@ -449,7 +465,7 @@ function adaptHooks(
   const files = hooks.filter(hook => hook.component.file !== undefined || hook.component.document !== undefined);
   const directories = hooks.filter(hook => hook.component.directory !== undefined);
 
-  const scriptsDest = harnessAsset(assets, harness, 'hooksDir')?.dest ?? HOOK_SCRIPTS_FALLBACK_DEST;
+  const scriptsDest = harnessAsset(kit, 'hooksDir')?.dest ?? HOOK_SCRIPTS_FALLBACK_DEST;
   const newestDirectory = directories.at(-1);
   if (newestDirectory === undefined) absent.push(scriptsDest);
   else {
@@ -469,7 +485,7 @@ function adaptHooks(
     });
   }
 
-  const fileDest = hooksFileDest(assets, harness);
+  const fileDest = hooksFileDest(kit);
   // One hooks document with a file of its own is a link, so only a merge needs the bodies read.
   // A document given as data has no file to link, so it is always merged from its body.
   const needsBodies =
@@ -518,30 +534,21 @@ function adaptHooks(
 
 // ── Plumbing ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The person's own statusLine command, when their settings name one Claude would run. */
-function ownStatuslineCommand(settings: SettingsObject): string | undefined {
-  const statusLine = settings.statusLine;
-  if (!isPlainObject(statusLine)) return undefined;
-  const command = statusLine.command;
-  return typeof command === 'string' && command.trim() !== '' ? command : undefined;
-}
-
-const plumbingFor = (plumbing: AdaptPlumbing, settings: SettingsObject): readonly PlumbingEntry[] => {
-  if (plumbing.harness === 'claude') {
-    return [
-      { key: 'statusLine.type', path: ['statusLine', 'type'], value: 'command' },
-      {
-        key: 'statusLine.command',
-        path: ['statusLine', 'command'],
-        value: plumbing.statusLine(ownStatuslineCommand(settings)),
-      },
-    ];
-  }
-  return [
-    { key: CODEX_CREDENTIAL_STORE_KEY, path: [CODEX_CREDENTIAL_STORE_KEY], value: CODEX_CREDENTIAL_STORE_FILE },
-    { key: 'sqlite_home', path: ['sqlite_home'], value: plumbing.sqliteHome },
-  ];
-};
+const plumbingFor = (
+  plumbing: AdaptPlumbing,
+  settings: SettingsObject,
+  kit: RuntimesHarnessKit | undefined,
+): readonly KitPlumbingEntry[] =>
+  // Each harness's plugin reads the fact it needs from what it is given.
+  kitMember(
+    plumbing.harness,
+    kit,
+    'plumbing',
+  )({
+    settings,
+    ...(plumbing.statusLine === undefined ? {} : { statusLine: plumbing.statusLine }),
+    ...(plumbing.sqliteHome === undefined ? {} : { sqliteHome: plumbing.sqliteHome }),
+  });
 
 /** What `value`, written at `path`, holds at the deeper `at`; `undefined` when nothing. */
 const valueBelow = (value: unknown, path: readonly string[], at: readonly string[]): unknown =>
@@ -564,31 +571,81 @@ const replacedLeaves = (
 
 // ── Adapting a runtime ───────────────────────────────────────────────────────────────────────────
 
+/** A typed refusal: a runtime that cannot be planned, said as data and never thrown. */
+export interface KitRefusal {
+  readonly kind: 'harness-unsupported';
+  readonly message: string;
+}
+
+const refusalOf = (harness: string): KitRefusal => ({
+  kind: 'harness-unsupported',
+  message: unsupportedHarnessSentence(harnessKeyOfKind(kindOf(harness))),
+});
+
+/** Whether `kit` gives every member of `names`. */
+const gives = (kit: RuntimesHarnessKit, names: readonly (keyof RuntimesHarnessKit)[]): boolean =>
+  names.every(name => kit[name] !== undefined);
+
+/**
+ * The typed refusal for a runtime of `harness` that cannot be planned without its plugin's kit, or `undefined` when it can. Claude's MCP
+ * servers and config documents are the Claude kit's (E-276 PR 6) and Codex's variables and files and fixed layer are the Codex kit's (PRs 3 and 12), so a
+ * runtime whose plugin is off is published unavailable with this refusal (`claude-code is not supported here`), whatever its
+ * credential store. Only that runtime is affected: the rest of the plan is made as usual.
+ */
+export const missingKitRefusal = (harness: string, kit: RuntimesHarnessKit | undefined): KitRefusal | undefined =>
+  kit === undefined || !gives(kit, neededKitMembers(kindOf(harness), 'planned')) ? refusalOf(harness) : undefined;
+
+/**
+ * The ONE runtime-wide kit decision, for the account plan and the catalog alike: `missingKitRefusal`, and also a kit that gives no launch
+ * line, command or home variable, or none of what its harness needs to launch (Codex's list of the skill folders it keeps for itself), in the same words. `undefined` when the
+ * runtime can be planned and launched.
+ */
+export const runtimeKitRefusal = (harness: HarnessKind, kit: RuntimesHarnessKit | undefined): KitRefusal | undefined =>
+  missingKitRefusal(harness, kit) ??
+  (kit?.wrapper === undefined ||
+  kit.command === undefined ||
+  kit.homeEnv === undefined ||
+  !gives(kit, neededKitMembers(harness, 'launched'))
+    ? refusalOf(harness)
+    : undefined);
+
+/** What a runtime that cannot be planned for want of its kit writes: nothing. Never reaches a file. */
+export const kitlessAdaptation = (harness: HarnessKind): AdaptedRuntime => ({
+  harness,
+  entries: [],
+  absent: [],
+  settings: { dest: '', format: 'json', value: {} },
+  launchEnv: {},
+  harnessOwned: [],
+  plumbing: [],
+  overrides: [],
+  problems: [],
+});
+
 /**
  * Turn a profile resolved for one harness into that harness's files (§8.3). Total: a runtime that
  * cannot be written as asked comes back with {@link AdaptedRuntime.problems}.
  */
 export function adaptProfile(input: AdaptInput): AdaptedRuntime {
   const { resolved, plumbing } = input;
-  const assets = input.assets ?? HARNESS_ASSETS;
   const harness = resolved.harness;
   const problems: AdaptProblem[] = [];
   const overrides: AdaptOverride[] = [];
   const launchEnv: Record<string, string> = {};
-  const settingsAsset = destOf(assets, harness, 'settings');
+  const settingsAsset = destOf(harness, input.kit, 'settings');
   const baseSettings = input.settings ?? resolved.settings.value;
 
   if (plumbing.harness !== harness) {
     problems.push({
       kind: 'harness-mismatch',
-      message: `a ${HARNESS_DISPLAY_NAMES[harness]} runtime was given ${HARNESS_DISPLAY_NAMES[plumbing.harness]}'s plumbing`,
+      message: `a ${displayNameOf(harness)} runtime was given ${displayNameOf(plumbing.harness)}'s plumbing`,
     });
   }
 
   const entries: AdaptedEntry[] = [];
   const absent: string[] = [];
 
-  const instructionsDest = destOf(assets, harness, 'memory').dest;
+  const instructionsDest = destOf(harness, input.kit, 'memory').dest;
   const instructions = adaptInstructions(
     resolved.instructions,
     input.bodies?.instructions ?? {},
@@ -598,8 +655,8 @@ export function adaptProfile(input: AdaptInput): AdaptedRuntime {
   if (instructions === undefined && resolved.instructions.length === 0) absent.push(instructionsDest);
   if (instructions !== undefined) entries.push(instructions);
 
-  const skillsDest = destOf(assets, harness, 'skills').dest;
-  const reserved = HARNESS_OWNED_SKILL_ENTRIES[harness];
+  const skillsDest = destOf(harness, input.kit, 'skills').dest;
+  const reserved = ownedSkillEntriesOf(input.kit);
   for (const { item, layer } of resolved.skills) {
     if (input.bodies?.skillItems?.has(item) === false) continue;
     if (reserved.includes(item)) {
@@ -607,7 +664,7 @@ export function adaptProfile(input: AdaptInput): AdaptedRuntime {
         kind: 'reserved-skill-item',
         item,
         reference: layer.reference,
-        message: `skill "${item}" has the name of the folder ${HARNESS_DISPLAY_NAMES[harness]} keeps its own skills in, so it cannot be added: rename it`,
+        message: `skill "${item}" has the name of the folder ${displayNameOf(harness)} keeps its own skills in, so it cannot be added: rename it`,
       });
       continue;
     }
@@ -619,33 +676,39 @@ export function adaptProfile(input: AdaptInput): AdaptedRuntime {
     });
   }
 
-  const hooks = adaptHooks(harness, resolved.hooks, input.bodies?.hooks ?? {}, baseSettings, assets, problems);
+  const hooks = adaptHooks(resolved.hooks, input.bodies?.hooks ?? {}, baseSettings, input.kit, problems);
   entries.push(...hooks.entries);
   absent.push(...hooks.absent);
 
-  const servers = adaptMcp(harness, resolved.mcp, launchEnv, problems);
+  const servers = adaptMcp(harness, resolved.mcp, launchEnv, problems, input.kit);
 
-  let settings = baseSettings;
-  let claudeJson: SettingsObject | undefined;
-  if (harness === 'claude') {
-    if (hooks.settingsBlock !== undefined) settings = { ...settings, hooks: hooks.settingsBlock };
-    claudeJson = { mcpServers: servers };
-  } else {
+  // Where the servers go is each harness's own plugin's to say (Claude's `.claude.json`, Codex's `mcp_servers` table).
+  const documents = kitMember(
+    harness,
+    input.kit,
+    'configDocuments',
+  )({
+    settings: baseSettings,
+    servers,
+    ...(hooks.settingsBlock === undefined ? {} : { hooksBlock: hooks.settingsBlock }),
+  });
+  // A server written into the settings document replaces whatever the person's own settings held at its place.
+  if (documents.serversAt !== undefined) {
     for (const { layer } of resolved.mcp) {
-      const path = ['mcp_servers', layer.name];
+      const path = [...documents.serversAt, layer.name];
       for (const leaf of replacedLeaves(resolved.settings.leaves, path, servers[layer.name])) {
         overrides.push({ key: leaf.key, path: leaf.path, value: leaf.value, layer: leaf.layer, by: layer.reference });
       }
-      const existing = isPlainObject(settings.mcp_servers) ? settings.mcp_servers : {};
-      settings = { ...settings, mcp_servers: { ...existing, [layer.name]: servers[layer.name] } };
     }
   }
+  let settings = documents.settings;
+  const { claudeJson } = documents;
 
   // Another harness's plumbing would put its keys in the wrong document, so none is written.
-  const plumbingEntries = plumbing.harness === harness ? plumbingFor(plumbing, baseSettings) : [];
+  const plumbingEntries = plumbing.harness === harness ? plumbingFor(plumbing, baseSettings, input.kit) : [];
   for (const entry of plumbingEntries) {
     // Claude's statusLine is chained, never replaced: the person's own command still runs.
-    if (harness === 'codex') {
+    if (entry.replacesOwn === true) {
       for (const leaf of replacedLeaves(resolved.settings.leaves, entry.path, entry.value)) {
         overrides.push({ key: leaf.key, path: leaf.path, value: leaf.value, layer: leaf.layer, by: 'plumbing' });
       }
@@ -661,23 +724,13 @@ export function adaptProfile(input: AdaptInput): AdaptedRuntime {
     ...(claudeJson === undefined ? {} : { claudeJson }),
     launchEnv,
     harnessOwned: reserved.map(entry => `${skillsDest}/${entry}`),
-    plumbing: plumbingEntries,
+    plumbing: plumbingEntries.map(({ key, path, value }) => ({ key, path, value })),
     overrides,
     problems,
   };
 }
 
 // ── Partial support (K5, E22) ────────────────────────────────────────────────────────────────────
-
-/**
- * Claude skill frontmatter keys Codex does not honour, and what that means, in the product's words.
- * INFERRED from Codex's skill loader, which reads a skill's name, description and metadata only.
- */
-export const CODEX_IGNORED_SKILL_KEYS: Readonly<Record<string, (item: string) => string>> = {
-  'allowed-tools': item => `${item} limits which tools it may use. Codex ignores that limit and loads the rest.`,
-  model: item => `${item} picks its own model. Codex ignores that and uses the runtime's model.`,
-  hooks: item => `${item} carries its own hooks. Codex ignores them and loads the rest.`,
-};
 
 /**
  * The top-level keys of a skill's `SKILL.md` frontmatter, in order. Text with no frontmatter has
@@ -696,12 +749,6 @@ export function skillFrontmatterKeys(text: string): readonly string[] {
   return [];
 }
 
-/** A line of a Claude instructions file that pulls in another file: `@path/to/file.md`. */
-const CLAUDE_IMPORT_LINE = /^\s*@[^\s@]+\s*$/m;
-
-/** Whether an instructions body pulls in other files the way Claude's `@path` imports do. */
-export const usesClaudeImports = (body: string): boolean => CLAUDE_IMPORT_LINE.test(body);
-
 /** The facts partial support is decided from, read by the caller. */
 export interface PartialSupportFacts {
   readonly components: Pick<Components, 'instructions' | 'mcp' | 'skills'>;
@@ -709,6 +756,8 @@ export interface PartialSupportFacts {
   readonly skillFrontmatter?: Readonly<Record<string, readonly string[]>>;
   /** Instructions text, by component name. */
   readonly instructionBodies?: Readonly<Record<string, string>>;
+  /** What each harness's own plugin hands Runtimes: a harness reads only in part what its kit says it does. */
+  readonly kits?: ReadonlyMap<HarnessKind, RuntimesHarnessKit> | undefined;
 }
 
 /**
@@ -718,40 +767,54 @@ export interface PartialSupportFacts {
  * entry today is about Codex.
  */
 export function componentPartialSupport(facts: PartialSupportFacts): readonly PartialSupport[] {
+  const { kits } = facts;
   const entries: PartialSupport[] = [];
-  const reachesCodex = (component: { readonly harness?: HarnessKind }) => component.harness !== 'claude';
-
-  for (const [name, component] of Object.entries(facts.components.instructions)) {
-    const body = facts.instructionBodies?.[name];
-    if (!reachesCodex(component) || body === undefined || !usesClaudeImports(body)) continue;
-    entries.push({
-      reference: `instructions/${name}`,
-      harness: 'codex',
-      reason: `${name} pulls in other files with @path lines. Codex reads those lines as plain text and does not open the files.`,
+  for (const kind of supportedKinds()) {
+    const partialSupport = kits?.get(kind)?.partialSupport;
+    if (partialSupport === undefined) continue;
+    const reaches = (component: { readonly harness?: HarnessKind }) =>
+      component.harness === undefined || kindOf(component.harness) === kind;
+    const notes = partialSupport({
+      instructions: Object.entries(facts.components.instructions).flatMap(([name, component]) => {
+        const body = facts.instructionBodies?.[name];
+        return reaches(component) && body !== undefined ? [{ name, body }] : [];
+      }),
+      mcp: Object.entries(facts.components.mcp).flatMap(([name, component]) =>
+        reaches(component) && component.url !== undefined ? [{ name, url: component.url }] : [],
+      ),
+      skills: Object.entries(facts.components.skills).flatMap(([name, component]) =>
+        reaches(component) ? [{ name, items: component.items }] : [],
+      ),
+      skillFrontmatter: facts.skillFrontmatter ?? {},
     });
-  }
-
-  for (const [name, component] of Object.entries(facts.components.mcp)) {
-    if (!reachesCodex(component) || component.url === undefined || !isSseUrl(component.url)) continue;
-    entries.push({
-      reference: `mcp/${name}`,
-      harness: 'codex',
-      reason: `${name} is reached over SSE. Codex connects to servers over streamable HTTP, so it may not reach this one.`,
-    });
-  }
-
-  for (const [name, component] of Object.entries(facts.components.skills)) {
-    if (!reachesCodex(component)) continue;
-    for (const item of component.items) {
-      for (const key of facts.skillFrontmatter?.[item] ?? []) {
-        const reason = CODEX_IGNORED_SKILL_KEYS[key];
-        if (reason !== undefined) entries.push({ reference: `skills/${name}`, harness: 'codex', reason: reason(item) });
-      }
-    }
+    for (const note of notes)
+      entries.push({ reference: `${note.kind}/${note.name}`, harness: kind, reason: note.reason });
   }
   return entries;
 }
 
 /** A partial-support entry in the product's words (E22): "Partly supported on Codex: …". */
 export const describePartialSupport = (entry: PartialSupport): string =>
-  `Partly supported on ${HARNESS_DISPLAY_NAMES[entry.harness]}: ${entry.reason}`;
+  `Partly supported on ${displayNameOf(entry.harness)}: ${entry.reason}`;
+
+/** The plumbing facts the caller knows, as `harness` takes them. */
+export function plumbingOf(
+  harness: string,
+  facts: { readonly claudeStatusline: ClaudeStatuslineCommand; readonly codexSqliteHome: string },
+  _kit?: RuntimesHarnessKit,
+): AdaptPlumbing {
+  return { harness: kindOf(harness), statusLine: facts.claudeStatusline, sqliteHome: facts.codexSqliteHome };
+}
+
+/**
+ * The servers of the machine's own (those the profile in effect does not contribute) as the harness's document spells
+ * them: the ones an upgrade proves were Ferretry's. A harness whose document keeps none of them answers none.
+ */
+export function priorServersOf(
+  harness: string,
+  servers: () => Readonly<Record<string, McpComponent>>,
+  kit?: RuntimesHarnessKit,
+): Readonly<Record<string, SettingsObject>> {
+  const kind = kindOf(harness);
+  return kit?.keepsPriorServers === true ? renderMcpComponents(kind, servers(), kit) : {};
+}

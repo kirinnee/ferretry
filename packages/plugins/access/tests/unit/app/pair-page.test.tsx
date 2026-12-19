@@ -10,7 +10,7 @@ import {
 } from '@ferretry/app';
 import { deviceViewHarness } from '@ferretry/app/testing';
 import half from '../../../app/index.ts';
-import { OPENING_LINK, type PairPageEnvironment, pairPage, returnPathOf } from '../../../app/pair-page.tsx';
+import { OPENING_LINK, type PairPageEnvironment, pairPage } from '../../../app/pair-page.tsx';
 import type { StepUpClient } from '../../../app/lib/step-up-client.ts';
 import { toBase64Url } from '../../../app/shell-grants.ts';
 import { MemoryDeviceKeyStore, testDeviceKeyCrypto } from '../../support/app/device-keys.ts';
@@ -73,6 +73,9 @@ function fakeDaemons(initial: readonly PairedDaemon[] = []) {
   };
 }
 
+/** Every document load a finished pairing asked for (V-B20: a real load, never a router move). */
+let loads: string[] = [];
+
 function setup(
   carrier: (input: PairDirectInput) => Promise<PairedOver>,
   initial: readonly PairedDaemon[] = [],
@@ -89,7 +92,15 @@ function setup(
     },
     pair: carrier,
   } as unknown as DaemonlessPorts;
-  const Page = pairPage(ports, { store, scanHost: () => null, defaultName: () => 'My phone', ...environment });
+  const Page = pairPage(ports, {
+    store,
+    scanHost: () => null,
+    defaultName: () => 'My phone',
+    openDocument: href => {
+      loads.push(href);
+    },
+    ...environment,
+  });
   return { Page, store, daemons };
 }
 
@@ -114,6 +125,7 @@ const paired = (): PairDirectInput[] => [];
 
 let view: Mounted | null = null;
 afterEach(async () => {
+  loads = [];
   await view?.unmount();
   view = null;
 });
@@ -211,78 +223,25 @@ describe('the /pair page', () => {
       expect(view.container.textContent).not.toContain(FAKE_CODE);
       expect(view.container.textContent).not.toContain(OPENING_LINK);
       expect(moves).toEqual([]);
-      await interact(() => button('Pair this device').click());
+      await interact(() => button('Connect').click());
       await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
     });
     expect(inputs).toHaveLength(1);
     expect(inputs[0]).toMatchObject({ address: 'https://daemon.example.test', daemonId: DAEMON, code: FAKE_CODE });
     expect(inputs[0]?.key.deviceName).toBe('My phone');
     expect(store.keys.has(DAEMON)).toBe(true);
-    expect(moves.at(-1)).toEqual({ to: `/d/${DAEMON}`, replace: undefined });
+    expect(loads.at(-1)).toEqual(`/d/${DAEMON}`);
+    // V-B20: the router did not carry the person on in the link's own document
+    expect(moves).toEqual([]);
     // R-pairing rules: the code reached no console, no storage, no live region, no address.
     expect(leaks).toEqual([]);
-    expect(moves.some(move => move.to.includes(FAKE_CODE))).toBe(false);
+    expect(loads.some(href => href.includes(FAKE_CODE))).toBe(false);
     for (const region of must(view, 'the page').container.querySelectorAll(
       '[aria-live], [role="status"], [role="alert"]',
     )) {
       expect(region.textContent).not.toContain(FAKE_CODE);
     }
     expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
-  });
-
-  it('M2 pairs from the first run and lands back on the path it named, never on a machine’s home', async () => {
-    const { Page, store } = setup(async input => {
-      await input.key.save(answer as never);
-      return {
-        kind: 'paired',
-        response: answer,
-        via: { kind: 'direct', address: 'https://daemon.example.test' },
-      } as PairedOver;
-    });
-    const moves: Navigation[] = [];
-    const shell = shellAt(`/pair?return=%2Fonboarding${FRAGMENT}`);
-    view = await mount(
-      <shell.Harness place="daemonless" screen="pair">
-        <Page {...props(`${PAGE}?return=%2Fonboarding`, moves)} />
-      </shell.Harness>,
-    );
-    await interact(() => button('Pair this device').click());
-    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
-    expect(store.keys.has(DAEMON)).toBe(true);
-    expect(moves.at(-1)).toEqual({ to: '/onboarding', replace: undefined });
-    expect(moves.some(move => move.to.includes(FAKE_CODE))).toBe(false);
-  });
-
-  it('M2 only a plain same-origin path can be a return: no host, scheme, query or fragment', () => {
-    expect(returnPathOf(`${PAGE}?return=%2Fonboarding`)).toBe('/onboarding');
-    expect(returnPathOf(`${PAGE}?return=%2F`)).toBe('/');
-    for (const bad of [
-      '//evil.example',
-      'https://evil.example/',
-      '/a?b=1',
-      '/a#b',
-      '/a\\b',
-      '/a//b',
-      'onboarding',
-      '',
-      '/a b',
-    ]) {
-      expect(returnPathOf(`${PAGE}?return=${encodeURIComponent(bad)}`)).toBeUndefined();
-    }
-    expect(returnPathOf(PAGE)).toBeUndefined();
-  });
-
-  it('n3 a dot segment is not a plain path, though a name that merely contains dots is', () => {
-    for (const bad of ['/..', '/.', '/a/..', '/a/../b', '/./a', '/a/.', '/../a', '/%2e%2e']) {
-      expect(returnPathOf(`${PAGE}?return=${encodeURIComponent(bad)}`)).toBeUndefined();
-    }
-    // Raw, not re-encoded: the address reader decodes `%2e` to a real dot, so these ARE dot segments by then.
-    for (const raw of ['/%2e%2e', '/%2E%2e/x', '/a/%2e', '/a/%2E%2e/b', '/.%2e']) {
-      expect(returnPathOf(`${PAGE}?return=${raw}`)).toBeUndefined();
-    }
-    for (const good of ['/..a', '/a..', '/.well-known/x', '/a.b/c', '/...']) {
-      expect(returnPathOf(`${PAGE}?return=${encodeURIComponent(good)}`)).toBe(good);
-    }
   });
 
   it('after a sealed refusal says one sentence without the code, keeps no key, and never retries on its own', async () => {
@@ -299,7 +258,7 @@ describe('the /pair page', () => {
           <Page {...props(PAGE, moves)} />
         </shell.Harness>,
       );
-      await interact(() => button('Pair this device').click());
+      await interact(() => button('Connect').click());
       await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
     });
     expect(attempts).toBe(1);
@@ -307,7 +266,7 @@ describe('the /pair page', () => {
     expect(must(view, 'the page').container.textContent).not.toContain(FAKE_CODE);
     expect(leaks).toEqual([]);
     // Nothing navigated to a machine: the refusal ends the attempt.
-    expect(moves.every(move => !move.to.startsWith('/d/'))).toBe(true);
+    expect(loads.every(href => !href.startsWith('/d/'))).toBe(true);
   });
 
   it('declares its fragment as a path fragment of its own daemon-less /pair screen', () => {
@@ -345,7 +304,7 @@ describe('the /pair page', () => {
     });
     const moves: Navigation[] = [];
     view = await mount(<Page {...props('https://pwa.example.test/pair', moves)} />);
-    expect(view.container.textContent).toContain('Connect a daemon');
+    expect(view.container.textContent).toContain('Connect to your computer');
     expect(moves).toEqual([]);
   });
 
@@ -362,7 +321,7 @@ describe('the /pair page', () => {
         </shell.Harness>,
       );
       // A cold open: the paste path, no code, no navigation.
-      expect(view.container.textContent).toContain('Connect a daemon');
+      expect(view.container.textContent).toContain('Connect to your computer');
       expect(moves).toEqual([]);
       // A fragment-only navigation (the OS hands the scanned link to the open window): the page is not reloaded.
       await interact(() => shell.arrive(`/pair${FRAGMENT}`));
@@ -393,7 +352,7 @@ describe('the /pair page', () => {
       </shell.Harness>,
     );
     await interact(() => shell.arrive('/pair'));
-    expect(view.container.textContent).toContain('Connect a daemon');
+    expect(view.container.textContent).toContain('Connect to your computer');
     expect(moves).toEqual([]);
   });
 
@@ -441,9 +400,51 @@ describe('the /pair page', () => {
     expect(view.container.querySelector('[data-device-refused]')).toBeNull();
   });
 
+  it('explains replacement on the pair page without claiming this browser was removed', async () => {
+    const { Page } = setup(async () => {
+      throw new Error('not used');
+    }, [
+      {
+        daemon: DAEMON,
+        machine: 'workstation',
+        deviceId: DEVICE,
+        address: 'https://daemon.example.test',
+        carriers: [],
+        pairedAt: 1,
+        lastSelectedAt: 1,
+      } as PairedDaemon,
+    ]);
+    view = await mount(<Page {...props(`https://pwa.example.test/pair?replaced=${DAEMON}`, [])} />);
+    expect(view.container.textContent).toContain('Ferretry on this machine was reinstalled or replaced');
+    expect(view.container.textContent).toContain('Pair again');
+    expect(view.container.textContent).not.toContain('no longer accepts this browser');
+  });
+
+  it('C-80b names the machine on the pair page after a long outage, claiming neither removal nor replacement', async () => {
+    const { Page } = setup(async () => {
+      throw new Error('not used');
+    }, [
+      {
+        daemon: DAEMON,
+        machine: 'workstation',
+        deviceId: DEVICE,
+        address: 'https://daemon.example.test',
+        carriers: [],
+        pairedAt: 1,
+        lastSelectedAt: 1,
+      } as PairedDaemon,
+    ]);
+    view = await mount(<Page {...props(`https://pwa.example.test/pair?unreachable=${DAEMON}`, [])} />);
+    expect(view.container.querySelector('[data-device-refused]')?.textContent).toContain('workstation');
+    expect(view.container.textContent).toContain('If Ferretry was reinstalled there, pair this browser with it again.');
+    expect(view.container.textContent).toContain('Pair again');
+    expect(view.container.textContent).not.toContain('no longer accepts this browser');
+    expect(view.container.textContent).not.toContain('was reinstalled or replaced');
+  });
+
   // G2: the page is drawn without the shell's chrome (manifest.test.ts), so it carries its own way back.
   describe('has its own way back, because it draws no sidebar or bars', () => {
-    const back = (): HTMLElement | null => view?.container.querySelector<HTMLElement>('[data-pairing-close]') ?? null;
+    const back = (): HTMLElement | null => view?.container.querySelector<HTMLElement>('[data-step-back]') ?? null;
     const machine = {
       daemon: DAEMON,
       machine: 'workstation',
@@ -457,14 +458,6 @@ describe('the /pair page', () => {
       throw new Error('not used');
     };
 
-    it('goes back to the path it was asked to return to (the first run)', async () => {
-      const { Page } = setup(idle);
-      const moves: Navigation[] = [];
-      view = await mount(<Page {...props(`${PAGE}?return=%2Fonboarding`, moves)} />);
-      await interact(() => must(back(), 'Back').click());
-      expect(moves).toEqual([{ to: '/onboarding', replace: undefined }]);
-    });
-
     it('goes back to the machine this tab works on when pairing another device from Settings', async () => {
       const { Page } = setup(idle, [machine]);
       const moves: Navigation[] = [];
@@ -474,40 +467,59 @@ describe('the /pair page', () => {
       expect(moves).toEqual([{ to: `/d/${DAEMON}`, replace: undefined }]);
     });
 
-    it('is also on the confirm screen, and draws none on a cold first visit with nowhere to go back to', async () => {
+    it('draws none on a cold first visit with nowhere to go back to', async () => {
       const cold = setup(idle);
       view = await mount(<cold.Page {...props(PAGE, [])} />);
       expect(back()).toBeNull();
-      await view.unmount();
-      const { Page } = setup(idle, [machine]);
-      const shell = shellAt(`/pair${FRAGMENT}`);
-      view = await mount(
-        <shell.Harness place="daemonless" screen="pair">
-          <Page {...props(PAGE, [])} />
-        </shell.Harness>,
-      );
-      expect(back()).not.toBeNull();
     });
   });
+});
 
-  it('G2 draws its action buttons auto width and at least 44px tall, never the row wide', async () => {
-    const { Page } = setup(async () => {
-      throw new Error('not used');
-    });
+/** The hosted page's first-passkey offer (P-H*): the success screen stays while the offer shows, and moves on as before when it does not. */
+describe('the /pair page tells the person when this browser cannot keep the pairing', () => {
+  const NOTE = 'This browser will not remember this connection: its site data is turned off here.';
+  const pairOnce = async (environment: Partial<PairPageEnvironment>) => {
+    const { Page } = setup(
+      async input => {
+        await input.key.save(answer as never);
+        return {
+          kind: 'paired',
+          response: answer,
+          via: { kind: 'direct', address: 'https://daemon.example.test' },
+        } as PairedOver;
+      },
+      [],
+      environment,
+    );
     const shell = shellAt(`/pair${FRAGMENT}`);
     view = await mount(
       <shell.Harness place="daemonless" screen="pair">
         <Page {...props(PAGE, [])} />
       </shell.Harness>,
     );
-    const confirm = must(view.container.querySelector<HTMLElement>('[data-pair-confirm]'), 'Pair this device');
-    expect(confirm.className).toContain('min-h-[44px]');
-    expect(confirm.className).not.toContain('w-full');
-    expect(confirm.className).not.toContain('min-h-[64px]');
+    await interact(() => button('Connect').click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    return must(view, 'the page').container;
+  };
+
+  it('asks after the pairing and shows the one sentence when storage is unavailable', async () => {
+    let asked = 0;
+    const page = await pairOnce({
+      storageWarning: async () => {
+        asked += 1;
+        return true;
+      },
+    });
+    expect(asked).toBe(1);
+    expect(page.querySelector('[data-storage-note]')?.textContent).toBe(NOTE);
+  });
+
+  it('shows nothing when this browser keeps storage', async () => {
+    const page = await pairOnce({ storageWarning: async () => false });
+    expect(page.textContent).not.toContain(NOTE);
   });
 });
 
-/** The hosted page's first-passkey offer (P-H*): the success screen stays while the offer shows, and moves on as before when it does not. */
 describe('the /pair page offers the first passkey on its success screen', () => {
   const NOW = Date.parse('2026-11-17T10:00:00.000Z');
   const CLOSES = '2026-11-17T10:07:00.000Z';
@@ -557,7 +569,7 @@ describe('the /pair page offers the first passkey on its success screen', () => 
         <Page {...props(PAGE, moves)} />
       </shell.Harness>,
     );
-    await interact(() => button('Pair this device').click());
+    await interact(() => button('Connect').click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
   };
 
@@ -568,12 +580,14 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     await pairNow(Page, moves);
     const page = must(view, 'the page').container;
     expect(page.textContent).toContain('Connected');
-    expect(must(page.querySelector('[data-first-passkey-offer]'), 'the offer').textContent).toContain('7 minutes left');
+    expect(must(page.querySelector('[data-first-passkey-offer]'), 'the offer').textContent).toContain(
+      'stays open for about 7 minutes',
+    );
     expect(page.textContent).toContain('Add a passkey now');
-    expect(moves).toEqual([]);
+    expect(loads).toEqual([]);
     // One clear way on, and it moves on.
     await interact(() => button('Not now').click());
-    expect(moves).toEqual([{ to: `/d/${DAEMON}`, replace: undefined }]);
+    expect(loads).toEqual([`/d/${DAEMON}`]);
   });
 
   it('P-H2 should start the existing ceremony when pressed, then offer "Continue" instead of navigating by itself', async () => {
@@ -604,9 +618,9 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     await interact(() => button('Add a passkey now').click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
     expect(paths.slice(0, 2)).toEqual(['/v1/passkeys', '/v1/passkeys/options']);
-    expect(moves).toEqual([]);
+    expect(loads).toEqual([]);
     await interact(() => button('Continue').click());
-    expect(moves).toEqual([{ to: `/d/${DAEMON}`, replace: undefined }]);
+    expect(loads).toEqual([`/d/${DAEMON}`]);
   });
 
   it('P-H6 should show "Not now" while the machine is still being asked, and navigate once a read that never answers hits its deadline', async () => {
@@ -631,14 +645,14 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     expect(must(view, 'the page').container.textContent).toContain('Connected');
     expect(must(view, 'the page').container.querySelector('[data-first-passkey-offer]')).toBeNull();
     expect(button('Not now')).toBeDefined();
-    expect(moves).toEqual([]);
+    expect(loads).toEqual([]);
     expect(timers).toHaveLength(1);
     // The deadline passes: the read settles as "nothing to offer" and the page moves on, as it did before the offer.
     await interact(async () => {
       timers[0]?.();
       await new Promise(resolve => setTimeout(resolve, 0));
     });
-    expect(moves).toEqual([{ to: `/d/${DAEMON}`, replace: undefined }]);
+    expect(loads).toEqual([`/d/${DAEMON}`]);
   });
 
   it('P-H7 should move on at once when "Not now" is pressed while the machine is still being asked', async () => {
@@ -647,7 +661,7 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     const moves: Navigation[] = [];
     await pairNow(Page, moves);
     await interact(() => button('Not now').click());
-    expect(moves).toEqual([{ to: `/d/${DAEMON}`, replace: undefined }]);
+    expect(loads).toEqual([`/d/${DAEMON}`]);
   });
 
   it('P-H3 should show no button and navigate as before when the window is closed, a passkey is held or the machine cannot be reached', async () => {
@@ -659,11 +673,12 @@ describe('the /pair page offers the first passkey on its success screen', () => 
         },
       } satisfies Partial<PairPageEnvironment>,
     ]) {
+      loads = [];
       const { Page } = setup(paired, [], environment);
       const moves: Navigation[] = [];
       await pairNow(Page, moves);
       expect(must(view, 'the page').container.querySelector('[data-first-passkey-offer]')).toBeNull();
-      expect(moves).toEqual([{ to: `/d/${DAEMON}`, replace: undefined }]);
+      expect(loads).toEqual([`/d/${DAEMON}`]);
       await view?.unmount();
       view = null;
     }

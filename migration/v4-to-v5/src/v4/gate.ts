@@ -1,5 +1,5 @@
 /**
- * v4 Gate files (4.291.5). A LOCAL copy on purpose: the product has no v4 reader.
+ * v4 Gate files (4.291.5, audited again at 4.296.0: the only change is six `connector.*` audit events and the `connector` actor; audited again at 4.296.1: no change). A LOCAL copy on purpose: the product has no v4 reader.
  *
  * - `api-token`, `api-warden-token` at the HOME ROOT (`packages/daemon/src/adapters/api/state-api-credentials.ts:67-68`):
  *   the admin and warden bearer tokens, raw text (32 random bytes base64url + `\n`), `0600`. SECRET: moved, never opened.
@@ -21,7 +21,7 @@ export const V4_AUDIT_FILES = [
   'state/audit-kept.jsonl',
 ] as const;
 
-/** v4's closed `AUDIT_EVENTS` (bb89d054d `packages/protocol/src/lib/audit.ts`), verbatim. */
+/** v4's closed `AUDIT_EVENTS` (bb89d054d `packages/protocol/src/lib/audit.ts`, plus the six `connector.*` events 4.296.0 adds), verbatim. */
 export const V4_AUDIT_EVENTS = [
   'device.paired',
   'device.revoked',
@@ -89,6 +89,12 @@ export const V4_AUDIT_EVENTS = [
   'phone-approval.raised',
   'phone-approval.refused',
   'phone-approval.settled',
+  'connector.client-registered',
+  'connector.grant-approved',
+  'connector.grant-denied',
+  'connector.grant-revoked',
+  'connector.refresh-reused',
+  'connector.tool',
 ] as const;
 
 /**

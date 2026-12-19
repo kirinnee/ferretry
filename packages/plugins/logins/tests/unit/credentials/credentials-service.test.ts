@@ -240,6 +240,46 @@ describe('FleetCredentialCatalog — what a sign-in launches', () => {
   });
 });
 
+describe('FleetCredentialCatalog — a harness child runs inside its login folder’s cache sweeps', () => {
+  const guarded = () => {
+    const folders: string[] = [];
+    const world = catalogOf({
+      aroundChild: async (folder, run) => {
+        folders.push(folder);
+        return await run();
+      },
+    });
+    return { ...world, folders };
+  };
+
+  it('should run an owned login’s child through the guard with that login’s own folder, and hand back what the child returned', async () => {
+    const { catalog, folders } = guarded();
+    const resolution = (await entryOf(catalog, 'claude-work')).resolution as never;
+    should(await catalog.aroundChild(resolution, async () => 7)).equal(7);
+    should(folders).eql(['/fy/fleet/credentials/claude-work']);
+  });
+
+  it('should send a sign-in child through the same guard, so its whole life is swept around', async () => {
+    const { catalog, folders } = guarded();
+    const target = catalog.signInTarget(await entryOf(catalog, 'codex-team'));
+    if (target.kind !== 'store') throw new Error('expected a store target');
+    should(await target.around(async () => 'exited')).equal('exited');
+    should(folders).have.length(1);
+  });
+
+  it('should just run the child for a host login, which has no folder of ours to sweep', async () => {
+    const { catalog, folders } = guarded();
+    const resolution = (await entryOf(catalog, 'claude-you')).resolution as never;
+    should(await catalog.aroundChild(resolution, async () => 'ran')).equal('ran');
+    should(folders).eql([]);
+  });
+
+  it('should just run the child when the build supplies no guard', async () => {
+    const { catalog } = catalogOf();
+    const resolution = (await entryOf(catalog, 'claude-work')).resolution as never;
+    should(await catalog.aroundChild(resolution, async () => 'ran')).equal('ran');
+  });
+});
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
 
 const statusOf = (id: string, word: 'ready' | 'needs_sign_in' = 'ready'): CredentialStatusView =>
@@ -292,6 +332,23 @@ function serviceOf(
 }
 
 describe('FleetCredentialsService — listing', () => {
+  it('should mark the runtime Runtimes made automatically, and never say no runtime uses a login it made one for', async () => {
+    const { service } = serviceOf({
+      shownUsers: async () => ({ 'claude-you': ['claude-you'], 'claude-work': ['main', 'work-auto'] }),
+      derivedUsers: names => names.filter(name => name.endsWith('auto') || name === 'claude-you'),
+    });
+    const list = await service.list();
+    const you = list.logins.find(login => login.id === 'claude-you');
+    const work = list.logins.find(login => login.id === 'claude-work');
+
+    should(you?.usedBy).eql(['claude-you']);
+    should(you?.usedByDerived).eql(['claude-you']);
+    should(you?.signOut.sentence).not.containEql('No runtime uses it');
+    should(work?.usedByDerived).eql(['work-auto']);
+    // Nothing derived: the field is absent, as it is on any login Runtimes made nothing for.
+    should(list.logins.find(login => login.id === 'glm')?.usedByDerived).be.undefined();
+  });
+
   it('should list every login with its status, who uses it and the acts it offers', async () => {
     const { service } = serviceOf({}, { usedBy: id => (id === 'claude-work' ? ['main'] : []) });
     const list = await service.list();
@@ -310,6 +367,55 @@ describe('FleetCredentialsService — listing', () => {
         reason: '"glm" is authenticated by its environment variables, so there is nothing to sign in to.',
       },
     });
+  });
+
+  it('should carry the health job’s sign-in counter and ended level on a row, and nothing for a login it holds none for', async () => {
+    const since = '2026-12-08T13:17:00.000Z' as never;
+    const { service } = serviceOf({
+      health: {
+        peek: id =>
+          id === 'claude-work'
+            ? { signInCounter: 3, ended: { signIn: 3, reason: 'time_limit', since } }
+            : id === 'codex-team'
+              ? { signInCounter: 0 }
+              : undefined,
+      },
+    });
+    const list = await service.list();
+    const row = (id: string) => list.logins.find(login => login.id === id);
+    should(row('claude-work')?.signInCounter).equal(3);
+    should(row('claude-work')?.ended).eql({ signIn: 3, reason: 'time_limit', since });
+    should(row('codex-team')?.signInCounter).equal(0);
+    should(row('codex-team')?.ended).be.undefined();
+    should(row('glm')?.signInCounter).be.undefined();
+  });
+
+  it('should show a login file’s provider on its row, and none when the file names none', async () => {
+    const { service } = serviceOf(
+      {},
+      {},
+      files({
+        tagged: { harness: 'claude-code', store: 'environment', env: { A: '1' }, provider: 'anthropic' },
+        plain: { harness: 'claude-code' },
+        half: { harness: 'codex' },
+      }),
+    );
+    const list = await service.list();
+    const row = (id: string) => list.logins.find(login => login.id === id);
+    should(row('tagged')?.provider).equal('anthropic');
+    should(row('plain')).not.have.property('provider');
+    should(row('half')).not.have.property('provider');
+  });
+
+  it('should list a login without the health fields when the health read throws', async () => {
+    const { service } = serviceOf({
+      health: {
+        peek: () => {
+          throw new Error('not loaded');
+        },
+      },
+    });
+    should((await service.list()).logins).have.length(4);
   });
 
   it('should not read twice for two lists asked together, and read again after a failure', async () => {
@@ -377,6 +483,45 @@ describe('FleetCredentialsService — listing', () => {
       disabled: { reason: 'spend limit', source: 'login' },
       budget,
     });
+  });
+
+  it('should show the owner’s mark “allowed for automatic moves” only for a login marked true whose file is in effect', async () => {
+    const marked = files({
+      on: { harness: 'claude-code', allowAutoMove: true },
+      off: { harness: 'claude-code', allowAutoMove: false },
+      unset: { harness: 'claude-code' },
+      broken: { harness: 'claude-code', allowAutoMove: true },
+    });
+    const { service } = serviceOf({ fileInEffect: id => id !== 'broken' }, {}, marked);
+
+    const rows = (await service.list()).logins;
+
+    should(Object.fromEntries(rows.map(row => [row.id, row.allowAutoMove]))).deepEqual({
+      broken: undefined,
+      off: undefined,
+      on: true,
+      unset: undefined,
+    });
+  });
+
+  it('should show the mark when nothing says a file is out of effect, and never answer a mark from before it was taken away', async () => {
+    let allowed = true;
+    let inEffect = true;
+    const now = 1_000;
+    const { service } = serviceOf(
+      { listCache: { now: () => now, freshMs: 60_000 }, fileInEffect: () => inEffect },
+      { logins: () => files({ work: { harness: 'claude-code', ...(allowed ? { allowAutoMove: true } : {}) } }) },
+    );
+
+    const before = (await service.list()).logins[0]?.allowAutoMove;
+    // The file breaks (its last good version stays in effect): the catalogue is the same, the mark is not.
+    inEffect = false;
+    const broken = (await service.list()).logins[0]?.allowAutoMove;
+    inEffect = true;
+    allowed = false;
+    const off = (await service.list()).logins[0]?.allowAutoMove;
+
+    should([before, broken, off]).deepEqual([true, undefined, undefined]);
   });
 
   it('should lay an environment login’s provider quota over its usage', async () => {
@@ -477,6 +622,34 @@ describe('FleetCredentialsService — signing out', () => {
     });
   });
 
+  it('should run the harness’s logout inside the login folder’s cache sweeps, around that one child only', async () => {
+    const order: string[] = [];
+    const world = serviceOf(
+      {
+        run: async () => {
+          order.push('logout');
+          return 0;
+        },
+      },
+      {
+        aroundChild: async (folder, run) => {
+          order.push(`before ${folder}`);
+          try {
+            return await run();
+          } finally {
+            order.push(`after ${folder}`);
+          }
+        },
+      },
+    );
+    await world.service.signOut('claude-work');
+    should(order).eql([
+      'before /fy/fleet/credentials/claude-work',
+      'logout',
+      'after /fy/fleet/credentials/claude-work',
+    ]);
+  });
+
   it('should say a Codex login is signed out with codex logout, in its own home', async () => {
     const { service, runs } = afterLogout('needs_sign_in');
     await service.signOut('codex-team');
@@ -500,6 +673,19 @@ describe('FleetCredentialsService — signing out', () => {
       outcome: 'failed',
       reason: 'the harness could not sign out (it was ended by SIGTERM)',
     });
+  });
+
+  it('should mark a login none of whose harness commands is installed, and no other', async () => {
+    const missing = await serviceOf({ locate: () => undefined }).service.list();
+    should(missing.logins.every(login => login.cliMissing === true)).equal(true);
+    const present = await serviceOf({}).service.list();
+    should(present.logins.some(login => 'cliMissing' in login)).equal(false);
+    // A login is driven by its own harness: Codex installed does not help a Claude login.
+    const onlyCodex = await serviceOf({
+      locate: harness => (harness === 'codex' ? '/usr/bin/codex' : undefined),
+    }).service.list();
+    should(onlyCodex.logins.find(login => login.id === 'codex-team')?.cliMissing).equal(undefined);
+    should(onlyCodex.logins.find(login => login.id === 'claude-you')?.cliMissing).equal(true);
   });
 
   it('should say the harness command is not installed rather than run nothing', async () => {
@@ -700,6 +886,35 @@ describe('FleetCredentialsService — an environment login in the list, and the 
     await service.list();
     should(seen.length).equal(asked);
     now += 500;
+    await service.list();
+    should(seen.length).be.above(asked);
+  });
+
+  it('should make the list again at once when the vault’s secret names changed, so a stored secret is never answered as missing', async () => {
+    // The relocate two-daemons SIT: a secret deleted then stored again inside the keep was still "needs sign-in".
+    let held = new Set<string>();
+    const { service, seen } = serviceOf({
+      environment: { ...environment, secretNames: async () => held },
+      listCache: { now: () => 1_000, freshMs: 100_000 },
+    });
+    await service.list();
+    const asked = seen.length;
+    await service.list();
+    should(seen.length).equal(asked);
+    held = new Set(['ZAI_API_KEY']);
+    await service.list();
+    should(seen.length).be.above(asked);
+  });
+});
+
+describe('FleetCredentialsService — the kept list after the health job moved a counter', () => {
+  it('forgetKeptLists drops the fresh list, so the next list is made again', async () => {
+    const { service, seen } = serviceOf({ listCache: { now: () => 1_000, freshMs: 100_000 } });
+    await service.list();
+    const asked = seen.length;
+    await service.list();
+    should(seen.length).equal(asked);
+    service.forgetKeptLists();
     await service.list();
     should(seen.length).be.above(asked);
   });

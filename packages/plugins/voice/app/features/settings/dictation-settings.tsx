@@ -32,23 +32,15 @@
 
 import { type ReactNode, useMemo, useState } from 'react';
 import { useMachineIsOlder } from '../../shell-voice.ts';
-import { useOnDeviceVoices, useOptionalAppStore, useParakeetVoice } from '../../lib/voice-store.tsx';
+import { useOnDeviceVoices, useOptionalAppStore } from '../../lib/voice-store.tsx';
 import {
   type BrowserRecognitionProvider,
   type BrowserRecognitionSupport,
   browserRecognitionProvider,
 } from '../../lib/stt/browser-recognition.ts';
-import {
-  DEFAULT_ON_DEVICE_ENGINE,
-  type DeviceClass,
-  type DeviceClassGlobalLike,
-  deviceClassOf,
-} from '../../lib/stt/engine-defaults.ts';
+import { type DeviceClass, type DeviceClassGlobalLike, deviceClassOf } from '../../lib/stt/engine-defaults.ts';
 import { userContextVocabulary } from '../../lib/stt/enhancement.ts';
-import { onDeviceModel } from '../../lib/stt/model-catalog.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
-import type { ParakeetVoice } from '../../lib/stt/parakeet-voice.ts';
-import type { SpeedPlanner } from '../../lib/stt/speed-planner.ts';
 import {
   AFTER_DICTATION_OPTIONS,
   DEFAULT_ENHANCEMENT_MODELS,
@@ -63,11 +55,19 @@ import {
   type SttSettingsPatch,
   sttDictionary,
 } from '../../lib/stt/stt-settings.ts';
-import { ChoiceCards, SettingGroup, SettingRow, SettingSwitch, Textarea } from '../../shell-voice.ts';
+import { useMachineVoiceEngine } from '../fleet/setup/voice-default.ts';
+import {
+  ChoiceCards,
+  type DaemonConnection,
+  SelectBox,
+  SettingGroup,
+  SettingRow,
+  SettingSwitch,
+  Textarea,
+} from '../../shell-voice.ts';
 import { AutoReadSettings } from './auto-read-settings.tsx';
 import { DictationShortcutPicker } from './dictation-shortcut-picker.tsx';
 import { EngineSection, type TrialClock } from './engine-section.tsx';
-import { SpeedLine } from './speed-line.tsx';
 import './voice-settings.css';
 
 export const DICTATION_SAFETY_NOTE =
@@ -79,10 +79,6 @@ export const AFTER_DICTATION_EXPLANATION =
 
 export const DICTATION_DISABLED_EXPLANATION =
   'Off means off: the microphone cannot open for dictation. Your engine, dictionary and shortcut are kept, so turning dictation back on needs no reload.';
-
-/** Under Parakeet's "Live words (experimental)" switch: what it shows, what it costs, and when. */
-export const LIVE_WORDS_EXPLANATION =
-  'Off by default; the words are added in one pass after you press Stop. Experimental, and can be buggy. When on, Parakeet shows your words while you speak: it re-reads the last few seconds about once a second, greyed until two reads agree. It uses this device’s processor and battery only while the microphone is open. Stop still transcribes the rest in one final pass, and a device too slow to keep up pauses live words rather than lagging behind.';
 
 /**
  * Said plainly next to the enhancement toggle. The capitalised phrase is the
@@ -127,13 +123,6 @@ export const CLEANUP_PROMPTS_POINTER =
 export const SPEEDUP_KEY_HINT =
   'The key lives on the machine, not in this browser: paste it under Settings › This machine › Speed-ups, where Test checks it works. Only the recognised text is sent for clean-up, never audio.';
 
-/**
- * Using one of the machine's own logins for clean-up needs a login that can answer a plain chat
- * request, which arrives with environment-based logins. Shown, disabled, so the choice is not a
- * surprise when it lands — and so nobody picks an option that would fail every time.
- */
-export const LOGIN_CLEANUP_UNAVAILABLE = 'One of your logins (not available yet)';
-
 const REMOTE_EXPLANATIONS: Readonly<Record<'groq' | 'cerebras', string>> = {
   groq: GROQ_ENHANCEMENT_EXPLANATION,
   cerebras: CEREBRAS_ENHANCEMENT_EXPLANATION,
@@ -171,18 +160,21 @@ export interface DictationSettingsProps {
   readonly recognitionSupport?: BrowserRecognitionSupport;
   /** The browser engine, for its Try it. Injected by tests; production detects this page. */
   readonly recognitionProvider?: BrowserRecognitionProvider;
-  /** Parakeet on this device. Read from the app store when omitted. */
-  readonly voice?: ParakeetVoice | null;
   /** Every on-device model's voice. Read from the app store when omitted. */
   readonly voices?: OnDeviceVoices | null;
   /** The clock Try it runs on. Injected by tests; the page's otherwise. */
   readonly trialClock?: TrialClock;
   /** Phone or computer, for the default engine. Read from the page when omitted. */
   readonly deviceClass?: DeviceClass;
+  /** The paired machine, whose `voice.yaml` default engine an unset device dictates with. Absent: no machine default. */
+  readonly daemon?: DaemonConnection;
   /** True only when the connected machine is known to run an older Ferretry (the auto-read note). */
   readonly olderMachine?: boolean;
-  /** Test and harness seam: the speed planner, instead of the page's own. */
-  readonly speedPlanner?: SpeedPlanner;
+  /**
+   * Which half of the page to draw. Audio is split into pages, so `input` is dictation (the microphone, engine, vocabulary) and
+   * `reply` is hearing replies read aloud; the default `all` is both, as the first-run step and older callers draw it.
+   */
+  readonly part?: 'all' | 'input' | 'reply';
 }
 
 /** A free-text field in a setting's body: its name is the row's, so a screen reader reads the same word the eye does. */
@@ -196,12 +188,12 @@ export function DictationSettings({
   persisted,
   recognitionSupport,
   recognitionProvider,
-  voice,
   voices,
   trialClock,
   deviceClass,
+  daemon,
   olderMachine: olderMachineOverride,
-  speedPlanner,
+  part = 'all',
 }: DictationSettingsProps) {
   const machineIsOlder = useMachineIsOlder(useOptionalAppStore(), undefined);
   const olderMachine = olderMachineOverride ?? machineIsOlder;
@@ -209,12 +201,11 @@ export function DictationSettings({
   const pageDeviceClass = useMemo(() => deviceClassOf(globalThis as DeviceClassGlobalLike), []);
   const provider = recognitionProvider ?? detectedProvider;
   const support = recognitionSupport ?? provider.support;
-  const contextVoice = useParakeetVoice();
-  // An explicit `voice` wins over the registry's Parakeet; with no registry the store's own is used.
   const contextVoices = useOnDeviceVoices();
   const allVoices = voices === undefined ? contextVoices : voices;
-  const parakeet = voice !== undefined ? voice : allVoices === null ? contextVoice : undefined;
   const device = deviceClass ?? pageDeviceClass;
+  // Until it picks one, this device dictates with the machine's default (the same read the microphone makes).
+  const machineEngine = useMachineVoiceEngine(settings.engine === null ? daemon : undefined);
   const dictionary = useMemo(() => sttDictionary(settings), [settings]);
   /**
    * A live echo of what the context field actually yields, so a reader can see
@@ -248,258 +239,243 @@ export function DictationSettings({
 
   return (
     <div data-voice-settings="">
-      <SettingGroup label="Dictation">
-        <SettingRow
-          settingId="dictation"
-          name="Dictation"
-          hint="Talk instead of type on this device"
-          explanation={`${DICTATION_SAFETY_NOTE} ${DICTATION_DISABLED_EXPLANATION}`}
-          control={labelId => (
-            <SettingSwitch checked={settings.enabled} labelledBy={labelId} onChange={enabled => update({ enabled })} />
-          )}
-        />
-        {settings.enabled ? (
-          <>
-            {onDeviceModel(settings.engine)?.nearLive === true && (
-              <SettingRow
-                name="Live words (experimental)"
-                hint="Show words while you speak"
-                explanation={LIVE_WORDS_EXPLANATION}
-                control={labelId => (
-                  <SettingSwitch
-                    checked={settings.liveWordsOptIn}
-                    labelledBy={labelId}
-                    onChange={liveWordsOptIn => update({ liveWordsOptIn })}
-                  />
-                )}
-              />
-            )}
-            <SettingRow
-              name="After dictating"
-              hint="What happens when the text is ready"
-              explanation={AFTER_DICTATION_EXPLANATION}
-            >
-              <div className="fy-vs-body" data-after-dictating="">
-                <ChoiceCards
-                  label="After dictating"
-                  value={settings.afterDictation}
-                  onChange={id => update({ afterDictation: id as SttSettings['afterDictation'] })}
-                  options={AFTER_DICTATION_OPTIONS.map(option => ({
-                    id: option.id,
-                    title: option.label,
-                    line: option.description,
-                  }))}
-                />
-              </div>
-            </SettingRow>
-            <DictationShortcutPicker binding={settings.shortcut} onChange={shortcut => update({ shortcut })} />
-          </>
-        ) : (
-          <li className="fy-vs-body">
-            <p className="fy-vs-note">
-              Dictation is disabled. Turn it on above whenever you want the microphone available again.
-            </p>
-          </li>
-        )}
-      </SettingGroup>
-
-      {settings.enabled ? (
+      {part === 'reply' ? null : (
         <>
-          <EngineSection
-            value={settings.engine}
-            onChange={engine => update({ engine })}
-            voices={allVoices}
-            {...(parakeet === undefined ? {} : { parakeet })}
-            browserSupport={support}
-            browserProvider={provider}
-            {...(trialClock === undefined ? {} : { clock: trialClock })}
-            deviceClass={device}
-          />
-          {/* ---- which execution path the engine runs on, chosen by the device ---- */}
-          <div className="fy-vs-body -mt-6 mb-8">
-            <SpeedLine
-              engine={settings.engine ?? DEFAULT_ON_DEVICE_ENGINE[device]}
-              {...(speedPlanner === undefined ? {} : { planner: speedPlanner })}
-            />
-          </div>
-
-          <SettingGroup label="Names and jargon">
+          <SettingGroup label="Dictation" saves="now">
             <SettingRow
-              name="Fix names and jargon"
-              hint="Swap a misheard word for one you use"
-              explanation={ENHANCEMENT_TOGGLE_EXPLANATION}
+              settingId="dictation"
+              name="Dictation"
+              hint="Talk instead of type on this device"
+              explanation={`${DICTATION_SAFETY_NOTE} ${DICTATION_DISABLED_EXPLANATION}`}
               control={labelId => (
                 <SettingSwitch
-                  checked={settings.enhancement}
+                  checked={settings.enabled}
                   labelledBy={labelId}
-                  onChange={enhancement => update({ enhancement })}
+                  onChange={enabled => update({ enabled })}
                 />
               )}
             />
-            {settings.enhancement && (
+            {settings.enabled ? (
               <>
                 <SettingRow
-                  name="Correction provider"
-                  hint={remote ? 'Hosted: the text goes to its provider' : 'On this device, instantly'}
-                  wide
-                  explanation={
-                    <div className="flex flex-col gap-2">
-                      {remote ? (
-                        <>
-                          <p className="m-0">
-                            {REMOTE_EXPLANATIONS[settings.enhancementProvider as 'groq' | 'cerebras']}
-                          </p>
-                          <p className="m-0 text-faint">{SPEEDUP_KEY_HINT}</p>
-                        </>
-                      ) : (
-                        <>
-                          <p className="m-0">{ENHANCEMENT_EXPLANATION}</p>
-                          <p className="m-0">{ENHANCEMENT_SOURCES_EXPLANATION}</p>
-                          <p className="m-0 text-faint">{LOCAL_ENHANCEMENT_HISTORY_DISCLOSURE}</p>
-                        </>
-                      )}
-                    </div>
-                  }
-                  control={labelId => (
-                    <select
-                      id="stt-enhancement-provider"
-                      aria-labelledby={labelId}
-                      className="kt-input fy-vs-wide min-h-[44px]"
-                      value={staged?.enhancementProvider ?? settings.enhancementProvider}
-                      onChange={event => chooseProvider(event.target.value)}
-                    >
-                      {ENHANCEMENT_PROVIDERS.map(entry => (
-                        <option key={entry.id} value={entry.id}>
-                          {entry.label}
-                        </option>
-                      ))}
-                      <option value="login" disabled>
-                        {LOGIN_CLEANUP_UNAVAILABLE}
-                      </option>
-                    </select>
-                  )}
-                />
-                {staged !== null && (
-                  <li className="fy-vs-body" data-provider-staged="">
-                    <p className="fy-vs-note" role="status">
-                      {HOSTED_PROVIDER_APPLY_EXPLANATION}
-                    </p>
-                    <div className="fy-vs-field">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStagedProvider(null);
-                          update(staged);
-                        }}
-                        className="min-h-[44px] rounded-control border border-accent bg-accent-soft px-control-x text-ui font-semibold text-accent"
-                      >
-                        Apply
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStagedProvider(null)}
-                        className="min-h-[44px] rounded-control border border-border-strong bg-surface-2 px-control-x text-ui text-fg"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </li>
-                )}
-                {remote && (
-                  <SettingRow
-                    name={`${settings.enhancementProvider === 'groq' ? 'Groq' : 'Cerebras'} model`}
-                    hint="Leave as it is unless you know a better one"
-                    wide
-                    control={labelId => (
-                      <>
-                        <input
-                          id="stt-enhancement-model"
-                          aria-labelledby={labelId}
-                          className="kt-input fy-vs-wide min-h-[44px]"
-                          type="text"
-                          spellCheck={false}
-                          list={settings.enhancementProvider === 'groq' ? 'stt-groq-models' : undefined}
-                          maxLength={MAX_ENHANCEMENT_MODEL_CHARS}
-                          value={settings.enhancementModel}
-                          placeholder={DEFAULT_ENHANCEMENT_MODELS[settings.enhancementProvider as 'groq' | 'cerebras']}
-                          onChange={event => update({ enhancementModel: event.target.value })}
-                        />
-                        {settings.enhancementProvider === 'groq' && (
-                          <datalist id="stt-groq-models">
-                            <option value={DEFAULT_GROQ_ENHANCEMENT_MODEL}>Default</option>
-                            <option value={GROQ_FASTER_ENHANCEMENT_MODEL}>Faster</option>
-                          </datalist>
-                        )}
-                      </>
-                    )}
-                  />
-                )}
-                {remote && (
-                  <li className="fy-vs-body">
-                    <p className="fy-vs-note">{CLEANUP_PROMPTS_POINTER}</p>
-                  </li>
-                )}
+                  name="After dictating"
+                  hint="What happens when the text is ready"
+                  explanation={AFTER_DICTATION_EXPLANATION}
+                >
+                  <div className="fy-vs-body" data-after-dictating="">
+                    <ChoiceCards
+                      label="After dictating"
+                      value={settings.afterDictation}
+                      onChange={id => update({ afterDictation: id as SttSettings['afterDictation'] })}
+                      options={AFTER_DICTATION_OPTIONS.map(option => ({
+                        id: option.id,
+                        title: option.label,
+                        line: option.description,
+                      }))}
+                    />
+                  </div>
+                </SettingRow>
+                <DictationShortcutPicker binding={settings.shortcut} onChange={shortcut => update({ shortcut })} />
               </>
+            ) : (
+              <li className="fy-vs-body">
+                <p className="fy-vs-note">
+                  Dictation is disabled. Turn it on above whenever you want the microphone available again.
+                </p>
+              </li>
             )}
           </SettingGroup>
 
-          <SettingGroup label="Your vocabulary">
-            <SettingRow
-              name="Your words"
-              hint="One per line; add alternatives after “=”"
-              explanation="One per line. Add alternatives after an “=”, separated by commas — ferretry = ferretree. Single words only: dictation never joins or splits what you said."
-            >
-              <TextBody>
-                <Textarea
-                  id="stt-dictionary"
-                  aria-label="Your words"
-                  className="min-h-[44px] w-full max-w-[44rem]"
-                  rows={5}
-                  spellCheck={false}
-                  value={settings.dictionary.join('\n')}
-                  onChange={event => update({ dictionary: event.target.value.split('\n') })}
-                  placeholder={'ferretry = ferretree\ntmux\nParakeet = paraquet'}
+          {settings.enabled ? (
+            <>
+              <EngineSection
+                value={settings.engine}
+                onChange={engine => update({ engine })}
+                voices={allVoices}
+                browserSupport={support}
+                browserProvider={provider}
+                {...(trialClock === undefined ? {} : { clock: trialClock })}
+                deviceClass={device}
+                machineDefault={machineEngine}
+              />
+
+              <SettingGroup label="Names and jargon">
+                <SettingRow
+                  name="Fix names and jargon"
+                  hint="Swap a misheard word for one you use"
+                  explanation={ENHANCEMENT_TOGGLE_EXPLANATION}
+                  control={labelId => (
+                    <SettingSwitch
+                      checked={settings.enhancement}
+                      labelledBy={labelId}
+                      onChange={enhancement => update({ enhancement })}
+                    />
+                  )}
                 />
-                <p className="fy-vs-note">
-                  {dictionary.entries.length} term{dictionary.entries.length === 1 ? '' : 's'}.
-                </p>
-                {dictionary.problems.length > 0 && (
-                  <ul className="flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-warn">
-                    {dictionary.problems.map(problem => (
-                      <li key={problem}>{problem}</li>
-                    ))}
-                  </ul>
+                {settings.enhancement && (
+                  <>
+                    <SettingRow
+                      name="Correction provider"
+                      hint={remote ? 'Hosted: the text goes to its provider' : 'On this device, instantly'}
+                      wide
+                      explanation={
+                        <div className="flex flex-col gap-2">
+                          {remote ? (
+                            <>
+                              <p className="m-0">
+                                {REMOTE_EXPLANATIONS[settings.enhancementProvider as 'groq' | 'cerebras']}
+                              </p>
+                              <p className="m-0 text-faint">{SPEEDUP_KEY_HINT}</p>
+                            </>
+                          ) : (
+                            <>
+                              <p className="m-0">{ENHANCEMENT_EXPLANATION}</p>
+                              <p className="m-0">{ENHANCEMENT_SOURCES_EXPLANATION}</p>
+                              <p className="m-0 text-faint">{LOCAL_ENHANCEMENT_HISTORY_DISCLOSURE}</p>
+                            </>
+                          )}
+                        </div>
+                      }
+                      control={() => (
+                        <SelectBox
+                          className="fy-vs-wide min-h-[44px]"
+                          id="stt-enhancement-provider"
+                          label="Correction provider"
+                          onChange={chooseProvider}
+                          options={ENHANCEMENT_PROVIDERS.map(entry => ({ value: entry.id, label: entry.label }))}
+                          value={staged?.enhancementProvider ?? settings.enhancementProvider}
+                        />
+                      )}
+                    />
+                    {staged !== null && (
+                      <li className="fy-vs-body" data-provider-staged="">
+                        <p className="fy-vs-note" role="status">
+                          {HOSTED_PROVIDER_APPLY_EXPLANATION}
+                        </p>
+                        <div className="fy-vs-field">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStagedProvider(null);
+                              update(staged);
+                            }}
+                            className="min-h-[44px] rounded-control border border-accent bg-accent-soft px-control-x text-ui font-semibold text-accent"
+                          >
+                            Apply
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStagedProvider(null)}
+                            className="min-h-[44px] rounded-control border border-border-strong bg-surface-2 px-control-x text-ui text-fg"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </li>
+                    )}
+                    {remote && (
+                      <SettingRow
+                        name={`${settings.enhancementProvider === 'groq' ? 'Groq' : 'Cerebras'} model`}
+                        hint="Leave as it is unless you know a better one"
+                        wide
+                        control={labelId => (
+                          <>
+                            <input
+                              id="stt-enhancement-model"
+                              aria-labelledby={labelId}
+                              className="kt-input fy-vs-wide min-h-[44px]"
+                              type="text"
+                              spellCheck={false}
+                              list={settings.enhancementProvider === 'groq' ? 'stt-groq-models' : undefined}
+                              maxLength={MAX_ENHANCEMENT_MODEL_CHARS}
+                              value={settings.enhancementModel}
+                              placeholder={
+                                DEFAULT_ENHANCEMENT_MODELS[settings.enhancementProvider as 'groq' | 'cerebras']
+                              }
+                              onChange={event => update({ enhancementModel: event.target.value })}
+                            />
+                            {settings.enhancementProvider === 'groq' && (
+                              <datalist id="stt-groq-models">
+                                <option value={DEFAULT_GROQ_ENHANCEMENT_MODEL}>Default</option>
+                                <option value={GROQ_FASTER_ENHANCEMENT_MODEL}>Faster</option>
+                              </datalist>
+                            )}
+                          </>
+                        )}
+                      />
+                    )}
+                    {remote && (
+                      <li className="fy-vs-body">
+                        <p className="fy-vs-note">{CLEANUP_PROMPTS_POINTER}</p>
+                      </li>
+                    )}
+                  </>
                 )}
-              </TextBody>
-            </SettingRow>
-            <SettingRow name="Your context" hint="Names, projects, a glossary" explanation={USER_CONTEXT_EXPLANATION}>
-              <TextBody>
-                <Textarea
-                  id="stt-user-context"
-                  aria-label="Your context"
-                  className="min-h-[44px] w-full max-w-[44rem]"
-                  rows={4}
-                  spellCheck={false}
-                  maxLength={MAX_USER_CONTEXT_CHARS}
-                  value={settings.userContext}
-                  onChange={event => update({ userContext: event.target.value })}
-                  placeholder={'I work on ferretry and the daemon fleet.\nOur services: nitroso, diene, alcohol.'}
-                />
-                <p className="fy-vs-note">
-                  {userVocabulary.length} word{userVocabulary.length === 1 ? '' : 's'} picked out
-                  {userVocabulary.length > 0
-                    ? ` — ${userVocabulary.slice(0, 8).join(', ')}${userVocabulary.length > 8 ? ', …' : ''}`
-                    : ''}
-                  .
-                </p>
-              </TextBody>
-            </SettingRow>
-          </SettingGroup>
+              </SettingGroup>
+
+              <SettingGroup label="Your vocabulary">
+                <SettingRow
+                  name="Your words"
+                  hint="One per line; add alternatives after “=”"
+                  explanation="One per line. Add alternatives after an “=”, separated by commas — ferretry = ferretree. Single words only: dictation never joins or splits what you said."
+                >
+                  <TextBody>
+                    <Textarea
+                      id="stt-dictionary"
+                      aria-label="Your words"
+                      className="min-h-[44px] w-full max-w-[44rem]"
+                      rows={5}
+                      spellCheck={false}
+                      value={settings.dictionary.join('\n')}
+                      onChange={event => update({ dictionary: event.target.value.split('\n') })}
+                      placeholder={'ferretry = ferretree\ntmux\nParakeet = paraquet'}
+                    />
+                    <p className="fy-vs-note">
+                      {dictionary.entries.length} term{dictionary.entries.length === 1 ? '' : 's'}.
+                    </p>
+                    {dictionary.problems.length > 0 && (
+                      <ul className="flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-warn">
+                        {dictionary.problems.map(problem => (
+                          <li key={problem}>{problem}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </TextBody>
+                </SettingRow>
+                <SettingRow
+                  name="Your context"
+                  hint="Names, projects, a glossary"
+                  explanation={USER_CONTEXT_EXPLANATION}
+                >
+                  <TextBody>
+                    <Textarea
+                      id="stt-user-context"
+                      aria-label="Your context"
+                      className="min-h-[44px] w-full max-w-[44rem]"
+                      rows={4}
+                      spellCheck={false}
+                      maxLength={MAX_USER_CONTEXT_CHARS}
+                      value={settings.userContext}
+                      onChange={event => update({ userContext: event.target.value })}
+                      placeholder={'I work on ferretry and the daemon fleet.\nOur services: nitroso, diene, alcohol.'}
+                    />
+                    <p className="fy-vs-note">
+                      {userVocabulary.length} word{userVocabulary.length === 1 ? '' : 's'} picked out
+                      {userVocabulary.length > 0
+                        ? ` — ${userVocabulary.slice(0, 8).join(', ')}${userVocabulary.length > 8 ? ', …' : ''}`
+                        : ''}
+                      .
+                    </p>
+                  </TextBody>
+                </SettingRow>
+              </SettingGroup>
+            </>
+          ) : null}
         </>
-      ) : null}
+      )}
 
       {/* ---- hearing a reply: independent of dictation, so it stays whether dictation is on or off ---- */}
-      <AutoReadSettings olderMachine={olderMachine} />
+      {part === 'input' ? null : <AutoReadSettings olderMachine={olderMachine} />}
 
       {!persisted && (
         <p className="text-meta leading-base text-warn" role="status">

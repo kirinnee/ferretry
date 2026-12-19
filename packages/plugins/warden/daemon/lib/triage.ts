@@ -556,8 +556,11 @@ export function triageSnapshotOf(anomaly: WardenAnomaly, evidence: WardenTriageE
 
 /** The vault redactor, as narrow as the snapshot needs. It THROWS when the vault cannot be opened. */
 export interface WardenTextRedactor {
-  /** Every string of one snapshot under ONE vault open; `scrub` is valid only while `work` runs. */
-  batch<T>(work: (scrub: { text(text: string): string }) => T): Promise<T>;
+  /**
+   * Every string of one snapshot under ONE vault open; `scrub` is valid only while `work` runs. `text` is the sliced async mask:
+   * a summary can be large (it carries a ferret's own reason, uncapped), and the event loop gets a turn while it is read.
+   */
+  batch<T>(work: (scrub: { text(text: string): Promise<string> }) => Promise<T>): Promise<T>;
 }
 
 /**
@@ -569,16 +572,20 @@ export async function redactTriageSnapshot(
   snapshot: TriageSnapshot,
   redactor: WardenTextRedactor,
 ): Promise<TriageSnapshot> {
-  return await redactor.batch(scrub => {
+  return await redactor.batch(async scrub => {
     const facts: Record<string, string | number | boolean> = {};
     for (const [key, value] of Object.entries(snapshot.facts))
-      facts[key] = typeof value === 'string' ? scrub.text(value) : value;
+      facts[key] = typeof value === 'string' ? await scrub.text(value) : value;
+    const summary = await scrub.text(snapshot.summary);
+    const recentTurns: string[] = [];
+    for (const turn of snapshot.recentTurns) recentTurns.push(await scrub.text(turn));
+    const paneTail = snapshot.paneTail === undefined ? undefined : await scrub.text(snapshot.paneTail);
     return {
       anomaly: snapshot.anomaly,
-      summary: scrub.text(snapshot.summary),
+      summary,
       facts,
-      recentTurns: snapshot.recentTurns.map(turn => scrub.text(turn)),
-      ...(snapshot.paneTail === undefined ? {} : { paneTail: scrub.text(snapshot.paneTail) }),
+      recentTurns,
+      ...(paneTail === undefined ? {} : { paneTail }),
       ...(snapshot.acts === undefined ? {} : { acts: snapshot.acts }),
     };
   });

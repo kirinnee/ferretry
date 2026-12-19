@@ -43,6 +43,11 @@ const run = async (argv: string[], probe: 'up' | 'down' = 'up', exitCode = 0) =>
   return { ...built, code, out: built.io.stdout(), err: built.io.stderr() };
 };
 
+/** Board and Agenda as a test daemon has them: skeletons the `work` switch turns on together. */
+const workManifests = ['board', 'agenda'].map(id =>
+  definePlugin({ id, title: id === 'board' ? 'Board' : 'Agenda', version: '5.0.0', api: 5, core: false, kinds: [] }),
+);
+
 /** Connections as a test daemon has it: the one read `fy daemon status` makes for its Tunnel line. */
 const connectionsManifest = definePlugin({
   id: 'connections',
@@ -149,6 +154,20 @@ describe('fy daemon', () => {
     const down = await run(['daemon', 'status'], 'down');
     expect(down.code).toBe(1);
     expect(down.err).toContain('not running at http://127.0.0.1:7431');
+  });
+
+  it('fy daemon status says Board and Agenda are off until you turn Work on, with the command, and says nothing when they are on', async () => {
+    const entries = workManifests;
+    const off = fakeWorld({
+      registry: registryOf(...entries.map(manifest => skeletonEntry(manifest, `h-${manifest.id}`))),
+      inventory: inventoryOf(
+        ...entries.map(manifest => ({ id: manifest.id, on: false, contract: `h-${manifest.id}` })),
+      ),
+    });
+    expect(await runFy(['daemon', 'status'], off.world)).toBe(0);
+    expect(off.io.stdout()).toContain('work     Board and Agenda off until you turn Work on: `fy plugin on agenda`');
+    const on = await run(['daemon', 'status']);
+    expect(on.out).not.toContain('turn Work on');
   });
 
   it('K3 fy daemon status adds the daemon’s own Limits words, and nothing when they cannot be read', async () => {

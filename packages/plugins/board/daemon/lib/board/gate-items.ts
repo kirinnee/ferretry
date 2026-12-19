@@ -21,9 +21,9 @@
  * An internal task (its lead's bookkeeping) never asks: its owner ferret or a lead passes its gate itself. Nor does a
  * sub-card at a lane the owner tries things in: the owner tests the parent.
  */
-import type { AskDraft } from '@ferretry/core-asks/contract';
 import {
   type BoardReopenAttachments,
+  type GateReference,
   type Task,
   type TaskActionRequest,
   type TaskGate,
@@ -39,17 +39,20 @@ import {
   parseGateReference,
 } from '../../../contract/index.ts';
 import { type BoardCaller, effectiveAssignee } from './authority.ts';
+import { BoardError } from './errors.ts';
 import {
+  type GateAskDraft,
   taskAskDraft,
   type GateTask,
   type GateLanes,
+  gateAt,
   gateMoveReason,
   gateOf,
   nothingToTryReason,
   tryItVerdict,
 } from './gate-policy.ts';
 import type { TaskWriteObserver } from './service.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /** An open `task` ask, as the obligations port reports it. */
 export interface OpenTaskAskEntry {
@@ -64,13 +67,18 @@ export interface OpenTaskAskEntry {
 
 /**
  * The `task` source's obligations in Asks, as the Board lib uses them. The adapter maps each onto `AsksApi` (raise,
- * close, open, answers) and onto the `AskAnswered` wake-up; the lib never imports a plugin.
+ * close, find) and onto the `AskAnsweredV2` wake-up; the lib never imports a plugin.
  *
- * `raise` is idempotent by `(source, entry)`: a second raise of an entry that is open or answered changes nothing.
+ * `raise` is idempotent by the entry (the raise key): a second raise of an entry that is open or answered changes nothing.
  */
 export interface TaskObligations {
-  /** Raises the ask; `true` when it is new, `false` when that entry was already raised. */
-  raise(draft: AskDraft): Promise<boolean>;
+  /** Raises the ask; `true` when it is new, `false` when that entry was already raised (open or answered). */
+  raise(draft: GateAskDraft): Promise<boolean>;
+  /**
+   * Asks the owner once more about an answered entry whose answer the board gave up applying (a fresh ask under a new
+   * raise key); `false` when one is waiting already. A gate never answered is raised as usual.
+   */
+  askAgain(draft: GateAskDraft): Promise<boolean>;
   /** Withdraws the open ask of `entry`; nothing when it is not open. */
   withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
   /** Every open `task` ask, or the open ones of one task. A read that fails THROWS: "not asking" would let a second ask through. */
@@ -94,10 +102,21 @@ export interface GateBoard {
   card(id: TaskId): Promise<GateTask | undefined>;
   cards(): Promise<readonly GateTask[]>;
   /**
-   * Applies one action as `caller`; throws the board's refusal. `expect` is checked in the same write: the task must
-   * still sit in that lane by that entry, or nothing is written.
+   * Applies one action as `caller`; throws a `BoardError` for the board's own refusal (nothing was written). `expect` is
+   * checked in the same write: the task must still sit in that lane by that entry, or nothing is written. `requestId` makes
+   * the write exactly-once in the card database itself: the same id again is answered from the first write, so an answer
+   * applied before a crash is not applied a second time after it. Any OTHER throw is an unknown outcome (the write may
+   * have committed).
    */
-  act(id: TaskId, request: TaskActionRequest, caller: BoardCaller, expect?: GateExpectation): Promise<void>;
+  act(
+    id: TaskId,
+    request: TaskActionRequest,
+    caller: BoardCaller,
+    expect?: GateExpectation,
+    requestId?: string,
+  ): Promise<void>;
+  /** Whether a write was already made for this caller's request id (its receipt is stored): the answer was applied before. */
+  answered(caller: BoardCaller, requestId: string): Promise<boolean>;
   /**
    * The daemon's own move of a task out of a try-it lane into the closed lane, reason beside it: the one pass of a gate
    * that is not the owner's. Written only while the task still sits at `expect`; `false` when it did not close.
@@ -134,6 +153,11 @@ export interface GateItemsDependencies {
   /** This daemon's own product: only a PR of its release repository is "shipped in" it (the try-it guide). */
   readonly product?: GuideProduct;
   readonly diagnostics: { warn(message: string): void };
+  /**
+   * Gives whatever waits on the event loop (a request, a stream, a timer) a turn; the daemon passes the kernel clock's. Absent, a pass
+   * never yields (a test with a virtual clock must not wait on a real one).
+   */
+  readonly yieldToLoop?: () => Promise<void>;
 }
 
 /** What answering a task ask came to. */
@@ -147,6 +171,11 @@ export type GateAnswerOutcome =
 export interface GateRefusal {
   readonly code: 'forbidden' | 'invalid' | 'moved-on' | 'not-moved';
   readonly message: string;
+  /**
+   * Set only on a refusal that may clear by itself (the disk or the store failed, a write raced): the answer is tried
+   * again, within a bound. Every other refusal is final: asking again would refuse the same way.
+   */
+  readonly retry?: true;
 }
 
 /** One answer to a task ask, as the adapter read it from Asks (`asks.answered` -> `answers`). */
@@ -192,6 +221,16 @@ const serially = async <T>(queues: Map<TaskId, Promise<unknown>>, key: TaskId, w
     if (queues.get(key) === tail) queues.delete(key);
   }
 };
+
+/**
+ * A pass over the board gives the event loop a turn after every raise and after every {@link PASS_CHUNK} tasks that raise
+ * nothing. Awaits on promises that are already settled (an ask that is open already, a task with no gate) never reach the
+ * timer and request queues, so a pass over thousands of tasks held the loop for its whole length (bs-M, F8190).
+ */
+export const PASS_CHUNK = 50;
+
+/** The request id of a board write made for an owner's answer: the answer's id (`an_` + a digest, so an owner's own `x-fy-request-id` cannot collide with it), so each answer writes once. */
+const GATE_ANSWER_REQUEST = 'gate-answer:';
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -248,6 +287,8 @@ export class GateItems implements TaskWriteObserver {
     let raised = 0;
     const tasks = (await this.ports.board.cards()).map(choose);
     signal?.throwIfAborted();
+    // Nothing is at a gate: no ask to put, so the agendas are not read (a stray ask is `closeStrays`' to find).
+    if (tasks.every(task => task === undefined)) return 0;
     let pass: AsksPass;
     try {
       pass = {
@@ -259,16 +300,41 @@ export class GateItems implements TaskWriteObserver {
       this.ports.diagnostics.warn(`the asks of the tasks could not be read, so none was put: ${errorText(error)}`);
       return 0;
     }
+    let sinceYield = 0;
     for (const task of tasks) {
       signal?.throwIfAborted();
       if (task === undefined) continue;
+      let put = false;
       try {
-        if (await this.reconcile(task, pass)) raised += 1;
+        put = await this.reconcile(task, pass);
+        if (put) raised += 1;
       } catch (error) {
         this.ports.diagnostics.warn(`the ask of ${formatTaskRef(task.task)} could not be put: ${errorText(error)}`);
       }
+      sinceYield += 1;
+      if (put || sinceYield >= PASS_CHUNK) {
+        sinceYield = 0;
+        await this.ports.yieldToLoop?.();
+      }
     }
     return raised;
+  }
+
+  /**
+   * The board gave up applying the owner's answer to `entry`: if the task is still at that gate, the owner is asked again
+   * (a new ask under a new raise key), so their choice is not lost silently. `false` when there is nothing to ask.
+   */
+  async askAgain(entry: string): Promise<boolean> {
+    const reference = parseGateReference(entry);
+    if (reference === undefined) return false;
+    return await serially(this.passes, reference.cardId, async () => {
+      const boardTask = await this.ports.board.card(reference.cardId);
+      const gate = boardTask === undefined ? undefined : gateOf(boardTask, this.ports.lanes);
+      if (boardTask === undefined || gate === undefined || gateReference(gate) !== entry) return false;
+      const { task } = boardTask;
+      const ferret = (await this.askersOf(task))[0] ?? task.owner;
+      return await this.ports.obligations.askAgain(taskAskDraft(gate, task, ferret, this.ports.product));
+    });
   }
 
   /**
@@ -280,10 +346,11 @@ export class GateItems implements TaskWriteObserver {
     if (reference === undefined) return { handled: false };
     if (this.applied.has(answer.answerId)) return { handled: true, applied: true };
     // Answers to one task take turns: the second reads the board the first one left.
-    return await serially(this.answers, reference.cardId, async () => await this.answerAlone(answer, reference.cardId));
+    return await serially(this.answers, reference.cardId, async () => await this.answerAlone(answer, reference));
   }
 
-  private async answerAlone(answer: GateAnswer, taskId: TaskId): Promise<GateAnswerOutcome> {
+  private async answerAlone(answer: GateAnswer, reference: GateReference): Promise<GateAnswerOutcome> {
+    const taskId = reference.cardId;
     if (this.applied.has(answer.answerId)) return { handled: true, applied: true };
     if (!answer.human) {
       return refused(
@@ -294,6 +361,13 @@ export class GateItems implements TaskWriteObserver {
     const task = await this.ports.board.card(taskId);
     const here = task === undefined ? undefined : gateOf(task, this.ports.lanes);
     if (task === undefined || here === undefined || gateReference(here) !== answer.entry) {
+      // A task that is not at the gate may have been moved by THIS answer (its first try committed, then failed): a retry finds
+      // that write by the answer's id and is answered as applied, never refused as "nothing was moved".
+      if (await this.ports.board.answered(answer.caller, `${GATE_ANSWER_REQUEST}${answer.answerId}`)) {
+        this.applied.add(answer.answerId);
+        if (task !== undefined) await this.tellEarlier(task, reference, answer);
+        return { handled: true, applied: true };
+      }
       // The ask is still open (the refusal leaves it so) and Asks is inside its turn: it is taken back once that ends.
       this.afterward(`the ask ${answer.entry}`, async () => {
         await this.ports.obligations.withdraw(answer.entry, 'withdrawn');
@@ -324,6 +398,15 @@ export class GateItems implements TaskWriteObserver {
       if (!applied)
         this.afterward(`the ask of ${formatTaskRef(task.task)}`, async () => await this.written(task.task.id));
     }
+  }
+
+  /** The ferret of a task whose answer was applied by an earlier try is told what that try did not get to tell. */
+  private async tellEarlier(task: GateTask, reference: GateReference, answer: GateAnswer): Promise<void> {
+    const gate = gateAt(task, this.ports.lanes, reference.laneId, reference.entry);
+    if (gate === undefined) return;
+    const decision = decide(gate, answer);
+    if ('code' in decision || decision.kind !== 'option') return;
+    await this.tellAnswered(task.task, gate, decision, answer);
   }
 
   /**
@@ -442,8 +525,14 @@ export class GateItems implements TaskWriteObserver {
     // task with an open ask would read the whole board each time. A task this read did not have (written since) is looked
     // for on its own.
     const known = new Map((await this.ports.board.cards()).map(each => [each.task.id, each] as const));
+    let sinceYield = 0;
     for (const [taskId, opens] of byTask) {
       signal?.throwIfAborted();
+      sinceYield += 1;
+      if (sinceYield >= PASS_CHUNK) {
+        sinceYield = 0;
+        await this.ports.yieldToLoop?.();
+      }
       const task = known.get(taskId) ?? (await this.ports.board.card(taskId).catch(() => undefined));
       const gate = task === undefined ? undefined : gateOf(task, this.ports.lanes);
       const wanted = gate === undefined ? undefined : gateReference(gate);
@@ -565,17 +654,18 @@ export class GateItems implements TaskWriteObserver {
       return {
         code: 'not-moved',
         message: `${formatTaskRef(task)} was not moved: a file could not be carried to its ferret: ${errorText(error)}`,
+        retry: true,
       };
     }
   }
 
   /** "Not yet" with words: kept on the task as the owner's, and told to its ferret. The task stays where it is. */
   private async notYet(task: Task, words: string, answer: GateAnswer): Promise<void> {
-    const refusal = await this.act(
-      task.id,
-      { action: 'clarify', text: words, source: `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})` },
-      answer,
-    );
+    const source = `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})`;
+    // Kept once two ways: the write is keyed by the answer's id in the card database (a replay of THIS answer finds its first
+    // write), and the same words from this ask are not added again under another id (a second tap, `fy agenda answer`).
+    const kept = task.clarifications.some(note => note.source === source && note.text === words);
+    const refusal = kept ? undefined : await this.act(task.id, { action: 'clarify', text: words, source }, answer);
     if (refusal !== undefined)
       this.ports.diagnostics.warn(`the owner's words on ${formatTaskRef(task)} were not kept: ${refusal.message}`);
     await this.ports.words
@@ -589,7 +679,11 @@ export class GateItems implements TaskWriteObserver {
       );
   }
 
-  /** One board act as the owner; the board's refusal as a gate refusal. */
+  /**
+   * One board act as the owner, once per answer (the answer's id is the request id). The board's own refusal, made before
+   * anything was written, is a gate refusal; any other failure is an UNKNOWN outcome (the write may have committed) and
+   * throws, so the answer stays owed and is tried again, finding its first write.
+   */
   private async act(
     id: TaskId,
     request: TaskActionRequest,
@@ -597,10 +691,16 @@ export class GateItems implements TaskWriteObserver {
     expect?: GateExpectation,
   ): Promise<GateRefusal | undefined> {
     try {
-      await this.ports.board.act(id, request, answer.caller, expect);
+      await this.ports.board.act(id, request, answer.caller, expect, `${GATE_ANSWER_REQUEST}${answer.answerId}`);
       return undefined;
     } catch (error) {
-      return { code: 'not-moved', message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}` };
+      if (!(error instanceof BoardError)) throw error;
+      // The board's own verdict is final; a lost race wrote nothing and may clear by itself.
+      return {
+        code: 'not-moved',
+        message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}`,
+        ...(error.code === 'version-conflict' ? { retry: true as const } : {}),
+      };
     }
   }
 }

@@ -47,6 +47,28 @@ describe('layouts service', () => {
     expect(overridden.tree.calls).toEqual([]);
   });
 
+  test('a built-in is never written to config/layouts: not on use, set, reset or a fresh machine, so a built-in fix reaches every machine', async () => {
+    // A fresh machine serves the built-in as it is NOW, voice button included.
+    const fresh = make();
+    expect(fresh.service.current().layout['composer.tools']).toContain('voice-mode-button');
+    const { service, tree } = make({ 'layout.yaml': { layout: 'default' } });
+    await service.use('compact');
+    await service.set([{ path: 'density', value: 'compact' }]);
+    await service.reset();
+    const items = tree.calls.filter(call => call.where.startsWith('layouts/'));
+    expect(items).toEqual([]);
+    expect([...tree.documents.keys()].filter(key => key.startsWith('layouts/'))).toEqual([]);
+    // An override that names only other keys leaves composer.tools to the built-in list.
+    const overridden = make({ 'layout.yaml': { layout: 'default', overrides: { density: 'compact' } } });
+    expect(overridden.service.current().layout['composer.tools']).toContain('voice-mode-button');
+  });
+
+  test('only "save" copies a layout into config/layouts, and the copy is the list as it was then (a list means exactly what it names)', async () => {
+    const { service, tree } = make();
+    await service.save('mine');
+    expect(tree.documents.get('layouts/mine')).toMatchObject({ 'composer.tools': DEFAULT_LAYOUT['composer.tools'] });
+  });
+
   test('a refused set writes nothing', async () => {
     const { service, tree } = make();
     const result = await service.set([{ path: 'nav.side', value: 'diagonal' }]);
@@ -70,11 +92,11 @@ describe('layouts service', () => {
   });
 
   test('fy theme use refuses a theme that is not installed and switches to one that is', async () => {
-    const { service, tree } = make({ 'themes/dusk': { id: 'dusk', label: 'Dusk', base: 'neo', light: {}, dark: {} } });
+    const { service, tree } = make({ 'themes/dusk': { id: 'dusk', label: 'Dusk', style: 'neo', light: {}, dark: {} } });
     expect((await service.useTheme('nope')).ok).toBe(false);
     expect((await service.useTheme('dusk')).ok).toBe(true);
     expect(tree.documents.get('layout.yaml')).toEqual({ theme: 'dusk' });
-    expect(service.current().theme.base).toBe('neo');
+    expect(service.current().theme.style).toBe('neo');
     expect(service.themes()).toEqual({
       themes: [
         { id: 'dusk', origin: 'saved' },
@@ -104,7 +126,7 @@ describe('layouts service', () => {
     expect(saved.nav.side).toBe('bottom');
   });
 
-  test('save reads a navigation word the shell does not draw as the default, and keeps the order', async () => {
+  test('save reads a navigation word the shell does not draw as the default (a bar is the dock), and keeps the order', async () => {
     const items = ['settings', 'agenda', 'ferrets'];
     const { service, tree } = make({
       'layout.yaml': {
@@ -113,16 +135,16 @@ describe('layouts service', () => {
     });
     expect((await service.save('mine')).ok).toBe(true);
     const saved = LayoutSchema.parse(Bun.YAML.parse(tree.calls[0]?.edit as string));
-    expect([saved.nav.side, saved.nav.style, saved.nav.items]).toEqual(['left', 'list', items]);
-    expect([saved.phone?.nav?.side, saved.phone?.nav?.style]).toEqual(['left', 'list']);
+    expect([saved.nav.side, saved.nav.style, saved.nav.items]).toEqual(['left', 'dock', items]);
+    expect([saved.phone?.nav?.side, saved.phone?.nav?.style]).toEqual(['left', 'dock']);
     // The round trip: the saved copy, read back and used, shows the default words with the order intact.
     const again = make({
       'layouts/mine': Bun.YAML.parse(tree.calls[0]?.edit as string) as Record<string, unknown>,
       'layout.yaml': { layout: 'mine' },
     });
     const now = again.service.current().layout;
-    expect([now.nav.side, now.nav.style, now.nav.items]).toEqual(['left', 'list', items]);
-    expect([now.phone?.nav?.side, now.phone?.nav?.style]).toEqual(['left', 'list']);
+    expect([now.nav.side, now.nav.style, now.nav.items]).toEqual(['left', 'dock', items]);
+    expect([now.phone?.nav?.side, now.phone?.nav?.style]).toEqual(['left', 'dock']);
   });
 
   test('save keeps a drawn phone side, a phone with no nav, and a layout with no phone', async () => {
@@ -239,7 +261,7 @@ test('selecting a saved theme the app cannot read is refused before changing the
     // Even if a port hands the service an unchecked item, selection still checks the wire contract.
     const port: import('@ferretry/kernel/contract').ConfigPort = {
       ...tree.port,
-      collection: () => new Map([['dusk', { id: 'dusk', label: 'Dusk', base: 'neo', light, dark: {} }]]) as never,
+      collection: () => new Map([['dusk', { id: 'dusk', label: 'Dusk', style: 'neo', light, dark: {} }]]) as never,
     };
     const service = createLayoutsService(port);
     // biome-ignore lint/correctness/useHookAtTopLevel: `useTheme` is the Layouts service's own method (select a saved theme), not a React hook

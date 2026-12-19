@@ -14,9 +14,9 @@
 
 import { controlState, useViewPlace } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { Floating } from '@ferretry/app/ui';
+import { Button, Floating } from '@ferretry/app/ui';
 import { Shapes, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConversationClient } from '../client.ts';
 import '../compact-at/compact-at.css';
 import { patchFerretHypermedia, readFerretHypermedia } from './hypermedia-api.ts';
@@ -61,6 +61,7 @@ function HypermediaSwitch({
   /** Runs the switch: on a locked machine the unlock is asked first. */
   readonly press: <T>(act: () => Promise<T>) => Promise<T | undefined>;
 }) {
+  const held = useRef(false);
   const [on, setOn] = useState<boolean | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -81,6 +82,8 @@ function HypermediaSwitch({
   /** Switches it. A refusal is said in the same status line as the answer: a toolbar has no menu to report it in. */
   const tap = useCallback(
     async (next: boolean) => {
+      if (held.current) return;
+      held.current = true;
       setNote(null);
       setBusy(true);
       try {
@@ -94,6 +97,7 @@ function HypermediaSwitch({
       } catch (reason) {
         setNote(`Hypermedia could not be switched: ${reason instanceof Error ? reason.message : String(reason)}`);
       } finally {
+        held.current = false;
         setBusy(false);
       }
     },
@@ -102,7 +106,10 @@ function HypermediaSwitch({
 
   return (
     <div className="fy-toolbar-panel" data-hypermedia-panel="">
-      <button
+      <Button
+        busy={busy}
+        icon={<Shapes aria-hidden="true" size={14} />}
+        size="sm"
         aria-pressed={on === true}
         className="kt-btn kt-btn--sm"
         data-hypermedia-switch={on === undefined ? 'unknown' : on ? 'on' : 'off'}
@@ -111,10 +118,9 @@ function HypermediaSwitch({
         title={blocked}
         type="button"
       >
-        <Shapes aria-hidden="true" size={14} />
         <span>Hypermedia</span>
         <span className="text-muted">{on === undefined ? '…' : on ? 'On' : 'Off'}</span>
-      </button>
+      </Button>
       {note === null ? null : (
         <Floating>
           <div

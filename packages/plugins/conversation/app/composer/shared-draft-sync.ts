@@ -17,10 +17,12 @@
  * elsewhere (`./shared-draft-stream.ts`, `./use-shared-draft.ts`).
  *
  * WHAT IS NEVER MERGED BLINDLY. When this copy cannot be brought into step edit by edit — a refused
- * edit, a daemon that restarted, a first connection that finds different words already there — the
- * daemon's draft wins on screen, and the words this device had are handed back as `conflict`, for the
- * person to restore with one tap. Files this device had added are added again: adding a file the
- * person attached can never cost anybody their words.
+ * edit, a daemon that restarted, a first connection that finds different words already there — one side's
+ * words stay on screen and the other's are handed back as `conflict`, for the person to restore with one
+ * tap. Words typed HERE that the daemon has not answered stay (they are the newest; the daemon's go to the
+ * offer); a copy with nothing unanswered — a draft this browser merely kept — gives way to the daemon's.
+ * Files this device had added are added again: adding a file the person attached can never cost anybody
+ * their words.
  */
 import {
   applyTextOp,
@@ -85,6 +87,11 @@ export interface SharedDraftSyncState {
    * right now, not a stale copy from somewhere: an empty draft does not make them a conflict.
    */
   readonly typed?: true;
+  /**
+   * Edits of this device's the daemon never answered, dropped by a refusal or a re-read (`sent`: one of them was a send's).
+   * The words in `text` are then newer than the snapshot that ends the re-read, and stay.
+   */
+  readonly unanswered?: { readonly sent: boolean };
 }
 
 /** What one step produced. */
@@ -248,7 +255,22 @@ const launch = (
 export const applyResync = (state: SharedDraftSyncState): SharedDraftSyncState => {
   const { inflight, buffer, ...rest } = state;
   const lost = [...(inflight?.add ?? []), ...(buffer?.add ?? [])];
-  return { ...rest, resyncing: true, ...(lost.length === 0 ? {} : { lost }) };
+  return {
+    ...rest,
+    resyncing: true,
+    ...(lost.length === 0 ? {} : { lost }),
+    ...keepUnanswered(state.unanswered, inflight, buffer),
+  };
+};
+
+/** Remembers, across a re-read, that this device had edits the daemon never answered (see `unanswered`). */
+const keepUnanswered = (
+  before: SharedDraftSyncState['unanswered'],
+  ...pending: readonly (PendingEdit | undefined)[]
+): Pick<SharedDraftSyncState, 'unanswered'> => {
+  const edits = pending.filter((edit): edit is PendingEdit => edit !== undefined);
+  if (before === undefined && edits.length === 0) return {};
+  return { unanswered: { sent: before?.sent === true || edits.some(edit => edit.sent) } };
 };
 
 const isEmpty = (pending: PendingEdit): boolean =>
@@ -266,7 +288,7 @@ const local = (
   if (state.resyncing) {
     // Held until the snapshot; files added meanwhile are added again then, like the refused ones.
     const lost = applyItems(state.lost ?? [], change.add, change.remove);
-    return { state: { ...changed, lost }, send: [] };
+    return { state: { ...changed, lost, ...keepUnanswered(state.unanswered, change) }, send: [] };
   }
   if (state.inflight !== undefined) {
     const buffer = state.buffer === undefined ? change : composePending(state.buffer, change);
@@ -343,6 +365,22 @@ const fromSnapshot = (
   // A copy that was in step and had nothing unanswered simply missed what happened elsewhere — a send
   // from another device, most often: the draft as it now stands is taken, and nothing is offered back.
   const unanswered = state.inflight !== undefined || state.buffer !== undefined || state.resyncing;
+  // Edits made HERE that the daemon has not answered — or words typed here before it first answered — are newer than
+  // any snapshot: they stay in the box and go to the daemon on top of it, and the daemon's different words are offered
+  // back instead. A snapshot never takes the words out from under a person typing (F8188: a refused edit's re-read, or
+  // a reconnect that could not be caught up, used to replace every key typed with the daemon's older words).
+  const newer = state.inflight !== undefined || state.buffer !== undefined || state.unanswered !== undefined;
+  if (!firstPush && mine !== snapshot.text && (newer || state.typed === true)) {
+    const sending = state.inflight?.sent === true || state.buffer?.sent === true || state.unanswered?.sent === true;
+    // Words this device's own SEND took out are never offered back: a second tap would send them twice.
+    const theirs = !sending && snapshot.text.trim() !== '' && !mine.includes(snapshot.text) ? snapshot.text : undefined;
+    const step = launch(fresh, { op: diffToTextOp(snapshot.text, mine), add: readd, remove: [], sent: sending }, ids);
+    return {
+      state: { ...step.state, text: mine, items: applyItems(snapshot.items, readd, []) },
+      send: step.send,
+      ...(theirs === undefined ? {} : { conflict: theirs }),
+    };
+  }
   const offered =
     mine !== snapshot.text && !firstPush && mine.trim() !== '' && (state.position === undefined || unanswered);
   const conflict = offered ? mine : undefined;
@@ -451,7 +489,11 @@ export const applyServerFrame = (
       // the refused edits were adding, so they can be added again.
       const { inflight, buffer, ...rest } = state;
       const lost = [...inflight.add, ...(buffer?.add ?? [])];
-      return { state: { ...rest, resyncing: true, lost }, send: [], resync: true };
+      return {
+        state: { ...rest, resyncing: true, lost, ...keepUnanswered(state.unanswered, inflight, buffer) },
+        send: [],
+        resync: true,
+      };
     }
     default:
       return { state, send: [] };

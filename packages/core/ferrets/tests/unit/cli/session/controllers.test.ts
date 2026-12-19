@@ -45,7 +45,9 @@ describe('fy ps', () => {
   test('V-0366 lists the running ferrets in a measured table; -a adds the stopped ones', async () => {
     const { io, presenter } = capturedPresenter();
     await new ListSessionsController(new RecordingApi({ list: fleet }), presenter, PLAIN).execute();
-    expect(io.out[0]).toMatch(/^TEAMMATE\s+ID\s+STATE\s+HARNESS\s+RUNTIME\s+ROLE\s+PACK\s+PARENT$/u);
+    expect(io.out[0]).toMatch(
+      /^TEAMMATE\s+ID\s+STATE\s+HARNESS\s+RUNTIME\s+MODEL\s+MODE\s+ROLE\s+PACK\s+PARENT\s+TASK\s+LABEL$/u,
+    );
     expect(io.out.join('\n')).not.toContain('oak');
     expect(io.reported).toEqual(io.out);
 
@@ -294,6 +296,80 @@ describe('fy signal', () => {
       expect(await caught(attempt)).toBeInstanceOf(SessionCommandError);
     expect(api.calls).toEqual([]);
   });
+
+  test('working --for sends the duration and reason, and says the Warden will not nudge before the declared time', async () => {
+    const api = new RecordingApi({
+      signal: { working: { until: '2026-11-06T11:00:00.000Z', why: 'full test suite' } },
+    });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, {
+      session: 'wren',
+      for: ' 2h ',
+      why: ' full test suite ',
+    });
+    expect(api.calls[0]).toEqual({
+      method: 'signal',
+      args: ['wren', 'working', undefined, { for: '2h', why: 'full test suite' }],
+    });
+    expect(io.out).toEqual([
+      'working recorded until 2026-11-06T11:00:00.000Z — you are not parked; the Warden will not nudge you before then',
+    ]);
+  });
+
+  test('a plain working signal sends no --for/--why and keeps the short confirmation', async () => {
+    const api = new RecordingApi({ signal: {} });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, { session: 'wren' });
+    expect(api.calls[0]).toEqual({ method: 'signal', args: ['wren', 'working', undefined, {}] });
+    expect(io.out).toEqual(['working signal recorded']);
+  });
+
+  test('a blank --for/--why is treated as absent, so a bare working still needs no declared work back', async () => {
+    const api = new RecordingApi({ signal: {} });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, {
+      session: 'wren',
+      for: '  ',
+    });
+    expect(api.calls[0]?.args[3]).toEqual({});
+    expect(io.out).toEqual(['working signal recorded']);
+  });
+
+  test('--for/--why are refused on any kind but working, and --why alone is refused, before the daemon is asked', async () => {
+    const api = new RecordingApi();
+    const { presenter } = capturedPresenter();
+    const subject = new SignalSessionController(api, presenter, {});
+    const offKind = await caught(subject.execute('done', undefined, { session: 'wren', for: '1h' }));
+    expect(offKind).toBeInstanceOf(SessionCommandError);
+    expect((offKind as Error).message).toBe('--for/--why apply to `signal working`');
+    const offWhy = await caught(subject.execute('waiting', undefined, { session: 'wren', why: 'tests' }));
+    expect((offWhy as Error).message).toBe('--for/--why apply to `signal working`');
+    const whyAlone = await caught(subject.execute('working', undefined, { session: 'wren', why: 'tests' }));
+    expect(whyAlone).toBeInstanceOf(SessionCommandError);
+    expect((whyAlone as Error).message).toBe('--why goes with --for: say how long the work will take');
+    expect(api.calls).toEqual([]);
+  });
+
+  test('working --for fails loudly when the daemon accepts it but declares no long work', async () => {
+    const api = new RecordingApi({ signal: {} });
+    const { io, presenter } = capturedPresenter();
+    await expect(
+      new SignalSessionController(api, presenter, {}).execute('working', undefined, { session: 'wren', for: '1h' }),
+    ).rejects.toThrow('daemon accepted working --for but returned no declared long work');
+    expect(io.out).toEqual([]);
+  });
+
+  test('working --for --json answers the daemon answer as JSON', async () => {
+    const answer = { working: { until: '2026-11-06T11:00:00.000Z' } };
+    const api = new RecordingApi({ signal: answer });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, {
+      session: 'wren',
+      for: '1h',
+      json: true,
+    });
+    expect(JSON.parse(io.out[0] ?? 'null')).toEqual(answer);
+  });
 });
 
 describe('fy start', () => {
@@ -312,6 +388,32 @@ describe('fy start', () => {
       args: [{ folder: '/work/repo/sub', runtime: 'claude-alpha', name: 'wren', prompt: 'fix the bug', mode: 'auto' }],
     });
     expect(io.err).toEqual(['note: lead is still starting — watch it with `fy ps` or `fy status lead`']);
+  });
+
+  test('E-266 prints the daemon’s "Started without Fast" sentence on its own line after the ferret, and stays quiet without one', async () => {
+    const notice = 'Started without Fast: Codex’s model list is still loading; try again in a few seconds';
+    const noisy = capturedPresenter();
+    await new StartSessionController(
+      new RecordingApi({ get: fleet[0], startNotice: notice }),
+      noisy.presenter,
+      { cwd: '/w' },
+      'fy',
+    ).execute({
+      mode: 'auto',
+      prompt: 'go',
+      fast: true,
+    });
+    expect(noisy.io.err).toEqual([notice]);
+    expect(noisy.io.out.join('\n')).not.toContain('Started without Fast');
+
+    const quiet = capturedPresenter();
+    await new StartSessionController(new RecordingApi({ get: fleet[0] }), quiet.presenter, { cwd: '/w' }, 'fy').execute(
+      {
+        mode: 'auto',
+        prompt: 'go',
+      },
+    );
+    expect(quiet.io.err).toEqual([]);
   });
 
   test('V-0443 sends today’s start fields with today’s wire names, and a short --turn-timeout earns a note', async () => {
@@ -367,6 +469,16 @@ describe('fy start', () => {
       '--nudge-after must be an integer of at least 0',
     );
     expect(() => buildStartRequest({ mode: 'interactive', card: 'F0' }, { cwd: '/w' })).toThrow('&F21');
+  });
+
+  test('W-09 --purpose is sent as typed (any case) when it is on the fixed list, and refused by name otherwise', () => {
+    expect(buildStartRequest({ mode: 'interactive', purpose: ' Review ' }, { cwd: '/w' })).toMatchObject({
+      purpose: 'review',
+    });
+    expect('purpose' in buildStartRequest({ mode: 'interactive' }, { cwd: '/w' })).toBe(false);
+    expect(() => buildStartRequest({ mode: 'interactive', purpose: 'chores' }, { cwd: '/w' })).toThrow(
+      '--purpose must be one of comms, review, planning, implementation, other, got "chores"',
+    );
   });
 
   test('V-0443 an auto start needs a prompt; an interactive one may start bare; with no folder it says how', () => {

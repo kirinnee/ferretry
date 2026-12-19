@@ -63,8 +63,20 @@ const change = async (element: HTMLElement, value: string): Promise<void> => {
   });
 };
 
+/** A select box is a combobox button; its list is drawn in the document body. Opens it and presses the option with these words. */
+const pick = async (box: HTMLElement, label: string): Promise<void> => {
+  await interact(() => box.click());
+  const option = must(
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      candidate => candidate.querySelector('[data-label]')?.textContent === label,
+    ) ?? null,
+    `the option "${label}"`,
+  );
+  await interact(() => option.click());
+};
+
 const NEEDS_UPDATE =
-  'Auto-read needs a newer Ferretry on your computer. Until you update the Ferretry app on your computer, nothing is read on its own, but Read aloud on a message still works.';
+  'Auto-read needs a newer Ferretry on your computer. Until you update the Ferretry app on your computer, nothing is read on its own. To have a reply read aloud now, turn on “Show Read aloud on each reply” below, then tap Read aloud on a message.';
 
 const trigger = (root: HTMLElement) => byId<HTMLButtonElement>(root, 'auto-read-voice');
 const radios = (root: HTMLElement) => [...root.querySelectorAll<HTMLInputElement>('.fy-ar-list input[type="radio"]')];
@@ -96,6 +108,13 @@ describe('<AutoReadSettings>', () => {
     const r = rig();
     const root = await show(r, { olderMachine: true });
     expect(root.querySelector('[data-auto-read-needs-update]')?.textContent).toBe(NEEDS_UPDATE);
+    // The note names the very switch the row below carries, so the two cannot drift apart.
+    const switches = [...root.querySelectorAll<HTMLElement>('[role="switch"]')];
+    const labels = switches.map(
+      item => document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent,
+    );
+    expect(labels).toContain('Show Read aloud on each reply');
+    expect(NEEDS_UPDATE).toContain(`“${'Show Read aloud on each reply'}”`);
     expect(root.textContent?.toLowerCase()).not.toContain('daemon');
     await interact(() => must(root.querySelector<HTMLElement>('[role="switch"]'), 'switch').click());
     expect(root.querySelector('[data-auto-read-needs-update]')?.textContent).toBe(NEEDS_UPDATE);
@@ -229,18 +248,21 @@ describe('<AutoReadSettings>', () => {
   test('longest reading: 30 seconds up to no limit', async () => {
     const r = rig();
     const root = await show(r);
-    const select = byId<HTMLSelectElement>(root, 'auto-read-length');
-    expect([...select.options].map(option => option.textContent)).toEqual([
-      '30 seconds',
-      '1 minute',
-      '2 minutes',
-      '5 minutes',
-      'No limit',
-    ]);
-    expect(select.value).toBe('60');
-    await change(select, 'none');
+    const select = byId<HTMLElement>(root, 'auto-read-length');
+    expect(root.querySelector('select')).toBeNull();
+    expect(select.getAttribute('role')).toBe('combobox');
+    await interact(() => select.click());
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].map(
+        option => option.querySelector('[data-label]')?.textContent,
+      ),
+    ).toEqual(['30 seconds', '1 minute', '2 minutes', '5 minutes', 'No limit']);
+    await interact(() => select.click());
+    expect(select.textContent).toBe('1 minute');
+    await pick(select, 'No limit');
     expect(r.store.get().maxSeconds).toBeNull();
-    await change(select, '30');
+    await pick(select, '30 seconds');
+    expect(r.store.get().maxSeconds).toBe(30);
     expect(r.store.get().maxSeconds).toBe(30);
   });
 

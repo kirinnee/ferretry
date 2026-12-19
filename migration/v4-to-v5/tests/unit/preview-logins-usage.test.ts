@@ -14,6 +14,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LOGINS_CONFIG } from '@ferretry/plugin-logins/contract';
 import { USAGE_CONFIG } from '@ferretry/plugin-usage/contract';
+import { FakeGate } from '../../../../packages/core/gate/contract/testing/index.ts';
 import { FakeFerrets } from '../../../../packages/core/ferrets/contract/testing/index.ts';
 import { createConfigFiles } from '../../../../packages/core/kernel/host/config/service.ts';
 import { createNodeHostFs } from '../../../../packages/core/kernel/host/state/host-fs.ts';
@@ -134,7 +135,12 @@ async function decideAt(booted: Booted, spentUsd: number): Promise<{ allow: bool
     const usageFile = booted.usageFile();
     h = await testHost({
       plugins: [logins, observed as never],
-      fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), vault: new FakeVault() },
+      fakes: {
+        ferrets: new FakeFerrets(),
+        conversation: fakeConversation(),
+        vault: new FakeVault(),
+        gate: new FakeGate(),
+      },
       config: {
         logins: { work: booted.work() },
         ...(usageFile === undefined ? {} : { [USAGE_CONFIG.file]: usageFile }),
@@ -301,7 +307,12 @@ async function decideByWindow(booted: Booted): Promise<{ allow: boolean; reason?
     const usageFile = booted.usageFile();
     h = await testHost({
       plugins: [logins, observed as never],
-      fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), vault: new FakeVault() },
+      fakes: {
+        ferrets: new FakeFerrets(),
+        conversation: fakeConversation(),
+        vault: new FakeVault(),
+        gate: new FakeGate(),
+      },
       clock: fixedClock('2026-11-09T20:00:00Z'),
       config: {
         logins: { work: booted.work() },

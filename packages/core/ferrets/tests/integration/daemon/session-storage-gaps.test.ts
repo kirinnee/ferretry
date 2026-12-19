@@ -8,7 +8,13 @@ import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.
 import { StateSqliteIndex } from '../../../daemon/adapters/storage/sqlite-index.ts';
 import type { SessionIndex } from '../../../daemon/lib/ports.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
-import { RecordingLog, SESSION_STORE_FILES, sessionConfig, sessionState } from '../../support/daemon/storage.ts';
+import {
+  appendingToNewSessions,
+  RecordingLog,
+  SESSION_STORE_FILES,
+  sessionConfig,
+  sessionState,
+} from '../../support/daemon/storage.ts';
 
 /** Misbehaves on cue, at the exact read where a concurrent writer would land. */
 interface Disturbance {
@@ -27,12 +33,18 @@ function disturbedPort(folder: MemoryStateFolder, disturbance: Disturbance): Sta
       if (name !== undefined && disturbance.unreadable.has(name)) throw new Error(`cannot read ${name}`);
       return await real.read(file, name);
     },
-    lines: (file, name) =>
-      (async function* () {
-        reads += 1;
-        for await (const value of real.lines(file, name))
-          yield disturbance.restless ? ({ ...(value as object), type: `restless-${String(reads)}` } as never) : value;
-      })(),
+    range: async (file, options) => {
+      reads += 1;
+      const read = await real.range(file, options);
+      if (read === undefined || !disturbance.restless) return read;
+      return {
+        ...read,
+        lines: read.lines.map(line => ({
+          ...line,
+          value: { ...(line.value as object), type: `restless-${String(reads)}` } as never,
+        })),
+      };
+    },
   };
 }
 
@@ -74,8 +86,8 @@ async function openStorage(options: { readonly index?: DisturbedIndex } = {}) {
     new RecordingLog(),
     options.index?.wrap(index) ?? index,
   );
-  await storage.loadArchive();
-  return { storage, folder, disturbance, raw: folder.port(SESSION_STORE_FILES) };
+  const raw = folder.port(SESSION_STORE_FILES);
+  return { storage: appendingToNewSessions(storage, raw), folder, disturbance, raw };
 }
 
 async function capturedError(work: () => Promise<unknown>): Promise<unknown> {

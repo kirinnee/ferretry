@@ -160,7 +160,9 @@ export const historyPart = (
           if (!file.ok) continue;
           const stat = await history.stat(file.value);
           if (stat === undefined) continue;
-          const head = await history.readText(file.value, FIRST_RECORDS_BYTES).catch(() => '');
+          const head = await history
+            .readText(file.value, FIRST_RECORDS_BYTES, { allowTruncated: true })
+            .catch(() => '');
           const cwd = firstCwd(head);
           if (cwd === undefined || (folder !== undefined && cwd !== folder)) continue;
           found.push({ id: name.slice(0, -'.jsonl'.length), folder: cwd, updatedAt: stat.modified });

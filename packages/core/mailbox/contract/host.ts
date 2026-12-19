@@ -8,6 +8,11 @@ import type { SendLedger, SessionQueueStore } from './stores.ts';
 
 /** The stored original of one attachment of a ferret, its digest re-checked (Conversation's store). */
 export interface AttachmentSource {
+  /** Manifest metadata only: never reads or hashes the original bytes. */
+  lookup(
+    ferret: string,
+    id: string,
+  ): Promise<{ readonly id: string; readonly filename: string; readonly mime: string }>;
   download(
     ferret: string,
     id: string,
@@ -44,7 +49,12 @@ export interface ClaudeChannel {
   readonly writeBudgetMs: number;
   /** The sender as the channel tag names it, or none for neither a ferret nor the daemon. */
   senderName(
-    speaker: { readonly senderSessionId?: string | undefined; readonly notice?: true; readonly agenda?: true },
+    speaker: {
+      readonly senderSessionId?: string | undefined;
+      readonly notice?: true;
+      readonly agenda?: true;
+      readonly loops?: true;
+    },
     fromName: string | undefined,
   ): string | undefined;
 }

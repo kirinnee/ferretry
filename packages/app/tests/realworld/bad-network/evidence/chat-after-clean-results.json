@@ -1,0 +1,220 @@
+{
+  "clean": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [
+        52220, 52289, 52289, 52289, 52289, 52490, 52490, 52490, 52490, 52490, 52491, 52491, 52491, 52491, 52491
+      ],
+      "failures": []
+    },
+    "chatOpen": {
+      "kind": "ms",
+      "values": [
+        7010.874963999999, 2089.1632699999973, 2101.231642999999, 2105.0336549999993, 2075.9062019999983,
+        2084.476211999994, 2139.350080999997, 2167.6083830000134, 2120.0836869999766, 2129.2742220000073
+      ],
+      "failures": []
+    },
+    "sendShown": {
+      "kind": "ms",
+      "values": [25.200000286102295, 28.800000190734863, 20.90000009536743, 23.5, 31.09999990463257],
+      "failures": []
+    },
+    "sendGone": {
+      "kind": "ms",
+      "values": [0, 0, 0, 0, 0],
+      "failures": []
+    },
+    "sendSettle": {
+      "kind": "ms",
+      "values": [25.200000286102295, 28.800000190734863, 20.90000009536743, 23.5, 31.09999990463257],
+      "failures": []
+    },
+    "sendDelivered": {
+      "kind": "ms",
+      "values": [648.6000003814697, 575.4000000953674, 614.0999999046326, 617.0999999046326, 606],
+      "failures": []
+    },
+    "sendLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → Delivered",
+        "Sending → Delivered",
+        "Sending → Delivered",
+        "Sending → Delivered",
+        "Sending → Delivered"
+      ],
+      "failures": []
+    },
+    "sendDaemon": {
+      "kind": "text",
+      "values": [
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×"
+      ],
+      "failures": []
+    },
+    "sendBoxEmpty": {
+      "kind": "ms",
+      "values": [25.200000286102295, 28.800000190734863, 20.90000009536743, 23.5, 31.09999990463257],
+      "failures": []
+    },
+    "blackoutScreen": {
+      "kind": "text",
+      "values": [
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change"
+      ],
+      "failures": []
+    },
+    "blackoutShown": {
+      "kind": "ms",
+      "values": [24.699999809265137, 21.90000009536743, 21.699999809265137, 23.90000009536743, 19.800000190734863],
+      "failures": []
+    },
+    "blackoutFirstLabel": {
+      "kind": "ms",
+      "values": [24.699999809265137, 21.90000009536743, 21.699999809265137, 23.90000009536743, 19.800000190734863],
+      "failures": []
+    },
+    "blackoutLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered"
+      ],
+      "failures": []
+    },
+    "blackoutSettle": {
+      "kind": "ms",
+      "values": [
+        -29726.572651190727, -29724.44015490463, -29741.441024190717, -29727.722270904633, -29745.526596809243
+      ],
+      "failures": []
+    },
+    "blackoutDelivered": {
+      "kind": "ms",
+      "values": [6378.127348618538, 2054.959845190737, 579.4589759046503, 2057.4777289046324, 2493.9734031907574],
+      "failures": []
+    },
+    "blackoutDaemon": {
+      "kind": "text",
+      "values": [
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×"
+      ],
+      "failures": []
+    },
+    "chatOpenRead": {
+      "kind": "ms",
+      "values": [
+        1049.4887689999887, 981.9412699999812, 1031.7362509999657, 1127.5798519999953, 2451.8852469999692,
+        1115.0999920000322, 948.3161229999969, 1160.8058040000033, 927.4170090000262, 947.6688269999577
+      ],
+      "failures": []
+    },
+    "reply200": {
+      "kind": "ms",
+      "values": [94, 660, 1172, 674, 725],
+      "failures": []
+    },
+    "reply200Down": {
+      "kind": "bytes",
+      "values": [5966, 2727, 3474, 3474, 3474],
+      "failures": []
+    },
+    "reply200Up": {
+      "kind": "bytes",
+      "values": [1431, 1431, 1644, 1644, 1644],
+      "failures": []
+    },
+    "reply4k": {
+      "kind": "ms",
+      "values": [1086, 486, 533, 479, 465],
+      "failures": []
+    },
+    "reply4kDown": {
+      "kind": "bytes",
+      "values": [7660, 6243, 6243, 6947, 6947],
+      "failures": []
+    },
+    "reply4kUp": {
+      "kind": "bytes",
+      "values": [1832, 1248, 1248, 1619, 1619],
+      "failures": []
+    },
+    "turnFirst": {
+      "kind": "ms",
+      "values": [412, 464, 435, 437, 463],
+      "failures": []
+    },
+    "turnLast": {
+      "kind": "ms",
+      "values": [451, 494, 465, 455, 488],
+      "failures": []
+    },
+    "turnDown": {
+      "kind": "bytes",
+      "values": [90025, 88908, 90054, 90502, 90882],
+      "failures": []
+    },
+    "turnUp": {
+      "kind": "bytes",
+      "values": [39847, 38894, 39842, 39842, 40025],
+      "failures": []
+    },
+    "reply40k": {
+      "kind": "ms",
+      "values": [555, 585, 558, 571, 350],
+      "failures": []
+    },
+    "reply40kDown": {
+      "kind": "bytes",
+      "values": [42635, 42960, 42960, 42635, 42635],
+      "failures": []
+    },
+    "reply40kUp": {
+      "kind": "bytes",
+      "values": [910, 1099, 1099, 910, 910],
+      "failures": []
+    },
+    "resumeMissed": {
+      "kind": "bytes",
+      "values": [23390, 23390, 23390, 23390, 23390],
+      "failures": []
+    },
+    "resumeShown": {
+      "kind": "ms",
+      "values": [2092, 2113, 2038, 492, 2383],
+      "failures": []
+    },
+    "resumeBytes": {
+      "kind": "bytes",
+      "values": [520589, 520589, 520589, 519367, 520596],
+      "failures": []
+    },
+    "resumeRatio": {
+      "kind": "text",
+      "values": [
+        "22.3× the missed records",
+        "22.3× the missed records",
+        "22.3× the missed records",
+        "22.2× the missed records",
+        "22.3× the missed records"
+      ],
+      "failures": []
+    }
+  }
+}

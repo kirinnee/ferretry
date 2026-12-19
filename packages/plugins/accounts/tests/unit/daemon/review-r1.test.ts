@@ -1,8 +1,13 @@
 import { expect, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeRedaction, FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import { type AuditDraft, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
-import { deviceStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import {
+  deviceStanding,
+  ownerStanding,
+  ownerStandingWithPasskey,
+  StandInAdmission,
+} from '@ferretry/core-gate/contract/testing';
 import type { Admission, CallStanding } from '@ferretry/kernel/contract';
 import type { ConfigFileDef, StateFileDef } from '@ferretry/kernel/contract';
 import { ferret, fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
@@ -12,7 +17,7 @@ import { createMemoryHostFs } from '../../../../../core/kernel/host/state/memory
 import type { Log } from '@ferretry/kernel/contract';
 import type { MaskSource } from '@ferretry/core-vault/contract';
 import accounts from '../../../daemon/index.ts';
-import type { AccountsConfig } from '../../../contract/index.ts';
+import { type AccountsConfig, signInApprovalKey } from '../../../contract/index.ts';
 import {
   AccountProposeCallSchema,
   type AccountIndexDocument,
@@ -43,7 +48,7 @@ async function host(secrets: string[] = [], access: unknown = security, gate?: A
     fakes: {
       vault: new FakeVault(),
       sealed: new FakeSealedDocuments(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       gate: audits === undefined ? fakeGate : { audit: async (entry: AuditDraft) => void audits.push(entry) },
     },
   });
@@ -89,7 +94,12 @@ it('S10 supplies saved passwords and staged seeds to Vault through the declared 
     plugins: [half],
     uses: { access: security },
     gate,
-    fakes: { vault: fakeVault, sealed: new FakeSealedDocuments(), asks: new FakeAsks(), gate: fakeGate },
+    fakes: {
+      vault: fakeVault,
+      sealed: new FakeSealedDocuments(),
+      asks: new StubAsksV2Store().view('accounts'),
+      gate: fakeGate,
+    },
     redaction: { read: async run => new FakeRedaction(await source!.values()).read(run) },
   });
   try {
@@ -123,7 +133,12 @@ it('I126 the owner listing exposes presence only, and saved accounts cannot reso
   const fakeVault = new FakeVault();
   const h = await testHost({
     plugins: [accounts],
-    fakes: { vault: fakeVault, sealed: new FakeSealedDocuments(), asks: new FakeAsks(), gate: fakeGate },
+    fakes: {
+      vault: fakeVault,
+      sealed: new FakeSealedDocuments(),
+      asks: new StubAsksV2Store().view('accounts'),
+      gate: fakeGate,
+    },
   });
   try {
     await signIn(h);
@@ -168,7 +183,7 @@ function configWorld() {
   };
 }
 
-it('S79 holds raw disk additions, changes, removals and deletion of account defaults', async () => {
+it('S79 holds raw disk additions and changes of account defaults, and takes a removal or the file’s deletion into effect', async () => {
   const w = configWorld();
   await w.files.reload();
   w.fs.seed(w.path, 'sites:\n  example.com: REVIEW\n');
@@ -178,16 +193,15 @@ it('S79 holds raw disk additions, changes, removals and deletion of account defa
   w.confirm(true);
   expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: ORIGINAL\n')).kind).toBe('written');
   w.confirm(false);
-  for (const edit of ['sites:\n  example.com: CHANGED\n', '{}\n']) {
-    w.fs.seed(w.path, edit);
-    await w.files.reload();
-    expect(w.port.file(configDef)?.sites).toEqual({ 'example.com': 'ORIGINAL' });
-    expect(w.port.fileState(configDef).state).toBe('held');
-  }
-  await w.fs.remove(w.path);
+  w.fs.seed(w.path, 'sites:\n  example.com: CHANGED\n');
   await w.files.reload();
   expect(w.port.file(configDef)?.sites).toEqual({ 'example.com': 'ORIGINAL' });
   expect(w.port.fileState(configDef).state).toBe('held');
+  // Taking a default away only narrows (owner ruling 2026-12-17): it is never held.
+  w.fs.seed(w.path, '{}\n');
+  await w.files.reload();
+  expect(w.port.file(configDef)?.sites ?? {}).toEqual({});
+  expect(w.port.fileState(configDef).state).not.toBe('held');
 });
 
 it('S79 holds unconfirmed writer edits in every scope and leaves the confirmed defaults effective', async () => {
@@ -204,8 +218,10 @@ it('S79 holds unconfirmed writer edits in every scope and leaves the confirmed d
   w.confirm(true);
   await w.port.write(configDef, undefined, 'sites:\n  example.com: REVIEW\n');
   w.confirm(false);
-  expect((await w.port.write(configDef, undefined, '{}\n')).kind).toBe('held');
+  expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: OTHER\n')).kind).toBe('held');
   expect(w.port.file(configDef)?.sites).toEqual({ 'example.com': 'REVIEW' });
+  expect((await w.port.write(configDef, undefined, '{}\n')).kind).toBe('written');
+  expect(w.port.file(configDef)?.sites ?? {}).toEqual({});
 });
 
 it('S79 the owner removal-only route needs no passkey while adding a default from that device still does', async () => {
@@ -217,7 +233,7 @@ it('S79 the owner removal-only route needs no passkey while adding a default fro
             ...deviceStanding(DEVICE),
             governance: { governed: true, decide: () => ({ allowed: true as const, refusal: 'granted' as const }) },
           }
-        : ownerStanding(),
+        : ownerStandingWithPasskey(),
     ),
     { judgeConfigWrite: () => 'apply' as const },
   );
@@ -246,7 +262,7 @@ it('I186 "Always use" writes through an owner-only route: a ferret is refused, a
             ...deviceStanding(DEVICE),
             governance: { governed: true, decide: () => ({ allowed: true as const, refusal: 'granted' as const }) },
           }
-        : ownerStanding(),
+        : ownerStandingWithPasskey(),
     ),
     { judgeConfigWrite: () => 'apply' as const },
   );
@@ -319,7 +335,7 @@ it('S79 two account-default edits admitted on ONE fresh proof, both snapshotted 
     const refused = answers.find(answer => answer.status === 403);
     expect(refused?.json<{ code: string; demand: { act: string } }>()).toMatchObject({
       code: STEP_UP_REQUIRED_CODE,
-      demand: { act: 'loosen-config' },
+      demand: { act: 'approve-account-default' },
     });
     const written = answers.find(answer => answer.status === 200);
     expect(written?.json<{ defaults: { sites?: Record<string, string> } }>().defaults.sites).toEqual({
@@ -358,20 +374,52 @@ it('S79 one fresh proof and no race: the edit is written and the proof is gone, 
   }
 });
 
-it('S79 the owner at the machine, and a removal from a device, claim no proof at all', async () => {
+it('S79 the owner at the machine is refused in words (no passkey to prove); a removal from a device claims no proof at all', async () => {
   const proof = oneFreshProof();
   let remote = false;
-  const h = await defaultsHost(() =>
-    remote ? freshDevice(proof) : { ...ownerStanding(), claimFreshStepUp: proof.claim },
-  );
+  const h = await defaultsHost(() => (remote ? freshDevice(proof) : ownerStanding()));
   try {
-    expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') })).status).toBe(200);
+    const machine = await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') });
+    expect(machine.status).toBe(403);
+    expect(machine.json<{ error: string; code: string }>().error).toContain('from the app on a paired device');
+    expect(machine.json<{ code: string }>().code).not.toBe(STEP_UP_REQUIRED_CODE);
     remote = true;
     const removal = await h.request('PUT', '/v1/accounts/defaults', {
       body: { ...defaultLine('example.com'), account: null },
     });
     expect(removal.status).toBe(200);
     expect(proof.taken()).toBe(0);
+  } finally {
+    await h.stop();
+  }
+});
+
+it('S79 owner ruling 2026-12-17: the proof is asked whatever the unlock says, and is bound to THIS one default', async () => {
+  const claimed: Array<[unknown, unknown]> = [];
+  let subject: string | undefined;
+  const base = deviceStanding(DEVICE);
+  const device = {
+    ...base,
+    governance: { governed: true, decide: () => ({ allowed: true as const, refusal: 'granted' as const }) },
+    // The unlock is held and no per-act switch is on: only the act's own proof, for its own subject, counts.
+    presentation: { ...base.presentation, stepUp: true, freshStepUp: false },
+    claimFreshStepUp: ((act: unknown, bound: unknown) => {
+      claimed.push([act, bound]);
+      return act === 'approve-account-default' && bound === subject;
+    }) as CallStanding['claimFreshStepUp'],
+  } as CallStanding;
+  const h = await defaultsHost(() => device);
+  try {
+    const asked = await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') });
+    expect(asked.status).toBe(403);
+    const demand = asked.json<{ demand: { act: string; subject: string } }>().demand;
+    expect(demand.act).toBe('approve-account-default');
+    expect(demand.subject).toMatch(/^ad_[0-9a-f]{24}$/u);
+    subject = demand.subject;
+    // The proof for that default sets that default; another key is a different subject and asks again.
+    expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('other.example') })).status).toBe(403);
+    expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') })).status).toBe(200);
+    expect(claimed.every(([act]) => act === 'approve-account-default')).toBe(true);
   } finally {
     await h.stop();
   }
@@ -493,7 +541,7 @@ it('S128 damaged rules keep the service security audit record with actor, outcom
     fakes: {
       vault: new FakeVault(),
       sealed: new FakeSealedDocuments(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       gate: { audit: async (entry: AuditDraft) => void audits.push(entry) },
     },
   });
@@ -516,7 +564,8 @@ it('S128 damaged rules keep the service security audit record with actor, outcom
 
 for (const decision of ['approve', 'decline'] as const) {
   it(`I140 the owner's ${decision} route decides the canonical proposal and closes its ask`, async () => {
-    const asks = new FakeAsks();
+    const store = new StubAsksV2Store();
+    const asks = store.view('accounts');
     const h = await testHost({
       plugins: [accounts],
       fakes: { vault: new FakeVault(), sealed: new FakeSealedDocuments(), asks, gate: fakeGate },
@@ -525,16 +574,20 @@ for (const decision of ['approve', 'decline'] as const) {
       const added = await signIn(h, 'Original steps');
       const index = readIndex(h);
       const record = index.signIns[added.id]!;
-      const ask = await asks.raise({
-        source: 'sign-in-approval' as never,
-        entry: RP as never,
-        ref: { kind: 'recipe-proposal', signIn: added.id, proposal: RP },
-        kind: 'task',
-        subject: 'Recipe',
-        why: 'Recipe review',
-        raisedBy: { kind: 'daemon' },
-        ferret: 'F1' as never,
-      });
+      const ask = await asks.raise(
+        {
+          kind: 'task',
+          title: 'Recipe',
+          why: 'Recipe review',
+          about: { kind: 'ferret', ref: 'F1' },
+          from: 'F1',
+          raisedBy: 'daemon',
+        },
+        {
+          requestId: 'test.raise:1',
+          raiseKey: signInApprovalKey({ kind: 'recipe-proposal', signIn: added.id, proposal: RP }),
+        },
+      );
       plantIndex(h, {
         ...index,
         signIns: {
@@ -549,7 +602,8 @@ for (const decision of ['approve', 'decline'] as const) {
                 why: 'Clearer',
                 sessionId: 'F1',
                 proposedAt: '2026-11-01T00:00:00.000Z',
-                agendaItemId: ask.id,
+                agendaItemId: ask,
+                agendaSession: 'F1',
               },
             ],
           },
@@ -560,7 +614,7 @@ for (const decision of ['approve', 'decline'] as const) {
       });
       expect(response.status).toBe(200);
       expect(response.json<SignInSummary>().recipe).toBe(decision === 'approve' ? 'New steps' : 'Original steps');
-      expect((await asks.get(ask))?.state).toBe('closed');
+      expect((await asks.show(ask))?.state).not.toBe('open');
     } finally {
       await h.stop();
     }

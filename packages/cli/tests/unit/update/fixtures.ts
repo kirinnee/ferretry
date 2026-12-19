@@ -71,6 +71,8 @@ const release130: LatestReleaseAnswer = {
 export class FakeLatest implements ILatestReleasePort {
   calls = 0;
   tagCalls = 0;
+  /** The running version each `latest` call was made for. */
+  readonly currents: (string | undefined)[] = [];
 
   constructor(
     private readonly answer: LatestReleaseAnswer = release130,
@@ -82,8 +84,9 @@ export class FakeLatest implements ILatestReleasePort {
     return Promise.resolve(this.tag);
   }
 
-  latest(): Promise<LatestReleaseAnswer> {
+  latest(current?: string): Promise<LatestReleaseAnswer> {
     this.calls += 1;
+    this.currents.push(current);
     return Promise.resolve(this.answer);
   }
 }

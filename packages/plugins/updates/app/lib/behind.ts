@@ -1,11 +1,13 @@
 /**
  * What the app says of a daemon that is behind, and the request each button sends. Pure: the views draw it.
- * The daemon decides what is behind (`available`); the app never compares versions itself.
+ * The daemon decides what is behind (`available`); the app compares only its own build with the machine's.
  */
+import type { BuildStanding } from '@ferretry/app';
 import {
   type DaemonUpdateStartRequest,
   type DaemonUpdateView,
   DAEMON_UPDATE_CODES,
+  compareVersions,
   knownLatestRelease,
 } from '../../contract/index.ts';
 
@@ -74,4 +76,68 @@ export function headlineSentence(view: DaemonUpdateView): string {
       : `This daemon is up to date as of the last good check; the newest check failed (${check.reason}).`;
   }
   return 'This daemon is up to date.';
+}
+
+/** How the build running in this browser stands against the installed machine. */
+export type AppStanding =
+  | { readonly kind: 'matches' }
+  | { readonly kind: 'newer' }
+  | { readonly kind: 'older' }
+  | { readonly kind: 'unknown'; readonly why: 'no-build' | 'unreadable' };
+
+/**
+ * How the build in this browser stands against the machine. The direction is the stop page's own compare
+ * (`BuildStanding.remedy`, from the app's `remedyFor`), never a rule of this plugin's: same version, newer stamp is
+ * "newer", and an app and a machine that are the very same build "match". Only when neither side carries a stamp and
+ * the versions are equal can nothing say which is older, so that case reads as the same version, as it always did.
+ */
+export function appStanding(
+  appVersion: string | undefined,
+  machineVersion: string,
+  standing: BuildStanding | undefined,
+): AppStanding {
+  if (appVersion === undefined) return { kind: 'unknown', why: 'no-build' };
+  if (standing === undefined || compareVersions(appVersion, machineVersion) === undefined)
+    return { kind: 'unknown', why: 'unreadable' };
+  if (standing.unstamped && compareVersions(appVersion, machineVersion) === 0) return { kind: 'matches' };
+  switch (standing.remedy) {
+    case 'same-build':
+      return { kind: 'matches' };
+    case 'update-daemon':
+      return { kind: 'newer' };
+    case 'reload-app':
+      return { kind: 'older' };
+  }
+}
+
+/** The badge and the sentence for one standing: what to do when the two differ. */
+export function appStandingWords(standing: AppStanding): {
+  readonly tone: 'ok' | 'warn' | 'pend';
+  readonly text: string;
+  readonly hint: string;
+} {
+  switch (standing.kind) {
+    case 'matches':
+      return { tone: 'ok', text: 'Matches this machine', hint: 'This app and the machine run the same version.' };
+    case 'newer':
+      return {
+        tone: 'warn',
+        text: 'Newer than this machine',
+        hint: 'Update the machine so it matches this app.',
+      };
+    case 'older':
+      return {
+        tone: 'warn',
+        text: 'Older than this machine',
+        hint: 'Reload to get the app that matches this machine.',
+      };
+    case 'unknown':
+      return standing.why === 'no-build'
+        ? { tone: 'pend', text: 'Unknown', hint: 'This page did not say which build it runs.' }
+        : {
+            tone: 'pend',
+            text: 'Cannot compare',
+            hint: 'This build’s version is not one the machine’s can be compared with.',
+          };
+  }
 }

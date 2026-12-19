@@ -16,6 +16,8 @@ export interface BoardCountsProps {
   readonly activity: BoardActivityFilter | null;
   readonly onActivity: (next: BoardActivityFilter | null) => void;
   readonly onOpenArchive: () => void;
+  /** What the hidden lane is called: the Work board's last lane is Done, an older board's is Closed. */
+  readonly finished?: 'closed' | 'done';
 }
 
 interface Pill {
@@ -33,7 +35,7 @@ const pills = (counts: BoardCounts): readonly Pill[] => [
   { filter: 'active', icon: 'active', label: '', count: counts.active, tone: 'chip', word: 'active' },
 ];
 
-export function BoardCountsBar({ counts, activity, onActivity, onOpenArchive }: BoardCountsProps) {
+export function BoardCountsBar({ counts, activity, onActivity, onOpenArchive, finished = 'closed' }: BoardCountsProps) {
   return (
     <div aria-label="Board totals" className="fy-board-counts" role="toolbar">
       {pills(counts).map(pill => {
@@ -59,7 +61,7 @@ export function BoardCountsBar({ counts, activity, onActivity, onOpenArchive }: 
         );
       })}
       <button className="fy-board-counts__closed" data-count="closed" onClick={onOpenArchive} type="button">
-        {counts.closedHidden} closed hidden
+        {counts.closedHidden} {finished} hidden
       </button>
     </div>
   );

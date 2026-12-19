@@ -5,6 +5,8 @@ import type { ApiRequest, ApiResponse, RouteParameters } from './http.ts';
 import type { FerretId } from './ids.ts';
 import type { Cancel } from './ports.ts';
 import type { CallStanding, MemberRouteDescriptor, MemberStanding, ScopedRoute } from './route.ts';
+import type { RootWriteJudgement } from './root-write.ts';
+export type { RootWriteJudgement, WritePinPermission } from './root-write.ts';
 
 /**
  * The kernel-bound ports (§7.4): provided only by the named core piece, bound by the kernel after build and before it
@@ -42,6 +44,10 @@ export type AdmissionDecision<Standing extends object = CallStanding> =
  * without a remedy is refused.
  */
 export interface Admission<Standing extends object = CallStanding, Member extends object = MemberStanding> {
+  /** Current caller's configure authority for an explicitly requested root write pin; absent/unknown refuses. */
+  judgeRootWrite?(input: RootWriteJudgement): boolean;
+  /** Kernel-only delegated egress: masks the host's credential literals without exporting them. Absent refuses output. */
+  maskHostCredentials?(text: string): string | undefined;
   admit(input: AdmissionInput & { readonly table: 'route' | 'socket' | 'tool' }): AdmissionDecision<Standing>;
   admitMember(input: AdmissionInput & { readonly table: 'member' }): AdmissionDecision<Member>;
   /** Re-admits an open stream after a provider's `generation()` moved; false closes it (`4401`). */
@@ -235,11 +241,51 @@ export const InputHoldsPort = defineBoundPort<InputHolds>('input-holds', 'vault'
 
 /** The composed redactor for one read (§7.3). */
 export interface RedactionScope {
+  /** Daemon-only byte inspection for outbound transfers: names only, never matched values or digests. */
+  secretNamesIn?(bytes: Uint8Array): Promise<readonly string[]>;
+  /**
+   * Whole-value file inspection in UTF-8, latin1 and UTF-16 LE/BE (either byte alignment), including LF/CRLF
+   * spellings. Returns only a verdict; `wideOnly` inspects UTF-16 alone. The minimum filters each value first.
+   * Absent on providers without this optimization: callers must retain their encoding-aware masking scan.
+   * Async because a large file is scanned in slices with the event loop handed back between them; await it inside the read.
+   */
+  holdsEncodedValue?(bytes: Uint8Array, minimumValueLength?: number, wideOnly?: boolean): Promise<boolean>;
+  /** Every known value replaced by its marker. Synchronous: the vault's takes at most 64 KiB and throws above that (fail closed), so a caller whose text may be large (a transcript, a tool output) asks {@link textAsync} when the scope has it. */
   text(s: string): string;
-  /** Same-width `*` over exactly the matched cells. */
+  /** {@link text} for a text of any size, sliced by work with the event loop handed back between slices. Absent on a provider without the optimization: its `text` is then unbounded and the caller uses it. */
+  textAsync?(s: string): Promise<string>;
+  /**
+   * How many trailing characters of `s` could be the START of a known value that a longer text would complete, so a
+   * caller streaming a GROWING text (a reply draft) masks the text first and sends it only up to `s.length - heldBack(s)`.
+   * A prefix of 12 or more characters is found by the matcher; a shorter one cannot be, so the answer is never below
+   * min(11, `s.length`). Synchronous (at most 64 KiB, throws above). Absent on a provider without it: such a caller sends nothing.
+   */
+  heldBack?(s: string): number;
+  /**
+   * Same-width `*` over exactly the matched cells. Synchronous, so the vault's accepts at most 64 KiB of joined cells and
+   * throws above that; a terminal capture (up to 5,000 lines of scrollback) is masked through {@link cellsAsync}.
+   */
   cells(grid: CellGrid): CellGrid;
-  /** A value wrapped across rows is masked in each row. */
-  lines(lines: readonly string[]): readonly string[];
+  /** {@link cells} for a grid of any size, sliced by work. Absent on a provider without the optimization: its `cells` is then unbounded and the caller uses it. */
+  cellsAsync?(grid: CellGrid): Promise<CellGrid>;
+  /**
+   * A value wrapped across rows is masked in each row. A minimum filters individual values BEFORE merging matches:
+   * media may ignore incidental short values without mistaking adjacent short matches for a credential.
+   */
+  lines(lines: readonly string[], minimumValueLength?: number): readonly string[];
+  /**
+   * {@link lines} for text of any size. `lines` is synchronous and cannot hand the event loop back, so the vault's accepts
+   * at most 64 KiB of joined text and throws above that; a file or a diff (up to a mebibyte) is masked through this one, which
+   * is sliced by work. Absent on a provider without the optimization: its `lines` is then unbounded and the caller uses it.
+   */
+  linesAsync?(lines: readonly string[], minimumValueLength?: number): Promise<readonly string[]>;
+  /**
+   * A keyed digest of every value this scope would mask, in this daemon process only: equal exactly when the set of
+   * values is equal, so a caller may keep a verdict about some bytes for as long as it is. It is not a value, cannot
+   * be turned back into one, and is never to leave the process (a log, a response, a file). Absent on a redactor that
+   * cannot say, and then nothing may be kept: ask again for every read.
+   */
+  fingerprint?(): string;
 }
 
 /**
@@ -248,6 +294,27 @@ export interface RedactionScope {
  */
 export interface Redaction {
   read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T>;
+  /**
+   * The same redaction over EVERY DURABLE saved value (the vault's secrets AND the logins' passwords and 2FA seeds a provider contributes; never a
+   * value typed into a ferret, which lives for a window), with one durable identity of those stores. What a store keeping a MASKED full-text index
+   * needs: a search matches by prefix, so a saved value written into an index raw could be read back a character at a time. It masks what it writes
+   * with {@link SavedRedaction.read} and keeps {@link SavedRedaction.version} beside it, so it is made again exactly when a sealed value is added,
+   * changed or deleted in either store, and never for a value that was typed or for a daemon that restarted. A declared store that cannot be opened
+   * rejects both (the caller indexes nothing and refuses: fail closed). Absent on a redactor that cannot say: nothing then names a set of values
+   * and an index is built once.
+   */
+  readonly saved?: SavedRedaction;
+}
+
+/** What a masked index keeps of the vault: the mask of every durable saved value, and the durable identity of the stores that mask was made from. */
+export interface SavedRedaction extends Pick<Redaction, 'read'> {
+  /**
+   * The durable identity of the saved values: a SHA-256 over the sorted sealed entries (names and ciphertext) of BOTH the vault and the Accounts
+   * logins, each computed once when its document is loaded or written. It moves whenever ANY writer (an older binary after a rollback included)
+   * adds, changes or deletes one in either store, and it is the same after a restart of the daemon. It is never a counter a file carries and never
+   * a digest of a value, so it may be written to a file. A read that fails rejects (the caller then refuses, fail closed).
+   */
+  version(): Promise<string>;
 }
 
 export const RedactionPort = defineBoundPort<Redaction>('redaction', 'vault');

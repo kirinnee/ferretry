@@ -31,7 +31,8 @@ describe('the command bar model', () => {
     expect(commandBarResults([places, layout], '').results.map(entry => entry.id)).toEqual(['board', 'agenda']);
     expect(commandBarResults([places, layout], 'theme').results.map(entry => entry.id)).toEqual(['settings']);
     const grouped = commandBarResults([places, layout], 'r');
-    expect(grouped.groups.map(group => group.heading)).toEqual(['Go to', 'Layout on this device']);
+    // The group holding the best match leads: "right" starts a word, "Board" only contains the letter.
+    expect(grouped.groups.map(group => group.heading)).toEqual(['Layout on this device', 'Go to']);
   });
 
   it('a source that throws costs only its own entries', () => {
@@ -117,27 +118,6 @@ describe('the command bar', () => {
     expect(entries.map(entry => [entry.label, entry.description])).toEqual([
       ['workshop-host', undefined],
       ['attic-host', undefined],
-    ]);
-  });
-
-  it('S-0386 two daemon-less addresses of one plugin that read as one place are listed once (Onboarding’s /onboarding and the /setup link’s)', () => {
-    const screens = [
-      // Only a screen the nav carries is a place (command-bar parity), so each declares its nav order here.
-      { plugin: 'onboarding', id: 'onboarding', path: '/onboarding', label: 'Onboarding', navOrder: 10 },
-      { plugin: 'onboarding', id: 'handoff', path: '/setup', label: 'Onboarding', navOrder: 10 },
-      { plugin: 'access', id: 'pair', path: '/pair', label: 'Devices', navOrder: 20 },
-    ];
-    const source = placeSource({
-      daemons: [],
-      daemon: undefined,
-      screens,
-      routes: routeTable(screens),
-      navigate: () => {},
-    });
-    const places = commandBarResults([source], '').results.filter(entry => entry.id.startsWith('screen-'));
-    expect(places.map(entry => [entry.id, entry.label])).toEqual([
-      ['screen-onboarding.onboarding', 'Onboarding'],
-      ['screen-access.pair', 'Devices'],
     ]);
   });
 

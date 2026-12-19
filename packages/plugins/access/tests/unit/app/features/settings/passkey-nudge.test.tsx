@@ -1,3 +1,4 @@
+import { BannerQueue, BannerQueueProvider } from '@ferretry/app';
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { PasskeysView } from '../../../../../contract/index.ts';
@@ -84,6 +85,32 @@ describe('PasskeyNudge', () => {
     run(() => nudge.unmount());
   });
 
+  it('waits behind a locked machine (one banner at a time) and shows when that one is handled', async () => {
+    // Arrange
+    const queue = new BannerQueue(() => undefined);
+    const release = queue.claim('daemon-alpha', 'unlock');
+    let nudge: ReactTestRenderer | undefined;
+    await runAsync(async () => {
+      nudge = render(
+        <BannerQueueProvider value={queue}>
+          <PasskeyNudge
+            connection={connection}
+            createClient={answering(view())}
+            storage={() => memory()}
+            onOpenSecurity={() => undefined}
+          />
+        </BannerQueueProvider>,
+      );
+    });
+    const mounted = must(nudge, 'the rendered nudge');
+
+    // Assert: the machine's unlock has the turn, so the nudge says nothing; once it is handled the nudge speaks.
+    should(marked(mounted, 'data-passkey-nudge')).be.empty();
+    await runAsync(async () => release());
+    should(marked(mounted, 'data-passkey-nudge')).have.length(1);
+    run(() => mounted.unmount());
+  });
+
   it('reads quietly: a nudge nobody asked for must not open a "Confirm it\'s you" prompt', async () => {
     // Arrange
     const inits: unknown[] = [];
@@ -128,9 +155,9 @@ describe('PasskeyNudge', () => {
 
     // Assert
     should(opened).eql(['security']);
-    should(JSON.stringify(nudge.toJSON())).containEql(
-      'Settings → this machine → Devices & access → Security → Add a passkey',
-    );
+    // The one action is named plainly; the way to Settings is the button's, not a sentence to read.
+    should(JSON.stringify(nudge.toJSON())).containEql('Add a passkey');
+    should(JSON.stringify(nudge.toJSON())).not.containEql('Devices & access');
     run(() => nudge.unmount());
   });
 

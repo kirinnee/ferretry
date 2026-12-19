@@ -20,6 +20,7 @@ import type {
   LogSearch,
   LogSearchOptions,
   MessagesTailOptions,
+  PendingToolUse,
   OwnerWords,
   OwnerWordsOptions,
   TranscriptEventsOptions,
@@ -67,6 +68,19 @@ export interface ConversationApi extends MailboxApi {
     ferret: FerretId,
     options?: TranscriptEventsOptions,
   ): Promise<Result<TranscriptLogTail, ConversationRefusal>>;
+  /**
+   * One opaque stamp of the ferret's proved transcript (its file token, size and mtime: one stat of the held handle, no
+   * read, no path): it differs whenever the transcript was written to or replaced. `undefined` when no transcript is
+   * proved or it cannot be statted. Optional (additive); lets a poller read the tail only when it moved.
+   */
+  transcriptStamp?(ferret: FerretId): Promise<string | undefined>;
+  /**
+   * The ONE shell tool call the ferret is waiting on (its Claude permission prompt), read from the tail of its own
+   * transcript: id, tool and `command`, masked. `undefined` when none is waiting, when it cannot be told which one (two
+   * waiting, or the waiting one is not the newest call) or when the transcript cannot be read. The Warden's alone
+   * (`conversationFor`); the only way Warden reads a tool call's input, and never a whole tail. Optional (additive).
+   */
+  pendingToolUse?(ferret: FerretId): Promise<PendingToolUse | undefined>;
   /**
    * What the owner said to the ferret, turn by turn, as far as the records say who wrote each. Strict refuses when a
    * record cannot be read (`unreadable`), where the default answers with what it could.

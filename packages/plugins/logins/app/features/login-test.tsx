@@ -30,7 +30,7 @@ export function LoginTest({ loginId, act, client, disabled = false }: LoginTestP
   if (!act.available)
     return (
       <p className="m-0 text-cell leading-base text-muted" data-login-test="unavailable">
-        No Test: {act.reason}
+        {act.reason}
       </p>
     );
 

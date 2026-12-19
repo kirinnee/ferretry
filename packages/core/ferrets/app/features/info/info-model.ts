@@ -11,17 +11,8 @@
  * by those plugins' own `ferret.side` panels.
  */
 
-import type { FerretSummary } from '../../../contract/index.ts';
+import { type FerretSummary, harnessProductName, harnessShortName } from '../../../contract/index.ts';
 import type { ManagedWorktree } from './info-wire.ts';
-
-export type InfoTab = 'overview' | 'runtime';
-
-export const INFO_TABS: readonly InfoTab[] = ['overview', 'runtime'];
-
-export const INFO_TAB_LABEL: Readonly<Record<InfoTab, string>> = {
-  overview: 'Overview',
-  runtime: 'Runtime',
-};
 
 /** The one-line explainers behind each `?`. Kept together so the words are reviewed as one glossary. */
 export const INFO_HINT = {
@@ -41,11 +32,10 @@ export const INFO_HINT = {
 } as const;
 
 /** The CLI a harness is, in words. */
-export const harnessLabel = (ferret: FerretSummary): string => (ferret.harness === 'codex' ? 'Codex' : 'Claude Code');
+export const harnessLabel = (ferret: FerretSummary): string => harnessProductName(ferret.harness);
 
 /** A login only one CLI can use carries that CLI as a scope chip. */
-export const loginScope = (ferret: FerretSummary): string =>
-  ferret.harness === 'codex' ? 'Codex-only' : 'Claude-only';
+export const loginScope = (ferret: FerretSummary): string => `${harnessShortName(ferret.harness)}-only`;
 
 /** The state, in the person's words. */
 export const STATE_WORD: Readonly<Record<FerretSummary['state'], string>> = {
@@ -105,13 +95,6 @@ export const lineage = (
 export const projectFact = (ferret: FerretSummary): string | null =>
   ferret.projectId === undefined || ferret.projectId === 'unfiled' ? null : ferret.projectId;
 
-/** Where a sideways-scrolling tab row should sit so the tab at `[left, left + width)` is fully shown. */
-export const scrollToShow = (scrollLeft: number, left: number, width: number, view: number): number => {
-  if (left < scrollLeft) return left;
-  if (left + width > scrollLeft + view) return left + width - view;
-  return scrollLeft;
-};
-
 /** A failure in words a person can read: a raw parse dump says nothing to them. */
 export const readableReason = (reason: string): string =>
   reason.length > 160 || /^\s*[[{]/u.test(reason) ? 'the daemon answered with something this page cannot read' : reason;
@@ -136,7 +119,7 @@ export const endCauseWord = (cause: NonNullable<FerretSummary['cause']>): string
     case 'tmux_crashed':
       return 'Its terminal server crashed';
     case 'terminal_gone':
-      return 'Its terminal vanished';
+      return cause.explained ?? 'Its terminal vanished';
     case 'signal':
       return `Killed by signal ${cause.signal}`;
     case 'agent_crashed':
@@ -149,5 +132,7 @@ export const endCauseWord = (cause: NonNullable<FerretSummary['cause']>): string
       return 'Never started';
     case 'clean_exit':
       return 'Exited cleanly';
+    case 'login_ended':
+      return 'Its login ended';
   }
 };

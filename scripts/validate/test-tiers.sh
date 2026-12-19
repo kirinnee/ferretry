@@ -15,7 +15,8 @@ set -euo pipefail
 #      the CI groups see every test exactly once;
 #   2. nothing under tests/integration/ asserts an UPPER bound on elapsed time or on memory;
 #   3. config/test-groups.json names only tiers `scripts/ci/test.sh` runs, and every group and every
-#      prefix of it still matches a test file of its tier;
+#      prefix of it still matches a test file of its tier; every int file has exactly one owner (a prefix, or the
+#      stable hash of its plugin/core folder: scripts/ci/test-group-owners.ts), so a new plugin needs no edit there;
 #   4. no test or local bench defines or calls a probe-then-close port helper (`freeLoopbackPort`,
 #      a `freePort` definition): a daemon is given `port: 0` and its recorded port is read back (`recordedPort`).
 #
@@ -32,6 +33,7 @@ cd "${root_dir}"
 # The tier's workflow and exact-head merge status are part of the test contract too.
 bun scripts/test/ci-sets.ts
 bun scripts/test/proof-reuse.ts
+bun scripts/test/int-after-reuse.ts
 
 failures=0
 refuse() {
@@ -107,22 +109,36 @@ for tier in $(jq -r 'keys[] | select(. != "schemaVersion")' "${groups}"); do
       refuse "${groups}: ${tier} has test files ($(head -n 1 <<<"${tier_files}") …) but no group to run them; add one"
     continue
   fi
-  # test.sh gives a file to the FIRST group with a prefix of it, so a group that wins no file would hold
-  # none and fail its run; a prefix no file starts with is dead text that hides a move.
+  # A prefix no file starts with is dead text that hides a move.
   while IFS= read -r problem; do
     [[ -n ${problem} ]] && refuse "${groups}: ${tier} ${problem}; delete or fix it (a prefix that moved with its tests?)"
   done < <(jq -n -r --rawfile files <(printf '%s' "${tier_files}") --slurpfile config "${groups}" --arg tier "${tier}" '
     ($files | split("\n") | map(select(. != ""))) as $files
-    | $config[0][$tier] as $groups
-    | ($groups | to_entries[]) as $entry
-    | $entry.value as $group
-    | (
-        ($group.prefixes[] | select(. as $prefix | $files | any(startswith($prefix)) | not)
-          | "group \"\($group.name)\" has the prefix \"\(.)\", which no \($tier)-tier test file starts with"),
-        (if ($files | map(select(. as $file
-              | ([$groups[] | select(any(.prefixes[]; . as $prefix | $file | startswith($prefix)))][0].name) == $group.name)) | length) == 0
-         then "group \"\($group.name)\" owns no \($tier)-tier test file" else empty end)
-      )')
+    | $config[0][$tier][] as $group
+    | $group.prefixes[] | select(. as $prefix | $files | any(startswith($prefix)) | not)
+    | "group \"\($group.name)\" has the prefix \"\(.)\", which no \($tier)-tier test file starts with"')
+  # WHO OWNS A FILE is scripts/ci/test-group-owners.ts's answer, the same one group-files.sh runs: a pin (a prefix), else,
+  # for an int file under packages/core|plugins/<id>/, a stable hash of that folder, so a new plugin needs no edit here.
+  # test.sh gives a file to the FIRST owner, so a group that wins no file would hold none and fail its run.
+  owned="$(printf '%s' "${tier_files}" | bun scripts/ci/test-group-owners.ts "${tier}")"
+  while IFS= read -r name; do
+    awk -F'\t' -v name="${name}" '{ split($2, owners, ","); if (owners[1] == name) found = 1 } END { exit !found }' <<<"${owned}" ||
+      refuse "${groups}: ${tier} group \"${name}\" owns no ${tier}-tier test file; delete or fix it (a prefix that moved with its tests?)"
+  done < <(jq -r --arg tier "${tier}" '.[$tier][].name' "${groups}")
+  # THE INTEGRATION GROUPS PARTITION THE TIER: every integration test file has EXACTLY ONE owner. Unit groups nest on purpose
+  # (first match wins), but an integration group is a share of one 8x16 job's parallel run, so a file that two shares claim
+  # would run twice and one that none claims would never run (its ledger share silently gone). A file outside the plugin and
+  # core folders (packages/app, packages/std, ...) that no pin claims is in no group, and fails here.
+  if [[ ${tier} == int ]]; then
+    while IFS=$'\t' read -r file owners; do
+      [[ -n ${file} ]] || continue
+      if [[ -z ${owners} ]]; then
+        refuse "${groups}: int file ${file} is in no group; the int groups must partition the tier (every file in exactly one group): pin it with a prefix, or put it under packages/core|plugins/<id>/ where its folder picks a group"
+      elif [[ ${owners} == *,* ]]; then
+        refuse "${groups}: int file ${file} is in $(($(tr -cd , <<<"${owners}" | wc -c) + 1)) groups (${owners//,/, }); the int groups must partition the tier (every file in exactly one group)"
+      fi
+    done <<<"${owned}"
+  fi
 done
 
 # A group's "processes" (scripts/ci/test.sh runs its files in that many isolated bun processes inside its
@@ -133,6 +149,25 @@ done < <(jq -r 'to_entries[] | select(.key != "schemaVersion") | .key as $tier |
   if ($tier != "int") then "\($tier) group \"\(.name)\" sets processes; only int groups may run several processes"
   elif ((.processes | type) != "number" or .processes != (.processes | floor) or .processes < 2 or .processes > 4)
   then "int group \"\(.name)\" has processes \(.processes); it must be an integer from 2 to 4"
+  else empty end' "${groups}")
+
+# Every int group names the CI JOB that runs it (`"job": "a"`): the integration set is a matrix of jobs, each on its own 8x16 runner, each
+# running its groups AT ONCE (scripts/ci/integration.sh shards <job>: a pool of FY_INT_MAX_STREAMS, 6). A seventh stream on one runner
+# OOM-killed a shard (run 48268618789, 233 MB free), and a pool smaller than the group count queues a group and doubles the wall time. So no
+# job holds more than six groups; a seventh group goes to another job, which is a new matrix entry in ci.yaml and int-after.yaml.
+max_streams="${FY_INT_MAX_STREAMS:-6}"
+while IFS= read -r problem; do
+  [[ -n ${problem} ]] && refuse "${groups}: ${problem}"
+done < <(jq -r --argjson max "${max_streams}" '.int as $groups
+  | ($groups[] | select((.job // "") | test("^[a-z]$") | not) | "int group \"\(.name)\" has no \"job\" (one lower-case letter naming the CI job that runs it)"),
+    ($groups | group_by(.job) | .[] | select(length > $max) | "\(length) int groups name job \"\(.[0].job)\" but at most \($max) run at once on one runner (FY_INT_MAX_STREAMS; more streams ran out of memory, run 48268618789): give the extra group another job")' "${groups}")
+
+# A group's "folderDefault" says it takes the plugin and core folders no pin places (scripts/ci/test-group-owners.ts); int only, a boolean.
+while IFS= read -r problem; do
+  [[ -n ${problem} ]] && refuse "${groups}: ${problem}"
+done < <(jq -r 'to_entries[] | select(.key != "schemaVersion") | .key as $tier | .value[] | select(has("folderDefault")) |
+  if ($tier != "int") then "\($tier) group \"\(.name)\" sets folderDefault; only int groups take unpinned folders"
+  elif (.folderDefault | type) != "boolean" then "group \"\(.name)\" has a folderDefault that is not true or false"
   else empty end' "${groups}")
 
 # A group's "leakGuard" makes the DOM leak guard fail a test that leaves nodes or intervals behind; it is a boolean.

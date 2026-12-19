@@ -6,8 +6,9 @@
  * - `state/session-message-token.key` → `message-token.key`, byte for byte, never opened.
  * - `sessions/<sid>/turns/` → `state/ferrets/sessions/<sid>/turns/` (the one place v5 reads them: Ferrets' internal
  *   `sessions` root, not Conversation's folder), every file byte for byte, links omitted.
- * - `shared-drafts/<sid>.json` + `<sid>.items/<askId>.json` → `<sid>/drafts` (opaque): the drafts repository's one
- *   document `{chat, items}`, each snapshot parsed by v5's `DraftSnapshotSchema` (`sessionId` becomes `ferret`).
+ * - `shared-drafts/<sid>.json` → `<sid>/drafts` (opaque): the drafts repository's one document, `{chat}`, the snapshot
+ *   parsed by v5's `DraftSnapshotSchema` (`sessionId` becomes `ferret`). The agenda reply drafts (`<sid>.items/`) are not
+ *   carried: their asks are not, and v5 numbers asks from A1 again.
  * - `links.json` from every ferret v4 kept from an existing conversation (`transcript.identity` `adopted`).
  * - `channel/{queue,sends,answers,inbox,outbox}.jsonl` → `<sid>/<same>.jsonl`, line for line, in order. The kernel's
  *   JSONL store stamps `"format": 1` on every line and strips it on read, so each line gains it; each line is then
@@ -74,7 +75,6 @@ import {
   readJson,
   readJsonlLines,
   sharedDraftsFolder,
-  V4AgendaId,
   V4AnswerReceipt,
   V4AskedQuestion,
   V4AttachmentManifest,
@@ -122,7 +122,7 @@ export const v5RenderPayload = (id: string) => at(RENDER_PAYLOAD_STATE.path, id)
 
 /**
  * The inside of the opaque `drafts` file, as v5's `StateDraftRepository` reads it: the chat draft, and one reply draft
- * per agenda item keyed by its id (each item snapshot names its `slot`).
+ * per agenda item keyed by its id. The converter writes the chat draft only; `items` is always empty.
  */
 export const DraftsDocumentSchema = z.strictObject({
   chat: DraftSnapshotSchema.optional(),
@@ -503,12 +503,16 @@ export const conversationStep: Step = {
     'state/sessions/<sid>/question-asked.json (live ferrets; mtime is askedAt)',
     'state/sessions/<sid>/config.json (transcript: links, the question’s transcript)',
     'fleet/ids.json (where a transcript lands in the new home)',
-    'state/shared-drafts/<sid>.json, <sid>.items/<askId>.json',
+    'state/shared-drafts/<sid>.json (the chat draft)',
     'state/attachments/<daemonId>/<sid>/<attachmentId>/manifest.json (original never opened)',
     'state/renders/<shard>/<id>.json (payload never opened)',
   ],
   sealed: ['state/session-message-token.key'],
   notCarried: [
+    {
+      what: 'agenda reply drafts (state/shared-drafts/<sid>.items/)',
+      why: 'their asks are not carried (Asks start empty in 5.0), and v5 reuses ask ids from A1',
+    },
     { what: 'search and finder caches', why: 'v5 rebuilds them' },
     { what: 'last-snapshot.txt', why: 'the final pane frame of an ended ferret; no v5 file holds it' },
     { what: 'question-asked.json of ended ferrets', why: 'it describes a form that is gone' },
@@ -557,7 +561,6 @@ export const conversationStep: Step = {
         turnFiles: 0,
         turnLinks: 0,
         chatDrafts: 0,
-        itemDrafts: 0,
         orphanDrafts: 0,
         links: 0,
         queueLines: 0,
@@ -733,36 +736,16 @@ export const conversationStep: Step = {
           damage('shared draft names another session or slot', chatWhere);
           chat = undefined;
         }
-        // Agenda reply drafts, keyed by the ask id. v5 Asks numbers asks per ferret exactly as v4 did (the agenda
-        // files are carried with their ids), so `A<n>` on this ferret's board is the same ask in v5.
-        const items: Record<string, z.input<typeof DraftSnapshotSchema>> = {};
-        const itemsFolder = join(draftsFolder, `${config.id}.items`);
-        for (const item of await names(reader, itemsFolder)) {
-          if (item.folder || !item.name.endsWith('.json')) continue;
-          const slot = item.name.slice(0, -'.json'.length);
-          if (!V4AgendaId.safeParse(slot).success) continue;
-          const itemWhere = `state/shared-drafts/${config.id}.items/${item.name}`;
-          const draft = await damagedAs(itemWhere, () => readJson(reader, join(itemsFolder, item.name), V4SharedDraft));
-          if (draft === undefined || draft === 'damaged') continue;
-          if (draft.sessionId !== config.id || draft.slot !== slot) {
-            damage('agenda draft names another session or slot', itemWhere);
-            continue;
-          }
-          const { sessionId, ...rest } = draft;
-          items[slot] = DraftSnapshotSchema.parse({ ...rest, ferret: sessionId });
-          counts.itemDrafts++;
-        }
-        if (chat !== undefined || Object.keys(items).length > 0) {
+        // Agenda reply drafts (`<sid>.items/A<n>.json`) are NOT carried: their asks are not carried (Asks start
+        // empty in 5.0) and v5 numbers asks from A1 again, so a kept draft would open on a new, unrelated ask.
+        if (chat !== undefined) {
+          const { sessionId, slot: _slot, ...rest } = chat;
           const document = DraftsDocumentSchema.parse({
-            ...(chat === undefined
-              ? {}
-              : (({ sessionId, slot: _slot, ...rest }) => ({
-                  chat: DraftSnapshotSchema.parse({ ...rest, ferret: sessionId }),
-                }))(chat)),
-            items,
+            chat: DraftSnapshotSchema.parse({ ...rest, ferret: sessionId }),
+            items: {},
           });
           await ctx.v5.json({ path: v5DraftsFile(config.id), format: 1, schema: DraftsDocumentSchema }, document);
-          if (chat !== undefined) counts.chatDrafts++;
+          counts.chatDrafts++;
         }
 
         // Links: a kept (adopted) conversation is read where its harness keeps it.
@@ -963,7 +946,6 @@ export const conversationStep: Step = {
         { what: 'message-token keys moved unopened', count: sealed.length },
         { what: 'turn files copied byte for byte', count: counts.turnFiles },
         { what: 'chat drafts', count: counts.chatDrafts },
-        { what: 'agenda reply drafts', count: counts.itemDrafts },
         { what: 'conversation links', count: counts.links },
         { what: 'queue events', count: counts.queueLines },
         { what: 'queued messages (folded)', count: counts.queued },

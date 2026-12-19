@@ -11,8 +11,9 @@
  * Nothing here holds a value: a document is the component in the model's shape, whose `env` entries are plain values or
  * `${secret:NAME}` references exactly as the import made them.
  */
+import { harnessKeyOfKind, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { parseSettings } from '../settings.ts';
+import { parseSettings, settingsFormatOf, type SettingsKits } from '../settings.ts';
 import { foreignComponentRefs } from './runtimes-edits.ts';
 import type { AccountModel, LayerReferenceText } from './schema.ts';
 
@@ -40,6 +41,8 @@ export interface OwnerComponentWrite {
   readonly replace?: true;
   /** With `replace`: the owner's own items an earlier import created through this component. */
   readonly owned?: readonly string[];
+  /** With `replace`: the etag each of those items' files had when an import wrote it (the owner's own, by item name). */
+  readonly etags?: Readonly<Record<string, string>>;
   /** Hidden files (a path segment starting with a dot) the import carried but does NOT hand over: the answer names them. */
   readonly skipped?: readonly string[];
 }
@@ -66,9 +69,6 @@ function changedRefs(
   return changed;
 }
 
-const SETTINGS_FORMAT = { claude: 'json', codex: 'toml' } as const satisfies Record<HarnessKind, 'json' | 'toml'>;
-const SETTINGS_DIRECTORY = { claude: 'claude-code', codex: 'codex' } as const satisfies Record<HarnessKind, string>;
-
 /** Whether any segment of a path starts with a dot: a hidden file or folder never crosses to an owner. */
 const isHidden = (path: string): boolean => path.split('/').some(segment => segment.startsWith('.'));
 
@@ -90,11 +90,15 @@ export function ownerWrites(
   assetFiles: (prefix: string) => readonly { readonly path: string; readonly content: string }[] = () => [],
   touched: readonly string[] = [],
   ownedOf: (reference: string) => readonly string[] = () => [],
+  etagsOf: (reference: string) => Readonly<Record<string, string>> = () => ({}),
+  kits?: SettingsKits,
 ): readonly OwnerComponentWrite[] {
   const writes: OwnerComponentWrite[] = [];
   for (const { kind, name } of changedRefs(before, next, touched)) {
     const replaces = (reference: string) =>
-      touched.includes(reference) ? { replace: true as const, owned: ownedOf(reference) } : {};
+      touched.includes(reference)
+        ? { replace: true as const, owned: ownedOf(reference), etags: etagsOf(reference) }
+        : {};
     if (!OWNER_KINDS.has(kind)) continue;
     const ownerKind = kind as OwnerKind;
     const value: unknown = next.components[ownerKind][name];
@@ -123,7 +127,7 @@ export function ownerWrites(
       continue;
     }
     const settings = value as { readonly harness: HarnessKind; readonly file?: string } & Record<string, unknown>;
-    const file = `${SETTINGS_DIRECTORY[settings.harness]}/settings/${name}.yaml`;
+    const file = `${harnessKeyOfKind(settings.harness)}/settings/${name}.yaml`;
     const base = { kind: ownerKind, name, reference, harness: settings.harness, file, ...replaces(reference) } as const;
     if (settings.file === undefined) {
       writes.push({ ...base, text: documentText(value) });
@@ -134,11 +138,16 @@ export function ownerWrites(
       writes.push({ ...base, problem: 'the settings this was made from could not be read' });
       continue;
     }
+    const format = settingsFormatOf(kits, settings.harness);
+    if (format === undefined) {
+      writes.push({ ...base, problem: unsupportedHarnessSentence(harnessKeyOfKind(settings.harness)) });
+      continue;
+    }
     try {
       const { file: _file, ...rest } = settings;
       writes.push({
         ...base,
-        text: documentText({ ...rest, document: parseSettings(body, SETTINGS_FORMAT[settings.harness]) }),
+        text: documentText({ ...rest, document: parseSettings(body, format) }),
       });
     } catch {
       writes.push({ ...base, problem: 'the settings this was made from are not valid' });
@@ -230,8 +239,18 @@ export function ownerReferences(
 
 /** What the owner of a kind answered to one write: written, held for confirmation, or refused in a sentence. */
 export type OwnerWriteOutcome =
-  | { readonly outcome: 'written'; readonly warnings?: readonly string[]; readonly created?: readonly string[] }
-  | { readonly outcome: 'held'; readonly warnings?: readonly string[]; readonly created?: readonly string[] }
+  | {
+      readonly outcome: 'written';
+      readonly warnings?: readonly string[];
+      readonly created?: readonly string[];
+      readonly etags?: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly outcome: 'held';
+      readonly warnings?: readonly string[];
+      readonly created?: readonly string[];
+      readonly etags?: Readonly<Record<string, string>>;
+    }
   | { readonly outcome: 'refused'; readonly reason: string };
 
 /** The door the setup hands an imported component to its owner through (`daemon/adapters/component-writers.ts`). */

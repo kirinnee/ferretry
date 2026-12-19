@@ -20,6 +20,8 @@ export const callFailure = (failure: unknown): CallFailure | null =>
 
 /**
  * The client a screen that re-reads on a change talks through: `call`, and `subscribe` when the shell hands one. A
- * screen under test is handed `call` alone and simply hears no events.
+ * screen under test is handed `call` alone and simply hears no events. `conditional`, `heldStore` and `keeps` are what a
+ * held read goes through (`heldRead`); without them a read is whole every time.
  */
-export type LiveFerretsClient = FerretsClient & Partial<Pick<PluginClient, 'subscribe' | 'conditional'>>;
+export type LiveFerretsClient = FerretsClient &
+  Partial<Pick<PluginClient, 'subscribe' | 'conditional' | 'heldStore' | 'keeps'>>;

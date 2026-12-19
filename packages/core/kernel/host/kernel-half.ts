@@ -5,6 +5,13 @@ import { parseBody } from '../contract/body.ts';
 import { z } from 'zod';
 import { type Health, type PluginInventory, SESSION_CREDENTIAL_FEATURE } from '../contract/kernel.ts';
 import { CORE_IDS } from '../contract/ids.ts';
+import { HOSTED_APP_ORIGIN } from '../contract/hosted-app.ts';
+import {
+  TRY_INSTANCE,
+  type TestInstanceKind,
+  testInstanceKind,
+  tryInstancePullRequest,
+} from '../contract/try-instance.ts';
 import { PROTOCOL } from '../contract/session.ts';
 import type { DoctorReport } from '../contract/doctor.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
@@ -15,6 +22,8 @@ import type { SocketAccept } from '../contract/socket.ts';
 import { busAccept, type BusSources } from './bus-socket.ts';
 import type kernelManifest from '../plugin.ts';
 import { type ConfigRouteSources, configRoutes } from './config/routes.ts';
+import { pluginSwitchRoute, type SwitchableManifest } from './config/plugin-switch-route.ts';
+import { type RetentionRouteSources, retentionRoutes } from './retention/routes.ts';
 import { type AgentConfigSources, agentConfig, agentDoorRefusal, configStatusView } from './config/agent.ts';
 import {
   AGENT_CONFIG_TOOL_OF,
@@ -39,7 +48,7 @@ export type { InventoryEntry, InventorySurfaces };
 export function inventorySurfacesOf(manifest: Manifest): readonly Omit<ScopedRoute, 'method' | 'path'>[] {
   const scope = ({ method: _method, path: _path, ...rest }: ScopedRoute): Omit<ScopedRoute, 'method' | 'path'> => rest;
   return [
-    ...(manifest.actions?.routes ?? []).map(scope),
+    ...(manifest.actions?.routes ?? []).filter(route => route.door === undefined).map(scope),
     ...(manifest.actions?.sockets ?? []).map(scope),
     ...(manifest.actions?.agentTools ?? []),
   ];
@@ -47,8 +56,16 @@ export function inventorySurfacesOf(manifest: Manifest): readonly Omit<ScopedRou
 
 export interface KernelHalfSources {
   readonly version: string;
+  /** This build's stamp, said on `GET /v1/health` (`BUILD_TIME`). */
+  readonly buildTime: number;
+  /** The pull request a TRY build belongs to (`GET /v1/health` says it): this build's own, unless a suite stands in another. */
+  readonly tryPullRequest?: number;
+  /** The kind of test instance this build is (`GET /v1/health` says it): this build's own, unless a suite stands in another. */
+  readonly testInstance?: TestInstanceKind;
   /** What this machine is called now (the owner's name, else its host name), read at every call. */
   daemonName(): string;
+  /** The daemon booted in simple mode (`plugins.yaml` `simple: on`): `GET /v1/plugins` says so. Absent is false. */
+  readonly simpleMode?: boolean;
   inventory(): readonly InventoryEntry[];
   /** Gate's per-standing projection (§9.6). `undefined` (no Gate, or it threw) = only the five core pieces. */
   project(request: ApiRequest, entries: readonly InventoryEntry[]): readonly InventoryEntry[] | undefined;
@@ -77,6 +94,13 @@ export interface KernelHalfSources {
   };
   /** What the configuration-file routes act through (`./config/routes.ts`). */
   readonly config: ConfigRouteSources;
+  /** What the plugin switch reads besides the config door: the compiled-in plugins and what the daemon runs now. */
+  readonly switching: {
+    manifests(): readonly SwitchableManifest[];
+    running(id: string): boolean | undefined;
+  };
+  /** What the retention routes act through (`./retention/routes.ts`). */
+  readonly retention: RetentionRouteSources;
   /** What the agent's config door acts through (`./config/agent.ts`). */
   readonly agentConfig: AgentConfigSources;
   /** Admits a call to one of the KERNEL's own agent tools by its declaration, as the tool door would (the standing, or Gate's refusal). */
@@ -136,6 +160,8 @@ export function kernelSockets(sources: KernelHalfSources): Readonly<Record<Kerne
 export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<KernelRouteKey, RouteHandler>> {
   return {
     ...configRoutes(sources.config),
+    ...pluginSwitchRoute({ ...sources.config, ...sources.switching }),
+    ...retentionRoutes(sources.retention),
     'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {
       // The route is served without a credential, so the CALLER is admitted before the body is read, whatever the body: no
@@ -174,6 +200,9 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
       jsonResponse({
         protocol: PROTOCOL,
         version: sources.version,
+        build: sources.buildTime,
+        ...tryInstanceField(sources),
+        ...testInstanceField(sources),
         features: [SESSION_CREDENTIAL_FEATURE],
       } satisfies Health),
     // A starting daemon answers 503 WITH the body (the step it is on and for how long) and `retry-after`, so a person and
@@ -196,6 +225,7 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
       return jsonResponse({
         protocol: PROTOCOL,
         daemonName: sources.daemonName(),
+        ...(sources.simpleMode === true ? { simpleMode: true as const } : {}),
         plugins: projected.map(entry => ({ id: entry.id, on: entry.on, contract: entry.contract })),
       } satisfies PluginInventory);
     },
@@ -228,4 +258,18 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
         })),
       }),
   };
+}
+
+/** `GET /v1/health`'s `testInstance`: the kind of test build this is, and no field at all in every other build. */
+function testInstanceField(sources: Pick<KernelHalfSources, 'testInstance'>): {
+  readonly testInstance?: TestInstanceKind;
+} {
+  const kind = sources.testInstance ?? (TRY_INSTANCE ? testInstanceKind(HOSTED_APP_ORIGIN) : undefined);
+  return kind === undefined ? {} : { testInstance: kind };
+}
+
+/** `GET /v1/health`'s `tryInstance`: the pull request of a TRY build, and no field at all in every other build. */
+function tryInstanceField(sources: Pick<KernelHalfSources, 'tryPullRequest'>): { readonly tryInstance?: number } {
+  const pullRequest = sources.tryPullRequest ?? tryInstancePullRequest(TRY_INSTANCE, HOSTED_APP_ORIGIN);
+  return pullRequest === undefined ? {} : { tryInstance: pullRequest };
 }

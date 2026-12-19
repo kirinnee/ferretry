@@ -23,6 +23,7 @@ import { textScalePostcss } from './scripts/text-scale-postcss.ts';
 import { prefetchViewChunks } from './scripts/prefetch-view-chunks.ts';
 import { entityDecoderTrustedTypes, leafletTrustedTypes } from './scripts/trusted-types-plugins.ts';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '../plugins/connections/contract/hosted-directory.ts';
+import { durianBuild } from '../plugins/conversation/app/vite-durian.ts';
 import { voiceBuild } from '../plugins/voice/app/vite-voice.ts';
 
 /** The release version this app is built from (`release.json`, §10.6), stamped into the HTML. */
@@ -57,6 +58,19 @@ const hostedAppOrigin = (() => {
 })();
 
 /**
+ * THIS BUILD'S STAMP (the commit's unix time), from the one script every build route asks (`scripts/ci/build-time.sh`).
+ * The daemon compile sets the same define from the same script, so the app and a daemon built from one commit say one
+ * number (`@ferretry/kernel/contract` `BUILD_TIME`).
+ */
+const buildTime = (() => {
+  const script = fileURLToPath(new URL('../../scripts/ci/build-time.sh', import.meta.url));
+  const result = spawnSync(script, [], { encoding: 'utf8' });
+  if (result.error !== undefined) throw new Error(`scripts/ci/build-time.sh could not run: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`scripts/ci/build-time.sh failed: ${(result.stderr ?? '').trim()}`);
+  return Number((result.stdout ?? '').trim());
+})();
+
+/**
  * THE NEWEST RELEASE NOTES, stamped in at build time for Updates' "What's new" (`plugins/updates/app/lib/changelog.ts`).
  * The repository's `Changelog.md` is part of every checkout; only the first `RECENT_RELEASES` sections ship, so the
  * bundle carries a screenful of history and not four hundred releases. The app never fetches these at run time.
@@ -70,6 +84,7 @@ const recentChangelog = readFileSync(fileURLToPath(new URL('../../Changelog.md',
 
 export default defineConfig({
   define: {
+    __FY_BUILD_TIME__: JSON.stringify(buildTime),
     __FY_CHANGELOG__: JSON.stringify(recentChangelog),
     __FY_HOSTED_APP_ORIGIN__: JSON.stringify(hostedAppOrigin),
     __FY_RELAY_DIRECTORY__: JSON.stringify(
@@ -77,6 +92,9 @@ export default defineConfig({
     ),
   },
   plugins: [
+    // Durian Hypermedia's source build, its stylesheet and one chart.js / dompurify (plugins/conversation/app/vite-durian.ts).
+    durianBuild.plugin,
+    durianBuild.devWorkerUrlPlugin,
     leafletTrustedTypes,
     entityDecoderTrustedTypes,
     {
@@ -99,9 +117,22 @@ export default defineConfig({
   },
   base: '/',
   // ON-DEVICE DICTATION's workers and their resolutions belong to Voice (`plugins/voice/app/vite-voice.ts`): module
-  // workers with the Vosk glue made eval-free, and `onnxruntime-web` pinned to its WASM-only build.
-  worker: voiceBuild.worker,
+  // workers (the sherpa and Google speech workers) and the sherpa loader/binary aliases.
+  // Conversation's DURIAN WORKER (`plugins/conversation/app/hypermedia/durian-worker.ts`) is built by the same worker build,
+  // so it needs Durian's source resolution (`vite-durian.ts`): workers are bundled apart from the page, with their own plugins.
+  worker: {
+    ...voiceBuild.worker,
+    plugins: () => [...voiceBuild.worker.plugins(), durianBuild.plugin, durianBuild.workerPlugin],
+  },
   resolve: { alias: voiceBuild.alias },
+  // Dev workers share the dependency optimizer with the page. Vite's worker.plugins is a production build hook;
+  // the optimizer must also choose the decoder's table build before micromark is bundled into a shared dev chunk.
+  optimizeDeps: {
+    // These pure worker entrypoints re-export a few values from contract barrels. Bundling them also drops the
+    // barrels' unused host-only modules; unbundled dev ESM eagerly evaluates every re-export (including node:crypto).
+    include: ['@ferretry/app/fy-render', '@ferretry/app/references/grammar'],
+    rolldownOptions: { plugins: [durianBuild.workerPlugin] },
+  },
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
@@ -115,6 +146,12 @@ export default defineConfig({
       input: {
         landing: fileURLToPath(new URL('./index.html', import.meta.url)),
         app: fileURLToPath(new URL('./app/index.html', import.meta.url)),
+      },
+      output: {
+        // zod's JIT setting is a chunk of its own, so the entry imports it BEFORE every chunk that builds a schema
+        // (`src/security/zod-jitless.ts`, r12 H8): left in the entry's own chunk it ran after them, and the policy
+        // reported zod's `new Function('')` probe. `tests/integration/zod-first-entry.visual.test.ts` holds it.
+        manualChunks: id => (id.endsWith('/src/security/zod-jitless.ts') ? 'zod-jitless' : undefined),
       },
     },
   },

@@ -17,19 +17,21 @@
 import { posix } from 'node:path';
 import {
   MCP_SCOPE_PRECEDENCE,
-  type McpApproval,
   type McpInventory,
   type McpInventoryProblem,
   type McpInventoryServer,
   type McpOAuthConnection,
+  type McpOrigin,
   type McpRuntimeUse,
   type McpScope,
   type McpSignInTarget,
+  type McpSwitches,
   sha256Hex,
 } from '../../../contract/index.ts';
-import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { byRecordedHarnessKey, RECORDED_HARNESS_KEYS, type RecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import {
   type ClaudeApprovalKeys,
+  claudeAllowed,
   claudeApproval,
   claudeApprovalKeys,
   claudeProjectEntry,
@@ -45,7 +47,8 @@ import { type McpInventoryFolder, type McpProjectFolders, mcpFolderSubject } fro
 
 // ── Ports ────────────────────────────────────────────────────────────────────────────────────────
 
-export type McpHarness = HarnessKey;
+/** The harnesses this plugin reads MCP documents of: the family table's keys, each with a {@link LAYOUTS} entry. */
+export type McpHarness = RecordedHarnessKey;
 
 /** What the inventory needs of one ferret: where it works, which harness, which runtime it spends. */
 export interface McpFerretView {
@@ -71,6 +74,8 @@ export interface McpInventoryComponent {
   readonly name: string;
   readonly runtimes: readonly string[];
   readonly auth?: 'oauth';
+  /** On for every runtime of the machine: the `global` layer; any other is `personal`. */
+  readonly everywhere?: true;
 }
 
 /** A document a harness reads, already parsed. `null`: the file is not there. */
@@ -99,6 +104,19 @@ export interface McpInventoryDeps {
   connections(): Promise<readonly McpOAuthConnection[]>;
   readonly documents: McpHarnessDocuments;
   readonly ferrets: { get(ferretId: string): Promise<McpFerretView | undefined> };
+  /**
+   * The merged catalog (REG-W1): when it is given, what ONE ferret sees is the catalog's rows, since its harness reads no
+   * list of its own (`--strict-mcp-config`, an untrusted Codex project). Absent: the harness's own documents are listed.
+   */
+  readonly catalog?: {
+    servers(
+      ferret: McpFerretView,
+      harness: McpHarness,
+    ): Promise<{
+      readonly servers: readonly ResolvedMcpServer[];
+      readonly problems: readonly McpInventoryProblem[];
+    }>;
+  };
 }
 
 export class McpInventoryRefusal extends Error {
@@ -130,6 +148,25 @@ export interface ResolvedMcpServer {
   readonly signIn?: McpSignInTarget;
   /** The folder a command starts in: the project root for a project or local server. */
   readonly cwd?: string;
+  /** Where the server comes from (global, personal, repo): set on a catalog row and on the machine view's. */
+  readonly origin?: McpOrigin;
+  /** A catalog row: what the merged catalog decided about it. */
+  readonly catalog?: McpCatalogRow;
+}
+
+/** What the merged catalog says about one row (`daemon/lib/catalog`). */
+export interface McpCatalogRow {
+  /** The name the ferret sees (a repository server may be prefixed by its repository). */
+  readonly name: string;
+  /** What the on/off switches are filed under. */
+  readonly key: string;
+  /** Whether the ferret gets the server: not off, not hidden, and (a repository server) approved. */
+  readonly enabled: boolean;
+  readonly switches: McpSwitches;
+  /** Why another entry hides it ("hidden by repo: infra"). */
+  readonly hidden?: string;
+  /** A repository server: the digest of its definition, which an approval is keyed to. */
+  readonly digest?: string;
 }
 
 const CODEX_PROJECT_SIGN_IN =
@@ -138,10 +175,42 @@ const CODEX_PROJECT_SIGN_IN =
 const serverId = (scope: McpScope, harness: McpHarness, source: string | undefined, name: string): string =>
   sha256Hex(`${scope}\n${harness}\n${source ?? ''}\n${name}`).slice(0, 24);
 
-const harnessPaths = (harness: McpHarness, home: string) =>
-  harness === 'claude-code'
-    ? { config: posix.join(home, '.claude.json'), settings: posix.join(home, 'settings.json') }
-    : { config: posix.join(home, 'config.toml'), settings: undefined };
+/** How one harness lays its MCP documents out: where, in which format, read by which parser. */
+interface McpLayout {
+  readonly format: 'json' | 'toml';
+  readonly servers: (document: unknown) => DeclarationsRead;
+  /** The runtime home's config and (when the harness has one) its approval settings. */
+  readonly home: (home: string) => { readonly config: string; readonly settings: string | undefined };
+  /** The repo's own file. */
+  readonly projectFile: (root: string) => string;
+  /** Claude's local scope (`projects[<root>].mcpServers`) and the approval documents a project carries itself. */
+  readonly local: boolean;
+  /** Why a project server's sign-in cannot be driven through this harness, when it cannot. */
+  readonly projectSignInUnsupported: string | undefined;
+}
+
+const CLAUDE_LAYOUT: McpLayout = {
+  format: 'json',
+  servers: claudeServers,
+  home: home => ({ config: posix.join(home, '.claude.json'), settings: posix.join(home, 'settings.json') }),
+  projectFile: root => posix.join(root, '.mcp.json'),
+  local: true,
+  projectSignInUnsupported: undefined,
+};
+const CODEX_LAYOUT: McpLayout = {
+  format: 'toml',
+  servers: codexServers,
+  home: home => ({ config: posix.join(home, 'config.toml'), settings: undefined }),
+  projectFile: root => posix.join(root, '.codex', 'config.toml'),
+  local: false,
+  projectSignInUnsupported: CODEX_PROJECT_SIGN_IN,
+};
+
+/** The layout of a harness the family table names; any other key is refused by name, never given Claude's. */
+const layoutOf = (harness: McpHarness): McpLayout =>
+  byRecordedHarnessKey(harness, { claude: () => CLAUDE_LAYOUT, codex: () => CODEX_LAYOUT });
+
+const harnessPaths = (harness: McpHarness, home: string) => layoutOf(harness).home(home);
 
 /** Approval documents a project carries itself (`.claude/settings.json` and its local twin). */
 const projectSettingsPaths = (root: string): readonly string[] => [
@@ -154,7 +223,7 @@ const toWire = (server: ResolvedMcpServer, connections: readonly McpOAuthConnect
     server.signIn === undefined ? undefined : connections.find(entry => entry.component === server.signIn?.subject);
   return {
     id: server.id,
-    name: server.declaration?.name ?? FERRETRY_TOOLS_SERVER,
+    name: server.catalog?.name ?? server.declaration?.name ?? FERRETRY_TOOLS_SERVER,
     scope: server.scope,
     harness: server.harness,
     transport: server.declaration?.transport ?? 'stdio',
@@ -165,6 +234,14 @@ const toWire = (server: ResolvedMcpServer, connections: readonly McpOAuthConnect
     ...(server.shadowedBy === undefined ? {} : { shadowedBy: server.shadowedBy }),
     ...(server.signIn === undefined ? {} : { signIn: server.signIn }),
     ...(connection === undefined ? {} : { connection }),
+    ...(server.origin === undefined ? {} : { origin: server.origin }),
+    ...(server.catalog === undefined
+      ? {}
+      : {
+          enabled: server.catalog.enabled,
+          switches: server.catalog.switches,
+          ...(server.catalog.hidden === undefined ? {} : { hidden: server.catalog.hidden }),
+        }),
   };
 };
 
@@ -274,10 +351,14 @@ export class McpInventoryService {
     const harness: McpHarness = account?.harness ?? ferret.harness;
     const files = reading(this.deps.documents);
     const servers: ResolvedMcpServer[] = [this.#ferretry(harness, account === undefined ? [] : [account])];
+    if (this.deps.catalog !== undefined) {
+      // The catalog is what the ferret gets, and the only list its harness reads: every other source is off.
+      const merged = await this.deps.catalog.servers(ferret, harness);
+      return [[...servers, ...merged.servers], connections, [...files.problems, ...merged.problems]];
+    }
     if (account !== undefined) servers.push(...(await this.#home(account, components, files)));
     servers.push(...(await this.#project(folder, harness, account === undefined ? [] : [account], files)));
-    if (account !== undefined && harness === 'claude-code')
-      servers.push(...(await this.#local(account, folder, files)));
+    if (account !== undefined && layoutOf(harness).local) servers.push(...(await this.#local(account, folder, files)));
     return [withShadows(servers), connections, files.problems];
   }
 
@@ -290,14 +371,14 @@ export class McpInventoryService {
     ]);
     const files = reading(this.deps.documents);
     const servers: ResolvedMcpServer[] = [];
-    for (const harness of ['claude-code', 'codex'] as const) {
+    for (const harness of RECORDED_HARNESS_KEYS) {
       const runtimes = accounts.filter(account => account.harness === harness);
       if (runtimes.length === 0) continue;
       servers.push(this.#ferretry(harness, runtimes));
       for (const account of runtimes) servers.push(...(await this.#home(account, components, files)));
       for (const folder of folders) {
         servers.push(...(await this.#project(folder, harness, runtimes, files)));
-        if (harness === 'claude-code')
+        if (layoutOf(harness).local)
           for (const account of runtimes) servers.push(...(await this.#local(account, folder, files)));
       }
     }
@@ -321,10 +402,9 @@ export class McpInventoryService {
     components: readonly McpInventoryComponent[],
     files: Reading,
   ): Promise<ResolvedMcpServer[]> {
-    const source = harnessPaths(account.harness, account.home).config;
-    const read = (account.harness === 'claude-code' ? claudeServers : codexServers)(
-      await files.read(source, account.harness === 'claude-code' ? 'json' : 'toml'),
-    );
+    const layout = layoutOf(account.harness);
+    const source = layout.home(account.home).config;
+    const read = layout.servers(await files.read(source, layout.format));
     noteProblems(files.problems, source, read);
     return read.servers
       .filter(declaration => declaration.name !== FERRETRY_TOOLS_SERVER)
@@ -347,6 +427,9 @@ export class McpInventoryService {
           ...(scope === 'user' ? { source } : {}),
           runtimes: [{ runtime: account.runtime }],
           ...(signIn === undefined ? {} : { signIn }),
+          ...(component === undefined
+            ? {}
+            : { origin: { layer: component.everywhere === true ? ('global' as const) : ('personal' as const) } }),
         };
       });
   }
@@ -358,28 +441,23 @@ export class McpInventoryService {
     accounts: readonly McpInventoryAccount[],
     files: Reading,
   ): Promise<ResolvedMcpServer[]> {
-    const source =
-      harness === 'claude-code'
-        ? posix.join(folder.root, '.mcp.json')
-        : posix.join(folder.root, '.codex', 'config.toml');
-    const read = (harness === 'claude-code' ? claudeServers : codexServers)(
-      await files.read(source, harness === 'claude-code' ? 'json' : 'toml'),
-    );
+    const layout = layoutOf(harness);
+    const source = layout.projectFile(folder.root);
+    const read = layout.servers(await files.read(source, layout.format));
     noteProblems(files.problems, source, read);
     if (read.servers.length === 0) return [];
-    const projectSettings =
-      harness === 'claude-code'
-        ? await Promise.all(
-            projectSettingsPaths(folder.root).map(async path => claudeApprovalKeys(await files.read(path, 'json'))),
-          )
-        : [];
+    const projectSettings = layout.local
+      ? await Promise.all(
+          projectSettingsPaths(folder.root).map(async path => claudeApprovalKeys(await files.read(path, 'json'))),
+        )
+      : [];
     const servers: ResolvedMcpServer[] = [];
     for (const declaration of read.servers) {
       const runtimes: McpRuntimeUse[] = [];
       for (const account of accounts)
         runtimes.push({
           runtime: account.runtime,
-          approval: await this.#approval(account, folder.root, declaration, projectSettings, files),
+          ...(await this.#approval(account, folder.root, declaration, projectSettings, files)),
         });
       const signIn: McpSignInTarget | undefined =
         declaration.transport === 'stdio'
@@ -387,7 +465,9 @@ export class McpInventoryService {
           : {
               subject: mcpFolderSubject(folder, declaration.name),
               required: false,
-              ...(harness === 'codex' ? { unsupported: CODEX_PROJECT_SIGN_IN } : {}),
+              ...(layout.projectSignInUnsupported === undefined
+                ? {}
+                : { unsupported: layout.projectSignInUnsupported }),
             };
       servers.push({
         id: serverId('project', harness, source, declaration.name),
@@ -398,6 +478,7 @@ export class McpInventoryService {
         project: { root: folder.root, ...(folder.name === undefined ? {} : { name: folder.name }) },
         runtimes,
         cwd: folder.root,
+        origin: { layer: 'repo' as const, repo: folder.name ?? posix.basename(folder.root.replace(/\/+$/u, '')) },
         ...(signIn === undefined ? {} : { signIn }),
       });
     }
@@ -410,18 +491,25 @@ export class McpInventoryService {
     declaration: McpDeclaration,
     projectSettings: readonly ClaudeApprovalKeys[],
     files: Reading,
-  ): Promise<McpApproval> {
+  ): Promise<Pick<McpRuntimeUse, 'approval' | 'awaitingTrust'>> {
     const paths = harnessPaths(account.harness, account.home);
-    if (account.harness === 'codex') {
-      if (declaration.disabled === true) return 'disabled';
-      return codexTrusted(await files.read(paths.config, 'toml'), root) ? 'approved' : 'pending';
-    }
-    const home = await files.read(paths.config, 'json');
-    const settings = paths.settings === undefined ? {} : await files.read(paths.settings, 'json');
-    return claudeApproval(declaration.name, claudeProjectEntry(home, root), [
-      claudeApprovalKeys(settings),
-      ...projectSettings,
-    ]);
+    return await byRecordedHarnessKey(account.harness, {
+      claude: async () => {
+        const home = await files.read(paths.config, 'json');
+        const settings = paths.settings === undefined ? {} : await files.read(paths.settings, 'json');
+        const entry = claudeProjectEntry(home, root);
+        const sources = [claudeApprovalKeys(settings), ...projectSettings];
+        const approval = claudeApproval(declaration.name, entry, sources);
+        // Approved in a settings document, but the folder's trust question was never answered: say so, never "not approved".
+        const waiting =
+          approval === 'pending' && claudeAllowed(declaration.name, [claudeApprovalKeys(entry), ...sources]);
+        return waiting ? { approval, awaitingTrust: true as const } : { approval };
+      },
+      codex: async (): Promise<Pick<McpRuntimeUse, 'approval' | 'awaitingTrust'>> => {
+        if (declaration.disabled === true) return { approval: 'disabled' };
+        return { approval: codexTrusted(await files.read(paths.config, 'toml'), root) ? 'approved' : 'pending' };
+      },
+    });
   }
 
   /** Claude's local scope: `projects[<root>].mcpServers` in the runtime's own `.claude.json`. */

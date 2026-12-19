@@ -11,6 +11,7 @@ import {
   registeredBackgroundViews,
   registeredConnect,
   registeredDevicePanels,
+  registeredPasskey,
 } from '../../../src/connect/provides.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
@@ -18,6 +19,7 @@ import { directDial, type SocketLike } from '../../../src/session/direct-dial.ts
 import { WebCryptoRelayCrypto } from '../../../src/session/webcrypto.ts';
 import { toBase64Url } from '../../../src/session/wire/index.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import type { HeldStores } from '../../../src/storage/held-store.ts';
 import { type KeyValueStore, memoryStore } from '../../../src/storage/records.ts';
 import { RecordingTransport } from './recording-transport.ts';
 
@@ -35,7 +37,15 @@ import { RecordingTransport } from './recording-transport.ts';
  * against a real listener (the first end-to-end proof of it on 5.0), not a fixture bug.
  */
 
+/** A device the daemon knows: its id and the key it proves each session with. */
+interface PairedDevice {
+  readonly deviceId: string;
+  readonly handle: ReturnType<WebCryptoRelayCrypto['deviceKeyHandle']>;
+}
+
 export interface AppSession {
+  /** The paired device this page runs as: a reload is `openApp(..., { continueFrom })` over it. */
+  readonly device: PairedDevice;
   readonly runtime: ShellRuntime;
   readonly daemons: DaemonList;
   readonly storage: KeyValueStore;
@@ -43,8 +53,11 @@ export interface AppSession {
   readonly daemonId: string;
   /** The transport the runtime's client talks through; throws before the runtime has connected. */
   recording(): RecordingTransport;
+  /** How many sockets this session has dialled that are still connecting or open: what a stop of the daemon would wait on. */
+  openSockets(): number;
   /** Reads the connection to the daemon once its first inventory answer is in. */
-  ready(): Promise<void>;
+  /** `daemonVersion`: also wait for the daemon's version (its health read lands on its own; a link that cannot reach health never gets one). */
+  ready(options?: { readonly daemonVersion?: boolean }): Promise<void>;
   /** Drops the pairing (stopping the client) and closes the sealed session, so nothing outlives the test. */
   close(): void;
   /** With {@link ProductionCarrier}: every socket URL the registered Connections router dialled, in order. */
@@ -127,68 +140,93 @@ export async function turnUnlockOffAtTheMachine(daemon: StartedDaemon): Promise<
 export async function openApp(
   daemon: StartedDaemon,
   app: Pick<Release, 'surfaces' | 'appVersion'>,
-  options: { readonly grants: 'full' | 'limited'; readonly production?: ProductionCarrier },
+  options: {
+    readonly grants: 'full' | 'limited';
+    /** A RELOAD: the same paired device and the same browser storage (the daemon list, the remembered shape), not a new pairing. */
+    readonly continueFrom?: AppSession;
+    /** The device's sealed held reads (IndexedDB in a page), which outlive a reload when the same stores are handed again. */
+    readonly held?: HeldStores;
+    /**
+     * The page carries Access's passkey prompt, as `main.tsx` builds it: without one a `401 unlock_required` is only a refusal, and
+     * the shell never learns the machine is locked. No ceremony is ever run (the fixture has no authenticator).
+     */
+    readonly passkey?: true;
+    readonly production?: ProductionCarrier;
+    /** The stamp this app says it was built with; omitted, this build's own (0 in a test). */
+    readonly appBuild?: number;
+  },
 ): Promise<AppSession> {
   const crypto = new WebCryptoRelayCrypto(nativeCrypto.subtle);
+  // EVERY socket this device dialled, so a test can say none is left open.
+  const sockets: InstanceType<typeof NativeWebSocket>[] = [];
+  const dial = (url: string): SocketLike => {
+    const socket = new NativeWebSocket(url);
+    sockets.push(socket);
+    return socket as unknown as SocketLike;
+  };
   const direct: DirectDial = target =>
     directDial({
       address: target.address,
       daemonId: target.daemon,
-      openSocket: url => new NativeWebSocket(url) as unknown as SocketLike,
+      openSocket: dial,
       after: (delayMs, run) => {
         nativeSetTimeout(run, delayMs);
       },
     });
 
-  const token = await daemon.adminToken();
-  const mint = await nativeFetch(`${daemon.url}/v1/pair/code`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ grants: options.grants }),
-  });
-  // A refusal's body is its sentence and code (no credential); an answer's is the live code, never shown.
-  if (!mint.ok)
-    throw new Error(
-      `minting a pairing code answered HTTP ${mint.status}: ${(await mint.text()).slice(0, 400)}\n${daemon.diagnose()}`,
-    );
-  const text = await mint.text();
-  let code: unknown;
-  let mintedDaemonId: unknown;
-  try {
-    const minted = JSON.parse(text) as { code?: unknown; daemonId?: unknown };
-    code = minted.code;
-    mintedDaemonId = minted.daemonId;
-  } catch {
-    code = undefined;
-  }
-  // The body is shown only when it holds no code (so it is no credential): its type and first bytes name what answered.
-  if (typeof code !== 'string')
-    throw new Error(
-      `minting a pairing code answered HTTP ${mint.status} (${mint.headers.get('content-type')}) with no code: ${text.slice(0, 300)}\n${daemon.diagnose()}`,
-    );
-
   const daemonId = daemon.host.identity.daemonId;
-  // The QR carries the minted id; a session dialled with the kernel's id must be the same daemon (never print the code).
-  if (mintedDaemonId !== daemonId)
-    throw new Error(`the pairing code names daemon ${String(mintedDaemonId)} but the kernel answers as ${daemonId}`);
-  const device = await crypto.generateDeviceKey();
-  const handle = crypto.deviceKeyHandle(device.privateKey);
-  const outcome = await pairOverDirect(
-    crypto,
-    direct,
-  )({
-    address: daemon.url,
-    daemonId,
-    code,
-    key: {
-      deviceName: 'two-release fixture',
-      publicKey: toBase64Url(device.publicKeySpki),
-      key: handle,
-      save: async () => {},
-    },
-  });
-  const deviceId = (outcome.response as { deviceId?: unknown }).deviceId;
-  if (typeof deviceId !== 'string') throw new Error('the pairing answer named no device');
+  const pairNewDevice = async (): Promise<PairedDevice> => {
+    const token = await daemon.adminToken();
+    const mint = await nativeFetch(`${daemon.url}/v1/pair/code`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ grants: options.grants }),
+    });
+    // A refusal's body is its sentence and code (no credential); an answer's is the live code, never shown.
+    if (!mint.ok)
+      throw new Error(
+        `minting a pairing code answered HTTP ${mint.status}: ${(await mint.text()).slice(0, 400)}\n${daemon.diagnose()}`,
+      );
+    const text = await mint.text();
+    let code: unknown;
+    let mintedDaemonId: unknown;
+    try {
+      const minted = JSON.parse(text) as { code?: unknown; daemonId?: unknown };
+      code = minted.code;
+      mintedDaemonId = minted.daemonId;
+    } catch {
+      code = undefined;
+    }
+    // The body is shown only when it holds no code (so it is no credential): its type and first bytes name what answered.
+    if (typeof code !== 'string')
+      throw new Error(
+        `minting a pairing code answered HTTP ${mint.status} (${mint.headers.get('content-type')}) with no code: ${text.slice(0, 300)}\n${daemon.diagnose()}`,
+      );
+
+    // The QR carries the minted id; a session dialled with the kernel's id must be the same daemon (never print the code).
+    if (mintedDaemonId !== daemonId)
+      throw new Error(`the pairing code names daemon ${String(mintedDaemonId)} but the kernel answers as ${daemonId}`);
+    const device = await crypto.generateDeviceKey();
+    const handle = crypto.deviceKeyHandle(device.privateKey);
+    const outcome = await pairOverDirect(
+      crypto,
+      direct,
+    )({
+      address: daemon.url,
+      daemonId,
+      code,
+      key: {
+        deviceName: 'two-release fixture',
+        publicKey: toBase64Url(device.publicKeySpki),
+        key: handle,
+        save: async () => {},
+      },
+    });
+    const deviceId = (outcome.response as { deviceId?: unknown }).deviceId;
+    if (typeof deviceId !== 'string') throw new Error('the pairing answer named no device');
+    return { deviceId, handle };
+  };
+  const { deviceId, handle } = options.continueFrom?.device ?? (await pairNewDevice());
 
   const claims: DeviceClaims = {
     claim: async () => ({ deviceId, key: handle, appSession: toBase64Url(crypto.randomBytes(16)) }),
@@ -197,7 +235,7 @@ export async function openApp(
     },
     forget: async () => {},
   };
-  const storage = memoryStore();
+  const storage = options.continueFrom?.storage ?? memoryStore();
   const daemons = new DaemonList({ storage, now: () => 1 });
   daemons.add({
     daemon: daemonId,
@@ -222,7 +260,7 @@ export async function openApp(
       const asked = new URL(url);
       const isRelay = asked.host === new URL(RELAY_URL).host;
       const target = isRelay && relayState.up ? `ws://${daemonOrigin.host}${asked.pathname}` : url;
-      return new NativeWebSocket(target) as unknown as SocketLike;
+      return dial(target);
     };
     const host = globalThis as { localStorage?: unknown; __FY_RELAY_DIRECTORY__?: string };
     const priorStorage = host.localStorage;
@@ -265,15 +303,42 @@ export async function openApp(
   }
 
   let latest: RecordingTransport | undefined;
-  let opened: (DaemonTransport & { close?: () => void }) | undefined;
+  // EVERY session the app opened, not only the latest: a reconnect that races a close would otherwise leave a live socket the
+  // daemon's stop then waits on. After `close` nothing new is kept: a late connect is closed on the spot.
+  const opened = new Set<DaemonTransport & { close?: () => void }>();
+  let closed = false;
+  // `endAppSessions` closes what is open NOW but forgets nothing: a transport reopens its session for the next read, and only
+  // the final `close` may let go of it.
+  const closeAll = (): void => {
+    for (const transport of [...opened]) transport.close?.();
+  };
+  const passkey =
+    options.passkey === true
+      ? registeredPasskey(app.surfaces as readonly SurfaceEntry[], {
+          clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+          daemons,
+          origin: 'https://pwa.example.test',
+          credentials: {
+            create: () => Promise.reject(new Error('the fixture has no authenticator')),
+            get: () => Promise.reject(new Error('the fixture has no authenticator')),
+          },
+        })
+      : undefined;
   const runtime = new ShellRuntime({
     appVersion: app.appVersion,
+    ...(options.appBuild === undefined ? {} : { appBuild: options.appBuild }),
     surfaces: app.surfaces,
     daemons,
+    ...(options.held === undefined ? {} : { held: options.held }),
+    ...(passkey === undefined ? {} : { passkey: () => passkey.passkey }),
     connect: async paired => {
       const transport: DaemonTransport | undefined = await connect(paired);
       if (transport === undefined) return undefined;
-      opened = transport;
+      if (closed) {
+        (transport as { close?: () => void }).close?.();
+        return undefined;
+      }
+      opened.add(transport);
       latest = new RecordingTransport(transport);
       return latest;
     },
@@ -284,9 +349,12 @@ export async function openApp(
     daemons,
     storage,
     daemonId,
+    device: { deviceId, handle },
     close: () => {
+      closed = true;
       daemons.remove(daemonId);
-      opened?.close?.();
+      closeAll();
+      opened.clear();
       for (const undo of restore) undo();
     },
     dialled,
@@ -294,7 +362,7 @@ export async function openApp(
       relayState.up = up;
     },
     endAppSessions: () => {
-      opened?.close?.();
+      closeAll();
     },
     probe: async () => {
       const paired = daemons.get(daemonId);
@@ -307,6 +375,7 @@ export async function openApp(
         (transport as { close?: () => void }).close?.();
       }
     },
+    openSockets: () => sockets.filter(socket => socket.readyState === 0 || socket.readyState === 1).length,
     relayFallbackLine: () => {
       const view = registeredBackgroundViews(app.surfaces as readonly SurfaceEntry[]).find(
         entry => entry.plugin === 'connections' && entry.id === 'relay-fallback',
@@ -323,13 +392,25 @@ export async function openApp(
       if (latest === undefined) throw new Error('the runtime has not connected yet');
       return latest;
     },
-    ready: async () => {
-      // `connection` opens the session on the first ask; the client's bootstrap read then fills the inventory.
-      await poll(() => {
-        const connection = runtime.connection(daemonId);
-        if (connection.kind === 'unreachable') throw new Error('the app could not open a session to the daemon');
-        return connection.kind === 'connected' && connection.client.inventory !== undefined ? true : undefined;
-      }, 'the app to read the daemon’s plugin inventory');
+    ready: async options => {
+      // `connection` opens the session on the first ask; the client's bootstrap read then fills the inventory. The health read
+      // (the daemon's version and build stamp) is started beside it and lands when it answers, never gating a call (70f1aadbe4):
+      // the sentences say which side is older only once it has, so a scenario that reads them asks for it (`daemonVersion`); a
+      // scenario whose link cannot reach health (a relay only, blocked) never gets one and must not wait for it.
+      await poll(
+        () => {
+          const connection = runtime.connection(daemonId);
+          if (connection.kind === 'unreachable') throw new Error('the app could not open a session to the daemon');
+          return connection.kind === 'connected' &&
+            connection.client.inventory !== undefined &&
+            (options?.daemonVersion !== true || connection.client.daemonVersion !== undefined)
+            ? true
+            : undefined;
+        },
+        options?.daemonVersion === true
+          ? 'the app to read the daemon’s plugin inventory and its version'
+          : 'the app to read the daemon’s plugin inventory',
+      );
     },
   };
 }

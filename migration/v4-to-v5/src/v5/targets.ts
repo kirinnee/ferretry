@@ -3,8 +3,8 @@
  * of its manifest). This is the ONE map from a written path to its owner: the accepted record names that plugin,
  * because the kernel reads a record only for the plugin it names. A test checks each entry against the manifests.
  */
-import { ArchiveConfigFile, LimitsConfigFile } from '@ferretry/core-ferrets/contract';
-import { AsksConfigFile } from '@ferretry/core-asks/contract';
+import { LimitsConfigFile } from '@ferretry/core-ferrets/contract';
+import { RetentionConfigFile } from '@ferretry/kernel/contract';
 import { GateConfigFile } from '@ferretry/core-gate/contract';
 import { VaultConfigFile } from '@ferretry/core-vault/contract';
 import { AccountsConfigSchema } from '@ferretry/plugin-accounts/contract';
@@ -14,6 +14,7 @@ import { CatalogsConfigFile } from '@ferretry/plugin-catalogs/contract';
 import { CLAUDE_CODE_CONFIG, CLAUDE_CODE_HOOKS, CLAUDE_CODE_SETTINGS } from '@ferretry/plugin-claude-code/contract';
 import { CODEX_CONFIG, CODEX_HOOKS, CODEX_SETTINGS } from '@ferretry/plugin-codex/contract';
 import { ConnectionsConfigSchema } from '@ferretry/plugin-connections/contract';
+import { CONNECTOR_CONFIG } from '@ferretry/plugin-connector/contract';
 import { CONVERSATION_CONFIG } from '@ferretry/plugin-conversation/contract';
 import { LESSONS_CONFIG } from '@ferretry/plugin-lessons/contract';
 import { ENDPOINTS_CONFIG, LOGINS_CONFIG, MODELS_CONFIG } from '@ferretry/plugin-logins/contract';
@@ -45,9 +46,8 @@ const file = (plugin: string, name: string, schema: V5ConfigDef['schema']): V5Co
 });
 
 export const CONFIG_TARGETS = {
-  ARCHIVE: owned('ferrets', ArchiveConfigFile),
+  RETENTION: owned('kernel', RetentionConfigFile),
   LIMITS: owned('ferrets', LimitsConfigFile),
-  ASKS: owned('asks', AsksConfigFile),
   GATE: owned('gate', GateConfigFile),
   VAULT: owned('vault', VaultConfigFile),
   ACCOUNTS: file('accounts', 'accounts.yaml', AccountsConfigSchema),
@@ -61,6 +61,7 @@ export const CONFIG_TARGETS = {
   CODEX_SETTINGS: owned('codex', CODEX_SETTINGS),
   CODEX_HOOKS: owned('codex', CODEX_HOOKS),
   CONNECTIONS: file('connections', 'connections.yaml', ConnectionsConfigSchema),
+  CONNECTOR: owned('connector', CONNECTOR_CONFIG),
   CONVERSATION: owned('conversation', CONVERSATION_CONFIG),
   LESSONS: owned('lessons', LESSONS_CONFIG),
   LOGINS: owned('logins', LOGINS_CONFIG),

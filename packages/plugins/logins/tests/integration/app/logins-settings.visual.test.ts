@@ -90,6 +90,18 @@ const CASES: readonly Case[] = [
   { name: 'empty', view: 'empty', ready: '[data-logins-empty]' },
   { name: 'page', view: 'page', ready: '[data-login-page]' },
   { name: 'page-env', view: 'env', ready: '[data-login-environment]' },
+  {
+    name: 'page-env-auto',
+    view: 'env-auto',
+    ready: '[data-login-environment]',
+    act: async tab => {
+      // The runtime made from the key is named, and its name opens that runtime's page.
+      const used = tab.locator('[data-login-used-by]');
+      expect((await used.textContent())?.trim()).toBe('Used by 1 runtime (made automatically): glm-env');
+      const link = used.locator('a[data-login-used-by-runtime="glm-env"]');
+      expect(await link.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes#machines/box/runtimes/glm-env');
+    },
+  },
   { name: 'page-needs-sign-in', view: 'needs', ready: '[data-login-page]' },
   {
     name: 'add',
@@ -97,6 +109,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-grid]').waitFor({ state: 'visible' });
     },
   },
@@ -106,6 +120,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-tile="zai-glm"]').click();
       await tab.locator('[data-quick-key-form]').waitFor({ state: 'visible' });
     },
@@ -117,6 +133,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-tile="zai-glm"]').click();
       await tab.locator('[data-quick-key-more]').click();
       await tab.locator('[data-add-login-form="zai-glm"]').waitFor({ state: 'visible' });
@@ -130,6 +148,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-tile="zai-glm"]').click();
       await tab.locator('[data-quick-key-more]').click();
       await tab.locator('[data-add-login-form="zai-glm"]').waitFor({ state: 'visible' });
@@ -193,7 +213,7 @@ async function inPage(
   );
   const tab = await context.newPage();
   try {
-    await tab.goto(`${origin}/?theme=studio-light&${query}`);
+    await tab.goto(`${origin}/?${query.includes('theme=') ? '' : 'theme=studio-light&'}${query}`);
     await tab.locator(ready).first().waitFor({ state: 'visible' });
     await act?.(tab);
     await tab.waitForTimeout(250);
@@ -230,6 +250,8 @@ describe('the Logins tab keeps the settings rules', () => {
         '[data-add-login]',
         async (tab: Page) => {
           await tab.locator('[data-add-login]').first().click();
+          // The other tools and API keys sit behind one fold.
+          await tab.locator('[data-add-login-more] summary').click();
           await tab.locator('[data-provider-tile="zai-glm"]').click();
           await tab.locator('[data-quick-key-form]').waitFor({ state: 'visible' });
         },
@@ -298,6 +320,8 @@ describe('the Logins tab keeps the settings rules', () => {
   it('puts the CLI choice in a row of cards and the provider tiles by the PANEL width', async () => {
     const open = async (tab: Page): Promise<void> => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-grid]').waitFor({ state: 'visible' });
     };
     await inPage(
@@ -352,4 +376,137 @@ describe('the Logins tab keeps the settings rules', () => {
       expect(boxes[0]?.height).toBe(boxes[1]?.height);
     });
   });
+});
+
+describe('C59 O8-1 review: the shared answer row fits the PANEL it is in, not the window', () => {
+  // The Codex link sign-in inside a Settings panel at a 1280 window (the panel is 604px): its "Start over" + "Cancel" row is two
+  // 12rem answers (396px with the gap) in a column NARROWER than that, so a row that groups at the right edge used to overflow
+  // to the left and the panel's own clipping cut "Start over".
+  for (const theme of THEMES)
+    it(`the Codex link sign-in in a 604px panel at 1280 (${theme}): every action is whole, inside its row and the panel`, async () => {
+      await inPage(
+        { width: 1_280, height: 900 },
+        `theme=${theme}&view=needs-codex&panel=604`,
+        '[data-login-sign-in="start"]',
+        async tab => {
+          await tab
+            .getByRole('button', { name: /Sign in to Codex/u })
+            .first()
+            .click();
+          await tab.locator('[data-login-sign-in="awaiting-callback"] [data-sign-in-start-over]').waitFor({
+            state: 'visible',
+          });
+          await tab.evaluate(async () => await document.fonts.ready);
+          const facts = await tab.evaluate(() => {
+            const visibleSlice = (el: HTMLElement): { width: number; visible: number } => {
+              const own = el.getBoundingClientRect();
+              let left = own.left;
+              let right = own.right;
+              for (let up = el.parentElement; up !== null; up = up.parentElement) {
+                if (getComputedStyle(up).overflowX === 'visible') continue;
+                const box = up.getBoundingClientRect();
+                left = Math.max(left, box.left);
+                right = Math.min(right, box.right);
+              }
+              return { width: own.width, visible: Math.max(0, right - left) };
+            };
+            // R4: Start over / Cancel are the shared SignInAnswers grid row (data-sign-in-secondary), not an ActionRow.
+            const rows = [
+              ...document.querySelectorAll<HTMLElement>(
+                '[data-login-sign-in] [data-action-row], [data-login-sign-in] [data-sign-in-secondary]',
+              ),
+            ];
+            return {
+              rows: rows.map(row => {
+                const rowBox = row.getBoundingClientRect();
+                return {
+                  width: rowBox.width,
+                  buttons: [...row.querySelectorAll<HTMLElement>('.kt-btn')].map(button => {
+                    const box = button.getBoundingClientRect();
+                    return {
+                      label: button.textContent?.trim() ?? '',
+                      leftOfRow: box.left - rowBox.left,
+                      rightOfRow: rowBox.right - box.right,
+                      ...visibleSlice(button),
+                    };
+                  }),
+                };
+              }),
+            };
+          });
+          const labels = facts.rows.flatMap(row => row.buttons.map(button => button.label));
+          expect(
+            labels.some(label => label.includes('Start over')),
+            `Start over is drawn (${labels.join(' | ')})`,
+          ).toBe(true);
+          expect(labels.some(label => label.includes('Cancel'))).toBe(true);
+          for (const row of facts.rows)
+            for (const button of row.buttons) {
+              const named = `"${button.label}" (row ${Math.round(row.width)}px wide)`;
+              expect(button.visible, `${named} is not clipped by anything around it`).toBeGreaterThanOrEqual(
+                button.width - 0.5,
+              );
+              expect(button.leftOfRow, `${named} starts inside its row`).toBeGreaterThanOrEqual(-0.5);
+              expect(button.rightOfRow, `${named} ends inside its row`).toBeGreaterThanOrEqual(-0.5);
+            }
+          if (shotsDir !== '') {
+            // The whole answer area on screen: the shot is what the owner looks at.
+            await tab.locator('[data-sign-in-start-over]').scrollIntoViewIfNeeded();
+            await tab.mouse.wheel(0, 300);
+            await tab.waitForTimeout(150);
+            await tab.screenshot({ path: join(shotsDir, `1280-${theme}-codex-link-panel604.png`) });
+          }
+        },
+      );
+    });
+});
+
+describe('L195: a login no installed CLI can drive says what to install', () => {
+  const hint = '[data-login-no-cli]';
+  for (const viewport of VIEWPORTS)
+    for (const theme of THEMES)
+      for (const [name, query, expected] of [
+        [
+          'claude login, no CLI on the machine',
+          'view=needs&tools=none',
+          'Install Claude Code on box to use this login.',
+        ],
+        [
+          'codex login, no CLI on the machine',
+          'view=needs-codex&tools=none',
+          'Install Codex on box to use this login.',
+        ],
+        ['claude login, its CLI is installed', 'view=needs', null],
+      ] as const)
+        it(`${name} (${viewport.name}, ${theme})`, async () => {
+          await inPage(
+            viewport,
+            `theme=${theme}&${query}`,
+            '[data-login-used-by]',
+            async tab => {
+              expect(await tab.locator('[data-login-used-by]').textContent()).toContain(
+                'No runtime uses this login yet.',
+              );
+              const shown = await tab.locator(hint).allTextContents();
+              if (expected === null) expect(shown).toEqual([]);
+              else {
+                expect(shown).toEqual([expected]);
+                // It sits with the "Used by" line, inside the page, and is read at body size.
+                const box = await tab.locator(hint).evaluate(node => {
+                  const r = node.getBoundingClientRect();
+                  return { right: r.right, vw: window.innerWidth, h: r.height };
+                });
+                expect(box.right).toBeLessThanOrEqual(box.vw);
+                if (shotsDir !== '') {
+                  // The tab scrolls inside the window: bring the hint into the picture.
+                  await tab.locator(hint).scrollIntoViewIfNeeded();
+                  await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-no-cli.png`) });
+                }
+              }
+            },
+            async tab => {
+              await tab.waitForTimeout(150);
+            },
+          );
+        });
 });

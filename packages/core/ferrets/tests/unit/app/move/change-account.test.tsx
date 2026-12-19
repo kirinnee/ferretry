@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { FerretSummary } from '../../../../contract/index.ts';
+import type { ConvertibleSummary } from '../../../../app/features/move/conversion-model.ts';
 import {
   type AskToStopJobs,
   ChangeAccount,
@@ -16,7 +17,7 @@ const refusal = (message: string, code: string, body?: unknown) =>
   Object.assign(new Error(message), { status: 409, code, ...(body === undefined ? {} : { body }) });
 
 type Over = Parameters<typeof summaryOf>[0];
-const source = (over: Over = {}): FerretSummary =>
+const source = (over: Over = {}): ConvertibleSummary =>
   summaryOf({
     id: 'same-ferret',
     harness: 'codex',
@@ -25,7 +26,7 @@ const source = (over: Over = {}): FerretSummary =>
     state: 'working',
     ...over,
   });
-const stopped = (over: Over = {}): FerretSummary => source({ state: 'stopped', ...over });
+const stopped = (over: Over = {}): ConvertibleSummary => source({ state: 'stopped', ...over });
 
 const ATOMI = chosenAccount('codex-auto-atomi', 'codex', {
   displayName: 'Atomi Codex',
@@ -190,12 +191,28 @@ describe('ChangeAccount', () => {
     expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-loge', allowContextDowngrade: false }]);
   });
 
-  it('warns about a smaller window judged from the model names, and still lets the daemon decide', async () => {
+  it('says the window is unknown for a model whose name states none, and never guesses a smaller one', async () => {
     const { root } = await show();
     await pickAccount(root, 'codex-auto-atomi');
     await setValue(modelField(root), 'gpt-5.6-terra');
-    expect(text(root)).toContain('This appears to reduce the context window from 1,000,000 to 200,000 tokens');
+    expect(text(root)).toContain('Context window: unknown here');
+    expect(text(root)).not.toContain('200,000');
+    expect(text(root)).not.toContain('This appears to reduce the context window');
     expect(control(root, 'Review move').disabled).toBe(false);
+  });
+
+  it('says nothing about the window when the model stays the same, even though its name states none', async () => {
+    const { root } = await show();
+    await pickAccount(root, 'codex-auto-atomi');
+    expect(text(root)).not.toContain('Context window: unknown');
+  });
+
+  it('says nothing about the window when both sides state it', async () => {
+    const { root } = await show();
+    await pickAccount(root, 'codex-auto-atomi');
+    await setValue(modelField(root), 'gpt-5.6-terra[1m]');
+    expect(text(root)).not.toContain('Context window: unknown');
+    expect(text(root)).not.toContain('This appears to reduce');
   });
 
   it('keeps moving a typed wrapper when the slot has no panel', async () => {
@@ -543,7 +560,7 @@ describe('ChangeAccount asking the agent to stop its background jobs', () => {
     await interact(() => must(askButton(root), 'ask button').click());
     const pending = control(root, 'Asking the agent…');
     expect(pending.disabled).toBe(true);
-    expect(pending.querySelector('.animate-spin')).not.toBeNull();
+    expect(pending.querySelector('.fy-spinner')).not.toBeNull();
     await interact(() => pending.click());
     await interact(async () => {
       release();

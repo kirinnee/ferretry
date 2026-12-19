@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import { AgentsTab } from '../../../../../../app/features/fleet/machine/agents-tab.tsx';
 import type { MachineView } from '../../../../../../contract/index.ts';
 import { interact, type Mounted, mount as mountView, must } from '../../../../support/dom.ts';
@@ -24,6 +25,8 @@ const COMMITTED = {
 };
 const FILE = 'GET /v1/config/file';
 const WRITE = 'PUT /v1/config/file';
+const LIMITS = 'limits.yaml';
+const AGENDA = 'agenda.yaml';
 
 const mounted: Mounted[] = [];
 afterEach(async () => {
@@ -47,6 +50,18 @@ interface Options {
   readonly routes?: Record<string, Route>;
   readonly calls?: Call[];
   readonly refreshes?: string[];
+  /** Draw it inside the shell's unsaved-changes guard, with a Back button that leaves through it. */
+  readonly guarded?: { readonly left: string[] };
+}
+
+/** The shell's Back: it leaves through the guard. */
+function Back({ onLeave }: { readonly onLeave: () => void }) {
+  const leave = useAskBeforeLeaving();
+  return (
+    <button type="button" data-test-back="" onClick={() => leave(onLeave)}>
+      Back
+    </button>
+  );
 }
 
 const open = async (options: Options = {}) => {
@@ -63,7 +78,7 @@ const open = async (options: Options = {}) => {
     },
     options.calls,
   );
-  const view = await mountView(
+  const tab = (
     <AgentsTab
       client={client}
       machineName="studio-mac"
@@ -72,7 +87,18 @@ const open = async (options: Options = {}) => {
       checking={false}
       onRetry={() => options.refreshes?.push('retry')}
       onRefresh={() => options.refreshes?.push('refresh')}
-    />,
+    />
+  );
+  const { guarded } = options;
+  const view = await mountView(
+    guarded === undefined ? (
+      tab
+    ) : (
+      <UnsavedChangesGuard>
+        {tab}
+        <Back onLeave={() => guarded.left.push('left')} />
+      </UnsavedChangesGuard>
+    ),
   );
   mounted.push(view);
   await settle();
@@ -81,17 +107,30 @@ const open = async (options: Options = {}) => {
 
 const UNCHANGED = {
   kind: 'machine.settings',
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 };
+
+/** `GET /v1/config/file` answered per file: the text it is given, else an empty file. */
+const harnessFiles =
+  (texts: Record<string, string>) =>
+  (call: Call): unknown => {
+    const path = call.query?.path ?? '';
+    return { path, exists: path in texts, text: texts[path] ?? '', etag: `e-${path}` };
+  };
+
+const fileWrites = (calls: readonly Call[]): unknown[] =>
+  calls
+    .filter(call => call.route === WRITE && String((call.body as { path: string }).path).startsWith('harness-'))
+    .map(call => call.body);
+
+const agendaWrites = (calls: readonly Call[]): unknown[] =>
+  calls.filter(call => call.route === WRITE && (call.body as { path: string }).path === AGENDA).map(call => call.body);
+
+const limitsWrites = (calls: readonly Call[]): unknown[] =>
+  calls.filter(call => call.route === WRITE && (call.body as { path: string }).path === LIMITS).map(call => call.body);
 
 const changes = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === PROPOSE).map(call => (call.body as { change: unknown }).change);
@@ -115,8 +154,8 @@ describe('the Agents tab', () => {
         el => el.textContent,
       ),
     ).toEqual([
-      'Auto modeAsks before anything risky',
-      'Skip all checksNever asks; can change any file and run any command',
+      'Ask me before risky actionsFerrets stop and ask first',
+      'Let ferrets act without askingNo prompts; can change any file and run any command',
     ]);
     expect(
       [...section(view.container, 'agent-control').querySelectorAll('[data-setting-row]')].map(el =>
@@ -136,39 +175,94 @@ describe('the Agents tab', () => {
     expect(view.container.querySelector('[data-setup-section]')).toBeNull();
   });
 
-  it('saving permissions sends every machine setting together, and says what running sessions keep', async () => {
-    const calls: Call[] = [];
-    const refreshes: string[] = [];
-    const view = await open({ calls, refreshes, machine: machine({ runningSessions: 2 }) });
-
-    await click(view.container, '[role="radiogroup"] input[value="skip"]');
-    expect(must(view.container.querySelector('[data-agent-permissions-detail]'), 'detail').textContent).toBe(
-      'Agents never stop to ask. They can change any file and run any command on studio-mac.',
-    );
-    expect(must(view.container.querySelector('[data-change-submit]'), 'save').textContent).toBe(
-      'Save agent permissions',
-    );
-    await click(view.container, '[data-change-submit]');
-
-    expect(changes(calls)).toEqual([{ ...UNCHANGED, agentPermissions: 'skip' }]);
-    expect(refreshes).toEqual(['refresh']);
+  it('shows what the harness files say, and Skip when they say nothing', async () => {
+    const skip = await open();
+    expect(
+      must(skip.container.querySelector<HTMLInputElement>('[role="radiogroup"] input[value="skip"]'), 'skip').checked,
+    ).toBe(true);
+    const ask = await open({ routes: { [FILE]: harnessFiles({ 'harness-codex.yaml': 'permissionMode: auto\n' }) } });
+    const radios = ask.container.querySelectorAll<HTMLInputElement>('[role="radiogroup"] input[value="auto"]');
+    expect(radios[radios.length - 1]?.checked).toBe(true);
   });
 
-  it('Keep puts the permissions back and sends nothing', async () => {
+  it('choosing "Ask me" writes ONLY permissionMode in both harness files, never the machine settings', async () => {
     const calls: Call[] = [];
-    const view = await open({ calls });
-    await click(view.container, '[role="radiogroup"] input[value="skip"]');
-    expect(must(view.container.querySelector('[data-agent-permissions-undo]'), 'keep').textContent).toBe(
-      'Keep Auto mode',
-    );
-    await click(view.container, '[data-agent-permissions-undo]');
-    expect(view.container.querySelector('[data-change-apply]')).toBeNull();
+    const view = await open({
+      calls,
+      machine: machine({ runningSessions: 2 }),
+      routes: {
+        [FILE]: harnessFiles({ 'harness-claude-code.yaml': '# mine\nbinary: claude\n', 'harness-codex.yaml': '' }),
+      },
+    });
+    await click(view.container, '[role="radiogroup"] input[value="auto"]');
+    expect(fileWrites(calls)).toEqual([
+      {
+        path: 'harness-claude-code.yaml',
+        text: '# mine\nbinary: claude\npermissionMode: auto\n',
+        etag: 'e-harness-claude-code.yaml',
+      },
+      { path: 'harness-codex.yaml', text: 'permissionMode: auto\n', etag: 'e-harness-codex.yaml' },
+    ]);
     expect(changes(calls)).toEqual([]);
+    expect(must(view.container.querySelector('[data-agent-permissions-running]'), 'running').textContent).toContain(
+      '2 running sessions keep the old mode (Act without asking) until restarted.',
+    );
   });
 
-  it('turning a control on saves the whole agentControl set; the i button opens the full explanation', async () => {
+  it('choosing "Let ferrets act" writes Skip over an explicit Auto and leaves a file that already says Skip alone', async () => {
     const calls: Call[] = [];
-    const view = await open({ calls });
+    const view = await open({
+      calls,
+      routes: {
+        [FILE]: harnessFiles({
+          'harness-claude-code.yaml': 'permissionMode: auto\n',
+          'harness-codex.yaml': 'permissionMode: skip\n',
+        }),
+      },
+    });
+    await click(view.container, '[role="radiogroup"] input[value="skip"]');
+    expect(fileWrites(calls)).toEqual([
+      { path: 'harness-claude-code.yaml', text: 'permissionMode: skip\n', etag: 'e-harness-claude-code.yaml' },
+    ]);
+  });
+
+  it('offers no choice while neither harness file can be read', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: harnessFiles({
+          'harness-claude-code.yaml': 'permissionMode: yolo\n',
+          'harness-codex.yaml': 'permissionMode: yolo\n',
+        }),
+      },
+    });
+    const radios = view.container.querySelectorAll<HTMLInputElement>('[role="radiogroup"] input');
+    expect([...radios].some(radio => radio.checked)).toBe(false);
+    expect([...radios].every(radio => radio.disabled)).toBe(true);
+  });
+
+  it('says so when the daemon holds the change, and writes nothing to a file it cannot edit', async () => {
+    const held = await open({
+      routes: { [WRITE]: { path: 'harness-claude-code.yaml', etag: 'e', outcome: 'pending' } },
+    });
+    await click(held.container, '[role="radiogroup"] input[value="auto"]');
+    expect(must(held.container.querySelector('[data-agent-permissions-note]'), 'note').textContent).toBe(
+      'Saved, but not in effect until you confirm it.',
+    );
+    const calls: Call[] = [];
+    const broken = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ 'harness-claude-code.yaml': 'permissionMode: yolo\n' }) },
+    });
+    await click(broken.container, '[role="radiogroup"] input[value="auto"]');
+    expect(fileWrites(calls)).toEqual([]);
+  });
+
+  it('turning a control on writes ONLY agentControl in limits.yaml, never a machine.settings change; the i button opens the full explanation', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ [LIMITS]: '# mine\nenabled: true\n' }) },
+    });
 
     await click(view.container, '[data-setting-row="Page scripts"] [data-setting-info]');
     expect(must(view.container.querySelector('[data-setting-explanation]'), 'explanation').textContent).toContain(
@@ -180,7 +274,68 @@ describe('the Agents tab', () => {
     );
     await click(view.container, '[data-change-submit]');
 
-    expect(changes(calls)).toEqual([{ ...UNCHANGED, agentControl: { ...UNCHANGED.agentControl, pageScripts: true } }]);
+    expect(limitsWrites(calls)).toEqual([
+      { path: LIMITS, text: '# mine\nenabled: true\nagentControl:\n  pageScripts: true\n', etag: `e-${LIMITS}` },
+    ]);
+    expect(changes(calls)).toEqual([]);
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
+  });
+
+  it('reads the switches from limits.yaml: a stated one wins, an unstated one keeps its default', async () => {
+    const view = await open({
+      routes: { [FILE]: harnessFiles({ [LIMITS]: 'agentControl:\n  terminals: false\n  pageScripts: true\n' }) },
+    });
+    const on = (row: string): string | null =>
+      must(view.container.querySelector<HTMLElement>(`[data-setting-row="${row}"] [role="switch"]`), row).getAttribute(
+        'aria-checked',
+      );
+    expect(['Terminals', 'Browsers', 'Files', 'Ferretry settings', 'Page scripts'].map(on)).toEqual([
+      'false',
+      'true',
+      'true',
+      'false',
+      'true',
+    ]);
+  });
+
+  it('a tightening applies at once, keeps the owner’s other keys and comments, and states the switch as off', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ [LIMITS]: '# mine\nagentControl:\n  pageScripts: true\n' }) },
+    });
+    await flip(view.container, 'Page scripts');
+    await click(view.container, '[data-change-submit]');
+    expect(limitsWrites(calls)).toEqual([
+      { path: LIMITS, text: '# mine\nagentControl:\n  pageScripts: false\n', etag: `e-${LIMITS}` },
+    ]);
+  });
+
+  it('says so when the daemon holds the widening for the owner, and shows a refusal as it is', async () => {
+    const held = await open({ routes: { [WRITE]: { path: LIMITS, etag: 'e', outcome: 'pending' } } });
+    await flip(held.container, 'Ferretry settings');
+    await click(held.container, '[data-change-submit]');
+    expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
+      'Saved, but not in effect until you confirm it.',
+    );
+
+    const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
+    await flip(refused.container, 'Page scripts');
+    await click(refused.container, '[data-change-submit]');
+    const alerts = refused.container.querySelectorAll('[data-change-refusal]');
+    expect(alerts[alerts.length - 1]?.textContent).toContain('Not allowed.');
+  });
+
+  it('offers no switch while limits.yaml cannot be read, and writes nothing', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ [LIMITS]: 'agentControl:\n  terminals: maybe\n' }) },
+    });
+    const switches = view.container.querySelectorAll<HTMLElement>('[data-setting-row="Terminals"] [role="switch"]');
+    expect(switches[switches.length - 1]?.hasAttribute('disabled')).toBe(true);
+    expect(limitsWrites(calls)).toEqual([]);
   });
 
   it('auto-resume saves, and shows the last pass with what it could not resume', async () => {
@@ -205,15 +360,72 @@ describe('the Agents tab', () => {
     await flip(view.container, 'Resume ferrets after a restart');
     await click(view.container, '[data-change-submit]');
     expect(changes(calls)).toEqual([{ ...UNCHANGED, autoResume: false }]);
+    // limits.yaml owns agentControl: a save of another setting must never carry it (the daemon refused the whole change).
+    expect(changes(calls)[0]).not.toHaveProperty('agentControl');
   });
 
-  it('agenda mode saves on its own', async () => {
+  it('E65b names a ferret auto-resume could not resume by its callsign, else by a short id, never the whole session id', async () => {
+    const view = await open({
+      machine: machine({
+        lastAutoResume: {
+          at: '2026-10-13T07:00:00.000Z',
+          resumed: 1,
+          skipped: [
+            { sessionId: 'mwgba16i-32ad7af6', reason: 'its folder is gone' },
+            { sessionId: 'mwzzzzzz-11112222', reason: 'its login is signed out' },
+          ],
+        },
+      } as unknown as Partial<MachineView>),
+      routes: {
+        'GET /v1/ferrets': [{ id: 'mwgba16i-32ad7af6', name: 'ms-98', harness: 'claude-code', state: 'idle' }],
+      },
+    });
+    const lines = [...view.container.querySelectorAll('[data-auto-resume-skipped]')].map(line => line.textContent);
+    expect(lines).toEqual([
+      'Couldn’t auto-resume Ms-98: its folder is gone',
+      'Couldn’t auto-resume mwzzzzzz: its login is signed out',
+    ]);
+  });
+
+  it('agenda mode reads agenda.yaml: on when the file says nothing, off when it says so', async () => {
+    const agendaSwitch = (view: Mounted): string | null =>
+      must(
+        view.container.querySelector<HTMLElement>('[data-setting-row="Agenda mode for new ferrets"] [role="switch"]'),
+        'agenda mode',
+      ).getAttribute('aria-checked');
+    expect(agendaSwitch(await open())).toBe('true');
+    const off = await open({ routes: { [FILE]: harnessFiles({ [AGENDA]: 'agendaMode: false\n' }) } });
+    expect(agendaSwitch(off)).toBe('false');
+  });
+
+  it('agenda mode saves ONLY agendaMode in agenda.yaml, never a machine.settings change', async () => {
     const calls: Call[] = [];
-    const view = await open({ calls });
+    const view = await open({ calls, routes: { [FILE]: harnessFiles({ [AGENDA]: '# mine\nagendaNudge: false\n' }) } });
     await flip(view.container, 'Agenda mode for new ferrets');
     expect(must(view.container.querySelector('[data-change-submit]'), 'save').textContent).toBe('Save agenda mode');
     await click(view.container, '[data-change-submit]');
-    expect(changes(calls)).toEqual([{ ...UNCHANGED, agendaMode: true }]);
+    expect(agendaWrites(calls)).toEqual([
+      { path: AGENDA, text: '# mine\nagendaNudge: false\nagendaMode: false\n', etag: `e-${AGENDA}` },
+    ]);
+    expect(changes(calls)).toEqual([]);
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
+  });
+
+  it('agenda mode back on says so in the file, and a broken agenda.yaml offers no save', async () => {
+    const calls: Call[] = [];
+    const view = await open({ calls, routes: { [FILE]: harnessFiles({ [AGENDA]: '# mine\nagendaMode: false\n' }) } });
+    await flip(view.container, 'Agenda mode for new ferrets');
+    await click(view.container, '[data-change-submit]');
+    expect(agendaWrites(calls)).toEqual([{ path: AGENDA, text: '# mine\nagendaMode: true\n', etag: `e-${AGENDA}` }]);
+
+    const broken: Call[] = [];
+    const bad = await open({ calls: broken, routes: { [FILE]: harnessFiles({ [AGENDA]: 'agendaMode: maybe\n' }) } });
+    const switches = bad.container.querySelectorAll<HTMLElement>(
+      '[data-setting-row="Agenda mode for new ferrets"] [role="switch"]',
+    );
+    expect(switches[switches.length - 1]?.hasAttribute('disabled')).toBe(true);
+    expect(agendaWrites(broken)).toEqual([]);
   });
 
   it('a caller who may not change settings is told so and cannot save (loosening stays the owner’s)', async () => {
@@ -222,16 +434,24 @@ describe('the Agents tab', () => {
       calls,
       machine: machineWith({ mayApply: false, applyRefusal: 'not-granted' }),
     });
-    await click(view.container, '[role="radiogroup"] input[value="skip"]');
+    await flip(view.container, 'Agenda mode for new ferrets');
     expect(view.container.querySelector('[data-change-grant-refused]')).not.toBeNull();
     expect(must(view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'save').disabled).toBe(true);
-    expect(changes(calls)).toEqual([]);
+    expect(agendaWrites(calls)).toEqual([]);
+  });
+
+  it('a caller the daemon refuses is told so as it is, and nothing else is changed', async () => {
+    const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
+    await flip(refused.container, 'Agenda mode for new ferrets');
+    await click(refused.container, '[data-change-submit]');
+    const alerts = refused.container.querySelectorAll('[data-change-refusal]');
+    expect(alerts[alerts.length - 1]?.textContent).toContain('Not allowed.');
   });
 
   it('a refusal from the daemon shows where the change is made, and nothing refreshes', async () => {
     const refreshes: string[] = [];
     const view = await open({ refreshes, routes: { [PROPOSE]: new Error('The machine said no.') } });
-    await flip(view.container, 'Agenda mode for new ferrets');
+    await flip(view.container, 'Resume ferrets after a restart');
     await click(view.container, '[data-change-submit]');
     expect(must(view.container.querySelector('[data-change-refusal]'), 'alert').textContent).toContain('said no');
     expect(refreshes).toEqual([]);
@@ -288,4 +508,75 @@ describe('Conversations › Keep in sync', () => {
     const note = refused.container.querySelectorAll('[data-keep-in-sync-note]');
     expect(note[note.length - 1]?.textContent).toContain('Not allowed.');
   });
+});
+
+/** What a reload does: the browser asks only when the event is cancelled. */
+const reloadAsks = (): boolean => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+const dialogButton = (name: string): HTMLElement =>
+  must(
+    [...document.body.querySelectorAll<HTMLElement>('button')].find(button => button.textContent === name),
+    name,
+  );
+
+describe('Agents › unsaved switches are never lost silently', () => {
+  // The three switches that wait for a Save: what agents may control, auto-resume, agenda mode.
+  const WAITING = [
+    { row: 'Page scripts', save: 'Save what agents may control', undo: '[data-agent-control-undo]' },
+    { row: 'Resume ferrets after a restart', save: 'Save auto-resume', undo: '[data-auto-resume-undo]' },
+    { row: 'Agenda mode for new ferrets', save: 'Save agenda mode', undo: '[data-agenda-mode-undo]' },
+  ] as const;
+
+  for (const { row, save, undo } of WAITING) {
+    it(`${row}: an edit shows "Unsaved changes", leaving asks, a reload asks; Save or Undo clears all three`, async () => {
+      const left: string[] = [];
+      const view = await open({ guarded: { left } });
+      expect(view.container.querySelector('[data-unsaved-hint]'), 'nothing edited, no hint').toBeNull();
+      expect(reloadAsks(), 'nothing edited, no reload prompt').toBe(false);
+
+      await flip(view.container, row);
+      const hint = must(view.container.querySelector('[data-unsaved-hint]'), 'the hint');
+      expect(hint.textContent).toBe('Unsaved changes');
+      expect(must(view.container.querySelector('[data-change-submit]'), 'save').textContent).toBe(save);
+      expect(reloadAsks(), 'an edit asks before a reload').toBe(true);
+
+      await click(view.container, '[data-test-back]');
+      expect(document.body.textContent).toContain('Leave without saving?');
+      await interact(() => dialogButton('Stay').click());
+      expect(left, 'Stay keeps the edit and the page').toEqual([]);
+      expect(view.container.querySelector('[data-unsaved-hint]')).not.toBeNull();
+      await click(view.container, '[data-test-back]');
+      await interact(() => dialogButton('Leave').click());
+      expect(left, 'Leave goes').toEqual(['left']);
+
+      // Reverting the edit clears it.
+      await click(view.container, undo);
+      expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+      expect(reloadAsks()).toBe(false);
+      await click(view.container, '[data-test-back]');
+      expect(left, 'a clean page leaves with no question').toEqual(['left', 'left']);
+    });
+
+    it(`${row}: after Save there is no hint and no prompt`, async () => {
+      const left: string[] = [];
+      const refreshes: string[] = [];
+      const view = await open({ guarded: { left }, refreshes });
+      await flip(view.container, row);
+      expect(view.container.querySelector('[data-unsaved-hint]')).not.toBeNull();
+      await click(view.container, '[data-change-submit]');
+      // Auto-resume is a machine setting: the page re-reads the machine after a save, and this scripted machine does not change.
+      if (row === 'Resume ferrets after a restart') {
+        expect(refreshes, 'the save asked the page to re-read the machine').toEqual(['refresh']);
+        return;
+      }
+      expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+      expect(reloadAsks()).toBe(false);
+      await click(view.container, '[data-test-back]');
+      expect(left).toEqual(['left']);
+    });
+  }
 });

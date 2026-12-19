@@ -35,6 +35,22 @@ export function listSessionsArguments(): readonly string[] {
   return ['list-sessions', '-F', '#{session_name}'];
 }
 
+/**
+ * The server's own pid. `display-message`, not `list-sessions`: it answers for a server that holds no session yet
+ * (the empty server that is moved into its own scope before the first pane), and fails only where no server runs.
+ */
+export function serverPidArguments(): readonly string[] {
+  return ['display-message', '-p', '#{pid}'];
+}
+
+/**
+ * Starts the server with no session and keeps it alive past the client that made it (`exit-empty off`), so it can be
+ * moved into a scope of its own before the first pane exists.
+ */
+export function startEmptyServerArguments(): readonly string[] {
+  return ['start-server', ';', 'set-option', '-s', 'exit-empty', 'off'];
+}
+
 export function capturePaneArguments(session: string, history: boolean): readonly string[] {
   return history
     ? ['capture-pane', '-p', '-S', '-', '-t', sessionTarget(session)]

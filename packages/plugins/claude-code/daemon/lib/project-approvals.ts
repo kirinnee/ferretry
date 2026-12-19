@@ -19,6 +19,7 @@
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import type { ProjectServerApproval, ProjectServerApprovals, ProjectServerQuery } from '../../contract/index.ts';
 import { MAX_HOME_DOCUMENT_BYTES as MAX_DOCUMENT_BYTES } from './harness/claude-json.ts';
+import type { ClaudeProjectSettings } from './project-settings.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -27,13 +28,13 @@ const strings = (value: unknown): readonly string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 
 /** The approval keys Claude reads, from wherever one document holds them. */
-interface ClaudeApprovalKeys {
+export interface ClaudeApprovalKeys {
   readonly enableAll?: boolean;
   readonly enabled: readonly string[];
   readonly disabled: readonly string[];
 }
 
-function claudeApprovalKeys(document: unknown): ClaudeApprovalKeys {
+export function claudeApprovalKeys(document: unknown): ClaudeApprovalKeys {
   if (!isRecord(document)) return { enabled: [], disabled: [] };
   return {
     ...(typeof document.enableAllProjectMcpServers === 'boolean'
@@ -131,6 +132,8 @@ export class ClaudeProjectApprovals {
   constructor(
     private readonly home: (ferret: FerretId) => RootHandle,
     private readonly homes: () => RootHandle,
+    /** The project's own `.claude/settings*.json`, read with the home's: a person's Approve lands there. Absent: not read. */
+    private readonly project?: ClaudeProjectSettings,
   ) {}
 
   async approvedProjectServers(query: ProjectServerQuery): Promise<ProjectServerApprovals> {
@@ -152,12 +155,14 @@ export class ClaudeProjectApprovals {
     if (!claudeJson.read) return { state: 'unreadable', reason: claudeJson.reason };
     if (!settings.read) return { state: 'unreadable', reason: settings.reason };
     const root = query.root.replace(/(?<=.)\/+$/u, '');
+    const inProject = this.project === undefined ? undefined : await this.project.read(root);
+    if (inProject?.state === 'unreadable') return { state: 'unreadable', reason: inProject.reason };
     const entry = claudeProjectEntry(claudeJson.value, root);
     const keys = claudeApprovalKeys(settings.value);
     // Built from entries, never by assignment: `servers['__proto__'] = 'disabled'` is a no-op on a plain object, so a
     // server named `__proto__` would have no decision of its own.
     const servers: Record<string, ProjectServerApproval> = Object.fromEntries(
-      query.servers.map(name => [name, claudeApproval(name, entry, [keys])]),
+      query.servers.map(name => [name, claudeApproval(name, entry, [keys, ...(inProject?.keys ?? [])])]),
     );
     return { state: 'read', servers };
   }

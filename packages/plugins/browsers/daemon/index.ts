@@ -1,22 +1,44 @@
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
-import { type BrowsersApi, type BrowsersConfig, PageChanged } from '../contract/index.ts';
+import {
+  type BrowserIdentityGuide,
+  type BrowserProxySetting,
+  type BrowsersApi,
+  type BrowsersConfig,
+  type BrowserStreamHello,
+  CAPTCHA_SECRET_NAME,
+  DEFAULT_MAX_RUNNING_IDENTITIES,
+  PageChanged,
+  PROXY_SECRET_NAMES,
+  stealthOn,
+} from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { withAddressRuleKernel, withAddressRuleTools } from './address-rule.ts';
+import { pageMask } from './masked-text.ts';
 import { protectionWindows } from './protection/windows.ts';
 import { type BrowserSessionLauncher, BrowserSessionService } from './pages/service.ts';
+import { IdentityBrowsers } from './pages/identities.ts';
 import { type BrowserStreamOpener, type FerretBrowserGuard, pageRoutes, streamSocket } from './pages/routes.ts';
 import { BrowsersReferenceMenu } from './pages/reference-menu.ts';
-import { BrowserProxyTester, resolveBrowserProxy } from './proxy/index.ts';
+import { PoolRouting } from './proxy/pool.ts';
+import {
+  BrowserProxyTester,
+  kernelProxyReader,
+  proxyEndpoint,
+  readProxySecrets,
+  resolveBrowserProxy,
+} from './proxy/index.ts';
 import { TunnelProxyProbe } from './proxy/adapters/probe.ts';
 import { proxyRoutes } from './proxy/routes.ts';
+import { identityRoutes } from './pages/identity-routes.ts';
 import { KernelFrameClock } from './stream/frame-clock.ts';
 import { allOf, scopeDelivery, sealedDelivery } from './stream/delivery.ts';
 import { heldViewerHost } from './stream/held-host.ts';
 import { ViewerScope } from './stream/viewer-scope.ts';
 import { BrowserViewerStream } from './stream/viewer-stream.ts';
 import { pageTarget, TypedIdentities } from './target/index.ts';
+import { HostTrail } from './target/sign-in/host-trail.ts';
 import { VaultPageApprovals } from './target/tools/phone-approvals.ts';
 import { nodeStagedFiles } from './tools/adapters/staged-files.ts';
 import { forgetsClosedPages, SurfaceControl } from './tools/control.ts';
@@ -24,12 +46,16 @@ import { rootFiles } from './tools/files.ts';
 import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
+import { LoginRecovery } from './tools/recovery.ts';
 import { BrowserTools } from './tools/service.ts';
 import { SealedPages } from './sealed/page-guards.ts';
 import { SealedGate } from './sealed/gate.ts';
 import { secureCopyReach } from './sealed/reach.ts';
 import type { RecordedSurfaceEvent } from './tools/types.ts';
 import { processHost } from './adapters/host.ts';
+import { CapSolver, CaptchaSolving, captchaProxyOf, SpendLedger } from './challenges/solver.ts';
+import { auditStealthSwitch } from './stealth-audit.ts';
+import { browserLaunchPart } from './launch-parts.ts';
 import { KernelDetachedLauncher } from './open-url/launcher.ts';
 import { systemOpenRoutes } from './open-url/routes.ts';
 import { type DetachedLauncherPort, OpenUrlService } from './open-url/service.ts';
@@ -39,11 +65,18 @@ import { ProcListenerProver } from './worker/control/adapters/listener-prover.ts
 import { NodeBrowserLoginRuntime, XvfbDisplay } from './worker/control/adapters/login-runtime.ts';
 import { loopbackFirewallDoctor } from './proxy/firewall/doctor.ts';
 import { BrowserProfileStore } from './worker/control/adapters/profile-store.ts';
+import { stealthLaunchFor } from './worker/control/policy.ts';
 import type { StartWorker } from './worker/client.ts';
 import { NodeSessionBrowserLauncher } from './worker/launcher.ts';
+import { engineFor } from './worker/engine.ts';
 import { workerCommand } from './worker/program.ts';
 
-/** A browser nobody watches or drives stops after this long, so a forgotten one does not hold the one shared profile. */
+/** Whether `browsers.yaml` holds this identity among its OWN entries: a name every object inherits (`constructor`, `toString`) is none. */
+function isConfiguredIdentity(config: BrowsersConfig | undefined, identity: string): boolean {
+  return config?.identities !== undefined && Object.hasOwn(config.identities, identity);
+}
+
+/** An identity's browser nobody watches or drives stops after this long, so a forgotten one does not hold its profile. */
 const BROWSER_IDLE_TIMEOUT_MS = 15 * 60_000;
 
 /** `surface.*` event types mapped onto the published `PageChanged` change (a wake-up; the port is the truth). */
@@ -59,8 +92,8 @@ const PAGE_CHANGES: Readonly<
 };
 
 /**
- * Browsers' daemon half (§2.3; today's `bin/modules/browser.ts` and its `fyd.ts` wiring): the machine's ONE agent
- * Chrome and the worker PROCESS that drives it (`kernel.spawn`, as today), the pages each ferret holds, the viewer stream,
+ * Browsers' daemon half (§2.3; today's `bin/modules/browser.ts` and its `fyd.ts` wiring): one Chrome PER IDENTITY (the
+ * built-in `agent` and each key of `identities:`) and the worker PROCESS that drives each (`kernel.spawn`, as today), the pages each ferret holds, the viewer stream,
  * the human sign-in window, the proxy test and state, surface control, and the browser tools. Every page act goes
  * through `kernel.act` with its `Op`; page text, addresses and titles are read under `kernel.redaction` (S16).
  */
@@ -129,6 +162,16 @@ export function buildBrowsers(
     procFds: async pid => await hostFacts.procFds(pid),
     procFdLink: async (pid, fd) => await hostFacts.procFdLink(pid, fd),
   });
+  // One probe for the proxy test and for the exit a stealth identity's zone and language are read from.
+  const proxyProbe = new TunnelProxyProbe({ clock: kernel.clock });
+  const poolRouting = new PoolRouting({
+    config,
+    proxies: () => ctx.uses.proxies.current(),
+    state: kernel.state,
+    probe: proxyProbe,
+  });
+  const proxySecrets = async (setting: BrowserProxySetting): Promise<ReadonlyMap<string, string>> =>
+    await readProxySecrets(setting, kernelProxyReader(kernel.secrets), PROXY_SECRET_NAMES);
   const launcher =
     seams.launcher ??
     new NodeSessionBrowserLauncher(
@@ -140,13 +183,38 @@ export function buildBrowsers(
       {
         workerRefusal: () => ('refused' in command ? command.refused : undefined),
         mode: async () => config()?.mode ?? 'headless',
-        // GAP: the Vault has no port that hands Browsers a proxy credential (use, never read), so a proxy that
-        // names `${secret:…}` credentials refuses the launch rather than going around the proxy.
-        proxy: async () => {
-          const setting = config()?.proxy;
-          return setting === undefined ? undefined : resolveBrowserProxy(setting, new Map());
+        // An identity's own proxy first, then the pool (its secrets come from Proxies' port), the machine's otherwise. The machine's
+        // `${secret:…}` sign-in is read here, at the moment of the launch, to answer the proxy's challenge; a secret it may not read, or
+        // that is not held, refuses the launch.
+        proxy: async identity => {
+          const pooled = await poolRouting.route(identity);
+          if (pooled !== undefined) return pooled;
+          const current = config();
+          const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
+          return setting === undefined ? undefined : resolveBrowserProxy(setting, await proxySecrets(setting));
+        },
+        engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
+        // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
+        // opted out. Its zone and language come from where its proxy exits, and a direct launch keeps the machine's own.
+        stealth: async (proxy, identity) => {
+          const current = config();
+          if (current === undefined || !stealthOn(current, identity)) return undefined;
+          if (proxy === undefined) return {};
+          return stealthLaunchFor(
+            await proxyProbe.locate({
+              endpoint: proxyEndpoint(proxy.setting.url),
+              ...(proxy.credentials === undefined ? {} : { credentials: proxy.credentials }),
+            }),
+          );
         },
         display,
+        // Any other identity's window browser draws on an X server of its own, taken with it and closed with its Chrome.
+        identityDisplay: () =>
+          new XvfbDisplay({
+            executable: which('Xvfb'),
+            authorityDirectory: profile.displayDirectory,
+            processes,
+          }),
         listenerProver,
         stageDirectory: host.stageDirectory,
         // GAP (card F1931, finding 10): no `ports`, `checkFirewall` or `limits` (today's fyd.ts 8728-8736).
@@ -160,7 +228,16 @@ export function buildBrowsers(
     );
   // Who each page signs in, in memory only (I154): ONE ledger, cleared by the runtime whenever an act may have changed
   // it, whoever made it (I155), and read and written by every browser tool.
-  const identities = seams.identities ?? new TypedIdentities(() => kernel.clock.nowMs());
+  const identities =
+    seams.identities ??
+    new TypedIdentities(
+      () => kernel.clock.nowMs(),
+      // Which identity's page is on which host, told to Accounts through the Vault (W-124 U6): hosts and keys only.
+      new HostTrail(
+        report => void vault.pageNoticed?.(report).catch(() => undefined),
+        () => new Date(kernel.clock.nowMs()).toISOString(),
+      ),
+    );
 
   // Which page a ferret's viewer may still see: a permission whose withdrawal (a takeover, a page closing) is synchronous, so
   // a frame in flight or waiting in a congested socket is invalid the moment it happens. Asks THE rule, `ferretGuard` below.
@@ -189,33 +266,43 @@ export function buildBrowsers(
     },
     { now: () => kernel.clock.nowMs() },
   );
-  const pages = new BrowserSessionService(
-    {
-      get: async sessionId => {
-        const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
-        return ferret === undefined ? undefined : { name: ferret.name };
-      },
-    },
-    launcher,
-    () => kernel.clock.nowMs(),
-    {
-      timeoutMs: BROWSER_IDLE_TIMEOUT_MS,
-      after: (delay, action) => ({ cancel: kernel.clock.after(milliseconds(delay), action) }),
-    },
-    identities,
-    // A page closed, however it closed (a tool, the viewer, the toolbar, the session's end, the browser stopping): what a
-    // person held on it ends, and the workspace is woken.
-    forgetsClosedPages(control, (sessionId, pageId) => {
-      viewerScope.revoke(sessionId, pageId);
-      kernel.events.publish(PageChanged, { ferret: sessionId, page: pageId, change: 'closed' });
-    }),
-  );
+  // One service per identity (each its own Chrome, idle clock and page list), behind the one surface the rest of Browsers uses.
+  const closedPages = forgetsClosedPages(control, (sessionId, pageId, lifetime) => {
+    identities.closed(pageId, lifetime);
+    viewerScope.revoke(sessionId, pageId);
+    kernel.events.publish(PageChanged, { ferret: sessionId, page: pageId, change: 'closed' });
+  });
+  const pages = new IdentityBrowsers({
+    make: (identity, quota) =>
+      new BrowserSessionService(
+        {
+          get: async sessionId => {
+            const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
+            return ferret === undefined ? undefined : { name: ferret.name };
+          },
+        },
+        launcher,
+        () => kernel.clock.nowMs(),
+        {
+          timeoutMs: BROWSER_IDLE_TIMEOUT_MS,
+          after: (delay, action) => ({ cancel: kernel.clock.after(milliseconds(delay), action) }),
+        },
+        identities,
+        // A page closed, however it closed (a tool, the viewer, the toolbar, the session's end, the browser stopping): what a
+        // person held on it ends, and the workspace is woken.
+        closedPages,
+        identity,
+        quota,
+      ),
+    maxRunning: () => config()?.maxRunning ?? DEFAULT_MAX_RUNNING_IDENTITIES,
+    configured: identity => isConfiguredIdentity(config(), identity),
+  });
   // Which pages hold a sealed value, and whether a clipboard capture is running: told by Accounts (secure copy's reach), asked by the tools.
   const sealed = new SealedPages({ after: (delay, action) => kernel.clock.after(milliseconds(delay), action) });
   // The ONE gate every agent path to a page's words or pixels asks: the tools, the HTTP action route and the viewer socket.
   const gate = new SealedGate({
     sealed,
-    mask: async text => await kernel.redaction.read(scope => scope.text(text)),
+    mask: pageMask(kernel.redaction),
   });
   const stream: BrowserStreamOpener = async (sessionId, downstream, who) => {
     let viewer: BrowserViewerStream | undefined;
@@ -225,7 +312,7 @@ export function buildBrowsers(
       who.agent && who.ferret !== undefined
         ? allOf([sealedDelivery(gate), scopeDelivery(viewerScope, who.ferret)])
         : undefined;
-    const viewerHost = heldViewerHost(kernel, pages, { mayType: who.mayType, delivery });
+    const viewerHost = heldViewerHost(kernel, pages, { caller: who.caller, mayType: who.mayType, delivery });
     return {
       open: async () => {
         viewer = await BrowserViewerStream.connect(
@@ -235,6 +322,8 @@ export function buildBrowsers(
           new KernelFrameClock(kernel.clock),
           delivery === undefined ? {} : { delivery },
         );
+        // The daemon is who names this display: the screen learns its id here, and never chooses one.
+        downstream.send(JSON.stringify({ viewer: viewer.viewerId } satisfies BrowserStreamHello));
       },
       fromClient: frame => viewer?.fromClient(frame),
       close: () => viewer?.close(),
@@ -244,6 +333,9 @@ export function buildBrowsers(
   // ── the human sign-in window ─────────────────────────────────────────────────────────────────────────────────
   const loginRuntime = new NodeBrowserLoginRuntime({
     display,
+    // Any other identity's sign-in window draws on an X server of its own, taken with the window and closed with it.
+    identityDisplay: () =>
+      new XvfbDisplay({ executable: which('Xvfb'), authorityDirectory: profile.displayDirectory, processes }),
     processes,
     secretsDirectory: profile.browserDirectory,
     x11vncExecutable: which('x11vnc'),
@@ -255,23 +347,60 @@ export function buildBrowsers(
   const login = new BrowserLoginWindowService({
     profile,
     runtime: loginRuntime,
-    closeAgentBrowsers: async () => await pages.closeAll(),
+    // Only the identity being signed in has its agent browser closed: every other identity's pages stay live.
+    closeAgentBrowsers: async identity => await pages.closeIdentity(identity),
+    configured: identity => isConfiguredIdentity(config(), identity),
   });
 
   // ── the proxy test and state ─────────────────────────────────────────────────────────────────────────────────
   const tester = new BrowserProxyTester({
     saved: async () => config()?.proxy,
-    // GAP: as above, no Vault port reads a proxy credential for Browsers; a proxy with credentials tests as `secret`.
-    secrets: async () => new Map(),
-    probe: new TunnelProxyProbe({ clock: kernel.clock }),
+    secrets: async setting => await proxySecrets(setting),
+    probe: proxyProbe,
     now: () => kernel.clock.nowMs(),
+  });
+
+  // ── solving a token check for the owner (B5 D7): only where stealth is in effect, key and cap judged at each solve ──────
+  const solving = new CaptchaSolving({
+    stealth: () => {
+      const current = config();
+      return current !== undefined && stealthOn(current);
+    },
+    solver: new CapSolver({
+      fetch: async (url, init) => await kernel.fetch.request(url, init),
+      secret: async () => await kernel.secrets.resolve(CAPTCHA_SECRET_NAME),
+      ledger: new SpendLedger(kernel.state, () => kernel.clock.now()),
+      sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
+    }),
+    onPage: async (sessionId, page, work) => await pages.inputOnPage(sessionId, page, work),
+    // GAP: the solver is given the browser's proxy only when it has no credentials; the Vault hands Browsers none to give.
+    proxy: () => captchaProxyOf(config()?.proxy),
+    audit: async draft => await ctx.needs.gate.audit(draft),
+    nowMs: () => kernel.clock.nowMs(),
+    failed: message => kernel.log.error(message, {}),
   });
 
   // "What agents may control" is read from core's AgentControlPort on every call; unbound, or an answer that is not a
   // plain yes, refuses (fail closed). ONE policy for the browser tools and the page target.
   const policy = agentControlPolicy(() => ctx.uses.agentControl.current());
+  // Accounts' guide to which identity a site lives in and the next step of a login page, told after start (W-124 U7).
+  let identityGuide: BrowserIdentityGuide | undefined;
+  const recovery = new LoginRecovery({
+    guide: () => identityGuide,
+    browser: pages,
+    act: kernel.act,
+    sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
+    // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
+    raise: async (ferret, raise) => {
+      const made = await vault.raiseInput(ferret as FerretId, raise);
+      if (!made.ok) return 'refused';
+      const state = await vault.inputState(made.value);
+      return state === 'delivered' ? 'filled' : state === 'pending' || state === 'delivering' ? 'asked' : 'refused';
+    },
+  });
   const tools = new BrowserTools({
     browser: pages,
+    recovery,
     control,
     kernel,
     policy,
@@ -286,6 +415,7 @@ export function buildBrowsers(
       scriptedOn: scriptHost => vault.scriptedOn?.(scriptHost),
     },
     pageActs: { acted: (sessionId, script) => vault.pageActed?.(sessionId as FerretId, script) },
+    captcha: solving,
     sealed: gate,
     // A takeover ends a secure paste still waiting for that page (the Vault refuses it now, P2-5).
     takeovers: { landed: async (sessionId, keys) => await vault.pageTakenOver?.(sessionId as FerretId, keys) },
@@ -301,7 +431,10 @@ export function buildBrowsers(
   // The `page` input target and the four tools that type into a page or hand it over, on the same checks as the rest.
   const target = pageTarget({
     kernel,
-    pages,
+    pages: {
+      inputOnPage: (ferret, key, work) => pages.inputOnPage(ferret, key, work),
+      isTakenOver: (ferret, page) => tools.isTakenOver(ferret, page),
+    },
     // The Browsers switch, at the one boundary every write into a page on a ferret's behalf passes (S2): the same policy,
     // which reads the port fresh per call and never captures it, because the port binds after build.
     control: policy,
@@ -321,7 +454,19 @@ export function buildBrowsers(
     platform: host.platform,
   });
 
+  // The ONE stealth switch: its real changes are audited, a held `on` only once confirmed.
+  const cancelStealthAudit = auditStealthSwitch({
+    read: () => config()?.stealth ?? 'off',
+    watch: listener => kernel.config.watch(manifest.data.config[0] as ConfigFileDef<BrowsersConfig>, listener),
+    record: async draft => await ctx.needs.gate.audit(draft),
+    failed: error =>
+      kernel.log.error('the stealth switch audit record was not written', {
+        reason: error instanceof Error ? error.message : 'unknown',
+      }),
+  });
+
   kernel.lifecycle.onStop(async () => {
+    cancelStealthAudit();
     await pages.closeAll().catch(() => undefined);
     await loginRuntime.close().catch(() => undefined);
   });
@@ -333,6 +478,12 @@ export function buildBrowsers(
     routes: {
       ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate),
       ...proxyRoutes({ tester, state: () => pages.overview() }),
+      ...identityRoutes({
+        config,
+        state: identity => pages.identityState(identity),
+        stop: async identity => await pages.closeIdentity(identity),
+        lastUsedAt: async identity => await profile.lastUsedAt(identity),
+      }),
       ...controlRoutes(tools),
       ...systemOpenRoutes(openUrl),
     },
@@ -354,7 +505,13 @@ export function buildBrowsers(
           ...(needer.id === 'accounts'
             ? {
                 copy: secureCopy,
+                profiles: { profileOf: (ferret: FerretId, key: string) => pages.profileOf(ferret, key) },
                 pageAddressOf: async (ferret: FerretId, name: string) => await tools.pageAddressOf(ferret, name),
+                identities: {
+                  guide: (guide: BrowserIdentityGuide) => {
+                    identityGuide = guide;
+                  },
+                },
               }
             : {}),
           state: async () => pages.overview(),
@@ -387,6 +544,8 @@ export function buildBrowsers(
     hooks: {
       'input.targets:page': target.adapter,
       'reference.catalog:%browser': new BrowsersReferenceMenu(pages, kernel.redaction),
+      // What a launch says about stealth: FY_BROWSER_STEALTH is 1 only while the machine switch is on in effect.
+      'launch.parts': () => [{ id: 'browsers', item: browserLaunchPart(config) }],
     },
   };
 }

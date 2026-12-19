@@ -5,8 +5,9 @@ describe('conversation manifest', () => {
   const routes = manifest.actions.routes;
   test('declares every route of the conversation mounts, each with a full descriptor', () => {
     // Today's 38, the composer's reference menus (lead decision Q6), and the ferret's hypermedia switch
-    // (GET /v1/ferrets/:ferretId/hypermedia) as the 40th, less the twelve send, queue and composer routes the Mailbox serves.
-    expect(routes).toHaveLength(28);
+    // (GET /v1/ferrets/:ferretId/hypermedia) as the 40th, less the twelve send, queue and composer routes the Mailbox serves,
+    // plus the fork route Ferrets handed over (c58-37 PR11).
+    expect(routes).toHaveLength(29);
     expect(manifest.actions.sockets).toHaveLength(1);
     for (const route of routes) {
       expect(['operator', 'authenticated']).toContain(route.minimum);
@@ -14,6 +15,11 @@ describe('conversation manifest', () => {
       expect(route.guard).toBeDefined();
     }
     expect(new Set(routes.map(route => route.key)).size).toBe(routes.length);
+  });
+  test('only the transcript tail is held on the device: no other Conversation read is keep:true (perf PR 5)', () => {
+    expect(routes.filter(route => route.keep === true).map(route => route.key)).toEqual([
+      'GET /v1/ferrets/:ferretId/log-page',
+    ]);
   });
   test('no route keeps the old session or import spelling', () => {
     for (const route of [...routes, ...manifest.actions.sockets])
@@ -44,35 +50,32 @@ describe('conversation manifest', () => {
       expect(route.guard).toEqual({ none: expect.stringContaining('positional edits need the raw text') });
     }
   });
-  test('takes the question and prompt sources, sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, ask.owner-chat, reference.catalog for the : and @ menus and mailbox.host; offers message.before-send, turn.ended, search.sources and reference.catalog', () => {
+  test('takes sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, reference.catalog for the : and @ menus and mailbox.host; offers message.before-send, turn.ended, search.sources, transcript.parsers and reference.catalog', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
-      'ask.sources',
-      'ask.sources',
       'sitrep.lines',
       'ferret.changed',
       'ferret.stopping',
       'launch.parts',
       'opening.attachments',
       'ask.delivery',
-      'ask.owner-chat',
       'reference.catalog',
       'reference.catalog',
       'mailbox.host',
       'turn.question-open',
+      'conversation.stage',
     ]);
-    expect(manifest.hooks.takes[11]?.key).toBe('ferret');
-    expect(manifest.hooks.takes[12]?.key).toBe('question');
-    expect(manifest.hooks.takes[9]?.key).toBe(':');
-    expect(manifest.hooks.takes[10]?.key).toBe('@');
-    expect(manifest.hooks.takes[0]?.key).toBe('question');
-    expect(manifest.hooks.takes[1]?.key).toBe('prompt');
-    expect(manifest.hooks.takes[6]?.key).toBe('opening');
-    expect(manifest.hooks.takes[7]?.key).toBe('ferret');
-    expect(manifest.hooks.takes[8]?.key).toBe('conversation');
+    expect(manifest.hooks.takes[10]?.key).toBe('conversation');
+    expect(manifest.hooks.takes[8]?.key).toBe('ferret');
+    expect(manifest.hooks.takes[9]?.key).toBe('question');
+    expect(manifest.hooks.takes[6]?.key).toBe(':');
+    expect(manifest.hooks.takes[7]?.key).toBe('@');
+    expect(manifest.hooks.takes[4]?.key).toBe('opening');
+    expect(manifest.hooks.takes[5]?.key).toBe('ferret');
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual([
       'message.before-send',
       'turn.ended',
       'search.sources',
+      'transcript.parsers',
       'reference.catalog',
     ]);
   });
@@ -81,6 +84,16 @@ describe('conversation manifest', () => {
     expect(manifest.data.state.find(file => file.name === 'search')?.store).toBe('sqlite-cache');
     expect(manifest.data.state.find(file => file.name === 'message-token-key')?.mode).toBe(0o600);
   });
+  test('the fork route is a person’s and needs fleet.configure: the kernel refuses a ferret before the handler', () => {
+    const fork = routes.find(route => route.key === 'POST /v1/ferrets/:ferretId/fork');
+    expect(fork).toMatchObject({
+      caller: 'person',
+      minimum: 'operator',
+      noStore: true,
+      capability: { capability: 'fleet', axis: 'configure' },
+    });
+  });
+
   test("a ferret's screen (Terminals') and its recorded events (Ferrets') are not Conversation's routes or verbs", () => {
     const paths = [...routes, ...manifest.actions.sockets].map(route => route.path);
     expect(paths).not.toContain('/v1/ferrets/:ferretId/snapshot');

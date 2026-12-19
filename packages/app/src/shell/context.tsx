@@ -21,11 +21,12 @@ import {
   MANIFEST_LINK_ID,
   themeColorFromComputedStyle,
 } from '../theme/preferences.ts';
-import { familyOfPalette, type PaletteId } from '../theme/catalog.ts';
+import { DEFAULT_PALETTE, DEFAULT_STYLE, isPaletteId, isStyleId, type PaletteId } from '../theme/catalog.ts';
 import type { ScrollMemory } from '../scroll/scroll-memory.ts';
 import { applyThemeItem, type ThemeItem } from '../theme/tokens.ts';
 import type { OwnerLayout } from '../layout/daemon-layout.ts';
-import type { ShellRuntime } from './runtime.ts';
+import type { BuildStanding, ShellRuntime } from './runtime.ts';
+import { useViewPlace } from './view-place.tsx';
 import {
   DeviceProvider,
   type DeviceContextValue,
@@ -48,6 +49,12 @@ export interface ShellModel {
   readonly layouts: DeviceLayoutStore;
   /** Where each page was scrolled, per history entry (`fy:app:scroll`, this tab only). */
   readonly scroll: ScrollMemory;
+  /**
+   * Whether `plugin` is offered ON `daemon` (that machine has not turned it off): what a machine's own nav, finder and
+   * side column ask. `views` is the fleet-wide listing (a surface stays while ANY machine has it on) for device-wide
+   * places only. With no daemon there is no machine to ask, so it is `true`.
+   */
+  readonly offeredOn: (daemon: string | undefined, plugin: string) => boolean;
 }
 
 export const ShellContext = createContext<ShellModel | null>(null);
@@ -64,6 +71,31 @@ export function useOptionalShell(): ShellModel | null {
  */
 export function WithoutShell({ children }: { readonly children: ReactNode }) {
   return <ShellContext.Provider value={null}>{children}</ShellContext.Provider>;
+}
+
+/** The app build this browser runs; `undefined` outside a shell (a harness, a test), where nothing says which build it is. */
+export function useAppVersion(): string | undefined {
+  return useOptionalShell()?.runtime.appVersion;
+}
+
+const noSubscription = (): (() => void) => () => {};
+const noVersion = (): number => 0;
+
+/**
+ * How the build running in this browser stands against THIS machine (the one the view is drawn for), read from the very
+ * compare the stop page uses (`ShellRuntime.remedy` → `remedyFor`), so Settings › Updates and the stop page cannot
+ * disagree. `undefined` outside a per-machine view (a harness, a device view), where there is no machine to compare with.
+ */
+export function useAppBuildStanding(): BuildStanding | undefined {
+  const runtime = useOptionalShell()?.runtime;
+  const machine = useViewPlace()?.machine;
+  // Re-read when the runtime changes (a health read lands after the first draw).
+  useSyncExternalStore(
+    runtime?.subscribe ?? noSubscription,
+    runtime?.version ?? noVersion,
+    runtime?.version ?? noVersion,
+  );
+  return runtime === undefined || machine === undefined ? undefined : runtime.buildStanding(machine);
 }
 
 export function useShell(): ShellModel {
@@ -114,15 +146,11 @@ function useMedia(browser: ShellWindow, query: string): boolean {
  * identified manifest link is repointed (never a second link), and one `theme-color` meta, created on demand, takes
  * the computed `--bg` (never a colour map in TypeScript). A document without these (a test's) is left alone.
  */
-export function applyWindowColour(
-  document: ShellWindow['document'],
-  palette: PaletteId,
-  resolved: 'light' | 'dark',
-): void {
+function applyWindowColour(document: ShellWindow['document'], palette: PaletteId, resolved: 'light' | 'dark'): void {
   const link = document.getElementById?.(MANIFEST_LINK_ID);
   if (link) {
     const current = link.getAttribute('href') ?? '';
-    const next = manifestHrefFor(current, familyOfPalette(palette), resolved);
+    const next = manifestHrefFor(current, palette, resolved);
     // Only on a real change: assigning the same href re-fetches the manifest in some browsers.
     if (next !== current) link.setAttribute('href', next);
   }
@@ -148,11 +176,22 @@ function useAppliedTheme(
   useEffect(() => {
     const root = browser.document.documentElement;
     const resolved = resolveThemeMode(preference.mode, dark);
-    // The owner's theme item may name a style and/or a palette: then it wins over this device's pick for that axis.
+    // The owner's theme item may name a style and/or a palette: then it wins over this device's pick for that axis. An
+    // id with no pack is the default look, as everywhere (the saved item is left as it is).
     const look = {
       ...preference,
-      style: ownerTheme?.style ?? preference.style,
-      palette: ownerTheme?.palette ?? preference.palette,
+      style:
+        ownerTheme?.style === undefined
+          ? preference.style
+          : isStyleId(ownerTheme.style)
+            ? ownerTheme.style
+            : DEFAULT_STYLE,
+      palette:
+        ownerTheme?.palette === undefined
+          ? preference.palette
+          : isPaletteId(ownerTheme.palette)
+            ? ownerTheme.palette
+            : DEFAULT_PALETTE,
     };
     applyThemeAxes(root, look, resolved);
     root.dataset.density = density;
@@ -217,8 +256,29 @@ export function ShellProvider({
   const overrides = useSyncExternalStore(layouts.subscribe, layouts.snapshot);
   const served = useOwnerLayout(runtime);
   const owner = served?.layout;
-  const views = useMemo(() => viewsOf(runtime.surfaces), [runtime]);
-  const routes = useMemo(() => routeTable(views.screens.values()), [views]);
+  // What the owner is offered (nav, panels, the finder) leaves out a surface every paired daemon has turned off; the
+  // route table and the layout check keep every compiled surface, so a deep link still says "off" and a layout still checks.
+  // The key spells out each machine's own listing too, so a machine turning a surface off re-draws what is offered ON that machine.
+  const listedKey = useSyncExternalStore(runtime.subscribe, () =>
+    [
+      runtime.listedSurfaces().map(listedEntryKey).join(','),
+      ...runtime.daemons
+        .snapshot()
+        .daemons.map(
+          paired => `${paired.daemon}=${runtime.listedSurfaces(paired.daemon).map(listedEntryKey).join(',')}`,
+        ),
+    ].join(';'),
+  );
+  const everything = useMemo(() => viewsOf(runtime.surfaces), [runtime]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `listedKey` is the listing's value; it rebuilds the views when a surface goes on or off.
+  const views = useMemo<Views>(() => {
+    const listed = runtime.listedSurfaces();
+    return listed.every((entry, index) => entry === runtime.surfaces[index]) &&
+      listed.length === runtime.surfaces.length
+      ? everything
+      : { ...viewsOf(listed), installed: everything.installed };
+  }, [runtime, everything, listedKey]);
+  const routes = useMemo(() => routeTable(everything.screens.values()), [everything]);
   const layout = useMemo(
     () => chooseLayout(layoutCandidates(owner, overrides), views.installed),
     [owner, overrides, views],
@@ -239,9 +299,23 @@ export function ShellProvider({
     }),
     [themes, dark, install, runtime],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `listedKey` is the listing's value; `offeredOn` reads it live, so a new key makes a new model.
   const model = useMemo<ShellModel>(
-    () => ({ runtime, views, routes, layout, owner, plan, viewport, themes, layouts, scroll }),
-    [runtime, views, routes, layout, owner, plan, viewport, themes, layouts, scroll],
+    () => ({
+      runtime,
+      views,
+      routes,
+      layout,
+      owner,
+      plan,
+      viewport,
+      themes,
+      layouts,
+      scroll,
+      offeredOn: (daemon, plugin) =>
+        daemon === undefined || runtime.listedSurfaces(daemon).some(entry => entry.id === plugin),
+    }),
+    [runtime, views, routes, layout, owner, plan, viewport, themes, layouts, scroll, listedKey],
   );
   return (
     <DeviceProvider value={device}>
@@ -249,3 +323,7 @@ export function ShellProvider({
     </DeviceProvider>
   );
 }
+
+/** One listed surface as the listing's key spells it: its id, marked while it has UI (simple mode lists a plugin without it). */
+const listedEntryKey = (entry: { readonly id: string; readonly manifest: { readonly ui?: unknown } }): string =>
+  entry.manifest.ui === undefined ? entry.id : `${entry.id}+`;

@@ -22,11 +22,12 @@ import { renderChangeOutcome } from '../../../cli/lib/fleet/account-render.ts';
 import type { AccountChangeOutcome } from '../../../contract/index.ts';
 import { hostAssembly, type RuntimesAssembler, runtimesDaemon } from '../../../daemon/index.ts';
 import { cleanupWorlds, fleetWorld } from '../support/fleet-world.ts';
+import { settingsOwners } from '../../support/settings-owners.ts';
 
 afterEach(cleanupWorlds);
 
 const CONFIG = {
-  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default', agent: true } },
+  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default' } },
   profiles: { default: { contents: ['modelSets/heavy'] } },
   'model-sets': { heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
 };
@@ -43,7 +44,7 @@ async function composeWithBlockedBin(
   const real: RuntimesAssembler = ctx =>
     hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: world.roots } } as never);
   return await testHost({
-    plugins: [runtimesDaemon(real) as DaemonImplementation<any>],
+    plugins: [...settingsOwners(), runtimesDaemon(real) as DaemonImplementation<any>],
     fakes: {
       ferrets: new FakeFerrets(),
       logins: fakeLogins([sampleLogin('claude-you', { store: 'ferretry' })]),
@@ -72,7 +73,6 @@ describe('a failure after the configuration landed, through the composed daemon'
           name: 'claude-work',
           credential: 'claude-you',
           profile: 'default',
-          agent: true,
           create: true,
           addAnother: true,
         },
@@ -106,8 +106,8 @@ describe('a failure after the configuration landed, through the composed daemon'
 const TWO_RUNTIMES = {
   ...CONFIG,
   runtimes: {
-    'claude-default': { login: 'claude-you', profile: 'default', agent: true },
-    'claude-work': { login: 'claude-you', profile: 'default', agent: true },
+    'claude-default': { login: 'claude-you', profile: 'default' },
+    'claude-work': { login: 'claude-you', profile: 'default' },
   },
 };
 
@@ -134,7 +134,7 @@ describe('the remedy after a rolled-back change is true whether the landed file 
       name: 'claude-work',
       credential: 'claude-you',
       profile: 'default',
-      agent: false,
+      harness: 'claude-code',
       create: false,
       addAnother: true,
     });
@@ -155,16 +155,10 @@ describe('the remedy after a rolled-back change is true whether the landed file 
   it('BG-027 a default-runtime change names runtimes.yaml and never says to remove it', async () => {
     const { landed, text } = await rolledBack({
       kind: 'machine.settings',
-      agentPermissions: 'skip',
       defaultRuntime: 'claude-work',
-      agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      browserMode: 'headless',
-      browserProxy: null,
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
       autoResume: true,
-      agendaMode: true,
-      publicUsageFeed: false,
     });
     expect(landed.map(path => path.split('/').pop())).toContain('runtimes.yaml');
     expect(text).not.toMatch(/remove (it|them)/u);

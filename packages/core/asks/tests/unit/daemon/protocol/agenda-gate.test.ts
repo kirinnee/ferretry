@@ -5,7 +5,7 @@ import {
   type AgendaGate,
   agendaAnswerProblems,
   gatesAnsweredOn,
-} from '../../../../daemon/lib/protocol/agenda.ts';
+} from '../../../../contract/snapshot/agenda.ts';
 import {
   GATE_NOT_YET_LABEL,
   gateAnswers,
@@ -17,7 +17,7 @@ import {
   gateReopenOption,
   parseGateFollowupReference,
   parseGateReference,
-} from '../../../../daemon/lib/protocol/agenda-gate.ts';
+} from '../../../../contract/snapshot/agenda-gate.ts';
 
 const AT = '2026-11-01T09:00:00.000Z';
 

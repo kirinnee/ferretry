@@ -135,7 +135,9 @@ export class FakeTmuxServer implements TmuxCommandPort {
       return result('');
     }
     if (command === 'display-message') return result(this.metadata());
-    if (command === 'capture-pane' && argv.includes('-e')) return result(this.rowsWithAttributes(argv));
+    // A whole-screen capture with attributes (what a screen reader gets) has no row range; its text is the plain frame.
+    if (command === 'capture-pane' && argv.includes('-e') && argv.includes('-S'))
+      return result(this.rowsWithAttributes(argv));
     if (command === 'capture-pane') return result(this.frame());
     if (command === 'load-buffer') {
       this.buffers.set(String(argv[2]), stdin ?? '');

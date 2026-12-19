@@ -10,7 +10,7 @@
 import { type FormEvent, useCallback, useContext, useEffect, useId, useState } from 'react';
 import type { SharedCatalogManifestEntry } from '../../../contract/wire/index.ts';
 import type { MemberSubscription } from '../../lib/member-keys.ts';
-import { Button } from '@ferretry/app/ui';
+import { Button, Spinner, useBusyAction } from '@ferretry/app/ui';
 import { FailureLine } from '../catalogs/catalog-parts.tsx';
 import type { InstallHost } from '../catalogs/install-from-file-sheet.tsx';
 import { AccessRefused } from './access-refused.tsx';
@@ -168,7 +168,9 @@ function PublisherCard({
   const [renaming, setRenaming] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [leaveFailure, setLeaveFailure] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** Which press is working, so only that button shows the spinner. */
+  const [working, setWorking] = useState<'unlock' | 'leave' | null>(null);
+  const busy = working !== null;
 
   const load = useCallback(async (): Promise<void> => {
     setState({ kind: 'loading' });
@@ -181,9 +183,10 @@ function PublisherCard({
   }, [refused, load]);
 
   const unlock = async (): Promise<void> => {
-    setBusy(true);
+    if (busy) return;
+    setWorking('unlock');
     const attempt = await members.unlock(sub);
-    setBusy(false);
+    setWorking(null);
     if (attempt.kind === 'ok') await load();
     else
       setState(
@@ -192,9 +195,10 @@ function PublisherCard({
   };
 
   const leave = async (): Promise<void> => {
-    setBusy(true);
+    if (busy) return;
+    setWorking('leave');
     const attempt = await members.leave(sub);
-    setBusy(false);
+    setWorking(null);
     if (attempt.kind === 'ok') onLeft();
     else if (attempt.kind === 'refused') setState({ kind: 'refused' });
     else setLeaveFailure(attempt.problem.sentence);
@@ -237,6 +241,7 @@ function PublisherCard({
         machines={machines}
         {...(installHost === undefined ? {} : { installHost })}
         busy={busy}
+        unlocking={working === 'unlock'}
         installed={installed}
         onUnlock={() => void unlock()}
         onAgain={() => void load()}
@@ -263,6 +268,8 @@ function PublisherCard({
                 <Button
                   type="button"
                   variant="danger"
+                  busy={working === 'leave'}
+                  busyLabel={WORKING}
                   disabled={busy}
                   onClick={() => void leave()}
                   data-publisher-leave-yes=""
@@ -310,8 +317,7 @@ function RenameForm({
   const id = useId();
   const [value, setValue] = useState(current);
   const [problem, setProblem] = useState<string | null>(null);
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const save = async (): Promise<void> => {
     const bad = nameProblem(value);
     if (bad !== null) {
       setProblem(bad);
@@ -319,8 +325,13 @@ function RenameForm({
     }
     setProblem((await onSave(value.trim())) ? null : NAME_NOT_SAVED);
   };
+  const { run, pending, spinner, error } = useBusyAction(save);
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    void run();
+  };
   return (
-    <form className="flex min-w-0 flex-col gap-xs" onSubmit={event => void submit(event)} data-publisher-rename-form="">
+    <form className="flex min-w-0 flex-col gap-xs" onSubmit={submit} data-publisher-rename-form="">
       <label htmlFor={id} className="text-meta font-semibold text-muted">
         {NAME_LABEL}
       </label>
@@ -332,16 +343,24 @@ function RenameForm({
         aria-invalid={problem !== null}
         data-publisher-rename-input=""
       />
-      {problem === null ? null : (
+      {problem === null && error === null ? null : (
         <p className="m-0 text-cell text-err" role="alert">
-          {problem}
+          {problem ?? error}
         </p>
       )}
       <div className="flex flex-wrap gap-xs">
-        <Button type="submit" variant="primary" size="sm" data-publisher-rename-save="">
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          busy={spinner}
+          busyLabel={WORKING}
+          disabled={pending}
+          data-publisher-rename-save=""
+        >
           {SAVE_NAME}
         </Button>
-        <Button type="button" size="sm" onClick={onCancel} data-publisher-rename-cancel="">
+        <Button type="button" size="sm" disabled={pending} onClick={onCancel} data-publisher-rename-cancel="">
           {CANCEL}
         </Button>
       </div>
@@ -356,6 +375,7 @@ function CardBody({
   machines,
   installHost,
   busy,
+  unlocking,
   installed,
   label,
   onUnlock,
@@ -370,6 +390,8 @@ function CardBody({
   readonly machines: readonly InstallMachine[];
   readonly installHost?: InstallHost;
   readonly busy: boolean;
+  /** The unlock press is the one working. */
+  readonly unlocking: boolean;
   readonly installed: InstalledFromPublisher;
   readonly label: string;
   readonly onUnlock: () => void;
@@ -391,8 +413,16 @@ function CardBody({
       return (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-shared-locked="">
           <p className="m-0 text-cell text-fg">{UNLOCK_NOTE}</p>
-          <Button type="button" variant="primary" disabled={busy} onClick={onUnlock} data-publisher-unlock="">
-            {busy ? WORKING : UNLOCK_BUTTON}
+          <Button
+            type="button"
+            variant="primary"
+            busy={unlocking}
+            busyLabel={WORKING}
+            disabled={busy}
+            onClick={onUnlock}
+            data-publisher-unlock=""
+          >
+            {UNLOCK_BUTTON}
           </Button>
         </div>
       );
@@ -524,18 +554,17 @@ function StoreItemRow({
   readonly onChanged: () => void;
 }) {
   const choose = useContext(ChooseInstallContext);
-  const [opening, setOpening] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [shown, setShown] = useState<OpenedSharedItem | null>(null);
   const open = async (): Promise<void> => {
-    setOpening(true);
     setFailure(null);
     const attempt = await members.openItem(sub, view, entry);
-    setOpening(false);
     if (attempt.kind === 'refused') onRefused();
     else if (attempt.kind === 'failed') setFailure(attempt.problem.sentence);
     else setShown(attempt.value);
   };
+  // One press at a time for the row and its Install button; a read that throws shows its words below.
+  const { run: openIt, pending: opening, spinner: openSpinner, error: openError } = useBusyAction(open);
   return (
     <>
       <div
@@ -546,11 +575,15 @@ function StoreItemRow({
           type="button"
           className="flex min-h-[44px] min-w-[8rem] flex-1 flex-col items-start justify-center gap-0.5 rounded-control text-left focus-visible:outline-focus focus-visible:outline-offset-focus"
           disabled={opening}
-          onClick={() => void open()}
+          aria-busy={opening ? true : undefined}
+          onClick={openIt}
           data-shared-item={entry.itemId}
         >
           <span className="break-words text-cell font-semibold text-fg">{title}</span>
-          <span className="break-words text-meta text-muted">{opening ? OPENING_ITEM : summary}</span>
+          <span className="flex items-center gap-xs break-words text-meta text-muted">
+            {openSpinner ? <Spinner size={14} /> : null}
+            {opening ? OPENING_ITEM : summary}
+          </span>
         </button>
         {installed !== undefined ? (
           <InstalledControls
@@ -573,8 +606,10 @@ function StoreItemRow({
                 type="button"
                 size="sm"
                 className="min-h-[44px] shrink-0"
+                busy={openSpinner}
+                busyLabel={OPENING_ITEM}
                 disabled={opening}
-                onClick={() => void open()}
+                onClick={() => void openIt()}
                 aria-label={` `}
                 data-shared-item-install=""
               >
@@ -584,7 +619,7 @@ function StoreItemRow({
           </>
         )}
       </div>
-      {failure === null ? null : <FailureLine sentence={failure} />}
+      {failure === null && openError === null ? null : <FailureLine sentence={failure ?? openError ?? ''} />}
       {shown === null ? null : (
         <SharedItemSheet
           shown={shown}

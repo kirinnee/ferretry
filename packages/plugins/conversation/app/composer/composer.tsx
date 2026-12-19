@@ -26,6 +26,7 @@ import {
   useReferenceSurface,
 } from '@ferretry/app';
 import {
+  Button,
   escapeCloses,
   ImageViewer,
   readInputModality,
@@ -39,11 +40,12 @@ import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { useOptionalConversationClient } from '../client.ts';
+import { useAppDraftNote } from './app-draft-note.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
 import { formatAttachmentSize } from './attachments.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
-import { isStatusPanel } from './composer-status-panels.ts';
+import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
 import { type ComposerAttachmentUploader, useComposerAttachments } from './composer-attachments.ts';
 import { ComposerAttachContext } from './composer-attach.tsx';
 import {
@@ -55,7 +57,7 @@ import {
 } from './composer-autocomplete.ts';
 import { ComposerLocationChip } from './composer-location-chip.tsx';
 import { ComposerAutocompletePopover } from './composer-autocomplete-popover.tsx';
-import { type ComposerHarness, createComposerAutocompleteProviders } from './composer-autocomplete-providers.ts';
+import { type ComposerHarnessFact, createComposerAutocompleteProviders } from './composer-autocomplete-providers.ts';
 import { useComposerDockLayout } from './composer-dock-layout.ts';
 import { ComposerFormatToolbar } from './composer-format-toolbar.tsx';
 import { useComposerHostWarmup } from './composer-host-warmup.ts';
@@ -80,7 +82,10 @@ import {
   reinsertTranscriptionText,
 } from './seam.ts';
 import type { WorkSearchPort } from '../search/work-search.ts';
+import { giveWordsBack, holdWords, recoverHeldWords, type SendEnd, startSend } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
+import { useSavedDraft } from './use-saved-draft.ts';
+import { useShownBox } from './use-shown-box.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
 import { type SharedDraftSendMark, sharedDraftTypingHint, useSharedDraft } from './use-shared-draft.ts';
@@ -105,10 +110,6 @@ interface SendFailure {
  * already be with the daemon, and a resend under a new id would apply it twice — the transcript's send
  * row settles that one, retrying under the original id only what it proves absent.
  */
-/** A message that could wait for the connection only in this tab's memory: not sent, and still in the box. */
-const UNSTORED_SEND_COPY =
-  'Not sent — this device could not keep the message until the connection is back. Your message is still here; send it again once you are connected.';
-
 const sendFailure = (cause: unknown): SendFailure => {
   const delivery = carrierDelivery(cause);
   if (delivery === 'unsent')
@@ -225,7 +226,7 @@ export interface ComposerProps {
    * The ferret's harness, read from the ferret itself: how a picked skill is invoked (`/name` on Claude, `$name` on
    * Codex) and which built-in commands the `/` menu offers. Absent, a menu offers what every harness accepts.
    */
-  readonly harness?: ComposerHarness;
+  readonly harness?: ComposerHarnessFact;
   /** The daemon's work search; absent on a machine that cannot search, which keeps both menus local-only. */
   readonly autocompleteWorkSearch?: WorkSearchPort;
   /** Project id to name for the cards that search finds. */
@@ -434,7 +435,7 @@ export function Composer({
   allowEmptySend = false,
   onFormSend,
   clearErrorOn,
-  placeholder = 'Message this ferret',
+  placeholder: placeholderProp,
   draftStore = documentDraftStore,
   draftSlot,
   account,
@@ -518,8 +519,11 @@ export function Composer({
   /** The session showing now — what a send finishing after a switch is checked against. */
   const scopeKeyNow = useRef(scopeKey);
   scopeKeyNow.current = scopeKey;
+  /** The words the last press took out of the box, until the box has emptied: a second press on them sends nothing. */
+  const sentFrom = useRef<string | null>(null);
   const [draftState, setDraftState] = useState(() => ({ key: scopeKey, text: draftStore.load(scope) }));
   const draft = draftState.key === scopeKey ? draftState.text : draftStore.load(scope);
+  if (sentFrom.current !== null && sentFrom.current !== draft) sentFrom.current = null;
   const setDraft = useCallback((text: string) => setDraftState({ key: daemonFerretKey(scope), text }), [scope]);
   const [sending, setSending] = useState(false);
   /** A press that ended a composition, waiting for the render that holds the word it read (`submit`). */
@@ -714,6 +718,8 @@ export function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
+  const appNote = useAppDraftNote(draft, setDraft);
+
   // Publish this composer as the quote target for its own (daemon, session).
   // Transcript quoting addresses a scope, never "whatever textarea is visible" —
   // two panes can belong to different daemons.
@@ -724,7 +730,7 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            replaceDraft: next => {
+            replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
               // with a command, so every programmatic draft delivery returns to
@@ -752,9 +758,9 @@ export function Composer({
               } catch {
                 // Intentionally ignored — see above.
               }
-            },
+            }),
           }),
-    [scope, setDraft, isDetached],
+    [scope, setDraft, isDetached, appNote.around],
   );
 
   useEffect(() => {
@@ -775,6 +781,12 @@ export function Composer({
     // A mode is a property of an editing session, not of the browser tab: the
     // reader who arrives at another session has not asked for normal mode there.
     setVim(initialVimState);
+  }, [draftStore, scope, setDraft]);
+
+  // Words a closed tab held while their copy on this device was not yet safe come back into the box, once.
+  useEffect(() => {
+    const recovered = recoverHeldWords(draftStore, scope);
+    if (recovered !== null) setDraft(recovered);
   }, [draftStore, scope, setDraft]);
 
   // Turning the preference off must not leave a reader stranded in a mode whose
@@ -803,6 +815,7 @@ export function Composer({
   // Words put back from the transcription log land at the end of THIS composer's draft, when it is the visible one.
   const draftNow = useRef(draft);
   draftNow.current = draft;
+  useShownBox(scope, draftNow, setDraft);
   useEffect(() => {
     const onReinsert = (event: Event): void => {
       const element = elementRef.current;
@@ -839,10 +852,7 @@ export function Composer({
     onRestored?.();
   }, [restore, draftStore, scope, setDraft, onRestored]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => draftStore.save(scope, draft), 400);
-    return () => clearTimeout(timer);
-  }, [draft, draftStore, scope]);
+  useSavedDraft(draftStore, scope, draft);
 
   // Every device's files, not only this one's: a send names what every screen shows.
   const attachmentIds = sharedItems.attachmentIds;
@@ -860,30 +870,16 @@ export function Composer({
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
         !disabled &&
         !sending));
+  // `interrupt` (⌘/Ctrl+⇧+↵) is the ONLY way a send asks for `now` (it presses Escape on the agent's pane); never derived from the page's guess.
   /**
-   * `interrupt` is the ONLY way a send asks the daemon for `now`, and only the explicit ⌘/Ctrl+⇧+↵
-   * reaches it. `now` makes the daemon press Escape on the agent's pane, which stops a turn — so it
-   * is never derived from what this page THINKS the agent is doing: a stale idle reading would
-   * otherwise interrupt real work. Every ordinary send (Enter, the ↑ button, any send-key mode) is
-   * queued behind a running turn instead.
+   * The words of a send leave the box as soon as the press is taken (see `holdWords` for the copy kept meanwhile). The
+   * composer may show ANOTHER session by then: only the sent session's saved draft is let go. Otherwise exactly the sent
+   * words leave the draft — on every device — and anything typed since stays.
    */
-  /** Everything a message that reached the agent leaves behind in this composer, cleared. */
-  /**
-   * A send went. It may finish long after the press, and the composer may be showing ANOTHER session by
-   * then: that session's text, files and place are not this send's to empty, so only the sent session's
-   * saved draft is let go. Otherwise exactly the sent words leave the draft — on every device — and anything
-   * typed since, here or elsewhere, stays.
-   */
-  const finishSent = (
-    mark: SharedDraftSendMark,
-    sentScope: DaemonFerretScope,
-    sent: ComposerSent,
-    requestId?: string,
-  ): void => {
+  const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
     const left = shared.sent(mark, requestId);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
       draftStore.clear(sentScope);
-      onSent?.(sent);
       return;
     }
     setRecalled(false);
@@ -896,11 +892,10 @@ export function Composer({
     // The next message starts as text, not as commands.
     setVim(initialVimState);
     if (left === '') draftStore.clear(sentScope);
-    onSent?.(sent);
   };
 
   const submit = async (interrupt = false) => {
-    if (!canSubmit || submitLock.current) return;
+    if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
@@ -922,88 +917,64 @@ export function Composer({
     // What this press sends, remembered against everything typed before it lands.
     const mark = shared.markSend();
     const sentScope = scope;
-    setSending(true);
     setError(null);
     setOccupied(null);
     setUnconfirmed(null);
-    try {
-      const typed = draft.trim();
-      // The block is plain text in the message: that is how an agent receives it, and how the sent
-      // message redraws it as a chip.
-      const message = isDetached
-        ? typed
-        : location?.kind === 'ready'
-          ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
-          : typed || 'See the attached files.';
-      // The clear the send carries, once this device's last keystroke is answered — a second at most, and
-      // nothing at all (the send still goes) if it is not.
-      const clear = shared.sendClear(mark);
-      const sharedDraft = clear instanceof Promise ? await clear : clear;
-      const input = {
+    const typed = draft.trim();
+    // The location block is plain text in the message: how an agent receives it, and how the sent row redraws it as a chip.
+    const message = isDetached
+      ? typed
+      : location?.kind === 'ready'
+        ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
+        : typed || 'See the attached files.';
+    const started = startSend(
+      { outbox, api, daemonId: daemon.daemonId, ferretId },
+      {
         message,
-        ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
-        now: interrupt,
-        // The send itself takes its words out of the shared draft once it lands, composer or not.
-        ...(sharedDraft === undefined ? {} : { sharedDraft }),
-      };
-      let sent: { readonly disposition?: unknown } | undefined;
-      let requestId: string | undefined;
-      if (outbox === null) {
-        sent = await api.send(ferretId, input);
-      } else {
-        // Saved on this device first; the machine hears of it second. Offline, it stays and goes later.
-        const { entry, outcome, stored } = await outbox.submit(
-          {
-            daemonId: daemon.daemonId,
-            ferretId,
-            message,
-            attachmentIds: input.attachmentIds ?? [],
-            // Files that waited for the connection: the outbox uploads them before it sends.
-            files: attachments.deferred.map(entry => ({
-              name: entry.file.name,
-              type: entry.file.type,
-              blob: entry.file,
-            })),
-            now: interrupt,
-            // The "re" chips, kept with the message so a later attempt is still about the same item.
-            references: referencesOf(api),
-            ...(sharedDraft === undefined ? {} : { sharedDraft }),
-          },
-          { send: (target, body, requestId) => api.send(target, body, requestId) },
-        );
-        if (outcome.kind === 'refused') {
-          await outbox.cancel(entry.id);
-          throw outcome.error;
-        }
-        // Waiting for the connection, and this device could not store it: it would live only in this tab.
-        // Emptying the draft now — on every device, since it is shared — would leave the words nowhere
-        // that survives the tab, so the message is taken back and the draft kept as it is.
-        if (outcome.kind === 'waiting' && !stored) {
-          await outbox.cancel(entry.id);
-          throw new Error(UNSTORED_SEND_COPY);
-        }
-        sent = outcome.kind === 'sent' ? (outcome.result as typeof sent) : undefined;
-        requestId = entry.id;
+        attachmentIds,
+        // Files that waited for the connection: the outbox uploads them before it sends.
+        files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
+        interrupt,
+        references: referencesOf(api),
+        // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
+        // at all (the send still goes) if it is not. The row is on screen before it is known.
+        clear: shared.sendClear(mark),
+      },
+    );
+    const instant = started.requestId !== undefined;
+    const finish = (end: SendEnd): void => {
+      if (end.ok) {
+        // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
+        lastQueued.current = isQueuedDisposition(end.disposition) ? { key: scopeKey, text: message } : null;
+        if (!instant) emptyBox(mark, sentScope, end.requestId);
+        onSent?.({ words: typed, sendId: end.sendId, disposition: end.disposition });
+        return;
       }
-      // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
-      lastQueued.current = isQueuedDisposition(sent?.disposition) ? { key: scopeKey, text: message } : null;
-      const disposition = typeof sent?.disposition === 'string' ? sent.disposition : undefined;
-      const sendId =
-        requestId ??
-        (typeof (sent as { sendId?: unknown } | undefined)?.sendId === 'string'
-          ? (sent as { sendId: string }).sendId
-          : undefined);
-      finishSent(mark, sentScope, { words: typed, sendId, disposition }, requestId);
-    } catch (cause) {
       shared.abandonSend(mark);
       onSendFailed?.();
-      const held = occupiedDraftOf(cause);
-      const typed = unconfirmedSendOf(cause);
+      // The words go back in front of whatever was typed since: into the box on screen for that scope, else the saved draft.
+      if (instant) giveWordsBack(draftStore, sentScope, typed);
+      const held = occupiedDraftOf(end.cause);
+      const unconfirmedId = unconfirmedSendOf(end.cause);
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the
       // notice's taps — or an edit — start from what they wrote.
-      if (typed !== undefined) setUnconfirmed({ sendId: typed, busy: false });
-      else if (held === undefined) setError(sendFailure(cause));
+      if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
+      else if (held === undefined) setError(sendFailure(end.cause));
       else setOccupied({ draft: held, busy: false });
+    };
+    if (instant) {
+      // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
+      // second press on the same words is no second message.
+      sentFrom.current = draft;
+      const finished = started.end.then(finish);
+      holdWords(draftStore, sentScope, draft, { ...started, finished });
+      emptyBox(mark, sentScope, started.requestId);
+      submitLock.current = false;
+      return;
+    }
+    setSending(true);
+    try {
+      finish(await started.end);
     } finally {
       submitLock.current = false;
       setSending(false);
@@ -1078,7 +1049,8 @@ export function Composer({
       else await api.retrySend?.(ferretId, pending.sendId, true);
       lastQueued.current = null;
       setUnconfirmed(null);
-      finishSent(mark, sentScope, { words: draft.trim(), sendId: pending.sendId, disposition: 'delivered' });
+      emptyBox(mark, sentScope);
+      onSent?.({ words: draft.trim(), sendId: pending.sendId, disposition: 'delivered' });
     } catch (cause) {
       shared.abandonSend(mark);
       const again = unconfirmedSendOf(cause) !== undefined;
@@ -1346,10 +1318,10 @@ export function Composer({
       : [],
   );
   const viewerAt = viewing === null ? -1 : viewerImages.findIndex(image => image.key === viewing);
-
   const modifierLabel = shortcutModifier();
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
   const sendLabel = sending ? 'Sending…' : (detached?.sendLabel ?? 'Send');
+  const placeholder = placeholderProp ?? (busy ? 'Add to the queue' : 'Message this ferret');
   const sendTitle = busy
     ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
     : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
@@ -1424,12 +1396,14 @@ export function Composer({
       </ComposerAttachContext.Provider>
     </ComposerDraftProvider>
   );
-  // ONE SLOT, TWO PLACES: controls in the row, readouts on the status line (composer-status-panels.ts).
-  const tools = slotted ? placeTools(panel => !isStatusPanel(panel)) : attachButton;
+  // ONE SLOT, THREE PLACES: controls at the start of the row, Talk beside Send, readouts on the status line (composer-status-panels.ts).
+  const tools = slotted ? placeTools(panel => !isStatusPanel(panel) && !isEndPanel(panel)) : attachButton;
+  const endTools = slotted ? placeTools(isEndPanel) : null;
   const statusTools = slotted ? placeTools(isStatusPanel) : null;
 
   return (
     <form
+      aria-busy={sending ? true : undefined}
       className="fy-composer"
       data-composer-dropping={dropping ? '' : undefined}
       data-composer-empty={draft.trim() === '' ? '' : undefined}
@@ -1458,6 +1432,7 @@ export function Composer({
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
         Message
       </label>
+      {appNote.element}
       {typingHint === null ? null : (
         <p className="fy-composer-presence" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />
@@ -1629,11 +1604,13 @@ export function Composer({
             surface={autocomplete}
           />
         </div>
-        {/* The controls after the field: inline in the row on a desktop (`display: contents`), on a phone
-            Interrupt & send's slot then Send — side by side while empty, stacked with a draft. */}
+        {/* Interrupt & send, then Send: inline on desktop, docked on a phone. */}
         <div className="fy-composer-dock" data-composer-dock="">
+          {endTools}
           {busy ? (
-            <button
+            <Button
+              busy={sending}
+              icon={<Zap aria-hidden="true" size={17} strokeWidth={2.25} />}
               aria-label="Interrupt & send"
               className="fy-composer-interrupt"
               data-composer-interrupt=""
@@ -1641,15 +1618,13 @@ export function Composer({
               onClick={() => void submit(true)}
               title={interruptTitle}
               type="button"
-            >
-              <Zap aria-hidden="true" size={17} strokeWidth={2.25} />
-            </button>
+            ></Button>
           ) : compact ? (
-            // Interrupt & send's place, held empty while there is no turn to interrupt, so Send never
-            // moves and the field never resizes as the agent starts and stops.
+            // Hold the interrupt slot while idle so Send stays in place.
             <span aria-hidden="true" className="fy-composer-slot" data-composer-interrupt-slot="" />
           ) : null}
           <button
+            aria-busy={sending ? true : undefined}
             aria-label={sendLabel}
             className="fy-composer-send"
             data-composer-send=""

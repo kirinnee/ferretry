@@ -1,0 +1,398 @@
+{
+  "clean": {
+    "boardReads": {
+      "kind": "count",
+      "values": [1, 1, 1, 1, 1],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [954.0682009999982, 935.7852249999996, 974.6925740000006, 951.2895879999996, 941.8206110000028],
+      "failures": []
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [13484, 13484, 53849, 53849, 13484],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [939, 939, 1416, 1416, 939],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [977875, 977875, 977875, 977875, 977875],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [5034, 5034, 5034, 5034, 5034],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [13484, 13484, 53849, 53849, 13484],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [939, 939, 1416, 1416, 939],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [977875, 977875, 977875, 977875, 977875],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [5034, 5034, 5034, 5034, 5034],
+      "failures": []
+    },
+    "openDue": {
+      "kind": "ms",
+      "values": [998.0601150000002, 934.8522599999997, 971.2208649999957, 943.762831, 964.3938539999945],
+      "failures": []
+    },
+    "offlineShell": {
+      "kind": "ms",
+      "values": [652.5520709999837, 631.1924980000185, 628.0350219999964, 653.0203040000051, 652.9151879999845],
+      "failures": []
+    },
+    "openOffline": {
+      "kind": "ms",
+      "values": [2559.4550839999865, 2537.666624000005, 2534.1798949999793, 2560.352060999983, 2559.884900999983],
+      "failures": []
+    },
+    "answerBeforeApplied": {
+      "kind": "text",
+      "values": ["applied 1×", "applied 1×", "applied 1×", "applied 1×", "applied 1×"],
+      "failures": []
+    },
+    "answerBeforeUI": {
+      "kind": "text",
+      "values": [
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered"
+      ],
+      "failures": []
+    },
+    "answerBeforeSettle": {
+      "kind": "ms",
+      "values": [3039.5189430000028, 514.1453869999968, 3027.479359000019, 2532.3515289999777, 2523.0067260000505],
+      "failures": []
+    },
+    "answerAfterApplied": {
+      "kind": "text",
+      "values": ["applied 1×", "applied 1×", "applied 1×", "applied 1×", "applied 1×"],
+      "failures": []
+    },
+    "answerAfterUI": {
+      "kind": "text",
+      "values": [
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question still open in the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change | Notifications are off for ip-\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question still open in the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change | Notifications are off for ip-\"; delivery marker queued; Retry never offered"
+      ],
+      "failures": []
+    },
+    "reconnectSession": {
+      "kind": "ms",
+      "values": [2058.8359259999124, 1330.1579400000628, 2151.018352000043, 1612.1837349999696, 2433.1287790000206],
+      "failures": []
+    },
+    "reconnectToLive": {
+      "kind": "ms",
+      "values": [2354.980628999998, 1608.5634710000595, 2360.576028999989, 1859.0226389999734, 2608.8117019999772],
+      "failures": []
+    },
+    "falseDrops4408": {
+      "kind": "count",
+      "values": [0],
+      "failures": []
+    },
+    "quietDrops": {
+      "kind": "text",
+      "values": ["no drops"],
+      "failures": []
+    },
+    "voicePath": {
+      "kind": "text",
+      "values": [],
+      "failures": [
+        "not measurable by this rig: Voice-mode button absent for a stopped ferret in the sandbox (the rig has no running ferret)"
+      ]
+    }
+  },
+  "A": {
+    "boardReads": {
+      "kind": "count",
+      "values": [1, 1, 0, 1, 1],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [43196.565170000074, 41128.96841199999, 127029.47850800003, 40989.917070999974, 34596.25075299991],
+      "failures": []
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53849, 53849, 53849, 53849, 53849],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [656057, 497286, 1967920, 495746, 493014],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [5220, 5355, 18113, 4562, 4729],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53849, 53849, 53849, 53849, 53849],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [1458323, 1458529, 1968624, 496686, 497053],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [5220, 5355, 18113, 4790, 4957],
+      "failures": []
+    },
+    "openDue": {
+      "kind": "ms",
+      "values": [34576.4678199999, 72902.58649299992, 39938.924275000114, 34478.904953000136, 36176.740550999995],
+      "failures": []
+    },
+    "offlineShell": {
+      "kind": "ms",
+      "values": [616.4293370000087, 617.7060869999696, 615.3883690000512, 601.2268540000077, 585.1361289999913],
+      "failures": []
+    },
+    "openOffline": {
+      "kind": "ms",
+      "values": [2523.0841500000097, 2524.3789570000954, 2521.4907550001517, 2507.883329000091, 2490.6189429999795],
+      "failures": []
+    },
+    "answerBeforeApplied": {
+      "kind": "text",
+      "values": ["applied 1×", "applied 1×", "applied 1×", "applied 1×", "applied 1×"],
+      "failures": []
+    },
+    "answerBeforeUI": {
+      "kind": "text",
+      "values": [
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question still open in the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change\"; delivery marker queued; Retry never offered",
+        "question gone from the list; screen said \"Slow connection: saving data. Text first, voice on this phone.Change | Notifications are off for ip-\"; delivery marker queued; Retry never offered"
+      ],
+      "failures": []
+    },
+    "answerBeforeSettle": {
+      "kind": "ms",
+      "values": [15111.387791999849, 44819.20581700001, 4538.621036000084, 16119.077380000148, 10096.606623999774],
+      "failures": []
+    },
+    "answerAfterApplied": {
+      "kind": "text",
+      "values": ["applied 0×", "applied 0×", "applied 0×", "applied 0×", "applied 0×"],
+      "failures": [
+        "run stopped: the answer never reached the daemon in 120 s",
+        "run stopped: the answer never reached the daemon in 120 s",
+        "run stopped: the answer never reached the daemon in 120 s",
+        "run stopped: the answer never reached the daemon in 120 s",
+        "run stopped: the answer never reached the daemon in 120 s"
+      ]
+    },
+    "reconnectSession": {
+      "kind": "ms",
+      "values": [1640.9519130000845, 6733.150422000326, 1641.1903570001014, 8440.958062000107, 1641.322503999807],
+      "failures": []
+    },
+    "reconnectToLive": {
+      "kind": "ms",
+      "values": [58882.63309499994, 68923.9415620002, 40462.32814900018, 44016.99576999992, 35921.15752799995],
+      "failures": []
+    },
+    "falseDrops4408": {
+      "kind": "count",
+      "values": [0],
+      "failures": []
+    },
+    "quietDrops": {
+      "kind": "text",
+      "values": ["1006 requests"],
+      "failures": []
+    },
+    "voicePath": {
+      "kind": "text",
+      "values": [],
+      "failures": [
+        "not measurable by this rig: Voice-mode button absent for a stopped ferret in the sandbox (the rig has no running ferret)"
+      ]
+    }
+  },
+  "B": {
+    "boardReads": {
+      "kind": "count",
+      "values": [0, 0, 0, 0, 0],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [52904, 53849, 52904, 53849, 53849],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [0, 0, 0, 0, 0],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [55608, 55584, 53268, 50952, 57321],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53849, 53849, 53849, 53849, 53849],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [14460, 10752, 12432, 13104, 20160],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [55005, 56163, 52689, 50952, 57900],
+      "failures": []
+    },
+    "openDue": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "offlineShell": {
+      "kind": "ms",
+      "values": [569.9705259986222, 591.7187709994614, 625.707020001486, 583.2018100004643, 576.920761000365],
+      "failures": []
+    },
+    "openOffline": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")"
+      ]
+    },
+    "answerBeforeSettle": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "answerAfterApplied": {
+      "kind": "text",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "reconnectToLive": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (waitForFunction: Target page, context or browser has been closed; page said: \"the page could not be read\")"
+      ]
+    },
+    "reconnectSession": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (waitForFunction: Target page, context or browser has been closed; page said: \"the page could not be read\")"
+      ]
+    },
+    "reconnectError": {
+      "kind": "text",
+      "values": [],
+      "failures": ["newPage: Target page, context or browser has been closed"]
+    },
+    "voiceError": {
+      "kind": "text",
+      "values": [],
+      "failures": ["newPage: Target page, context or browser has been closed"]
+    }
+  }
+}

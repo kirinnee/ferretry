@@ -1,10 +1,10 @@
-import { type AskSourceSpec, type AsksApi, EntryIdSchema } from '@ferretry/core-asks/contract';
+import { type AsksApiV2, type AskSourceV2 } from '@ferretry/core-asks/contract/v2';
 import type { GateApi } from '@ferretry/core-gate/contract';
 import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import type { HookInvoker, ToolHandler } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import {
-  InputAskRefSchema,
+  InputAnswersCursorFile,
   InputPhoneApprovals,
   InputSavedLogins,
   InputSecureCopies,
@@ -18,7 +18,8 @@ import {
   SECURE_COPY_KEY,
   type SecureCopyProvider,
 } from '../contract/index.ts';
-import { INPUT_ASK_SOURCE, InputAgentNotifierAdapter, InputAsksAdapter } from './adapters/inputs/asks.ts';
+import { InputAnswerFeed } from './adapters/inputs/answer-feed.ts';
+import { InputAgentNotifierAdapter, InputAsksAdapter, openInputCard } from './adapters/inputs/asks.ts';
 import { InputGateAudit } from './adapters/inputs/audit.ts';
 import { PhoneApprovalReach } from './adapters/inputs/phone-reach.ts';
 import { SignInGrantsThroughHook } from './adapters/inputs/grants.ts';
@@ -33,9 +34,9 @@ import { MachineScripts } from './lib/inputs/machine-scripts.ts';
 import type { EphemeralValues } from './lib/inputs/ephemeral-values.ts';
 import { type LoginFactSink, LoginObserver } from './lib/inputs/login-observer.ts';
 import type { InputChoicePort, InputLoginPort, InputPasteRules, InputSealedPort } from './lib/inputs/ports.ts';
-import type { QuarantineRegistry } from './lib/inputs/quarantine.ts';
 import { type SecretStoreDirectory, SecretStoreTarget } from './lib/inputs/secret-store-target.ts';
 import { InputRequestService } from './lib/inputs/service.ts';
+import type { AgendaId } from './lib/inputs/wire.ts';
 import { INPUT_REQUEST_SWEEP_MS } from './lib/inputs/sweep.ts';
 import { InputTargetRouter } from './lib/inputs/target-router.ts';
 import { TypedIdentities } from './lib/inputs/typed-identities.ts';
@@ -56,8 +57,6 @@ import { inputTools } from './lib/runtime/tools/input-wait.ts';
 export interface InputsDeps {
   /** The redaction window: the one retained copy of a typed value (I9), shared with the output redactor. */
   readonly values: EphemeralValues;
-  /** The live holds (`InputHolds`): the same registry the kernel-bound hold decision reads. */
-  readonly quarantine: QuarantineRegistry;
   /** Masks every known secret in a line before the card shows it. */
   readonly redact: (text: string) => Promise<string>;
   /** Where a paste "as the secret NAME" is kept; absent: such a paste is unsupported. */
@@ -90,6 +89,8 @@ export interface Inputs {
   readonly phoneReach: PhoneApprovalReach;
   /** Where page scripts ran across the machine (`VaultApi.scriptRunning` / `scriptedOn`, I98). */
   readonly scripts: MachineScripts;
+  /** What Browsers reported of a page, handed to the saved-logins provider if one is bound (`VaultApi.pageNoticed`). */
+  readonly noticed: (report: unknown) => Promise<void>;
   /**
    * What the owner approved in advance (Accounts', through `input.saved`): told of every script Browsers runs, so no
    * standing rule fills while one runs and every rule pinned where one ran is stopped.
@@ -101,21 +102,25 @@ export interface Inputs {
   readonly tools: { readonly input_wait: ToolHandler };
   /** The kernel-bound `InputHolds` Vault provides as `inputHolds`. */
   readonly holds: BoundInputHolds;
-  /** Vault's `ask.sources` provider for the key `input`: the input card's ref and title. */
-  readonly askSource: AskSourceSpec;
+  /** Reads the owner's dismissals of an input card, from a durable cursor: at boot and on every wake-up from Asks. Never throws. */
+  readonly drainAnswers: () => Promise<void>;
 }
 
-/** The input card as Asks knows the source: the request it presents, answered on the input form, never as an ask. */
-const INPUT_ASK_SOURCE_SPEC: AskSourceSpec = {
-  schema: InputAskRefSchema,
-  title: 'Input request {request}',
-  form: false,
-};
+/**
+ * Vault's `apply` for its own input cards: it REFUSES EVERY ANSWER. The value of an input is typed on its own form and
+ * never travels as an ask answer, so no one (owner, lead or plugin) can answer a card through the generic path and have the
+ * ask marked answered with nothing typed. The owner's dismissal is not an answer to refuse: Asks does not run `apply` for
+ * it, and Vault reads it from the answers feed (`InputAnswerFeed`).
+ */
+const INPUT_CARD_REFUSAL =
+  'An input is answered in its own form: open the input and type the value there. It is never sent as an answer.';
+const refuseAnswer = async (): Promise<{ readonly refused: string }> => ({ refused: INPUT_CARD_REFUSAL });
+const INPUT_SOURCE: AskSourceV2 = { apply: refuseAnswer };
 
 /** The part of `build(ctx)` the input bridge reads. */
 export interface InputsContext {
   readonly kernel: Pick<KernelPorts, 'clock' | 'state' | 'jobs' | 'identity' | 'log'>;
-  readonly needs: { readonly asks: AsksApi; readonly gate: Pick<GateApi, 'audit'> };
+  readonly needs: { readonly asks: AsksApiV2; readonly gate: Pick<GateApi, 'audit'> };
   readonly hooks: Pick<HookInvoker, 'provider'>;
 }
 
@@ -130,15 +135,9 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     const found = ctx.hooks.provider(InputPhoneApprovals, PHONE_APPROVAL_KEY);
     return found === 'unavailable' ? undefined : found;
   };
-  const cardOf = async (requestId: string) => {
-    const [open] = await ctx.needs.asks.open({
-      source: INPUT_ASK_SOURCE,
-      entry: EntryIdSchema.parse(requestId),
-      state: 'open',
-    });
-    return open?.id as string | undefined;
-  };
-  const journal = new InputStateJournal(state, cardOf, () => clock.now());
+  ctx.needs.asks.registerSource(INPUT_SOURCE);
+  const cardOf = async (requestId: string) => (await openInputCard(ctx.needs.asks, requestId)) as string | undefined;
+  const journal = new InputStateJournal(state, cardOf);
   // Who a page is signing in, as the ferret typed it: plain text it held already, for the owner's card only.
   const identities = new TypedIdentities(() => clock.nowMs());
   // Secure copies and the owner's paste rules are Accounts', provided as `input.secure-copy`: looked up on every call, so an
@@ -182,7 +181,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     new ScriptRecordOnState(state),
     sentence => log.warn(sentence),
   );
-  const acts = new HeardActs(observer, () => [...service.openSessions(), ...deps.quarantine.sessions()]);
+  const acts = new HeardActs(observer, () => service.openSessions());
   const service: InputRequestService = new InputRequestService({
     observer: acts.view(observer),
     scripts,
@@ -206,7 +205,6 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       all: async () => [...new Set(await ferretsWithRequests(state))],
     },
     values: deps.values,
-    quarantine: deps.quarantine,
     redact: deps.redact,
     ...(accounts.logins === undefined ? {} : { logins: accounts.logins }),
     ...(accounts.choice === undefined ? {} : { choice: accounts.choice }),
@@ -216,6 +214,24 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     // A terminal's saved-login key names this machine (`program@host`): today's `hostname()`, the kernel's daemon name.
     hostName: deps.hostName ?? ctx.kernel.identity.daemonName,
   });
+  // The owner's dismissals of an input card, read from a durable cursor. Drained in a job and on a wake-up, NEVER in
+  // `build()`: a dismissal committed while Vault was off is owed, and it ends the request the card was for.
+  const answerFeed = new InputAnswerFeed(
+    ctx.needs.asks,
+    {
+      read: async () => {
+        const read = await state.read(InputAnswersCursorFile);
+        if (!read.ok) throw new Error('the input answers cursor is unreadable');
+        return read.value?.cursor;
+      },
+      write: async cursor => void (await state.write(InputAnswersCursorFile, { format: 1, cursor })),
+    },
+    async (ferret, ask) => await service.cardDismissed(ferret, ask as AgendaId),
+  );
+  const drainAnswers = async (): Promise<void> =>
+    await answerFeed
+      .drain()
+      .catch(error => log.warn(`vault could not read the owner's input answers: ${String(error)}`));
   // Every hold comes back before any request does (I82); then the sweep runs on its own interval.
   jobs.add({
     id: 'inputs-restore',
@@ -223,17 +239,27 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     run: async () => {
       await scripts.load();
       await service.restore();
+      await drainAnswers();
     },
   });
   jobs.add({
     id: 'inputs-sweep',
     schedule: { every: milliseconds(INPUT_REQUEST_SWEEP_MS) },
     after: ['inputs-restore'],
-    run: async () => await service.sweep(),
+    run: async () => {
+      await service.sweep();
+      // A dismissal whose wake-up was missed, or whose pass failed, is picked up on the next sweep.
+      await drainAnswers();
+    },
   });
   return {
     service,
     identities,
+    // What Browsers reported of a page, handed to the saved-logins provider if one is bound; a refusal drops the report only.
+    noticed: async (report: unknown): Promise<void> =>
+      await (typeof report === 'object' && report !== null && 'kind' in report ? undefined : savedLogins())
+        ?.noticed?.(report)
+        .catch(() => undefined),
     observer,
     scripts,
     grants: accounts.grants,
@@ -241,8 +267,8 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     tools: inputTools(service, phone),
     phone,
     phoneReach: new PhoneApprovalReach(provider, observer, phone),
-    holds: new InputHoldsOverService(service, deps.quarantine, () => clock.nowMs(), acts),
-    askSource: INPUT_ASK_SOURCE_SPEC,
+    holds: new InputHoldsOverService(service, acts),
+    drainAnswers,
   };
 }
 

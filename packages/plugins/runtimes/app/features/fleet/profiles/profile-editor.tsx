@@ -25,10 +25,11 @@ import {
 import { FileCode2, Plus, X } from 'lucide-react';
 import { type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { LiveRuntimesClient, RuntimesClient } from '../../../lib/client.ts';
+import { UnsavedHint } from '@ferretry/app';
 import { Button } from '../../../ui.ts';
 import type { AccountCatalog } from '../components/account-catalog.ts';
 import { CatalogNote, ComponentBadges, Hint } from '../components/catalog-ui.tsx';
-import { type CatalogHarness, counted, HARNESS_NAMES } from '../components/component-model.ts';
+import { type CatalogHarness, counted } from '../components/component-model.ts';
 import { ChangeApplyPanel, useAccountChanges } from '../shell/apply-change-panel.tsx';
 import { ContentsList, ResolvedTable } from './profile-contents.tsx';
 import { AddPicker, type LibraryFilter, LibraryPanel, NO_FILTER } from './profile-library.tsx';
@@ -50,6 +51,7 @@ import {
   sameContents,
   scopeWord,
 } from './profile-model.ts';
+import { harnessName } from '../../../../contract/harness-words.ts';
 
 /** What a file editor is handed: the file's path under `config/`, and how to tell the editor it closed or saved. */
 export interface FileEditorProps {
@@ -311,7 +313,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
         />
         <span className="text-muted">
           derived from the contents
-          {harness === undefined ? '' : ` · for a ${HARNESS_NAMES[harness]} login`}
+          {harness === undefined ? '' : ` · for a ${harnessName(harness)} login`}
         </span>
       </p>
       {refusal === null ? null : (
@@ -456,6 +458,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
         }
         onSubmit={save}
       >
+        <UnsavedHint dirty={profile !== undefined && dirty} />
         {profile !== undefined && dirty ? (
           <Button
             type="button"
@@ -472,9 +475,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
         ) : null}
         {props.children}
       </ChangeApplyPanel>
-      {profile !== undefined && dirty ? (
-        <Hint>Unsaved: new sessions keep the saved contents until you save.</Hint>
-      ) : null}
+      {profile !== undefined && dirty ? <Hint>New sessions keep the saved contents until you save.</Hint> : null}
       {filePath === undefined ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-2" data-profile-file="">
           {props.renderFileEditor === undefined ? null : (

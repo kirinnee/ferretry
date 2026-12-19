@@ -5,6 +5,7 @@ import { parseReleaseHeaders } from '../../../src/release/headers.ts';
 import {
   type KeeperState,
   RELEASE_CACHE_PREFIX,
+  RELEASE_RECENT_CHECK_MS,
   ReleaseKeeper,
   type ReleaseCaches,
   type ReleaseNetwork,
@@ -13,6 +14,7 @@ import {
   answerReleaseRequest,
   parseReleaseReply,
   parseReleaseRequest,
+  settleWithin,
 } from '../../../src/release/keeper.ts';
 import { RELEASE_MANIFEST_FILE, RELEASE_SIGNATURE_FILE, RELEASE_WORKER_FILE } from '../../../src/release/manifest.ts';
 import { type BuiltRelease, type ReleaseSigner, buildRelease, bytesOf, releaseSigner } from '../../support/release.ts';
@@ -85,6 +87,7 @@ const keeperFor = (
     caches?: ReturnType<typeof memoryCaches>;
     state?: ReturnType<typeof memoryState>;
     allowUnsigned?: boolean;
+    now?: () => number;
   } = {},
 ) => {
   const caches = options.caches ?? memoryCaches();
@@ -97,6 +100,7 @@ const keeperFor = (
     allowUnsigned: options.allowUnsigned ?? false,
     rewrites: [{ from: '/app/*', to: '/app/' }],
     headers: HEADERS,
+    ...(options.now === undefined ? {} : { now: options.now }),
   });
   return { subject, caches, state };
 };
@@ -125,7 +129,9 @@ describe('ReleaseKeeper.update', () => {
       previous: null,
       endorsements: [],
       lastOutcome: { status: 'updated' },
+      checkedAt: state.current()?.checkedAt,
     });
+    should(typeof state.current()?.checkedAt).equal('number');
     const cached = caches.caches.get(cacheOf(release));
     should([...(cached?.keys() ?? [])].sort()).eql(Object.keys(release.files).sort());
   });
@@ -274,7 +280,13 @@ describe('ReleaseKeeper.update', () => {
     should(answer).be.null();
     should(outcome).be.null();
     should(checked).eql({ status: 'refused', refusal: 'unknown-key', hadRelease: false });
-    should(state.current()).eql({ active: null, previous: null, endorsements: [], lastOutcome: checked });
+    should(state.current()).eql({
+      active: null,
+      previous: null,
+      endorsements: [],
+      lastOutcome: checked,
+      checkedAt: state.current()?.checkedAt,
+    });
   });
 
   it.each([
@@ -372,6 +384,47 @@ describe('ReleaseKeeper.update', () => {
 
     // Assert
     should(await subject.update()).eql({ status: 'current' });
+  });
+});
+
+describe('ReleaseKeeper.checkIsDue', () => {
+  const NOW = 1_000_000_000_000;
+  const dueWith = async (stored: unknown): Promise<boolean> => {
+    const signer = await releaseSigner();
+    const { subject } = keeperFor(signer, site(null).network, { state: memoryState(stored), now: () => NOW });
+    return await subject.checkIsDue();
+  };
+
+  it.each([
+    ['no record', null],
+    ['no stamp', { active: null }],
+    ['a stamp that is not a number', { checkedAt: 'now' }],
+    ['a stamp older than the window', { checkedAt: NOW - RELEASE_RECENT_CHECK_MS }],
+    ['a stamp from the future, which only a page could have written', { checkedAt: NOW + 1 }],
+  ])('is due with %s', async (_name, stored) => {
+    should(await dueWith(stored)).be.true();
+  });
+
+  it('is not due when the site answered a check inside the window', async () => {
+    should(await dueWith({ checkedAt: NOW - RELEASE_RECENT_CHECK_MS + 1 })).be.false();
+  });
+
+  it('stamps the time when the site answers, and not when it is unreachable', async () => {
+    // Arrange
+    const signer = await releaseSigner();
+    const release = await buildRelease(signer, { sequence: 4 });
+    const served = site(release);
+    const { subject, state } = keeperFor(signer, served.network, { now: () => NOW });
+
+    // Act / Assert
+    should(await subject.checkIsDue()).be.true();
+    await subject.update();
+    should(state.current()?.checkedAt).equal(NOW);
+    should(await subject.checkIsDue()).be.false();
+
+    const other = keeperFor(signer, site(null).network, { now: () => NOW });
+    await other.subject.update();
+    should(other.state.current()?.checkedAt).equal(null);
   });
 });
 
@@ -673,7 +726,7 @@ describe('the page ↔ worker messages', () => {
  * for rather than by every installed copy of the app, and it is never kept in the release cache.
  */
 describe('a deferred file', () => {
-  const RUNTIME = 'assets/ort-wasm-simd-threaded-AbC123.wasm';
+  const RUNTIME = 'assets/asr-AbC123.wasm';
 
   it('is not downloaded at install, is served verified when asked for, and is not cached', async () => {
     // Arrange
@@ -701,5 +754,45 @@ describe('a deferred file', () => {
     // Tampered on the way: refused, never served.
     served.serve(release, { [RUNTIME]: 'not the runtime' });
     should((await subject.respond({ pathname: `/${RUNTIME}`, navigate: false }))?.status).equal(503);
+  });
+});
+
+describe('settleWithin', () => {
+  it('returns when the check finishes, without waiting out the deadline', async () => {
+    // Arrange
+    const waits: number[] = [];
+
+    // Act
+    await settleWithin(Promise.resolve('done'), 2500, milliseconds => {
+      waits.push(milliseconds);
+      return new Promise(() => undefined);
+    });
+
+    // Assert: the deadline was only ever asked for, never the thing that ended the wait.
+    should(waits).eql([2500]);
+  });
+
+  it('returns at the deadline when the check is still running, leaving the check to finish', async () => {
+    // Arrange
+    let finish: () => void = () => undefined;
+    let finished = false;
+    const slow = new Promise<void>(done => {
+      finish = done;
+    }).then(() => {
+      finished = true;
+    });
+
+    // Act
+    await settleWithin(slow, 2500, () => Promise.resolve());
+
+    // Assert
+    should(finished).be.false();
+    finish();
+    await slow;
+    should(finished).be.true();
+  });
+
+  it('never throws when the check fails', async () => {
+    await settleWithin(Promise.reject(new Error('offline')), 2500, () => new Promise(() => undefined));
   });
 });

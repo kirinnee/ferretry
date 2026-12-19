@@ -4,13 +4,21 @@
  * in exactly one part, and `index.ts` composes the parts.
  */
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import type { Harness, HarnessRuntimeSwitch, LaunchSpec, RuntimeSwitchPane } from '@ferretry/core-ferrets/contract';
+import type {
+  Harness,
+  HarnessRuntimeSwitch,
+  LaunchSpec,
+  RunnerReplyPane,
+  RuntimeSwitchPane,
+} from '@ferretry/core-ferrets/contract';
 import { LaunchRefusal, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import type { SelectedComponents } from '@ferretry/plugin-runtimes/contract';
+import { seconds } from '@ferretry/std';
 import type { CodexCredentialLinks } from '../../lib/index.ts';
 import {
   CODEX_HISTORY_ENTRIES,
   CODEX_HOOKS,
+  CODEX_LAUNCH_SETTINGS,
   CODEX_POOL_SQLITE,
   CODEX_SETTINGS,
   type HarnessConfig,
@@ -40,8 +48,26 @@ export interface CodexHarnessOptions {
   readonly locate: () => Promise<HarnessLocation>;
   readonly probe: HarnessProbe;
   readonly update: HarnessUpdateSubsystem & { settled(): Promise<void> };
+  /**
+   * ONE masked capture of the ferret's pane for a pane draft (`docs/reply-streaming.md`), through Ferrets' harness seam so
+   * the runner's own read guards apply; `undefined` when the ferret has no live pane to read. Absent: no draft is offered.
+   */
+  readonly replyPane?: (ferret: FerretId) => Promise<RunnerReplyPane | undefined>;
   /** Changing a running ferret's model, effort or fast mode (`Harness.runtimeSwitch`); absent: it cannot be switched live. */
   readonly runtimeSwitch?: (pane: RuntimeSwitchPane) => HarnessRuntimeSwitch;
+  /**
+   * Whether a launch on this model (absent: the default one) may carry the paid priority tier: the held catalog lists it
+   * with a fast tier. Absent, nothing is verified and a launch never passes priority.
+   */
+  readonly fastVerified?: (model: string | undefined) => Promise<boolean>;
+  /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
+  readonly fyCommand?: string;
+  /**
+   * The channel a launch on this runtime runs on, read FRESH at every start, resume and revive (`resolveChannel`, decision D1):
+   * `protocol` runs an app-server in the pane with the TUI joined to it. Absent, or an answer that fails or is not one of the
+   * two words: `typed`, today's launch, to the byte.
+   */
+  readonly channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>;
 }
 
 export type CodexHarness = Harness & { readonly credentials: CodexCredentialLinks };
@@ -74,6 +100,13 @@ export interface HarnessContext {
   readonly homeOf: (ferret: FerretId) => FencedPath;
   readonly ensureHome: (spec: LaunchSpec) => Promise<RootHandle>;
   readonly poolHistory: (ferret: FerretId) => Promise<string | undefined>;
+  /**
+   * The `CODEX_SQLITE_HOME` the ferret's running Codex was launched with: the choice its last launch RECORDED
+   * (`CODEX_LAUNCH_SETTINGS`), read without changing anything. `undefined` when nothing is recorded (no launch record, a
+   * record written before it held this, or one that cannot be read or placed): the caller then does not know it, and
+   * says so.
+   */
+  readonly launchedSqliteHome: (ferret: FerretId) => Promise<string | undefined>;
 }
 
 /** One part of the harness: the members it owns, built from the shared context. */
@@ -107,7 +140,21 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
       return false;
     }
   };
-  const rollouts = new CodexRollouts(kernel, options.historyHome ?? (async () => undefined), hostHistoryNow);
+  const spawn = kernel.spawn;
+  const realPath =
+    spawn === undefined
+      ? undefined
+      : async (path: string): Promise<string | undefined> => {
+          try {
+            // `realpath` is one of the programs the manifest declares (`permissions.spawn`).
+            const result = await spawn.run('realpath', [path], { timeout: seconds(10) });
+            const resolved = result.exitCode === 0 ? result.stdout.trim() : '';
+            return resolved === '' ? undefined : resolved;
+          } catch {
+            return undefined;
+          }
+        };
+  const rollouts = new CodexRollouts(kernel, options.historyHome ?? (async () => undefined), hostHistoryNow, realPath);
 
   /**
    * The shared history pool for this ferret's home (docs/design/shared-history.md): each history entry becomes a link to
@@ -134,10 +181,9 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     if (!pooled.linked.includes('sessions')) return undefined;
     try {
       const pool = kernel.roots.historyPool();
-      const sqlite = pool.resolve(CODEX_POOL_SQLITE);
-      if (!sqlite.ok) throw new Error('the shared database path could not be placed');
-      await pool.makeDirectory(sqlite.value, { mode: 0o700 });
-      return sqlite.value;
+      const sqlite = poolSqlite(pool);
+      await pool.makeDirectory(sqlite, { mode: 0o700 });
+      return sqlite;
     } catch {
       throw new LaunchRefusal(
         'The shared Codex history database could not be prepared, so this ferret was not started; start it again to retry.',
@@ -170,6 +216,26 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     return home;
   };
 
+  /**
+   * A launch decides `CODEX_SQLITE_HOME` once and records it; every other program run against the ferret's Codex
+   * (`codex queue`) must use the same databases, so it reads the decision here and never works it out again from the
+   * home's links, which can disagree with what the launch did (a look at the home that failed mid-launch leaves the
+   * ferret on its own database while a stale link says "pooled"). A queue written into a copy the TUI does not read is
+   * never seen (16 Dec 2026, Codex 0.170.0: two messages "handed" and never delivered).
+   */
+  const launchedSqliteHome = async (ferret: FerretId): Promise<string | undefined> => {
+    try {
+      if (!PLAIN_FERRET.test(ferret)) return undefined;
+      const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+      const chosen = recorded.ok ? recorded.value?.sqlite : undefined;
+      if (chosen === undefined) return undefined;
+      // The same two places the launch chose between: the pool's folder, or Codex's default, the ferret's own home.
+      return chosen === 'own' ? homeOf(ferret) : poolSqlite(kernel.roots.historyPool());
+    } catch {
+      return undefined;
+    }
+  };
+
   return {
     options,
     kernel,
@@ -187,5 +253,13 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     homeOf,
     ensureHome,
     poolHistory,
+    launchedSqliteHome,
   };
+}
+
+/** The pool's SQLite folder (`CODEX_SQLITE_HOME`), or a throw when the pool cannot place it. */
+function poolSqlite(pool: RootHandle): FencedPath {
+  const sqlite = pool.resolve(CODEX_POOL_SQLITE);
+  if (!sqlite.ok) throw new Error('the shared database path could not be placed');
+  return sqlite.value;
 }

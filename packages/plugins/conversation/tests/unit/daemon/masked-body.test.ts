@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { jsonResponse, type Redaction, textResponse } from '@ferretry/kernel/contract';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -97,7 +97,7 @@ async function ownersConversation() {
   } as typeof daemon;
   return await testHost({
     plugins: [implementation],
-    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-07T09:00:00Z'),
     secrets: [SECRET],
   });
@@ -164,7 +164,7 @@ describe('the daemon masks its secrets-guarded answers', () => {
     } as typeof daemon;
     const host = await testHost({
       plugins: [implementation],
-      fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+      fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
       clock: fixedClock('2026-11-07T09:00:00Z'),
       secrets: [SECRET],
     });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { ConversationPort } from '../../../contract/index.ts';
@@ -13,7 +13,7 @@ async function boot() {
   ferrets.add({ id: F1, state: 'working' });
   return await testHost({
     plugins: [daemon],
-    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-07T09:00:00Z'),
   });
 }

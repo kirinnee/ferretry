@@ -8,6 +8,7 @@
  * the same text on the clipboard that the rows show.
  */
 
+import { ActionButton } from '@ferretry/app/ui';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { type CarrierDrop, carrierDropsReport, describeCarrierDrop } from '../../lib/carrier-drops.ts';
 import { Button } from '../../shell/primitives.tsx';
@@ -62,7 +63,8 @@ export function CarrierDropsCard({
 }) {
   const all = useSyncExternalStore(log.subscribe, log.snapshot, log.snapshot);
   const drops = useMemo(() => all.filter(drop => drop.daemonId === daemonId), [all, daemonId]);
-  const [note, setNote] = useState<string | null>(null);
+  /** What a screen reader hears after a copy ("Copied." shows as a check on the button, which says nothing aloud). */
+  const [announced, setAnnounced] = useState('');
   const newest = drops.toReversed().slice(0, CARRIER_DROPS_SHOWN);
   return (
     <section
@@ -103,25 +105,24 @@ export function CarrierDropsCard({
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2">
-            <Button
+            <ActionButton
               size="sm"
-              onClick={() => {
-                copy(carrierDropsReport(drops)).then(
-                  () => setNote('Copied.'),
-                  (reason: unknown) => setNote(reason instanceof Error ? reason.message : 'Could not copy.'),
-                );
+              doneLabel="Copied"
+              describeError={reason => (reason instanceof Error ? reason.message : 'Could not copy.')}
+              onAction={async () => {
+                setAnnounced('');
+                await copy(carrierDropsReport(drops));
+                setAnnounced('Copied.');
               }}
             >
               Copy report
-            </Button>
+            </ActionButton>
+            <span role="status" className="sr-only">
+              {announced}
+            </span>
             <Button size="sm" variant="ghost" data-carrier-drops-clear="" onClick={() => log.clearDaemon(daemonId)}>
               Clear
             </Button>
-            {note !== null && (
-              <span role="status" className="text-meta text-muted">
-                {note}
-              </span>
-            )}
           </div>
         </>
       )}

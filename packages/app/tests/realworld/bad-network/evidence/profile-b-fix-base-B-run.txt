@@ -1,0 +1,8 @@
+2026-12-05T19:58:48.878Z world up: 10 big board items; results go to /tmp/claude-1000/bnb-evidence/base-B
+2026-12-05T19:58:51.306Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 2.0)
+2026-12-05T20:10:40.750Z [B] openCurrent run 1: failed no readable agenda in 709 s (timed out; page said: "Agenda Slow connection: saving data. Text first, voice on this phone. Change Open All Can’t reach ip-172-27-76-90. Trying again. Offline cop")
+2026-12-05T20:22:30.211Z [B] openCurrent run 2: failed no readable agenda in 709 s (timed out; page said: "Agenda Slow connection: saving data. Text first, voice on this phone. Change Open All Can’t reach ip-172-27-76-90. Trying again. Offline cop")
+2026-12-05T20:34:19.690Z [B] openCurrent run 3: failed no readable agenda in 709 s (timed out; page said: "Agenda Slow connection: saving data. Text first, voice on this phone. Change Open All Can’t reach ip-172-27-76-90. Trying again. Offline cop")
+2026-12-05T20:34:19.690Z [B] openCurrent took 2128 s
+2026-12-05T20:34:19.753Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 7 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T20:34:19.755Z done

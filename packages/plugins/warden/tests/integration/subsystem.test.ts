@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeAsks, entryId, sourceKey } from '@ferretry/core-asks/contract/testing';
+import { askQuestion, daemonNotices, wardenAsks } from '../support/asks.ts';
 import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { ApiRequest, CallContext, ConfigWriteOutcome } from '@ferretry/kernel/contract';
@@ -30,7 +30,7 @@ function warden(options: { readonly config?: unknown; readonly written?: ConfigW
   const fake = fakeKernel({ config: port, start: '2026-11-07T12:00:00.000Z' });
   const ferrets = new FakeFerrets();
   const conversation = fakeConversation();
-  const asks = new FakeAsks();
+  const { asks, store } = wardenAsks();
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     ferrets,
@@ -39,7 +39,7 @@ function warden(options: { readonly config?: unknown; readonly written?: ConfigW
     usage: () => undefined,
     board: () => undefined,
   });
-  return { ...fake, ferrets, conversation, asks, subsystem, routes: wardenRoutes(subsystem, ferrets) };
+  return { ...fake, ferrets, conversation, asks, store, subsystem, routes: wardenRoutes(subsystem, ferrets) };
 }
 
 /**
@@ -48,16 +48,7 @@ function warden(options: { readonly config?: unknown; readonly written?: ConfigW
  */
 async function ask(world: ReturnType<typeof warden>, id: string): Promise<void> {
   world.ferrets.add({ id: ferretId(id), parent: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
-  await world.asks.raise({
-    source: sourceKey('ferret'),
-    entry: entryId(`${id}-q`),
-    ref: {},
-    kind: 'yesno',
-    subject: 'Ship it?',
-    why: 'it needs a decision',
-    raisedBy: { kind: 'ferret', ferret: id },
-    ferret: id,
-  });
+  await askQuestion(world.store, id);
 }
 
 const json = (response: { body: string }): any => JSON.parse(response.body);
@@ -121,9 +112,9 @@ describe('the warden over the ports it is handed', () => {
 
     // Act
     await world.routes['POST /v1/warden/run'](call('POST', '/v1/warden/run'));
-    const first = (await world.asks.open({ source: sourceKey('daemon') })).length;
+    const first = (await daemonNotices(world.asks)).length;
     await world.routes['POST /v1/warden/run'](call('POST', '/v1/warden/run'));
-    const second = (await world.asks.open({ source: sourceKey('daemon') })).length;
+    const second = (await daemonNotices(world.asks)).length;
 
     // Assert
     should(second).equal(first);
@@ -270,10 +261,9 @@ describe('B187 the stuck-message checks run in the sweep', () => {
     should(pressed.length).be.aboveOrEqual(1);
     for (const press of pressed)
       should(press).eql({ ferret: 'nelly', caller: { kind: 'warden' }, sendId: 'send-direct' });
-    const notices = await world.asks.open({ source: sourceKey('daemon') });
-    const entries = notices.map(notice => notice.entry);
-    should(entries).containEql(entryId('warden:input-stuck'));
-    should(entries).containEql(entryId('warden:inbox-stuck'));
+    const entries = (await daemonNotices(world.asks)).map(notice => notice.key);
+    should(entries).containEql('warden:input-stuck');
+    should(entries).containEql('warden:inbox-stuck');
   });
 });
 

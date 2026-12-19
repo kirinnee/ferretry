@@ -1,11 +1,15 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   type ExpectedAccount,
+  type FerretChoicesAnswer,
+  FerretChoicesAnswerSchema,
+  type PendingComment,
   POST_CODES,
   type PostAnswer,
   PostAnswerSchema,
   type PosterAnswer,
   PosterAnswerSchema,
+  type ReviewEvent,
 } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 
@@ -29,13 +33,23 @@ export type PostPayload =
       readonly side: 'left' | 'right';
       readonly line: number;
       readonly startLine?: number;
+    }
+  /** A review: the verdict, the commit it is about and the line comments held for it. */
+  | {
+      readonly kind: 'review';
+      readonly event: ReviewEvent;
+      readonly commitId: string;
+      readonly comments: readonly PendingComment[];
     };
 
 const ROUTES = {
   comment: 'POST /v1/pulls/:project/:repo/:number/comment',
   reply: 'POST /v1/pulls/:project/:repo/:number/reply',
   line: 'POST /v1/pulls/:project/:repo/:number/line-comment',
+  review: 'POST /v1/pulls/:project/:repo/:number/review',
 } as const;
+const RESOLVE_ROUTE = 'POST /v1/pulls/:project/:repo/:number/resolve';
+const FERRETS_ROUTE = 'GET /v1/pulls/:project/:repo/:number/ferrets';
 const POSTER_ROUTE = 'GET /v1/pulls/:project/:repo/:number/poster';
 
 const paramsOf = (address: PullAddress) => ({
@@ -63,8 +77,40 @@ export async function sendPost(
   },
 ): Promise<PostAnswer> {
   const { kind, ...rest } = payload;
+  const { requestId, ...fields } = request;
   return PostAnswerSchema.parse(
-    await client.call(ROUTES[kind], { params: paramsOf(address), body: { ...request, ...rest } }),
+    await client.call(ROUTES[kind], {
+      params: paramsOf(address),
+      body: { ...fields, ...rest },
+      // The one id of this tap, and its only home: the daemon posts once per id, however often the call is sent.
+      headers: { 'x-fy-request-id': requestId },
+    }),
+  );
+}
+
+/** Which ferrets a quote can go to, and the one working on this pull request's branch (when there is exactly one). */
+export async function readFerretChoices(client: PullsClient, address: PullAddress): Promise<FerretChoicesAnswer> {
+  return FerretChoicesAnswerSchema.parse(await client.call(FERRETS_ROUTE, { params: paramsOf(address) }));
+}
+
+/** Marks one thread resolved, or opens it again. The daemon posts once per request id. */
+export async function sendResolve(
+  client: PullsClient,
+  address: PullAddress,
+  request: {
+    readonly requestId: string;
+    readonly threadId: string;
+    readonly resolved: boolean;
+    readonly account: ExpectedAccount;
+  },
+): Promise<PostAnswer> {
+  const { requestId, ...fields } = request;
+  return PostAnswerSchema.parse(
+    await client.call(RESOLVE_ROUTE, {
+      params: paramsOf(address),
+      body: fields,
+      headers: { 'x-fy-request-id': requestId },
+    }),
   );
 }
 
@@ -85,6 +131,14 @@ export function failureOf(cause: unknown): Failure {
     carrier: thing?.carrier === true,
   };
 }
+
+/**
+ * The daemon kept a receipt for this request id and says it cannot answer yet: `in_flight` (the first post is still running) or
+ * `outcome_unknown` (it may have posted, and the daemon restarted before it could say). Either way the answer is the thread,
+ * read again — `check()` — never a second post under a new id.
+ */
+export const isReceiptUnsure = (failure: Failure): boolean =>
+  failure.code === 'in_flight' || failure.code === 'outcome_unknown';
 
 export const isSecretStop = (failure: Failure): boolean => failure.code === POST_CODES.secretShaped;
 

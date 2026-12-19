@@ -1,26 +1,41 @@
 import { milliseconds } from '@ferretry/std';
-import { COMPACTION_HISTORY_KEY, CompactionHistoryHook, type FerretId, Runners } from '../../contract/index.ts';
+import {
+  COMPACTION_HISTORY_KEY,
+  CompactionHistoryHook,
+  type FerretId,
+  Harnesses,
+  REPLY_DRAFTS_KEY,
+  ReplyDraftsHook,
+} from '../../contract/index.ts';
 import { fleetEventsAccept, followableFerret } from '../modules/fleet-events.ts';
 import { buildLiveEvents } from '../modules/live-events.ts';
 import { tryParseSessionId } from '../lib/session-id.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, hooks, registry, sessionStore, storeLoaded, transcripts, eventSource, mayAct } = f;
+  const { kernel, hooks, registry, sessionStore, storeLoaded, transcripts, eventSource, mayAct, runnerOf } = f;
   // Today's `findSession` also found archived ferrets, whose journals are untouched, so their streams replay.
   // `?live=1` and `?transcript=1` (U5, G161): the live readout and the transcript signal, each read through its owner and
   // masked on the way out (`modules/live-events.ts`).
   const liveEvents = buildLiveEvents({
     readState: async id => await sessionStore.readState(id),
     record: ferret => registry.get(ferret),
-    runner: () => {
-      const found = hooks.provider(Runners, 'tmux');
-      return found === 'unavailable' ? undefined : found;
-    },
+    runner: runnerOf,
     transcript: transcripts,
     clock: { now: () => kernel.clock.now() },
     every: (intervalMs, tick) => kernel.clock.every(milliseconds(intervalMs), tick),
     redaction: kernel.redaction,
+    // `?draft=1`: the ferret's harness, by the key the registry holds for it (as the transcript reader resolves it).
+    harness: ferret => {
+      const key = registry.get(ferret)?.harness;
+      const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
+      return found === 'unavailable' ? undefined : found;
+    },
+    // The Live replies plugin's source while it is on; off, nothing provides it and no draft frame ever goes out.
+    drafts: () => {
+      const found = hooks.provider(ReplyDraftsHook, REPLY_DRAFTS_KEY);
+      return found === 'unavailable' ? undefined : found;
+    },
     history: () => {
       const found = hooks.provider(CompactionHistoryHook, COMPACTION_HISTORY_KEY);
       return found === 'unavailable' ? undefined : found;

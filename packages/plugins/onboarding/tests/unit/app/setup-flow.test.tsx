@@ -15,18 +15,23 @@ import {
   must,
   noteClientDaemon,
   type PlacedPanel,
+  RouterProvider,
   WithSlotPanels,
 } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { Instant } from '@ferretry/std';
-import { useEffect, useState, type ReactNode } from 'react';
+import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createAgentsPanel } from '../../../app/features/agents/agents-panel.tsx';
+import { useScan } from '../../../app/features/setup-flow/machine-scan.ts';
 import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx';
-import { sideOf } from '../../../contract/index.ts';
+import { type HarnessView, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
+import { hostScan } from '../../fixtures/host-scan.ts';
 import { ChoosePage, FinishPage, LookPage, WelcomePage } from '../../fixtures/fake-steps/pages.tsx';
 
 ensureDom();
@@ -64,6 +69,106 @@ function SlowSavePage({ step }: { readonly step: StepHost }): ReactNode {
     };
   }, [step]);
   return <p>saving</p>;
+}
+/** r11 O1: a page that registers a save for Next; the test says how each run of it ends (`rejectWith` makes it reject once). */
+const saves: {
+  runs: number;
+  rejectWith: string | undefined;
+  throwWith: string | undefined;
+  gate: Promise<void> | undefined;
+} = {
+  runs: 0,
+  rejectWith: undefined,
+  throwWith: undefined,
+  gate: undefined,
+};
+function SavePage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => {
+    step.ready();
+    const run = async (): Promise<void> => {
+      await saves.gate;
+      const why = saves.rejectWith;
+      saves.rejectWith = undefined;
+      if (why !== undefined) throw new Error(why);
+    };
+    step.commit((): Promise<void> => {
+      saves.runs += 1;
+      const thrown = saves.throwWith;
+      saves.throwWith = undefined;
+      if (thrown !== undefined) throw new Error(thrown);
+      return run();
+    });
+  }, [step]);
+  return <p>pick something</p>;
+}
+/** A page whose save refuses until something is picked; the pick button registers the save again, as a page does when its pick changes. */
+function RepickPage({ step }: { readonly step: StepHost }): ReactNode {
+  const picked = useRef(false);
+  const save = useCallback(async (): Promise<void> => {
+    if (!picked.current) throw new Error('Pick a folder, or choose Skip for now.');
+  }, []);
+  useEffect(() => {
+    step.ready();
+    step.commit(save);
+  }, [step, save]);
+  return (
+    <button
+      type="button"
+      data-repick=""
+      onClick={() => {
+        picked.current = true;
+        step.commit(save);
+      }}
+    >
+      pick
+    </button>
+  );
+}
+/** Whether the machine already has a project: project setup then passes itself over, as the real page does. */
+const machineHasProject = { value: false };
+/** The first ferret page started a ferret: it leaves where its conversation is (`firstFerretId`), as the real one does. */
+const startedFerret = { value: false };
+/** A page that is shown and leaves nothing decided (Lessons with neither card picked): it says it is unfinished, like the real ones. */
+function UnfinishedPage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => {
+    step.remember({ unfinished: true });
+    step.ready();
+  }, [step]);
+  return <p>nothing picked</p>;
+}
+
+/**
+ * Project setup's page (C59 O8-13): it commits like the real one and leaves where its project is. Like the real one it
+ * passes over on a machine that already has a project, unless THIS run made it (`madeIds`: Back lands here and stays).
+ */
+function ProjectSetupPage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => {
+    if (machineHasProject.value && step.segment.madeIds === undefined) return step.notNeeded();
+    step.ready();
+    step.commit(async () =>
+      step.remember(
+        startedFerret.value
+          ? { openLabel: 'Open your ferret', openHref: '/d/fy_daemon_a/ferrets/f1/chat', firstFerretId: 'f1' }
+          : { openLabel: 'Open Atlas', openHref: '/d/fy_daemon_a/projects/p1', madeIds: 'p1' },
+      ),
+    );
+  }, [step]);
+  return <p>folders</p>;
+}
+/**
+ * A step the manifest declares `asked: false`: its page is never drawn, and the closing page runs the save it registers. Each
+ * save records what it wrote, so a test can say what was written, in what order, and how many times.
+ */
+const defaults: { writes: string[]; refuse: Set<string> } = { writes: [], refuse: new Set() };
+function DefaultWritePage({ step, subject, value }: { step: StepHost; subject: string; value: string }): ReactNode {
+  useEffect(() => {
+    step.ready();
+    step.commit(async () => {
+      defaults.writes.push(`${subject}=${value}`);
+      if (defaults.refuse.has(subject)) throw new Error('locked');
+    });
+  }, [step, subject, value]);
+  return <p data-default-page={subject}>a page nobody should see</p>;
 }
 /** A page that keeps its host and calls it late, after the person has moved on. */
 const stale: { host: StepHost | undefined } = { host: undefined };
@@ -125,12 +230,72 @@ function RunLikePage({ step }: { readonly step: StepHost }): ReactNode {
   return <p>run</p>;
 }
 
+/**
+ * The last page of a harness segment as the real ones draw it (the shared body is Runtimes' kit, tested there): it reads the
+ * machine's runtimes afresh and says what the tool ended with.
+ */
+function RuntimeReadyLikePage({
+  step,
+  harness,
+  label,
+}: {
+  readonly step: StepHost;
+  readonly harness: string;
+  readonly label: string;
+}): ReactNode {
+  const [names, setNames] = useState<readonly string[] | undefined>(undefined);
+  useEffect(() => {
+    void must(flowClient, 'a client')
+      .call<{ runtimes: { name: string; harness: string }[] }>('GET /v1/runtimes')
+      .then(answer => {
+        setNames(answer.runtimes.filter(runtime => runtime.harness === harness).map(runtime => runtime.name));
+        step.ready();
+      });
+  }, [harness, step]);
+  if (names === undefined) return null;
+  return (
+    <div>
+      <p data-ready-headline="">{names.length > 0 ? `${label} is ready` : `No runtime was made for ${label}`}</p>
+      {names.length > 0 ? (
+        <p data-ready-names="">{`Runtime: ${names.join(', ')}.`}</p>
+      ) : (
+        <p data-ready-later="">Settings › Logins</p>
+      )}
+    </div>
+  );
+}
+
+/** The machine the flow under test talks to, set by `setup`: the real picker and the scan reader below talk through its client. */
+let flowClient: PluginClient | undefined;
+/** The real AI picker (what the shell mounts), made for the flow's own client. */
+function RealAgentsPage({ step }: { readonly step: StepHost }): ReactNode {
+  const Panel = useMemo(() => createAgentsPanel(must(flowClient, 'a client')), []);
+  return <Panel step={step} />;
+}
+/** Another reader of the machine's scan, as the Settings import is: it reads the machine afresh (`refresh`). */
+function ScanReaderPage({ step }: { readonly step: StepHost }): ReactNode {
+  useScan(must(flowClient, 'a client'), { run: 'settings-import', refresh: true });
+  useEffect(() => step.ready(), [step]);
+  return <p>another scan reader</p>;
+}
+
+/** A page that says which tools were ticked on "Which AI tools" (`StepHost.picked`), as the Your setup page reads it. */
+function PickedPage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => step.ready(), [step]);
+  return <p data-picked="">{step.picked === undefined ? 'unanswered' : step.picked.join(',')}</p>;
+}
+
 const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
+  'fake-pack.picked': step => <PickedPage step={step} />,
   'fake-pack.pick': step => <PickPage step={step} />,
   'fake-pack.alpha': step => <KindLikePage step={step} name="Alpha" />,
   'fake-pack.beta': step => <KindLikePage step={step} name="Beta" />,
   'fake-pack.run': step => <RunLikePage step={step} />,
   'onboarding.name': step => <ReadyPage step={step} />,
+  'onboarding.agents': step => <RealAgentsPage step={step} />,
+  'fake-pack.scan-reader': step => <ScanReaderPage step={step} />,
+  'claude-code.installed': step => <ReadyPage step={step} />,
+  'codex.installed': step => <ReadyPage step={step} />,
   'onboarding.appearance': step => <ReadyPage step={step} />,
   'fake-pack.welcome': step => <WelcomePage step={step} />,
   'fake-pack.choose': step => <ChoosePage step={step} />,
@@ -140,21 +305,62 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
   'fake-pack.busy': step => <BusyPage step={step} />,
   'fake-pack.slowsave': step => <SlowSavePage step={step} />,
   'fake-pack.stale': step => <StalePage step={step} />,
+  'fake-pack.save': step => <SavePage step={step} />,
+  'fake-pack.repick': step => <RepickPage step={step} />,
   'fake-pack.after': step => <ReadyPage step={step} />,
+  'runtimes.start': step => <ReadyPage step={step} />,
+  'lessons.choose': step => <UnfinishedPage step={step} />,
+  'lessons.lessons': step => <UnfinishedPage step={step} />,
   'fake-pack.legacy': () => <p>an old page that never calls ready</p>,
   'fake-pack.forgot': step => <ReadyPage step={step} />,
+  'projects.first-ferret': step => <ProjectSetupPage step={step} />,
+  'projects.github': step => <ReadyPage step={step} />,
+  'onboarding.permissions': step => (
+    <DefaultWritePage step={step} subject="onboarding.permissions" value="autonomous" />
+  ),
+  'warden.warden': step => <DefaultWritePage step={step} subject="warden.warden" value="rules" />,
+  // A pick's own pages (the real ones are the harness plugins'): each is ready at once; the Ready page is the real shared body.
+  ...Object.fromEntries(
+    ['claude-code', 'codex'].flatMap(plugin => [
+      ...['sign-in', 'import-choice', 'import-run', 'permission'].map(
+        id => [`${plugin}.${id}`, (step: StepHost) => <ReadyPage step={step} />] as const,
+      ),
+      [
+        `${plugin}.ready`,
+        (step: StepHost) => (
+          <RuntimeReadyLikePage harness={plugin} label={plugin === 'codex' ? 'Codex' : 'Claude Code'} step={step} />
+        ),
+      ] as const,
+    ]),
+  ),
+};
+
+/**
+ * The slot harness hands every placed panel of a plugin the same subject, so a page that must be drawn ONCE (one that asks the
+ * machine on mount) names the one panel that draws it; the other pages are drawn by whichever panel comes first, as before.
+ */
+const DRAWN_BY: Readonly<Record<string, string>> = {
+  'onboarding.agents': 'agents-step',
+  'fake-pack.scan-reader': 'step',
+  'onboarding.permissions': 'name-step',
 };
 
 const stepPanel = (plugin: string, id: string): PlacedPanel => ({
   plugin,
   id,
-  view: props => PAGES[String(props.subject)]?.(props.step as StepHost) ?? null,
+  view: props => {
+    const subject = String(props.subject);
+    if ((DRAWN_BY[subject] ?? id) !== id) return null;
+    return PAGES[subject]?.(props.step as StepHost) ?? null;
+  },
 });
 
 interface Machine {
   readonly id: string;
   readonly name: string;
   readonly steps: ReturnType<typeof fakeDaemon>['steps'];
+  /** The harnesses the daemon's registry says are installed (`GET /v1/onboarding` `harnesses`). */
+  readonly harnesses?: readonly HarnessView[];
 }
 
 function setup(options: {
@@ -169,24 +375,80 @@ function setup(options: {
   readonly hangReads?: ReadonlySet<string>;
   /** Machines whose steps read is refused until the set is emptied. */
   readonly refuseReads?: Set<string>;
+  /** Holds every steps-list read until the promise settles (the test releases it). */
+  readonly holdSteps?: Promise<void>;
   readonly peerWaitMs?: number;
+  /** What the machine's scan answers: nothing useful (the default), a refusal, or a Claude Code found here. */
+  readonly scan?: 'fails' | 'finds' | 'plans';
   readonly report?: (message: string) => void;
+  /** What `GET /v1/runtimes` answers: the runtimes this machine has (none by default). */
+  readonly runtimes?: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly harness: string;
+    /** Whether the runtime can start (default true). */
+    readonly available?: boolean;
+  }[];
   /** Holds a daemon answer until the returned promise settles (the test releases it). */
   readonly gate?: (state: string, step: string) => Promise<void> | undefined;
 }) {
   const machines = options.machines ?? [fakeDaemon(A, 'Studio')];
   const answers: { daemon: string; plugin: string; step: string; state: string }[] = [];
   const reads: { daemon: string; init: unknown }[] = [];
+  /** Every quiet scan the flow started, and how many steps-list reads had been asked when it started. */
+  const scans: { daemon: string; at: number }[] = [];
   const arrived: { step: string; state: string }[] = [];
   const clients = new Map<string, PluginClient>();
   for (const machine of machines) {
     const client = {
       async call(route: string, request?: { params?: { plugin: string; stepId: string }; body?: { state: string } }) {
+        if (route.startsWith('GET /v1/runtimes/setup/scan')) {
+          scans.push({ daemon: machine.id, at: reads.length });
+          if (options.scan === 'fails') throw new Error('the scan was refused');
+          if (options.scan === 'plans') {
+            // Claude Code installed here; Codex is not, and Ferretry can install it.
+            const scan = hostScan(true);
+            return {
+              ...scan,
+              tools: [
+                ...scan.tools,
+                {
+                  harness: 'codex',
+                  label: 'Codex',
+                  installed: false,
+                  install: { kind: 'runnable', command: 'install codex' },
+                },
+              ],
+            };
+          }
+          return options.scan === 'finds' ? hostScan(true) : {};
+        }
+        if (route === 'POST /v1/runtimes/machine/tools/install') {
+          const harnesses = (request as { body?: { harnesses: string[] } } | undefined)?.body?.harnesses ?? [];
+          return {
+            outcomes: harnesses.map(harness => ({ harness, outcome: 'installed', command: 'install', output: [] })),
+          };
+        }
+        if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
+        if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
+        if (route === 'GET /v1/runtimes')
+          return {
+            runtimes: (options.runtimes ?? []).map(({ available, ...runtime }) => ({
+              ...runtime,
+              launch: { available: available ?? true },
+            })),
+          };
         if (route === 'GET /v1/onboarding') {
           reads.push({ daemon: machine.id, init: request });
           if (options.hangReads?.has(machine.id) === true) return new Promise(() => undefined);
           if (options.refuseReads?.has(machine.id) === true) throw new Error('unreachable');
-          return { steps: machine.steps, complete: false, setUp: false };
+          await options.holdSteps;
+          return {
+            steps: machine.steps,
+            harnesses: (machine as Machine).harnesses ?? [],
+            complete: false,
+            setUp: false,
+          };
         }
         arrived.push({ step: request?.params?.stepId ?? '', state: request?.body?.state ?? '' });
         await options.gate?.(request?.body?.state ?? '', request?.params?.stepId ?? '');
@@ -205,6 +467,7 @@ function setup(options: {
     noteClientDaemon(client, machine.id);
     clients.set(machine.id, client);
   }
+  flowClient = clients.get(must(machines[0], 'a machine').id);
   const writes: string[] = [];
   const store = options.storage ?? new Map<string, string>();
   const storage = {
@@ -213,6 +476,7 @@ function setup(options: {
       writes.push(key);
       store.set(key, value);
     },
+    removeItem: (key: string) => void store.delete(key),
   };
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
   harness.setRows(
@@ -233,6 +497,13 @@ function setup(options: {
       stepPanel('onboarding', 'name-step'),
       stepPanel('onboarding', 'appearance-step'),
       stepPanel('fake-pack', 'step'),
+      stepPanel('onboarding', 'agents-step'),
+      stepPanel('claude-code', 'step'),
+      stepPanel('codex', 'step'),
+      stepPanel('projects', 'step'),
+      stepPanel('runtimes', 'step'),
+      stepPanel('lessons', 'step'),
+      stepPanel('warden', 'step'),
     ],
   };
   const tree = (
@@ -242,7 +513,7 @@ function setup(options: {
       </WithSlotPanels>
     </harness.Harness>
   );
-  return { tree, answers, arrived, reads, writes, store };
+  return { tree, answers, arrived, reads, scans, writes, store };
 }
 
 let view: Mounted | undefined;
@@ -279,7 +550,7 @@ describe('the setup flow', () => {
     expect(view.container.querySelector('[data-step-back]')).toBeNull();
     await next();
     expect(pageKey()).toBe('fake-pack.welcome');
-    expect(progressText()).toBe('Fake Pack · page 1 of 3');
+    expect(progressText()).toStartWith('Step 2 of 6 · Fake Pack');
     await next();
     expect(pageKey()).toBe('fake-pack.choose');
     await press('[data-step-back]');
@@ -294,7 +565,7 @@ describe('the setup flow', () => {
     expect(view.container.querySelector('[data-living-background]')).not.toBeNull();
   });
 
-  it('a page that skips itself draws nothing and the progress total shrinks', async () => {
+  it('a page that skips itself draws nothing and the progress total stays: the passed page is still counted', async () => {
     view = await mount(setup({}).tree);
     await settle();
     await next();
@@ -302,7 +573,7 @@ describe('the setup flow', () => {
     await next(); // welcome -> choose, which sees mode "everything" and skips
     await settle();
     expect(pageKey()).toBe('fake-pack.finish');
-    expect(progressText()).toBe('Fake Pack · page 2 of 2');
+    expect(progressText()).toStartWith('Step 4 of 6 · Fake Pack');
     // Back never lands on the skipped page.
     await press('[data-step-back]');
     expect(pageKey()).toBe('fake-pack.welcome');
@@ -330,7 +601,7 @@ describe('the setup flow', () => {
     await next(); // name: Next is "done"
     await settle();
     await next(); // welcome
-    await click('Later'); // choose: later
+    await click('Finish later'); // choose: later
     await settle();
     expect(run.answers).toEqual([
       { daemon: A, plugin: 'onboarding', step: 'name', state: 'done' },
@@ -345,7 +616,7 @@ describe('the setup flow', () => {
     await settle();
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
-    await click('Later');
+    await click('Finish later');
     await settle();
     expect(run.answers).toEqual([]); // client steps are never recorded on the machine
     const ledger = JSON.parse(run.store.get(CLIENT_LEDGER_KEY) ?? '{}') as { steps: Record<string, unknown> };
@@ -362,7 +633,7 @@ describe('the setup flow', () => {
     view = await mount(setup({ search: '?phase=client', storage: store }).tree);
     await settle();
     expect(pageKey()).toBe('fake-pack.look');
-    expect(progressText()).toBe('This device · page 1 of 1');
+    expect(progressText()).toStartWith('Step 1 of 1 · This device');
   });
 
   it('resumes at the first page the machine has no answer for', async () => {
@@ -397,11 +668,11 @@ describe('the setup flow', () => {
     expect(view.container.querySelector('[data-flow-unsaved]')?.textContent).toContain('That answer was not saved');
   });
 
-  it('closes with what was set up, and a Settings link for each page left for later', async () => {
+  it('closes with what was set up, and a quiet Settings link for each segment left for later', async () => {
     view = await mount(setup({}).tree);
     await settle();
     await next(); // name: done
-    await click('Later'); // welcome: later
+    await click('Finish later'); // welcome: later
     await next(); // choose (skips itself only with mode everything: here it shows) -> done via Next
     await next(); // finish
     await next(); // appearance
@@ -409,14 +680,20 @@ describe('the setup flow', () => {
     await settle();
     // It names the plugin (the progress bar's own name for it), never a page title.
     const summary = view.container.querySelector('[data-onboarding-summary-set]')?.textContent ?? '';
-    expect(summary).toMatch(/^Set up on this machine: Fake Pack/u);
+    expect(summary).toMatch(/^This machineFake Pack/u);
     expect(summary).not.toContain('Name this machine');
     expect(summary).not.toContain('Onboarding');
     // This device's own pages are in the summary too, named by their title, and the skipped one is a real button-link to Settings.
-    expect(summary).toMatch(/Set up on this device: /u);
-    expect(view.container.querySelector('[data-onboarding-later-link="fake-pack"]')?.className).toContain('kt-btn');
+    expect(summary).toMatch(/This device\w/u);
+    expect(view.container.querySelector('[data-onboarding-later-link="fake-pack"]')?.textContent).toMatch(
+      /Set up|Finish/u,
+    );
     expect(view.container.querySelector('[data-onboarding-later-link="fake-pack"]')?.getAttribute('href')).toBe(
       '/d/fy_daemon_a/settings/fake-pack',
+    );
+    // Past conversations are never asked about: one quiet line says where they stay.
+    expect(view.container.querySelector('[data-flow-end-conversations]')?.textContent).toBe(
+      'Past conversations stay where they are and show in History.',
     );
   });
 
@@ -427,6 +704,18 @@ describe('the setup flow', () => {
     await next();
     await settle();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+  });
+
+  it('sends a skipped device page, and the closing Settings link of a device-only run, INSIDE the machine’s Settings', async () => {
+    view = await mount(setup({ search: '?phase=client' }).tree);
+    await settle();
+    await click('Finish later'); // appearance: later
+    await next(); // look
+    await next(); // finish
+    await settle();
+    const hrefOf = (selector: string) => view?.container.querySelector(selector)?.getAttribute('href');
+    expect(hrefOf('[data-onboarding-later-link="onboarding"]')).toBe('/d/fy_daemon_a/settings/appearance');
+    expect(hrefOf('[data-onboarding-open-settings]')).toBe('/d/fy_daemon_a/settings/device');
   });
 });
 
@@ -481,7 +770,7 @@ describe('Later is not final', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Later'); // welcome: later
+    await click('Finish later'); // welcome: later
     await settle();
     expect(pageKey()).toBe('fake-pack.choose');
     await press('[data-step-back]');
@@ -501,7 +790,7 @@ describe('Later is not final', () => {
     const run = setup({ search: '?phase=client' });
     view = await mount(run.tree);
     await settle();
-    await click('Later'); // appearance: later
+    await click('Finish later'); // appearance: later
     await settle();
     expect(pageKey()).toBe('fake-pack.look');
     expect(Object.keys((JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object }).steps)).toEqual([
@@ -706,7 +995,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Later'); // welcome: later is held in flight
+    await click('Finish later'); // welcome: later is held in flight
     await settle();
     await press('[data-step-back]');
     await next(); // welcome: done is queued behind it
@@ -729,7 +1018,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Later'); // welcome: later is refused
+    await click('Finish later'); // welcome: later is refused
     await settle();
     expect(view.container.querySelector('[data-flow-unsaved]')).not.toBeNull();
     failSteps.delete('welcome');
@@ -789,7 +1078,7 @@ describe('a page that is not needed for this run (contract rule 7)', () => {
   const chooseMode = (label: string) => click(label);
   const textOf = (): string => view?.container.textContent ?? '';
 
-  it('Everything is ONE page: the next page is the run page, and the passed-over pages count for nothing', async () => {
+  it('Everything is ONE page: the next page is the run page, and the passed-over pages stay counted (the total never moves)', async () => {
     const run = setup({ machines: [importLike()] });
     view = await mount(run.tree);
     await settle();
@@ -798,7 +1087,7 @@ describe('a page that is not needed for this run (contract rule 7)', () => {
     await next();
     await settle();
     expect(pageKey()).toBe('fake-pack.run');
-    expect(progressText()).toBe('Fake Pack · page 2 of 2');
+    expect(progressText()).toStartWith('Step 4 of 4 · Fake Pack');
     // Back goes to the last page actually shown: not alpha or beta, which drew nothing.
     await press('[data-step-back]');
     expect(pageKey()).toBe('fake-pack.pick');
@@ -874,7 +1163,7 @@ describe('a page that is not needed for this run (contract rule 7)', () => {
     await settle();
     expect(pageKey()).toBe('fake-pack.alpha');
     expect(textOf()).toContain('Alpha checklist');
-    expect(progressText()).toBe('Fake Pack · page 2 of 4');
+    expect(progressText()).toStartWith('Step 2 of 4 · Fake Pack');
     await next();
     expect(pageKey()).toBe('fake-pack.beta');
     await next();
@@ -919,5 +1208,1137 @@ describe('a page that is not needed for this run (contract rule 7)', () => {
     await settle();
     expect(pageKey()).toBe('fake-pack.run');
     expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['alpha:done']);
+  });
+});
+
+describe('Next saves the choice (contract rule 8, r11 O1)', () => {
+  const steps = (...ids: string[]) =>
+    setup({
+      machines: [
+        {
+          id: A,
+          name: 'Studio',
+          steps: ids.map((id, index) => ({
+            plugin: 'fake-pack',
+            id,
+            title: id,
+            order: index + 1,
+            side: 'daemon' as const,
+            stepHost: true as const,
+            state: 'pending' as const,
+          })),
+        },
+      ],
+    });
+  const errorText = (): string | null | undefined =>
+    view?.container.querySelector('[data-flow-commit-error]')?.textContent;
+
+  it('runs the registered save once on Next, records done once and moves on', async () => {
+    saves.runs = 0;
+    const run = steps('save', 'after');
+    view = await mount(run.tree);
+    await settle();
+    expect(saves.runs).toBe(0);
+    await next();
+    await settle();
+    expect(saves.runs).toBe(1);
+    expect(pageKey()).toBe('fake-pack.after');
+    expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['save:done']);
+  });
+
+  it('a rejected save keeps the page, shows the error, records nothing, and Next runs the save again', async () => {
+    saves.runs = 0;
+    saves.rejectWith = 'The machine said no.';
+    const run = steps('save', 'after');
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(saves.runs).toBe(1);
+    expect(pageKey()).toBe('fake-pack.save');
+    expect(errorText()).toBe('The machine said no.');
+    expect(view.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(false);
+    expect(run.answers).toEqual([]);
+    await next();
+    await settle();
+    expect(saves.runs).toBe(2);
+    expect(pageKey()).toBe('fake-pack.after');
+    expect(errorText()).toBeUndefined();
+    expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['save:done']);
+  });
+
+  it('a refusal does not outlive a change of pick: registering the save again clears the old message', async () => {
+    const run = steps('repick', 'after');
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(errorText()).toBe('Pick a folder, or choose Skip for now.');
+    await press('[data-repick]');
+    await settle();
+    expect(errorText()).toBeUndefined();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.after');
+  });
+
+  it('a save that throws while it is being prepared is a failed save: message, Next ready, retry runs it', async () => {
+    saves.runs = 0;
+    saves.throwWith = 'Could not prepare the request.';
+    const run = steps('save', 'after');
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(saves.runs).toBe(1);
+    expect(pageKey()).toBe('fake-pack.save');
+    expect(errorText()).toBe('Could not prepare the request.');
+    expect(view.container.querySelector('[data-flow-busy]')).toBeNull();
+    expect(view.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(false);
+    await next();
+    await settle();
+    expect(saves.runs).toBe(2);
+    expect(pageKey()).toBe('fake-pack.after');
+  });
+
+  it('Next is locked and says Saving… while the save runs, and a second press does not run it twice', async () => {
+    saves.runs = 0;
+    let release: () => void = () => undefined;
+    saves.gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const run = steps('save', 'after');
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(view.container.querySelector('[data-flow-busy]')?.textContent).toBe('Saving…');
+    expect(view.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(true);
+    await next();
+    expect(saves.runs).toBe(1);
+    expect(pageKey()).toBe('fake-pack.save');
+    await interact(() => release());
+    await settle();
+    expect(saves.runs).toBe(1);
+    expect(pageKey()).toBe('fake-pack.after');
+    saves.gate = undefined;
+  });
+
+  it('Later never runs the save and records later', async () => {
+    saves.runs = 0;
+    const run = steps('save', 'after');
+    view = await mount(run.tree);
+    await settle();
+    await press('[data-flow-later]');
+    await settle();
+    expect(saves.runs).toBe(0);
+    expect(pageKey()).toBe('fake-pack.after');
+    expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['save:later']);
+  });
+
+  it('Back drops the save: nothing runs by leaving the page', async () => {
+    saves.runs = 0;
+    const run = steps('after', 'save');
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.save');
+    await press('[data-step-back]');
+    await settle();
+    expect(pageKey()).toBe('fake-pack.after');
+    expect(saves.runs).toBe(0);
+  });
+});
+
+describe('"Which AI tools should your ferrets use?" decides which harness segments the run walks', () => {
+  /** The machine's steps; `states` names the ones the machine already recorded an answer for (by `<plugin>.<id>`). */
+  const machine = (states: Readonly<Record<string, 'done' | 'found'>> = {}): Machine => ({
+    id: A,
+    name: 'Studio',
+    harnesses: [
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: false, reason: 'Codex is not on this computer' } },
+    ],
+    steps: [
+      ['onboarding', 'agents', 2],
+      ['onboarding', 'name', 5],
+      ['claude-code', 'installed', 20],
+      ['codex', 'installed', 40],
+    ].map(([plugin, id, order]) => ({
+      plugin: String(plugin),
+      id: String(id),
+      title: String(id),
+      order: Number(order),
+      side: 'daemon' as const,
+      group: String(plugin),
+      stepHost: true,
+      state: states[`${plugin}.${id}`] ?? ('pending' as const),
+    })),
+  });
+  const told = (run: ReturnType<typeof setup>, plugin: string): string[] =>
+    run.answers.filter(answer => answer.plugin === plugin).map(answer => answer.state);
+  const box = (name: string): HTMLInputElement | null | undefined =>
+    view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`);
+
+  it('is the first page, Claude only by default: the Codex pages are never drawn and nothing is recorded for the pick', async () => {
+    const run = setup({ machines: [machine()] });
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(box('claude-code')?.checked).toBe(true);
+    await next();
+    await settle();
+    expect(pageKey()).toBe('onboarding.name');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('claude-code.installed');
+    await next();
+    await settle();
+    expect(pageKey()).not.toBe('codex.installed');
+    // The machine hears nothing about Codex until the run ends, and then only that it was skipped.
+    expect(run.arrived.filter(row => row.step === 'installed').map(row => row.state)).not.toContain('pending');
+  });
+
+  it('ticking Codex too, from the first page, walks both segments in order; unticking Claude drops its pages', async () => {
+    const run = setup({ scan: 'plans', machines: [machine()] });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('codex')?.click());
+    await next();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('claude-code.installed');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('codex.installed');
+
+    // Back to the first page and drop Claude: Back from the name page, then forward again passes Claude over.
+    await press('[data-step-back]');
+    await press('[data-step-back]');
+    await press('[data-step-back]');
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    await interact(() => box('claude-code')?.click());
+    await next();
+    await settle();
+    expect(pageKey()).toBe('onboarding.name');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('codex.installed');
+  });
+
+  it('a run resumed after a Codex-only pick asks the picker again, so the pending Claude pages are not walked', async () => {
+    // The machine recorded the picker (and the name) as answered, but the pick itself lived in memory and is gone.
+    const run = setup({
+      scan: 'plans',
+      machines: [machine({ 'onboarding.agents': 'done', 'onboarding.name': 'done' })],
+    });
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(box('claude-code')?.checked).toBe(true);
+    await interact(() => box('claude-code')?.click());
+    await interact(() => box('codex')?.click());
+    await next();
+    await settle();
+    expect(pageKey()).toBe('codex.installed');
+    await next();
+    await settle();
+    // Nothing of Claude was walked, and the machine hears of it only that it was skipped.
+    expect(told(run, 'claude-code')).toEqual(['skipped']);
+  });
+
+  it('a resumed run whose harness pages were all answered does not ask the picker again', async () => {
+    const run = setup({
+      machines: [
+        machine({
+          'onboarding.agents': 'done',
+          'onboarding.name': 'done',
+          'claude-code.installed': 'done',
+          'codex.installed': 'done',
+        }),
+      ],
+    });
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).not.toBe('onboarding.agents');
+  });
+
+  it('changing the pick after pages were answered keeps their state: nothing is told to the machine over them', async () => {
+    // Claude was already found before this run; Codex is asked now.
+    const found = setup({ scan: 'plans', machines: [machine({ 'claude-code.installed': 'found' })] });
+    view = await mount(found.tree);
+    await settle();
+    await interact(() => box('claude-code')?.click());
+    await interact(() => box('codex')?.click());
+    await next();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('codex.installed');
+    await next();
+    await settle();
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(told(found, 'claude-code')).toEqual([]);
+    await view?.unmount();
+
+    // Claude answered DURING this run, then the person goes back and unticks it: the answer stands, nothing more is told.
+    const during = setup({ scan: 'plans', machines: [machine()] });
+    view = await mount(during.tree);
+    await settle();
+    await next();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('claude-code.installed');
+    await next();
+    await settle();
+    // The end page, then Back to Claude, to the name page, and to the picker.
+    await press('[data-step-back]');
+    await press('[data-step-back]');
+    await press('[data-step-back]');
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    await interact(() => box('claude-code')?.click());
+    await interact(() => box('codex')?.click());
+    await next();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('codex.installed');
+    await next();
+    await settle();
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(told(during, 'claude-code')).toEqual(['done']);
+  });
+
+  it('an empty pick holds Next and says so; Later leaves the question for another time', async () => {
+    const run = setup({ machines: [machine()] });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('claude-code')?.click());
+    expect(view?.container.querySelector('[data-agent-none]')).not.toBeNull();
+    await next();
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(view?.container.querySelector('[data-flow-commit-error]')?.textContent).toContain('at least one');
+    const answered = () => run.arrived.filter(row => row.step !== '');
+    expect(answered()).toEqual([]);
+    await press('[data-flow-later]');
+    await settle();
+    expect(pageKey()).not.toBe('onboarding.agents');
+    expect(answered()).toEqual([{ step: 'agents', state: 'later' }]);
+  });
+});
+
+describe("the machine's own setup is read the moment the flow opens (C59 O8-15)", () => {
+  it('a first-time setup starts the scan before the steps list has answered, once', async () => {
+    const run = setup({ hangReads: new Set([A]) });
+    view = await mount(run.tree);
+    await settle();
+    // The steps list never answers, and the scan has been asked once, no later than the first steps read.
+    expect(run.reads).toHaveLength(1);
+    expect(run.scans).toEqual([{ daemon: A, at: 0 }]);
+  });
+
+  /** A first-time machine whose first page is a Claude Code page (a harness page the scan is for). */
+  const claudeMachine = (): Machine => ({
+    id: A,
+    name: 'Studio',
+    steps: [
+      {
+        plugin: 'claude-code',
+        id: 'installed',
+        title: 'Install Claude Code',
+        order: 20,
+        side: 'daemon' as const,
+        group: 'Claude Code',
+        stepHost: true,
+        state: 'pending' as const,
+      },
+    ],
+  });
+
+  it('a steps list that arrives AFTER the scan settled starts no second scan: exactly one through the first harness page', async () => {
+    let release: () => void = () => undefined;
+    const run = setup({
+      machines: [claudeMachine()],
+      holdSteps: new Promise<void>(resolve => {
+        release = resolve;
+      }),
+    });
+    view = await mount(run.tree);
+    await settle();
+    // The scan has been asked and has settled while the steps list is still out.
+    expect(run.scans).toHaveLength(1);
+    release();
+    await settle();
+    await settle();
+    expect(pageKey()).toBe('claude-code.installed');
+    expect(run.scans).toHaveLength(1);
+    await next();
+    await settle();
+    expect(run.scans).toHaveLength(1);
+  });
+
+  it('"Try again" on the steps list rereads the steps and never rescans', async () => {
+    const refuse = new Set([A]);
+    const run = setup({ machines: [claudeMachine()], refuseReads: refuse });
+    view = await mount(run.tree);
+    await settle();
+    expect(view.container.querySelector('[data-flow-failed]')).not.toBeNull();
+    expect(run.scans).toHaveLength(1);
+    refuse.delete(A);
+    await press('[data-flow-retry]');
+    await settle();
+    await settle();
+    expect(pageKey()).toBe('claude-code.installed');
+    expect(run.reads).toHaveLength(2);
+    expect(run.scans).toHaveLength(1);
+  });
+
+  it('a device only pairing to an already set up machine reads no scan', async () => {
+    const run = setup({ hangReads: new Set([A]), search: '?journey=pair' });
+    view = await mount(run.tree);
+    await settle();
+    expect(run.scans).toEqual([]);
+  });
+});
+
+describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", () => {
+  const STEPS = ['installed', 'sign-in', 'import-choice', 'import-run', 'permission', 'ready'];
+  const walk = (plugin: string, first: number): Machine['steps'] =>
+    STEPS.map((id, index) => ({
+      plugin,
+      id,
+      title: id,
+      order: first + index,
+      side: 'daemon' as const,
+      group: plugin,
+      stepHost: true as const,
+      state: 'pending' as const,
+    }));
+  const machine = (): Machine => ({
+    id: A,
+    name: 'Studio',
+    harnesses: [
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: false, reason: 'Codex is not on this computer' } },
+    ],
+    steps: [
+      ...['agents', 'name'].map((id, index) => ({
+        plugin: 'onboarding',
+        id,
+        title: id,
+        order: index === 0 ? 2 : 5,
+        side: 'daemon' as const,
+        group: 'onboarding',
+        stepHost: true as const,
+        state: 'pending' as const,
+      })),
+      ...walk('claude-code', 20),
+      ...walk('codex', 40),
+    ],
+  });
+  const box = (name: string): HTMLInputElement | null | undefined =>
+    view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`);
+  const headline = (): string | undefined =>
+    view?.container.querySelector('[data-ready-headline]')?.textContent ?? undefined;
+  /** Next until the flow reaches `key`, collecting every page it passed. */
+  const walkTo = async (key: string): Promise<string[]> => {
+    const seen: string[] = [];
+    for (let guard = 0; guard < 30 && pageKey() !== key; guard += 1) {
+      seen.push(String(pageKey()));
+      await next();
+      await settle();
+    }
+    return seen;
+  };
+
+  it('Claude + Codex: each tool\'s sign-in, import and Ready page is walked in order, and each ends "is ready" with its runtime', async () => {
+    const run = setup({
+      scan: 'plans',
+      machines: [machine()],
+      runtimes: [
+        { id: 'claude-code-default', name: 'Claude (you)', harness: 'claude-code' },
+        { id: 'codex-default', name: 'Codex (you)', harness: 'codex' },
+      ],
+    });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('codex')?.click());
+    const seen = await walkTo('claude-code.ready');
+    expect(seen).toEqual([
+      'onboarding.agents',
+      'onboarding.name',
+      'claude-code.installed',
+      'claude-code.sign-in',
+      'claude-code.import-choice',
+      'claude-code.import-run',
+      'claude-code.permission',
+    ]);
+    expect(headline()).toBe('Claude Code is ready');
+    expect(view?.container.querySelector('[data-ready-names]')?.textContent).toBe('Runtime: Claude (you).');
+    const rest = await walkTo('codex.ready');
+    expect(rest).toEqual([
+      'claude-code.ready',
+      'codex.installed',
+      'codex.sign-in',
+      'codex.import-choice',
+      'codex.import-run',
+      'codex.permission',
+    ]);
+    expect(headline()).toBe('Codex is ready');
+    expect(view?.container.querySelector('[data-ready-names]')?.textContent).toBe('Runtime: Codex (you).');
+    // Back goes to the page the person came from.
+    await press('[data-step-back]');
+    await settle();
+    expect(pageKey()).toBe('codex.permission');
+  });
+
+  it('a tool whose sign-in was left for later ends with "No runtime was made" and how to add one; the other tool is still ready', async () => {
+    const run = setup({
+      scan: 'plans',
+      machines: [machine()],
+      runtimes: [{ id: 'claude-code-default', name: 'Claude (you)', harness: 'claude-code' }],
+    });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('codex')?.click());
+    await walkTo('claude-code.ready');
+    expect(headline()).toBe('Claude Code is ready');
+    await walkTo('codex.sign-in');
+    await click('Finish later');
+    await settle();
+    await walkTo('codex.ready');
+    expect(headline()).toBe('No runtime was made for Codex');
+    expect(view?.container.querySelector('[data-ready-later]')?.textContent).toContain('Settings › Logins');
+  });
+
+  it('the default pick (Claude only) never reaches a Codex page, its Ready page included', async () => {
+    const run = setup({
+      machines: [machine()],
+      runtimes: [{ id: 'claude-code-default', name: 'Claude (you)', harness: 'claude-code' }],
+    });
+    view = await mount(run.tree);
+    await settle();
+    const seen = await walkTo('claude-code.ready');
+    expect(seen).toContain('claude-code.sign-in');
+    expect(seen).toContain('claude-code.import-run');
+    await next();
+    await settle();
+    expect(String(pageKey()).startsWith('codex.')).toBe(false);
+  });
+});
+
+describe('StepHost.picked: the tools ticked on "Which AI tools"', () => {
+  const pickerThenPicked = (): Machine => ({
+    id: A,
+    name: 'Studio',
+    harnesses: [
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: true, version: '0.71.0' } },
+    ],
+    steps: [
+      ['onboarding', 'agents', 2],
+      ['fake-pack', 'picked', 20],
+    ].map(([plugin, id, order]) => ({
+      plugin: String(plugin),
+      id: String(id),
+      title: String(id),
+      order: Number(order),
+      side: 'daemon' as const,
+      group: String(plugin),
+      stepHost: true,
+      state: 'pending' as const,
+    })),
+  });
+
+  it('a later page reads the harnesses that were left ticked, and not the one that was unticked', async () => {
+    const run = setup({ machines: [pickerThenPicked()], scan: 'finds' });
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    await interact(() => view?.container.querySelector<HTMLInputElement>('[data-choice="codex"] input')?.click());
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.picked');
+    expect(view.container.querySelector('[data-picked]')?.textContent).toBe('claude-code');
+  });
+});
+
+describe('the AI picker reads only the scan the flow started (O8-15 B2)', () => {
+  /** The picker first, then a page that is another reader of the machine's scan (the Settings import is one). */
+  const pickerThenReader = (): Machine => ({
+    id: A,
+    name: 'Studio',
+    harnesses: [{ key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } }],
+    steps: [
+      ['onboarding', 'agents', 2],
+      ['fake-pack', 'scan-reader', 20],
+    ].map(([plugin, id, order]) => ({
+      plugin: String(plugin),
+      id: String(id),
+      title: String(id),
+      order: Number(order),
+      side: 'daemon' as const,
+      group: String(plugin),
+      stepHost: true,
+      state: 'pending' as const,
+    })),
+  });
+  /** The rows that say "signed in": only a scan that answered knows it (the registry's own words say only "Installed"). */
+  const chips = (): (string | null | undefined)[] =>
+    [...(view?.container.querySelectorAll('[data-choice]') ?? [])]
+      .filter(row => row.textContent?.includes('signed in'))
+      .map(row => row.getAttribute('data-choice'));
+
+  it('a read ahead that FAILED: picker, another scan reader, picker again: the picker asks the machine for nothing', async () => {
+    const run = setup({ machines: [pickerThenReader()], scan: 'fails' });
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    // The flow's own read, and nothing from the picker.
+    expect(run.scans).toHaveLength(1);
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.scan-reader');
+    // The other reader asks for itself (the flow draws the page more than once while it slides in: every draw asks).
+    const withReader = run.scans.length;
+    expect(withReader).toBeGreaterThan(1);
+    await press('[data-step-back]');
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(chips()).toEqual([]);
+    expect(run.scans).toHaveLength(withReader);
+  });
+
+  it('a read ahead that FOUND Claude: the chip stands through another scan reader, and the picker asks nothing', async () => {
+    const run = setup({ machines: [pickerThenReader()], scan: 'finds' });
+    view = await mount(run.tree);
+    await settle();
+    expect(chips()).toEqual(['claude-code']);
+    expect(run.scans).toHaveLength(1);
+    await next();
+    await settle();
+    const withReader = run.scans.length;
+    expect(withReader).toBeGreaterThan(1);
+    await press('[data-step-back]');
+    await settle();
+    expect(chips()).toEqual(['claude-code']);
+    expect(run.scans).toHaveLength(withReader);
+  });
+});
+
+describe('the flow ends in project setup (C59 O8-13)', () => {
+  const folders = {
+    plugin: 'projects',
+    id: 'first-ferret',
+    title: 'Your first ferret',
+    order: 90,
+    side: 'client' as const,
+    group: 'Projects',
+    stepHost: true as const,
+    state: 'pending' as const,
+  };
+  const atlas = (): Machine => {
+    const machine = fakeDaemon(A, 'Studio', { withFake: false });
+    return { ...machine, steps: [...machine.steps.map(step => ({ ...step, state: 'done' as const })), folders] };
+  };
+  const ledgerWithAppearance = (): Map<string, string> =>
+    new Map([
+      [CLIENT_LEDGER_KEY, JSON.stringify({ format: 1, steps: { 'onboarding.appearance': { at: AT, daemons: [A] } } })],
+    ]);
+
+  it('project setup is the LAST page, after the device pages, with its own bar segment and "Skip for now"', async () => {
+    view = await mount(setup({ machines: [atlas()] }).tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.appearance');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    expect(progressText()).toStartWith('Step 2 of 2 · Projects');
+    expect(buttonText('Skip for now')).toBeDefined();
+    expect(buttonText('Later')).toBeUndefined();
+  });
+
+  it('finishing it ends on the project: the way on is "Open <project>", not the machine', async () => {
+    view = await mount(setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree);
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    await next();
+    await settle();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(view.container.querySelector('[data-step-next]')?.textContent).toBe('Open Atlas');
+  });
+
+  it('a started first ferret opens its conversation once the defaults are settled, with no end page in between (O7)', async () => {
+    startedFerret.value = true;
+    try {
+      view = await mount(
+        <RouterProvider>{setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree}</RouterProvider>,
+      );
+      await settle();
+      expect(pageKey()).toBe('projects.first-ferret');
+      await next();
+      await settle();
+      await settle();
+      expect(window.location.pathname).toBe('/d/fy_daemon_a/ferrets/f1/chat');
+      expect(view.container.querySelector('[data-flow-end]')).toBeNull();
+    } finally {
+      startedFerret.value = false;
+    }
+  });
+
+  it('without a router the first ferret still ends on the end page, which opens its conversation', async () => {
+    startedFerret.value = true;
+    try {
+      view = await mount(setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree);
+      await settle();
+      await next();
+      await settle();
+      expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+      expect(view.container.querySelector('[data-step-next]')?.textContent).toBe('Open your ferret');
+    } finally {
+      startedFerret.value = false;
+    }
+  });
+
+  it('Skip for now goes to the end page with the machine as the way on, and records later on this device', async () => {
+    const run = setup({ machines: [atlas()], storage: ledgerWithAppearance() });
+    view = await mount(run.tree);
+    await settle();
+    await click('Skip for now');
+    await settle();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(view.container.querySelector('[data-step-next]')?.textContent).toBe('Open this machine');
+    const later = JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object };
+    expect(Object.keys(later.steps)).toEqual(['projects.first-ferret']);
+  });
+
+  const DRAFT = `fy.projects.first-ferret.${A}`;
+
+  it('Skip for now leaves no folder draft behind on this device (E-257 MUST 3)', async () => {
+    const run = setup({ machines: [atlas()], storage: ledgerWithAppearance() });
+    run.store.set(DRAFT, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
+    view = await mount(run.tree);
+    await settle();
+    await click('Skip for now');
+    await settle();
+    expect(run.store.has(DRAFT)).toBe(false);
+  });
+
+  it('a run that reaches its end leaves no folder draft behind (E-257 MUST 3)', async () => {
+    const run = setup({ machines: [atlas()], storage: ledgerWithAppearance() });
+    run.store.set(DRAFT, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(run.store.has(DRAFT)).toBe(false);
+  });
+
+  it('opening the flow on project setup keeps the draft: only Skip for now and the end of the run forget it (E-257 MUST 3)', async () => {
+    const run = setup({ machines: [atlas()], storage: ledgerWithAppearance() });
+    run.store.set(DRAFT, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    expect(run.store.has(DRAFT)).toBe(true);
+  });
+
+  it('resumes in project setup: with everything else answered, the run starts on it, not at machine setup', async () => {
+    view = await mount(setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree);
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    expect(view.container.querySelector('[data-step-back]')).toBeNull();
+  });
+});
+
+describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
+  const clientStep = (id: string, title: string, order: number) => ({
+    plugin: 'projects',
+    id,
+    title,
+    order,
+    side: 'client' as const,
+    group: 'Projects',
+    stepHost: true as const,
+    state: 'pending' as const,
+  });
+  /** A machine whose own setup is finished, upgraded to carry Projects' two device pages (the second is new). */
+  const upgraded = (): Machine => {
+    const machine = fakeDaemon(A, 'Studio', { withFake: false });
+    return {
+      ...machine,
+      steps: [
+        ...machine.steps.map(step => ({ ...step, state: 'done' as const })),
+        clientStep('first-ferret', 'Your first ferret', 90),
+        clientStep('github', 'Connect GitHub', 91),
+      ],
+    };
+  };
+  const ledgerOf = (...keys: string[]): Map<string, string> =>
+    new Map([
+      [
+        CLIENT_LEDGER_KEY,
+        JSON.stringify({ format: 1, steps: Object.fromEntries(keys.map(key => [key, { at: AT, daemons: [A] }])) }),
+      ],
+    ]);
+  const GUIDED_REPAIR = '?phase=client&journey=pair';
+  const ended = () => view?.container.querySelector('[data-flow-end]') !== null;
+  const row = (key: string) => view?.container.querySelector(`[data-end-row="${key}"]`);
+  afterEach(() => {
+    machineHasProject.value = false;
+  });
+
+  it('an upgraded device that finished before, guided back through pairing, starts at the END (it is not asked to connect)', async () => {
+    const run = setup({
+      machines: [upgraded()],
+      search: GUIDED_REPAIR,
+      storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
+    });
+    view = await mount(run.tree);
+    await settle();
+    expect(ended()).toBe(true);
+    // Nothing was answered or recorded on the way, and the summary neither lists nor asks for Connect GitHub.
+    expect(run.writes).toEqual([]);
+    expect(row('client:projects.github')).toBeNull();
+    expect(view.container.querySelector('[data-onboarding-summary-set]')).not.toBeNull();
+  });
+
+  /** A machine with Runtimes' "Start fresh or copy" page still to answer (answering is choosing, whatever came of it). */
+  const withStart = (): Machine => {
+    const machine = fakeDaemon(A, 'Studio', { withFake: false });
+    return {
+      ...machine,
+      steps: [
+        ...machine.steps,
+        {
+          plugin: 'runtimes',
+          id: 'start',
+          title: 'Start fresh or copy',
+          order: 10,
+          group: 'Runtimes',
+          stepHost: true as const,
+          state: 'pending' as const,
+        },
+      ],
+    };
+  };
+
+  /** Answers every page with Next until the end page shows (a page the machine adds is never an endless walk). */
+  const walkToEnd = async (): Promise<void> => {
+    await settle();
+    for (let pages = 0; pages < 6 && !ended(); pages += 1) {
+      await next();
+      await settle();
+    }
+  };
+
+  it('the done page does not tick Runtimes when no runtime was made', async () => {
+    view = await mount(setup({ machines: [withStart()] }).tree);
+    await walkToEnd();
+    expect(ended()).toBe(true);
+    expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('later');
+    expect(row('daemon:runtimes')?.querySelector('[data-mark="done"]')).toBeNull();
+  });
+
+  it('and does not tick a page that was shown and left with nothing decided (Lessons, Shells), but ticks the rest', async () => {
+    const base = withStart();
+    const machine: Machine = {
+      ...base,
+      steps: [
+        ...base.steps,
+        {
+          plugin: 'lessons',
+          id: 'choose',
+          title: 'Learn rules',
+          order: 20,
+          group: 'Lessons',
+          stepHost: true as const,
+          state: 'pending' as const,
+        },
+      ],
+    };
+    view = await mount(setup({ machines: [machine] }).tree);
+    await walkToEnd();
+    expect(ended()).toBe(true);
+    expect(row('daemon:lessons')?.getAttribute('data-end-state')).toBe('later');
+    expect(row('daemon:lessons')?.querySelector('[data-mark="done"]')).toBeNull();
+    expect(row('daemon:onboarding')?.getAttribute('data-end-state') ?? 'done').toBe('done');
+  });
+
+  it('nor when the machine has runtimes but none can start', async () => {
+    view = await mount(
+      setup({
+        machines: [withStart()],
+        runtimes: [{ id: 'codex-default', name: 'Codex (you)', harness: 'codex', available: false }],
+      }).tree,
+    );
+    await walkToEnd();
+    expect(ended()).toBe(true);
+    expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('later');
+  });
+
+  it('and ticks it once the machine has a runtime', async () => {
+    view = await mount(
+      setup({
+        machines: [withStart()],
+        runtimes: [{ id: 'codex-default', name: 'Codex (you)', harness: 'codex' }],
+      }).tree,
+    );
+    await walkToEnd();
+    expect(ended()).toBe(true);
+    expect(row('daemon:runtimes')?.getAttribute('data-end-state')).toBe('done');
+  });
+
+  it('the same device whose project page was left for later (Skip for now) also ends', async () => {
+    const store = ledgerOf('onboarding.appearance', 'projects.first-ferret');
+    store.set(CLIENT_LATER_KEY, JSON.stringify({ format: 1, steps: { 'projects.first-ferret': AT } }));
+    view = await mount(setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: store }).tree);
+    await settle();
+    expect(ended()).toBe(true);
+  });
+
+  it('and so does one whose machine already has a project (the project page passes itself over, then so does Connect GitHub)', async () => {
+    machineHasProject.value = true;
+    view = await mount(
+      setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') }).tree,
+    );
+    await settle();
+    expect(ended()).toBe(true);
+    expect(row('client:projects.github')).toBeNull();
+  });
+
+  it('a run that DID draw a page offers it: project setup, then Connect GitHub, then the end', async () => {
+    view = await mount(setup({ machines: [upgraded()], search: GUIDED_REPAIR }).tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.appearance');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    // Connect GitHub is counted up front (O12 S3): the total on Projects is already the total on GitHub.
+    expect(progressText()).toStartWith('Step 2 of 3 · Projects');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('projects.github');
+    expect(progressText()).toStartWith('Step 3 of 3 · Projects');
+    await press('[data-step-back]');
+    await settle();
+    expect(progressText()).toStartWith('Step 2 of 3 · Projects');
+  });
+
+  it('Skip for now on project setup forgets the folder draft at once, before the next page (E-257 MUST 3)', async () => {
+    const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') });
+    const draft = `fy.projects.first-ferret.${A}`;
+    run.store.set(draft, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    await click('Skip for now');
+    await settle();
+    expect(pageKey()).toBe('projects.github');
+    expect(run.store.has(draft)).toBe(false);
+  });
+
+  it('a machine with a project still offers it to a run that drew an earlier page', async () => {
+    machineHasProject.value = true;
+    view = await mount(setup({ machines: [upgraded()], search: GUIDED_REPAIR }).tree);
+    await settle();
+    await next(); // appearance
+    await settle();
+    expect(pageKey()).toBe('projects.github');
+  });
+
+  it('Back from Connect GitHub lands on project setup and STAYS there, even when it was the first page and made a project', async () => {
+    machineHasProject.value = true; // the machine has one by the time the person is back here: the run made it
+    const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') });
+    machineHasProject.value = false;
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    await next(); // registers the project
+    await settle();
+    expect(pageKey()).toBe('projects.github');
+    machineHasProject.value = true;
+    await press('[data-step-back]');
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+  });
+
+  it('Skip for now on Connect GitHub ends, remembers it for later, and "Finish later" opens the GitHub accounts page', async () => {
+    const run = setup({
+      machines: [upgraded()],
+      search: GUIDED_REPAIR,
+      storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
+    });
+    // Everything else is answered, so the offer is only reached by a run that drew something: a Back-and-forth is not one, so start unanswered.
+    run.store.delete(CLIENT_LEDGER_KEY);
+    view = await mount(run.tree);
+    await settle();
+    await next(); // appearance
+    await next(); // folders
+    await settle();
+    expect(pageKey()).toBe('projects.github');
+    await click('Skip for now');
+    await settle();
+    expect(ended()).toBe(true);
+    const later = JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object };
+    expect(Object.keys(later.steps)).toEqual(['projects.github']);
+    const link = row('client:projects.github')?.querySelector('a');
+    expect(link?.getAttribute('href')).toBe('/d/fy_daemon_a/settings/git-accounts/accounts');
+    expect(row('client:projects.github')?.textContent).toContain('Finish later');
+  });
+});
+
+describe('steps the setup never asks (asked: false)', () => {
+  const unasked = (plugin: string, id: string, title: string, order: number, side: 'daemon' | 'client' = 'daemon') => ({
+    plugin,
+    id,
+    title,
+    order,
+    side,
+    stepHost: true as const,
+    asked: false as const,
+    state: 'pending' as const,
+  });
+  const welcome = fakeDaemon(A, 'Studio').steps.find(step => step.id === 'welcome');
+  const machine = (state: 'pending' | 'done' = 'pending'): Machine => ({
+    id: A,
+    name: 'Studio',
+    steps: [
+      { ...must(welcome, 'a welcome step'), state },
+      { ...unasked('onboarding', 'permissions', 'Permissions', 6), state },
+      { ...unasked('warden', 'warden', 'Let the Warden watch your ferrets?', 60), state },
+      unasked('projects', 'github', 'Connect GitHub', 91, 'client'),
+    ],
+  });
+  const settleAll = async (): Promise<void> => {
+    for (let round = 0; round < 6; round += 1) await settle();
+  };
+  const reachEnd = async (run: ReturnType<typeof setup>): Promise<void> => {
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settleAll();
+  };
+  const rowKeys = (): string[] =>
+    [...(view?.container.querySelectorAll('[data-defaults-row]') ?? [])].map(row =>
+      String(row.getAttribute('data-defaults-row')),
+    );
+  const reset = (): void => {
+    defaults.writes = [];
+    defaults.refuse = new Set();
+  };
+
+  it('never draws a page for it, and the bar and the total count only the asked steps', async () => {
+    reset();
+    view = await mount(setup({ machines: [machine()] }).tree);
+    await settle();
+    expect(pageKey()).toBe('fake-pack.welcome');
+    expect(progressText()).toStartWith('Step 1 of 1');
+    expect(view.container.querySelector('[data-default-page]')).toBeNull();
+    expect(defaults.writes).toEqual([]);
+    await next();
+    await settleAll();
+    expect(view.container.querySelector('[data-default-page]')).toBeNull();
+    expect(view.container.querySelector('[data-flow-page="onboarding.permissions"]')).toBeNull();
+  });
+
+  it('answers each with its OWN default at the closing page: written once, recorded done, listed with a working Change link', async () => {
+    reset();
+    const run = setup({ machines: [machine()] });
+    await reachEnd(run);
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(defaults.writes).toEqual(['onboarding.permissions=autonomous', 'warden.warden=rules']);
+    expect(run.answers.filter(answer => answer.state === 'done').map(answer => answer.step)).toEqual(
+      expect.arrayContaining(['permissions', 'warden']),
+    );
+    // Permissions has real authority: it is the FIRST row, and every row's Change link goes to its own Settings page.
+    expect(rowKeys()).toEqual(['onboarding.permissions', 'warden.warden']);
+    const change = (key: string) =>
+      view?.container.querySelector(`[data-defaults-change="${key}"]`)?.getAttribute('href');
+    expect(change('onboarding.permissions')).toBe(`/d/${A}/settings/runtimes/agents`);
+    expect(change('warden.warden')).toBe(`/d/${A}/settings/warden`);
+    expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
+  });
+
+  it('sends the Look row to the Look and feel page, which holds the look now, not to This device', async () => {
+    reset();
+    const base = machine();
+    const look = unasked('onboarding', 'appearance', 'Appearance', 7, 'client');
+    const run = setup({ machines: [{ ...base, steps: [...base.steps, look] }] });
+    await reachEnd(run);
+    const href = view?.container.querySelector('[data-defaults-change="onboarding.appearance"]')?.getAttribute('href');
+    expect(href).toBe(`/d/${A}/settings/appearance`);
+    expect(href).not.toContain('/settings/device');
+  });
+
+  it('offers GitHub on the closing page and never answers it for the person', async () => {
+    reset();
+    const run = setup({ machines: [machine()] });
+    await reachEnd(run);
+    const offer = view?.container.querySelector('[data-flow-end-offer="github"]');
+    expect(offer).not.toBeNull();
+    expect(view?.container.querySelector('[data-flow-end-offer-link="github"]')?.getAttribute('href')).toBe(
+      `/d/${A}/settings/git-accounts/accounts`,
+    );
+    expect(rowKeys()).not.toContain('projects.github');
+    expect(run.store.get(CLIENT_LEDGER_KEY) ?? '').not.toContain('projects.github');
+  });
+
+  it('a page that is never drawn and remembers "unfinished" (Lessons headless) is set, not left: the heading reads "You\'re set."', async () => {
+    reset();
+    const base = machine();
+    const lessons = unasked('lessons', 'lessons', 'Lessons', 70);
+    const run = setup({ machines: [{ ...base, steps: [...base.steps, lessons] }] });
+    await reachEnd(run);
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(view?.container.querySelector('.fy-spf__title')?.textContent).toBe("You're set.");
+    expect(
+      view?.container.querySelector('[data-defaults-row="lessons.lessons"]')?.getAttribute('data-defaults-state'),
+    ).toBe('set');
+  });
+
+  it('a reload after the defaults were recorded writes nothing again', async () => {
+    reset();
+    await reachEnd(setup({ machines: [machine()] }));
+    expect(defaults.writes).toHaveLength(2);
+    await view?.unmount();
+    // The machine now holds both answers; a fresh flow resumes at the closing page.
+    view = await mount(setup({ machines: [machine('done')] }).tree);
+    await settleAll();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(defaults.writes).toHaveLength(2);
+    expect(rowKeys()).toEqual(['onboarding.permissions', 'warden.warden']);
+  });
+
+  it('a reload with only the first recorded writes only the second, and the first is never written twice', async () => {
+    reset();
+    const half: Machine = {
+      ...machine(),
+      steps: machine().steps.map(step => (step.id === 'permissions' ? { ...step, state: 'done' as const } : step)),
+    };
+    view = await mount(setup({ machines: [half] }).tree);
+    await settle();
+    await next();
+    await settleAll();
+    expect(defaults.writes).toEqual(['warden.warden=rules']);
+  });
+
+  it('a refused default is left for later and stops the rest: nothing else is written, one refusal meets the person', async () => {
+    reset();
+    defaults.refuse = new Set(['onboarding.permissions']);
+    const run = setup({ machines: [machine()] });
+    await reachEnd(run);
+    expect(defaults.writes).toEqual(['onboarding.permissions=autonomous']);
+    expect(run.answers.filter(answer => answer.state === 'later').map(answer => answer.step)).toEqual(
+      expect.arrayContaining(['permissions', 'warden']),
+    );
+    const row = view?.container.querySelector('[data-defaults-row="onboarding.permissions"]');
+    expect(row?.getAttribute('data-defaults-state')).toBe('later');
+    expect(row?.textContent).toContain('Set up');
   });
 });

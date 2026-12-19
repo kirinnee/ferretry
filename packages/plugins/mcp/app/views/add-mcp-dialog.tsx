@@ -13,7 +13,8 @@ export function AddMcpDialog({
   onClose,
 }: {
   readonly client: McpClient;
-  readonly ferretId: string;
+  /** The ferret the server is added for; none from Settings, where the dialog is Every ferret only. */
+  readonly ferretId?: string;
   /** The ferret's display name, when the surface already has it; otherwise it is read from Ferrets. */
   readonly name?: string;
   readonly onClose: () => void;
@@ -22,6 +23,7 @@ export function AddMcpDialog({
   const [ferret, setFerret] = useState<FerretRow | null>(null);
   // This ferret's name and runtime come from Ferrets' own route; a refused read leaves the words general, never blocks the form.
   useEffect(() => {
+    if (ferretId === undefined) return;
     let live = true;
     readFerret(client, ferretId).then(
       row => live && setFerret(row),
@@ -59,7 +61,7 @@ export function AddMcpDialog({
         <AddMcpForm
           agentName={name ?? ferret?.name ?? FALLBACK_FERRET_NAME}
           client={client}
-          ferretId={ferretId}
+          {...(ferretId === undefined ? {} : { ferretId })}
           host={{ close: onClose }}
           {...(ferret?.runtime === undefined ? {} : { login: ferret.runtime })}
         />

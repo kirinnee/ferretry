@@ -1,17 +1,32 @@
 /**
- * The `ferret.toolbar` panel `info`: the ⓘ that opens Info for the ferret the panel sits beside (the shell hands a
- * panel its `subject`, the ferret id). Info is a right panel on a desktop and a bottom sheet on a phone.
+ * Info's three panels: the menu row on `ferrets.menu` that brings the tab on screen, and the two tabs themselves on
+ * `ferret.side`, filed under Setup (`ferret-info`: what this ferret is; `ferret-runtime`: what it runs as). The shell hands
+ * a panel its `subject`, the ferret id.
  */
 
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { InfoToggle } from '../features/info/ferret-info.tsx';
+import { InfoMenuRow, InfoOverviewTab, InfoRuntimeTab } from '../features/info/ferret-info.tsx';
 import type { LiveFerretsClient } from '../lib/client.ts';
 import '../features/info/info.css';
 import '../features/restart-outdated/restart-outdated.css';
 
 export function createInfoPanel(client: LiveFerretsClient): AppComponent<PanelProps> {
-  return function InfoPanelView({ subject }: PanelProps) {
+  return function InfoMenuPanel({ subject }: PanelProps) {
     if (subject === undefined) return null;
-    return <InfoToggle client={client} ferretId={subject} key={subject} />;
+    return <InfoMenuRow client={client} ferretId={subject} key={subject} />;
+  };
+}
+
+export function createInfoOverviewPanel(client: LiveFerretsClient): AppComponent<PanelProps> {
+  return function InfoOverviewPanel({ subject }: PanelProps) {
+    if (subject === undefined) return null;
+    return <InfoOverviewTab client={client} ferretId={subject} key={subject} />;
+  };
+}
+
+export function createInfoRuntimePanel(client: LiveFerretsClient): AppComponent<PanelProps> {
+  return function InfoRuntimePanel({ subject }: PanelProps) {
+    if (subject === undefined) return null;
+    return <InfoRuntimeTab client={client} ferretId={subject} key={subject} />;
   };
 }

@@ -23,7 +23,7 @@ export class BoardError extends Error {
  * gives: the API is reachable by every agent on the host, and a message interpolated from the failure
  * would hand each of them the operator's state-home path. The evidence stays in `detail`.
  */
-export const BOARD_UNAVAILABLE_MESSAGE = 'the board cannot be written right now';
+export const BOARD_UNAVAILABLE_MESSAGE = 'the board cannot be reached right now';
 
 /**
  * Board state the daemon holds but refuses to write: a quarantined card (overwriting it would destroy

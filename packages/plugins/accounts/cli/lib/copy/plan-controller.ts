@@ -17,7 +17,7 @@ import {
 import { refusedWith, refuseOwnerCommandInPane, showUntrusted, unique } from '../shared.ts';
 import { fromText, toText } from './controller.ts';
 import type { PlanPorts } from './ports.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /** Options every `fy plan` command accepts. */
 export interface PlanCommandOptions {

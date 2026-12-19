@@ -194,3 +194,73 @@ describe('warden.yaml through the kernel config write port', () => {
     await expect(store.write({} as never, {} as never)).rejects.toThrow('schema');
   });
 });
+
+describe('the scoped read of the warden reports (a ferret reads only its own lineage)', () => {
+  /** The nth report instant of the morning: a higher n is a newer report. */
+  const at = (n: number, session?: string) =>
+    `${DIR}/2026-11-06T09-${String(Math.floor(n / 60)).padStart(2, '0')}-${String(n % 60).padStart(2, '0')}-000Z${session === undefined ? '' : `-${session}`}.md`;
+  const mine = 'mine-abc123';
+  const stranger = 'other-def456';
+  const scope = { mayRead: (id: string) => id === mine };
+  const fleet = (...targets: string[]) =>
+    ['# Warden sweep', ...targets.map(target => `## Anomaly: ${target}\nVERDICT: NEEDS_HUMAN`)].join('\n\n');
+
+  /** The real state-backed files, recording every path that was opened and refusing the ones named in `unreadable`. */
+  function opened(unreadable: readonly string[] = []) {
+    const { files } = evidence();
+    const reads: string[] = [];
+    const watched: WardenReportFileSystem = {
+      listFiles: async directory => await files.listFiles(directory),
+      readText: async path => {
+        reads.push(path);
+        if (unreadable.includes(path)) throw new Error('io fault');
+        return await files.readText(path);
+      },
+      writeTextAtomic: async (path, text) => await files.writeTextAtomic(path, text),
+    };
+    return { files, reads, reader: new WardenReportReader(watched, DIR) };
+  }
+
+  test('a report named for a stranger is never opened; the caller’s own report and its own fleet rows are read', async () => {
+    const { files, reads, reader } = opened();
+    await files.writeTextAtomic(at(1, mine), 'VERDICT: cleared\n\nfine\n');
+    await files.writeTextAtomic(at(2, stranger), 'VERDICT: cleared\n\nsecret\n');
+    await files.writeTextAtomic(at(3), fleet(stranger, mine));
+
+    const rows = await reader.readVerdicts(20, scope);
+
+    expect(rows.map(row => [row.reportPath, row.targetSession])).toEqual([
+      [at(3), mine],
+      [at(1, mine), mine],
+    ]);
+    expect(reads).not.toContain(at(2, stranger));
+  });
+
+  test('an unreadable report named for the caller fails the read; an unreadable or empty fleet report is simply not its own', async () => {
+    const own = opened([at(1, mine)]);
+    await own.files.writeTextAtomic(at(1, mine), 'VERDICT: cleared\n\nfine\n');
+    await expect(own.reader.readVerdicts(20, scope)).rejects.toThrow('a Warden report could not be read');
+
+    const fleetOnly = opened([at(2)]);
+    await fleetOnly.files.writeTextAtomic(at(2), fleet(mine));
+    await fleetOnly.files.writeTextAtomic(at(3), '  \n');
+    await fleetOnly.files.writeTextAtomic(at(4), fleet(mine, stranger));
+    const rows = await fleetOnly.reader.readVerdicts(20, scope);
+    expect(rows.map(row => row.reportPath)).toEqual([at(4)]);
+  });
+
+  test('the scan reads on past a batch that holds none of the caller’s rows, and stops at the batch that fills the limit', async () => {
+    const { files, reads, reader } = opened();
+    // Newest first: a whole batch (40) of fleet reports about strangers, then a batch whose newest is the caller's,
+    // then one more of the caller's in a third batch that is never opened.
+    await files.writeTextAtomic(at(1), fleet(mine));
+    for (let n = 2; n < 42; n += 1) await files.writeTextAtomic(at(n), n === 41 ? fleet(mine) : fleet(stranger));
+    for (let n = 42; n < 82; n += 1) await files.writeTextAtomic(at(n), fleet(stranger));
+
+    const rows = await reader.readVerdicts(1, scope);
+
+    expect(rows.map(row => row.reportPath)).toEqual([at(41)]);
+    expect(reads).toHaveLength(80);
+    expect(reads).not.toContain(at(1));
+  });
+});

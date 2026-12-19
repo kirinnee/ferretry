@@ -127,9 +127,9 @@ describe('login add --preset refusals', () => {
   it('should ask for a tool or provider when none is named', async () => {
     const world = worldWith([]);
     await should(loginAdd(world.deps, inv([]))).be.rejectedWith(
-      'Name a tool or provider: fz login add claude|codex|<provider>',
+      'Name a tool or a provider: fz login add <tool-or-provider> — see `fz login presets`',
     );
-    await should(loginAdd(world.deps, inv(['  ']))).be.rejectedWith(/^Name a tool or provider/u);
+    await should(loginAdd(world.deps, inv(['  ']))).be.rejectedWith(/^Name a tool/u);
   });
 });
 

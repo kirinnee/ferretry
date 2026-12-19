@@ -48,7 +48,7 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value.** Not to an agent, not to `fy`, not
+**There is no route, command or API that returns a secret value** (one named, narrow exception: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)). Not to an agent, not to `fy`, not
 to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
 things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
@@ -79,9 +79,9 @@ rendered:
 
 - the output of a `use` child, on both stdout and stderr;
 - an operator read of a session's **screen**, its **transcript**, and its **journal**;
-- what a **browser page** shows through the browser tools — a read, a snapshot, the page's address —
-  to an agent and to a person ([agent-tools.md](agent-tools.md#what-is-enforced-and-where)); a screenshot
-  is pixels and is not;
+- what a **browser page** shows through the browser tools, to an agent and to a person
+  ([agent-tools.md](agent-tools.md#what-is-enforced-and-where)); the worker also masks sensitive fields at capture,
+  as described below;
 - a ferret's **Processes** tab: every command line and every byte of a process's output
   ([processes.md](processes.md#secrets) says what that cannot catch).
 
@@ -91,9 +91,143 @@ did hold the value; what came back is a mask.
 A vault the daemon cannot open **refuses** those reads rather than serving unscrubbed text. Text it
 cannot scrub is text it must not serve.
 
-Each read opens the vault **once**: a whole page of a journal or a transcript is scrubbed under one
-open (`SecretRedactor.batch`), and the opened values are let go when that read returns. Nothing
-caches them between reads, so plaintext lives no longer than the read that needed it.
+Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
+(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (and of its LF/CRLF forms), one 32-bit
+rolling number per value over its first 12 characters, lengths and secret names — **no plaintext is kept**, and
+no digest of a part of a value exists. No regular expression touches a vault value or the text a cut mask reads (a successful match would leave the
+whole input in the engine's `RegExp.input`), so no live object holds a value after the build, not even a PEM key. That is
+about LIVE objects: the decrypted strings and buffers of a build become garbage and are not zeroed, so a raw memory or
+core-dump reader can still find them until the memory is reused; a V8 heap snapshot cannot. A typed numeric input (a
+value of digits that may be spaced or dashed) is matched with its own pattern against caller text; that input is not
+a vault value, and the claim does not reach it. A rotation, a new secret or a delete builds the next
+matcher before the next read masks, and a whole page of a journal or a transcript is scrubbed against it
+(`SecretRedactor.batch`). A launch still decrypts per use. Values that are not the vault's (saved logins, 2FA seeds,
+typed input, injected values) are still opened for one read and let go when it returns.
+
+What this costs, declared: someone who can read the daemon's whole memory holds the key too, so a value of fewer than
+12 characters or of low entropy (a PIN) can be recovered from its digest by brute force. A longer value leaves that
+person **one 32-bit equation on its first 12 characters** plus the value's full digest: meet in the middle lists the
+~95^12 / 2^32 = 1.3e14 first-12 candidates, and each is then extended against the digest, so a random printable value of
+n characters costs about **1.3e14 x 95^(n-12)** HMACs (n = 16: ~1e22, n = 20: ~8e29). **Only the characters after the 12th
+keep a value out of reach** — a short or low-entropy password is not safe from a heap dump; a long token is. The matcher keeps no per-length prefix hash (a chain of them is the plaintext, one
+character at a time), and nothing it holds depends on a value's characters past the 12th except its full digests.
+Equations added beyond that one, declared: a value with a character above U+007F also holds an anchor on its first 12
+UTF-8 bytes; a multi-line value's LF-only, CRLF-only and no-trailing-break forms hold their own anchor where a line break
+falls inside the first 12 characters; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
+(truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are, so a value the cut split
+is hidden without knowing any value (the last 11 characters before any trailing U+FFFD of a split character); a surviving
+prefix of 12 or more characters is named whole by its 32-bit anchor alone, so a false hit (about values x longest / 2^32
+per cut output) only hides more of an output that was already cut short, and a value's first 12 characters appearing
+again later in a cut output hide the rest of it; the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
+U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. The file verdict is
+**cooperative and cut by WORK, not by size**: a file is viewed in slices of 1 MiB (each reaching past its end by the
+longest spelling of a value, so a value across a boundary is still found), and the event loop is handed back wherever a
+budget of work has passed (bytes scanned plus the bytes an HMAC hashed, weighted x4: every anchor hit costs an HMAC of
+the value's whole length, and the first 12 characters of most real keys are public, so a file flooded with them is paid
+for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
+asynchronous and are awaited inside the read. **Large text is masked in slices**, below. Nothing a log, route or event carries holds a digest or the key.
+
+**A masked search index is made under every durable saved value, and named by their sealed entries.** The work search's full-text indexes ([work-search.md](work-search.md#indexed-search-50-work-wiring-e22)) hold text masked with the vault's secrets AND the logins' passwords and 2FA seeds Accounts holds (typed values and unsaved memory-only stages are left to the answer), so a prefix search cannot read one back a character at a time. They are named by one SHA-256 over the sorted sealed entries of both stores (the vault's names, nonces and ciphertext; Accounts' ids and ciphertext), computed once when each document is loaded or written; `vault.json` carries no counter or token of its own for it, so a binary rollback that changes either file is seen on the next start. A declared Accounts source that cannot be opened or cannot name its identity makes the index job write nothing and a search refuse.
+
+### Masking large text
+
+Masking never holds the daemon's main thread for long, whatever the size of the text. Two paths:
+
+- **Sliced, for any size.** A scope has `textAsync`, `cellsAsync` and `linesAsync`; a batch scrub, `redact` and `redactData`
+  have `textAsync` and `dataAsync`. The matcher scans by work (bytes scanned plus bytes hashed, weighted x4, each HMAC
+  also charged a fixed 512) and hands the event loop a turn when a slice of work has passed; a walk over a large value
+  does the same every 8 ms, counting every node (a string, a key, a number, a list item) as work, so a list of a million numbers
+  or an object of a hundred thousand keys is not one long run. A caller whose text can pass 64 KiB (a transcript, a page, a tool output, a terminal
+  capture, a file) uses one of these and awaits it inside the read. The masks are the same as the synchronous ones.
+- **Synchronous, at most 64 KiB.** `text`, `cells` and `lines` cannot hand the loop back, so each takes at most 64 KiB
+  (65,536 characters, joined) and **throws above it**: `N characters are too large for the synchronous text; use
+textAsync`. That is a programming error, never a silent pass. It fails closed: the sentence carries only the size,
+  nothing unmasked is shown, logged, saved or sent, and every caller ends in a refusal (a closed stream, an unread
+  screen, a failed capture), never in the raw text. A scrub used after its read ended still throws first. A caller of the
+  synchronous `text` passes a text that is small by construction (a title, a path, a status line, a field with a schema
+  cap) — every one is checked against its source and none can pass 64 KiB — and a text that can pass it goes through
+  `textAsync`. Two callers stay synchronous by design, because a text over the cap there is a refusal and not a wait:
+  the fleet reads' subtree redaction (`core/ferrets/daemon/features/fleet-reads.feature.ts`: no live source carries an
+  `at`, so it is latent) and the browsers' hold and page error messages (`browsers/daemon/holds/index.ts`,
+  `pages/routes.ts`: both already answer one fixed sentence when the mask throws). One declared residual: the
+  conversation title mask re-scans the NFKC copy of a title (at most 20,000 characters as written, at most about 360,000
+  once normalised, adversarially); that call throws and so fails closed.
+
+The rest of what keeps a pass short:
+
+- **A picture is not text.** A screenshot's bytes (base64, up to 24 MiB) go to the caller as they are; every other field
+  of the answer (address, title, page list) is masked.
+- **No regular expression runs over unmasked text.** A match would leave the whole input in the engine's `RegExp.input`.
+  The line breaks of a file, a diff and a capture are found by slicing; the few scans that must use a pattern (the
+  unnamed-secret rule, a hunk header, a terminal's escape codes) reset it when they return.
+- **Shape scans are linear.** The credential-shape rules (assignments, `scheme://user:pass@`, JWTs, the connector's tool
+  output) read a run once and never backtrack, and they run in slices too. A ferret-chosen text cannot make one cost more
+  than its length.
+- **A diff** is made of small per-line calls, so `redactedDiff` hands the loop a turn itself every 32 K characters. The
+  file reader's own passes (UTF-16 decodes, line building, starring) hand it a turn every 8 ms.
+- **Terminal captures** (up to 5,000 lines of scrollback) go through `cellsAsync`; the full read takes about 50% longer
+  wall time than one block, in exchange for gaps of tens of milliseconds.
+
+A CI job log is masked in overlapping windows (overlap: at least 4 KiB, 16 times the longest credential). Declared gap: a
+deliberately inflated encoding of the user's own token (a numeric entity or `\u{…}` with thousands of leading zeros) that is
+longer than that overlap and straddles a window edge is not found.
+
+Other declared gaps: a single token longer than 128 KiB with no separator in a file is one unnamed-secret scan (about 30 ms per
+MiB, M, std rule unchanged); a vault build yields between steps (a secret, or one other spelling of a multi-line secret) only once it has held the thread
+for 16 ms, so one step of a multi-megabyte secret (one HMAC, one split and join of its text) is still not sliced; and a
+provider whose scope has no `textAsync` answers `text` unbounded (the Vault always has it).
+
+### Browser captures
+
+The browser worker keeps a private exact-value mask for values delivered through an input request or a vault fill,
+and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password` or `one-time-code`
+autocomplete. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
+network bodies and headers, page titles, addresses, dialogs and download metadata before returning them. A field
+remains sensitive after page JavaScript changes its type or autocomplete. Masks are scoped to the identity's browser
+context; they are not returned, logged or written to disk. Input-request/vault masks last for that context's life.
+Each native field keeps just its last nonempty observed value, replacing its previous mask on a nonempty edit;
+clearing or removing the field retains its last settled mask. The daemon's vault masking remains behind this boundary.
+Discovery covers every page in the context before any capture or export decision. An incomplete inspection of a
+related page, including navigation, a crash or a timeout, withholds the capture. Text replies are scrubbed again
+after discovery, before leaving the worker.
+Durable masks and binary taint come only from full input-request/vault values or native sensitive-field values.
+Ordinary viewer typing and search do not register per-keystroke masks or taint a context. Private routing identifiers,
+staging paths and origin proofs are preserved. Native line-ending changes are covered for the full values.
+
+Screenshots, input-request field pictures and the shared CDP screencast used by viewers and recordings have sensitive
+field rectangles and literal DOM text echo rectangles painted black before leaving the worker. A sensitive child frame is masked as a whole, including
+cross-origin frames; closed shadow roots are inspected by DevTools too. The compositor is private to the worker and
+cannot be named by a tool. Captures freeze related pages and pause field animations for one bounded turn, use one
+explicit clip, and refuse a changed renderer generation or geometry. With no masks or taint, one cheap context scan
+per screencast frame can pass through native pixels without freezing the renderer if it finds no sensitive node.
+A newly discovered sensitive node drops that frame; subsequent frames use one frozen context scan and a freshly
+masked capture. A failed inspection or paint withholds the capture. Long renderer work
+withholds pixels without blocking another page's input or dialog dismissal.
+
+PDF and download exports stay refused for that browser context after protected input or an observed sensitive value,
+including related pages, frames and popups. Clearing a field, opening another page in that context or waiting does
+not make an opaque file safe. Restart that identity's browser to reset the in-memory taint; other identities are
+unaffected. Downloads generated in a protected context are cancelled and permanently unclaimable, and staging paths
+never contain page-provided names. An isolated new context has its own guard.
+There is no terminal quarantine (removed 2026-12-17 on top of !A607): an answered input request adds **zero seconds** of read delay, for a terminal and for a page.
+Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted plan/rule
+password fill clears two seconds before it, after about three seconds (previously about eight or 118). An unsubmitted
+fill (`submit=agent`) keeps the 120-second deadline and clears after about 118 seconds, so the agent can still submit.
+
+**Known gap:** page JavaScript can redraw a value into pixels elsewhere, such as a canvas or an image it builds.
+Field rectangles do not recognise those pixels. Arbitrary encodings, reformatted or split values are also outside
+exact-value masking; ordinary JSON, URL, form and HTML representations are masked before output limits. The
+five-second cleanup does not mitigate a canvas echo before or after it; this residual remains explicit.
+An origin can also retain a typed value in its own storage and render it after the identity browser is relaunched;
+the in-memory taint and masks do not survive that relaunch. Restarting is a reset, not a promise about a site's data.
+**Unproved direct-viewer race:** a page can clear or reclassify a field during a native edit before the next capture
+inspection learns its value. Its transient echo is not guaranteed to be masked. Use an input request for a secret;
+those full values are registered before insertion, at every length. Native values under six characters are not text
+masked; a prefix seen mid-typing and re-rendered elsewhere before the field settles may also escape after a later
+edit replaces its mask. Native fields are still painted and binary exports tainted at every nonempty length.
+Arbitrary eval/selector Boolean probes can also infer data;
+exact-value masking is not a defence against an agent actively reconstructing a value it is allowed to use.
+This is still the bounded, use-never-read contract below, not a sandbox.
 
 ### A file or diff that holds a value: refused to an agent, masked for a person
 
@@ -229,7 +363,59 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
 Say the narrow version wherever this is described. Someone who believes the wide one will hand an
 untrusted agent a production credential.
 
+### The daemon never writes a core dump
+
+What the daemon holds in memory — proxy credentials, the CapSolver key, every `${secret:NAME}` it resolves for a child —
+would be copied into a core file if the process crashed on a host with core dumps enabled, and a core file is an ordinary
+file that a backup, a bug report or another account on a shared machine can carry away. So the daemon closes core dumps
+itself, first thing at every start (`closeCoreDumpsAtStart`, `packages/core/kernel/host/adapters/core-dumps.ts`, the second
+statement of `main()` in `fyd`), on every launch path: the systemd user unit, the launchd job and a foreground `fyd`.
+
+| What                                            | Daemon | Plugin child | Where                                                   |
+| ----------------------------------------------- | ------ | ------------ | ------------------------------------------------------- |
+| `RLIMIT_CORE` soft and hard set to 0            | yes    | yes          | Linux and macOS, `setrlimit`, before any secret is read |
+| `LimitCORE=0` in the generated unit             | yes    | inherited    | `packages/cli/src/lib/daemon/unit-file.ts`              |
+| `Soft/HardResourceLimits` `Core` 0 in the plist | yes    | inherited    | the same file                                           |
+
+The hard limit goes to 0 too, so nothing the daemon starts can raise it again, and every child inherits it: a ferret in a
+tmux pane, a `systemd-run --scope` wrapper, the browser worker, Chrome and every plugin child.
+
+**There is no `prctl(PR_SET_DUMPABLE, 0)`, on purpose.** A non-dumpable process makes `/proc/<pid>/fd` root-owned, and the
+kernel hands a pinned folder to a child as its working directory spelled `/proc/<daemon-pid>/fd/<n>`. A non-dumpable daemon
+could therefore start no child in a pinned folder (every ferret worktree, project clone, file view and relocate step would
+fail with EACCES), and could no longer read another `fyd`'s descriptors, which the terminals' secret-input check does. An
+integration test runs a pinned spawn in a process that has closed core dumps, and the same spawn after a
+`PR_SET_DUMPABLE` of 0 as the control that fails.
+
+The state is **read back from the kernel**, never remembered. The doctor has a `core dumps` row (`ok`, or a warning that
+says a crash could write the secrets to a core file); it runs inside the daemon, so it names the running daemon's own limit.
+`fyd --check` prints a `core dumps` line too (a `!` failure, exit 1, if it is not closed), but it reads the check process,
+which has just closed its own dumps: it says what **this binary** does at start, not that a daemon already running is closed.
+A host where it cannot be closed still starts the daemon and says so on stderr: a refused boot would leave nobody with a
+daemon at all.
+
+**What this does not protect against:**
+
+- **A ferret's own process.** A ferret is a child with limit 0 (so it writes no core file) but is dumpable, and the secret a
+  `use` puts in its environment is readable by the same user through `/proc/<pid>/environ` and `ptrace` as it is today.
+- **A core dump to a pipe handler.** Whether a `core_pattern` starting with `|` honours a limit of 0 depends on the kernel
+  and the handler, and so for the daemon and its children alike: declared here, not measured by a test.
+- **A tmux server older than this change.** The server outlives daemon restarts in its own scope, so one started by a daemon
+  from before this change keeps its old limit until it restarts, and ferrets it starts are not covered until then.
+- **Chrome's crash reporter.** Crashpad minidumps do not depend on `RLIMIT_CORE`, and Chrome is not started with
+  `--disable-crash-reporter`; proxy credentials live in that process.
+- **macOS crash reports.** ReportCrash `.ips` reports (stack and registers, not full memory) are written whatever the limit.
+- **Anyone who can read the daemon's memory without a crash**: `root`, or a same-user process on a host where `ptrace` is
+  allowed (the daemon stays dumpable and ptrace-able by the same user).
+- **Swap, hibernation images and memory snapshots of a virtual machine.** Those are the host's, not the process's.
+
 ### What the state-home fence refuses
+
+On the 5.0 rebuild, the kernel checks the whole state home on every open, with explicit scoped openings and no
+remembered clear folders. A persisted departed-identity ledger keeps an indexed private object private after a move
+or restart. Copies have new identities; outbound file bodies also mask unnamed random-looking runs of 32 or more
+base64/hex characters. The exact openings, bounds, copy exposure and remaining ancestor race are documented in
+[the kernel fence design](design/kernel-fence.md).
 
 Two routes let a ferret read a file **with its own session credential**, no token stolen, and both used to reach
 into the state home. They are closed by one rule, the state-home fence (`StateHomeFence` in `@ferretry/fleet`):
@@ -395,7 +581,7 @@ ferret that reads `api-token`, `secrets.key` or the sealed files through its own
 this daemon. That needs keeping ferrets out of the state home, which a later change adds where the agent's
 sandbox can enforce it.
 
-A `git` or `gh` child the daemon starts gets a short allow-list of non-secret names (`XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `GH_CONFIG_DIR`, `SSH_AUTH_SOCK` and the proxy variables) and never `GH_TOKEN` or `GITHUB_TOKEN`. The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in both cases) pass through unchanged, and a proxy address may carry credentials (`user:pass@host`), so a credential written there reaches those children.
+A `git` or `gh` child the daemon starts gets a short allow-list of non-secret names (`XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `GH_CONFIG_DIR`, `SSH_AUTH_SOCK` and the proxy variables) and never `GH_TOKEN` or `GITHUB_TOKEN`. A `systemctl`, `systemd-run` or `tmux` child gets only `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, the two names a user manager is found by (a ferret pane's limits wrapper is `systemd-run --user`, and a pane sees what its tmux server holds). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in both cases) pass through unchanged, and a proxy address may carry credentials (`user:pass@host`), so a credential written there reaches those children.
 
 ## References in configuration
 
@@ -524,8 +710,9 @@ A ferret started on a login launches with that login's environment, and an agent
   `CLAUDE_SECURESTORAGE_CONFIG_DIR=""` (the empty value, as v4 did) with the real `HOME` kept, so Claude selects the
   person's own default store; this build has no authority over that store, so it is **admitted without being read** (as in
   v4), and a host login that is not actually signed in shows up as a signed-out pane, not a refusal. Codex's `auth.json` is a
-  link in its home, not a variable, and is not done here (v4 linked the host's `auth.json` into the runtime home; that
-  needs a kernel- or Logins-owned credential-link operation and stays a declared gap).
+  link in its home, not a variable: a Ferretry-kept one is linked from Logins' own root, and a **host-kept** one (the
+  person's own `~/.codex/auth.json`, `store: host`) is linked IN PLACE by the kernel's host credential share (see "A
+  harness sign-in file in a ferret's home").
 - **Not pinned in a file.** A project's own `.claude` settings win over the login's environment (see "A login's variables and a
   repository's own Claude settings"): the login's values are in the child's environment only, and the `launch-settings.json` the harness
   writes into the agent home carries no `env`.
@@ -552,6 +739,14 @@ A ferret started on a login launches with that login's environment, and an agent
     that login.
 - **A `${secret:NAME}` in a Claude settings item, MCP config or instruction** reaches its file in the agent home as that literal reference,
   which nothing resolves (the Vault resolves a reference only into a child's environment): a reference is a name, not a value.
+  **One harness differs — Kiro. GAP.** Its harness expands `${VARIABLE}` itself, so a stdio MCP server's `${secret:NAME}` `env` value is
+  resolved into the Kiro child's environment as `FY_MCPENV_<hash>_<KEY>` and `settings/mcp.json` holds only that `${FY_MCPENV_…}`
+  name. The value is therefore in Kiro's process environment, and an agent's shell tools inherit it: `printenv` shows it. It is the same
+  class as the MCP access token in [mcp-oauth.md](mcp-oauth.md) and a profile's `store: environment` credential. The same holds for
+  a Kiro API-key login's own `KIRO_API_KEY`: Ferretry puts it in Kiro's child environment and nowhere else (no file, log, transcript
+  or sentence of Ferretry's), but Kiro has no documented way to keep it from the tools it starts, so treat an agent on a Kiro login
+  as holding that key. Kiro's own logs under the ferret's `xdg-runtime/kiro-log` and `xdg-state` are written by Kiro: Ferretry could not
+  check them against a real key (no sign-in is made in tests), so whether Kiro writes an expanded value or the key there is unproven.
 
 ### The stored-login rule is a declared heuristic
 
@@ -842,7 +1037,7 @@ its body is read, exactly as for the vault (honest-client until a ferret has its
 | `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it) |
 | `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe? }`          |
 | `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                           |
-| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe                       |
+| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`   |
 | `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                    |
 | `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                    |
 
@@ -1516,10 +1711,13 @@ It does NOT protect against:
 
 ## Speed-up keys: the fifth holder
 
-Settings › This machine › **Speed-ups** takes three optional keys, stored here like any other secret:
-`JEV_API_KEY` (the Warden's triage guard), and `GROQ_API_KEY` or `CEREBRAS_API_KEY` (cleaning up a
+Settings › This machine › **Speed-ups** takes four optional keys, stored here like any other secret:
+`JEV_API_KEY` (the Warden's triage guard), `GROQ_API_KEY` or `CEREBRAS_API_KEY` (cleaning up a
 dictated transcript after it has been recognised — the provider gets text, never audio; see
-[`docs/voice.md`](voice.md) for where the audio itself goes). The daemon
+[`docs/voice.md`](voice.md) for where the audio itself goes), and `ELEVENLABS_API_KEY` (an optional reply voice: it
+receives the text of a ferret's spoken lines, placed as `xi-api-key`, and its JSON-only answer carries the audio as base64 so the
+holder is not widened for raw audio; [voice.md](voice.md#elevenlabs-as-the-reply-voice-unit-10)). Create shares the same key name
+for its voiceovers. The daemon
 spends them itself, on the operator's account, through ONE holder:
 `OutboundProviderAuthorizer.send(secretName, hostAllowlist, request)` in `lib/speedups/authorizer.ts`.
 
@@ -1587,6 +1785,34 @@ key**, which writes that one reference (`POST /v1/warden/jev-key`, no body, no v
 when the caller is the owner, otherwise held for the owner and shown as "Waiting for your approval". The settings read
 says only `jevKey: named | not_named`.
 
+**The decision API is the same key, named once.** Work's watches ask the Warden's decision port ([config-files.md](config-files.md#the-decision-api))
+a yes/no question when their fixed rules leave a doubt. It spends the same `JEV_API_KEY` on the same host, and the key is
+named in one place only, `jev.key`. The port has its own switch:
+
+```yaml
+jev:
+  key: ${secret:JEV_API_KEY} # names the key (and lets the triage guard spend it)
+decisionApi:
+  enabled: true # lets the decision port spend it
+```
+
+The port needs both lines; without either it answers "no answer" and nothing leaves the machine. `decisionApi` has no key
+line, so switching the port on never names the key for the triage guard, and naming the key never switches the port on.
+Turning it on, aiming it at another address,
+asking another model, answering at a lower confidence and allowing more asks an hour are each held for the owner. The
+reading is masked by the Vault before it is sent, and the caller never sees the key.
+
+### A family of names: `permissions.secretPrefixes`
+
+A plugin whose secrets are many and named by the owner (Proxies: one pair per proxy) declares a prefix, `secretPrefixes:
+['PROXY_']`, instead of a list. `kernel.secrets.resolve` and `send` then accept an upper-case name LONGER than the
+prefix, and nothing more: the plugin's own configuration in effect must still name it as `${secret:NAME}`, the owner must
+have confirmed that reference, and the Vault must know it, in that order. `GITHUB_TOKEN`, the bare prefix and a plugin
+without the declaration are refused as before. A malformed prefix widens nothing. The Vault's reach for a plugin
+(`allowedSecretNames`) is unchanged. Vault names are one machine-wide namespace: an unrelated secret the owner already
+keeps under the prefix can be resolved by that plugin once a confirmed reference in its own file names it, and the owner's
+confirmation of that reference is the check. See [proxies.md](proxies.md).
+
 ## A secret a plugin minted, placed on its request by the Vault
 
 A plugin that FILES a secret itself (MCP's sign-in access tokens, `permissions.mintedSecrets`) has no configuration that
@@ -1646,6 +1872,61 @@ answers a SANITIZED reply, so the plugin never holds it.
   server that reflects the token into its own name has that name replaced, and a check says so). A large binary blob
   inside JSON can pass a bound and drop the whole body. The Vault keeps the status and the allowlisted headers of a
   dropped body.
+
+## The one exception: a running ferret gets its own renewed MCP token
+
+"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once. The first is MCP's:
+`POST /v1/ferrets/:ferretId/mcp/token` (MCP, [mcp-oauth.md](mcp-oauth.md#a-ferret-that-outlives-its-token)) hands a RUNNING
+Claude ferret the renewed access token of an MCP server its own launch already holds, so Claude's `headersHelper`
+(`fy mcp token <VARIABLE>`) can keep a ferret that outlives a twelve-hour token working.
+
+- **Self only.** The handler requires the caller's credential to be the SESSION credential of the ferret the path names.
+  The admin token (with or without a session header), a paired device, the warden and every other ferret get 403
+  `not_this_ferret`; the route is also governed as `secrets.use` and `secrets` is a capability a narrowed caller may lack.
+- **Only what its own launch holds.** The variable must match `^FY_MCP_[A-Z0-9_]+_TOKEN$` (a variable NAME, never a secret
+  name) and be one this ferret's launch binds now (its runtime's profile and its folder's project): otherwise 404
+  `not_this_ferrets_server`. The route cannot be pointed at a secret the launch did not already put in the ferret's environment, so
+  it adds nothing beyond the documented GAP ([mcp-oauth.md](mcp-oauth.md#what-this-does-not-protect-against): an agent
+  can read its own environment). It extends that boundary in time (the renewed token), not in kind.
+- **The same getter feeds a server's wrapper, and moves the token out of the ferret.** A signed-in streamable-HTTP server no
+  longer reaches a ferret as a variable and a header at all: the daemon reads the token through this getter and sends it on
+  the stdin of that server's [wrapper](mcp-oauth.md#one-wrapper-per-server), a process of its own that holds it in memory
+  and adds it to each call. The route above then answers only for the servers that have no wrapper (a legacy `/sse`
+  address, a project server).
+- **One Vault operation, for what the caller itself wrote.** The Vault has no general getter and none may be added.
+  `MintedValueReader.mintedValue(name)` is the single exception: it is not a member of `VaultApi` at all
+  (read through `mintedValueOf`) and exists only for a plugin whose manifest declares
+  `permissions.revealMinted`, which only MCP and the ChatGPT sign-in may declare. The kernel enforces that at boot, from the manifest alone and before
+  the plugin builds, so it holds whether the other plugin needs the Vault, only uses it (optional) or names no Vault at all:
+  any such plugin is marked failed, naming the permission (the Vault builds a port only for a plugin that asks for one, so
+  it could not be the place that refuses the optional and absent cases). The getter itself reads only what MCP's own ledger entries say MCP wrote. It answers only a secret the Vault's own mint ledger says THAT plugin wrote the
+  current value of (the same word `fetchMinted` takes, [above](#a-secret-a-plugin-minted-placed-on-its-request-by-the-vault)).
+  An owner's value, another plugin's, one replaced since and a name merely declared answer nothing; a plugin without the
+  permission, and the core, are handed no such method. It gives MCP back a token MCP itself received from the provider and
+  put, so it reveals nothing MCP did not hold when it minted it.
+- **`noStore`, audited by name.** The answer is never cached; the security log records `secrets.used` `mcp-token` with the
+  ferret and the variable NAME, never the token. Tests:
+  `packages/core/vault/tests/unit/daemon/minted-value.test.ts` (the getter's reach), `packages/core/kernel/tests/integration/host/reveal-minted.test.ts` (a real `bootHost`: refused with the Vault required, optional and absent), `packages/plugins/mcp/tests/unit/ferret-token.test.ts`
+  and `packages/plugins/mcp/tests/integration/ferret-token-e2e.test.ts` (the real `claude` runs the helper and the server sees a fresh
+  token after each rotation; another ferret, the owner and a ferret without the server get nothing).
+
+Declared GAP: **Codex has no helper hook**, so a Codex ferret's token is its launch-time one.
+
+### The second exception, same shape: a running ferret gets its own renewed ChatGPT access token
+
+The `chatgpt` login ([chatgpt-sign-in.md](chatgpt-sign-in.md)) gives a Ferretry-harness ferret an access token that lives ONE
+hour, resolved once at launch into `OPENAI_API_KEY`. So `POST /v1/ferrets/:ferretId/chatgpt/token` (the `chatgpt-signin`
+plugin) hands that RUNNING ferret the renewed token of the ChatGPT login its own runtime spends, and it is narrow in the same
+four ways: **self only** (its own session credential; the admin token, a device, the warden and every other ferret get 403
+`not_this_ferret`; also governed as `secrets.use`); **only what its own launch holds** (the variable must be `OPENAI_API_KEY`
+and the ferret's runtime must spend a held ChatGPT login, else 404 `not_this_ferrets_login`; the route names no secret);
+**one Vault operation** (`MintedValueReader.mintedValue` for a secret THIS plugin minted, read through `mintedValueOf`;
+`permissions.revealMinted` is declarable by exactly `mcp` and `chatgpt-signin`, enforced at boot); **`noStore`, audited by
+name** (`secrets.used`, never the token) and rate-limited per ferret. The refresh token never leaves the plugin's sealed
+document. What it does NOT protect against is the same GAP: an agent can read its own environment and this token; it lives one
+hour and is good only for plan usage on `api.openai.com/v1`. Tests:
+`packages/plugins/chatgpt-signin/tests/unit/routes-and-kind.test.ts` and
+`packages/core/kernel/tests/integration/host/reveal-minted.test.ts`.
 
 ## Device-held speed-up keys
 
@@ -1713,6 +1994,56 @@ read it, and a copy an agent made for itself is not Codex's to find. Two declare
 is kept in memory, so after a daemon restart a revoked login clears nothing until each of its ferrets stops or is launched
 again (a stop clears the link whether or not this daemon placed it). And two ferrets refreshing one login in the same
 instant can race on its single-use refresh token.
+
+**A host Codex login (`store: host`) is the person's own sign-in, shared in place.** Logins asks the kernel for
+`shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' })`, naming NO path: the kernel names the person's
+Codex home itself (`CODEX_HOME` when it is absolute, else `<home>/.codex`; never a path from config or from the login
+file, and a relative `CODEX_HOME` names nothing), and only `auth.json`, only for the `codex` receiver, only a regular file
+with one name and no link on the way, judged by the same inode proofs as an owned one (and never inside the state home).
+The kernel makes the same single symlink into the ferret's Codex home; nobody opens, reads or copies the file, and nothing
+of it is written under `state/logins`. A refresh by the ferret's Codex therefore writes THROUGH the link into the person's
+own file, which is what "shared in place" means (as in v4): their terminal's Codex sees the new token, and a ferret that
+signs out signs the terminal out too. A missing, linked, second-named or unnamed host file is not a crash: the start is refused
+with "needs sign-in: run `codex login` in your terminal", and the displayed status stays "Uses your terminal sign-in"
+(it is not looked at). A host on keyring storage has no file to link and reads as signed out the same way.
+
+**A host Antigravity sign-in is also shared in place (`store: host`).** Logins alone can mint
+`shareCredential({ host: 'antigravity', file: 'antigravity-oauth-token-unified', receiver: 'antigravity' })`.
+The kernel names `<owner home>/.gemini/antigravity-cli` itself and makes a symlink only at
+`<Antigravity ferret home>/home/.gemini/antigravity-cli/antigravity-oauth-token-unified`. The only other allowed host file is
+`cache/onboarding.json`, minted separately as `file: 'onboarding.json'` and linked at the matching private HOME path only
+when the host has it. Ferretry never generates its consent booleans: absent onboarding leaves agy's own pane consent
+screen intact, and ACP needs no onboarding record. If the owner removes the host onboarding record after a launch,
+revive refuses a stale private onboarding symlink and asks the owner to remove it before retrying. It never deletes an
+unproved link or recreates consent through a dangling link. Ferretry writes only the empty `.gemini/antigravity-unified-session`
+marker needed to select agy's unified token, using exclusive, no-follow creation at its literal private HOME path;
+an existing regular marker is left untouched, and links or other non-regular markers are refused. It judges each source by descriptor
+without reading its contents; no token is copied, logged, returned, or written to Logins' state. A missing host file
+refuses launch as not signed in. Each launch mints a fresh capability; revive may retain an existing link only when it
+names this exact host file. Placement requires one direct ferret folder whose scope identity matches its name.
+Other receivers, destinations and existing files are refused. Antigravity creation and cleanup use descriptor paths only;
+hosts without them, including macOS without descriptor paths, fail closed with an unsupported-host sentence.
+Codex keeps its existing checked-path fallback on those hosts. A failed placement atomically moves the leaf to a unique
+private quarantine name before checking its identity and link text. Only a matching credential symlink is deleted;
+a captured replacement stays quarantined and launch refuses. The proof never follows a replacement destination link.
+The symlink follows a host
+token replaced by rename, so every ferret keeps reaching the one host sign-in. Source swaps during placement still fail
+the before/after inode proofs. The generic credential-home link fence and plugin read fence remain in force.
+
+The kernel admits only the two named regular host files, proved only at placement, not for the link's lifetime.
+A later host-side symlink replacing either source makes a running child follow its new target, including another
+host file; a future mint refuses that source, but does not stop an already running child. This is **not a sandbox around agy or its shell tools**: the child runs as the owner and can read or rewrite the shared
+host token, changing the account or sign-in for every Antigravity ferret and the owner's terminal. Revoking an opaque
+capability prevents future placement; it does not revoke a link already placed or a token the child already obtained.
+The same write-through access applies to the linked onboarding record: agy or a same-user shell can change the owner's
+data-use choices. If a future agy refresh instead renames a new token onto the link in the private HOME, that replaces the
+link with a private regular file. Ferretry refuses that existing file on the next launch; it never copies it back or
+deletes it automatically. The owner must remove that private file before the kernel can share the host sign-in again.
+
+The app's agy sign-in also runs in the owner's real HOME, so it updates the same terminal sign-in. A remote device with
+`fleet.configure` and the required passkey step-up can therefore substitute the owner's terminal Antigravity account,
+as with the other harness sign-in flows. It receives no token from Ferretry; this is account substitution, not a token
+read API.
 
 Every ferret on a login shares that ONE `auth.json`, and each runs as the same user, so **any ferret on a login can
 rewrite the shared file** and so change the account for every other ferret on it (or hard-link it, which makes the next
@@ -1872,7 +2203,7 @@ that plugin's minted pool view (a forged view or another plugin's is `not_own`).
 fixed deny list and closed entry list still apply (`denied`, `not_listed`). The target is `<same entry>/...` or
 `.conflicts/<same ferret>/<same entry>/...`; other shapes are `denied`, and `.conflicts` is special only in that first
 position. Parents are made `0700` only inside the pool. Both parents are held through the no-follow descriptor walk,
-then Linux `renameat2(RENAME_NOREPLACE)` moves between those held parent descriptors. An existing target is
+then Linux `renameat2(RENAME_NOREPLACE)` or macOS `renameatx_np(RENAME_EXCL)` moves between those held parent descriptors. An existing target is
 `HistoryPoolError('exists')`, including one created concurrently: the source stays in place and the target is never replaced.
 Only regular-file leaves move; a folder, link or other kind is `not_file`, and a source file with another hard link is
 `hard_link`. A placed credential is refused by the same placed/private guards. A folder cannot carry an unchecked descendant
@@ -1880,7 +2211,7 @@ through this door.
 Private-place guards hold at both ends; the pool end reuses `reachHistoryEntry` and its held base, including the
 device/inode check that refuses a real agent home swapped into the pool's place DURING this call. It does not establish
 where an already-planted real folder came from. Another device is `changed`, with no copy fallback. A host without
-atomic descriptor-relative no-replace rename (including macOS today) refuses `no_descriptor_reach`; there is no plain-rename
+atomic descriptor-relative no-replace rename refuses `no_descriptor_reach`; there is no plain-rename
 fallback. Refusals before the syscall move no file; empty target-parent folders already made may remain. A failed
 post-move proof attempts atomic no-replace restoration; if the source name was taken meanwhile, the file can remain
 in the pool. For a proven hard-linked inode, the kernel instead drops its pool name when restoration fails (another
@@ -2014,8 +2345,15 @@ import-create`, `detail.plugin`, the secret's NAME as the subject; `refused` whe
 A person connects a GitHub account to the machine with GitHub's **device flow** (Settings › GitHub accounts, or
 `fy git account add`): the screen shows a short code, the person types it at `github.com/login/device`, and the daemon
 polls GitHub until it is authorized. **There is no client secret anywhere**: the OAuth app's _client id_ (public) is
-a constant in the plugin's contract, overridable in `config/git-accounts.yaml` (`github.clientId`; changing it is held
+a constant in the plugin's contract, overridable in `config/git-accounts.yaml` (`providers.github.clientId`; changing it is held
 for the owner, because it names a different app to authorize).
+
+**An account is provider-neutral.** Its id is `<provider>-<host user id>` (`github-15990242`: letters, digits and `_`, at most 20
+after the hyphen, so it is safe in a file or socket name), and it records `provider`, `host` (`github.com`) and `hostUserId` (text).
+What differs per host (sign-in endpoints, who-am-I, key endpoints, API rules, `known_hosts`, the commit address, the SSH rewrite)
+lives in one `Forge` per provider under the plugin's `daemon/forges/`; GitHub is the only one built. The sign-in routes are
+`/v1/git-accounts/:provider/device` (an unknown provider is a 404), the setting is `providers.<provider>.clientId`, and the one
+provider list is `GIT_PROVIDERS` in `@ferretry/std`. Nothing about use-never-read changes: a forge never sees a token.
 
 **This is a named holder, and it is deliberately NOT the shared secret list.** Every agent can `fy secret use` any shared
 secret ("Per-session scoping" above), and a GitHub token is too strong for that. So:
@@ -2046,9 +2384,23 @@ secret ("Per-session scoping" above), and a GitHub token is too strong for that.
 close reopen`), `run` (`list view watch cancel rerun`), `workflow` (`list view`), `repo view`, `release`
     (`list view`) and `search` (`repos issues prs code commits`) take no flag that names a file or directory
     (`--body-file`, `-F`, `--notes-file`, `--input`) and no `--hostname`;
-  - **`--jq`, `-q`, `-t` and `--template` (`-T`) are refused on every command, in every spelling** (`--jq=x`, `-qx`):
-    gh's jq is gojq with the environment loader and Go templates are run by gh itself, so either can print the child's
-    environment (`env.GH_TOKEN`, `$ENV`) past the scrub. A caller post-processes the scrubbed `--json` output itself;
+  - **`--jq`/`-q` runs only in a separate tokenless formatter**, never in the child holding the token. The daemon strips
+    the filter, runs the bound `gh` with `--json` fields (the `api` command already returns JSON), then sends only its
+    scrubbed JSON stdout over stdin to an identity-bound `jq` or `gojq`. That child has an **empty environment**:
+    no sealed allowlist, `HOME`, `PATH`, token or daemon/tool variables; `$ENV` and `env` are empty. Its only arguments
+    are `-L <empty directory>`, `-r`, `--`, and the filter: no caller file arguments or formatter options. Its working
+    directory is freshly created and empty, separate from gh's scratch folder, and is also its explicit empty library
+    path. Filters containing the words `import`, `include` or `modulemeta` anywhere (even inside strings) are refused
+    with “module loading isn't allowed in --jq”: modules and JSON data imports must never open daemon-readable files.
+    `input_filename` and `$__prog_args` receive no file arguments. Discovery uses the same fixed
+    package/profile prefixes as gh, never pane PATH, and rechecks identity before exec. Missing trusted formatters
+    refuse before gh starts, naming **Install jq or gojq**. A failed gh keeps its exit code and stderr without starting
+    a formatter; a formatter's exit code and stderr pass through, with gh's stderr retained. Both captures stay capped
+    and scrubbed; the joined gh and formatter stderr is capped again at 4 MiB, including its cut note.
+    Truncated gh JSON refuses filtering with a sentence asking to narrow the request.
+    **Templates (`--template`/`-T`) say “use --jq instead”**: gh's
+    [formatting interface](https://cli.github.com/manual/gh_help_formatting) formats command results and exposes no
+    standalone stdin template formatter. Ambiguous `-t` still needs the long flag;
   - **a repository is named `OWNER/REPO` or `github.com/OWNER/REPO` and nothing else** (`-R`/`--repo` and any repository
     argument of `repo`; characters `A-Za-z0-9._-`): no `@`, no `:`, no SSH form, no other host. `github.localhost` and
     `*.ghe.com` are refused anywhere in the argv, because gh sends `GH_TOKEN` to them (over plain http for the first); - `--` anywhere, any short-flag cluster (`-dF`, `-iFquery=@f`: a short flag is one letter, on its own), and any argument
@@ -2080,66 +2432,206 @@ close reopen`), `run` (`list view watch cancel rerun`), `workflow` (`list view`)
 for every secret here ([threat model](#threat-model)). The sealed document narrows who is _handed_ it; it is not a
 sandbox against a process running as the owner.
 
-**GAP — what `gh` can still do with the token.** The `gh` seam is GitHub API work only, and there is **no `git` child that can run a repository's hooks or config** (`pr merge --delete-branch` may run `git` in an empty scratch folder with an empty `HOME`: no hooks, no config, no repository), so a repository's own hooks or `.git/config` can never run with the token (the old `repo clone` and `pr checkout`
+**GAP — what `gh` can still do with the token.** The `gh` seam is GitHub API work only, and there is **no `git` child that can run a repository's hooks or config** (any `gh` command may start `git`, not only `pr merge --delete-branch`, and it runs in the empty scratch folder with an empty `HOME`: no hooks, no config, no repository; `GIT_CEILING_DIRECTORIES` is that folder's parent, so `git` never looks above the scratch folder for one), so a repository's own hooks or `.git/config` can never run with the token (the old `repo clone` and `pr checkout`
 route is gone). What an allowed command can still do is everything the token's scopes allow on the GitHub API: with `repo`
 that is reading and writing every repository the account can reach (opening, merging or closing pull requests, commenting,
 creating or editing issues, re-running workflows) and, through `api`, any REST or GraphQL call. The scrub catches the token
 only where it is printed back exactly or in a GitHub token's usual shape, not an encoded or split copy. Use an account only
 with agents and projects you would trust with those scopes.
 
-## A Git account's SSH key (B3: `git-accounts`)
+### Connecting with a classic token instead (P14: "my org blocks apps")
 
-Each connected account can have **one SSH key that Ferretry makes**, registered on GitHub as an _authentication_ key
-(push and pull over SSH), a _signing_ key (signed commits), or both: one key, two registrations. A ferret may **use** it
-and can never **read** it.
+An organisation's **OAuth app access restrictions** block Ferretry's OAuth app from the org's private repositories until an org
+owner approves it, and a person at a company often cannot ask. A **classic personal access token** is not subject to that
+restriction (only to SAML single sign-on and an org's own "restrict classic tokens" policy), so the same account entity has a
+second way in: **Use a token instead**, under the sign-in button (`fy git account add --token` at a terminal). The sign-in
+stays the default; the token is the "my org blocks apps" path. **Ferretry never reads the GitHub CLI's stored token and never
+borrows its client id**: a secret it did not issue and another app's identity are both refused.
 
+- **The token is typed into a password field on the person's own device and sent once**, in one request body, to
+  `POST /v1/git-accounts/:provider/token` (`{token, replace?, expectedLogin?}`; `secrets.configure`, passkey step-up from a
+  paired device, a **person only**: a ferret is refused). `fy git account add --token` reads it at a hidden prompt on the host
+  (`promptHidden`): never an argument, never the environment, never echoed, and with no terminal it refuses instead of reading a
+  pipe. The page keeps what was typed in a field only until the answer and clears it on success and on Cancel.
+- **The daemon checks it before it keeps it.** A typed value must look like a classic token (`ghp_…`, or the 40 hex characters
+  older ones had); a **fine-grained** token (`github_pat_…`), an app or sign-in token (`gho_`, `ghu_`, `ghs_`, `ghr_`) and anything else is
+  refused with a sentence before it leaves the machine. Then `GET /user` runs with it as the bearer (the only request that carries
+  it, to `api.github.com`), and `X-OAuth-Scopes` is read: no header (what a fine-grained token answers) is refused as not classic;
+  a token without every scope the sign-in asks (`GITHUB_SCOPES`, larger scopes covering the smaller ones GitHub folds into them:
+  `admin:public_key` covers `write:public_key`, `user` covers `read:user` and `user:email`, and so on) is refused **naming the
+  missing scopes**; GitHub's 401 is "does not accept that token". Nothing is stored on any refusal. The account is whoever the
+  token is for; `expectedLogin` (a project step that needs one account) refuses a token for anyone else.
+- **An account already connected is not replaced unless the person chooses it** (409 `already_connected`, then **Replace**), and the
+  check is made inside the account's lock so two connects cannot both pass it. A replace keeps the account's keys and creation date.
+- **It is sealed in the same document as a sign-in's token** (`state/git-accounts/tokens.json`) and used the same way (use, never
+  read); nothing after connect differs: keys, the push check and pulls are identical. The record carries `connectedBy: 'token'`
+  (`'device'` for a sign-in) so the screen and CLI can say how. `scopes` are what GitHub reports the token carries.
+- **No response, log, audit line or readable state file holds the token** (the answer is `{accountId, login, scopes, replaced}`;
+  the audit line is `git-account.added` with the account id; tests assert each against the typed value). The request schema is the
+  one place in the plugin that names a `token` field, and it is a request.
+- **The token's reach is the account's.** A classic token carries whatever its scopes allow across **every repository the account
+  can reach**, the same as the sign-in's `repo` scope (and the consent text says so); Ferretry narrows what a ferret may do with it
+  through the push check, not through GitHub. The link the screen offers pre-fills `repo, read:org, admin:public_key,
+admin:ssh_signing_key, read:user, user:email` (`GITHUB_TOKEN_SCOPES`): `admin:` for the two key scopes because GitHub only lets a
+  token delete a key under the `admin` scope, and a project's key is deleted when the project goes. **SAML single sign-on:** for an
+  organisation that enforces it, the token must also be authorised for that organisation on GitHub (open the token, **Configure SSO**,
+  **Authorize** beside the org), or its repositories answer 404; the screen says so next to the field.
+- **Disconnecting revokes nothing on GitHub.** A token has no revoke call Ferretry may make (and the OAuth app's revoke is not it), so
+  disconnect deletes the keys Ferretry registered, forgets the sealed token, and says "delete the token on GitHub too" with the
+  link to `github.com/settings/tokens` (`revokeAt`, plus `connectedBy: 'token'` in the answer).
+- **Expiry.** A classic token can expire or be deleted. When GitHub answers an API call or a job-log read with **401** the account is
+  listed with `needsReconnect: true` (read live, never stored; cleared when a token or sign-in is stored again) and the screen says
+  "Token expired or revoked. Add a new one." with **Add a new token**, which replaces it for that login. A sign-in account in the
+  same state says to connect the account again.
+
+**GAP.** Ferretry stores a token it did not issue and the person manages its expiry. A token can carry scopes beyond the ones
+asked (the check requires at least these, never at most), and GitHub gives no way to narrow a classic token to some repositories.
+The 401 note lives in the daemon's memory: after a restart it returns on the first call GitHub refuses.
+
+## A project's SSH key (B3, per project since P7: `git-accounts`)
+
+**Each project has its own SSH key on each Git account it uses, made by Ferretry, and removed with the project.** A ferret
+may **use** it and can never **read** it. There is no key per account any more, and no key the person pastes in: the older
+"own key" mode (a public key GitHub already lists, used through the host's agent) is gone.
+
+- **One rule keeps them.** `ProjectKeyService.reconcile` compares what the projects use (each project's linked accounts, and
+  each repository's own account) with the keys on record. In this order it (1) retries deletions that are waiting, (2)
+  removes every key nothing asks for any more (the project is gone, or the account was unlinked or replaced) and only then
+  (3) makes the keys that are missing. Removing first makes the old key unusable locally before its replacement exists;
+  an offline GitHub deletion can finish later. It runs at boot, on `projects.registered`, `projects.removed` and `projects.accounts-changed`, when an account
+  connects, and once when a launch finds no key. Two runs never overlap. **When Projects cannot answer it makes or removes
+  no active key and warms no agent**: a list that could not be read is never read as "no projects". Durable deletions and
+  orphan private entries can still be cleaned up. Provisioning and every capability answer recheck the current project link.
 - **Made in the daemon.** `node:crypto` makes an ed25519 key pair; the private half is written as an unencrypted
   `openssh-key-v1` file and **sealed** in the plugin's own document `state/git-accounts/keys.json` (`0600`, the vault's
-  key; one entry per account id). It is listed under the plugin's `privacy.private`, so no root reaches it, and it is no
+  key) under the entry `<project id>:<account id>`. It is listed under `privacy.private`, so no root reaches it, and it is no
   more a `fy secret` than the token is: `use` and `${secret:}` never touch it.
-- **Only the public half leaves.** The key is registered by `POST /user/keys` and `POST /user/ssh_signing_keys`
-  (titled `Ferretry <machine name>`) through the account's API seam. Every answer, the account list and the audit line
-  (`git-account.key-added` / `git-account.key-removed`: the account id) hold the public key, its fingerprint and which
-  registrations exist. A request body is never quoted back, because a person may have pasted a private key into it.
-- **Used through an ssh-agent, one per account.** The daemon starts `ssh-agent -D -a <socket>` on the first ask for an
-  account's socket (`GitAccountsApi.agentSocket`; the launch of a ferret that needs it asks), then feeds the key with
-  `ssh-add -` **on stdin**. The key is never an argument, an environment variable or a file; the children run
-  `sealed` (only the nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key
-  files live in one private folder at a **stable path**: the plugin's own kernel-made `downloads` folder
-  (`<home>/state/git-accounts/downloads`, checked private before each use and refused if its path is too long for a
-  unix socket, about 104 bytes). The same path on every run is the point: a ferret started before a daemon restart or
-  update keeps `SSH_AUTH_SOCK` and `UserKnownHostsFile` in its environment, and they must still mean the same thing.
-  The socket is `<account id>.sock`, `0600`; a stale file left by an agent that died unclean is removed before the
-  next binds, and an agent that is still stopping is waited for first (it removes its own socket path as it exits). At
-  boot the daemon brings back the agent of every account that has a key Ferretry made, so a surviving ferret finds its
-  socket where it left it. The wait for an agent to listen is bounded to about five seconds. An agent stops when the
-  account is removed, when its last registration is removed, and when the daemon stops.
-- **A key the person already has** (`POST …/keys` with a `publicKey`): GitHub must list that exact key on the account;
-  Ferretry records the public key, asks for no private half, and never deletes it from GitHub. `agentSocket` answers
-  `undefined`, so the host's own `SSH_AUTH_SOCK` is used. A private key is never imported from `~/.ssh`.
+- **Only the public half leaves.** It is registered by `POST /user/keys` (authentication) and, unless the account signs with
+  a GPG key, `POST /user/ssh_signing_keys`, titled `Ferretry <machine> · <project name>`, through the account's API seam.
+  Machine and project labels are truncated to 80 characters plus an ellipsis so a long project name cannot prevent setup.
+  What is recorded is public: `state/git-accounts/project-keys.json` holds the project id and name, the account id, the
+  title, the public key line, its fingerprint and the host's registration ids. `GET /v1/git-accounts/project-keys` answers the
+  same facts (and the deletions waiting, and the keys that could not be made). A request body is never quoted back.
+- **Crash-safe.** The public record is written first, marked incomplete, before sealing the private half; then each registration is added and noted. A record that
+  never finished is removed on the next run: its registrations are found by their public key at the host and deleted, and a
+  new key is made. An unsuccessful or truncated host lookup is indeterminate, never proof of absence; its record stays
+  until a complete lookup or deletion confirms it is gone. Sealed project entries with no public record are swept too.
+- **Removing a key.** First an atomic write moves the key to a **waiting record** (project, account, optional registration
+  id, title, public key and fingerprint). Then the agent ends, the sealed private half and public file go, and local
+  completion is recorded. Only then does Ferretry ask GitHub to delete the public registrations. If GitHub is offline,
+  signed out or refuses, the durable record stays until deletion is confirmed; a replacement can already be made because
+  the old private half is gone. Boot and every later change retry it, and the account screen says it is waiting.
+  Disconnect writes records for every key before destroying any local capability or removing the token. Missing accounts
+  do not discard waiting records: reconnect retries them, including registrations whose POST response was lost.
+- **Used through an ssh-agent, one per project key.** The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
+  key's socket (a launch asks, as does `GitAccountsApi.agentSocket(account, project)`), then feeds the key with `ssh-add -`
+  **on stdin**. The key is never an argument, an environment variable or a file; the children run `sealed` (only the
+  nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key files live in one
+  private folder at a **stable path**: the plugin's own kernel-made `downloads` folder
+  (`<home>/state/git-accounts/downloads`, checked private before each use). The socket is `pk-<16 hex>.sock`, a short digest
+  of the project and account ids; the actual path is checked in UTF-8 bytes before starting, with a 100-byte limit below
+  macOS's 104-byte maximum. A state path too long is refused. The socket is
+  `0600`. The same path on every run is the point: a ferret started before a daemon restart keeps `SSH_AUTH_SOCK` in its
+  environment. A stale file left by an agent that died unclean is removed before the next binds, and an agent that is still
+  stopping is waited for first. At boot every finished key whose project link is confirmed gets its agent back, so a surviving ferret finds its socket where
+  it left it. The wait for an agent to listen is bounded to about five seconds.
+- **Which key a ferret gets.** Git resolves the checkout's canonical common directory and compares it with the project's
+  registered repositories and its repositories from elsewhere (an extra repository takes the project's first account: it names none of
+  its own). This includes worktrees anywhere on disk, even under another project's folder. Group names
+  prove nothing; plain folders and unregistered nested checkouts get nothing, and ambiguous ownership is refused.
+  The matched repository chooses its own account, else the project's first, then that pair's key
+  (`launchKit(account, project)`, the one function a launch and the push check both call). A project with an account whose
+  key cannot be served, including a disconnected or missing account, gives the ferret no identity at all (never the
+  machine's own) and a sentence saying so. The same verified checkout decision feeds `gh`.
 - **Pinned host keys.** `known_hosts` for `github.com` is compiled from GitHub's published keys
   (`contract/known-hosts.ts`, with the update path in its header and a test that compares them with GitHub's published
-  SHA256 fingerprints); `GitAccountsApi.knownHostsFile` writes it beside the sockets (and it stays there across a restart).
-  Use it with `StrictHostKeyChecking=yes`.
-- **Removing** a registration deletes it at GitHub first (a refusal keeps it recorded, so it can be retried); removing
-  the last one, or the account, stops the agent and deletes the sealed private key.
-- Add and remove are `secrets.configure` from a person (passkey step-up from a paired device).
+  SHA256 fingerprints); `GitAccountsApi.knownHostsFile` writes it beside the sockets. Use it with `StrictHostKeyChecking=yes`.
+- Connect and remove an account are `secrets.configure` (passkey step-up from a paired device). Making and removing a project
+  key is not a request of its own: the project change that causes it is the act, and each is recorded in the audit log as
+  `git-account.project-key-made` / `git-account.project-key-removed` (account id, project id, never a key).
 
-**GAP — use is real.** Any process that can open an account's agent socket (every process of a ferret that was given it,
+**GAP — use is real.** Any process that can open a project key's agent socket (every process of a ferret that was given it,
 and any other process of the same OS user) can push and sign as that account while the agent runs, and a GitHub SSH key
-opens every repository the account can reach, not one. That is the point of "use". It cannot extract the key through the
-socket, but a process running as the owner that can read the daemon's memory or its state folder can reach the sealed
-key, as for every secret here ([threat model](#threat-model)).
+opens every repository the account can reach, **not just the project's**: GitHub cannot narrow a user key to a repository.
+That is the point of "use"; narrowing to the project's repositories is Ferretry's own check (the push check), not GitHub's.
+It cannot extract the key through the socket, but a process running as the owner that can read the daemon's memory or its
+state folder can reach the sealed key, as for every secret here ([threat model](#threat-model)).
 
-**GAP — an unclean daemon death.** The agent is a child of the daemon. After a `SIGKILL` or a power loss nothing stops
-it: it keeps the key in its memory, behind a `0600` socket in a `0700` folder of this user, until it is killed or the
-machine restarts. A clean stop ends every agent; the folder stays (a surviving ferret's paths must keep their meaning), holding no key.
+**An unclean daemon death, and the boot sweep.** The agent is a child of the daemon. After a `SIGKILL` nothing stops it: it
+keeps the key in its memory, behind a `0600` socket in a `0700` folder of this user. The next boot ends it, before any new
+agent starts: it lists the machine's processes once and sends `SIGTERM`, by pid, to each process that is **all of**
+`ssh-agent -D -a <this plugin's own folder>/pk-<digest>.sock` (the exact command line the daemon starts, in its own
+folder, so another install's agents, the person's login agent and any other `ssh-agent` have other paths), owned by the
+daemon's own uid, and not the daemon itself; it waits for each to exit, then removes its socket. A list that cannot be
+read ends the sweep with a warning (nothing is guessed). **The process table is never read through a program found on
+`PATH`.** A `ps` planted earlier on the daemon's `PATH` (a shim folder, another install's shims) could name any same-user pid
+as "ours" and have it signalled. On Linux the sweep reads `/proc/<pid>/cmdline` and `/proc/<pid>/status` directly and runs
+nothing; elsewhere (macOS) it runs only the absolute system `ps` (`/bin/ps`, then `/usr/bin/ps`), sealed, and with neither
+present the sweep does nothing. The pid is **read again just before the signal** and is signalled only while its command line
+is still word for word the same and its owner is still this uid. **GAP — pid reuse:** between that second read and the
+`SIGTERM` there is still a window of microseconds in which an exited agent's pid could be handed to another process of the
+same user; the re-check shrinks it from "however long the listing took" to that instant and cannot close it (a signal by
+pid has no handle to hold). **GAP:** the sweep cannot tell a leftover from the live agent of a
+second daemon sharing the same state home, which cannot work anyway (one socket per project key); and a power loss takes the
+agents with the machine. **`ssh-agent` and `ssh-add` are found like `gh`** (below): the `PATH` folders inside the state home
+are dropped, the kernel resolves the name in what is left, an answer still inside the state home is refused, and the
+program is run by that absolute path. `ssh-add -` receives the account's PRIVATE KEY on stdin, so a planted `ssh-add` would
+read it; with no trusted `ssh-agent` or `ssh-add` found no agent starts, the key is sent nowhere and the ask answers 503. A clean stop ends every agent; the folder stays (a surviving ferret's paths must keep their meaning), holding no key.
 
-**GAP — a predictable socket name.** The socket is `<state>/git-accounts/downloads/gha_<id>.sock`: any process of the
+**GAP — a predictable socket name.** The socket is `<state>/git-accounts/downloads/pk-<digest>.sock`: any process of the
 same OS user can connect to it (the folder is `0700` and the socket `0600`, so no other user can). That is "use", above.
 
 **GAP — SAML single sign-on.** An organisation that enforces SSO needs the key authorised once on GitHub before a push
-to its repositories works; Ferretry cannot do that for the person.
+to its repositories works; Ferretry cannot do that for the person. Each project has its own key, so it is one click per project on such an organisation (the key list at `github.com/settings/keys` has an "Authorize" button beside each). The account and project screens say so: "Ferretry made a key for this project on @login. On SAML-SSO orgs, authorise it once."
+
+## A Git account's GPG signing key (G8: `git-accounts`)
+
+An account can sign its commits with **a GPG key instead of an SSH one** (an account signs with exactly one key; GitHub's
+"Verified" badge accepts either). `POST /v1/git-accounts/:id/keys` takes `{purpose: "signing", format: "gpg"}` (Ferretry makes
+an ed25519 key) or adds `keyBlock` (an armored OpenPGP secret key the person hands over, one key, no passphrase). The answer is
+`{format, publicKey, fingerprint, registered, source}`: the PUBLIC armored block, never the secret one. `DELETE
+…/keys/signing` stops local signing first and then removes its registration at GitHub (`DELETE /user/gpg_keys/<id>`).
+The Git accounts page offers **SSH or GPG** before consent, and offers creating or changing the connected account's signing
+key. SSH consent asks for no GPG permission. GPG consent adds `admin:gpg_key`, because GitHub requires that scope to delete
+a GPG key (a write-only token can only add one). The consent says this permits managing all GPG keys on the account;
+Ferretry only deletes its own registrations. An SSH-only connection must reconnect with GPG consent to create a GPG key.
+
+- **No key at rest outside the sealed vault.** The private packets are generated, imported and used by OpenPGP.js in daemon
+  memory. The only persistent private copy is ciphertext in `keys.json`, under `<account id>:gpg`, with the same vault
+  boundary as SSH. No unsealed private key is written anywhere, including during generation or import. No route, port,
+  log, audit row or environment variable carries it. A refused request never quotes the pasted key. The vault's existing
+  same-user limitation still applies: someone who can read both its ciphertext and its encryption key can decrypt it.
+- **An account socket and a public-only keyring.** A launch receives `gpg.format=openpgp`, `gpg.program` pointing to a tiny
+  signing shim, `user.signingkey` (the public fingerprint), `commit.gpgsign` and `tag.gpgsign`. The shim forwards Git's
+  payload over `<state>/git-accounts/downloads/<provider>-<id>.gpg.sock` to the in-memory signer and returns only its detached
+  signature and Git's status line. The socket lives in the same private `0700` parent as SSH's sockets. It exposes signing,
+  never export, and bounds request bytes, time and concurrency. A same-user caller who can open it can ask it to sign,
+  just as with SSH; it is not a per-process sandbox. `GNUPGHOME` names `<provider>-<id>.gpg-public`, which contains public keys only;
+  `git verify-commit` delegates to the real GnuPG with that keyring. GnuPG never imports a private key or starts a private
+  key agent. The person's keyring is not used.
+- **The key's user id is the account's noreply address** (`<id>+<login>@users.noreply.github.com`, which is also `user.email`):
+  that is how GitHub decides a commit is Verified. A key handed over that lacks the address gains it before it is registered.
+  A key that needs a passphrase, or cannot sign, is refused in words and nothing is registered or kept.
+- **`gpg` and `curl` are found like `ssh-add`**: real programs outside the state home, by absolute path; without them the
+  signer refuses to start. GnuPG sees public packets, curl sees signing payloads and signatures. A key already on the
+  account at GitHub is recorded without its GitHub id, so
+  removing it here never deletes what was not ours.
+- A recorded key that cannot be served at launch switches signing off for that ferret and says so, never falling back to the
+  machine's own signing key (the same rule as the SSH key).
+
+- **Revocation survives failure and restart.** The account records removal intent before deleting its sealed entry; startup
+  refuses to reload a key marked for removal. Remote failures retain the public registration id for retry, and public-file
+  cleanup failures are reported. Disconnect stops local capability before contacting GitHub and names remote keys the owner
+  must remove manually when remote cleanup fails. Connect, create, format selection, launch and disconnect share one account
+  lock; an SSH-only reconnect cannot replace the GPG grant while its key still needs revocation. An upload is preceded by a
+  non-signing registration intent: a final-record failure rolls back its known remote id, or retains that id for cleanup.
+  An upload with an unknown outcome is never deleted by fingerprint alone: the app asks the owner to check the key on
+  GitHub and establish ownership first. Disconnect lists those public fingerprints separately from confirmed keys that
+  need removal; an uncertain upload title is never an instruction to delete a key.
+  The narrowed `gh` seam refuses account-key endpoints and raw GraphQL mutations; ferrets cannot use the admin scope to
+  delete other account keys. A clean daemon stop closes the sockets, drops the memory keys and removes public signer files.
+
+The earlier GNUPGHOME design was never merged or installed; no migration needed.
 
 ## A ferret pushes and signs as the Git account its project is linked to (B4: `git-accounts`)
 
@@ -2153,8 +2645,18 @@ repository's own account, else the project's first account. A link to an account
   from anywhere): `SSH_AUTH_SOCK`, and `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` for `user.name`,
   `user.email` (`<id>+<login>@users.noreply.github.com`, an address GitHub counts as verified), and, for what is
   registered: `gpg.format=ssh`, `user.signingkey=<public key file>`, `commit.gpgsign`, `tag.gpgsign`, and
-  `core.sshCommand=ssh -F none -o IdentitiesOnly=yes -o IdentityFile=<public key file> -o IdentityAgent=<socket> -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<pinned>`
-  with `url.git@github.com:.insteadOf=https://github.com/`. `-F none` means the person's `~/.ssh/config` (a
+  `core.sshCommand=<managed git-ssh helper>`, `GIT_SSH_COMMAND` with the same helper, and `ssh.variant=ssh`,
+  with `url.git@github.com:.insteadOf=https://github.com/`. Recorded nickname hosts are rewritten too. The helper
+  calls `fy git-ssh -- <args>`, which asks `POST /v1/git-accounts/ssh/check` on the ferret's own credential.
+  The daemon resolves that ferret's project and permits only exact Git pack or LFS remote commands. Fetches and LFS
+  downloads may name any repository the account can read. Pushes and LFS uploads must name a recorded project repo;
+  a repo's account pin must match too. Unknown commands and unresolved repos are refused, with no default repo.
+  On approval the client streams git's protocol directly through SSH with the same pinned public key, agent socket,
+  known-hosts file, `IdentitiesOnly=yes`, `StrictHostKeyChecking=yes`, `GlobalKnownHostsFile=none` and `-F none`.
+  When SSH exits 0 for a push (`git-receive-pack`), the helper tells `POST /v1/git-accounts/ssh/pushed` (same rule, two
+  seconds at most, its failure never changes git's exit status) and the daemon pokes the PR tool for that repository.
+  SSH does not carry the branch, so the look reads every open PR of the repo.
+  `-F none` means the person's `~/.ssh/config` (a
   `ProxyCommand`, an `IdentityFile`, `ForwardAgent`, a host alias) is never read, and `IdentitiesOnly` with that one
   public `IdentityFile` offers exactly this account's key from the agent and no key from the host.
 - **No secret is in the environment.** The socket path and the public key file are not secrets; the agent signs and
@@ -2167,6 +2669,37 @@ repository's own account, else the project's first account. A link to an account
 
 **GAP — a process of that ferret can push and sign as the account while it runs.** That is "use". Every ferret that
 shares the project is given the same account's socket, and the key opens every repository the account can reach.
+
+**GAP — unlinking a project does not cut a running ferret.** The agent socket is at a stable path on purpose (a ferret
+that outlives a daemon restart must keep its `SSH_AUTH_SOCK`), so removing a project's link to the account does not stop
+a ferret that already holds the socket: it can push and sign until it ends or the agent stops. Linking the account
+again hands the same socket to older ferrets too. The socket is not rotated. What DOES cut it: removing the account's
+**last** key registration (the agent is stopped and the private key forgotten) or removing the account itself.
+
+**A key that cannot be started is said in the pane, and the pane is given no identity.** When the account has a key
+Ferretry made (a push key or a signing-only one) but its agent cannot be served for a launch (the agent fails to start,
+or the recorded key's sealed entry is gone), the ferret still starts, with one instruction sentence that its Git account
+key is unavailable; no error text is put in it. The pane's environment is then given the no-identity ssh command (no
+agent, no default key file, no password) as `GIT_SSH_COMMAND` AND as `core.sshCommand`, and `https://github.com/` is
+rewritten to ssh so a host credential helper is not used; signing is switched off: every Git setting that makes Git
+sign by default (`commit.gpgsign`, `tag.gpgsign`, `tag.forceSignAnnotated` and `push.gpgSign`, the four git-config(1)
+names that do so) is `false`, as settings and as the END of `GIT_CONFIG_PARAMETERS`, which Ferrets appends to a login's
+own value and Git applies last, so a login's parameters cannot keep any of them on. Git reads `GIT_SSH_COMMAND` before
+`core.sshCommand` before `GIT_SSH`, and the part is merged AFTER the login's environment, so a login's own
+`GIT_SSH_COMMAND` or `GIT_SSH` does not win. A `git push` run with that environment over ssh therefore fails
+instead of succeeding as this machine's own ssh identity. What this is not: it is the environment the pane is _given_,
+not a sandbox. A process of the ferret can set its own environment or pass its own `git -c` or `ssh` options, and
+an ssh agent socket a login set stays in the environment (ignored by `IdentityAgent=none`, not removed). A slot that
+holds the person's OWN key is not blocked: it was never Ferretry's. An account with no key Ferretry made (none, or the
+person's own) is launched exactly as before and gets no sentence. Only the unavailable-key case changes the
+environment. A served push key sets both `core.sshCommand` and `GIT_SSH_COMMAND`, so a login's own command cannot
+accidentally bypass the helper. Projects without a connected account and plain folders keep their own Git setup,
+unchecked, until setup.
+
+P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
+mode for linked projects. Until P7 is connected here, a linked account with an own key or no managed push key gets no
+SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing; another Git client that uses
+that socket directly can bypass the helper.
 
 **GAP — the folder is judged by its spelling.** The resolver compares paths as written; a folder reached through a link
 is not matched to a project registered under the link's target.
@@ -2188,7 +2721,7 @@ account's token"). The token is never in the ferret's environment, never in a re
   the project's first account. Outside a project linked to an account the call is refused with "This folder is in no
   project linked to a GitHub account… Link one on the project page." **The host's own `gh` is never a fallback.**
 - **A ferret may only name its own folder (or one below it)**, checked against the folder Ferrets recorded for that
-  ferret (its real path), so it cannot pick a neighbouring project's account by naming that path (but see the GAP below on a broad folder). A ferret may not
+  ferret (its real path), so it cannot pick a neighbouring project's account by naming that path (but see the GAP below on a broad folder). The account is also resolved from the ferret's OWN folder, and a `cwd` that resolves to a different project or account (a project nested below the ferret's folder) is refused, so a nested project cannot lend a ferret another account. A ferret may not
   pass `account`; the owner's own shell may (by login or id).
 - **The repository is the project's record** (`repos[].remote`, written by Projects' scan, `github.com` only), passed as
   `-R OWNER/NAME` unless the argv already names one, and filled into a `gh api` endpoint's `{owner}`/`{repo}`. **No file
@@ -2204,26 +2737,30 @@ to do instead:
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | `auth` (anything but `auth status`), `auth status -t/--show-token`                                                                                                        | "Ferretry's gh never shows its token"                                |
 | `auth status`                                                                                                                                                             | answered by the daemon from the account record; no run               |
+| `--version`, `help`, `--help` anywhere                                                                                                                                    | bound gh runs without a token or linked account, with empty config   |
 | `config` (any)                                                                                                                                                            | nothing to configure                                                 |
 | `extension`/`ext`, `alias`, `codespace`/`cs`, an unknown top-level name                                                                                                   | not available                                                        |
 | `pr checkout`/`co`, `repo clone`/`sync`, `repo fork --clone`, `repo create --source/--push`, `gist clone`, `issue develop --checkout`, `run download`, `release download` | "use git: `git fetch origin pull/12/head:pr-12 && git switch pr-12`" |
 | `--hostname` (any)                                                                                                                                                        | github.com only                                                      |
 | `--body-file`, `-F`, `--notes-file`, `--input`                                                                                                                            | pass the text itself                                                 |
-| `--jq`/`-q`, `--template`/`-T` (they can read the environment)                                                                                                            | filter `--json` yourself                                             |
+| `--jq`/`-q` (including `--jq=…`, `-q…`)                                                                                                                                   | separate bound jq/gojq; empty environment; JSON stdin only           |
+| `--template`/`-T`                                                                                                                                                         | use --jq instead                                                     |
 | `pr create` without `--head`, or with `--fill`                                                                                                                            | give `--head`, `--title`, `--body`                                   |
 
 **The seam stays the authority.** `GitAccountsApi.run` (B1) has its own, narrower allow-list, reviewed on its own, and
 every call that passes here must pass there too, so **the effective surface is the intersection**. Its sentence is passed
 on when it refuses. B9 widens nothing under it; widening it needs a lead decision and a security review of its own.
 
-Bounds: 120 s per run (a followed run, `run watch` or `pr checks --watch`, the seam's 300 s ceiling); at most 4 runs at
-once per ferret; **4 MiB per stream, enforced where the output is read**: the seam runs `gh` through the kernel's
+Bounds: 120 s per stage (gh and any tokenless formatter; a followed run, `run watch` or `pr checks --watch`, gets the seam's 300 s ceiling); at most 4 runs at
+once per ferret (including help/version, even with no linked account); **4 MiB per stream, enforced where the output is read**: the seam runs `gh` through the kernel's
 capped reader (`spawn.runBytes`, 4 MiB each for stdout and stderr), so a huge `run view --log`, `pr diff` or
 `api --paginate` never sits whole in the daemon's memory. A stream that was cut ends with `[output cut]`, and the scrub
 runs on the kept text AND drops any tail that could be the start of a token (the account's own, or a `gh?_…` /
 `github_pat_…` shape the cut left too short to match), so a token split at the cut never reaches the caller. Governance: a ferret on its own session credential, or a paired device with
 `secrets.use`. **Audit** `git-account.gh.run` (also for a refusal): the account id, the command as two plain words, the
 repository, the exit code and the ferret id; no other argument, no body.
+Each paired device has its own allowance of four concurrent runs, shared by its sessions. A ferret has its own four,
+and the owner's CLI has a separate four, so one busy device cannot use up another caller's allowance.
 
 **What it protects against:** a ferret printing, copying or keeping the token (`gh auth token`, `gh auth status -t`,
 `gh config get oauth_token`, `hosts.yml`: the child's config folder is empty and removed); a token in a transcript; the
@@ -2232,44 +2769,157 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
 **What it does NOT protect against:**
 
 - **Use.** Any ferret in a linked project can do whatever the `repo` scope allows through the commands that pass both
-  lists, as the person: read every private repository, comment, merge, close, re-run. That is the feature. A
+  lists, as the person: read every private repository, and comment, close or re-run in the project's repos, and merge only with consent (below). A
   prompt-injected ferret can use it the same way.
 - **A child can still see its own environment.** The `gh` child holds the token, and so does anything `gh` starts. The
   known ways are closed (no extensions, aliases, editor, browser or pager; no `git` in the agent's folder; the daemon's
   `PATH`), but `gh` is a large program and a new flag on an allowed command is not checked here.
 - **An agent reading the state home.** Like every holder here: a ferret's own shell runs as the same user.
-- **GAP: the scope is the whole account.** OAuth apps cannot narrow `repo` to some repositories. So `-R OWNER/NAME`, and
-  a `gh api repos/x/y/…` endpoint, reach **any repository the account can see**, not only the project's: the project's
-  repository is only the default, never a fence.
+- **The credential's scope is the whole account.** GitHub cannot narrow this account's credential to a project.
+  Ferretry fences ferrets' SSH pushes and `gh` writes against the project's recorded repositories and their account pins.
+  The person's own `fy gh` calls keep the account seam's checks but are not fenced to project repositories.
+  `-R`, positional PR/issue URLs and non-GET REST endpoints are checked; fields without an explicit method mean POST.
+  An unresolved write target is refused. Reads remain open to any repo the account can read.
+  REST writes use a method-specific list of PR, issue and CI operations; forks, transfers, settings, hooks, keys,
+  collaborators, contents and Git refs are refused. GraphQL queries remain readable; raw mutations remain refused by
+  the account seam. SSH compares the requested repository name; it does not verify where GitHub redirects that name
+  after a repository transfer.
+  **This stops accidents, not a hostile ferret using the person's own keys by full path**, or deliberately invoking
+  SSH itself with an already available agent socket. It is an application check, not a process sandbox.
 - **GAP: a folder decides the account, and a ferret's folder can be broad.** A ferret may name only its own work folder
-  or one below it, but a ferret whose work folder is a **parent of several projects**, or a child ferret started in
-  **another project's folder**, gets that project's account (the first account the resolver finds for the folder), the
-  same as B4's SSH. Ferretry does not claim a ferret cannot use another project's account: it claims a ferret cannot
-  pick one by naming a path outside its own folder.
+  or one below it, and `gh` runs as the account of the ferret's **own** work folder (the first account the resolver
+  finds for it), the same as B4's SSH. A ferret whose work folder is a **parent of several projects** cannot select a
+  nested project's account by naming that project's folder: when the named folder resolves to a different project or
+  account than its own folder does, the run is refused. A child ferret **started in another project's folder** still
+  gets that project's account for its own folder. Ferretry does not claim a ferret cannot use another project's
+  account: it claims a ferret cannot pick one by naming a path other than its own work folder's.
 
 **GAP — what the plan wanted and the seam still refuses.** No stdin and no file slots (`--body-file`, `-F`, `--input`,
 `release upload`, `gist create` from files); no `repo create|edit|fork`, `secret`, `variable`, `label`, `cache`, `ruleset`,
 `gist`, `project`, `org`, `browse`, `status`, `pr ready|status`, `workflow run|enable|disable`, `release create|edit|delete`,
-`issue delete|lock|pin|transfer|develop`, `--jq`: they pass the policy above and are then refused by the seam with its
+`issue delete|lock|pin|transfer|develop`: they pass the policy above and are then refused by the seam with its
 sentence. Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
 whose remote changed since reads the old one until Projects rescans.
 
+### A ferret merges only with consent (owner, Q4 and point 21: `git-accounts`, `pulls`)
+
+**Only a LEAD ferret merges, never a helper, and only when the owner granted merging for that session; otherwise the owner
+merges** (owner decision, 16 Dec). `gh pr merge` and REST writes to merge resources are **a ferret's merge**. P8's project
+repository fence runs first; ambiguous merge writes and raw GraphQL merge mutations are refused. The consent gate constructs
+the dispatched command from the checked repository, PR number, method and full SHA. Consent is checked in one place
+(`GhRunner` asking `MergeConsent`), on the PR as GitHub has it right now, in this order, and the first answer wins:
+
+1. **`never`** in the project's settings (`consent.merge`) refuses, whatever else says. Nothing else is read. This and the helper
+   rule (2) are the FIRST checks of the `gh pr merge` gate, before any flag is judged and before GitHub is asked anything about the
+   pull request, so a helper whose PR GitHub cannot find is still told to hand it to its lead. Taking an auto-merge back
+   (`--disable-auto`, strict argv) is its own path and needs no consent. Raising it
+   (never < ask < always), including deleting `never`, is a **loosening** held for the owner's confirm (`docs/config-files.md`).
+2. **A helper refuses.** A ferret that has a lead (Ferrets' lineage: it has a parent) is refused before anything is read or
+   asked, with a sentence telling it to hand the PR to its lead (`fy send <lead> …`). Nothing outranks it: not `always`, not a
+   CLAUDE.md line, not a grant on file. A ferret Ferrets cannot place is not read as a lead. The refusal is audited like every
+   merge refusal, with `reason: helper`. Cancelling a queued auto-merge merges nothing and stays allowed.
+3. **The owner's session grant** (source `session-grant`): "this ferret may merge in this project", given by the owner with
+   `fy merge grant <ferret> [--project <id>]` (or the same route from a paired device), listed by `fy merge grants`, taken back
+   with `fy merge revoke <ferret>`. One small durable record per granted ferret (`state/git-accounts/merge-grants/<ferret>.json`:
+   ferret, project, who, when; private to the daemon, so it survives a restart). Routes: `GET|PUT|DELETE
+/v1/git-accounts/merge-grants[/:ferret]`, person only, writes are `secrets.configure` (the same authority and passkey
+   step-up as the person's merge, with the kernel's request receipt: the CLI sends one request id per call, so a retry changes nothing,
+   and asking again for the grant already held keeps who gave it and when); a ferret is refused again in the handler. The ferret id is
+   the one Ferrets accepts. It can only be given to a **lead**. It is for ONE project, and applies only while the session is **live**,
+   asked of Ferrets' roster at every read (so at dispatch), never remembered from an event: an archived or removed ferret has no
+   grant in force, the read that sees it gone deletes the record (so a revival under the same id does not bring it back), the
+   daemon sweeps such records at boot and on the first read, and the `ferrets.changed` event is only the fast path to the same
+   end. A session Ferrets cannot answer for has no grant in force and loses none. **Residual:** a revival that happens while
+   git-accounts is off, with the archive event also lost, is not seen. A grant keeps the head the caller named as a
+   precondition and goes out as the **same immediate, head-checked REST merge as the owner's yes**: never `--auto` (GitHub would
+   finish it after the grant is revoked), never a queue (a queue-required branch answers "Use GitHub to queue it" and the merge
+   is the owner's), and the API merge route; it is rechecked, with the lineage and the setting, as the LAST step before the send.
+   A `never` project lists no grant as in force.
+4. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
+   requester, PR and full head commit. One-time consent sends an immediate REST merge pinned with that full SHA; caller pins
+   are replaced. It cannot enable auto-merge or join a queue: use GitHub to queue it. The deadline is 30 minutes from the
+   ask's creation; expired asks close and a new ask has a new id. An atomic persisted claim spends the answer BEFORE dispatch,
+   even when delivery fails or is uncertain, and survives a daemon restart. A new head asks again. The ferret's call waits for the answer and
+   otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
+   counts. `--auto` is never a ferret's. Raw API merge commands need the session grant. Cancellation is exempt only with strict cancellation-only argv.
+
+**Standing consent no longer allows by itself.** `consent.merge: always` and a plain "may merge" line in `CLAUDE.md` or
+`AGENTS.md` on the repository's DEFAULT BRANCH (read through the account seam, pinned to the branch head's commit, cached for a
+minute for display) are **standing consent**: the project page shows them with their file, line and commit, and the status read
+(`GET /v1/git-accounts/merge-consent/:project`) answers `suggestGrant: true` so granting a session is the suggested default, but a
+lead without a grant is still asked. This is a **tightening** (it removes ways to be allowed), so it applies at once with no held
+confirm. A file in a ferret's folder or branch is never read, because a ferret can edit it. The reader fails closed: only a
+plain grant counts (`you may merge`, `ferrets may merge`, `agents may merge`, `AI may merge`, `Claude may merge`, `Codex may
+merge`, `assistants may merge`); a line addressed to maintainers or contributors does not count. A line with a condition it cannot
+check (`only`, `if`, `after`, `ask first`) does not; one line that says no (`never merge`, `may not merge`) anywhere in either file
+vetoes it; text in a code fence or an HTML comment or a quoted block is an example, not a rule; GitHub unreachable is "no
+standing consent". The original line is shown.
+
+**Never over a block.** Every ferret merge is pinned to the head commit it was decided on (`--match-head-commit <full sha>`, or the
+REST `sha`): GitHub refuses it if the PR moved on, so what merges is what was checked or shown, and a branch's own rules (required
+reviews and checks, queue) still apply because `--admin` is never a ferret's.
+
+Every ferret merge is audited with the source of its consent (`session-grant` with the ferret, or `owner-yes` with the ask); a
+grant or revoke is audited as `git-account.merge.granted` / `git-account.merge.revoked` (ids only).
+
+**A person's merge** is a different act: `POST /v1/pulls/:project/:repo/:number/merge`
+(person only, `secrets.configure` step-up, once per request id, recorded BEFORE it is sent and again with GitHub's answer, pinned
+to the head the page showed) through `GitAccountsApi.mergePull`, the seam's one `PUT`. Nothing counts as merged until GitHub
+says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have not passed", "stale head").
+Person merges through `fy gh` / `POST /v1/git-accounts/gh/run` also require `secrets.configure` and an atomic passkey claim;
+they record a merge intent before sending and the result afterward.
+
+**A person's queue join** is the same kind of act: where the branch has GitHub's **merge queue**, the Merge button means "join the
+queue" and sends `POST /v1/pulls/:project/:repo/:number/enqueue` (same guards, same two audit lines, with `queue: true` in the
+detail) through `GitAccountsApi.enqueuePull`: the one `enqueuePullRequest` GraphQL mutation, whose text is fixed in Git accounts
+(`api()` still refuses every merging mutation, this one included) and pinned to the head the page showed. The queue spot comes from
+`GET …/merge-state`. A required review the account cannot give (it wrote the pull request) shows as "needs another reviewer".
+
+**GAPS.** The queue spot is read when the page opens and when it changes; it is not polled on its own (no new poller, Q5). The
+suggestion from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
+several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A grant is for one project and a ferret works in one folder, so one record per ferret; a new grant replaces the old. "Ended for good" is "left Ferrets' live list" (archived or removed): a stopped lead that may resume keeps its grant.
+SSH write access can still integrate code by pushing to the default/base branch or change its consent file; protect those
+branches and require review in GitHub. P8's REST allow-list refuses repository settings, contents and git-ref writes.
+
 ## The `gh` on every ferret's `PATH` (B10: `git-accounts`)
 
-B9 is the daemon half of Ferretry's `gh`; B10 is what makes a ferret reach it. **Every** ferret is started (in a linked
-project or not, so the host's `gh` is ignored everywhere) with:
+B9 is the daemon half of Ferretry's `gh`; B10 is what makes a ferret reach it. **Every** ferret gets an empty managed
+`GH_CONFIG_DIR`, linked project or not, so the host's GitHub sign-in is ignored everywhere. When shim repair fails,
+unlinked panes still receive that closed config; linked launches refuse. If the closed config cannot be prepared,
+the launch refuses too. A successful repair supplies:
 
-- **A shim first on its `PATH`.** `<state>/git-accounts/downloads/shims/gh` (`0755`, in the plugin's own private
-  folder; rewritten at every daemon boot) is `exec fy gh -- "$@"`. `fy gh` sends the argument list and the folder to
+- **A shim first on its `PATH`.** `<state>/git-accounts/agent-homes/gh/shims/gh` (`0755`, in the plugin's own private
+  folder; repaired at every daemon boot and before each ferret launch) executes the canonical installed client,
+  followed by `gh -- "$@"`. System clients and every canonical ancestor must be root-owned
+  and not writable by the daemon's user (ACLs included). The product client beside the running daemon's canonical
+  executable is also trusted, supporting the installer's user-owned `~/.local/bin`; it is bound to its file identity.
+  The real `gh` and its `git` dependency have the separate fixed package-manager exceptions described below.
+  Group/world write is refused except on root-owned sticky
+  directories such as the multi-user Nix store: those protect root-owned entries and must still be unwritable by
+  the pane user. The canonical basename must retain the client name: a planted client-name link to a system shell
+  or interpreter is refused too. An executable planted in a worktree, downloads, a state
+  folder or `/tmp` is refused unless it is the running daemon's own install. A preview pane need not find that client on its own PATH. `fy gh` sends the argument list and the folder to
   `POST /v1/git-accounts/gh/run` on the ferret's own credential and prints the masked answer with `gh`'s exit code. It
   has **no policy of its own**: the daemon (B9, then the seam under it) decides, so nothing here can widen what runs.
-  Outside a project linked to an account the shim answers with B9's sentence and starts nothing.
-- **An empty `GH_CONFIG_DIR`** (`…/downloads/pane-gh-config`: no file in it, mode `0500`, emptied again at every boot), so a
+  Outside a project linked to an account the shim answers with B9's sentence and starts nothing, except local help and
+  version requests. Those invoke only the bound gh, without a token, in the private empty config; help flags are
+  rebuilt as `gh help` with plain topic words so no unrelated option or command runs.
+- **An empty `GH_CONFIG_DIR`** (`…/agent-homes/gh/pane-gh-config`: no file in it, mode `0500`, emptied again at every launch), so a
   _real_ `gh` reached by accident (a shell rc that rewrites `PATH`) finds no sign-in and has nowhere to save one, instead
   of reading the host's `~/.config/gh`.
-- **It fails closed.** If the shim cannot be written (the plugin's folder is not private), the pane gets no `PATH` entry
-  but `GH_CONFIG_DIR` still points at a path nothing can read or write (`/dev/null/…`) and an instruction says `gh` is not
-  available. A pane never silently falls back to the host's `gh` and its config.
+- **It fails closed for linked projects.** Discovery or repair failure refuses a linked pane launch with **GitHub client unavailable**. This
+  also covers an old shim already on the inherited PATH. An unlinked project launches normally without adding a shim.
+  Each invocation checks the canonical client's device,
+  inode, size, nanosecond modification/change times, owner and mode using the daemon's own Bun runtime and no-follow
+  `fs.lstatSync` before exec; no external `stat` executable is required, including on NixOS. The daemon's checks use
+  its in-process filesystem adapter. The shell shim must recheck after launch on every invocation, so it invokes that
+  same absolute runtime with `BUN_BE_BUN=1` (also for compiled `fyd`), independent of the pane's PATH;
+  a mismatch, a missing client or a symlink replacement refuses with the same sentence and executes no client.
+  The shim and config have separate exact managed directory scopes. Publication cannot follow a link into a sibling;
+  **Known gap — cleanup races:** config cleanup validates a directory, lists it, and removes its entries with separate
+  path resolution. It does not hold that directory's identity through removal; a same-user swap between validation and
+  removal can redirect cleanup. On macOS `setMode` also has a path-based fallback. Closing these races requires the
+  shared kernel identity-bound removal work (K1); the separate managed scopes alone do not close them.
 - **One instruction**: `gh` here is Ferretry's; it acts as the linked account; it refuses `auth`, `config`, extensions,
   aliases, codespaces and commands that check out or clone; use `git`.
 
@@ -2281,19 +2931,34 @@ plugin.
 
 `fy gh` also names the ferret's branch for `gh pr create`: it reads `.git/HEAD` as _text_ from the ferret's own folder
 (it runs as the ferret) and adds `--head <branch>`. In a linked **worktree** `.git` is a file; its `gitdir:` line is read
-as text and the `HEAD` there is the worktree's own branch (never the main checkout's). The daemon never opens a file in an
-agent's folder.
+as text and the `HEAD` there is the worktree's own branch (never the main checkout's). Each of those files is `lstat`ed
+first and read only when it is a regular file (a symbolic link counts when it points at one): opening a FIFO named
+`.git/HEAD` would block the verb for good, so such a name adds nothing and the argv goes on unchanged. **GAP — `lstat` then
+open:** the ferret can swap the file for a FIFO between the `lstat` and the `open`, and that one `fy gh` then blocks. It
+is a self-denial of service (the ferret hangs its own verb, which runs as the ferret; the daemon and every other caller are
+unaffected, and no data is read from anywhere the ferret could not already read), so it is declared rather than closed.
+The daemon never opens a file in an agent's folder.
 
 `fy gh` sends the daemon `gh`'s argv alone: its own `--account <login>` and the outer `--` are removed, and everything
 after the first `--` is passed byte for byte. It waits for the daemon's own budget (5 minutes for a followed
 `pr checks --watch`, plus a margin), not the CLI's default 60 s.
 
-**Which `gh` gets a token.** The daemon never starts `gh` by bare name. It resolves `gh` on its own `PATH` with every
-folder inside the state home removed, runs the answer by absolute path, and refuses an answer that is itself inside the
-state home or a fence that cannot be built. The reason: a ferret pane's `PATH` starts with the shim folder, a file the
+**Which `gh` gets a token.** The daemon never starts `gh` by bare name. Both `gh` and `git` are selected in fixed order:
+`/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, the owner's `~/.nix-profile/bin`,
+`/etc/profiles/per-user/<OS username>/bin`, `/nix/var/nix/profiles/default/bin`, `/run/current-system/sw/bin`, then
+`/usr/bin` and `/bin`. Arbitrary pane/daemon PATH entries do not enter that list. Canonical Homebrew/Linuxbrew targets
+must stay in the fixed prefix's bin or the matching gh/git Cellar package; Nix profile links must resolve into the store.
+Those package-manager installs may be user-owned. System installs otherwise require a root-owned, non-writable chain.
+Links into worktrees, downloads, state, temporary or arbitrary project folders are refused. Immediately before exec it rechecks both programs'
+device, inode, size, nanosecond modification/change times, owner, mode and
+the canonical installation location (and the non-writable chain for ordinary system installs); a mismatch refuses
+without starting a credential-bearing child. The reason: a ferret pane's `PATH` starts with the shim folder, a file the
 ferret can rewrite, and `fy daemon start|restart|update` run from a pane would write that `PATH` into the service unit.
 The CLI therefore also drops every state-home folder from the `PATH` it writes into the unit, plist or direct-start
-environment. Either guard alone keeps the token out of a ferret-writable file.
+environment. The `gh` child gets only the canonical bound `git` and `gh` directories, then `/usr/bin:/bin` (deduplicated).
+The bound git directory comes first so a different git beside gh cannot shadow it. This supports separate Nix-store
+packages and user-owned Homebrew locations without inheriting pane/profile directories. User-owned programs outside the
+fixed package-manager locations are refused. The service-unit filtering and execution-time binding cover different starts.
 
 **`fy gh-doctor`** (run in a pane) warns when `command -v gh` is not the shim (the first `gh` on `PATH` is somewhere
 else: a shell rc moved `PATH`), when the pane was not started with the shim, or when a GitHub token variable is set in
@@ -2308,8 +2973,17 @@ the pane. It prints the variable's NAME and never a value.
 - **GAP: no stdin and no files.** `fy gh` sends the argument list and the folder only. B9's seam refuses every flag that
   reads a local file, so there is nothing to send them to (`--body-file`, `-F`, `--input`, `-` for stdin): pass the text
   itself.
-- **GAP: the shim is found by `PATH`.** It runs `fy` by name, found on the pane's `PATH` like every other `fy` call,
-  not by an absolute path (the daemon has no way to name the client's install). A pane without `fy` on `PATH` cannot use it.
+- **The client must be discoverable in a trusted install.** Discovery runs no client and excludes
+  state-home folders. The installed client is pinned to its real path and rechecked before exec. A missing or
+  untrusted client refuses linked launches; the next launch tries again. **GAP:** the shim itself remains a same-user file,
+  so editing the shim after launch can affect already-running panes until the next launch or restart. Identity
+  checks are a pre-exec check, not an open-descriptor exec; the root-owned, non-writable canonical chain prevents a
+  pane from swapping a system client in that interval. The product's own install and the fixed package-manager
+  exceptions may be user-writable: same-user edits before binding are trusted at those explicit install locations,
+  and a same-user process can race the pre-exec check. These exceptions are identity-bound, not a filesystem sandbox.
+  A privileged installer can still change a system client in that interval.
+  The shim's runtime is the daemon's own executable; a user-writable daemon install shares the same-user install trust
+  described above. Same-user filesystem writes are not a sandbox.
 - **GAP: the harness's own shell tool.** Whether Claude Code's and Codex's shell tools keep the shim first after they
   read the person's shell rc is **not measured here** (it needs a real signed-in harness; a test daemon refuses to start
   one). `fy gh-doctor` is the pane-side check, and the first real-machine check is owner step 5/6.

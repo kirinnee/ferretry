@@ -38,8 +38,21 @@ interface AnalyticsTranscriptFoldSource {
   foldFor(sessionId: string, aliasGroups: readonly AnalyticsModelAliasGroup[]): Promise<AnalyticsTranscriptFold>;
 }
 
+/** What a stopped session's own documents add to its summary: read for a session that is DUE, never for the whole fleet. */
+type AnalyticsIngestEvidence = Pick<
+  AnalyticsIngestCandidate,
+  'selectedModel' | 'turns' | 'startedAt' | 'contextWindow' | 'contextEndPercent'
+>;
+
 interface AnalyticsIngestCandidateSource {
+  /** Every session's summary: cheap (the registry holds them) and unread of any document, so listing costs no disk. */
   listCandidates(): Promise<readonly AnalyticsIngestCandidate[]>;
+  /**
+   * One session's own documents, read when a pass is about to ingest it. They are NOT part of the signature: a
+   * stopped session's documents are final, and a revive that stops again moves `finishedAt`, which is. `undefined`
+   * is an unreadable document: the row is written from the summary alone.
+   */
+  evidence?(sessionId: string): Promise<AnalyticsIngestEvidence | undefined>;
   /**
    * The sessions the archive has taken out of the live list (docs/session-archive.md). They are finished, so the rows
    * ingested when they ended STAY — a session that merely left the list is not a session whose documents are gone —
@@ -330,6 +343,23 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     return await next;
   }
 
+  /**
+   * What one session cost, as it was priced when ingested: one KEYED read of that session's row. `undefined` when the
+   * session has no row yet or its tokens could not be priced; a caller that asks again later (the Warden does, for a day)
+   * gets the price once the pass has ingested the transcript.
+   */
+  costUsdMicrosOf(sessionId: string): number | undefined {
+    return this.parts.store.row(sessionId)?.raw.equivalentApiCostUsdMicros ?? undefined;
+  }
+
+  /**
+   * The stored rows as they were priced when ingested: one read of the store, and no re-pricing at today's rates (which
+   * {@link read} does for every row). For a caller that sums what the rows already say.
+   */
+  rawRows(): readonly AnalyticsRawSession[] {
+    return this.parts.store.rows().map(row => row.raw);
+  }
+
   /** The stored rows and an honest account of what they are. */
   read(): AnalyticsIndexRead {
     const status = this.parts.store.status();
@@ -494,11 +524,15 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     // without them is one nothing downstream can reverse.
     const aliasGroups = analyticsCatalogAliasGroups(catalog);
     const { id } = entry.session;
+    const documents = await this.parts.candidates.evidence?.(id).catch(() => undefined);
     const folded = await this.parts.folds.foldFor(id, aliasGroups).catch(() => undefined);
     const { usage: fold, activity } = folded ?? foldAnalyticsTurns(undefined, aliasGroups);
     const derived = deriveAnalyticsSessionRecord(
       {
         ...entry.session,
+        ...(documents === undefined
+          ? {}
+          : { ...documents, selectedModel: documents.selectedModel ?? entry.session.selectedModel }),
         usage: fold.kind === 'usage' ? fold.usage : null,
         activity,
       },

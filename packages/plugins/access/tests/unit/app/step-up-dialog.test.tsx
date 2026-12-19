@@ -10,12 +10,14 @@ import type { z } from 'zod';
 import {
   FIRST_PASSKEY_TITLE,
   STEP_UP_BOUND_SCOPE_NOTE,
+  STEP_UP_ONCE_SCOPE_NOTE,
   STEP_UP_SCOPE_NOTE,
   StepUpDialog,
   sharedBoundNote,
   UNLOCK_COPY,
 } from '../../../app/features/step-up/step-up-dialog.tsx';
 import { type DaemonConnection, daemonConnection } from '../../../app/shell-grants.ts';
+import { stepUpStaysSentence } from '../../../app/lib/security-settings-client.ts';
 import { ownerCommandOffer } from '../../../app/lib/step-up-ceremony.ts';
 import { StepUpGate, type StepUpGateDependencies } from '../../../app/lib/step-up-gate.ts';
 import { interact, type Mounted, mount, must } from '../../support/app/dom.ts';
@@ -179,7 +181,7 @@ describe('the passkey prompt', () => {
 
       // Assert
       expect(confirmButton(container).textContent).toContain('Waiting for your passkey…');
-      expect(confirmButton(container).disabled).toBe(true);
+      expect(confirmButton(container).getAttribute('aria-disabled')).toBe('true');
       expect(named(container, 'Cancel').disabled).toBe(true);
       expect(backdrop(container).disabled).toBe(true);
 
@@ -323,6 +325,8 @@ describe('the unlock prompt', () => {
       expect(must(dialog.querySelector('[id$="-purpose"]'), 'the sentence').textContent).toContain(
         'no passkey for Name of daemon-studio yet, and it can add one now',
       );
+      // The unlock names no act, so it gives no "needed to" line.
+      expect(dialog.querySelector('[data-step-up-why]')).toBeNull();
       expect(dialog.textContent).not.toContain('fy passkey window');
       expect(confirmButton(mounted.container).textContent).toContain('Add a passkey');
       expect(confirmButton(mounted.container).hasAttribute('data-step-up-first-passkey')).toBe(true);
@@ -507,6 +511,62 @@ describe('the passkey prompt bound to a task plan, once another request joins it
   });
 });
 
+describe('the passkey prompt for an act that takes its own passkey once (O12 S4)', () => {
+  /** A gate whose machine says its window is 15 minutes, as Settings > Security does by default. */
+  function windowed() {
+    const gate = new StepUpGate({
+      ceremony: async () => undefined,
+      describe: () => 'unknown',
+      scope: async () => stepUpStaysSentence(15),
+    });
+    return gate;
+  }
+  const IMPORT = 'put a configuration change into effect';
+
+  it('says an import’s passkey confirms that one change, never that it covers 15 minutes of changes', async () => {
+    const gate = windowed();
+
+    await withDialog(gate, async ({ container }) => {
+      await interact(() => void gate.require(studio, IMPORT, 'explicit', STEP_UP_ACTS.loosenConfig));
+      await interact(async () => await Promise.resolve());
+
+      const scope = must(container.querySelector('[data-step-up-scope]'), 'the scope note').textContent;
+      expect(scope).toBe(STEP_UP_ONCE_SCOPE_NOTE);
+      expect(scope).not.toContain('15 minutes');
+      expect(gate.snapshot()?.once).toBe(true);
+    });
+  });
+
+  it('keeps the machine’s window words for an ordinary change that names no act', async () => {
+    const gate = windowed();
+
+    await withDialog(gate, async ({ container }) => {
+      await interact(() => void gate.require(studio, 'change the settings for the agent fleet'));
+      await interact(async () => await Promise.resolve());
+
+      expect(must(container.querySelector('[data-step-up-scope]'), 'the scope note').textContent).toBe(
+        stepUpStaysSentence(15),
+      );
+      expect(gate.snapshot()?.once).toBeUndefined();
+    });
+  });
+
+  it('stops saying "this one change" once another request joins the prompt, because the proof is then stamped for none', async () => {
+    const gate = windowed();
+
+    await withDialog(gate, async ({ container }) => {
+      await interact(() => void gate.require(studio, IMPORT, 'explicit', STEP_UP_ACTS.loosenConfig));
+      await interact(() => void gate.require(studio, 'open a terminal'));
+      await interact(async () => await Promise.resolve());
+
+      expect(gate.snapshot()?.once).toBeUndefined();
+      expect(must(container.querySelector('[data-step-up-scope]'), 'the scope note').textContent).toBe(
+        stepUpStaysSentence(15),
+      );
+    });
+  });
+});
+
 describe('the passkey prompt on the server', () => {
   it('renders nothing while the gate holds no prompt, and never starts a ceremony', () => {
     const { gate, ceremonies } = harness();
@@ -539,6 +599,8 @@ describe('the step-up prompt for a device with no passkey (A555)', () => {
       expect(must(dialog.querySelector('h2'), 'the title').textContent).toBe(FIRST_PASSKEY_TITLE);
       expect(dialog.textContent).toContain('no passkey for Name of daemon-studio yet, and it can add one now');
       expect(dialog.textContent).toContain('Then it confirms.');
+      // It says why a passkey is asked for at all: the act that is waiting.
+      expect(dialog.querySelector('[data-step-up-why]')?.textContent).toBe(' It is needed to open a terminal.');
       expect(dialog.textContent).not.toContain('passkey window');
       expect(confirmButton(mounted.container).textContent).toContain('Add a passkey');
       expect(confirmButton(mounted.container).hasAttribute('data-step-up-first-passkey')).toBe(true);

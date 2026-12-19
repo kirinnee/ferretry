@@ -71,6 +71,7 @@ export function toResponse(response: ApiResponse, acceptsGzip: boolean): Respons
     headers.set('content-encoding', 'gzip');
     return new Response(new Uint8Array(last.gzip), { status: last.status, headers });
   }
+  if (last.bytes !== undefined) return new Response(new Uint8Array(last.bytes), { status: last.status, headers });
   return new Response(last.status === 304 ? null : last.body, { status: last.status, headers });
 }
 
@@ -136,10 +137,17 @@ export const socketBehaviour: WebSocketHandler<SocketData> = {
   },
 };
 
+/**
+ * The loopback port's idle timeout, explicit instead of Bun's 10 s default: a request that waits for a slow answer is held,
+ * never dropped without a response. 255 s is Bun's ceiling; streams and sockets keep their own heartbeats. (Bun's typed
+ * options take no idle timeout on a Unix socket.)
+ */
+const IDLE_TIMEOUT_SECONDS = 255;
+
 function serve(
   host: RunningHost,
   privileged: (peer: string | undefined) => boolean | 'refuse',
-  bind: { unix: string } | { hostname: string; port: number },
+  bind: { unix: string } | { hostname: string; port: number; idleTimeout: number },
 ): Server<SocketData> {
   const fetch = async (request: Request, server: Server<SocketData>): Promise<Response | undefined> => {
     const peer = 'unix' in bind ? undefined : server.requestIP(request)?.address;
@@ -210,6 +218,7 @@ export async function listenLocal(
     const tcp = serve(host, peer => (peer !== undefined && isLoopbackPeer(peer) ? true : 'refuse'), {
       hostname,
       port: options.port,
+      idleTimeout: IDLE_TIMEOUT_SECONDS,
     });
     resources.push(() => tcp.stop(true));
     const bind: DaemonRun = {

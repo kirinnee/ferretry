@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { PairedDaemon, PasskeyNeed, PasskeyPorts } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { toBase64Url } from '../../../app/shell-grants.ts';
+import { currentInlineUnlock } from '../../../app/lib/inline-passkey-offer.ts';
+import { daemonConnection, toBase64Url } from '../../../app/shell-grants.ts';
 import { accessPasskey, PASSKEY_UNREACHABLE, passkeyNeed } from '../../../app/step-up-shell.tsx';
 import { interact, mount, must } from '../../support/app/dom.ts';
 
@@ -29,10 +30,11 @@ const TWO = paired('d2', 'dev-box', 'http://127.0.0.1:40246', 2);
 const STUDIO = paired('d3', 'studio', 'https://studio.example', 3);
 
 /** Access's client on one daemon, answering the passkey routes; it records each route key it was asked. */
-function accessClient(routes: string[]): Pick<PluginClient, 'call' | 'subscribe'> {
+function accessClient(routes: string[], options: unknown[]): Pick<PluginClient, 'call' | 'subscribe'> {
   return {
-    call: async <Answer,>(route: string): Promise<Answer> => {
+    call: async <Answer,>(route: string, init?: { body?: unknown }): Promise<Answer> => {
       routes.push(route);
+      if (route === 'POST /v1/step-up/options') options.push(init?.body);
       if (route === 'POST /v1/step-up/options' || route === 'POST /v1/unlock/options')
         return {
           challenge: CHALLENGE,
@@ -50,10 +52,11 @@ function accessClient(routes: string[]): Pick<PluginClient, 'call' | 'subscribe'
 
 function harness(daemons: readonly PairedDaemon[] = [ONE, TWO, STUDIO], reachable = true) {
   const routes: string[] = [];
+  const options: unknown[] = [];
   let sheets = 0;
   const snapshot = { daemons, selected: daemons[0]?.daemon ?? null };
   const ports: PasskeyPorts = {
-    client: () => (reachable ? (accessClient(routes) as never) : undefined),
+    client: () => (reachable ? (accessClient(routes, options) as never) : undefined),
     daemons: { snapshot: () => snapshot, subscribe: () => () => {} },
     origin: 'https://app.example',
     credentials: {
@@ -69,7 +72,7 @@ function harness(daemons: readonly PairedDaemon[] = [ONE, TWO, STUDIO], reachabl
     },
   };
   const provision = accessPasskey(ports);
-  return { provision, routes, sheets: () => sheets };
+  return { provision, routes, options, sheets: () => sheets };
 }
 
 const STEP_UP: PasskeyNeed = { kind: 'step-up', act: 'open a terminal' };
@@ -203,6 +206,38 @@ describe('G95 the prompt comes from the machine on screen', () => {
 });
 
 describe('G105 one prompt, one ceremony', () => {
+  it('carries the staged subject from a login refusal into its passkey challenge request', async () => {
+    const { provision, options } = harness();
+    const view = await mount(<provision.Prompts />);
+    try {
+      const need = passkeyNeed({
+        status: 403,
+        body: {
+          code: 'grant_step_up_required',
+          error: 'Confirm this login.',
+          demand: { capability: 'fleet', axis: 'configure', act: 'loosen-config', subject: 'staged-a' },
+        },
+      });
+      expect(need).toMatchObject({ kind: 'step-up', actId: 'loosen-config', subject: 'staged-a' });
+      let confirmed: boolean | undefined;
+      await interact(
+        () =>
+          void provision.handler.confirm(ONE, need!, 'explicit').then(answer => {
+            confirmed = answer;
+          }),
+      );
+      await settle();
+      await interact(() =>
+        must(view.container.querySelector<HTMLButtonElement>('[data-step-up-confirm]'), 'confirm').click(),
+      );
+      await settle();
+      expect(confirmed).toBe(true);
+      expect(options).toEqual([{ origin: 'https://app.example', act: 'loosen-config', subject: 'staged-a' }]);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('G105 should share ONE prompt and ONE ceremony between every request waiting on a machine', async () => {
     const { provision, routes, sheets } = harness();
     const view = await mount(<provision.Prompts />);
@@ -290,6 +325,32 @@ describe('G105 one prompt, one ceremony', () => {
       );
       await settle();
       expect(view.container.querySelector('[data-step-up-failure]')?.textContent).toBe(PASSKEY_UNREACHABLE);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('O12 S4 should say an import’s refusal is confirmed for that one change, not for a window of changes', async () => {
+    const { provision } = harness();
+    const view = await mount(<provision.Prompts />);
+    try {
+      // The daemon's own refusal of an import without a fresh proof (`openLooseningAct`), read as the shell reads it.
+      const need = must(
+        passkeyNeed({
+          status: 403,
+          body: {
+            error: 'to import from this device, confirm with a passkey',
+            code: 'grant_step_up_required',
+            demand: { capability: 'fleet', axis: 'configure', act: 'loosen-config' },
+          },
+        }),
+        'the passkey need',
+      );
+      await interact(() => void provision.handler.confirm(ONE, need, 'explicit'));
+      await settle();
+      const scope = must(view.container.querySelector('[data-step-up-scope]'), 'the scope note').textContent ?? '';
+      expect(scope).toBe('This confirms this one change. The next change like it asks for your passkey again.');
+      expect(scope).not.toContain('covers changes on this machine');
     } finally {
       await view.unmount();
     }
@@ -382,5 +443,32 @@ describe('G100 the browser holds no replayable value', () => {
       Object.assign(console, original);
       await view.unmount();
     }
+  });
+});
+
+describe('the unlock a card runs after "Passkey added" (S-11)', () => {
+  it('should run the unlock ceremony through the unlock gate, answering the request waiting on that machine, with no prompt', async () => {
+    const { provision, routes } = harness([ONE]);
+    const inline = currentInlineUnlock();
+    expect(inline).toBeDefined();
+    const screen = await mount(<provision.Prompts />);
+    try {
+      const waiting = provision.handler.confirm(ONE, UNLOCK, 'unasked');
+      await settle();
+      expect(dialogs(screen.container)).toHaveLength(0);
+      const connection = daemonConnection({ daemonId: 'd1', baseUrl: ONE.address, deviceId: ONE.deviceId });
+      expect(await inline?.run(connection)).toBeUndefined();
+      expect(await waiting).toBe(true);
+      expect(routes).toContain('POST /v1/unlock');
+      expect(dialogs(screen.container)).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it('should say an unlock is needed when the machine cannot say whether it asks (the unlock is harmless)', async () => {
+    harness([ONE]);
+    const connection = daemonConnection({ daemonId: 'd1', baseUrl: ONE.address, deviceId: ONE.deviceId });
+    expect(await currentInlineUnlock()?.needed(connection)).toBe(true);
   });
 });

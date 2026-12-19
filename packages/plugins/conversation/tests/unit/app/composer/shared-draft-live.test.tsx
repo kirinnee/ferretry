@@ -449,7 +449,7 @@ describe('useSharedDraft', () => {
     devices.unmount();
   });
 
-  test('a refused edit makes the composer start again from the whole draft', async () => {
+  test('a refused edit makes the composer start again from the whole draft, and the typed words stay (F8188)', async () => {
     const daemonSide = new FakeDaemon();
     const devices = mountDevices(daemonSide, { phone: '' });
     await settle();
@@ -458,7 +458,10 @@ describe('useSharedDraft', () => {
     await settle();
     run(() => devices.timers.advance(1_000));
     await settle();
-    expect(devices.hooks.phone?.conflict).toBe('refused');
+    // The words typed are the newest: never taken out of the box, and they reach the daemon on the next stream.
+    expect(devices.hooks.phone?.conflict).toBeNull();
+    expect(devices.texts.phone).toBe('refused');
+    expect(daemonSide.text).toBe('refused');
     expect(daemonSide.streams.at(-1)?.alive).toBe(true);
     devices.unmount();
   });
@@ -1249,6 +1252,72 @@ describe('the send mark (rose N1, N3) and kept copies (N2)', () => {
     run(() => devices.timers.advance(500));
     await runAsync(async () => await timedOut);
     expect(late).toBeUndefined();
+    devices.unmount();
+  });
+
+  test('N3: a send that empties the box at once still gets the clear its last keystroke was waiting for', async () => {
+    // Arrange — the laptop's last keystroke is still on its way when send is pressed.
+    const daemonSide = new FakeDaemon();
+    const devices = mountDevices(daemonSide, { laptop: '' });
+    await settle();
+    const stream = daemonSide.streams[0] as FakeStream;
+    devices.type('laptop', 'quick');
+    let mark: SharedDraftSendMark | undefined;
+    run(() => {
+      mark = devices.hooks.laptop?.markSend();
+    });
+    let carried: DraftSent | undefined | 'pending' = 'pending';
+    const waiting = (async () => {
+      if (mark !== undefined) carried = await devices.hooks.laptop?.sendClear(mark);
+    })();
+
+    // Act — the instant path: the box empties on the tap, before the clear is known.
+    let left: string | null | undefined;
+    run(() => {
+      if (mark !== undefined) left = devices.hooks.laptop?.sent(mark, 'req-1');
+    });
+    await settle();
+    await runAsync(async () => await waiting);
+
+    // Assert — the box is empty at once, the late clear is still named against the words as they were, and the
+    // draft's own removal followed it (under the send's id) rather than racing it.
+    expect(left).toBe('');
+    expect(carried).toMatchObject({ base: 1, text: [-5] });
+    expect(stream.sent.filter(frame => frame.kind === 'edit')).toHaveLength(2);
+    devices.unmount();
+  });
+
+  test('N3: the tap emptying the box is not a shared-draft edit of its own: the marked clear is the only removal', async () => {
+    // Arrange — the same send, but the box update the composer makes on the tap is driven through the hook's own text.
+    const daemonSide = new FakeDaemon();
+    const devices = mountDevices(daemonSide, { laptop: '' });
+    await settle();
+    const stream = daemonSide.streams[0] as FakeStream;
+    devices.type('laptop', 'quick');
+    let mark: SharedDraftSendMark | undefined;
+    run(() => {
+      mark = devices.hooks.laptop?.markSend();
+    });
+    let carried: DraftSent | undefined | 'pending' = 'pending';
+    const waiting = (async () => {
+      if (mark !== undefined) carried = await devices.hooks.laptop?.sendClear(mark);
+    })();
+
+    // Act — the tap: the hook is told, and the box shows what is left.
+    run(() => {
+      if (mark !== undefined) devices.hooks.laptop?.sent(mark, 'req-1');
+    });
+    devices.type('laptop', '');
+    await settle();
+    await runAsync(async () => await waiting);
+
+    // Assert — the clear names the words as they were; no ordinary "text emptied" edit went ahead of it.
+    expect(carried).toMatchObject({ base: 1, text: [-5] });
+    const emptied = stream.sent.filter(
+      frame => frame.kind === 'edit' && JSON.stringify((frame as { text?: unknown }).text) === '[]',
+    );
+    expect(emptied).toEqual([]);
+    expect(stream.sent.filter(frame => frame.kind === 'edit')).toHaveLength(2);
     devices.unmount();
   });
 

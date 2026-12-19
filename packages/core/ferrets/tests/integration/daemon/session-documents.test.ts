@@ -31,7 +31,6 @@ async function seeded() {
     },
   };
   const storage = new DaemonStorage(state, { now: () => '2026-07-31T09:00:00.000Z' }, new RecordingLog());
-  await storage.loadArchive();
   await storage.writeConfig(ID, sessionConfig(ID));
   await storage.writeState(ID, sessionState(ID, { turn: 1, openTools: ['bash'] }));
   await storage.append(ID, 'session.created', {});

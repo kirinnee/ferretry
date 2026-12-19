@@ -23,12 +23,33 @@ import {
 } from '../../../packages/core/kernel/host/index.ts';
 import { PRODUCT_BINARIES } from '../../../packages/core/kernel/host/binaries.ts';
 import { contractHashOf, type Release } from './releases.ts';
+import { finalised } from '../../../packages/core/kernel/contract/http.ts';
+import type { ApiRequest, ApiResponse } from '../../../packages/core/kernel/contract/http.ts';
 
 /** The client binary name the host's sentences use (the generated fact, never a literal); the rig never runs one. */
 const BINARY = PRODUCT_BINARIES.client;
 
+/** One request the daemon answered to a carried (non-local) caller, as the per-route meter saw it (epoch ms, `Date.now()`). */
+export interface RouteEntry {
+  /** The matched `METHOD template`, or `METHOD path` for a call that matched none. */
+  readonly route: string;
+  readonly startedAt: number;
+  readonly endedAt: number;
+  readonly status: number;
+  /** The answer's size as handed to the session: gzip when the route compressed, else the binary body, else the text. */
+  readonly bytes: number;
+}
+
+/** The meter of `StartDaemonOptions.meterRoutes`: what carried callers were answered since the last reset. */
+export interface RouteMeter {
+  entries(): readonly RouteEntry[];
+  reset(): void;
+}
+
 export interface StartedDaemon {
   readonly host: RunningHost;
+  /** Present only when the daemon was started with `meterRoutes`. */
+  readonly routeMeter?: RouteMeter;
   /** The loopback listener's origin, from the run record the host wrote. */
   readonly url: string;
   readonly home: string;
@@ -43,6 +64,32 @@ export interface StartedDaemon {
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
+/** The loopback listener's address, from the run record the host wrote. */
+const runRecord = async (home: string): Promise<{ host: string; port: number }> =>
+  await until(
+    async () => JSON.parse(await readFile(join(home, 'run', 'daemon.json'), 'utf8')) as { host: string; port: number },
+    10_000,
+    'the run record',
+  );
+
+/** Reads the admin token Gate minted, waiting for it. */
+async function adminTokenOf(home: string): Promise<string> {
+  const token = await until(
+    async () => (await readFile(join(home, 'state', 'gate', 'admin-token'), 'utf8')).trim() || undefined,
+    15_000,
+    'the admin token',
+  );
+  // Gate writes the admin token, then the warden token, and only then accepts either (every bearer is refused until
+  // its load ends). A reader that took the admin file the moment it appeared was refused as anonymous.
+  await until(
+    async () => (await readFile(join(home, 'state', 'gate', 'warden-token'), 'utf8')).trim() || undefined,
+    15_000,
+    'the warden token',
+  );
+  await sleep(100);
+  return token;
+}
+
 /** Polls `read` until it answers, for at most `ms`. */
 async function until<T>(read: () => Promise<T | undefined>, ms: number, what: string): Promise<T> {
   const deadline = Date.now() + ms;
@@ -56,6 +103,8 @@ async function until<T>(read: () => Promise<T | undefined>, ms: number, what: st
 
 export interface StartDaemonOptions {
   readonly version: string;
+  /** The build stamp this daemon says on `GET /v1/health`; omitted, this build's own (0 in a test). */
+  readonly buildTime?: number;
   /**
    * Writes STATE into the home, as a daemon of this release left it (for example a ferret's record, written through
    * its owner's contract schema). The home is first made by a real boot of this release, which is then stopped, so
@@ -63,6 +112,22 @@ export interface StartDaemonOptions {
    * Never a response: every answer still comes from the host.
    */
   readonly seed?: (home: string) => Promise<void>;
+  /**
+   * Starts with Board and Agenda on. They ride the one `work` switch (`config/plugins.yaml` `work: on`), which is OFF by
+   * default, so a full device is told `off` for both unless the owner turned it on. Turning it on is a loosening, so a
+   * hand-written file is HELD and ignored: it goes through the owner's own door (the admin token over loopback, which is
+   * the person at the machine), and the plugins it starts are chosen at boot, so the daemon boots a second time on it.
+   */
+  readonly workOn?: boolean;
+  /**
+   * Counts every request a SESSION carries (a local, admin-token call is not counted): its matched route, when it was answered
+   * and how big the answer was, readable from `StartedDaemon.routeMeter`. Test-only: it wraps this process's own dispatcher, so
+   * the daemon's code, its wire and its answers are the real ones. The bad-network rig reads it, because a session is sealed
+   * and a route is invisible from outside.
+   */
+  readonly meterRoutes?: boolean;
+  /** How long after serving the background lane opens (the state check of a collection's members runs in it); omitted, the host's default. */
+  readonly backgroundDelayMs?: number;
 }
 
 /**
@@ -85,6 +150,8 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
     await bootHost({
       home,
       version: options.version,
+      ...(options.buildTime === undefined ? {} : { buildTime: options.buildTime }),
+      ...(options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs }),
       implementations: release.daemon.daemonImplementations,
       // No network: the same adapters as `fyd`, with `fetch` refusing.
       adapters: {
@@ -106,13 +173,14 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
           remove: path => rm(path, { force: true }),
         }),
     });
-  if (options.seed !== undefined) {
+  if (options.seed !== undefined || options.workOn === true) {
     try {
       const made = await boot();
       if (made.kind === 'refused')
         throw new Error(`the ${release.name} daemon refused to make its home: ${made.sentence}`);
+      if (options.workOn === true) await turnWorkOn(home);
       await made.host.stop();
-      await options.seed(home);
+      await options.seed?.(home);
     } catch (error) {
       rmSync(parent, { recursive: true, force: true });
       throw error;
@@ -128,38 +196,20 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
   // the one process every integration file shares.
   let run: { host: string; port: number };
   try {
-    run = await until(
-      async () =>
-        JSON.parse(await readFile(join(home, 'run', 'daemon.json'), 'utf8')) as { host: string; port: number },
-      10_000,
-      'the run record',
-    );
+    run = await runRecord(home);
   } catch (error) {
     await host.stop().catch(() => undefined);
     rmSync(parent, { recursive: true, force: true });
     throw error;
   }
+  const routeMeter = options.meterRoutes === true ? meterRoutes(host) : undefined;
   return {
     host,
+    ...(routeMeter === undefined ? {} : { routeMeter }),
     url: `http://${run.host}:${run.port}`,
     home,
     version: options.version,
-    adminToken: async () => {
-      const token = await until(
-        async () => (await readFile(join(home, 'state', 'gate', 'admin-token'), 'utf8')).trim() || undefined,
-        15_000,
-        'the admin token',
-      );
-      // Gate writes the admin token, then the warden token, and only then accepts either (every bearer is refused until
-      // its load ends). A reader that took the admin file the moment it appeared was refused as anonymous.
-      await until(
-        async () => (await readFile(join(home, 'state', 'gate', 'warden-token'), 'utf8')).trim() || undefined,
-        15_000,
-        'the warden token',
-      );
-      await sleep(100);
-      return token;
-    },
+    adminToken: () => adminTokenOf(home),
     diagnose: () => describeDaemon(host, home),
     stop: async () => {
       await host.stop();
@@ -169,6 +219,51 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
 }
 
 const LOG_TAIL = 6000;
+
+/** The newest entries kept: a rig that never resets must not grow without bound. */
+const METER_KEEP = 20_000;
+
+/** Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. */
+function meterRoutes(host: RunningHost): RouteMeter {
+  let entries: RouteEntry[] = [];
+  const dispatcher = host.dispatcher as { dispatch(request: ApiRequest): Promise<ApiResponse> };
+  const dispatch = dispatcher.dispatch.bind(dispatcher);
+  dispatcher.dispatch = async request => {
+    if (request.arrival.kind === 'local') return await dispatch(request);
+    let matched: string | undefined;
+    const startedAt = Date.now();
+    const response = await dispatch({
+      ...request,
+      onRoute: route => {
+        matched = route;
+        request.onRoute?.(route);
+      },
+    });
+    const answer = finalised(response);
+    entries.push({
+      route: matched ?? `${request.method} ${request.path}`,
+      startedAt,
+      endedAt: Date.now(),
+      status: response.status,
+      bytes: answer.gzip?.byteLength ?? answer.bytes?.byteLength ?? Buffer.byteLength(answer.body),
+    });
+    if (entries.length > METER_KEEP) entries = entries.slice(-METER_KEEP);
+    return response;
+  };
+  return { entries: () => entries, reset: () => void (entries = []) };
+}
+
+/** Writes `work: on` as the owner (the host's admin token over loopback applies it at once). */
+async function turnWorkOn(home: string): Promise<void> {
+  const run = await runRecord(home);
+  const admin = await adminTokenOf(home);
+  const put = await fetch(`http://${run.host}:${run.port}/v1/config/file`, {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
+    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+  });
+  if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
+}
 
 /** Every plugin's status and failure, and the tail of the daemon's log with both Gate tokens masked. */
 function describeDaemon(host: RunningHost, home: string): string {

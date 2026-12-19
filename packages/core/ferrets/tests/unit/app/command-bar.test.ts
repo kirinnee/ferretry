@@ -97,6 +97,17 @@ describe('the ferrets as results', () => {
     expect(entries[2]?.muted).toBe(true);
   });
 
+  it('shows the task name and never a start label (a label is not searched or drawn)', async () => {
+    const labelled = ferretSummary({ id: 'fl', name: 'lab', title: 'Typed task name', label: 'batch-7' });
+    const list = ferretResults(contextOf(async () => [labelled]));
+    list();
+    await settle();
+    const [entry] = list();
+    expect(entry?.label).toBe('Typed task name');
+    expect(entry?.keywords).toContain('Typed task name');
+    expect(entry?.keywords).not.toContain('batch-7');
+  });
+
   it('rests only the recent few: the rest are found by typing', async () => {
     const many = Array.from({ length: RECENT_FERRET_COUNT + 2 }, (_, index) =>
       ferretSummary({ id: `f${index}`, name: `n${index}`, stateAt: `2026-11-0${index + 1}T00:00:00.000Z` }),

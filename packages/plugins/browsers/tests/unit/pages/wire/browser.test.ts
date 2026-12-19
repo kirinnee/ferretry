@@ -75,7 +75,7 @@ const statusBase = {
   viewport,
   viewers: 2,
   persistentProfile: true,
-  profileKind: 'session',
+  profileKind: 'shared',
   profileSignedIn: false,
   idleTimeoutSeconds: 300,
   idleDeadline: LATER_INSTANT,
@@ -143,7 +143,7 @@ const stopResult = { status: stoppedStatus } satisfies BrowserActionResult;
 const browserCases: SchemaCase[] = [
   { name: 'lifecycle', schema: browser.BrowserLifecycleSchema, value: 'running' },
   { name: 'actor kind', schema: browser.BrowserActorKindSchema, value: 'human' },
-  { name: 'profile kind', schema: browser.BrowserProfileKindSchema, value: 'session' },
+  { name: 'profile kind', schema: browser.BrowserProfileKindSchema, value: 'shared' },
   { name: 'page state', schema: browser.BrowserPageStateSchema, value: 'ready' },
   { name: 'mode', schema: browser.BrowserModeSchema, value: 'window' },
   { name: 'challenge provider', schema: browser.BrowserChallengeProviderSchema, value: 'cloudflare' },
@@ -183,6 +183,12 @@ const browserCases: SchemaCase[] = [
   { name: 'proxy status', schema: browser.BrowserProxyStatusSchema, value: proxyStatus },
   { name: 'status', schema: browser.BrowserStatusSchema, value: runningStatus },
   { name: 'action', schema: browser.BrowserActionSchema, value: { action: 'navigate', url: homePage.url } },
+  { name: 'viewer id', schema: browser.BrowserViewerIdSchema, value: 'a3f9c2d4-7b1e-4c8a-9d52-0e6f1a2b3c4d' },
+  {
+    name: 'stream hello',
+    schema: browser.BrowserStreamHelloSchema,
+    value: { viewer: 'a3f9c2d4-7b1e-4c8a-9d52-0e6f1a2b3c4d' },
+  },
   { name: 'action result', schema: browser.BrowserActionResultSchema, value: navigateResult },
   { name: 'error code', schema: browser.BrowserErrorCodeSchema, value: 'not_running' },
 ];
@@ -202,7 +208,7 @@ describe('browser schemas', () => {
     const enums = [
       { schema: browser.BrowserLifecycleSchema, members: ['stopped', 'starting', 'running', 'stopping', 'error'] },
       { schema: browser.BrowserActorKindSchema, members: ['agent', 'human'] },
-      { schema: browser.BrowserProfileKindSchema, members: ['shared', 'session'] },
+      { schema: browser.BrowserProfileKindSchema, members: ['shared'] },
       { schema: browser.BrowserPageStateSchema, members: ['loading', 'ready', 'error'] },
       {
         schema: browser.BrowserActivitySchema,
@@ -399,6 +405,20 @@ describe('browser schemas', () => {
         name: 'key event without code',
         schema: browser.BrowserInputEventSchema,
         value: { kind: 'key', type: 'keyDown', key: 'a' },
+      },
+      { name: 'empty viewer id', schema: browser.BrowserViewerIdSchema, value: '' },
+      {
+        name: 'hello with another member',
+        schema: browser.BrowserStreamHelloSchema,
+        value: { viewer: 'a', page: 'p1' },
+      },
+      { name: 'hello without a viewer', schema: browser.BrowserStreamHelloSchema, value: {} },
+      { name: 'viewer id with a separator', schema: browser.BrowserViewerIdSchema, value: 'a/../b' },
+      { name: 'viewer id with a null', schema: browser.BrowserViewerIdSchema, value: 'a\u0000b' },
+      {
+        name: 'viewer id past its bound',
+        schema: browser.BrowserViewerIdSchema,
+        value: 'v'.repeat(browser.BROWSER_MAX_VIEWER_ID_LENGTH + 1),
       },
       { name: 'unknown action key', schema: browser.BrowserActionSchema, value: { action: 'start', force: true } },
       { name: 'unknown action', schema: browser.BrowserActionSchema, value: { action: 'evaluate', script: '1' } },

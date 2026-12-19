@@ -23,6 +23,7 @@ import type { StoredTranscriptAttachment } from '../composer/attachments.ts';
 import type { DaemonConnection } from '../composer/seam.ts';
 import { RowBodySlot } from './row-slots.tsx';
 import { TranscriptAttachmentGallery } from '../composer/attachment-gallery.tsx';
+import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { Markdown } from '@ferretry/app';
 
 /** The one line that says why a message travelled as a file. */
@@ -210,7 +211,9 @@ export function HandoffBody({
     <>
       {handoff.message.trim() === '' ? null : <HandoffText text={handoff.message} />}
       {stored.length === 0 ? null : (
-        <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={stored} />
+        <TapToLoad what="attachment">
+          <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={stored} />
+        </TapToLoad>
       )}
       {named.length === 0 ? null : (
         <ul className="fy-handoff-chips">
@@ -279,7 +282,8 @@ function HandoffGoneNote() {
 }
 
 /**
- * "via turn file": a hover tooltip on a desktop, a tap that reads the line out on a phone (which has no
+ * "via turn file", drawn as the ⓘ icon alone (owner L262): the words are the button's accessible label, a hover
+ * tooltip on a desktop, and a tap or keypress that reads the line out on a phone (which has no
  * hover) — the same contract the message foot's time follows. It is NOT drawn by the hand-off itself: the
  * bubble hands it to its foot (`MessageFooter`'s `lead`) so it shares the line the time and ticks are on.
  */
@@ -294,7 +298,6 @@ export function HandoffVia({ open, onToggle }: { readonly open: boolean; readonl
       type="button"
     >
       <Info aria-hidden="true" size={12} />
-      <span aria-hidden="true">via turn file</span>
     </button>
   );
 }

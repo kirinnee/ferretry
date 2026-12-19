@@ -70,7 +70,7 @@ const VARIANTS = [
 ] as const;
 type Variant = (typeof VARIANTS)[number];
 
-const open = async (variant: Variant, query = '') => {
+const open = async (variant: Variant, query = '', settle = true) => {
   const context = await browser.newContext({
     viewport: { width: variant.width, height: variant.height },
     deviceScaleFactor: variant.phone ? 2 : 1,
@@ -88,7 +88,7 @@ const open = async (variant: Variant, query = '') => {
   tab.on('pageerror', error => problems.push(error.message));
   await tab.goto(`${origin}/?theme=studio-${variant.scheme}${query}`);
   await tab.waitForSelector('[data-setting-preview]');
-  await nudge(tab);
+  if (settle) await nudge(tab);
   return { tab, problems, close: async () => await context.close() };
 };
 
@@ -155,7 +155,7 @@ const shot = async (locator: Locator, variant: Variant, name: string): Promise<v
   if (shotsDir !== '') await locator.screenshot({ path: join(shotsDir, `${variant.name}-${name}.png`) });
 };
 
-const ROWS = ['Navigation side', 'Navigation style', 'Second column', 'Density', 'Navigation items'] as const;
+const ROWS = ['Navigation', 'Second column', 'Density', 'Navigation items'] as const;
 const LOOP = 1_400;
 
 describe('the layout previews', () => {
@@ -196,14 +196,34 @@ describe('the layout previews', () => {
     });
 
     it(`${variant.name}: the navigation list slides its lifted row into place and the page shot is kept`, async () => {
-      const { tab, close } = await open(variant);
+      // No page-wide nudge: the movement is ONE play of 1.4 s of REAL time (setting-preview's own timer), so this case plays
+      // it itself (hide a row) and reads both frames in ONE evaluate, with no round trip for a loaded runner to stretch.
+      const { tab, close } = await open(variant, '', false);
       try {
-        const lifted = previewOf(tab, 'Navigation items').first().locator('.fy-ls-nrow[data-role="lift"]');
-        await seek(tab, 0);
-        const start = await lifted.boundingBox();
-        await seek(tab, LOOP * 0.6);
-        const end = await lifted.boundingBox();
-        expect((end?.y ?? 0) - (start?.y ?? 0), 'the row moves down two places').toBeGreaterThan(20);
+        await tab.locator('button[aria-label^="Hide "]').first().click();
+        const frame = previewOf(tab, 'Navigation items').first();
+        await tab.waitForFunction(
+          () =>
+            document
+              .querySelector(
+                '[data-setting-row="Navigation items"] [data-setting-preview] .fy-ls-nrow[data-role="lift"]',
+              )
+              ?.getAnimations().length,
+          undefined,
+          { timeout: 8_000 },
+        );
+        const { start, end } = await frame.evaluate((node, loop) => {
+          const row = node.querySelector('.fy-ls-nrow[data-role="lift"]') as HTMLElement;
+          const at = (time: number): number => {
+            for (const animation of document.getAnimations()) {
+              animation.pause();
+              animation.currentTime = time;
+            }
+            return row.getBoundingClientRect().y;
+          };
+          return { start: at(0), end: at(loop * 0.6) };
+        }, LOOP);
+        expect(end - start, 'the row moves down two places').toBeGreaterThan(20);
         // The group, not the page: the app's own scroller clips a full-page capture.
         await tab.setViewportSize({ width: variant.width, height: 4_000 });
         await shot(tab.locator('[data-setting-group="Navigation"]'), variant, 'group');
@@ -220,7 +240,7 @@ describe('the layout previews', () => {
         expect(await tab.locator('.fy-sp__layer--before').count()).toBe(0);
         const lifted = previewOf(tab, 'Navigation items').first().locator('.fy-ls-nrow[data-role="lift"]');
         expect(await lifted.evaluate(node => getComputedStyle(node).transform)).toBe('none');
-        await shot(previewOf(tab, 'Navigation side').first(), variant, 'reduced-motion');
+        await shot(previewOf(tab, 'Navigation').first(), variant, 'reduced-motion');
       } finally {
         await close();
       }
@@ -228,7 +248,9 @@ describe('the layout previews', () => {
   }
 
   it('hiding a Navigation item plays once and the frame is at rest 3 s later with nothing still running', async () => {
-    const { tab, close } = await open(VARIANTS[0]);
+    // A live device: hiding a place is a change of THIS device's layout, so the frame has something to play. No nudge first:
+    // it would hide and show every place, which a live device really does.
+    const { tab, close } = await open(VARIANTS[0], '&live=1', false);
     try {
       const frame = previewOf(tab, 'Navigation items').first();
       // Let every frame finish the play the setup gave it, so this one is measured from its own start.
@@ -265,20 +287,102 @@ describe('the layout previews', () => {
   });
 
   it('a hidden tab pauses every loop', async () => {
-    const { tab, close } = await open(VARIANTS[0]);
+    // A frame only pauses a play that is RUNNING, and a play lasts 1.4 s of real time, so this case starts its own play
+    // on a frame in view and hides the tab in the SAME page task as the frame reports `playing`: no round trip for a
+    // loaded runner to stretch past the play, and no frame paused for being scrolled off-screen to stand in for it.
+    const { tab, close } = await open(VARIANTS[0], '', false);
     try {
-      await tab.evaluate(() => {
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      await tab.waitForFunction(
-        () => document.querySelector('[data-setting-preview][data-sp-state="paused"]') !== null,
+      const frame = previewOf(tab, 'Navigation items').first();
+      await frame.scrollIntoViewIfNeeded();
+      const seen = await frame.evaluate(
+        node =>
+          new Promise<string[]>(done => {
+            const states = [node.getAttribute('data-sp-state') ?? ''];
+            const watch = new MutationObserver(() => {
+              watch.disconnect();
+              states.push(node.getAttribute('data-sp-state') ?? '');
+              Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+              document.dispatchEvent(new Event('visibilitychange'));
+              done(states);
+            });
+            watch.observe(node, { attributes: true, attributeFilter: ['data-sp-state'] });
+            document.querySelector<HTMLButtonElement>('button[aria-label^="Hide "]')?.click();
+          }),
       );
-      const states = await tab.evaluate(() => document.getAnimations().map(animation => animation.playState));
-      expect(states.length).toBeGreaterThan(0);
-      expect(states.every(state => state === 'paused')).toBe(true);
+      expect(seen, 'the frame was at rest, in view, then played').toEqual(['still', 'playing']);
+      await tab.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-setting-row="Navigation items"] [data-setting-preview]')
+            ?.getAttribute('data-sp-state') === 'paused',
+      );
+      // The previews' movements, and any endless loop on the page; a button's own one-shot transition from the click is
+      // neither.
+      const { previews, loops } = await tab.evaluate(() => {
+        const animations = document.getAnimations();
+        const target = (animation: Animation): Element | null =>
+          animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+        return {
+          previews: animations
+            .filter(animation => target(animation)?.closest('[data-setting-preview]') != null)
+            .map(animation => animation.playState),
+          loops: animations
+            .filter(animation => animation.effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY)
+            .map(animation => animation.playState),
+        };
+      });
+      expect(previews.length).toBeGreaterThan(0);
+      expect(previews.every(state => state === 'paused')).toBe(true);
+      expect(loops.filter(state => state === 'running')).toEqual([]);
     } finally {
       await close();
     }
   });
+});
+
+describe('L281b: the Layout and Theme choosers', () => {
+  for (const variant of VARIANTS) {
+    for (const painted of [false, true]) {
+      it(`${variant.name}${painted ? ' painted theme' : ''}: plain-words labels, and a preview beside each chooser`, async () => {
+        const { tab, problems, close } = await open(variant, painted ? '&painted=1' : '');
+        try {
+          for (const row of ['Layout', 'Theme'] as const) {
+            const box = await previewOf(tab, row).first().boundingBox();
+            expect(Math.round(box?.width ?? 0), `${row} preview width`).toBe(160);
+            expect(Math.round(box?.height ?? 0), `${row} preview height`).toBe(100);
+            // The chooser shows the plain word, not the stored id.
+            const shown = await tab.locator(`[data-setting-row="${row}"] [role="combobox"]`).first().textContent();
+            expect(shown, `${row} chooser`).toBe(row === 'Theme' && painted ? 'dusk (saved)' : 'Default');
+            await previewOf(tab, row).first().scrollIntoViewIfNeeded();
+            await shot(
+              previewOf(tab, row).first(),
+              variant,
+              `${row.toLowerCase()}${painted ? '-painted' : ''}-preview`,
+            );
+          }
+          if (painted) {
+            // One pane for each mode the theme paints, each in that mode's own colours.
+            const panes = tab.locator('[data-setting-row="Theme"] .fy-ls-theme-pane');
+            expect(await panes.count()).toBe(2);
+            const backgrounds = await panes.evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor));
+            expect(backgrounds).toEqual(['rgb(244, 239, 230)', 'rgb(23, 21, 31)']);
+          }
+          // The list of layouts reads in plain words too.
+          const combobox = tab.locator('[data-setting-row="Layout"] [role="combobox"]').first();
+          await combobox.click();
+          const labels = await tab.locator('[role="option"] [data-label]').allTextContents();
+          expect(labels.slice(0, 3)).toEqual(['Default', 'Compact', 'Focus']);
+          expect(labels).toContain('Sidebar left');
+          await tab.keyboard.press('Escape');
+          const overflow = await tab.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
+          expect(problems).toEqual([]);
+        } finally {
+          await close();
+        }
+      });
+    }
+  }
 });

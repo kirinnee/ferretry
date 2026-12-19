@@ -27,6 +27,8 @@ const PromptAnswerSchema = z.looseObject({
 export interface ChatPrompt {
   readonly turnState?: z.infer<typeof stored.turnState> | undefined;
   readonly turnStateAt?: string | undefined;
+  /** When the last turn changed, kept after the turn itself is cleared (a stopped or finished ferret): what the Agent process card dates "last turn" by. */
+  readonly lastTurnAt?: string | undefined;
   readonly turnPrompt?: string | undefined;
   readonly permissionRequest?: z.infer<typeof stored.permissionRequest> | undefined;
   readonly harnessDialog?: z.infer<typeof stored.harnessDialog> | undefined;
@@ -51,6 +53,8 @@ export const chatPromptOf = (raw: unknown): ChatPrompt | undefined => {
     ...(turnState === undefined ? {} : { turnState }),
     // A date without the state it dates is not a turn's date.
     ...(turnState === undefined || turnStateAt === undefined ? {} : { turnStateAt }),
+    // The recorded date outlives a cleared turn (the observer keeps it), and is read apart from the turn it dated.
+    ...(turnStateAt === undefined ? {} : { lastTurnAt: turnStateAt }),
     ...(turnPrompt === undefined ? {} : { turnPrompt }),
     ...(permissionRequest === undefined ? {} : { permissionRequest }),
     ...(harnessDialog === undefined ? {} : { harnessDialog }),

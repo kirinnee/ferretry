@@ -1,16 +1,17 @@
-import { AgendaContext, AsksPort } from '@ferretry/core-asks/contract';
+import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import type { ConfigDef } from '@ferretry/kernel/contract';
+import { type ConfigDef, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
-  ArchiveConfigFile,
   ArchiveKeeps,
   AutoResumeDecide,
   CompactionHistoryHook,
+  ReplyDraftsHook,
   FerretChanged,
   FerretStopping,
   FerretStarted,
+  FerretSignal,
   FerretWake,
   FerretsChanged,
   FerretsPort,
@@ -19,13 +20,16 @@ import {
   LaunchParts,
   LaunchRoots,
   OpeningAttachments,
+  ConversationStage,
   QuestionOpen,
   LimitsConfigFile,
   Logins,
+  MachineCredentials,
   Runners,
   RuntimeStart,
   SitrepLines,
   JobKeeper,
+  TerminalRoots,
   StartDecide,
   WorkFoldersPort,
   AgentControlPort,
@@ -55,7 +59,7 @@ export default definePlugin({
     { word: 'stop', means: "end a ferret's process; it can resume", insteadOf: ['kill'] },
     { word: 'state', means: 'starting, working, idle, stopped' },
   ],
-  needs: { gate: GatePort, vault: VaultPort, asks: AsksPort },
+  needs: { gate: GatePort, vault: VaultPort, asks: AsksPortV2 },
   provides: { ferrets: FerretsPort, workFolders: WorkFoldersPort, agentControl: AgentControlPort },
   actions,
   // The ferret's own pages and header (today's packages/pwa new-session page, migrate sheet, session top bar, Actions ▾,
@@ -65,7 +69,7 @@ export default definePlugin({
   ui: {
     screens: [
       screen('ferrets', { path: 'ferrets', nav: { label: 'Ferrets', icon: 'list', order: 5 } }),
-      screen('new-ferret', { path: 'new' }),
+      screen('new-ferret', { path: 'new', title: 'New ferret' }),
       screen('move', { path: 'ferrets/:ferret/move' }),
     ],
     panels: [
@@ -75,6 +79,9 @@ export default definePlugin({
       panel(FERRET_MENU_SLOT, { id: 'info', order: 10 }),
       panel(FERRET_MENU_SLOT, { id: 'actions', order: 20 }),
       panel('ferret.side', { id: 'files', order: 40 }),
+      // Setup › Info and Setup › Runtime: what the Info panel over the page used to say, now two tabs of the side column.
+      panel('ferret.side', { id: 'ferret-info', order: 42 }),
+      panel('ferret.side', { id: 'ferret-runtime', order: 43 }),
       // Settings › This device (S4): "Group Needs you at the top", before the conversation width.
       panel('device.settings', { id: 'needs-you', order: 15 }),
       panel('ferret.side', { id: 'instructions', order: 41 }),
@@ -86,12 +93,13 @@ export default definePlugin({
     // `sessions/*/environment.json` is each ferret's plaintext `fys_` credential (the kernel's own `sessions` root).
     private: ['tokens.json', 'sessions/*/environment.json'],
   },
+  workers: ['reservations', 'lineage'],
   data: {
     // Generated from contract/state/*.state.ts: a state file is a new file there, never a line here.
     state: [...FERRETS_STATE],
     // Cast: see packages/core/gate/manifest.ts (leaf `ConfigDef<unknown>` variance; reported to the lead).
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast named above
-    config: [LimitsConfigFile as ConfigDef<any>, ArchiveConfigFile as ConfigDef<any>],
+    config: [LimitsConfigFile as ConfigDef<any>],
     publishes: [FerretsChanged],
   },
   hooks: {
@@ -99,20 +107,25 @@ export default definePlugin({
       { hook: Harnesses },
       { hook: Runners },
       { hook: Logins },
+      { hook: MachineCredentials },
       { hook: LaunchParts },
       { hook: OpeningAttachments },
+      { hook: ConversationStage },
       { hook: QuestionOpen },
       { hook: LaunchRoots },
       { hook: CompactionHistoryHook },
+      { hook: ReplyDraftsHook },
       { hook: RuntimeStart },
       { hook: StartDecide },
       { hook: ArchiveKeeps },
       { hook: AutoResumeDecide },
       { hook: SitrepLines },
       { hook: JobKeeper },
+      { hook: TerminalRoots },
       { hook: FerretChanged },
       { hook: FerretStopping },
       { hook: FerretStarted },
+      { hook: FerretSignal },
       { hook: FerretWake },
     ],
     takes: [
@@ -123,9 +136,11 @@ export default definePlugin({
   // Moves and forks (copying today's reach): a harness home is read through the read-only `harness-history` root, a
   // pane's process tree through `ps` and procfs (tmux joins when the pane preflight is bound, through Terminals' runner).
   // `git`: the file browser's status, listing and diff, and the managed worktrees (today's Git runner).
+  // `imports` (read-only): the repository worktree list of a REGISTERED project reads the folders that project's own record names.
   permissions: {
-    roots: ['worktrees', 'work', 'harness-history', 'sessions'],
-    spawn: ['git', 'ps'],
+    roots: ['worktrees', 'work', 'harness-history', 'sessions', 'imports'],
+    spawn: ['git', 'ps', 'sysctl'],
+    readOnlySpawn: WORKTREE_GIT_READS,
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).
     cliEnvReads: ['FY_RUNTIME'],
     hostFacts: true,

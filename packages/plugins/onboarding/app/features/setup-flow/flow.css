@@ -8,26 +8,9 @@
   min-height: var(--app-h, 100dvh);
   position: relative;
 }
-/* The frame fills the screen, so its footer rests at the bottom (sticky on a phone, by the frame itself). */
+/* The frame fills the screen and centres its block (compose/step-page-frame.css owns the stage, the 2 : 3 spacers and the actions). */
 .fy-sf-root > .fy-spf {
   flex: 1 1 auto;
-}
-/* The footer (Back / Later / Next) is in view on the first screen at EVERY width: the shell scrolls the flow inside its own
-   box, so the footer sticks to the bottom of that box (the frame makes it sticky on a phone only) and a page taller than the
-   screen scrolls under it. The page ends one footer's height above the bottom edge, so at the end of the scroll nothing hides
-   behind it. No band of empty space sits above the title: the page starts one gutter under the top edge. */
-.fy-sf-root {
-  /* 12px + the 44px target + 12px of padding and the 1px rule; the safe area is paid under the buttons. */
-  --fy-sf-footer-h: calc(69px + env(safe-area-inset-bottom, 0px));
-}
-.fy-sf-root .fy-spf__page {
-  padding-block: 16px var(--fy-sf-footer-h);
-}
-.fy-sf-root .fy-spf__footer {
-  bottom: 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  position: sticky;
-  z-index: 1;
 }
 /* Next keeps its width while it works (the busy mark would otherwise move Back). */
 .fy-sf-root .fy-spf__button {
@@ -68,11 +51,29 @@
   justify-content: center;
   min-height: 240px;
 }
-.fy-sf-silent {
-  align-items: center;
+/* C59 O8-4: THE WAIT SITS IN THE MIDDLE of the space between the title and the footer (owner: "very top heavy"). While the
+   cover is up, every box from the frame's main column down to the cover grows to fill that space, and the cover centres its
+   loader in it; the page itself is hidden, so nothing else is in that space. */
+.fy-spf__main:has(.fy-sf-cover),
+.fy-spf__body:has(.fy-sf-cover),
+.fy-sf-page:has(> .fy-sf-cover) {
+  align-self: stretch;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 4px;
+}
+.fy-sf-page > .fy-sf-cover {
+  flex: 1 1 auto;
+}
+/* "Still checking." is a HINT (small, muted, one line under the loader) and "Skip this step" is a LINK on that line
+   (`.fy-inline-action`: underlined, no fill, a 44px target over the text): a quiet way out, not a second button. */
+.fy-sf-silent {
+  margin: 0;
+  text-align: center;
+}
+.fy-sf-hint {
+  color: var(--muted);
+  font-size: max(13px, calc(var(--font-size-base) * 0.875));
 }
 .fy-sf-note {
   color: var(--muted);
@@ -82,13 +83,10 @@
 .fy-sf-chip {
   align-self: flex-start;
 }
-.fy-sf-page .fy-sf-silent button {
-  height: auto;
-  min-height: 44px;
-}
-/* The cover is a short block, so "Still checking…" sits right under the spinner it belongs to. */
+/* The loader is a short block inside the centred cover, so the hint sits right under the spinner it belongs to. */
 .fy-sf-cover .fy-loading {
-  min-height: 160px;
+  flex: 0 0 auto;
+  min-height: 0;
 }
 .fy-sf-unsaved {
   align-items: center;
@@ -100,44 +98,13 @@
   display: none;
 }
 
-.fy-sf-end {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-/* Every button on the last page is a 44px target, like the footer's, and sits at the start of its line (never the row wide). */
-.fy-sf-end button {
-  align-self: flex-start;
-  min-height: 44px;
-}
-.fy-sf-end__start {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.fy-sf-end__lead {
-  color: var(--muted);
-  font-size: var(--font-size-base);
-  margin: 0;
-}
-/* The secondary buttons share one width (never the row wide), so two stacked on a phone read as a pair. */
-.fy-sf-end__actions button {
-  min-width: 14rem;
-}
-.fy-sf-end__actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .fy-sf-fail {
   align-items: flex-start;
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin-inline: auto;
-  max-width: 880px;
+  max-width: calc(var(--col) + 32px);
   padding: 24px 16px;
 }
 
@@ -168,4 +135,22 @@
    nine = 80px of nothing between the title and the page). Only one panel ever draws here, so the slot needs no gap at all. */
 .fy-sf-slot > .fy-slot {
   gap: 0;
+}
+
+/* r11 O1: the STEP cover (`data-flow-cover`) itself waits (page-frame.tsx mounts the loader only after the 300 ms threshold), so
+   the loader it draws fades in at once instead of waiting a second time. The machine-discovery cover (`data-flow-loading`,
+   setup-flow.tsx) mounts its loader immediately and keeps the shared threshold, so it is NOT matched here. */
+.fy-sf-cover[data-flow-cover] .fy-loading--page {
+  animation-delay: 0s;
+}
+/* The same under Settings > Motion > Reduced: the app's shared rule (ui/loading.css) restates the threshold with !important, which
+   would add a SECOND 300 ms here while the hold clock (useHeldLoading) already runs: a 340 ms answer sat behind a blank cover and the
+   loader showed ~130 ms. The loader and its hold share one delay (none), so this beats that rule on specificity. */
+:root[data-motion='reduced'] .fy-sf-cover[data-flow-cover] .fy-loading--page.fy-loading--page {
+  animation-delay: 0s !important;
+}
+
+/* r11 O1: a save Next could not make says so in the error colour (the theme's --err, light and dark). */
+.fy-sf-note[data-flow-commit-error] {
+  color: var(--err);
 }

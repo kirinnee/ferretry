@@ -26,3 +26,6 @@ export const DeliveryWays = defineHook('mailbox.delivery-way', {
   mode: 'contribute',
   item: z.custom<DeliveryWay>(isDeliveryWay, 'a delivery way has an open(ferret, caller) function'),
 });
+
+// The attempt ledger's rows (CORE-35), re-exported here because the barrel is an oversize file.
+export * from './attempt.ts';

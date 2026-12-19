@@ -6,7 +6,6 @@ import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { MAX_POST_BODY, NO_SECRET_FIELDS, POST_CODES } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
-import { LEDGER_MAX_ENTRIES } from '../../daemon/features/post/ledger.ts';
 import { FakeGithub, servePosts } from '../fixtures/fake-github/index.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
@@ -15,13 +14,13 @@ const project = (): ProjectInfo =>
     id: P1,
     path: '/work/demo',
     name: 'demo',
-    accounts: ['gha_4242'],
+    accounts: ['github-4242'],
     repos: [{ path: '.', remote: 'https://github.com/octo/demo', provider: 'github' }],
   }) as ProjectInfo;
 
 const ID = 'req-aaaaaaaaaaaaaaaa';
 /** The account the person was shown on the button (the fake's one connected account). */
-const SHOWN = { id: 'gha_4242', login: 'octo-fake' };
+const SHOWN = { id: 'github-4242', login: 'octo-fake' };
 const BASE = `/v1/pulls/${P1}/octo~demo/7`;
 
 async function boot(
@@ -54,7 +53,15 @@ async function boot(
     ...(gate === null ? {} : { uses: { gate } }),
   });
   const logs = () => host.logs;
-  const post = async (leaf: string, body: unknown) => await host.request('POST', `${BASE}/${leaf}`, { body });
+  // The tap's one id travels as the header the kernel keeps its receipt under, and in the body as before.
+  // `requestId` in what a test passes is the tap's id: it goes in the header, the only place the daemon reads it.
+  const post = async (leaf: string, given: object, headers: Record<string, string> = {}) => {
+    const { requestId = ID, ...body } = given as { requestId?: string };
+    return await host.request('POST', `${BASE}/${leaf}`, {
+      body,
+      headers: { 'x-fy-request-id': requestId, ...headers },
+    });
+  };
   return {
     host,
     logs,
@@ -68,7 +75,7 @@ async function boot(
   };
 }
 
-const comment = (extra: object = {}) => ({ requestId: ID, body: 'Looks good to me.', account: SHOWN, ...extra });
+const comment = (extra: object = {}) => ({ body: 'Looks good to me.', account: SHOWN, ...extra });
 const posted = (w: { github: FakeGithub }) => w.github.seen.filter(call => call.method === 'POST');
 /** The lines a post leaves on the log: the intent before it is sent, and the outcome after. */
 const lines = (w: { gate: FakeGate | null }, event: 'pulls.comment.intent' | 'pulls.comment.posted') =>
@@ -86,7 +93,7 @@ describe('POST …/comment', () => {
       replayed: false,
     });
     expect(posted(w).map(call => [call.path, call.body, call.account])).toEqual([
-      ['/repos/octo/demo/issues/7/comments', { body: 'Looks good to me.' }, 'gha_4242'],
+      ['/repos/octo/demo/issues/7/comments', { body: 'Looks good to me.' }, 'github-4242'],
     ]);
   });
 
@@ -95,7 +102,8 @@ describe('POST …/comment', () => {
     const first = await w.post('comment', comment());
     const again = await w.post('comment', comment());
     expect(again.status).toBe(201);
-    expect(again.json()).toMatchObject({ id: (first.json() as { id: string }).id, replayed: true });
+    // The kernel answers a repeat from its receipt: the first answer again, never a second post.
+    expect(again.json()).toEqual({ ...(first.json() as object), replayed: true });
     const both = await Promise.all([
       w.post('comment', comment({ requestId: 'req-bbbbbbbbbbbbbbbb' })),
       w.post('comment', comment({ requestId: 'req-bbbbbbbbbbbbbbbb' })),
@@ -108,12 +116,12 @@ describe('POST …/comment', () => {
     expect(lines(w, 'pulls.comment.intent')).toHaveLength(2);
   });
 
-  test('a request id used for a different comment is refused and sends nothing', async () => {
+  test('a request id used for a different comment is refused (422) and sends nothing', async () => {
     const w = await boot();
     await w.post('comment', comment());
     const other = await w.post('comment', comment({ body: 'something else' }));
-    expect(other.status).toBe(409);
-    expect(other.json()).toMatchObject({ code: POST_CODES.requestReused });
+    expect(other.status).toBe(422);
+    expect(other.json()).toMatchObject({ code: 'request_id_reused' });
     expect(w.posts.posted).toHaveLength(1);
   });
 
@@ -169,7 +177,7 @@ describe('POST …/comment', () => {
     expect(line.event).toBe('pulls.comment.posted');
     expect(line.subject).toBe(P1);
     expect(line.outcome).toBe('succeeded');
-    const shared = { repo: 'octo/demo', number: 7, kind: 'comment', requestId: ID, account: 'gha_4242' };
+    const shared = { repo: 'octo/demo', number: 7, kind: 'comment', requestId: ID, account: 'github-4242' };
     expect(line.detail).toEqual({ ...shared, commentId: '9001' });
     const intent = lines(w, 'pulls.comment.intent')[0] as typeof line;
     expect([intent.outcome, intent.subject, intent.detail]).toEqual(['succeeded', P1, shared]);
@@ -193,8 +201,9 @@ describe('POST …/comment', () => {
   test('a call that may have reached GitHub answers "unknown" and is never sent again, under that id', async () => {
     let calls = 0;
     const w = await boot({
-      api: async () => {
-        calls += 1;
+      api: async (_account, call) => {
+        // A post also brings the repository's next look forward (a read): only the POST is what must never be sent twice.
+        if (call.method === 'POST') calls += 1;
         throw new ApiError(502, 'GitHub could not be reached (timeout)', 'provider_unreachable');
       },
     });
@@ -238,17 +247,30 @@ describe('POST …/comment', () => {
 
   test('a project without that repository, an unknown project and a bad number are refused', async () => {
     const w = await boot();
-    expect((await w.host.request('POST', `/v1/pulls/${P1}/octo~other/7/comment`, { body: comment() })).status).toBe(
-      404,
-    );
+    expect(
+      (
+        await w.host.request('POST', `/v1/pulls/${P1}/octo~other/7/comment`, {
+          body: comment(),
+          headers: { 'x-fy-request-id': ID },
+        })
+      ).status,
+    ).toBe(404);
     expect(
       (
         await w.host.request('POST', `/v1/pulls/33333333-3333-4333-8333-333333333333/octo~demo/7/comment`, {
           body: comment(),
+          headers: { 'x-fy-request-id': ID },
         })
       ).status,
     ).toBe(404);
-    expect((await w.host.request('POST', `/v1/pulls/${P1}/octo~demo/0/comment`, { body: comment() })).status).toBe(400);
+    expect(
+      (
+        await w.host.request('POST', `/v1/pulls/${P1}/octo~demo/0/comment`, {
+          body: comment(),
+          headers: { 'x-fy-request-id': ID },
+        })
+      ).status,
+    ).toBe(400);
     expect(w.github.seen).toHaveLength(0);
   });
 });
@@ -344,7 +366,7 @@ describe('GET …/poster', () => {
     const w = await boot();
     const answer = await w.host.request('GET', `${BASE}/poster`);
     expect(answer.status).toBe(200);
-    expect(answer.json()).toEqual({ id: 'gha_4242', login: 'octo-fake' });
+    expect(answer.json()).toEqual({ id: 'github-4242', login: 'octo-fake' });
   });
 });
 
@@ -387,8 +409,8 @@ describe('the account the person was shown', () => {
   test('a post whose account is not the one the project posts as is refused with our words and sends nothing', async () => {
     const w = await boot();
     for (const [i, shown] of [
-      { id: 'gha_4242', login: 'someone-else' },
-      { id: 'gha_9999', login: 'octo-fake' },
+      { id: 'github-4242', login: 'someone-else' },
+      { id: 'github-9999', login: 'octo-fake' },
     ].entries()) {
       const refused = await w.post(
         'comment',
@@ -413,12 +435,12 @@ describe('the account the person was shown', () => {
     const { account: _shown, ...bare } = comment();
     expect((await w.post('comment', bare)).status).toBe(400);
     expect((await w.post('comment', comment())).status).toBe(201);
-    expect(posted(w).map(call => call.account)).toEqual(['gha_4242']);
+    expect(posted(w).map(call => call.account)).toEqual(['github-4242']);
   });
 
   test('the answer follows the project: when the account changes between the poster read and the tap, the tap is refused', async () => {
     let login = 'octo-fake';
-    const w = await boot({ accounts: async () => [{ id: 'gha_4242', login }] });
+    const w = await boot({ accounts: async () => [{ id: 'github-4242', login }] });
     const shown = (await w.host.request('GET', `${BASE}/poster`)).json() as { id: string; login: string };
     login = 'renamed-fake';
     expect((await w.post('comment', comment({ account: shown }))).status).toBe(409);
@@ -431,7 +453,7 @@ describe('a call that may have reached GitHub is never "unsent"', () => {
     let calls = 0;
     const w = await boot({
       wrap: real => async (account, call) => {
-        calls += 1;
+        if (call.method === 'POST') calls += 1;
         await real(account, call);
         // The seam read the reply as a stream and the stream died: the post is on GitHub.
         throw new TypeError('terminated');
@@ -522,19 +544,20 @@ describe('the audit trail of a post', () => {
   });
 });
 
-describe('a full ledger', () => {
-  test('a new id is refused busy once the ledger holds as many live posts as it may; a held id is still answered', async () => {
+describe('a post brings the next look forward', () => {
+  test('the repository is looked at right after a comment is posted (the edge), with no wait for the timer', async () => {
     const w = await boot();
-    const id = (n: number) => `req-fill-${String(n).padStart(8, '0')}`;
-    for (let n = 0; n < LEDGER_MAX_ENTRIES; n += 1)
-      expect((await w.post('comment', comment({ requestId: id(n) }))).status).toBe(201);
-    const full = await w.post('comment', comment({ requestId: id(LEDGER_MAX_ENTRIES) }));
-    expect(full.status).toBe(503);
-    expect(full.json()).toMatchObject({ code: POST_CODES.busy });
-    // The oldest is the one a retry would be: it is still there, and is answered, not posted again.
-    const retry = await w.post('comment', comment({ requestId: id(0) }));
-    expect(retry.status).toBe(201);
-    expect(retry.json()).toMatchObject({ replayed: true });
-    expect(w.posts.posted).toHaveLength(LEDGER_MAX_ENTRIES);
+    const looked = () => w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open')).length;
+    expect(looked()).toBe(0);
+    expect((await w.post('comment', comment())).status).toBe(201);
+    // The poke starts the pass without waiting for it; the same pass is what a tick would run.
+    await w.host.runJob('pulls-watch');
+    expect(looked()).toBe(1);
+  });
+
+  test('a refused post pokes nothing', async () => {
+    const w = await boot();
+    expect((await w.post('comment', comment({ account: { id: 'github-9', login: 'someone-else' } }))).status).toBe(409);
+    expect(w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open'))).toHaveLength(0);
   });
 });

@@ -24,6 +24,23 @@ describe('preflight refusals', () => {
     expect(result.err).toContain('4.291.10');
   });
 
+  test('the frozen v4 line 4.296.x passes preflight (any patch) and is recorded; 4.292 to 4.295 and 4.297 are refused', async () => {
+    for (const version of ['4.296.0', '4.296.7']) {
+      const sb = await box();
+      await sb.state('fy.version', `${version}\n`);
+      await sb.state('fyd.version', `${version}\n`);
+      expect((await sb.run('preflight', ['--notes', sb.notes])).code).toBe(0);
+      expect(await sb.notesText()).toContain(`V4_VERSION=${version}`);
+    }
+    for (const version of ['4.292.0', '4.295.1', '4.297.0', '5.0.0']) {
+      const sb = await box();
+      await sb.state('fy.version', `${version}\n`);
+      const result = await sb.run('preflight', ['--notes', sb.notes]);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('4.296.x');
+    }
+  });
+
   test('a checkout that is not exactly a released v5 tag is refused, unless MIGRATE_REHEARSAL=1', async () => {
     const sb = await box({ tag: null });
     const refused = await sb.run('preflight', ['--notes', sb.notes]);

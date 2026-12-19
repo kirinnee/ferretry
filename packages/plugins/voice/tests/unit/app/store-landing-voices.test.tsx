@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'bun:test';
-import { browserParakeetVoice } from '../../../app/lib/stt/parakeet-voice.ts';
+import { OnDeviceVoice } from '../../../app/lib/stt/on-device-voice.ts';
+import { OnDeviceVoices } from '../../../app/lib/stt/on-device-voices.ts';
+import { PARAKEET_TDT_110M_MODEL } from '../../../app/lib/stt/sherpa-models.ts';
 import { createVoiceStore } from '../../../app/lib/voice-store.tsx';
 
 describe('the voice store’s on-device voices', () => {
-  it('lists only the injected voice when a suite supplies a voice and no catalogue', () => {
-    const voice = browserParakeetVoice(globalThis as never, null);
+  it('lists only the injected voices when a suite supplies a registry', () => {
+    const voice = new OnDeviceVoice({
+      model: PARAKEET_TDT_110M_MODEL,
+      support: { available: false },
+      store: null,
+      openSession: null,
+    });
+    const voices = new OnDeviceVoices([voice]);
 
-    const store = createVoiceStore({ voice });
+    const store = createVoiceStore({ voices });
 
-    expect(store.voice).toBe(voice);
+    expect(store.voices).toBe(voices);
     expect(store.voices.list()).toEqual([voice]);
     expect(store.voices.get(voice.model.id)).toBe(voice);
   });

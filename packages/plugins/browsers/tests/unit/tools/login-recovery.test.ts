@@ -1,0 +1,419 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { BrowserIdentityGuide, BrowserLoginFacts, BrowserRecoveryAct } from '../../../contract/port.ts';
+import { loginEvidenceSource, recogniseLogin } from '../../../daemon/challenges/recognise.ts';
+import { PageLifetime } from '../../../daemon/pages/lifetime.ts';
+import { LoginRecovery, type LoginRecoveryPorts } from '../../../daemon/tools/recovery.ts';
+import { RecoveryPage, type RecoveryBrowser, type RecoveryControl } from '../../../daemon/tools/recovery-page.ts';
+
+/**
+ * A PAGE THAT OPENS ON A LOGIN IS SIGNED BACK IN BY WHAT ACCOUNTS SAYS (W-124 U7): Browsers' half. Pages and the guide are
+ * fakes; the real Chrome journey is `accounts/tests/integration/daemon/identity-recovery-chrome.test.ts`.
+ */
+
+const facts = (host: string, over: Partial<BrowserLoginFacts> = {}): BrowserLoginFacts => ({
+  host,
+  url: `https://${host}/home`,
+  login: false,
+  chooser: false,
+  passwordForm: false,
+  fields: [],
+  buttons: [],
+  verify: false,
+  ...over,
+});
+const control = { guard: () => undefined, handOver: async () => undefined };
+const runner: LoginRecoveryPorts['act'] = async (_target, _op, work) => ({ ok: true, value: await work({} as never) });
+const asked = { sessionId: 's1', page: 'site', identity: 'work', from: 'site.example', origin: 'https://site.example' };
+
+/** A world of pages: each step of the guide moves to the next page; the guide answers from `script`. */
+function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserRecoveryAct[], readFailures = 0) {
+  const seen: string[] = [];
+  let at = 0;
+  const raised: unknown[] = [];
+  const handed: string[] = [];
+  const lifetime = new PageLifetime();
+  let reads = 0;
+  const guide: BrowserIdentityGuide = {
+    identityFor: async () => ({ none: true }),
+    names: async () => ['gee'],
+    next: async () => {
+      const act = script[Math.min(at, script.length - 1)] as BrowserRecoveryAct;
+      seen.push(JSON.stringify(act));
+      return act;
+    },
+  };
+  const ports = (raise: LoginRecoveryPorts['raise']): LoginRecoveryPorts => ({
+    guide: () => guide,
+    act: runner,
+    browser: {
+      pageLifetime: () => lifetime,
+      status: async () => ({ state: 'running', pages: [{ id: 'site', identity: 'work' }] }) as never,
+      actOnPage: async (_s, _k, action, guard) => {
+        if (action.action === 'read' && ++reads <= readFailures) throw new Error('navigation not settled');
+        const current = pages[Math.min(at, pages.length - 1)] as BrowserLoginFacts;
+        const after = await guard?.({
+          document: async () => String(at),
+          host: async () => current.host,
+          login: async () => current,
+        });
+        if (action.action === 'click') {
+          seen.push(JSON.stringify(action));
+          at += 1;
+        }
+        await after?.({ document: async () => String(at) });
+        return {} as never;
+      },
+    },
+    raise: async (ferret, card) => {
+      raised.push(card);
+      at += 1;
+      return await raise(ferret, card);
+    },
+    sleep: async () => undefined,
+  });
+  return {
+    ports,
+    reads: () => reads,
+    seen,
+    raised,
+    handed,
+    control: { ...control, lifetime, handOver: async () => void handed.push('owner') },
+  };
+}
+
+describe('the recovery loop of a page that opened on a login', () => {
+  it('should retry a guarded read during navigation and never reuse stale facts', async () => {
+    const { ports, control, reads } = world([facts('site.example')], [{ do: 'none' }], 2);
+    should(await new LoginRecovery(ports(async () => 'refused')).recover(asked, control)).equal(undefined);
+    should(reads()).equal(3);
+  });
+  it('should press what the guide names, then raise the Vault’s card for a login form, and say it is back in', async () => {
+    const { ports, seen, raised, control } = world(
+      [
+        facts('site.example', { buttons: [{ selector: 'a', label: 'Sign in', host: 'idp.example' }] }),
+        facts('idp.example', {
+          url: 'https://idp.example/login',
+          login: true,
+          passwordForm: true,
+          fields: [
+            { selector: 'input:nth-of-type(1)', role: 'username' },
+            { selector: 'input:nth-of-type(2)', role: 'password' },
+          ],
+        }),
+        facts('site.example'),
+      ],
+      [
+        { do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true },
+        { do: 'raise', signIn: 'si_1' },
+        { do: 'none' },
+      ],
+    );
+
+    const said = await new LoginRecovery(ports(async () => 'filled')).recover(asked, control);
+
+    should(said).containEql('signed back in');
+    should(seen[1]).equal('{"action":"click","selector":"a"}');
+    should(raised).have.length(1);
+    should(raised[0]).match({
+      target: { kind: 'page', key: 'site' },
+      secretHint: 'si_1',
+      fields: [
+        { id: 'username', sensitivity: 'plain', element: { kind: 'selector', selector: 'input:nth-of-type(1)' } },
+        { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: 'input:nth-of-type(2)' } },
+      ],
+    });
+  });
+
+  it('should stop at the owner’s card when no standing rule covers the login, and type nothing', async () => {
+    const { ports, control } = world(
+      [facts('idp.example', { passwordForm: true, fields: [{ selector: 'input', role: 'password' }] })],
+      [{ do: 'raise', signIn: 'si_1' }],
+    );
+
+    const said = await new LoginRecovery(ports(async () => 'asked')).recover(asked, control);
+
+    should(said).containEql('No standing rule covers it');
+    should(said).containEql('Nothing was typed');
+  });
+
+  it('should hand the page to the owner for a passkey, and press and raise nothing', async () => {
+    const { ports, seen, raised, handed, control } = world(
+      [facts('idp.example', { verify: true })],
+      [{ do: 'hand-over' }],
+    );
+
+    const said = await new LoginRecovery(ports(async () => 'filled')).recover(asked, control);
+
+    should(said).containEql('passkey or to verify it is you');
+    should(seen).eql(['{"do":"hand-over"}']);
+    should(raised).eql([]);
+    should(handed).eql(['owner']);
+  });
+
+  it('should refuse an actual landing outside the provider origin or authentication page before raising or clicking again', async () => {
+    for (const landing of [facts('evil.example'), facts('idp.example')]) {
+      const { ports, raised, seen, control } = world(
+        [facts('site.example'), landing],
+        [
+          { do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true },
+          { do: 'raise', signIn: 'si_1' },
+        ],
+      );
+      const said = await new LoginRecovery(ports(async () => 'filled')).recover(asked, control);
+      should(said).containEql('outside the authorized sign-in destination');
+      should(raised).eql([]);
+      should(seen).have.length(2);
+    }
+  });
+
+  it('should say nothing when the page shows no login the guide acts on', async () => {
+    const { ports, control } = world([facts('site.example')], [{ do: 'none' }]);
+
+    should(await new LoginRecovery(ports(async () => 'filled')).recover(asked, control)).equal(undefined);
+  });
+
+  it('should stop when the page does not change after a step, instead of pressing the same thing again', async () => {
+    const same = facts('idp.example', { buttons: [{ selector: 'b', label: 'Continue', mentions: [0] }] });
+    const { ports, control } = world(
+      [same, same, same],
+      [{ do: 'click', selector: 'b', origins: ['https://idp.example'], provider: false }],
+    );
+
+    const said = await new LoginRecovery(ports(async () => 'filled')).recover(asked, control);
+
+    should(said).containEql('the page did not change');
+  });
+});
+
+describe('a recovery decision bound to its queued page action', () => {
+  function queuedPage() {
+    const state = {
+      lifetime: new PageLifetime(),
+      document: 'd1',
+      identity: 'work',
+      taken: false,
+      replaceDuringRead: false,
+      protection: undefined as (() => void) | undefined,
+      during: undefined as 'live' | 'document' | 'host' | 'login' | undefined,
+      facts: facts('site.example'),
+    };
+    const clicks: string[] = [];
+    const browser: RecoveryBrowser = {
+      pageLifetime: () => state.lifetime,
+      status: async () => {
+        if (state.during === 'live') state.taken = true;
+        return { pages: [{ id: 'site-id', identity: state.identity }] } as never;
+      },
+      actOnPage: async (_session, key, action, guard) => {
+        should(key).equal('site-id');
+        const page = {
+          document: async () => {
+            if (state.during === 'document') state.taken = true;
+            return state.document;
+          },
+          host: async () => {
+            if (state.during === 'host') state.taken = true;
+            return state.facts.host;
+          },
+          login: async () => {
+            if (state.during === 'login') state.taken = true;
+            if (state.replaceDuringRead) state.document = 'replacement';
+            return state.facts;
+          },
+        };
+        const after = await guard?.(page);
+        if (action.action === 'click') clicks.push(action.selector ?? '');
+        await after?.(page);
+        return {} as never;
+      },
+    };
+    const control: RecoveryControl = {
+      lifetime: state.lifetime,
+      guard: (_selector, revalidate) => async page => {
+        state.protection?.();
+        await revalidate?.(page);
+        if (state.taken) throw new Error('owner takeover');
+      },
+      handOver: async () => undefined,
+    };
+    const page = new RecoveryPage(browser, runner, { ...asked, page: 'site-id' }, control);
+    return { state, clicks, page };
+  }
+
+  it('should press nothing when takeover lands during the final live, document, host or login re-read', async () => {
+    for (const during of ['live', 'document', 'host', 'login'] as const) {
+      const { state, clicks, page } = queuedPage();
+      const snapshot = await page.read(['gee']);
+      if (snapshot === undefined) throw new Error('expected live login evidence');
+      state.during = during;
+      await should(
+        page.click({ do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true }, snapshot),
+      ).be.rejectedWith('owner takeover');
+      should(clicks).eql([]);
+    }
+  });
+
+  it('should discard facts when the document changes during their initial read', async () => {
+    const { state, clicks, page } = queuedPage();
+    state.replaceDuringRead = true;
+    await should(page.read(['gee'])).be.rejectedWith('Sign-in recovery document changed during its read.');
+    should(clicks).eql([]);
+  });
+
+  it('should press nothing when protection reads invalidate the recovery document', async () => {
+    const { state, clicks, page } = queuedPage();
+    const snapshot = await page.read(['gee']);
+    if (snapshot === undefined) throw new Error('expected live login evidence');
+    state.protection = () => {
+      state.document = 'replacement';
+    };
+    await should(
+      page.click({ do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true }, snapshot),
+    ).be.rejectedWith('Sign-in recovery stopped: the page origin or document changed before the action.');
+    should(clicks).eql([]);
+  });
+
+  it('should recheck takeover, lifetime, document, origin, identity and login evidence when the action runs', async () => {
+    const changes: ((state: ReturnType<typeof queuedPage>['state']) => void)[] = [
+      state => {
+        state.taken = true;
+      },
+      state => {
+        state.lifetime.end();
+      },
+      state => {
+        state.lifetime = new PageLifetime();
+      },
+      state => {
+        state.document = 'replacement';
+      },
+      state => {
+        state.facts = facts('elsewhere.example');
+      },
+      state => {
+        state.identity = 'home';
+      },
+      state => {
+        state.facts = { ...state.facts, verify: true };
+      },
+    ];
+    for (const change of changes) {
+      const { state, clicks, page } = queuedPage();
+      const snapshot = await page.read(['gee']);
+      if (snapshot === undefined) throw new Error('expected live login evidence');
+      change(state);
+      await should(
+        page.click({ do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true }, snapshot),
+      ).be.rejected();
+      should(clicks).eql([]);
+    }
+  });
+});
+
+describe('which identity a site is opened in, as the tools ask', () => {
+  const answering = (answer: Awaited<ReturnType<BrowserIdentityGuide['identityFor']>>) =>
+    new LoginRecovery({
+      guide: () => ({ identityFor: async () => answer, names: async () => [], next: async () => ({ do: 'none' }) }),
+      act: runner,
+      browser: {
+        pageLifetime: () => undefined,
+        status: async () => ({ pages: [] }) as never,
+        actOnPage: async () => ({}) as never,
+      },
+      raise: async () => 'refused',
+      sleep: async () => undefined,
+    });
+
+  it('should open in the identity the graph names when none is named, and recover there', async () => {
+    const held = await answering({ identity: 'work' }).identityFor({ url: 'http://code.example/path' });
+
+    should(held?.identity).equal('work');
+    should(held?.refused).equal(undefined);
+  });
+
+  it('should refuse, naming the candidates, when several hold the site and none is named', async () => {
+    const held = await answering({ ambiguous: ['home', 'work'] }).identityFor({ url: 'http://code.example/' });
+
+    should(held?.refused).containEql('(home, work)');
+  });
+
+  it('should leave a named identity alone, and say nothing for a site the graph does not hold or a non-web address', async () => {
+    should(
+      await answering({ ambiguous: ['home', 'work'] }).identityFor({ url: 'http://code.example/', identity: 'work' }),
+    ).equal(undefined);
+    should(await answering({ identity: 'work' }).identityFor({ url: 'http://code.example/', identity: 'home' })).equal(
+      undefined,
+    );
+    should(await answering({ none: true }).identityFor({ url: 'http://code.example/' })).equal(undefined);
+    should(await answering({ identity: 'work' }).identityFor({ url: 'about:blank' })).equal(undefined);
+    should(await answering({ identity: 'work' }).identityFor({})).equal(undefined);
+  });
+});
+
+describe('what a page shows of its login (recogniseLogin)', () => {
+  it('should read the fields, buttons and their hosts, and a host lower-cased', () => {
+    const read = recogniseLogin({
+      host: 'IDP.Example:8443',
+      url: 'https://idp.example:8443/login',
+      fields: [
+        { selector: 'input:nth-of-type(1)', role: 'username' },
+        { selector: 'input:nth-of-type(2)', role: 'password' },
+        { selector: 'input:nth-of-type(3)', role: 'nonsense' },
+      ],
+      buttons: [{ selector: 'a:nth-of-type(1)', label: 'Sign in', host: 'idp.example', mentions: [0, 'x'] }],
+      text: 'Welcome',
+    });
+
+    should(read).eql({
+      host: 'idp.example:8443',
+      url: 'https://idp.example:8443/login',
+      login: true,
+      chooser: true,
+      passwordForm: true,
+      fields: [
+        { selector: 'input:nth-of-type(1)', role: 'username' },
+        { selector: 'input:nth-of-type(2)', role: 'password' },
+      ],
+      buttons: [
+        {
+          selector: 'a:nth-of-type(1)',
+          label: 'Sign in',
+          host: 'idp.example',
+          mentions: [0],
+          signIn: true,
+          auth: false,
+        },
+      ],
+      verify: false,
+    });
+  });
+
+  it('should see a passkey or "verify it’s you" page, and read an answer it does not know as no page', () => {
+    should(
+      recogniseLogin({
+        host: 'a.example',
+        url: 'https://a.example/login',
+        fields: [],
+        buttons: [],
+        text: 'Use your passkey to continue',
+      })?.verify,
+    ).equal(true);
+    should(
+      recogniseLogin({
+        host: 'a.example',
+        url: 'https://a.example/login',
+        fields: [],
+        buttons: [],
+        text: 'Please verify it’s you',
+      })?.verify,
+    ).equal(true);
+    should(recogniseLogin(null)).equal(undefined);
+    should(recogniseLogin({ host: '', fields: [] })).equal(undefined);
+    should(recogniseLogin('nonsense')).equal(undefined);
+  });
+
+  it('should carry the names Accounts asked about into the page’s own function, lower-cased and quoted', () => {
+    should(loginEvidenceSource(['Gee "G"'])).containEql('["gee \\"g\\""]');
+  });
+});

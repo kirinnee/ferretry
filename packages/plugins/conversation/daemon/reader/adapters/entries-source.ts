@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { JsonValue } from '@ferretry/std';
 import type { FerretId, TranscriptEntry, TranscriptReader } from '@ferretry/core-ferrets/contract';
 import type {
   MessageRowReadResult,
@@ -11,6 +12,7 @@ import type {
   TranscriptTailResult,
 } from '../lib/reads.ts';
 import { portableConversationRows } from '../lib/session/digest.ts';
+import { isFerretryHarness } from '../lib/transcript/app-marker.ts';
 import { isInputProofEntry } from './input-proof.ts';
 import type { TranscriptProvenance } from '../lib/session/protocol.ts';
 import type {
@@ -47,6 +49,36 @@ const recordBytes = (entry: TranscriptEntry): Uint8Array =>
     `${JSON.stringify({ id: entry.id, at: entry.at, role: entry.role, text: entry.text ?? null, data: entry.data ?? null })}\n`,
   );
 
+const dataOf = (entry: TranscriptEntry): Record<string, unknown> =>
+  typeof entry.data === 'object' && entry.data !== null && !Array.isArray(entry.data)
+    ? (entry.data as Record<string, unknown>)
+    : {};
+
+/** One line of words that cannot be read as a call's brackets or break the log's line framing. */
+const oneLine = (text: string): string => text.replaceAll(/[()\r\n\s]+/gu, ' ').trim();
+
+/**
+ * What a call row is named: the title the harness printed (`chart: show`), else its own `tool` word. The `data.tool` word of a
+ * Ferretry harness entry is the ACP KIND (`other`, `execute`), which names nothing a person knows the call by.
+ */
+const toolName = (entry: TranscriptEntry): string => {
+  const title = oneLine(entry.text ?? '');
+  if (title !== '') return title;
+  const tool = dataOf(entry).tool;
+  return typeof tool === 'string' && oneLine(tool) !== '' ? oneLine(tool) : 'tool';
+};
+
+/** The input a call entry carries: the harness records it as the JSON text the agent sent, which is read back as the value it was; `{}` when it recorded none. */
+const toolInput = (entry: TranscriptEntry): JsonValue => {
+  const input = dataOf(entry).input ?? {};
+  if (typeof input !== 'string') return input as JsonValue;
+  try {
+    return JSON.parse(input) as JsonValue;
+  } catch {
+    return input;
+  }
+};
+
 /** The entry as one event, carrying the byte coordinate of its record in the reader's own stream. */
 const eventOf = (
   harness: TranscriptHarness,
@@ -63,11 +95,28 @@ const eventOf = (
     byteLength,
     blockIndex: 0,
   } as const;
+  // A Ferretry harness names each tool call by its ACP id (`tools.calls`), and an MCP App pairs with its call by that id, so its
+  // call is a call event (the log says which call it is) rather than one more result.
+  const call = entry.tools?.calls?.[0];
+  if (entry.role === 'tool' && call !== undefined && isFerretryHarness(harness))
+    return {
+      ...base,
+      kind: 'tool-call',
+      call: { id: call, name: toolName(entry), input: toolInput(entry) },
+    } as TranscriptEvent;
+  // A Ferretry harness's result names the ACP call it answers (`tools.results`), and the chat pairs it with that call by the id,
+  // so its `callId` IS that id. Every other harness's result keeps the entry's own id.
+  const answers = entry.tools?.results?.[0];
   if (entry.role === 'tool')
     return {
       ...base,
       kind: 'tool-result',
-      result: { callId: entry.id, content: entry.data ?? entry.text ?? null, isError: false, text: entry.text ?? '' },
+      result: {
+        callId: answers !== undefined && isFerretryHarness(harness) ? answers : entry.id,
+        content: entry.data ?? entry.text ?? null,
+        isError: false,
+        text: entry.text ?? '',
+      },
     } as TranscriptEvent;
   return { ...base, kind: 'message', text: entry.text ?? '' } as TranscriptEvent;
 };
@@ -138,14 +187,24 @@ export class EntriesTranscriptSource
   ): Promise<TranscriptPageResult> {
     const whole = await this.#whole(sessionId);
     if (typeof whole === 'string') return { kind: whole };
+    const size = whole.records.reduce((sum, record) => sum + record.bytes.byteLength, 0);
+    const forward = query.before === undefined && query.from !== undefined;
+    if (forward && (query.from as number) > size) return { kind: 'stale' };
     const eligible = whole.events.filter(
       event =>
         (query.before === undefined || (event.byteOffset ?? 0) < query.before) &&
         (query.from === undefined || (event.byteOffset ?? 0) >= query.from),
     );
     const events = eligible.slice(-query.limit);
-    const start = events[0]?.byteOffset ?? query.before ?? 0;
-    return { kind: 'read', events, start, file: whole.file };
+    const trimmed = events.length < eligible.length;
+    const start = forward && !trimmed ? (query.from as number) : (events[0]?.byteOffset ?? query.before ?? 0);
+    // Every entry is a whole record, so a page ends where its last record does (a forward read, at the end of all).
+    const last = events[events.length - 1];
+    const end =
+      forward || query.before === undefined
+        ? size
+        : Math.min(query.before, (last?.byteOffset ?? start) + (last?.byteLength ?? 0));
+    return { kind: 'read', events, start, end, file: whole.file };
   }
 
   // read-scoped: none — returns raw events to the reads service, which masks every snippet through the read-scoped redactor
@@ -153,7 +212,7 @@ export class EntriesTranscriptSource
     sessionId: string,
     query: {
       readonly needle: string | undefined;
-      readonly accept: (event: TranscriptEvent) => boolean;
+      readonly accept: (event: TranscriptEvent) => Promise<boolean>;
       readonly limit: number;
     },
   ): Promise<TranscriptSearchReadResult> {
@@ -165,7 +224,7 @@ export class EntriesTranscriptSource
       const event = whole.events[index] as TranscriptEvent;
       // The raw needle is the cheap prefilter; `accept` (which may scrub) only runs on what it let through.
       if (query.needle !== undefined && !JSON.stringify(event).toLowerCase().includes(query.needle)) continue;
-      if (!query.accept(event)) continue;
+      if (!(await query.accept(event))) continue;
       if (found.length >= query.limit) {
         truncated = true;
         break;

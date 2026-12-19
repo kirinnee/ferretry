@@ -63,7 +63,7 @@ export type HarnessLocation =
   | {
       readonly outcome: 'located';
       readonly path: string;
-      readonly rule: 'explicit override' | 'extra search path' | 'inherited environment';
+      readonly rule: 'explicit override' | 'extra search path' | 'pinned copy' | 'inherited environment';
       /** The key, directory list or `PATH` the answer came out of. */
       readonly declaredBy: string;
     }

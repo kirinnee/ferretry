@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ANSWER_AT_REST, boardDone, doneLaneOf, notGoodLaneOf } from '../../../app/lib/board-done.ts';
+import { boardDone, doneLaneOf, notGoodLaneOf } from '../../../app/lib/board-done.ts';
 import { laneSetFor } from './board-support.ts';
 
 const lanes = laneSetFor();
@@ -68,9 +68,5 @@ describe('the lanes Done and Not good go to', () => {
     expect(notGoodLaneOf(null)).toBeNull();
     expect(doneLaneOf({ lanes: lanes.lanes.filter(lane => lane.category !== 'closed') })).toBeNull();
     expect(notGoodLaneOf({ lanes: lanes.lanes.filter(lane => lane.category !== 'active') })).toBeNull();
-  });
-
-  it('starts every card at rest', () => {
-    expect(ANSWER_AT_REST).toEqual({ pressed: null, error: null });
   });
 });

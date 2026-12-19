@@ -23,6 +23,7 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
+import { QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaReading, ProviderQuotaSpend } from '../../../../contract/index.ts';
 import type { ParsedProviderQuota, ProviderQuotaParse } from './parse.ts';
 import { hasQuotaEndpoint, type ProviderQuotaLogin, planProviderQuota } from './plan.ts';
@@ -75,8 +76,7 @@ interface CacheEntry {
 
 /** The fixed sentence for each way an endpoint read can fail to produce a quota. */
 export const PROVIDER_QUOTA_NOTES = {
-  local: 'A local model has no quota and no bill.',
-  nothingPriced: 'This provider has no quota endpoint, and no session on this login has been priced yet.',
+  ...QUOTA_NO_NUMBERS_NOTES,
   rejected: 'The provider refused this login’s key, so its quota could not be read.',
   missing: 'A secret this login needs is not in the secret store, so its quota could not be read.',
   unanswered: 'The provider’s quota endpoint did not answer, so its quota could not be read.',

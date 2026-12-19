@@ -1,7 +1,7 @@
 import { PERSON_ORIGIN } from '../../../../ferrets/contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { FerretsPort, Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner, ferretId } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -78,7 +78,7 @@ async function boot(packs: boolean, runner: FakeRunner): Promise<TestHost> {
       wardenPlugin,
     ],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
 }
 
@@ -97,9 +97,6 @@ const document = (h: TestHost, id: string) => {
     ? undefined
     : (JSON.parse(raw as string) as { readonly parent?: string; readonly provenance?: Record<string, unknown> });
 };
-
-const stop = async (h: TestHost, id: string) =>
-  (await h.request('POST', `/v1/ferrets/${id}/stop`, { query: { how: 'now' }, body: {} })).status;
 
 describe('G12 helper admission through the daemon: the real Packs answers start.decide', () => {
   test('G12 R-0332 with Packs present a child starts and is stamped under its lead, also after a restart, and a Warden resume of it relaunches', async () => {
@@ -131,12 +128,16 @@ describe('G12 helper admission through the daemon: the real Packs answers start.
 
     // A Warden resume of the stopped child goes through the same start.decide, and Packs answers it.
     const childId = idOf(after);
-    expect(await stop(second, childId)).toBeLessThan(300);
+    // The Warden stops it (as its remedy does): an owner's stop would stick, and only the owner may lift that.
+    await second.provided(FerretsPort, 'warden').stop(ferretId(childId), 'now', 'fixture remedy');
+    const launched = runner.starts;
     await second.settle();
     const resumed = await second
       .provided(FerretsPort, 'warden')
       .resume(ferretId(childId), 'carry on', { origin: PERSON_ORIGIN, automatic: true, actor: 'warden' });
     expect(resumed.ok).toBe(true);
+    // It really relaunched: a resume of a ferret still running answers ok and starts nothing.
+    expect(runner.starts).toBe(launched + 1);
   });
 
   test("G12 R-0332 with Packs present its own limit refuses a child too deep, with Packs' sentence", async () => {

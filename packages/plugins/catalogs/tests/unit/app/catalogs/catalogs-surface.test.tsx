@@ -15,6 +15,7 @@ import {
 import { mount } from '@ferretry/app/testing';
 import { click, settle, typeInto } from '../support/dom-form.ts';
 import { healthOf } from '../support/health.ts';
+import { deferred } from '../support/shared-screens.ts';
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
 beforeEach(() => {
@@ -424,6 +425,49 @@ describe('CatalogsSurface versions', () => {
     await tap('[data-catalog-publish="pdf-tools"]');
     await tap('[data-catalog-preview]');
     expect(q('[data-changes-view]')).not.toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('waiting actions show a spinner (B5-24)', () => {
+  const both = (change: Parameters<typeof fakeClient>[0] = {}) => ({
+    'GET /v1/catalogs': () => ({ catalogs: [rich()] }),
+    [`GET ${DETAIL}`]: () => ({ catalogs: [rich()] }),
+    ...change,
+  });
+
+  it('export: only that button spins, a second press sends nothing more, and it stops when the file is saved', async () => {
+    const reply = deferred<unknown>();
+    const { fake, saved, view } = await open(both({ [`POST /v1/catalogs/${CATALOG}/export`]: () => reply.promise }));
+    await tap('[data-catalog-open]');
+    await click(q('[data-catalog-export]'));
+    await click(q('[data-catalog-export]'));
+    expect(q('[data-catalog-export]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-export]')?.textContent).toContain('Saving the file…');
+    expect(q('[data-catalog-publish-skills]')?.getAttribute('aria-busy')).toBeNull();
+    expect(fake.calls.filter(call => call.path.endsWith('/export'))).toHaveLength(1);
+    reply.resolve({ shape: 'signed' });
+    await settle();
+    expect(q('[data-catalog-export]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-catalog-export]')?.textContent).toContain('Export file');
+    expect(saved).toHaveLength(1);
+    await view.unmount();
+  });
+
+  it('delete: the spinner stops on a refusal, and the reason is shown', async () => {
+    const reply = deferred<unknown>();
+    const { view } = await open(both({ [`DELETE /v1/catalogs/${CATALOG}`]: () => reply.promise }));
+    await tap('[data-catalog-open]');
+    await tap('[data-catalog-delete]');
+    await click(q('[data-catalog-delete-yes]'));
+    expect(q('[data-catalog-delete-yes]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-delete-yes]')?.textContent).toContain('Deleting…');
+    reply.promise.catch(() => undefined);
+    reply.reject(new DaemonCallError(500, 'x', 'boom'));
+    await settle();
+    expect(q('[data-catalog-delete-yes]')).toBeNull();
+    expect(q('[data-catalog-failure]')).not.toBeNull();
+    expect(q('[aria-busy="true"]')).toBeNull();
     await view.unmount();
   });
 });

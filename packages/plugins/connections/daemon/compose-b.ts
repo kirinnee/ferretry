@@ -72,6 +72,8 @@ export interface ComposeInput {
   readonly kernel: KernelPorts;
   readonly config: ConnectionsConfig | undefined;
   readonly directoryOrigin?: string;
+  /** No directory at all (`FY_RELAY_DIRECTORY_ORIGIN=off`): no tunnel service is asked, so nothing is dialled. */
+  readonly noDirectory?: true;
   readonly host: TunnelHostPort;
   /** The browser origins a tunnel upgrade may present (today's `browserOrigins(config)`), read as each listener opens. */
   readonly origins?: () => readonly string[];
@@ -85,7 +87,8 @@ export function composeOtherConnections(input: ComposeInput): OtherConnections {
     after: (ms: number, action: () => void) => ({ cancel: kernel.clock.after(milliseconds(ms), action) }),
   };
   const fetcher = (url: string, init?: RequestInit) => kernel.fetch.request(url, init);
-  const directoryOrigin = input.directoryOrigin ?? HOSTED_RELAY_DIRECTORY_ORIGIN;
+  const directoryOrigin =
+    input.noDirectory === true ? undefined : (input.directoryOrigin ?? HOSTED_RELAY_DIRECTORY_ORIGIN);
   const webrtcConfig = config?.webrtc ?? { enabled: true, iceServers: DEFAULT_WEBRTC_ICE_SERVERS };
   const availability: WebRtcAvailability = webrtcConfig.enabled
     ? { kind: 'ready' }
@@ -99,7 +102,7 @@ export function composeOtherConnections(input: ComposeInput): OtherConnections {
     tunnel: {
       entry: { kind: 'tunnel', source: 'discovery', enabled: config?.tunnel?.enabled ?? false },
       explicit: config?.tunnel !== undefined,
-      discoveryOrigin: tunnelServiceOrigin(directoryOrigin),
+      discoveryOrigin: directoryOrigin === undefined ? undefined : tunnelServiceOrigin(directoryOrigin),
       cloudflared: input.host.cloudflared,
       service: new HostedTunnelService(directoryOrigin, { fetcher }),
       // THAT a tunnel is held, and where from — never its connector token, which stays in memory.
@@ -120,6 +123,8 @@ export function composeOtherConnections(input: ComposeInput): OtherConnections {
           surface: {
             socket: TUNNEL_SOCKET,
             peer: tunnelPeer,
+            // Also the connector's public door paths, while it serves them (kernel `public-door`; a door reaches no /v1 route).
+            doors: true,
             ...(input.origins === undefined ? {} : { origins: input.origins() }),
           },
         }),
@@ -147,6 +152,14 @@ export function composeOtherConnections(input: ComposeInput): OtherConnections {
     device: verifiedWebRtcDevice,
     onStop: stop => kernel.lifecycle.onStop(stop),
   });
+  // A "turn on" is held for the owner, so the document can change later without this switch having been asked: the owner
+  // confirming it (Settings › Files, or fy config confirm) puts the held edit in effect, and the running tunnel follows.
+  const settingDef = manifest.data.config[0] as ConfigFileDef<ConnectionsConfig>;
+  const stopWatching = kernel.config.watch(settingDef, () => {
+    const enabled = kernel.config.file(settingDef)?.tunnel?.enabled ?? false;
+    void built.adoptTunnel(enabled).catch(() => kernel.log.warn('the tunnel could not follow its confirmed setting'));
+  });
+  kernel.lifecycle.onStop(async () => stopWatching());
   const tunnelStatus = (): TunnelStatusView => built.tunnel.view();
   const tunnel: Carrier = {
     start: async (carrierLayer: SessionLayer) => {

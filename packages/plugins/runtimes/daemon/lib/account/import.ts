@@ -35,11 +35,17 @@
 import { secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { looksSecret } from '@ferretry/std/credential-words';
 import { GITHUB_TOKEN_NAMES, maskedVariableName, nameLooksLikeKey } from '@ferretry/plugin-logins/contract';
-import { importItemId, importNamedItemId } from '../../../contract/index.ts';
+import {
+  importItemId,
+  importNamedItemId,
+  type KitImportedEnvironment as EnvImport,
+  type RuntimesHarnessKit,
+} from '../../../contract/index.ts';
 import { harnessNamed } from './import-scope.ts';
 import { isUsableSkillItemName } from '../assets.ts';
 import { RESERVED_ENV_NAMES } from '../config.ts';
-import { FLEET_STARTER_MODELS } from '../defaults.ts';
+import { displayNameOf, harnessKeyOfKind, UnsupportedHarnessError } from '../harness-kind.ts';
+import type { StarterModels } from '../models/catalog.ts';
 import type { HarnessKind } from '../manifest.ts';
 import {
   parseSettings,
@@ -48,7 +54,7 @@ import {
   type SettingsObject,
   serializeSettings,
 } from '../settings.ts';
-import { HARNESS_DISPLAY_NAMES, modelHarness } from './layering.ts';
+import { modelHarness } from './layering.ts';
 import { secretNameAt } from './secret-names.ts';
 import {
   type AccountModel,
@@ -134,18 +140,6 @@ export interface HostHarnessScan {
   readonly problems: readonly string[];
 }
 
-/** The format each harness writes its settings in. */
-const HOST_SETTINGS_FORMAT: Readonly<Record<HarnessKind, SettingsFormat>> = {
-  claude: 'json',
-  codex: 'toml',
-};
-
-/** What each harness calls its instructions document. */
-export const HOST_INSTRUCTIONS_NAME: Readonly<Record<HarnessKind, string>> = {
-  claude: 'CLAUDE.md',
-  codex: 'AGENTS.md',
-};
-
 // ── What comes out ───────────────────────────────────────────────────────────────────────────────
 
 /** A file the setup executor writes into the asset tree, relative to `<FY_HOME>/fleet/assets`. */
@@ -171,6 +165,8 @@ export interface ImportedSecret {
 export interface ImportNote {
   readonly harness: HarnessKind;
   readonly text: string;
+  /** A profile `--only skills` left as it is, and why: said even when there is nothing to add. */
+  readonly leftAlone?: true;
 }
 
 /** What one import made a component from, so Import again can tell whether its source changed. */
@@ -184,6 +180,8 @@ export interface ImportRecordEntry {
   readonly left?: readonly string[];
   /** The owner's own items (a skill folder, a Codex profile item) an import created through this component. */
   readonly owned?: readonly string[];
+  /** The config etag each owned file had when an import wrote it, by item name: an update replaces only an item still at it. */
+  readonly etags?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -289,11 +287,15 @@ export interface ImportPlan {
   readonly notes: readonly ImportNote[];
   readonly updates: readonly ImportUpdate[];
   readonly duplicates: readonly ImportDuplicate[];
+  /** The starter models the plan was made with: a merge onto a machine with no files builds its built-in profiles from them. */
+  readonly starters: StarterModels;
   /** The record to persist once this plan has been applied. */
   readonly record: ImportRecord;
 }
 
 export interface ImportOptions {
+  /** The kit each installed harness's own plugin gives this import. */
+  readonly kits: ReadonlyMap<HarnessKind, RuntimesHarnessKit> | undefined;
   /** The harnesses the person chose to import. Default: every installed one. */
   readonly include?: readonly HarnessKind[];
   /**
@@ -301,6 +303,11 @@ export interface ImportOptions {
    * named here is never harvested: it brings no component, no file and no secret.
    */
   readonly skip?: readonly string[];
+  /**
+   * `skills`: a repeat import that takes ONLY the skills, and adds their layer to each profile a runtime of the harness
+   * uses. No other part, login, runtime or profile is planned; what it leaves out is said in a note.
+   */
+  readonly only?: 'skills';
   /** The machine's current configuration, for Import again. */
   readonly existing?: AccountModel;
   readonly record?: ImportRecord;
@@ -315,6 +322,8 @@ export interface ImportOptions {
   readonly tickedEnv?: readonly string[];
   /** Harnesses whose duplicate runtime should be created anyway ("Add another anyway"). */
   readonly addDuplicates?: readonly HarnessKind[];
+  /** The model each harness starts with when the host names none: the catalog default, from whoever holds Logins' catalogs. */
+  readonly starters?: StarterModels;
   /** A content digest. Equal inputs give equal outputs; that is all that is asked of it. */
   readonly digest: (text: string) => string;
 }
@@ -399,18 +408,6 @@ export class SecretNames {
 
 /** The three variables that carry a GitHub account's token: the login's environment leaves them out unless ticked. */
 const isGithubTokenName = (name: string): boolean => GITHUB_TOKEN_NAMES.includes(name.toUpperCase());
-
-interface EnvImport {
-  readonly env: Record<string, string>;
-  readonly secretKeys: string[];
-  readonly dropped: string[];
-  /** GitHub token variables left out until ticked, by NAME: the scan still lists them so the person can tick one. */
-  readonly gated: string[];
-  /** The variables as host text (no secret-looking value): what a login's environment takes as plain text (r9 A8). */
-  readonly plain: LoginEnvPlain[];
-  /** The variables whose value went to the Vault, by the secret's NAME: what a login's environment binds a reference to. */
-  readonly minted: LoginEnvMinted[];
-}
 
 /** A host variable as written, for the imported login's environment (r9 A8). */
 interface LoginEnvPlain {
@@ -562,17 +559,21 @@ export function declaredModelIds(settings: SettingsObject): readonly string[] {
   return found;
 }
 
-/** The starter model set: the one model a harness starts with when nothing names another. */
-const starterModelSet = (harness: HarnessKind): ModelSetComponent => ({
-  models: [FLEET_STARTER_MODELS[harness]],
-  default: FLEET_STARTER_MODELS[harness],
-});
+/** The starter model set: the one model a harness starts with when nothing names another; none when no starter is known. */
+const starterModelSet = (harness: HarnessKind, starters: StarterModels): ModelSetComponent | undefined => {
+  const model = starters[harness];
+  return model === undefined ? undefined : { models: [model], default: model };
+};
 
 /** The model set a harness's settings imply: the models it names for that harness, or the starter. */
-function modelSetOf(harness: HarnessKind, settings: SettingsObject | undefined): ModelSetComponent {
+function modelSetOf(
+  harness: HarnessKind,
+  settings: SettingsObject | undefined,
+  starters: StarterModels,
+): ModelSetComponent | undefined {
   const named = declaredModelIds(settings ?? {}).filter(id => modelHarness(id) === harness);
   const [first] = named;
-  if (first === undefined) return starterModelSet(harness);
+  if (first === undefined) return starterModelSet(harness, starters);
   return { models: [...named], default: first };
 }
 
@@ -589,19 +590,14 @@ export interface ScannedMcpServer {
   readonly ignored: readonly string[];
 }
 
-const CLAUDE_MCP_KEYS: ReadonlySet<string> = new Set(['type', 'command', 'args', 'env', 'url']);
-const CODEX_MCP_KEYS: ReadonlySet<string> = new Set(['command', 'args', 'env', 'url', 'enabled']);
-
-/** Where each harness's MCP servers sit: Claude's `mcpServers` in `.claude.json`, Codex's `mcp_servers`. */
-const mcpTableOf = (harness: HarnessKind, document: SettingsObject | undefined): SettingsObject => {
-  const table = document?.[harness === 'claude' ? 'mcpServers' : 'mcp_servers'];
-  return isRecord(table) ? table : {};
-};
-
-function scannedServer(harness: HarnessKind, name: string, entry: unknown): ScannedMcpServer | undefined {
+function scannedServer(
+  mcpImport: NonNullable<RuntimesHarnessKit['mcpImport']>,
+  name: string,
+  entry: unknown,
+): ScannedMcpServer | undefined {
   if (!isRecord(entry)) return undefined;
-  if (harness === 'codex' && entry.enabled === false) return undefined;
-  const known = harness === 'claude' ? CLAUDE_MCP_KEYS : CODEX_MCP_KEYS;
+  if (mcpImport.skipDisabled && entry.enabled === false) return undefined;
+  const known = new Set(mcpImport.knownKeys);
   const command = typeof entry.command === 'string' && entry.command.trim() !== '' ? entry.command : undefined;
   const url = typeof entry.url === 'string' && entry.url.trim() !== '' ? entry.url : undefined;
   const args = Array.isArray(entry.args) ? entry.args.filter((arg): arg is string => typeof arg === 'string') : [];
@@ -619,33 +615,24 @@ function scannedServer(harness: HarnessKind, name: string, entry: unknown): Scan
  * The MCP servers one harness's scan declares. Exported so the scan adapter can look up each
  * server's command on this machine before the plan is made (E8).
  */
-export function scannedMcpServers(scan: HostHarnessScan): readonly ScannedMcpServer[] {
+export function scannedMcpServers(
+  scan: HostHarnessScan,
+  kit: RuntimesHarnessKit | undefined,
+): readonly ScannedMcpServer[] {
+  const mcpImport = kit?.mcpImport;
+  if (mcpImport === undefined) throw new UnsupportedHarnessError(scan.harness);
   const problems: string[] = [];
-  const document =
-    scan.harness === 'claude'
-      ? parsedDocument(scan.mcp, 'json', '.claude.json', problems)
-      : parsedDocument(scan.settings, 'toml', 'config.toml', problems);
-  return Object.entries(mcpTableOf(scan.harness, document)).flatMap(([name, entry]) => {
-    const server = scannedServer(scan.harness, name, entry);
+  const document = parsedDocument(
+    mcpImport.document === 'mcp' ? scan.mcp : scan.settings,
+    mcpImport.format,
+    mcpImport.file,
+    problems,
+  );
+  const table = document?.[mcpImport.table];
+  return Object.entries(isRecord(table) ? table : {}).flatMap(([name, entry]) => {
+    const server = scannedServer(mcpImport, name, entry);
     return server === undefined ? [] : [server];
   });
-}
-
-/** The most project folders the scan lists; a person with more sees the first of them. */
-const PROJECT_FOLDERS_LIMIT = 200;
-
-/**
- * The project folders Claude keeps state for: the keys of `projects` in `~/.claude.json`. Names only — the values
- * under each key are never looked at. Absolute paths with no control character, in the host's order, bounded.
- */
-export function claudeProjectFolders(scan: HostHarnessScan): readonly string[] {
-  if (scan.harness !== 'claude') return [];
-  const document = parsedDocument(scan.mcp, 'json', '.claude.json', []);
-  const projects = document?.projects;
-  if (!isRecord(projects)) return [];
-  return Object.keys(projects)
-    .filter(path => path.startsWith('/') && [...path].every(character => (character.codePointAt(0) ?? 0) >= 0x20))
-    .slice(0, PROJECT_FOLDERS_LIMIT);
 }
 
 // ── One harness, read into components ────────────────────────────────────────────────────────────
@@ -672,7 +659,8 @@ export interface HarnessHarvest {
   readonly skills: readonly HostSkill[];
   /** Skills the person left out (their names), which the import never reads again as a change. */
   readonly skillsLeft: readonly string[];
-  readonly modelSet: ModelSetComponent;
+  /** The host's models, else the starter; absent when the host names none and no starter is known. */
+  readonly modelSet?: ModelSetComponent;
   readonly secretKeys: readonly string[];
   /** GitHub token variables left out until ticked (names only): listed by the scan, never filed. */
   readonly gatedKeys: readonly string[];
@@ -682,9 +670,6 @@ export interface HarnessHarvest {
   /** Whether anything at all was found, which decides Default or Starter (E5). */
   readonly found: boolean;
 }
-
-/** Codex keys a runtime's plumbing sets itself (§8.3), dropped from an imported settings file. */
-const CODEX_PLUMBING_KEYS = ['cli_auth_credentials_store', 'sqlite_home'] as const;
 
 /** How many hook handlers a hooks block carries, for "6 settings, 1 hook". */
 const countHooks = (block: Readonly<Record<string, unknown>>): number =>
@@ -700,42 +685,25 @@ const countHooks = (block: Readonly<Record<string, unknown>>): number =>
     0,
   );
 
-/** The wire key a harness goes by in an item id. */
-const itemHarness = (harness: HarnessKind): 'claude-code' | 'codex' => (harness === 'claude' ? 'claude-code' : 'codex');
-
-/** The profiles a `config.toml` declares: names, and the two keys an import would keep. Never anything else. */
-function codexProfilesOf(settings: Readonly<Record<string, unknown>> | undefined): CodexProfileHint[] {
-  const table = settings?.profiles;
-  if (!isRecord(table)) return [];
-  return Object.entries(table).flatMap(([name, value]) => {
-    if (name === '' || !isRecord(value)) return [];
-    const model = typeof value.model === 'string' && value.model !== '' ? value.model : undefined;
-    const effort =
-      typeof value.model_reasoning_effort === 'string' && value.model_reasoning_effort !== ''
-        ? value.model_reasoning_effort
-        : undefined;
-    return [{ name, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) }];
-  });
-}
-
 export function harvest(
   scan: HostHarnessScan,
   names: SecretNames,
   secrets: ImportedSecret[],
   skip: ReadonlySet<string>,
   ticked: ReadonlySet<string>,
+  starters: StarterModels,
+  kit: RuntimesHarnessKit | undefined,
 ): HarnessHarvest {
   const { harness } = scan;
-  const key = itemHarness(harness);
+  const key = harnessKeyOfKind(harness);
   const skipped = (kind: 'instructions' | 'settings' | 'env' | 'model-set'): boolean =>
     skip.has(importItemId(key, kind));
   const problems: string[] = [...scan.problems];
   const secretKeys: string[] = [];
-  const format = HOST_SETTINGS_FORMAT[harness];
-  const settingsFile = harness === 'claude' ? 'settings.json' : 'config.toml';
+  if (kit?.importSetup === undefined) throw new UnsupportedHarnessError(harness);
+  const { settingsFormat: format, settingsFile, instructionsName } = kit.importSetup;
 
   // Instructions.
-  const instructionsName = HOST_INSTRUCTIONS_NAME[harness];
   const instructionsProblem = unreadableReason(scan.instructions, instructionsName);
   if (instructionsProblem !== undefined) problems.push(instructionsProblem);
   const instructions =
@@ -746,36 +714,22 @@ export function harvest(
   // Settings, with the parts that become their own components taken out.
   const parsed = parsedDocument(scan.settings, format, settingsFile, problems);
   const rest: Record<string, unknown> = { ...(parsed ?? {}) };
-  let hooks: HarnessHarvest['hooks'];
-  let envImport: EnvImport | undefined;
-  if (harness === 'claude') {
-    // Hooks are counted so the screen can say "found N, not imported", and dropped: Ferretry runs none of the host's.
-    if (isRecord(rest.hooks) && Object.keys(rest.hooks).length > 0) {
-      hooks = { source: scan.settings.source, count: countHooks(rest.hooks) };
-    }
-    delete rest.hooks;
-    envImport = skipped('env') ? undefined : importEnv(rest.env, 'env.', settingsFile, names, secrets, ticked);
-    delete rest.env;
-  } else {
-    delete rest.mcp_servers;
-    for (const key of CODEX_PLUMBING_KEYS) delete rest[key];
-    const policy = rest.shell_environment_policy;
-    if (isRecord(policy) && isRecord(policy.set)) {
-      envImport = skipped('env')
-        ? undefined
-        : importEnv(policy.set, 'shell_environment_policy.set.', settingsFile, names, secrets, ticked);
-      const kept = Object.fromEntries(Object.entries(policy).filter(([key]) => key !== 'set'));
-      if (Object.keys(kept).length === 0) delete rest.shell_environment_policy;
-      else rest.shell_environment_policy = kept;
-    }
-    const hooksDocument = parsedDocument(scan.hooks, 'json', 'hooks.json', problems);
-    if (hooksDocument !== undefined && Object.keys(hooksDocument).length > 0 && scan.hooks !== undefined) {
-      hooks = {
-        source: scan.hooks.source,
-        count: countHooks(isRecord(hooksDocument.hooks) ? hooksDocument.hooks : hooksDocument),
-      };
-    }
-  }
+  if (kit.harvest === undefined) throw new UnsupportedHarnessError(harness);
+  const hooksDocument = parsedDocument(scan.hooks, 'json', 'hooks.json', problems);
+  const taken = kit.harvest({
+    rest,
+    source: scan.settings.source,
+    mcpSource: scan.mcp?.source,
+    parsedEnv: parsed?.env,
+    ...(hooksDocument === undefined || scan.hooks === undefined
+      ? {}
+      : { hooks: { source: scan.hooks.source, document: hooksDocument } }),
+    skippedEnv: skipped('env'),
+    skippedModelSet: skipped('model-set'),
+    countHooks,
+    importEnvironment: (value, prefix, source) => importEnv(value, prefix, source, names, secrets, ticked),
+  });
+  const { hooks, envImport } = taken;
   if (envImport !== undefined) {
     secretKeys.push(...envImport.secretKeys);
     if (envImport.dropped.length > 0) {
@@ -800,9 +754,7 @@ export function harvest(
   const modelSource: SettingsObject = {
     ...(namedModel === undefined || skipped('model-set') ? {} : { model: namedModel }),
     ...(rest.profiles === undefined ? {} : { profiles: rest.profiles }),
-    ...(harness === 'claude' && !skipped('env') && !skipped('model-set') && isRecord(parsed?.env)
-      ? { env: parsed.env }
-      : {}),
+    ...(taken.modelEnvironment === undefined ? {} : { env: taken.modelEnvironment }),
   };
   const hasRest = Object.keys(rest).length > 0;
   const hasEnv = Object.keys(env).length > 0;
@@ -822,8 +774,8 @@ export function harvest(
 
   // MCP servers.
   const missing = new Set(scan.missingCommands);
-  const mcpSource = harness === 'claude' ? (scan.mcp?.source ?? '.claude.json') : scan.settings.source;
-  const mcp = scannedMcpServers(scan).flatMap(server => {
+  const { mcpSource } = taken;
+  const mcp = scannedMcpServers(scan, kit).flatMap(server => {
     if (skip.has(importNamedItemId(key, 'mcp', server.name))) return [];
     const warnings: string[] = [];
     if (server.ignored.length > 0) {
@@ -874,16 +826,17 @@ export function harvest(
     return false;
   });
 
+  const modelSet = modelSetOf(harness, modelSource, starters);
   return {
     harness,
     ...(instructions === undefined ? {} : { instructions }),
     ...(settings === undefined ? {} : { settings }),
     ...(hooks === undefined ? {} : { hooks }),
-    codexProfiles: harness === 'codex' ? codexProfilesOf(parsed) : [],
+    codexProfiles: taken.profileHints ?? [],
     mcp,
     skills,
     skillsLeft,
-    modelSet: modelSetOf(harness, modelSource),
+    ...(modelSet === undefined ? {} : { modelSet }),
     secretKeys,
     gatedKeys: envImport?.gated ?? [],
     ...(envImport === undefined || (envImport.plain.length === 0 && envImport.minted.length === 0)
@@ -923,6 +876,8 @@ export const LAYER_ORDER: readonly ComponentKind[] = ['instructions', 'mcp', 'sk
 export function instructionsCandidates(harvests: readonly HarnessHarvest[]): {
   candidates: Candidate[];
   identical?: boolean;
+  /** Which two harnesses' instructions were compared, when two were found. */
+  compared?: { readonly first: HarnessKind; readonly second: HarnessKind };
 } {
   const found = harvests.flatMap(entry =>
     entry.instructions === undefined ? [] : [{ harness: entry.harness, ...entry.instructions }],
@@ -937,9 +892,7 @@ export function instructionsCandidates(harvests: readonly HarnessHarvest[]): {
       component: { kind: 'instructions', name, value },
       files: [],
       sources,
-      // The digest an earlier import recorded (a `file` pointer plus the text), so a record made before this change
-      // does not read as "changed" for a source that did not move.
-      digestText: `${JSON.stringify({ file: componentFilePath('instructions', name, 'md'), ...(harness === undefined ? {} : { harness }) })}\n${text}`,
+      digestText: `${JSON.stringify(harness === undefined ? {} : { harness })}\n${text}`,
       warnings: [],
     };
   };
@@ -956,6 +909,7 @@ export function instructionsCandidates(harvests: readonly HarnessHarvest[]): {
     return {
       candidates: [make(IMPORT_NAMES.sharedInstructions, first.text, [first.source, second.source])],
       identical: true,
+      compared: { first: first.harness, second: second.harness },
     };
   }
   return {
@@ -963,6 +917,7 @@ export function instructionsCandidates(harvests: readonly HarnessHarvest[]): {
       make(harnessNamed(entry.harness, 'instructions'), entry.text, [entry.source], entry.harness),
     ),
     identical: false,
+    compared: { first: first.harness, second: second.harness },
   };
 }
 
@@ -998,7 +953,7 @@ export function mcpCandidates(harvests: readonly HarnessHarvest[]): { candidates
       make(renamed, second.server, [second.server.source], second.harness);
       notes.push({
         harness: second.harness,
-        text: `Your ${HARNESS_DISPLAY_NAMES[second.harness]} MCP server "${name}" differs from the ${HARNESS_DISPLAY_NAMES[first.harness]} one, so it was kept separately as "${renamed}".`,
+        text: `Your ${displayNameOf(second.harness)} MCP server "${name}" differs from the ${displayNameOf(first.harness)} one, so it was kept separately as "${renamed}".`,
       });
     }
   }
@@ -1051,7 +1006,7 @@ export function skillsCandidates(harvests: readonly HarnessHarvest[]): {
       sources.set(renamed, [second.skill.source]);
       notes.push({
         harness: second.harness,
-        text: `Your ${HARNESS_DISPLAY_NAMES[second.harness]} skill "${item}" differs from the ${HARNESS_DISPLAY_NAMES[first.harness]} one, so it was kept separately as "${renamed}".`,
+        text: `Your ${displayNameOf(second.harness)} skill "${item}" differs from the ${displayNameOf(first.harness)} one, so it was kept separately as "${renamed}".`,
       });
     }
   }
@@ -1096,13 +1051,14 @@ export function harnessCandidates(entry: HarnessHarvest): Candidate[] {
       warnings: [],
     });
   }
-  candidates.push({
-    component: { kind: 'modelSets', name: harnessNamed(entry.harness, 'models'), value: entry.modelSet },
-    files: [],
-    sources: [entry.settings?.source ?? `Ferretry's starter model for ${entry.harness}`],
-    digestText: JSON.stringify(entry.modelSet),
-    warnings: [],
-  });
+  if (entry.modelSet !== undefined)
+    candidates.push({
+      component: { kind: 'modelSets', name: harnessNamed(entry.harness, 'models'), value: entry.modelSet },
+      files: [],
+      sources: [entry.settings?.source ?? `Ferretry's starter model for ${entry.harness}`],
+      digestText: JSON.stringify(entry.modelSet),
+      warnings: [],
+    });
   return candidates;
 }
 
@@ -1111,22 +1067,7 @@ export function credentialOf(harness: HarnessKind, login: HostLogin): Credential
   return login.state === 'not-shareable' ? { harness, store: 'ferretry' } : { harness, store: 'host' };
 }
 
-export function loginNote(harness: HarnessKind, login: HostLogin): string {
-  const label = HARNESS_DISPLAY_NAMES[harness];
-  const own = harness === 'claude' ? 'claude' : 'codex';
-  const who = login.email === undefined ? 'your login' : login.email;
-  switch (login.state) {
-    case 'signed-in':
-      return `Login · ${who}. Ferretry and your own \`${own}\` share this login: signing out in one signs out both.`;
-    case 'refresh-due':
-      return `Login · ${who} · Refresh due. Ferretry renews it the first time you launch.`;
-    case 'not-signed-in':
-      return `${label} isn't signed in on this machine. Your setup was still imported; sign in later and every runtime on this login can launch.`;
-    case 'unknown':
-      return `${label} sign-in is unknown (${login.reason ?? 'Logins has no host discovery fact'}). Your login stays shared in place.`;
-    case 'unreadable':
-      return `Ferretry couldn't read your ${label} login (${login.reason ?? 'no reason given'}). It is still shared in place; check it on the Sign-ins tab.`;
-    default:
-      return `Your ${label} login can't be shared in place (${login.reason ?? 'it is not kept in a file'}), so this login needs its own sign-in.`;
-  }
+export function loginNote(harness: HarnessKind, login: HostLogin, kit?: RuntimesHarnessKit): string {
+  if (kit?.loginNote === undefined) throw new UnsupportedHarnessError(harness);
+  return kit.loginNote(login);
 }

@@ -1,16 +1,25 @@
 import type { FencedPath, FerretId } from '@ferretry/kernel/contract';
 import type { ChildEnvironment } from '@ferretry/core-vault/contract';
 import type { Instant, JsonValue, Result } from '@ferretry/std';
-import type { HarnessKey, LoginKindKey } from '../ids.ts';
+import type { HarnessKey, LoginKindKey, RunnerKey } from '../ids.ts';
 import type { HarnessHistorySource } from '../history.ts';
 import type { LaunchSpec } from './launch.ts';
 import type { AdoptedConversation, PortableConversation } from './portable-conversation.ts';
 import type { HarnessRuntimeSwitch, RuntimeSwitchPane } from './runtime-switch.ts';
-import type { HarnessStop, Runner, RunnerHandle, RunningFerret, StartRefusal } from './runner.ts';
+import type { HarnessScreenReader, HarnessStop, Runner, RunnerHandle, RunningFerret, StartRefusal } from './runner.ts';
+import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
-export type HarnessInstall = { readonly found: true; readonly binary: string; readonly version: string };
+/** Whose copy a detected program is: the runtime's configured `binary`, the copy Ferretry itself installed and pinned, or one found on PATH. */
+export type HarnessInstallSource = 'configured' | 'pinned' | 'path' | 'builtin';
+export type HarnessInstall = {
+  readonly found: true;
+  readonly binary: string;
+  readonly version: string;
+  /** Absent: the harness does not say where it found the program (treated as Ferretry's own, never as a host copy). */
+  readonly source?: HarnessInstallSource;
+};
 export type HarnessMissing = { readonly found: false; readonly reason: string };
 export type UpdateResult = { readonly updated: boolean; readonly version?: string; readonly sentence: string };
 
@@ -36,6 +45,16 @@ export interface ForkPlan {
   readonly from: FerretId;
   readonly at?: TurnRef;
   readonly harnessConversation: string;
+  /**
+   * Removes the conversation this fork wrote, and only that one, when the ferret that was to continue it never started.
+   * Absent: the unused conversation stays in the history, where nothing refers to it.
+   */
+  readonly discard?: () => Promise<void>;
+}
+
+/** Where a forked conversation will be worked on: the folder its new ferret starts in (a harness may key transcripts by it). */
+export interface ForkTarget {
+  readonly folder: string;
 }
 
 /** A message to a ferret. Idempotent by `id`: delivering one id twice delivers it once. */
@@ -178,6 +197,16 @@ export type HarnessTailRecord =
       readonly cachedInputTokens?: number;
       readonly cacheCreationInputTokens?: number;
       readonly contextTokens?: number;
+      /** The model the provider SERVED for this call, as the harness wrote it (an id, never text). */
+      readonly model?: string;
+    }
+  | {
+      /** The runtime a harness states it applied (Codex `turn_context`): ids and enum words, never text. */
+      readonly kind: 'settings';
+      readonly at?: Instant;
+      readonly model?: string;
+      readonly reasoningEffort?: string;
+      readonly serviceTier?: string;
     }
   | {
       readonly kind: 'compaction';
@@ -204,6 +233,18 @@ export interface HarnessTranscriptStamp {
   readonly mtimeMs: number;
 }
 
+/**
+ * The assistant reply a harness is writing right now that its transcript does not hold yet (`docs/reply-streaming.md`).
+ * `id` is stable for one reply block while it grows; `text` is the whole draft so far (masked where the harness read it
+ * off a screen). The daemon masks it again and holds back a trailing run that could start a secret before it leaves.
+ */
+export interface HarnessReplyDraft {
+  readonly id: string;
+  /** The turn this block belongs to (same for every block of one turn); absent when the harness cannot tell. */
+  readonly turn?: string;
+  readonly text: string;
+}
+
 /** The newest records of a ferret's transcript, oldest first. `unresolved`: no transcript is proved to be this ferret's yet. */
 export type HarnessTranscriptTail =
   | { readonly kind: 'unresolved' }
@@ -222,6 +263,83 @@ export class HarnessTranscriptReplaced extends Error {
 }
 
 /**
+ * The id of a transcript parser: the name a harness gives the byte format of its transcript (`claude`, `codex`, or a
+ * format a third harness declares). Conversation's reader keeps ONE parser per id; an id it has no parser for is read as
+ * unsupported, never as another format.
+ */
+export type TranscriptFormatId = string;
+
+/**
+ * What a harness says about itself as DATA, so no caller has to know which harness it is talking to
+ * (`FerretsApi.harnessFacts(key)`). One owner per fact: the harness's own home writer reads these, so a value here
+ * cannot drift from what the harness writes.
+ */
+export interface HarnessFacts {
+  /** Ferrets derives this from `Harness.autoLaunchRefusal`; absent when the harness offers no Auto admission check. */
+  readonly checksAutoLaunch?: true;
+  /** What a person reads: "Claude Code", "Codex". */
+  readonly displayName: string;
+  /** The instruction file the harness reads from its home (`CLAUDE.md`, `AGENTS.md`). */
+  readonly instructionFile: string;
+  /** The folder in the harness's home that holds the skills it loads, relative to that home. */
+  readonly skillsDir: string;
+  /** How the harness takes MCP servers: the document format and the file in its home that holds them. */
+  readonly mcp: {
+    readonly format: 'json' | 'toml';
+    readonly file: string;
+    /**
+     * The harness expands `${VARIABLE}` in a server's `env` from its own process environment and cannot open a Ferretry
+     * `${secret:NAME}` reference. Its file then names a launch variable and the launch binds that variable to the reference.
+     */
+    readonly envVariables?: true;
+    /**
+     * The harness takes its MCP servers from the launch's `mcp` parts over the ACP runner (`session/new`), never from a file.
+     * MCP's launch-part source then serves it too; a server naming a stored `${secret:NAME}` stays a reference the harness
+     * refuses in one sentence (an agent cannot be handed a secret over that protocol).
+     */
+    readonly acp?: true;
+  };
+  /** The parser id for its transcript bytes (`HarnessTranscriptBytes.format`). */
+  readonly transcriptFormat: TranscriptFormatId;
+  /** The key of this harness's half in a model catalog file (`claude`, `codex`): the catalog side's name for it. */
+  readonly catalogHalf: string;
+  /**
+   * The conversation-history pool the harness writes its conversations to, as the conversation lease names it (`claude`,
+   * `codex`). Absent: the harness has no pool the daemon can name, so a ferret on it launches nothing that can be leased.
+   */
+  readonly historyPool?: string;
+  /** Whether the harness's pane footer reports background terminals (only Codex's does). Absent: it does not, and none is counted. */
+  readonly paneReportsBackgroundTerminals?: boolean;
+  /**
+   * The protocol this harness can be talked to over, and what was MEASURED of it. Absent: the harness offers none (Claude
+   * Code), or nobody has declared one yet; a runtime on it is always typed. Runtimes reads it to resolve a runtime's `channel`.
+   */
+  readonly protocol?: HarnessProtocolFact;
+}
+
+/**
+ * What a harness declares about its own protocol, as data. `streams` is a MEASURED fact: it is true only when a recorded
+ * run showed the protocol delivering a reply in several chunks over time (the evidence line says which run). A protocol
+ * that does not stream is never offered as a choice.
+ */
+export interface HarnessProtocolFact {
+  readonly kind: 'app-server' | 'acp';
+  /** Measured: the protocol streams a reply live. `false` means the protocol is not offered. */
+  readonly streams: boolean;
+  /** Whether a pane route exists to fall back to ("use it normally"). `false`: the protocol is the only route. */
+  readonly typedRoute: boolean;
+  /** An offered protocol may stay opt-in until its production consumers are wired. Absent: follow Live replies. */
+  readonly defaultChannel?: 'typed';
+  /**
+   * The protocol streams and is offered as a choice, but `default` stays the typed route (the pane) until a person picks it:
+   * set while the protocol's sign-in path has not run live. An explicit `protocol` still runs it. Absent: `default` follows Live replies.
+   */
+  readonly defaultsTyped?: boolean;
+  /** One line: the version, the date and the numbers that make `streams` true or false. */
+  readonly evidence: string;
+}
+
+/**
  * The transcript a harness PROVED to be one ferret's own, as RAW bytes, for the one reader that parses records itself
  * (Conversation's transcript reader, G162). UNMASKED: it is evidence, not an answer. Its consumer, Conversation's
  * reader, masks every answer it cuts from these bytes through the kernel's read-scoped redaction (Conversation's
@@ -232,7 +350,7 @@ export class HarnessTranscriptReplaced extends Error {
  */
 export interface HarnessTranscriptBytes {
   /** Which parser speaks these bytes. */
-  readonly format: 'claude' | 'codex';
+  readonly format: TranscriptFormatId;
   /**
    * Opaque. A digest of the path and of the OPENED object (device, inode and, where the host reports one, its creation
    * time): the same for every handle on one generation of the file, and different for every replacement generation,
@@ -288,9 +406,40 @@ export type HarnessLaunchSettings =
 
 /** The value of `harnesses:<key>` (§4.3). */
 export interface Harness {
+  /** Registered native reader, also used when adopting a persisted pane after a restart. */
+  readonly screenReader?: HarnessScreenReader;
   readonly key: HarnessKey;
+  /**
+   * The runner this harness's ferrets run on. Absent: `tmux`, a pane. A harness that speaks to its agent over stdio
+   * (ACP) names `acp`, and gives its launch the runner's {@link RunSpec.acp} block; Ferrets stamps the key on the
+   * ferret's record and resolves its runner from that record, never from a single global.
+   */
+  readonly runner?: RunnerKey;
+  /**
+   * The runner for a NEW ferret on this runtime (`undefined` for a start that names none), for a harness whose route
+   * depends on the runtime (a protocol on one runtime, a pane on another). Ferrets asks it once, when it creates the
+   * record, and stamps the answer on `FerretRecord.runner`; every later launch reads the record and never asks again.
+   * It wins over {@link Harness.runner}; `undefined` falls to it. A throw, or a key that is not a runner, stamps `tmux` and
+   * the ferret's history says why. Absent: `runner` decides, as before.
+   */
+  runnerFor?(runtime: string | undefined): Promise<RunnerKey | undefined>;
+  /** What this harness says about itself as data (`FerretsApi.harnessFacts`); see {@link HarnessFacts}. */
+  readonly facts: HarnessFacts;
+  /**
+   * Whether a replacing resume PREPARES the whole launch (its Vault check included) before it releases the live pane, so a
+   * refusal leaves that pane untouched. Absent: the pane is released first.
+   */
+  readonly stagesRelaunch?: boolean;
+  /**
+   * The one sentence that refuses a launch on an Anthropic subscription credential, for a harness that cannot spend one.
+   * Its presence is also what tells the Vault to refuse such a credential for this launch. Absent: nothing is refused.
+   */
+  readonly subscriptionRefusal?: string;
+  readonly runtime?: HarnessRuntimeDescriptor;
   /** Binary and version; never reads its sign-in files. */
   discover(): Promise<HarnessInstall | HarnessMissing>;
+  /** Why this host cannot honour an AUTO launch. Absent: no known refusal; rejection refuses AUTO only. */
+  autoLaunchRefusal?(): Promise<string | undefined>;
   update?(): Promise<UpdateResult>;
   /** Which login kinds it can spend. */
   readonly accepts: readonly LoginKindKey[];
@@ -345,7 +494,33 @@ export interface Harness {
   provedConversation?(
     ferret: FerretId,
   ): Promise<{ readonly id: string; readonly file: string; readonly home: string } | undefined>;
-  fork?(from: FerretId, at?: TurnRef): Promise<ForkPlan>;
+  /**
+   * Additive (c58-37, Fork): cuts `from`'s conversation at `at` (absent: whole) into a NEW conversation in this harness's own
+   * history, keyed for `into.folder`, and answers its id. It reads the source's home and writes only the new conversation:
+   * the source is never changed. Absent: the harness cannot be forked, and a fork on it refuses with that sentence.
+   */
+  fork?(from: FerretId, at: TurnRef | undefined, into: ForkTarget): Promise<ForkPlan>;
+  /**
+   * Additive (C-45, the move to another machine, SOURCE side): this ferret's own conversation as the raw bytes its harness
+   * keeps, and the path they sit at relative to the harness's conversation store ({@link PackedConversation}), or one
+   * plain sentence saying why it cannot be packed. Same harness on both ends, so nothing is converted and nothing lost.
+   * It reads the ferret's OWN home (through the pool link the ferret resumes by) and writes nothing; it never returns a
+   * credential file (`auth.json`) or the harness's `session-env`, `paste-cache` or `shell-snapshots`. Absent: the
+   * harness cannot be moved to another machine.
+   */
+  packConversation?(ferret: FerretId): Promise<Result<PackedConversation, { readonly reason: string }>>;
+  /**
+   * Additive (C-45, the move to another machine, TARGET side): writes `packed` (what the source's `packConversation` gave)
+   * into THIS ferret's own home, in this harness's own format, and answers the conversation id the new ferret resumes
+   * (the packed one, unless this machine already holds a conversation of that id). The work folder and every self id the
+   * harness writes are moved to this ferret's; nothing of the source's is left in a field the harness reads. It proves
+   * `hasConversation` before it answers. Refuses with one plain sentence, NOTHING written, for a harness version it was
+   * not tested on or a conversation it cannot move. Absent: the harness cannot be moved to another machine.
+   */
+  unpackConversation?(
+    spec: LaunchSpec,
+    packed: PackedConversation,
+  ): Promise<Result<{ readonly conversation: string }, { readonly reason: string }>>;
   /**
    * Additive (c58-37, the cross-harness move, SOURCE side): this ferret's conversation in the harness-neutral form
    * ({@link PortableConversation}), at most `budgetTokens` of it (the oldest turns are left out and counted), or one
@@ -409,6 +584,13 @@ export interface Harness {
    */
   transcriptTail?(ferret: FerretId, limit: number): Promise<HarnessTranscriptTail>;
   /**
+   * Additive (reply streaming, `docs/reply-streaming.md`): the reply this harness is writing right now, before its
+   * transcript holds it, or `undefined` when there is none. Cheap by contract: asked about every 150 ms, and only while a
+   * `?draft=1` reader watches a working turn. A throw is read as "no draft". Absent: this harness cannot stream, and its
+   * replies appear when the transcript has them, as before.
+   */
+  replyDraft?(ferret: FerretId, signal: AbortSignal): Promise<HarnessReplyDraft | undefined>;
+  /**
    * Additive (G162, Conversation's transcript reader): the transcript this harness proved to be the ferret's own, as a
    * windowed, UNMASKED byte handle ({@link HarnessTranscriptBytes}) that carries an opaque token and never a path.
    * `undefined` while no transcript is proved. Absent: this harness offers entries only ({@link transcript}).
@@ -438,4 +620,12 @@ export interface Harness {
   readonly usage: UsageReader;
   readonly dialogs?: DialogReader;
   readonly conversations: ConversationFinder;
+}
+
+/** One conversation as its harness keeps it, packed to travel to another machine ({@link Harness.packConversation}). */
+export interface PackedConversation {
+  /** The conversation file, byte for byte. */
+  readonly bytes: Uint8Array;
+  /** Where it sits relative to the harness's conversation store: a plain relative path, no `..`, no leading `/`. */
+  readonly relPath: string;
 }

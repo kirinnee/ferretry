@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { ApiError, type ApiRequest } from './http.ts';
+import { ApiError, type ApiRequest, NoEffectError } from './http.ts';
 
 /**
  * Today's `packages/daemon/src/lib/api/body.ts`, copied: a request body (or query) parsed against a schema, the read
@@ -44,7 +44,7 @@ export const MAX_TEXT_BODY_BYTES = 512 * 1024;
  * What `request.text(limit)` throws when the body is over `limit`, on every arrival (the local listener and a
  * sealed session alike). An `ApiError`, so a handler that reads the body itself still answers today's 413.
  */
-export class BodyTooLargeError extends ApiError {
+export class BodyTooLargeError extends NoEffectError {
   constructor(readonly limitBytes: number) {
     super(413, `the request body is over the ${limitBytes}-byte limit`, 'body_too_large');
     this.name = 'BodyTooLargeError';
@@ -98,7 +98,7 @@ async function readText(request: ApiRequest, limits: BodyLimits): Promise<string
     return await request.text(limit);
   } catch (error) {
     if (error instanceof ApiError && error.status === 413) throw new BodyTooLargeError(limit);
-    throw new ApiError(400, 'the request body could not be read', 'unreadable_body');
+    throw new NoEffectError(400, 'the request body could not be read', 'unreadable_body');
   }
 }
 
@@ -107,7 +107,7 @@ function parseJson<Schema extends z.ZodType>(schema: Schema, text: string, where
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new ApiError(400, `the request ${where} is not valid JSON`, 'invalid_json');
+    throw new NoEffectError(400, `the request ${where} is not valid JSON`, 'invalid_json');
   }
   return parseValue(schema, parsed, where);
 }
@@ -120,5 +120,5 @@ function parseValue<Schema extends z.ZodType>(schema: Schema, value: unknown, wh
   const detail = result.error.issues
     .map(issue => `${issue.path.join('.') === '' ? where : issue.path.join('.')}: ${issue.message}`)
     .join('; ');
-  throw new ApiError(400, `the request ${where} is invalid — ${detail}`, 'invalid_request', result.error.issues);
+  throw new NoEffectError(400, `the request ${where} is invalid — ${detail}`, 'invalid_request', result.error.issues);
 }

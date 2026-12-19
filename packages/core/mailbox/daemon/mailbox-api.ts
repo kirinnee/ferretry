@@ -2,6 +2,7 @@ import { err, ok } from '@ferretry/std';
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
 import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import {
+  type InterruptCause,
   type MailboxApi,
   type MailboxCaller,
   parseSessionId,
@@ -15,7 +16,10 @@ import type { MountRoute } from './lib/api.ts';
 import { messageWithAttachments } from './lib/attachments-delivery.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
-import { actRefusal, buildSendHalf, refusalCode, sendActRefusal, type UnwiredSend } from './send-half.ts';
+import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
+import { type buildSendHalf, type UnwiredSend } from './send-half.ts';
+import { actRefusal, refusalCode, sendActRefusal } from './lib/send-refusals.ts';
+import { passiveState } from './lib/passive-lead.ts';
 
 /** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
 export interface MailboxParts {
@@ -43,20 +47,41 @@ export function sendApi({
   queue,
   ledger,
 }: MailboxParts): Omit<MailboxApi, 'queue' | 'editQueued' | 'cancelQueued'> {
-  const { prepared, sendActs, interruptFerret, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } = send;
+  const { prepared, sendActs, interruptOutcome, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } =
+    send;
   const { deliverer } = send;
   return {
     send: async (ferret, caller, request) => {
+      // LOG-ONLY: where a slow send's time went, in whole ms (see `send.timing` below). Nothing here changes what a send does.
+      const startedMs = kernel.clock.nowMs();
+      // This request's own record, handed down on the request and logged from here: no other send can touch it.
+      const laps: SendLaps = {};
+      const timed = async <T>(step: string, run: () => Promise<T>): Promise<T> =>
+        await timeInto(kernel.clock, laps, step, run);
+      let counted: string | undefined;
       try {
-        const kept = await keptSend(ferret, request.sendId);
+        const kept = await timed(
+          'keptSendMs',
+          async () =>
+            await keptSend(ferret, request.sendId, false, caller.kind === 'warden' && caller.delivery === 'live-lead'),
+        );
         if (kept !== undefined) return ok(kept);
         // Asked before an id is minted or the text is prepared: a refused send runs no transform and spends nothing.
         mayGo(request);
-        const delivered = await deliverAttachments(ferret, request.attachmentIds);
+        const delivered = await timed(
+          'attachmentsMs',
+          async () => await deliverAttachments(ferret, request.attachmentIds),
+        );
+        const sendId = request.sendId ?? String(kernel.ids.mint('send'));
+        counted = sendId;
         return ok(
           await submit(ferret, {
-            sendId: request.sendId ?? String(kernel.ids.mint('send')),
-            message: messageWithAttachments(await prepared(ferret, request.message), delivered),
+            sendId,
+            timing: laps,
+            message: messageWithAttachments(
+              await timed('transformMs', async () => await prepared(ferret, request.message)),
+              delivered,
+            ),
             ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
             ...(request.label === undefined ? {} : { label: request.label }),
             ...(request.now === undefined ? {} : { now: request.now }),
@@ -65,8 +90,13 @@ export function sendApi({
             origin: originOfCaller(caller),
             // The route and the port follow one rule: a ferret is the message's SENDER, never a different target's rule.
             ...(caller.kind === 'ferret' ? { senderSessionId: caller.ferret } : {}),
-            ...(caller.kind === 'warden' ? { warden: true as const } : {}),
+            ...(caller.kind === 'warden'
+              ? { warden: true as const, ...(caller.delivery === 'live-lead' ? { liveLead: true as const } : {}) }
+              : {}),
             ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
+            ...(caller.kind === 'loops' ? { loops: true as const } : {}),
+            // Terminals' one notice rides the daemon-notice path (the failed-send notice's): recorded as the daemon's.
+            ...(caller.kind === 'terminals' ? { notice: true as const } : {}),
           }),
         );
       } catch (error) {
@@ -80,6 +110,16 @@ export function sendApi({
           code: refusalCode(error),
           message: `${error instanceof Error ? error.message : String(error)}${unconfirmed}`,
         });
+      } finally {
+        // A diagnostic never changes a send's answer: a log sink that throws is swallowed.
+        try {
+          const totalMs = lapSince(kernel.clock, startedMs);
+          // Ids and whole milliseconds only, never a message's words. `laneBehind` names what held the ferret's lane when this send arrived.
+          if (totalMs >= SLOW_SEND_MS)
+            kernel.log.info('send.timing', { ferret, sendId: counted ?? request.sendId ?? '', totalMs, ...laps });
+        } catch {
+          // Nothing to do: the send has already been answered.
+        }
       }
     },
     interrupt: async (ferret, request) => {
@@ -91,8 +131,12 @@ export function sendApi({
             `abandoning structured question ${request.toolUseId} is not served: a plain stop cannot tell the question you named from one that appeared afterwards`,
             'question_abandon_unsupported',
           );
-        await interruptFerret(ferret);
-        return ok(undefined);
+        const outcome = await interruptOutcome(
+          ferret,
+          request.cause,
+          request.refuseOverPrompt === true ? { refuseOverPrompt: true } : undefined,
+        );
+        return ok({ pressed: outcome.pressed });
       } catch (error) {
         return err({ code: refusalCode(error), message: error instanceof Error ? error.message : String(error) });
       }
@@ -140,6 +184,7 @@ export function sendApi({
     },
     retractedDraft: async ferret => await sendActs.retractedDraft(ferret).catch(() => undefined),
     deliveryLook: async ferret => await deliverer.look(ferret).catch(() => undefined),
+    passiveRead: async (ferret, sendId) => passiveState(await ledger.list(ferret), sendId),
     composer: async (ferret, action, draft) => {
       try {
         const outcome = await sendActs.resolveDraft(ferret, action, draft).catch(sendActRefusal);
@@ -179,7 +224,7 @@ export function sendRoutes(
           message: messageWithAttachments(await prepared(id, request.message), delivered),
         });
       },
-      interrupt: async (id: string) => await interruptFerret(id),
+      interrupt: async (id: string, cause?: InterruptCause) => await interruptFerret(id, cause),
       sends: records,
       // The same look a read takes first (a send the pane has settled), then a page cut from the index and the log's end.
       sendsPage: async (id, query) => {

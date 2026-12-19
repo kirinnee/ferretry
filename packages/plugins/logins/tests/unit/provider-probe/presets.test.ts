@@ -62,6 +62,8 @@ describe('presetView', () => {
     should(actual.halves?.map(half => [half.harness, half.offered.available, half.docs ?? null])).deepEqual([
       ['claude-code', true, null],
       ['codex', true, 'https://api-docs.deepseek.com/quick_start/agent_integrations/codex'],
+      // dsh spends the same key (`shared/key-tools.ts`): one more half, not a replacement for either.
+      ['dsh', true, null],
     ]);
     should(actual.variables).containDeep([
       { name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secret: 'DEEPSEEK_API_KEY', harnesses: ['claude-code'] },
@@ -136,8 +138,20 @@ describe('ProviderPresetService', () => {
     const actual = ProviderPresetCatalogSchema.parse(await service.catalog());
 
     // Assert
-    should(actual.presets[0]?.models).deepEqual(['glm-5.3', 'glm-5.3-flash']);
-    should(actual.presets[0]?.halves?.[0]?.models).deepEqual(['glm-5.3', 'glm-5.3-flash']);
+    should(actual.presets[0]?.models).deepEqual(['glm-5.4', 'glm-5.3', 'glm-5.3-flash']);
+    should(actual.presets[0]?.halves?.[0]?.models).deepEqual(['glm-5.4', 'glm-5.3', 'glm-5.3-flash']);
     should(actual.presets[1]?.models).deepEqual(['my-model']);
+  });
+});
+
+describe('a provider only one other tool spends', () => {
+  it('should name that tool on its halves and variables, never the Codex its login file is written under', () => {
+    const view = presetView(preset('github-copilot-api-key'));
+    should(view.halves.map(half => half.harness)).deepEqual(['copilot']);
+    should(view.variables.flatMap(variable => variable.harnesses)).deepEqual(['copilot']);
+    // The file kind a login is written under is unchanged: the app sends it, not the tool.
+    should(view.harness).equal('codex');
+    // A provider nobody else spends keeps its own CLIs.
+    should(presetView(preset('openai-api-key')).halves.map(half => half.harness)).deepEqual(['codex']);
   });
 });

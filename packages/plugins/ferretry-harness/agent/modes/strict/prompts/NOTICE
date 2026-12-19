@@ -1,0 +1,4 @@
+The *.txt files in this folder are verbatim copies of prompt files from upstream OpenCode (anomalyco/opencode, MIT,
+Copyright (c) 2025 opencode). Thirteen files: anthropic, beast, build-switch, codex, default, gemini, gpt-astra, gpt, kimi,
+meta, plan-mode, plan and trinity. The pinned upstream commit, the licence text and the other third-party code of this
+plugin are in ../../../../THIRD_PARTY.md. Do not edit them here; re-copy from upstream instead.

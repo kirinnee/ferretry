@@ -1,0 +1,362 @@
+{
+  "clean": {
+    "phaseDial": {
+      "kind": "ms",
+      "values": [623, 645, 634],
+      "failures": []
+    },
+    "phaseSession": {
+      "kind": "ms",
+      "values": [628, 652, 640],
+      "failures": []
+    },
+    "phaseInventory": {
+      "kind": "ms",
+      "values": [645, 678, 663],
+      "failures": []
+    },
+    "phaseFirstRoute": {
+      "kind": "ms",
+      "values": [672, 707, 699],
+      "failures": []
+    },
+    "phasePaint": {
+      "kind": "ms",
+      "values": [597.60009765625, 615.10009765625, 602.199951171875],
+      "failures": []
+    },
+    "phaseReadable": {
+      "kind": "ms",
+      "values": [903.329345703125, 926.064697265625, 920.745849609375],
+      "failures": []
+    },
+    "sessionsAtOpen": {
+      "kind": "count",
+      "values": [2, 2, 2],
+      "failures": []
+    },
+    "sessionsAfterWatch": {
+      "kind": "count",
+      "values": [2, 2, 2],
+      "failures": []
+    },
+    "routesAtOpen": {
+      "kind": "text",
+      "values": [
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 2 KB ×4; GET /v1/machine/agenda 1 KB ×5; +6 more (1 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 2 KB ×3; GET /v1/layouts/current 1 KB ×1; +6 more (1 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 2 KB ×3; GET /v1/layouts/current 1 KB ×1; +6 more (1 KB)"
+      ],
+      "failures": []
+    },
+    "routesAfterWatch": {
+      "kind": "text",
+      "values": [
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 2 KB ×4; GET /v1/machine/agenda 1 KB ×5; +6 more (1 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 2 KB ×3; GET /v1/layouts/current 1 KB ×1; +6 more (1 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 2 KB ×3; GET /v1/layouts/current 1 KB ×1; +6 more (1 KB)"
+      ],
+      "failures": []
+    },
+    "firstScreenRouteBytes": {
+      "kind": "bytes",
+      "values": [730595, 729936, 729936],
+      "failures": []
+    },
+    "boardReads": {
+      "kind": "count",
+      "values": [1, 1, 1],
+      "failures": []
+    },
+    "boardSessions": {
+      "kind": "text",
+      "values": ["1427 KB", "1426 KB", "1426 KB"],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [903.3292780000011, 926.0646659999984, 920.7457890000005],
+      "failures": []
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [13419, 13419, 13419],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [939, 939, 939],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [980241, 979900, 979900],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [5387, 5072, 5072],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [13419, 13419, 13419],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [939, 939, 939],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [980241, 979900, 979900],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [5387, 5072, 5072],
+      "failures": []
+    }
+  },
+  "A": {
+    "phaseDial": {
+      "kind": "ms",
+      "values": [729, 838, 663],
+      "failures": []
+    },
+    "phaseSession": {
+      "kind": "ms",
+      "values": [2358, 2466, 2292],
+      "failures": []
+    },
+    "phaseInventory": {
+      "kind": "ms",
+      "values": [4408, 4516, 4342],
+      "failures": []
+    },
+    "phaseFirstRoute": {
+      "kind": "ms",
+      "values": [6200, 6399, 7770],
+      "failures": []
+    },
+    "phasePaint": {
+      "kind": "ms",
+      "values": [627.89990234375, 807.199951171875, 631.10009765625],
+      "failures": []
+    },
+    "phaseReadable": {
+      "kind": "ms",
+      "values": [43259.891845703125, 43084.07666015625, 39635.419677734375],
+      "failures": []
+    },
+    "sessionsAtOpen": {
+      "kind": "count",
+      "values": [2, 2, 2],
+      "failures": []
+    },
+    "sessionsAfterWatch": {
+      "kind": "count",
+      "values": [2, 2, 2],
+      "failures": []
+    },
+    "routesAtOpen": {
+      "kind": "text",
+      "values": [
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; +6 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; +6 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×2; +5 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "routesAfterWatch": {
+      "kind": "text",
+      "values": [
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; +6 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/ferrets/:ferretId/agenda 351 KB ×1; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; +6 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×2; +5 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "firstScreenRouteBytes": {
+      "kind": "bytes",
+      "values": [1089601, 370070, 370211],
+      "failures": []
+    },
+    "boardReads": {
+      "kind": "count",
+      "values": [1, 1, 1],
+      "failures": []
+    },
+    "boardSessions": {
+      "kind": "text",
+      "values": ["813 KB", "764 KB", "720 KB"],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [43259.89184600001, 43084.07678199999, 39635.419681],
+      "failures": []
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53758, 53758, 53758],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [625004, 501781, 501436],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [5372, 4740, 5068],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53758, 53758, 53758],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [746041, 501799, 501832],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [5372, 5141, 5258],
+      "failures": []
+    }
+  },
+  "B": {
+    "phaseDial": {
+      "kind": "ms",
+      "values": [667, 653, 678],
+      "failures": []
+    },
+    "phaseSession": {
+      "kind": "ms",
+      "values": [8796, 4769, 4794],
+      "failures": []
+    },
+    "phaseInventory": {
+      "kind": "ms",
+      "values": [13961, 13932, 9958],
+      "failures": []
+    },
+    "phaseFirstRoute": {
+      "kind": "ms",
+      "values": [33851, 18780, 22647],
+      "failures": []
+    },
+    "phasePaint": {
+      "kind": "ms",
+      "values": [637.699951171875, 623, 645],
+      "failures": []
+    },
+    "phaseReadable": {
+      "kind": "ms",
+      "values": [272918.1350097656, 226022.69165039062, 249586.76440429688],
+      "failures": []
+    },
+    "sessionsAtOpen": {
+      "kind": "count",
+      "values": [3, 3, 2],
+      "failures": []
+    },
+    "sessionsAfterWatch": {
+      "kind": "count",
+      "values": [3, 3, 2],
+      "failures": []
+    },
+    "routesAtOpen": {
+      "kind": "text",
+      "values": [
+        "GET /v1/agenda/open 351 KB ×1; GET /v1/plugins 8 KB ×2; GET /v1/grants 2 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×2; +5 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×2; +5 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×1; +5 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "routesAfterWatch": {
+      "kind": "text",
+      "values": [
+        "GET /v1/agenda/open 351 KB ×1; GET /v1/plugins 8 KB ×2; GET /v1/grants 2 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×2; +5 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×2; +5 more (0 KB)",
+        "GET /v1/agenda/open 703 KB ×2; GET /v1/grants 4 KB ×2; GET /v1/plugins 4 KB ×1; GET /v1/ferrets 1 KB ×2; GET /v1/layouts/current 1 KB ×1; GET /v1/machine/agenda 0 KB ×1; +5 more (0 KB)"
+      ],
+      "failures": []
+    },
+    "firstScreenRouteBytes": {
+      "kind": "bytes",
+      "values": [372114, 370211, 370070],
+      "failures": []
+    },
+    "boardReads": {
+      "kind": "count",
+      "values": [0, 1, 0],
+      "failures": []
+    },
+    "boardSessions": {
+      "kind": "text",
+      "values": ["497 KB", "519 KB", "498 KB"],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [272918.13489700004, 226022.691691, 249586.76440800005],
+      "failures": []
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53758, 53758, 53758],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [508638, 504835, 502087],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [6929, 6985, 5855],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53758, 53758, 53758],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [510983, 509111, 508006],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [6942, 7154, 6045],
+      "failures": []
+    }
+  }
+}

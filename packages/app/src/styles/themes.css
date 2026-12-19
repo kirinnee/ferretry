@@ -5,28 +5,28 @@
 
        <html data-style="studio" data-palette="geist" data-mode="dark">
 
-   style   ∈ studio | mission | neo | contrast | geist | glass
-           | neumorphism | retro | lucid | hud | raw | swiss | pixel | antiposh | briefing | genz | exaggerated  HOW things are drawn: type, weights, tracking, radii,
-                                                            stroke widths, shadow GEOMETRY, spacing, control heights,
-                                                            focus width/offset, texture, motion. NO colour value.
-   palette ∈ studio | mission | neo | contrast | geist      WHICH colours: the seed colours, the status/syntax/tool
-           | phosphor | blueprint | broadsheet              hues, shadow COLOURS. NO non-colour token.
-           | wayfinding | ledger | ma
-           | vaporwave | cyberpunk | hacker                (the last six each declare EVERY role in their own
-           | vintage | mesh | retrofuture                  file, so they need nothing from tokens/derived.css)
-           | briefing
+   style   ∈ one folder under theme/packs/style/     HOW things are drawn: type, weights, tracking, radii,
+                                                      stroke widths, shadow GEOMETRY, spacing, control heights,
+                                                      focus width/offset, texture, motion. NO colour value.
+                                                      Each style comes with a DEFAULT palette (its `style.ts`).
+   palette ∈ one folder under theme/packs/palette/   WHICH colours: the seed colours, the status/syntax/tool
+                                                      hues, shadow COLOURS. NO non-colour token. Named by its
+                                                      pack's own `label`. High contrast is a palette, not a style.
+                                                      Mesh, Aurora, Afterglow draw `--surface-mesh`.
    mode    ∈ light | dark        (already resolved — never "system")
 
-   The CATALOGUE — ids, labels, fonts, suggested pairings — is owned by `src/theme/catalog.ts`, not by this
-   file. A style or palette declared here and missing there is unreachable. Change both together; the
-   `theme-axes` test pins it.
+   The ids, labels, fonts and suggested pairings are the pack folders themselves: the generator finds them
+   (`generated/theme-packs.ts`) and `src/theme/catalog.ts` only reads them. There is no list to edit; an id with no
+   folder reads as the default style and palette.
 
    WHERE A TOKEN LIVES (the lint test `theme-axes.test.ts` enforces it):
      tokens/base-style.css     every style-owned token's default (== Studio)
      tokens/base-palette.css   every palette-owned token's default (== Studio LIGHT)
-     style/<id>.css            one style's non-colour tokens (+ the few per-mode ones, e.g. shadow reach in dark)
-     palette/<id>.css          one palette's colours, `[data-palette=<id>]` then `[data-palette=<id>][data-mode=…]`
-     tokens/derived.css        the compact palettes' roles, derived from their seed colours
+     theme/packs/style/<id>/style.css   one style's non-colour tokens and its own rules (+ the few per-mode ones, e.g.
+                               shadow reach in dark); the generator `@import`s every one into generated/theme-packs.css
+     theme/packs/palette/<id>/palette.ts   one palette's colours as data; the generator writes them as
+                               `[data-palette=<id>][data-mode=…]` blocks into generated/theme-packs.css, which this
+                               file imports once, after the bases and before the floors
      tokens/floors.css         the touch-target floors; must stay LAST
 
    `[data-swatch]` is in every selector on purpose. A swatch is a nested element and custom properties
@@ -38,48 +38,15 @@
    consumers that only need the MODE or a change signal (tailwind's `dark:` variant, the terminal, illustrations);
    no rule here reads it.
 
-   Literal colours are expected in `palette/*.css`, `tokens/base-palette.css` and `tokens/derived.css` and
+   Literal colours are expected in `theme/packs/palette/<id>/palette.ts` and `tokens/base-palette.css` and
    nowhere else in `src/`, apart from `highlight.css`'s tokenised mapping.
    ============================================================================ */
 @import './tokens/base-style.css';
 @import './tokens/base-palette.css';
 
-@import './style/studio.css';
-@import './style/mission.css';
-@import './style/neo.css';
-@import './style/contrast.css';
-@import './style/geist.css';
-@import './style/glass.css';
-@import './style/neumorphism.css';
-@import './style/retro.css';
-@import './style/lucid.css';
-@import './style/hud.css';
-@import './style/raw.css';
-@import './style/swiss.css';
-@import './style/pixel.css';
-@import './style/antiposh.css';
-@import './style/briefing.css';
-@import './style/genz.css';
-@import './style/exaggerated.css';
+/* Every style pack's `style.css`, every font's `@font-face` and every palette pack's blocks, generated by scripts/gen/registries.ts.
+   AFTER the bases and BEFORE the floors: a base block (`:root[data-mode='dark']`, the `max-width: 640px` sizes) is as specific as a
+   style block, so a base that came after a style would win over it. */
+@import '../generated/theme-packs.css';
 
-@import './palette/studio.css';
-@import './palette/mission.css';
-@import './palette/neo.css';
-@import './palette/contrast.css';
-@import './palette/geist.css';
-@import './palette/phosphor.css';
-@import './palette/blueprint.css';
-@import './palette/broadsheet.css';
-@import './palette/wayfinding.css';
-@import './palette/ledger.css';
-@import './palette/ma.css';
-@import './palette/vaporwave.css';
-@import './palette/cyberpunk.css';
-@import './palette/hacker.css';
-@import './palette/vintage.css';
-@import './palette/mesh.css';
-@import './palette/retrofuture.css';
-@import './palette/briefing.css';
-
-@import './tokens/derived.css';
 @import './tokens/floors.css';

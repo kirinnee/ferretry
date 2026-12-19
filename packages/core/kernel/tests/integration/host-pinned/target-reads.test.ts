@@ -82,6 +82,47 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
     });
   });
 
+  test('read with a window serves only that span, clamped to the file, and the cap still judges the whole file', async () => {
+    const { root } = await tree('read-window');
+    await withPin(pinner(), root, async pinned => {
+      const file = await pinned.open('src/b.ts'); // 'bravo!'
+      const text = async (start: number, length: number, cap = 100): Promise<string | undefined> => {
+        const bytes = await file.read(cap, { start, length });
+        return bytes === undefined ? undefined : new TextDecoder().decode(bytes);
+      };
+      expect(await text(1, 3)).toBe('rav');
+      expect(await text(4, 100)).toBe('o!');
+      expect(await text(6, 10)).toBe('');
+      expect(await text(99, 10)).toBe('');
+      expect(await text(0, 0)).toBe('');
+      // The cap is about the file, not the span: a one-byte span of a six-byte file is still refused under a cap of five.
+      expect(await text(0, 1, 5)).toBeUndefined();
+      await file.close();
+    });
+  });
+
+  test('restat is a fresh fstat of the same descriptor: the same file at the same size, a new ctime after an in-place write', async () => {
+    const { root } = await tree('restat');
+    await withPin(pinner(), root, async pinned => {
+      const file = await pinned.open('src/b.ts'); // 'bravo!'
+      const at = file.identities.at(-1);
+      const before = await file.restat();
+      expect(before.identity.dev).toBe(at?.dev as bigint);
+      expect(before.identity.ino).toBe(at?.ino as bigint);
+      expect(before.identity.ctimeNs).toBe(at?.ctimeNs as bigint);
+      expect(before.size).toBe(file.metadata.size);
+      expect(before.mtime).toBe(file.metadata.mtime);
+      // Same size, written in place: the inode and size are as they were, the kernel-set ctime is not.
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await writeFile(path.join(root, 'src', 'b.ts'), 'BRAVO!');
+      const after = await file.restat();
+      expect(after.identity.ino).toBe(before.identity.ino);
+      expect(after.size).toBe(before.size);
+      expect(after.identity.ctimeNs).toBeGreaterThan(before.identity.ctimeNs);
+      await file.close();
+    });
+  });
+
   test('read serves what exists when the file was cut short under the open descriptor', async () => {
     const { root } = await tree('read-short');
     await withPin(pinner(), root, async pinned => {
@@ -134,8 +175,13 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
 
   test('list stops where it stands when the budget runs out, before describing the next child', async () => {
     const { root } = await tree('list-budget');
+    // Only children a listing shows: the budget is asked for EVERY directory entry, so a fifo would spend an ask, and
+    // where it lands depends on the order the filesystem lists entries in (tmpfs newest first, ext4 by hash).
+    await mkdir(path.join(root, 'plain'));
+    for (const name of ['one.ts', 'two.ts', 'three.ts', 'four.ts'])
+      await writeFile(path.join(root, 'plain', name), name);
     await withPin(pinner(), root, async pinned => {
-      const directory = await pinned.open('src', { wantDirectory: true });
+      const directory = await pinned.open('plain', { wantDirectory: true });
       let asked = 0;
       const budget: WorkBudget = {
         expired: () => {
@@ -147,6 +193,28 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
       await directory.close();
       expect(listing.truncated).toBe(true);
       expect(listing.entries).toHaveLength(2);
+    });
+  });
+
+  test('a folder of nothing but fifos still stops when the budget runs out, instead of being walked to its end', async () => {
+    const { root } = await tree('list-fifos');
+    await mkdir(path.join(root, 'pipes'));
+    const many = Array.from({ length: 600 }, (_, at) => path.join(root, 'pipes', `fifo-${String(at)}`));
+    expect(Bun.spawnSync(['mkfifo', ...many]).exitCode).toBe(0);
+    await withPin(pinner(), root, async pinned => {
+      const directory = await pinned.open('pipes', { wantDirectory: true });
+      let asked = 0;
+      const listing = await directory.list(50, {
+        expired: () => {
+          asked += 1;
+          return true;
+        },
+      });
+      await directory.close();
+      expect(listing.truncated).toBe(true);
+      expect(listing.entries).toEqual([]);
+      // The budget is asked for every entry, fifos included, so the walk stops at the first instead of reading all 600.
+      expect(asked).toBe(1);
     });
   });
 

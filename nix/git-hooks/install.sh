@@ -81,7 +81,16 @@ fi
 local_hooks_path="$(git config --local --get core.hooksPath 2>/dev/null || true)"
 worktree_hooks_path="$(git config --worktree --get core.hooksPath 2>/dev/null || true)"
 
+# The bun.lock merge driver (scripts/local/merge-bun-lock.sh): `.gitattributes` names it, this config defines it. A relative
+# command runs from the top of whichever worktree is merging, so a branch cut before the script existed finds no file, the
+# driver fails and the lockfile conflicts as it always did.
+bun_lock_driver="scripts/local/merge-bun-lock.sh %O %A %B"
+registered_driver="$(git config --local --get merge.bun-lock.driver 2>/dev/null || true)"
+
 needs_work=""
+if [ "${registered_driver}" != "${bun_lock_driver}" ]; then
+  needs_work="yes"
+fi
 if [ "${local_hooks_path}" != "${hooks_dir}" ]; then
   needs_work="yes"
 fi
@@ -209,6 +218,12 @@ fi
 if [ "${local_hooks_path}" != "${hooks_dir}" ]; then
   git config --local core.hooksPath "${hooks_dir}"
   echo "📝 git hooks: pinned the shared core.hooksPath at ${hooks_dir}"
+fi
+
+if [ "${registered_driver}" != "${bun_lock_driver}" ]; then
+  git config --local merge.bun-lock.name "regenerate bun.lock for the merged package.json files"
+  git config --local merge.bun-lock.driver "${bun_lock_driver}"
+  echo "📝 git hooks: registered the bun.lock merge driver (scripts/local/merge-bun-lock.sh)"
 fi
 
 echo "✅ git hooks: launchers installed; ${worktree_root} lints at its own revision"

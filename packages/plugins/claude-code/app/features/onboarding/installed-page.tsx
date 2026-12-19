@@ -5,8 +5,8 @@
  * back scrubbed). The command is read from the installer's own plan, never made up here, and nothing installs until the
  * person presses the button.
  */
-import { Button } from '@ferretry/app';
-import { isStepUpRefusal } from '@ferretry/app/ui';
+import { StepDemo } from '@ferretry/app';
+import { ActionButton, isStepUpRefusal } from '@ferretry/app/ui';
 import { SetupToolSchema, type ToolInstallPlan, ToolInstallResultSchema } from '@ferretry/plugin-runtimes/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
@@ -76,9 +76,12 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
 
   /** Reads the installer's plan; says whether Claude is on the machine, still missing (`plan`), or could not be read. */
   const readPlan = useCallback(
-    async (quiet: boolean): Promise<'found' | 'plan' | 'unread'> => {
+    async (quiet: boolean, fresh = false): Promise<'found' | 'plan' | 'unread'> => {
       try {
-        const scan = ScanToolsSchema.parse(await client.call(SCAN, { quiet }));
+        // `fresh` is an explicit "Check again": the daemon looks the tools up now, not from its last ten seconds.
+        const scan = ScanToolsSchema.parse(
+          await client.call(SCAN, { quiet, ...(fresh ? { query: { fresh: '1' } } : {}) }),
+        );
         const tool = scan.tools.find(entry => entry.harness === 'claude-code');
         if (tool === undefined || tool.installed) {
           markFound();
@@ -129,7 +132,7 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
     setWorking(true);
     try {
       if (await isLocated()) markFound();
-      else if ((await readPlan(true)) === 'plan') setNote('Claude Code is still not on this machine.');
+      else if ((await readPlan(true, true)) === 'plan') setNote('Claude Code is still not on this machine.');
     } finally {
       setWorking(false);
     }
@@ -173,14 +176,21 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
   // The way out of a manual command: after a refused auto install, or when there is no package manager to run it.
   const canCheckAgain = read.kind === 'plan' && (read.plan.kind === 'no-package-manager' || note !== null);
   const shownCommand = read.kind === 'plan' && read.plan.kind === 'runnable' ? read.plan.command : '';
+  /** The demo types the command this page shows (the installer's plan): none is known, none is drawn. */
+  const demoCommand =
+    shownCommand !== ''
+      ? shownCommand
+      : read.kind === 'plan' && read.plan.kind === 'no-package-manager'
+        ? (read.plan.manualCommand ?? '')
+        : '';
   return (
     <div className="cc-step" data-onboarding-step="claude-code.installed">
-      <p className="cc-step__line">
-        Claude Code runs the ferrets that use your Claude account. It is not on this machine yet.
-      </p>
+      <p className="cc-step__line">Claude Code runs the ferrets that use your Claude account.</p>
       {read.kind === 'confirm' ? (
         <div className="cc-actions">
-          <Button onClick={() => void readPlan(false)}>Show the install command</Button>
+          <ActionButton onAction={() => readPlan(false)} busyLabel="Reading…">
+            Show the install command
+          </ActionButton>
         </div>
       ) : null}
       {read.kind === 'failed' ? (
@@ -190,23 +200,35 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
       ) : null}
       {read.kind === 'plan' && read.plan.kind === 'runnable' ? (
         <>
-          <p className="cc-step__line">Ferretry will run exactly this, once you press the button:</p>
+          <p className="cc-step__line">Runs exactly this when you press Install:</p>
           <pre className="cc-command" data-install-command="">
             {read.plan.command}
           </pre>
-          <div className="cc-actions">
-            <Button variant="primary" disabled={working} onClick={() => void install(shownCommand)}>
-              {working ? 'Installing…' : 'Install Claude Code'}
-            </Button>
+          <div className="cc-actions cc-actions--stretch">
+            <ActionButton
+              variant="primary"
+              disabled={working}
+              busyLabel="Installing…"
+              data-install-run=""
+              onAction={() => install(shownCommand)}
+            >
+              Install Claude Code
+            </ActionButton>
           </div>
         </>
       ) : null}
       {read.kind === 'plan' && read.plan.kind === 'no-package-manager' ? (
         <>
-          <p className="cc-step__line">{read.plan.reason} To do it yourself, run:</p>
-          <pre className="cc-command" data-install-command="">
-            {read.plan.manualCommand}
-          </pre>
+          {read.plan.manualCommand === undefined ? (
+            <p className="cc-step__line">{read.plan.reason}</p>
+          ) : (
+            <>
+              <p className="cc-step__line">{read.plan.reason} To do it yourself, run:</p>
+              <pre className="cc-command" data-install-command="">
+                {read.plan.manualCommand}
+              </pre>
+            </>
+          )}
         </>
       ) : null}
       {read.kind === 'installed' ? (
@@ -221,12 +243,16 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
       )}
       {canCheckAgain ? (
         <div className="cc-actions">
-          <Button disabled={working} onClick={() => void checkAgain()}>
-            {working ? 'Checking…' : 'Check again'}
-          </Button>
+          <ActionButton disabled={working} busyLabel="Checking…" onAction={checkAgain}>
+            Check again
+          </ActionButton>
         </div>
       ) : null}
-      <InstalledDemo />
+      {demoCommand === '' ? null : (
+        <StepDemo>
+          <InstalledDemo command={demoCommand} />
+        </StepDemo>
+      )}
     </div>
   );
 }

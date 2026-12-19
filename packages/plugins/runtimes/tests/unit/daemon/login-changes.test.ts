@@ -24,6 +24,7 @@ import {
 import { loginUsers } from '../../../daemon/lib/service/login-users.ts';
 import { loginChangeOf, movedSentence } from '../../../daemon/lib/service/login-changes.ts';
 import type { AccountChange, RuntimeFile } from '../../../contract/index.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
 
 const MODEL = parseAccountModel({
   version: 1,
@@ -36,8 +37,8 @@ const MODEL = parseAccountModel({
   components: {},
   profiles: { default: { layers: [] } },
   runtimes: {
-    'claude-default': { credential: 'claude-you', profile: 'default', agent: true },
-    'claude-local': { credential: 'glm', profile: 'default', agent: false },
+    'claude-default': { credential: 'claude-you', profile: 'default' },
+    'claude-local': { credential: 'glm', profile: 'default' },
   },
 });
 
@@ -49,7 +50,7 @@ const LAYOUT = {
   homesDirectory: '/fy/fleet/homes',
   assetsDirectory: '/fy/fleet/assets',
   manifestPath: '/fy/fleet/manifest.json',
-  defaultHomeDirectories: { claude: '/home/person/.claude', codex: '/home/person/.codex' },
+  defaultHomeDirectories: ['/home/person/.claude', '/home/person/.codex'],
 } as const;
 
 const UNTIL = instantFromEpochMs(1_793_491_200_000);
@@ -101,6 +102,7 @@ function world(
     layout: LAYOUT,
     claudeStatusline: own => (own === undefined ? "'fy' statusline" : `'fy' statusline --then '${own}'`),
     fyCommand: '/opt/ferretry/bin/fy',
+    kits: () => REAL_KITS,
     provisioner: {
       preview: async plan => ({ ...plan, sharedHistory: [] }),
       apply: async plan => {
@@ -210,6 +212,18 @@ describe('credential changes go to Logins', () => {
 
     should(JSON.stringify(w.logins.staged)).containEql('${secret:ZAI_API_KEY}');
     should(w.logins.staged).have.length(1);
+  });
+
+  it('should refuse a login for a harness Runtimes has no behaviour for, by name, and stage nothing', async () => {
+    const w = world();
+    const change = { kind: 'credential.add', id: 'third', harness: 'fake-third', store: 'environment' } as const;
+
+    should(() => loginChangeOf(change as never)).throw('fake-third is not supported here');
+    await w.catalog.propose(change as never).then(
+      () => should.fail(undefined, undefined, 'the proposal must be refused'),
+      error => should(String(error.message)).equal('fake-third is not supported here'),
+    );
+    should(w.logins.staged).have.length(0);
   });
 
   it('should answer a sign-out preview from what Logins says signing out does', async () => {
@@ -501,6 +515,13 @@ describe('the runtimes on a login, as Logins asks for them', () => {
     should(await users.of('unused')).deepEqual([]);
   });
 
+  it('should say which shown runtimes no file holds: the ones derived from a ready login', () => {
+    const users = loginUsers(() => new Map(runtimes));
+
+    should(users.derivedAmong?.(['alpha', 'work-auto', 'zeta'])).deepEqual(['work-auto']);
+    should(users.derivedAmong?.([])).deepEqual([]);
+  });
+
   it('should read the runtimes as they are when asked, not as they were', async () => {
     let current = new Map(runtimes);
     const users = loginUsers(() => current);
@@ -530,7 +551,7 @@ describe('the runtimes on a login, as a change to it would leave them (Logins as
     });
 
     should(after).have.length(1);
-    should(after[0]).containDeep({ name: 'claude-default', harness: 'claude-code', agent: true });
+    should(after[0]).containDeep({ name: 'claude-default', harness: 'claude-code' });
     should(after[0]?.launch?.available).be.false();
     should(after[0]?.launch?.reason).match(/claude-you/);
     should(after[0]?.launch?.reason).match(/Out of credit/);
@@ -549,7 +570,6 @@ describe('the runtimes on a login, as a change to it would leave them (Logins as
         {
           name: 'claude-default',
           harness: 'claude-code',
-          agent: true,
           launch: { available: false, reason: 'This profile has no layers yet.' },
         },
       ]);
@@ -561,14 +581,15 @@ describe('the runtimes on a login, as a change to it would leave them (Logins as
       model: parseAccountModel({
         version: 1,
         credentials: { 'claude-you': { harness: 'claude', store: 'host' } },
-        components: { mcp: { srv: { command: 'srv', args: [] } } },
-        profiles: { default: { layers: ['mcp/srv'] } },
-        runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', agent: true } },
+        // A runtime that names no model cannot launch (the picker says "No model list"), so this one names one.
+        components: { mcp: { srv: { command: 'srv', args: [] } }, modelSets: { m: { models: ['m1'], default: 'm1' } } },
+        profiles: { default: { layers: ['modelSets/m', 'mcp/srv'] } },
+        runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } },
       }),
     });
 
     should(await catalog.runtimesAfterLoginChange({ kind: 'login.enable', id: 'claude-you' })).eql([
-      { name: 'claude-default', harness: 'claude-code', agent: true, launch: { available: true } },
+      { name: 'claude-default', harness: 'claude-code', launch: { available: true } },
     ]);
   });
 

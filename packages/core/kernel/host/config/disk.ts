@@ -1,3 +1,4 @@
+import type { ConfigIssue } from './check.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import type { DiskState } from './evaluate.ts';
 import { CONFIG_FILE_MAX_BYTES, configTextTooLarge } from '@ferretry/std/yaml';
@@ -38,4 +39,32 @@ export async function readConfigDisk(fs: HostFs, absolute: string): Promise<Disk
   } catch {
     return { kind: 'unreadable' };
   }
+}
+
+/** v4's own document in the config folder. 5.0 reads nothing from it, so a setting left in it does nothing. */
+export const V4_DAEMON_DOCUMENT = 'daemon.json';
+
+/**
+ * A warning when the leftover `config/daemon.json` still holds a `relay` setting, which 5.0 ignores (the switch is
+ * `config/connections.yaml`). The value is NEVER read into the sentence: a relay address can be private. A file that is
+ * missing, unreadable, not JSON or not a mapping, and a key set to nothing (`null`), say nothing.
+ */
+export async function leftoverRelayIssues(fs: HostFs, root: string): Promise<readonly ConfigIssue[]> {
+  const disk = await readConfigDisk(fs, `${root}/${V4_DAEMON_DOCUMENT}`);
+  if (disk.kind !== 'text') return [];
+  try {
+    const document: unknown = JSON.parse(disk.text);
+    if (typeof document !== 'object' || document === null || Array.isArray(document)) return [];
+    if ((document as Record<string, unknown>).relay == null) return [];
+  } catch {
+    return [];
+  }
+  return [
+    {
+      path: V4_DAEMON_DOCUMENT,
+      severity: 'warning',
+      message: 'holds a relay setting 5.0 ignores; the switch is config/connections.yaml',
+      fix: 'set the relay in config/connections.yaml (fy config guide), then remove the "relay" entry from config/daemon.json',
+    },
+  ];
 }

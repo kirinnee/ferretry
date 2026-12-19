@@ -5,17 +5,29 @@
  */
 import { z } from 'zod';
 import { CatalogActSchema, CatalogFormatSchema } from './catalog.ts';
-import { HarnessKeySchema, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from './shared.ts';
+import {
+  HarnessKeySchema,
+  InstantSchema,
+  MAX_HARNESSES,
+  NonEmptyStringSchema,
+  NonNegativeIntegerSchema,
+} from './shared.ts';
 
 // ── Tools ────────────────────────────────────────────────────────────────────────────────────────
 
 /** How a missing tool would be installed: the exact command, or why it cannot be and what to run. */
 export const ToolInstallPlanSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('runnable'), command: NonEmptyStringSchema }),
+  z.strictObject({
+    kind: z.literal('runnable'),
+    command: NonEmptyStringSchema,
+    /** True when Ferretry installs its own pinned, verified release of the tool (never through a package manager). */
+    pinned: z.literal(true).optional(),
+  }),
   z.strictObject({
     kind: z.literal('no-package-manager'),
     reason: NonEmptyStringSchema,
-    manualCommand: NonEmptyStringSchema,
+    // Absent when Ferretry knows no install step: the reason then says what to install, and there is nothing to type.
+    manualCommand: NonEmptyStringSchema.optional(),
   }),
 ]);
 export type ToolInstallPlan = z.infer<typeof ToolInstallPlanSchema>;
@@ -26,18 +38,22 @@ export const SetupToolSchema = z.discriminatedUnion('installed', [
     harness: HarnessKeySchema,
     label: NonEmptyStringSchema,
     installed: z.literal(true),
+    /** One sentence, only when the copy found is the person's own (configured or on PATH) and not Ferretry's pinned one. */
+    note: NonEmptyStringSchema.optional(),
   }),
   z.strictObject({
     harness: HarnessKeySchema,
     label: NonEmptyStringSchema,
     installed: z.literal(false),
     install: ToolInstallPlanSchema,
+    /** A heavy tool first-run setup asks about on its own (default no) and never folds into "install everything missing". */
+    optIn: z.literal(true).optional(),
   }),
 ]);
 export type SetupTool = z.infer<typeof SetupToolSchema>;
 
 export const ToolInstallRequestSchema = z.strictObject({
-  harnesses: z.array(HarnessKeySchema).min(1).max(2),
+  harnesses: z.array(HarnessKeySchema).min(1).max(MAX_HARNESSES),
   /**
    * The command the person was SHOWN for a harness before pressing Install. When it is there and the daemon's fresh plan
    * for that harness is a different command, the daemon refuses before starting anything (the machine changed between the
@@ -45,7 +61,7 @@ export const ToolInstallRequestSchema = z.strictObject({
    */
   shown: z
     .array(z.strictObject({ harness: HarnessKeySchema, command: NonEmptyStringSchema }))
-    .max(2)
+    .max(MAX_HARNESSES)
     .readonly()
     .optional(),
 });
@@ -83,6 +99,26 @@ export const ToolInstallResultSchema = z.strictObject({
   outcomes: z.array(ToolInstallOutcomeSchema).readonly(),
 });
 export type ToolInstallResult = z.infer<typeof ToolInstallResultSchema>;
+
+/**
+ * What a running install is doing, per tool: `GET /v1/runtimes/machine/tools/install/progress`. `how` is the one plain line of what the
+ * installer really does (its own sentence, or the manager command); `stage` is the step it is on; `sentence` is why it failed. No path,
+ * no manager output and no byte count: the installers report none.
+ */
+export const ToolInstallProgressSchema = z.strictObject({
+  running: z.boolean(),
+  items: z
+    .array(
+      z.strictObject({
+        harness: HarnessKeySchema,
+        how: NonEmptyStringSchema,
+        stage: z.enum(['waiting', 'installing', 'checking', 'done', 'failed']),
+        sentence: z.string().max(400).optional(),
+      }),
+    )
+    .readonly(),
+});
+export type ToolInstallProgress = z.infer<typeof ToolInstallProgressSchema>;
 
 // ── Scan ─────────────────────────────────────────────────────────────────────────────────────────
 

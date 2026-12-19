@@ -7,9 +7,10 @@ than the name suggests.
 
 **Only the owner at the machine — `fy` with the host's admin token — is ungoverned. Everything here is about
 every other caller**: a paired phone, a browser across the network, a session carried over the relay, and a
-browser on the host itself. Being **governed means needing an unlock**: such a caller can do nothing until its
-device unlocks the machine with a passkey, and then may do what the operator granted for the unlock period,
-with no further prompt unless the owner asked for one per act.
+browser on the host itself, and a remote MCP connector. For a **paired device**, being governed means needing an unlock **if its own setting says so**: a laptop browser
+can do nothing until it unlocks the machine with a passkey, and then may do what the operator granted for the unlock
+period, with no further prompt unless the owner asked for one per act; a phone's own screen lock is its check, so the
+unlock is off for it by default ([per device](#the-unlock-is-per-device)).
 
 ## Why the host command line is exempt
 
@@ -19,6 +20,25 @@ that gated the command line would add friction and no safety — and it would sl
 **lost passkey** or a mis-narrowed device can still be repaired through, which is the whole reason this
 feature cannot brick a machine. `fy` authenticates with the admin token, and reading that file already
 requires being on the host.
+
+## A worker machine reaches only its own route
+
+A **worker** ([pairing.md](pairing.md#workers-another-machine-that-dials-in)) is a paired record with `platform: "worker"` and every
+grant off. Gate answers what it is from `credentials:device` (`DeviceHolderStanding.platform`, required, so a provider cannot
+leave a worker looking like a browser by omission) and applies one rule, **before the unlock, the grants and any handler**:
+
+- **A route declares `principal: 'worker'` to admit a worker.** A worker session is admitted ONLY there, and refused on EVERY
+  other route — the `unlockExempt` ones (`/v1/unlock`, `/v1/step-up`, `GET /v1/plugins`), the pairing mint (`POST /v1/pair/code`),
+  every passkey route and the public reads alike — `403 worker_not_admitted`. A route that declares nothing is not a worker route,
+  so a route nobody thought about fails closed.
+- **A worker route admits ONLY a worker.** A browser device, the admin token, a ferret, a warden and a connector get
+  `403 worker_only` there, and `minimum: 'none'` does not make it public. The route asks no unlock for a worker: a worker holds no
+  passkey and could never open one, and no other caller reaches it. An added plugin cannot declare `principal` (as it cannot
+  declare `unlockExempt`).
+- **It holds for streams.** A re-ask of an open stream runs the same rule, so a worker link ends the moment its record does.
+- **Declared gap.** A route with `privilegedOnly` or `minimum: 'admin-token'` answers its own `403 forbidden` to a worker first;
+  the outcome is the same refusal, only the code differs. One shipped route declares `principal: 'worker'`: `GET /v1/remotes/link`
+  ([remotes.md](remotes.md)). Its accept checks the session proved a device again, so the route does not trust the table above it.
 
 ## A browser on the host is an ordinary device
 
@@ -38,17 +58,198 @@ browser is bounded and deliberate, not that the host is defended against somebod
 
 The answer has two cases:
 
-| caller                                                 | governed?            | person routes?                   |
-| ------------------------------------------------------ | -------------------- | -------------------------------- |
-| `fy` on the host (admin token, loopback)               | no, always           | yes                              |
-| a ferret session (its own `fys_` credential, on host)  | no — not a grant one | never: `403 owner_only`          |
-| the admin token naming a ferret's session (older `fy`) | no, always           | never: `403 owner_only`          |
-| anything else, a browser on the host too               | yes, unconditionally | yes, a paired device is a person |
+| caller                                                 | governed?             | person routes?                   |
+| ------------------------------------------------------ | --------------------- | -------------------------------- |
+| `fy` on the host (admin token, loopback)               | no, always            | yes                              |
+| a ferret session (its own `fys_` credential, on host)  | no — not a grant one  | never: `403 owner_only`          |
+| the admin token naming a ferret's session (older `fy`) | no, always            | never: `403 owner_only`          |
+| a remote MCP connector (delegated, off the host)       | yes, daemon-wide only | yes; never a step-up act         |
+| anything else, a browser on the host too               | yes, unconditionally  | yes, a paired device is a person |
 
 `GrantsView` carries `governed` (do the limits apply to me), `hostLocal` (did this request arrive on the
 machine) and `steppedUp` (does this device hold a passkey step-up right now). Today `hostLocal` is exactly
 `!governed`; the two stay separate fields because they are different questions, and a UI that derived one
 from the other would have to be rewritten the day a third caller class appears.
+
+### Writing through a pinned root
+
+A program started with a held root needs that pin's **write authority**. Every program is treated as mutating
+unless `permissions.readOnlySpawn` declares the whole program read-only or matches its exact argument shape and
+required environment. The shared Git read declarations require `GIT_OPTIONAL_LOCKS=0` and `GIT_NO_LAZY_FETCH=1`;
+they admit the declared queries, never `git` as a whole. This is a declaration contract, not an operating-system
+sandbox. Missing, malformed or undetermined authority refuses with `PermissionError.code = pin_write_required`.
+
+Git on a READ pin gets further guards, because Git runs programs a repository's own config names. What exactly is
+switched off, and what is not:
+
+- **Content filters, by name.** Before the child starts, the kernel lists the repository's config keys with a separate
+  `git config --list --includes --name-only -z` (which runs nothing; include files and `config.worktree` are listed too;
+  `-z` makes the listing NUL-separated, so a name holding a newline or any line terminator cannot split or hide a key),
+  and switches every `filter.<name>.clean`/`smudge`/`process` driver it finds off on the command line
+  (`-c filter.<name>.clean=` …, `required=false`). Git splits `-c key=value` at the FIRST `=`, so a name is only
+  switched off when the WHOLE key is `filter.[A-Za-z0-9_.-]+.[A-Za-z0-9-]+`. The listing is judged by one total function
+  with no skip branch: **every listed key that begins `filter.` (any case, any Unicode folding) and is not fully that
+  shape refuses the call** (an empty name, an `=`, a space, a quote, a tab, a line terminator such as U+2028/U+2029,
+  a control byte, non-ASCII), as does an empty key, a listing that is not well-formed UTF-8 or does not end in its last
+  NUL, and a listing that fails, times out or is cut off. A property test over generated hostile names pins this.
+- **Submodules never recurse.** A populated submodule's own config names drivers the superproject's listing never saw,
+  and `-c` overrides do not name them. So every shipped read shape that can recurse (`status`, and relocate's
+  worktree `diff`) carries `--ignore-submodules=all`; a shape with any other value is not in the exact list and
+  refuses. A guard test pins that every `status`/`diff` shape in `WORKTREE_GIT_READS` and `MOVE_SOURCE_GIT_READS` carries
+  it. The cost is that submodule state is not reported; the worktree gateway already refuses a populated gitlink, and
+  relocate refuses any non-regular-file mode, so no shipped caller loses an answer it had.
+- **Same view of config, by construction.** The listing runs with the exact global options, environment and cwd of the
+  real call, so it sees the same system, global, repository, include, `config.worktree` and (for a linked checkout) common-dir
+  config. `GIT_CONFIG_COUNT`/`GIT_CONFIG_PARAMETERS` and every other `GIT_*` name outside the exact allowlist are refused,
+  so an environment cannot name a driver either. The `-c` list (`core.fsmonitor`, `core.hooksPath`, `diff.external`,
+  `core.pager`, …) outranks every file, and `safe.bareRepository=explicit` keeps a bare-repository-shaped folder inside
+  the pin from being discovered by search.
+- **A long-lived `start` of Git on a read pin always refuses** (no shipped caller uses one).
+- **`--git-dir` outside the pin** is admitted only as the exact `gitMetadata` pair of two live pins the SAME plugin holds:
+  the git directory itself and the common directory its `commondir` names, each checked at admission by real path and
+  device:inode. A linked checkout on a read-only imports root reads through that pair.
+
+Not switched off, and said so: `diff.<name>.textconv` and `diff.<name>.command` (covered by the exact argv shapes,
+`--no-textconv`/`--no-ext-diff`, not by this preflight); `pager.<command>` (a pager only starts when stdout is a
+terminal, and the spawned child's stdout is always a pipe); repo-local `trace2.*` targets (Git reads those from system and
+global config only). Declared GAPs: the listing-to-start window is not atomic against a concurrent writer of the same
+folder, and `config --file` can read a file outside the pin (a read, never a write).
+
+Person file-browser pins enforce the whole state-home fence on every open and probe, including declared and
+departed private identities. A paired device can no longer read private state through a person pin, even after a
+private session is moved into its work folder. The existing `fence: 'none'` spelling preserves only ordinary public
+hardlinks; it does not disable this fence. Normal project files, diffs, workspaces and explicitly scoped session
+media/attachments remain available through their declared roots. See [the precise openings and limits](design/kernel-fence.md).
+
+**The fence fails closed where folder inode numbers are not persistent.** It pins a folder by device and inode. An
+overlay filesystem whose layers are on different filesystems with `xino` off gives a folder the overlay's own device and
+an inode number the kernel makes up, and gives the folder a new number when it drops and reloads it, so a pin can stop
+naming the folder and a bind mount of it is served. At boot the daemon checks the folders it pins (the home, its `state`
+and `config`, and every `-before-` folder): when one is on an overlay (`statfs`) and answers a different device from a
+regular file inside it, or the check cannot prove otherwise, the fence refuses any walk through a folder of that
+overlay. Every folder grant and file read **outside the home** that walks through a folder of that overlay (judged at every folder at or below the root's base) is refused as fenced; a workspace on another disk, including the disk under the overlay's upper layer, keeps working; the daemon's own
+internal roots inside the home keep working; a disk with persistent inode numbers (`xino=on`, one filesystem, any other
+filesystem) is never closed. The daemon starts, `fyd --check` prints a `fence` line starting with `!` and exits 1, and
+Settings › doctor shows one `kernel` fail line. The fix is to mount the overlay with `xino=on` or to set `FY_HOME` to a
+folder on another filesystem. The residuals are declared in [the kernel fence design](design/kernel-fence.md#folders-that-change-their-inode-number)
+and listed in [known gaps](security/known-gaps.md).
+
+Departed history has an integrity-checked checkpoint (`state/kernel/fence-departed.json`) and identity-bucket
+shards (`state/kernel/fence-departed/<device>-<inode-divided-by-64>.json`). Each shard has a SHA-256 checksum over
+its identities, relative paths and removal overrides. A malformed shard or checksum mismatch refuses
+only the 64 identities it could contain, regardless of birth time; other buckets remain available. A directory
+under refusal also keeps its descendants private. The damaged shard is preserved until repaired.
+Unrelated filenames, noncanonical filenames and subdirectories are ignored. A directory occupying a canonical
+shard filename refuses that bucket. Shard I/O errors (including descriptor exhaustion and access errors) fail the
+current look closed and retry on the next look; they never become cached corruption. Private objects observed
+during a failed look or in a corrupt bucket are preserved in checksummed `<device>-<bucket>.seen-<epoch>.json`
+side shards and unioned on load. Each store epoch writes at most one side file per observed bucket, with at most
+64 rows; repeated refusals with unchanged sightings add no files or writes. New sightings replace that file with
+the conservative union, preserving unknown birth times on conflicts. A successful complete load folds each healthy
+bucket's side files into its main shard, flushes the union, then deletes the folded sides. Corrupt buckets keep
+their sides. Keep these side shards during repair: restoring an original shard must not discard later observations.
+The checkpoint's SHA-256 checksum covers its identities, relative paths and legacy device refusals. A missing or
+incorrect checksum (including an older unchecked checkpoint), unreadable checkpoint or shard I/O error
+fails closed more widely: **all fenced file reads, including ordinary public work/project files and private
+openings, are refused**. State-port reads that do not use the file fence remain available. The error names the
+checkpoint, this consequence and the remedy, without echoing its contents.
+For `EACCES`, first check ownership and permissions of `state/kernel` and its ledger files; a permissions error
+alone does not prove corruption and is retried.
+
+Immediately before saving new observations, the store writes and flushes `state/kernel/fence-departed.dirty`
+(`0600` in the `0700` kernel folder). It removes and flushes that marker only after the entire pending union is
+durable, including side additions when existing history could not be loaded. Successful ordinary looks and clean
+restarts leave no marker. A failed write retains all pending observations and the loaded history in memory,
+continues refusing fenced reads, and retries their union when storage recovers.
+Removal proofs and path-only updates to an already held identity do not arm the marker. Normal daemon shutdown
+waits for in-flight private looks and saves before releasing the home lock. A marker lookup error is treated as a
+dirty start: new sightings still go into bounded side files; exclusive marker creation never replaces an existing
+marker, and successful side writes cannot clear the startup refusal.
+
+A marker present at startup means a save may have lost observations in a crash: **all fenced file reads, including
+public work/project files and private openings, remain refused**. A healthy declaration-only look cannot find an
+identity already moved elsewhere and must never clear this refusal. The error names the marker and these steps:
+
+1. Stop the daemon and preserve the ledger, shards, side files and dirty marker.
+2. Quarantine **all** old served trees, including external work/project roots,
+   and establish a clean state home; do not expose those trees again without recovering their private identities.
+   This is the available recovery path: there is no tool to reconstruct every lost identity. A backup alone cannot
+   recover sightings made after that backup, and a declaration scan cannot find moved files.
+3. Only after completing that quarantine, remove `state/kernel/fence-departed.dirty`, then restart.
+
+For damaged checkpoint/shard bytes (not an unfinished save), stop the daemon and restore the checkpoint
+**and its shards together from a trusted backup**, preserving
+`0600` files in `0700` directories, preserving any later `.seen-<id>.json` side shards, then restart.
+Restore a damaged shard from that same consistent history, keeping those side shards. Do not
+delete or replace history with an empty ledger to clear the error: moved private files may still be in public
+folders. Without a trusted backup, keep those roots unavailable until the owner has recovered the history or
+quarantined the old served trees and established a clean state home.
+
+Known gaps: if a total write fault prevents even writing or flushing the dirty marker, the store reports that
+unsaved sightings survive only in memory and refuses fenced reads. Restore storage before restarting so that
+process can save its retained union. A restart after such a total write fault can lose unsaved sightings, like a
+file moved before it was ever observed. Real retained identities and repeated distinct fault epochs can still grow
+history; side files are bounded per bucket per epoch and compacted after a healthy complete load, not globally capped.
+
+An otherwise read-only root needs two independent permissions for an explicit `pin({ write: true })`:
+the plugin's `permissions.writePins` declaration must name the root and capability, and Gate's
+`Admission.judgeRootWrite` must confirm the **current caller's** configure grant for that capability.
+The declaration only permits asking; it never upgrades a use-only device. Projects' folder creation and clone
+pins act under `filesystem.configure`; Relocate's target checkout pins act under `fleet.configure`.
+The route still performs its usual confirmation; this extra check rechecks current grants and unlock without
+spending a second confirmation. It is repeated when the write pin is used, so retaining an owner's pin cannot
+lend that authority to a later read-only caller.
+
+An authenticated ungoverned host caller with request governance is allowed. Even loopback is refused when its
+standing has no governance. A use-only device, missing standing, an unbound or throwing
+judge, or undetermined live grants is refused. A job has no request standing and cannot acquire an explicit write
+pin. `HeldRoot.withWritePin` makes the same explicit request for a scoped token on the descriptor already held:
+it verifies the original folder's identity, retains that descriptor through the operation, and revokes the token
+when the operation ends. A changed folder or replacement link observed at the write-pin check is refused before
+a write starts. The descriptor fixes identity; it cannot prevent a concurrent process moving that same folder later.
+
+### A remote MCP connector acts through Gate
+
+`kernel.delegate.call({ grant }, …)` stamps a `delegated` arrival for the connector principal. This arrival is
+**REMOTE, never loopback**, even though dispatch happens inside the daemon process. No peer address, `Host`
+header or URL check can make it local or privileged. It authenticates from the kernel's arrival, never from a
+forwarded admin token, device credential or session header. Its actor is `connector:<grant>`; audit records say
+`connector` with `detail.grant`, never “this computer”.
+
+The grant id is **plugin-asserted attribution**: the kernel checks its shape, not its liveness. Before every
+delegated call, the connector plugin must check that the connector is enabled and that its token and grant are
+live, unrevoked and bound to the current issuer. Gate independently enforces the machine's grants.
+
+The connector has no device, unlock or passkey proof. Gate reads the **daemon-wide grants only** on every call;
+there is no device grant to intersect. It may reach `caller: 'person'` routes because the owner approved that
+connector, but every explicit step-up act is refused (`403 grant_step_up_required`), and fresh or stored proof
+claims always fail. Every delegated route requires `fleet.use`, including reads with no declared capability.
+Only `POST /v1/restarts` and `POST /v1/ferrets` waive their ordinary device confirmation; both still require
+`fleet.configure` and `fleet.use`. Every other fleet configure route and other capabilities' step-up demands
+still refuse it. Undetermined grants refuse it too.
+
+For as long as its grant lives, a connector can work with every phone locked and nobody home. Approval is the
+point where the person is in the loop: it requires `pairing.configure` and a passkey proved fresh for
+`approve-connector`. A `fleet:write` grant reaches start and send, whose ferrets run commands on the host as
+the owner, so that approval is in effect code execution as the owner; use a read-only connection where possible.
+
+This is a fixed, allow-listed kernel port, available only to plugin `connector` with `permissions.delegate`.
+The delegate list is the fence: the kernel's twelve `DELEGATE_ROUTES` keys are the exact MCP parity surface,
+including its approved person routes. A plugin may declare a subset, never any other route. Every declared key
+must name an existing route at build and boot; dispatch enforces both lists against the matched route template.
+Only `x-fy-request-id` crosses into the request. Handlers, Gate, audits and journals are the real route path;
+the response passes its normal final check and the kernel asks Gate to mask the host admin and warden token
+literals before returning text. The connector never receives those credentials.
+
+### Turning the connector on or off
+
+`PUT /v1/connector` is `pairing.configure`, a person's, and writes ONLY `enabled` in `config/connector.yaml`. Switching
+the connector ON, naming a redirect URI that was not allowed before, or changing its published address each LOOSEN
+who can reach this machine, so a file edit that does any of them (an agent's `fy config write`, a hand edit) is held
+for the owner like every loosening ([config-files.md](config-files.md)); the tighter version stays in effect. The owner's
+switch applies at once (the app's passkey, or the host's own admin token). Turning it ON reaches nothing by itself:
+every sign-in still needs its own `approve-connector` passkey (above), and the connector holds no device, so it can
+never switch itself on or off.
 
 ### A ferret session's own credential is not a device
 
@@ -75,44 +276,89 @@ The relay **terminates on the host it serves**. A check that read a peer address
 a URL containing `127.0.0.1` would see loopback for a phone on the other side of the world and hand
 it the machine.
 
-`ApiRequest.loopback` is therefore **carrier-derived**:
+`ApiRequest.arrival` is therefore **kernel-stamped**:
 
-- the Bun transport sets it from the socket's real remote address;
-- `tunnelApiRequest` (the session hop) sets it from the session's **arrival**: `false`
-  **unconditionally** for a relayed session, whatever address the request appears to carry, and for a
-  direct session exactly what the listener decided for its WebSocket upgrade — the same answer the
-  same listener gives an HTTP request — and nothing inside a record can change it.
-- a **tunnel** arrival (protocol §15) reaches the daemon through `cloudflared` from a loopback peer, so
-  it never lands on the API listener: the daemon's dedicated tunnel listener serves only the session
-  route and stamps every arrival `loopback: false` and unprivileged, exactly like a relayed one.
+- `local` comes only from the kernel's own local listener. Only this arrival carrying the admin credential
+  satisfies `arrivedOnHost`.
+- `carried` is a sealed session over direct, relay, tunnel or WebRTC. Every such arrival is remote, even when
+  a tunnel's `cloudflared` reaches this host through a loopback peer. A device's authority is governed by the
+  daemon-wide grants and its device grants; presenting an admin token off the host is governed too.
+- `delegated` comes only from the connector's allow-listed kernel port. It is remote and unprivileged;
+  the connector principal is governed by daemon-wide grants only, with no device or unlock, as above. It is
+  looked up in the ordinary API route table ALONE (never a door's), and only for a template its plugin declared.
+- `door` comes only from a public door: the connector's own `127.0.0.1` listener or a tunnel listener that
+  serves doors. It is remote and unprivileged, and Gate parses no credential on it (see "Public connector
+  arrivals" below). It reaches only door routes; it is never looked up in the API route table.
 
-Nothing re-derives it, and no header can move it.
-`packages/daemon/tests/unit/grants/policy.test.ts` asserts exactly this with a relayed request that
-presents every loopback-looking signal it can.
+Nothing re-derives this from a peer address, a `Host` header or a URL, and no header can move it.
+Gate's admission tests and the kernel's delegated-dispatch integration tests pin these rules.
 
 **A loopback peer is not proof of the owner.** A remote caller forwarded through a locally bound proxy
 (`tailscale serve`, `cloudflared`, `ssh -L`) arrives from a loopback peer too, so every owner rule — widening
 (`hostLocal`), whether a caller is governed, and the owner's passkey recovery — reads `arrivedOnHost` in
-`packages/daemon/src/lib/api/http.ts` instead of `loopback`. It admits **only the host's admin token over a
-loopback peer**: reading that token already needs this machine's disk, so nobody can present it who did not
+`packages/core/kernel/contract/http.ts` instead of checking a peer address. It admits **only the host's admin
+token through a `local` arrival**: reading that token already needs this machine's disk, so nobody can present it who did not
 already have the machine.
 
-The carrier's `privilegedLoopback` proof (a loopback-only bind that advertises no foreign address,
-`mayTrustDirectLoopback`) is now about the **place**, never the owner: it admits only `privilegedOnly` routes
+The local arrival's `privileged` proof is about the **place**, never the owner: it admits only `privilegedOnly` routes
 — a local terminal attach — through `arrivedPrivileged`, and grants nothing.
 
-## Eight capabilities, two axes
+### Public connector arrivals
 
-| capability   | what it covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet`      | the machine, its credentials, components, profiles and runtimes, and the proposals that change them; and every ferret write: **use** sends, stops, resumes, renames, signals and pins, **configure** starts, forks, moves, hands over, revokes and restarts ([the ferret writes](#the-ferret-writes-are-fleet-c58-sec3))                                                                                                                                                                                |
-| `terminal`   | opening, writing to and streaming session terminals, and typing into a session's own pane (Console)                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `browser`    | the human login window and per-session browser control                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `filesystem` | reading session working trees, registering projects, and the browser file tools (upload / download / pdf) on the host                                                                                                                                                                                                                                                                                                                                                                                   |
-| `warden`     | supervision status, sweeps and the warden configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `pairing`    | pairing codes, the paired devices and their grants, and other devices' push enrolments                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `secrets`    | running a command with a stored secret in its environment, listing, setting and deleting secrets                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([catalogs.md](catalogs.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act |
+In 5.0 the kernel stamps `ApiRequest.arrival`. A public HTTP arrival is
+`{ kind: 'door', door: 'own', plugin: 'connector' }` on the connector's own listener,
+or `{ kind: 'door', door: 'tunnel' }` on a tunnel listener that explicitly serves public doors.
+**Both are REMOTE, never loopback, and never privileged.** No peer address, `Host`, URL,
+forwarded header or bearer changes that classification. The surface's `peer` supplies only
+`clientAddress` for rate limiting; it supplies no authority.
+
+Gate parses **no credential** on either door: an admin token, warden token, ferret bearer,
+device credential or connector bearer in `Authorization` never establishes a Gate principal,
+an owner exemption, a device unlock or a passkey proof. The public handler receives no Gate
+standing. It may read its own protocol's bearer; that does not authenticate the arrival to Gate.
+
+Only `connector` may declare `door: 'public'` routes, and those routes must ask for
+`minimum: 'none'`, `caller: 'any'`, no capability, no grant consultation, no warden remedy
+and no privileged arrival. Its own listener also requires `permissions.publicDoor: true`
+and binds only `127.0.0.1`. It serves only that plugin's public routes; the opted-in tunnel
+serves only allow-listed public routes. A door reaches no ordinary daemon route, including
+`/v1/*`, `/healthz` and `/metrics`; unknown paths and wrong methods answer 404, never a 405
+method map. On the API listener and in direct, relay, tunnel or WebRTC sessions, public
+paths behave like ordinary unknown paths: admission runs first, then an admitted caller
+receives 404. An unauthenticated caller cannot discover public path claims from a different refusal.
+Availability is checked on every request; unavailable, stopped or unbuilt public routes answer 404.
+
+Public descriptors must declare canonical literal paths: parameters, catch-alls, encoded
+aliases, dot segments and trailing slashes are refused. Daemon API and liveness namespaces
+(`v1`, `api`, `health`, `healthz`, `metrics`, `live`, `livez`, `ready`, `readyz`, `liveness`,
+`readiness`) are reserved, including their descendants. Both listeners enforce exact methods
+and literal paths before URL normalization. Public descriptors are excluded from the API
+inventory and its bus projection; they give a device no additional discovery or event access.
+
+Both public listeners cap request bodies at **1 MiB**, enough for MCP JSON and smaller OAuth
+forms and registration bodies. A route may apply a tighter bound (registration uses 8 KiB).
+Closing the own listener waits for shutdown before its port can be reopened. If binding the
+own address fails, no public listener is opened there: the connector cannot serve that address
+until the port is available and the listener opens successfully; it never falls back to the API listener.
+
+The public arrival grants no fleet authority. A connector's later tool action needs a
+separate governed admission through the daemon's route dispatcher; receiving an OAuth or
+MCP request at a public door never grants access to `/v1/*`.
+
+## Ten capabilities, two axes
+
+| capability   | what it covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet`      | the machine, its credentials, components, profiles and runtimes, and the proposals that change them; and every ferret write: **use** sends, stops, resumes, renames, signals and pins, **configure** starts, forks, moves, hands over, revokes and restarts ([the ferret writes](#the-ferret-writes-are-fleet-c58-sec3))                                                                                                                                                                                                                |
+| `terminal`   | opening, writing to and streaming session terminals, and typing into a session's own pane (Console)                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `browser`    | the human login window and per-session browser control                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `filesystem` | reading session working trees, registering projects, and the browser file tools (upload / download / pdf) on the host                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `warden`     | supervision status, sweeps and the warden configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `pairing`    | pairing codes, the paired devices and their grants, and other devices' push enrolments                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `secrets`    | running a command with a stored secret in its environment, listing, setting and deleting secrets                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([catalogs.md](catalogs.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act                                 |
+| `voice`      | the machine speech engine: reading what is installed (**use**), and installing or removing it, a download of about 700 MB onto this machine's disk (**configure**) — `GET`/`POST`/`DELETE /v1/voice/engine`, and the same three acts for the reply voice (Kokoro, about 164 MB) on `/v1/voice/reply-voice`; and streaming the microphone to it (**use**) — `GET /v1/voice/stream`, person-only like the rest (owner decision O3; [voice.md](voice.md))                                                                                  |
+| `device`     | a worker's phone screens (a phone a worker machine offers, [design](https://ferretry-surfaces.pages.dev/devices/)): seeing a phone screen and driving it with touch and keys (**use**), and managing the phones a worker offers (**configure**). A phone holds whatever apps are signed in on it, so **use** asks the unlock like `terminal` and `browser`. **Off for a `fy pair --limited` device** (it keeps `fleet.use` only); on for a full device. The routes arrive with the phone-screen surface; this entry adds the grant only |
 
 **Leaving a ferret alone is `warden.configure`.** `POST /v1/warden/leave` keeps the Warden off one flagged
 or cleared ferret for an hour, four, or until its status changes ([config-files.md](config-files.md#the-warden)).
@@ -184,33 +430,26 @@ The owner and a device keep today's semantics byte for byte, an unreadable repor
 investigator's reason, context and remedy on the board it was raised on, and the per-ferret board reads
 (`GET /v1/ferrets/:ferretId/agenda`, `…/agenda/:id`, `…/versions`, `…/versions/:version`, `…/conversation`, and the board a
 write answers with) are `caller: any`. **Who may read a board in general is unchanged** (v4 parity; that is Asks'
-authorization, not this rule). For a FERRET caller only, every Warden-sourced item is read through one projection
-(`asks/daemon/lib/routes/ferret-reads.ts`, used by every one of those routes): an item about the caller's own lineage reads
-as the fixed subject, why and how-to-resolve sentences, with its identity, class and times and **no** source reference,
-context, recommendation, note, answer or conversation; an item about **another** lineage is not there at all — the board
-lists the rest in their order with the count of what the ferret can see, and the item, its versions, one version and its
-conversation answer **exactly as an id that was never raised** does: the same status, the same body (the id echoed back
-aside) and the same headers, on every one of those routes, so a ferret cannot tell an omitted Warden item from a number
-nobody used. The conversation is covered live, by explicit version and for an item that has left the board (read from its
-newest kept version). An item is the Warden's by its **shape** (`SOURCE_SHAPES` in `ferret-reads.ts`: one table, a test per
-row): the Asks port under source `daemon` (`ask:daemon:…`, `standing:daemon:…`), the raw grammar a **migrated v4 home**
-keeps byte for byte (`warden:…`, `warden-…`, `warden.…`, the hashed entry), or because a session the Warden started raised
-it. **A daemon-raised item whose shape the table does not list is the Warden's too** (fail closed), so a producer added
-later, or a v4 grammar nobody classified, is withheld until somebody decides otherwise. The daemon-raised shapes that are
-**not** the Warden's, and read as they always did, are another plugin's Asks source (`ask:<source>:…`, `standing:<source>:…`),
-a gate item and its follow-up (`gate:`, `gate-followup:`), a task's agenda (`card-agenda:`), and v4's `lanes:`,
-`handover:`, `budget:`, `prompt:` and `question:`. **Warden provenance is sticky**: an item counts as the Warden's when
-any item merged into it, or the item it was split from (to the end of the chain), is; a relative the store cannot produce
-counts as the Warden's. Its target is the ferret its entry names, else the board it stands on. A lineage that cannot be read
-is no lineage (the item is omitted). An item the Warden did not raise is unchanged for everyone, and the owner and a device
-read every item whole. A ferret's board `updatedAt` is the newest instant on the items it can read (an omitted item never
-moves it), or what an empty board answers when it can read none.
-**Declared residual:** ids are sequential and are not renumbered (references to them would break), so a ferret reading
-another lineage's board can see that an item number is missing (A1, A3) where a foreign Warden item was omitted; it can
-never see that item's source, target, words, cost or time.
-Declared limit: an item a session in the Warden's _descendants_ (not the investigator itself) raised is not recognised as
-the Warden's; the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the
-plugin), held equal to it by a committed test.
+authorization, not this rule). For a FERRET caller only, every Warden ask is read through one projection
+(`asks/daemon/lib/routes/visibility.ts`, used by every one of those routes), over the rows of `asks.sqlite`. An ask is on a
+ferret's board when it was raised by that ferret or is `about` it; anything else is **not there** for a ferret caller. An ask
+is the Warden's when its raiser is `warden` or it was raised by a ferret the Warden started. For a ferret in the target's
+lineage (`reach.mayTouch`) such an ask reads as three fixed sentences (subject, why, how to resolve — `FERRET_NOTICE_SENTENCES`),
+with its identity, kind and times, and **no** source reference, context, recommendation, note, answer or conversation; for every
+other ferret the ask, its versions, one version and its conversation answer **exactly as an id that was never raised** does:
+the same status, the same body (the id echoed back aside) and the same headers, so a ferret cannot tell an omitted Warden ask
+from a number nobody used. An ask the Warden did not raise is unchanged for everyone, and the owner and a device read every ask
+whole. A ferret's board `updatedAt` is the store's version of its board.
+**Declared residual:** ids are machine-wide and sequential, so a ferret reading its board can see that an ask number is missing
+(A1, A3) where another ferret's ask is not on it; it can never see that ask's source, target, words, cost or time.
+Declared limit: the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the plugin),
+held equal to it by a committed test.
+
+**Work search reads through the same projection.** `GET /v1/search` and the `search_work` tool pass the calling ferret to Asks' own
+search ([work-search.md](work-search.md)), which applies the visibility and the projection BEFORE it matches, counts, ranks or quotes
+a word: a ferret finds an ask only on a board it may read, reads a Warden notice it may know of as the three sentences (the
+investigator's words find nothing), and for every other Warden ask the answer, its count and its continuation are those of a word
+nobody wrote. The owner and a device read every ask whole. The related check offers a ferret only the asks it reads whole.
 
 **Updating the daemon is `fleet`.** Reading `GET /v1/daemon/update` is `use`; starting an update and
 changing automatic install are `configure`, and a governed device also gives a passkey step-up for that
@@ -403,6 +642,61 @@ see saved `svg` and `html` pictures it could not see as `media:` files. That is 
 `html` fence in the transcript already has: the ferret chose to publish it into the conversation. The store holds
 only these two text kinds; a future store of media would need this decision made again.
 
+<a id="media-bytes"></a>
+
+**The media byte route is `filesystem` _use_, and no new capability.** `GET /v1/ferrets/:ferretId/fs/media?name=<file>`
+serves one file of a ferret's MEDIA folder (`media:<file>` in an `fy-render` block) as raw bytes, in ranges, so a clip or
+a song over the JSON read's mebibyte can be played ([fy-render.md](fy-render.md) rule 11). It is the same read as
+`fs/file?scope=media` with a larger cap and a different body, so it asks the same question of the same grant:
+`operator`, `caller: 'any'`, `filesystem` _use_, `noStore`, audit skipped (a read records nothing, as the file read does
+not), `guard: 'secrets'`. A device whose `filesystem` use is denied is refused with the same `403` before any byte is
+read; there is nothing in this route a `fleet` or `terminal` grant could stand in for, and a new capability would only
+make one fact two switches. The review, one row per risk:
+
+| Risk                                            | What stops it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A device reads media of a ferret it may not see | The route resolves the ferret by the same `reach` the file browser uses: an agent credential reads its own ferret's folder and its helpers' (`agentMayReach`, `403 not_own_ferret` otherwise) and never inside the state home; a person (a paired device, the owner) reads the media of any ferret the daemon holds, exactly as it already reads that ferret's files. Per-ferret visibility is not a device grant here or anywhere else; the route claims nothing beyond the file browser's. |
+| A name that escapes the folder                  | The request names `name`, one bare file, never a path: a `/`, a `\`, a NUL, `.`, `..`, an empty or over-255-character name is `400 invalid_path` before any walk. The folder is chosen by the route from the ferret id (`mediaRoot`), never by the caller. Then the same pinned, no-follow descriptor walk as every file read: a link leaving the folder is `403 escapes_root`; an agent is refused a hard-linked file.                                                                      |
+| A file that is not media is served as a page    | The `Content-Type` is read from the extension out of a fixed table (`MEDIA_TYPES` in `core/ferrets/contract/media-bytes.ts`: the `fy-render` image, video, audio and pdf extensions) and nowhere else; any other extension, SVG and HTML included, is `415 unsupported_type` before a walk. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cross-Origin-Resource-Policy: same-origin`.                                  |
+| A secret inside a media file                    | The file is scanned as the JSON read scans it (the vault's read scope, text and bytes alike). It is refused whole to everyone — `403 holds_secret` — because a masked copy of binary bytes is not the file and would be shown as it; the JSON read masks for a person and refuses an agent. The vault opens after every gate, so a refused name never opens it, and one that cannot open serves nothing.                                                                                     |
+| A hidden or ignored file                        | The ignore gate, the protected-secrets denylist and the hard-link fence are the file read's, unchanged: `403 denied` or `403 ignored`, with the `rule` that refused it.                                                                                                                                                                                                                                                                                                                      |
+| A body no session can carry                     | A file over `MAX_MEDIA_BYTES` (32 MiB) is `413 too_large`; an answer is at most `MEDIA_CHUNK_BYTES` (4 MiB, an open or oversized range is clamped to it) and a larger file asked for with no `Range` is `413 range_required`. The session wire's own 32 MiB bound on a body (§14) is never reached.                                                                                                                                                                                          |
+| Bad `Range`                                     | RFC 9110 for one range: `206` with `Content-Range`; `416` with `Content-Range: bytes */<size>` for a start at or past the end, a zero suffix or any range of an empty file; a header it does not understand (another unit, several ranges, `last < first`) is ignored, as the RFC allows, and answered as no range.                                                                                                                                                                          |
+
+What it does NOT do, stated: it is not an HTTP URL a `<video>` can point at — a device has no bearer value to put in one
+(zero-trust) — so the app reads the pieces over its sealed session and plays a `blob:`; a file is loaded whole before it
+plays (a 32 MiB file is eight requests), and the first request scans the whole file once for vault values while the
+others read only their range ([a file is scanned once](#media-scan-once)). `GET` only; `HEAD` is not routed. The working tree keeps its mebibyte: only the
+media folder has this route.
+
+<a id="media-scan-once"></a>
+
+**A media file is scanned for vault values once, not once per piece.** The scan reads every byte, so doing it for each
+4 MiB range of a 32 MiB clip held the daemon's event loop for about 0.35 s and took about 280 MiB more memory,
+eight times over, and parallel requests multiplied the memory. The verdict (holds a value, or does not) is now kept in
+memory (`core/ferrets/daemon/lib/runtime/mounts/media-scan-cache.ts`, at most 64 files, least recently used out) under
+**both** halves of what it is a fact about:
+
+- **The file**: device, inode, size, mtime and ctime of the open descriptor the bytes come from. A rewrite in place, a
+  replacement or a longer file is a different key and is scanned again.
+- **The vault**: a keyed digest of every value the read would mask (`RedactionScope.fingerprint`: the stored secrets, the
+  contributed ones and the typed ones still held), made fresh for every daemon process and never leaving it. A value
+  stored, rotated, removed, typed or expired changes it, so every verdict made under the old set stops matching at once. A
+  redactor that cannot give one keeps nothing and scans every request, as before.
+
+A request that finds a verdict reads **only its range** (`PinnedTarget.read(maxBytes, window)` on the descriptor it just
+gated); one for a file nobody has judged reads and scans all of it, and requests that arrive meanwhile wait for that scan
+rather than reading the file beside it. **A range is never served from a file whose scan is unfinished, failed or
+refused**: a refused file is refused again for every range without being read, and a failed scan is retried by the next
+request, never assumed clean. The gates (ignore, denylist, fence, hard links, descriptor walk) still run on every request.
+
+**The key is checked again after the read.** The verdict's key is the descriptor's stat at open, but the range is read later
+(the vault opens in between, and a waiter sits through another request's whole scan), so a same-size write in that gap
+would otherwise be served from the old clean verdict. After the windowed read the route stats the **same descriptor**
+again (`PinnedTarget.restat`) and serves the bytes only if device, inode, size, mtime and ctime still equal the key; if
+not, the verdict is dropped, nothing is served (`409 changed`) and the next request scans the file as it is. ctime is set
+by the kernel and a write moves it, so this closes the gap down to one clock tick (the declared residue below).
+
 One consequence: agenda actions are gated by **who acts** (the human or a ferret), never by a capability.
 `POST /v1/agenda/clear-agents` is owner-only on that axis — an agent credential gets 403 — and has no grant.
 `GET /v1/agenda/open` (every conversation's open and parked items, [agenda.md](agenda.md#the-roll-up-every-conversation-and-a-count-that-is-the-list)) is the same: `operator`, `caller: 'person'`, no capability.
@@ -440,7 +734,7 @@ The prompt comes when the person presses something (a press is never quiet), and
 **The primary security layer is locality.** A remote caller can never turn a capability on. The passkey
 **unlock** is the **second layer**: a governed caller does nothing until its device unlocks the machine,
 and the unlock then stands in for the step-up over every `configure` and the `use` of `terminal`,
-`browser`, `pairing`, `secrets` and `sharing` — except minting a code, widening a device, sealing secrets for
+`browser`, `pairing`, `secrets`, `sharing` and `device` — except minting a code, widening a device, sealing secrets for
 another machine ([secrets.md](secrets.md#copying-secrets-to-another-machine)), or turning "what agents
 may control" back ON (terminals/browsers/files) from a remote device, which always want a passkey for
 that act ([design/zero-trust.md](design/zero-trust.md) B1). Turning one of those three OFF never asks
@@ -489,6 +783,14 @@ so it is worth saying out loud why it needs no exception to the permissive defau
   and everything is recoverable on the host), but the order matters and is stated here rather than
   discovered. Splitting revoke onto its own axis would fix the sequence by making revoking harder than
   granting, which is the trade this whole section refuses.
+
+## Adding a capability
+
+A capability is a name in `CAPABILITY_NAMES` (`packages/core/gate/contract/policy.ts`). Adding one is not finished until:
+
+1. **Stored records still read.** Any stored document that embeds a grant set reads it through `StoredCapabilityGrantsSchema`, never the closed `CapabilityGrantsSchema` directly, so the new name reads OFF for records written without it. No version check and no special case for the new name.
+2. **The snapshot grows.** Append the new full capability set to `RELEASED_CAPABILITY_SETS` in `packages/plugins/access/tests/unit/contract/stored-device-grants.test.ts`. Never edit an earlier entry: each is a file already on somebody's machine. That test parses a device record written with every earlier set.
+3. The rest of this document's list: the table of capabilities, the noun a refusal uses, the app mirror, and the order of questions below.
 
 ## Before you add capability seven: the coarse switch usually disables the remedy
 
@@ -601,6 +903,19 @@ read; a journal over 8 MiB, or a line or a file that will not read, repairs noth
 held less than everything is never widened by this. It can be turned on in the app (Settings › Devices) by a
 device that has Sharing and may manage devices, or at the machine with `fy device grant <device> sharing --use`.
 
+### Capability nine was added: `voice`
+
+`voice` is narrowable on its own and is on by default on both axes, like every other capability, so adding it loosens
+nothing. The engine's routes used to ride on `fleet`; they no longer do, so narrowing `fleet` does not stop a
+device installing the speech files, and narrowing `voice` does not give a device the fleet. `voice.configure` (Install,
+Remove) is a step-up act like every `configure`; `voice.use` (the read) is not. It is not a superset of anything: the
+engine decodes audio a caller hands the daemon's own code and reaches no files, secrets or terminals. The stream's one write is a
+message to a ferret, sent as the person's own through the ordinary send path, so **voice chat needs BOTH `voice.use` and
+`fleet.use`** (Talk to test needs `voice.use` alone). A phone's own voice mode asks the machine to tell the ferret it entered (`POST /v1/voice/entry`, a person's route) and is held to the same two: the route is gated on `voice.use` and the handler refuses without `fleet.use` (`403 fleet_not_granted`), so a device narrowed on either cannot trigger the owner-voiced message. It reads a body of at most 1 KiB (a larger one is a `413`), and a refused send is not retried for 10 s. The stream asks for `fleet.use` when a chat starts (refused with a
+sentence and a `4403` close otherwise) and again before every message, and writes the same `agent.prompted` audit record a typed
+send writes (the ferret as subject, never the words). Narrowing `voice` closes an open stream at once; narrowing the machine-wide
+`fleet` or one device's own `fleet` closes an active chat within that grant generation, releases its ferret claim, and sends `fleet_not_granted` with a `4403` close. Talk to test stays open with `voice.use` alone. The caller's governance re-reads the cached device standing before each decision and intersects it with the admission snapshot: it can only narrow. An unavailable or failed standing read closes the chat as well.
+
 Each instance above cites a command. **Verify a cited command exists before adding one**, and verify it a
 second way: `rg -n --fixed-strings "fy daemon adopt"`. Not `rg -r` — that is `--replace`, so
 `rg -rn "adopt" src` prints every hit with `adopt` rewritten to `n`, which reads as "the command is not
@@ -638,15 +953,54 @@ after the admission is not taken by that call or by work it spawns (a config wri
 returned is then held), even after a lock and an unlock. The admission instant and the proof's are wall-clock
 milliseconds, so a proof made in the very same millisecond as the admission, or after the system clock stepped back,
 is not told apart from an earlier one.
+
+### The unlock is per device
+
+**Owner ruling 2026-12-17** ("the 2-minute screen lock that blocks everything … it goes"): the machine unlock is a
+**setting on each paired device**, not a machine-wide wall. The device record carries `unlock` (does the machine ask this
+device to unlock?) and `form` (`phone` or `laptop`, what the minter said it is).
+
+- **The minter chooses the form, at mint** (`POST /v1/pair/code` takes `form`; none said is `laptop`). The machine
+  cannot tell a phone from a laptop, and what a redeeming device says about itself is untrusted, so the device's own
+  word is never read. A `phone` starts with `unlock: false`, a `laptop` with `unlock: true`.
+- **A record with no `unlock` reads as ON** (the safe reading of every record written before this), and no `form` reads
+  `laptop`.
+- **Gate asks per device.** Admission no longer reads `security.unlockOnOpen`: it asks the `step-up:device` witness
+  `unlockRequired(device)`, and Access answers from that device's own setting. **The machine-wide `unlockOnOpen` stays,
+  as the master switch above it** — the smaller honest change: off means nobody is asked (as before), on means each
+  device is asked unless its own setting is off. The one thing Gate keeps is the stricter reading of an **undetermined
+  policy**: with no `gate.yaml` in effect a device that has not unlocked is not served, whatever its own setting says.
+- **A device with its unlock off holds the step-up the unlock stood in for** (the ordinary acts are served), exactly as on
+  a machine with the unlock off (G79). Its **lasting acts and the acts that add access still ask a fresh passkey**: the
+  unlock being off never makes one of them easier.
+- **Turning a device's unlock OFF is a loosening** — `PATCH /v1/pair/devices/:deviceId/unlock` (`pairing.use`, a
+  narrowing at the boundary) with `{ unlock?, form? }`. Naming a `form` alone takes that form's starting unlock, so
+  laptop → phone is the same loosening. **The owner at the machine may do it for any device. A governed device may
+  loosen only ITSELF, and only with a passkey proved for `widen-device`** (claimed once, right before the write);
+  another device's unlock is refused (`403 grant_forbidden`) even with a fresh passkey. A lost phone is revoked, from
+  another device. **Turning it ON is free** for any governed caller, as every narrowing is. Audited as `grants.changed`
+  (scope `device-unlock`).
+- **The screens and the flag.** Add a device asks **"Phone or laptop?"** before it mints (prefilled from the minting
+  browser's own kind, only a prefill: the answer sent is the person's) with one sentence for each; `fy pair --phone|--laptop`
+  says it at a terminal (default `--laptop`). Each **paired-device row** in Settings › Devices carries that device's unlock
+  switch, and turning it off asks for the passkey (the carrier raises it on `widen-step-up-required` and sends the change
+  again). A row the caller could not loosen (another device, seen remotely) is dead and says it is done at the machine or on
+  that device — nothing is drawn that would only fail on press. **The machine-wide `unlockOnOpen` switch is no longer drawn** in
+  Settings › Security (it stays as the master in `gate.yaml` and `fy`, above); the app's **unlock banner** is the machine
+  locking THIS device, so it appears only where the unlock is on — a part of a page that wants one confirmation takes the
+  separate `confirm` place in the banner queue instead. A device's own passkey still has to exist before it can loosen itself.
+
 **While a device is unlocked, its step-up is held** for every act below — the unlock IS the step-up — unless
-the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. A machine
-with the unlock turned off asks per act for every `configure` only: a plain `use` (a read included) asks a passkey
-only when the owner turned `stepUpOnActions` on, so a machine with BOTH switches off never greets a person with a
-passkey prompt for opening a page.
+the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. **Turning the unlock
+off is not "a passkey on every act"** (owner ruling 2026-12-17: the blanket machine unlock is going to phones, and a
+laptop that opts out must not start asking for everything): `asksStepUpPerAction` is `stepUpOnActions` and nothing
+else, so with the unlock off and `stepUpOnActions` off the step-up is held for the ordinary acts, a `configure`
+included, and a plain `use` asks a passkey only when `stepUpOnActions` is on. The **lasting acts** below ask
+a passkey whatever either switch says, so what the unlock no longer guards is still guarded.
 **The trade-off, stated plainly:** with `unlockOnOpen` AND `stepUpOnActions` both off, a paired remote device uses
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
-off). A `configure` still asks, and so do the acts that add access (minting a code, widening a device, agent control).
+off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
@@ -658,17 +1012,20 @@ fresh proof for any act**: it opens the machine and holds the step-up for ordina
 pairing code, widening a device, agent control, a daemon update and an install each ask for a passkey even
 right after an unlock. **A fresh proof is stamped with the act it was proved for** (the app names the act when
 it asks for the passkey), and a claim for one act takes only a proof stamped for that act, so a leftover proof
-for another act (loosening a configuration file, say) never buys an install. The proof is claimed atomically
+for another act (loosening a configuration file, say) never buys an install. **The same holds the other way: a claim that names no act takes only a proof stamped for none**, so a proof stamped for `register-worker` (or any named act) never confirms an act that asks for "a passkey" without naming one; every route that demands an act claims it by name. The proof is claimed atomically
 at admission, so one passkey buys one install. At the machine, nothing is asked — **except saving a 2FA seed**
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
-(act `allow-profile-targets`, secrev-1334 M2): those five are asked of EVERY caller, the admin token on loopback
-included, and each proof is bound to the one staged thing it commits (`subject`: the staged save `st_…`, the staged
-selection `tps_…`, the staged rule `srs_…`, or the staged paste change `prs_…`, which only the device it is bound to
-gets a challenge for; never another's), opens no step-up window, and is never the fresh proof another act takes; a
+(act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
+2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
+`approve-account-default`, owner ruling 2026-12-17): those seven are asked of EVERY caller, the admin token on loopback
+included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
+selection `tps_…`, the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
+gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
+default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
-[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). A standing rule's
+[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
 and the daemon keeps the assertion, claimed only through `ClaimStoredProof`, never as a fresh proof. Its options
 answer only the paired device the stage waits on; any other caller, or a stage that is not waiting, gets
@@ -677,6 +1034,28 @@ confirming a selection demand `terminal.configure` (plus `browser.use` for a pag
 `secrets.configure` for a paste into the store), while reading plans, dropping a stage and revoking only narrow and
 demand `terminal.use`; revoking never asks for a passkey. Every one that answers a plan or a stage's summary also
 needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner's accounts.
+
+**The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
+[ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
+never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
+for an account** (`approve-account-default`, bound to that one line; `PUT /v1/accounts/defaults` claims it before it
+writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
+which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
+`accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
+passkey from a device; removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating
+from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), **moving a ferret to
+another machine** (`relocate-ferret`, lead ruling 2026-12-18 on #3667: a cross-machine act whose own contract wants a
+passkey on each machine; Relocate's target `POST /v1/relocate/offers` and source `POST /v1/relocate/:ferretId/preflight`
+claim it before the move opens on that machine, so a governed device proves it once per machine, whatever the unlock and
+strength settings say; the source's `POST /v1/relocate/:ferretId/export` spends a one-use authorization its own preview minted
+(bound to that device, ferret and the target's signed offer, which the preview verifies) or proves a fresh proof, so it cannot skip the passkey; all three name the act in
+their capability demand, so the first challenge asks it; the machine's own owner is asked nothing, as for a catalog install), and
+the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
+list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
+`asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
+`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+local caller**: the `catalog-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
+the machine installs from a file, or moves a ferret, without one.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
@@ -717,6 +1096,22 @@ compatibility**. [design/zero-trust.md](design/zero-trust.md) B owns the ceremon
 step-up window, which origin a passkey belongs to); this section owns what the grant layer does with it.
 When a per-act step-up is asked for, its window is the `stepUpWindowMinutes` security setting (0–60, default
 15); at `0` a step-up admits exactly one act and the boundary spends it. An unlock is never spent.
+
+**A spent step-up still confirms the act it admitted.** The spend ends the WINDOW (the next call needs another step-up);
+it does not take the passkey proof away from the call it was spent on. A call admitted on a step-up the machine then
+spent (`stepUpOnActions` with a window of `0`) still claims, once, the fresh proof that already existed when it was
+admitted (`claimFreshStepUp`, told by Gate that its own admission spent the step-up) — never one proved after the
+admission, one for another act, or one on a copy of the app with no live session. Without that, a `0`-minute machine
+could never complete an act that claims its own proof. A route that names the passkey's act (`CapabilityDemand.act`, the
+first refusal's `demand.act`: an import's `loosen-config`) gets the proof stamped for that act on the FIRST ask, and
+claims exactly that proof; a passkey proved for any other act, or for none, never confirms it.
+
+Staged login adds and environment edits that carry a secret reference also bind `loosen-config` to their immutable
+staged id (`demand.subject`, carried into the passkey options and challenge). Runtimes credential changes through
+the Logins port bind their own staged proposal id. A matching act without that subject, or with another subject,
+cannot apply them. Import and clone confirmations remain unbound. If admission first asks for the act before the
+handler can resolve its staged subject, the app permits one further confirmation for that newly named subject of
+the same act; repeated refusals and changes to the act stop the retry.
 
 **What needs one** — which an unlock satisfies by default. A **governed** caller needs a current step-up for:
 
@@ -779,6 +1174,42 @@ request schemas are empty objects. That is a real weakening and it is stated rat
 - The remote risk in a sign-in is still **account substitution**, not disclosure: a caller who can start one
   and forward its code can bind this fleet to a provider account THEY control. That is a change to how the
   host behaves, so it sits on `fleet.configure` and the step-up is what stands in front of it.
+
+## Test builds ask no passkey
+
+A **test build** is one of exactly two things: a **try instance** (`scripts/local/try/`, one per pull request) or the
+owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
+the passkey was blocking testing). Both are compiled with a build-time fact,
+`TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
+variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
+needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and an app connected to it shows "TEST INSTANCE · PREVIEW · no passkey".
+A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
+deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure
+act**, so no passkey ceremony is ever asked (the test machine has none to give). Gate's step-up witness
+(`FailClosedStepUps.skipsPasskey`) is the one place it lives.
+
+**The app learns it PER MACHINE, from the daemon, never from its own build** (owner decision, 2026-12-12). The hosted apps (`ferretry-v5.pages.dev`,
+the try apps) are one bundle for every machine, and a real 5.0 release candidate pairs to the same app as the owner's try-build preview, so no app
+build sets the switch (`scripts/validate/try-instance.sh` fails if one does). A test daemon says `testInstance: "try" | "preview"` on
+`GET /v1/health` (`HealthSchema`, with `tryInstance` for the pull request); the shell reads it per daemon (`ShellRuntime.testInstanceOf`) and hands it
+to Access as `skipsPasskey(daemon)`. The app's passkey prompt, its "Add a passkey / Not now" screen after pairing, the onboarding Passkey step, the
+"no passkey yet" line and the red banner are all quiet or drawn for THAT machine alone, so a real daemon beside a test one in the same app still
+gets its unlock prompt on `401 unlock_required`, its step-up prompt and its passkey enrolment. Until a machine's health is read it counts as
+**not** a test instance, so an unread machine asks as a real one does.
+**A challenge the daemon actually sends always raises the prompt** (`401 unlock_required`, `403 step_up_required`), whatever the app has kept
+about the machine: the test reading only hides what the app OFFERS on its own (the onboarding step, the nudge, the pair offer) and shows the
+banner. The kept reading is also scoped to the identity (the pinned fingerprint) it was learned for, so a different daemon never inherits it,
+and a failed health read keeps it only until a valid answer replaces it. **This waives nothing**: a daemon that claims to be a test instance can only
+stop THIS app from asking ITS OWN passkey, and the daemon alone enforces its own gate, so a lying daemon already controlled what it
+waived.
+
+What does **not** change: grants still narrow exactly as before (a `--limited` device stays limited, a daemon-wide grant that is off
+still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
+predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
+a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
+ceremony; the app starts none. Every act that would have asked a passkey and was admitted without one leaves a
+`step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
+build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
 
 ## Who may change the security settings
 
@@ -903,8 +1334,11 @@ through one shared parse, `ReadCapabilityGrantsSchema`. The device screen theref
 directions, and never shows access that was not granted. The daemon itself stays closed on what it enforces
 from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.ts`.
 
+**A stored grant set missing a capability reads it as OFF** (`StoredCapabilityGrantsSchema`, see [Per-device grants](#per-device-grants)), so a new capability never makes an older record unreadable.
+
 - **A newly paired device holds every capability** (`FULL_DEVICE_GRANTS`, owner decision 2026-10-14), behind
-  the unlock: it can do nothing until it unlocks, and then anything the daemon-wide document allows.
+  the unlock where its own setting asks for one (a laptop; a phone's is off, [per device](#the-unlock-is-per-device)):
+  it can do nothing until it unlocks, and then anything the daemon-wide document allows.
 - **A `fy pair --limited` code** gives the device that redeems it `fleet.use` only (`LIMITED_DEVICE_GRANTS`):
   it can read the fleet and work with sessions (send, stop, resume, rename, signal, pin), and every other axis starts off until somebody widens it — so it cannot start, fork, move, hand over, revoke or restart a ferret (`fleet.configure`, [above](#the-ferret-writes-are-fleet-c58-sec3)).
   A full code minted from another device is refused unless that device holds every capability itself, so no
@@ -923,16 +1357,41 @@ from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.t
   field and reads as the default — `fleet.use` only — which is a narrowing and therefore safe. Every write
   carries the field. A record whose `grants` is malformed fails the document closed, as every other
   malformed field does.
-- **A record written before a capability existed reads that capability as OFF, and is written back.**
+- **A record written before a capability existed reads that capability as OFF.**
   Adding a capability makes every stored `grants` one key short of the closed set, and refusing the document
-  would stop a daemon with a paired device from starting at all. So `StatePairingRepository.open` fills each
-  capability a record lacks with `{ use: false, configure: false }` (a narrowing, never a widening, whichever
-  capability it is) and writes the document back once, whole. The `upgrade-grants` unit test keeps a
-  committed `devices.json` exactly as v4.172.x wrote it (seven capabilities) and strips each capability this
-  build knows from a full record in turn, so a capability added without thought for old records fails there.
-  **Devices paired before `sharing` existed therefore start with Sharing OFF**, except the one boot repair for a
-  device that held every other capability (see "Capability eight was added"). Any other device: in the app by a
-  device that has Sharing and may manage devices, or at the machine with `fy device grant <device> sharing --use`.
+  would stop a daemon with a paired device from starting at all (it did, when `voice` was added: Access refused
+  to start and the browser was told the machine no longer accepted it). So the stored record's `grants` is read
+  through `StoredCapabilityGrantsSchema` (`packages/core/gate/contract/grants.ts`), which fills each capability the
+  file lacks with `{ use: false, configure: false }` — a narrowing, never a widening, whichever capability it is.
+  A key the build does not know (a `__proto__` own key from `JSON.parse` included, which zod alone would silently strip), or a malformed grant, is still refused (the file fails closed). The file is not
+  rewritten at boot; the next ordinary write carries the full set. The `stored-device-grants` unit test parses a
+  record written with every earlier capability set (`RELEASED_CAPABILITY_SETS`), and a real-daemon test boots on one,
+  so a capability added without thought for old records fails there.
+  **Devices paired before `sharing` existed therefore start with Sharing OFF**, and likewise `voice`. Turn one on in
+  the app by a device that has it and may manage devices, or at the machine with
+  `fy device grant <device> sharing --use`.
+
+### Capability ten was added: `device`
+
+`device` is the phone-screen capability for workers' phones: **use** views and drives a phone screen, **configure** manages the
+phones a worker offers. It is narrowable on its own, on by default daemon-wide like every other capability (so adding it
+loosens nothing), on for a full device and **off for a `fy pair --limited` device** (`LIMITED_DEVICE_GRANTS` keeps
+`fleet.use` only). `device.use` is in `STEP_UP_USE_CAPABILITIES`: it is behind the passkey unlock like `terminal` and
+`browser`, because a phone holds signed-in apps.
+
+Across versions it fails closed both ways:
+
+- **An older daemon, a newer file or client.** A stored device record with a `device` key that the older build does not
+  know is **refused** (the document fails closed; the daemon keeps the last good file) and `gate.yaml` with a
+  `device` key is refused as a misspelling. A newer client reading an older daemon's wire answer reads `device` as OFF.
+- **A newer daemon, an older file or client.** A stored record or wire answer with no `device` key reads `device` as OFF
+  (a narrowing). An older client reading a newer answer drops the key it does not know.
+
+This piece adds the grant only; the phone-screen routes that use it are a later piece.
+
+**A device paired before `device` existed reads `device` OFF, so it cannot mint a FULL pairing code until the owner grants
+it `device`.** A device only passes on what it holds (the same happened when `voice` arrived). The owner turns it on in
+the app (Settings › Devices) or at the machine with `fy device grant <device> device --use --configure`.
 
 ### Changing a device's grants
 
@@ -995,6 +1454,8 @@ Permissive **defaults** settle what an operator's _silence_ meant. They say noth
 same provenance treatment every other value gets, because a person reading a permission report is
 usually asking which of these they chose and which something chose for them.
 
+Verification refusals are also recorded in the grant journal as `passkey.verification-refused=not-verified`, attributed to the proved device. A browser ceremony that ends before submission reports only a fixed ceremony and failure classification through `POST /v1/passkeys/failure`; the journal labels it `passkey.browser-failed`. The report confers no proof or unlock, and carries no exception text, credential id, challenge or signed bytes.
+
 ## Finding out without reading this document
 
 Every refusal names a command that fixes it. That is the point of the layer, not a nicety — a person
@@ -1043,6 +1504,14 @@ command says so at the moment somebody might be tempted to do that instead.
 
 ## Declared GAPs
 
+- **The first request for a media file still scans all of it in one block.** The scan is synchronous, so a 32 MiB clip
+  holds the daemon's event loop for about 0.35 s once, and about 280 MiB more memory while it does, then never again until
+  the file or the vault changes ([a file is scanned once](#media-scan-once)). It is not yet cut into pieces that yield the
+  loop between them. A verdict is keyed on the file's device, inode, size, mtime and ctime, so a rewrite inside one clock
+  tick of the open `fstat` (or of the re-check after the read) that keeps the size and mtime is not seen; a file that changes between two pieces is
+  read as it is each time, and the app checks the pieces add up to the size the JSON read named.
+- **A file plays only once it has all arrived.** The app joins the pieces into one `blob:`; there is no
+  progressive play, and a 32 MiB file over a slow relay is a wait with a quiet placeholder.
 - **An SSH tunnel to the daemon port is a governed caller**, like any browser: it is a loopback peer, and a
   loopback peer proves nothing about the owner. Only the admin token does.
 - **The host's command line is ungoverned, so an unattended, unlocked host is unprotected.** Anybody at that
@@ -1071,6 +1540,71 @@ command says so at the moment somebody might be tempted to do that instead.
   a project may create a directory, initialise Git or clone a repository at an arbitrary absolute host
   path. Like the real host-changing routes governed by `fleet.configure` and `warden.configure`, this
   remains permissive by default and does not govern the host's own command line.
+- **Project folders can be anywhere on the disk, and a place outside the owner's home is `filesystem.configure`.**
+  The home fence is gone (owner decision, &F6061): a project, the folder picker and the repository scan are judged by a
+  skip list on the REAL path instead (other users' homes, `/proc` `/sys` `/dev` `/run`, the nix store, private folders,
+  another disk), not by "is it under the home". Reading below the home stays `filesystem.use`. Reading ANY place
+  outside it — `GET /v1/projects/folders?path=/…`, `GET /v1/projects/:id/repos` and the three file-index routes
+  below, when the project folder (as registered, or where a link makes it really resolve) is outside the home — also
+  asks `filesystem.configure`, so a use-only or `--limited` device cannot map the disk, and a remote device needs
+  the passkey step-up that registering a project already needs. The decision is made once per request, and admission
+  comes before any listing, scan or file-index cache access (for a spelling inside the home the canonical path is
+  resolved first, to ask where the folder really is; that reads nothing of it). What a refused caller gets differs by
+  route: the folder picker and the three file-index routes answer the gate's `403`; the repository scan answers `200`
+  with the project's **saved** repositories and `truncated: true` and scans nothing (only the gate's own `403` becomes
+  that answer). The owner's `fy` with the admin token over loopback is ungoverned, as everywhere; a call the daemon
+  cannot decide is refused (`503 folder_gate_unavailable`), never read on a guess.
+- **The project file index (`GET /v1/projects/:id/files`, `…/files/status`, `POST …/files/rescan`) is
+  `filesystem.use`**, at the `operator` minimum, `caller: person`, `noStore`, audit skipped (a read of file NAMES;
+  the rescan rebuilds an in-memory list and writes nothing on the host). It returns names, never content, and drops
+  secret-looking names. What it means, what it caps and what it cannot promise is [project-index.md](project-index.md).
+  Declared here: **a use-only device reads file NAMES across a project registered at or below the home**, so registering
+  the home folder itself widens what every such device sees; the app warns before it is registered, and
+  `filesystem.configure` (which registering already needs) is the only gate on that choice. Registering `/` or `/home`
+  does **not** widen it: those are outside the home, so the three file routes refuse a use-only device with the
+  outside-home gate's `403` (the file routes never answer a partial index for a refused caller).
+- **The repository worktree list (`GET /v1/worktrees/repo`) declares `filesystem.use`**, at the `operator` minimum,
+  `caller: any`, `noStore`, audit skipped. Only a proved paired device gets the passkey-free projection: reachable
+  checkouts inside registered project roots that are themselves inside the owner's home, by real path as well as name.
+  The project folder and common directory must also lie inside those roots. Registering `/` or `/home` does not authorize
+  use-level disk mapping. An unavailable path or registry proves nothing; an unresolved registered root excludes only
+  that root, leaving healthy projects readable. All three selectors (`?project=<id>`,
+  `?moveProject=<id>&commonDir=`, `?commonDir=`) obey the same scope; the project forms resolve the registry before reaching
+  the disk. Unknown projects are `422`; missing or conflicting selectors are `400`.
+  Outside or unreachable rows are omitted BEFORE inspection, occupancy and counts, including their branch/head facts;
+  `total` and `truncated` describe only authorized rows. The projection supplies no move offers (those probe and expose
+  destination paths), never reconciles an interrupted move and never writes the registry or repairs Git metadata.
+  Tracked, non-main scoped checkouts retain the app's Move control. Pressing it explicitly requests this repository's
+  `full=1` view through the existing passkey flow before showing the daemon's reviewed destination; applying the move
+  remains a separate configure POST. A refusal leaves the scoped rows visible.
+  **A full listing (`full=1`), a repository outside this scope, or any credential other than a paired device requires
+  `filesystem.configure`**. A governed caller must atomically claim a live step-up before any external read; two admitted
+  requests cannot reuse a single zero-window proof. Remote admin credentials have no device proof and remain refused.
+  An ordinary paired-device read of a project INSIDE that scope stays on the safe projection without being prompted and
+  never spends a held proof, even when the device holds configure and a live step-up; requesting the full view requires
+  explicit `full=1`. A plain read of a project registered OUTSIDE the scope (its folder or recorded common directory is
+  not under a registered root within the owner's home, or does not resolve) is an external read: it asks
+  `filesystem.configure` and, when a live step-up is held, claims that proof, exactly as it did before and as `full=1` does.
+  A full project GET **can write**: it reconciles durable move intents, updates the registry and may run `git worktree repair`,
+  then supplies move offers. Full output can retain unreachable rows with Git's facts and `live.undetermined`.
+  Refusal wording describes the full/external read and recovery; missing governance is `503 repo_list_gate_unavailable`.
+  All existing pinned-directory, repository-membership, symlink and redirected-`commondir` defenses still apply. Git proves
+  the common directory before listing; each included checkout proves membership before inspection. The request scope
+  is checked before opening each checkout's `.git` or pointed-to metadata directory, before Git starts, and again on
+  reinspection; the host's broader filesystem roots do not substitute for that check. At most 500 rows.
+  The owner's `fy` with its admin token over loopback is ungoverned and retains the full list and recovery. Every worktree
+  WRITE (`POST /v1/worktrees`, `…/adopt`, `…/move`, `…/remove`) stays `filesystem.configure`.
+- **Tidy worktree verdicts (`GET /v1/tidy/worktrees/:project`) also ask `filesystem.configure`** because they expose
+  the repository worktree list above, including paths outside the project folder. The read changes no registry or
+  checkout and fetches no Git refs. `POST …/remove` and `POST …/clean-merged` are `filesystem.configure`, operator,
+  any caller, no-store, audited as `worktree.removed`. Both take `worktrees: [{ path, identity }]`, re-read each branch's PR
+  through Pulls and repeat the local safety check. Only positive merged evidence with an exact local/merged head
+  match can authorize the existing managed/adopted removal service; no discard or unpushed override is passed.
+  The reviewed registry row, full branch ref, checkout device/inode and head must still match inside the lifecycle.
+  Only Tidy receives the narrow removal port; it requires head and identity and accepts no loss controls. The final
+  pinned check also requires the attached branch and no ignored/untracked files. Branch deletion compares the proved
+  head atomically, retaining a ref that advanced. None, unknown and failed reads keep the worktree. Main, detached
+  and unadopted checkouts are always kept. K1's final pathname-swap race remains deferred; this adds no kernel operation.
 - ~~The audit journal has no read surface.~~ **Closed.** `GET /v1/grants/audit` and
   `fy daemon config history` (alias `log`) read the tail of `state/grant-audit.jsonl`. The read is
   `admin` scope rather than the grant read’s `warden`, because it names DEVICES; it is bounded to a
@@ -1125,6 +1659,22 @@ command says so at the moment somebody might be tempted to do that instead.
   seven section); a device paired before B5 reads as the default, `fleet.use` only, so it lost that access
   on upgrade and must be widened deliberately.
 
+- **An MCP App's tool call needs `fleet.use`, and then asks the ferret's own permission layer; the consent sheet is not a grant.**
+  The Ferretry harness's `POST /v1/ferrets/:ferretId/apps/:sha256/call` ([ferretry-harness.md](ferretry-harness.md#mcp-apps)) is
+  `fleet.use`, a person's call, and needs an unlock from a governed device. The "Allow this tool" sheet is drawn by the page and
+  is only a convenience. **Closed:** the agent now turns every app `tools/call` into its own `session/request_permission`,
+  on the ferret that showed the app, so a device posting the route directly (**including one paired with `fy pair --limited`**)
+  no longer goes around the ferret's permission mode, and the ask is recorded like any other tool's ask (under `ask` a person sees it, and so does the Warden's view of a held ferret; under `allow-once` it is only the automatic "chose" line in the transcript). **What is left, exactly:**
+  the answer is the ferret's own mode's. A ferret on `ask` shows its person the ask and nothing runs without their allow; a
+  ferret on `allow-once` (the free mode's default) allows it at once, as it allows its own tools, so on such a ferret **`fleet.use`
+  on a device still means it can run every app-visible tool of the MCP servers that ferret has connected**, with the person's
+  attention only where the ferret's mode puts it. **An ask ends with its request:** the daemon waits 120 s for the whole call, and the
+  agent ends its ask 35 s early (the 30 s call's own time and a 5 s margin kept back), so a question left unanswered is refused,
+  never allowed late, and a tool the app was told had failed never runs. **One app ask is held at a time:** while one is held, a
+  second concurrent app call is refused, the same way the runner refuses a second held question of any kind. The call is bound to the server that served the app, and it is recorded
+  (`ferretry-harness.app-called`, the ferret and the tool name). The tool's `app` visibility is checked only by the agent: the daemon
+  has no tool list.
+
 ## Installing from a catalog file
 
 Catalog installs use the same split as the session MCP add below: `filesystem` governs a write into a
@@ -1144,13 +1694,15 @@ Actions › Add MCP server… writes in one of two places, and each is governed 
 already owns that place. A route declares exactly one capability, so each scope has its own route
 (`packages/daemon/src/lib/runtime/mounts/session-mcp.ts`):
 
-| Route                                            | Capability             | What it does                                                           |
-| ------------------------------------------------ | ---------------------- | ---------------------------------------------------------------------- |
-| `GET /v1/ferrets/:ferretId/mcp`                  | `filesystem.use`       | lists the project `.mcp.json`'s servers, or why there is none          |
-| `POST /v1/ferrets/:ferretId/mcp/project/preview` | `filesystem.use`       | the diff a project add would make, and the file's etag; writes nothing |
-| `POST /v1/ferrets/:ferretId/mcp/project`         | `filesystem.configure` | writes the previewed change into the repository's `.mcp.json`          |
-| `POST /v1/ferrets/:ferretId/mcp/login/preview`   | `fleet.use`            | the runtime, profile and ferret count a login add would reach          |
-| `POST /v1/ferrets/:ferretId/mcp/login`           | `fleet.configure`      | adds an MCP component and appends it to the runtime's profile          |
+| Route                                                    | Capability             | What it does                                                                                                                                                                                                                                         |
+| -------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/ferrets/:ferretId/mcp`                          | `filesystem.use`       | lists the project `.mcp.json`'s servers, or why there is none                                                                                                                                                                                        |
+| `POST /v1/ferrets/:ferretId/mcp/project/preview`         | `filesystem.use`       | the diff a project add would make, and the file's etag; writes nothing                                                                                                                                                                               |
+| `POST /v1/ferrets/:ferretId/mcp/project`                 | `filesystem.configure` | writes the previewed change into the repository's `.mcp.json`                                                                                                                                                                                        |
+| `POST /v1/ferrets/:ferretId/mcp/servers/approve/preview` | `filesystem.use`       | the exact command or address a project `.mcp.json` server would run, its `headersHelper` command and the VALUES of loader variables (variable names only otherwise), with a digest of the whole entry; an ambiguous entry is refused; writes nothing |
+| `POST /v1/ferrets/:ferretId/mcp/servers/approve`         | `filesystem.configure` | approves that ONE server: its name into `enabledMcpjsonServers` of the project's `.claude/settings.local.json`; a person's act, refused when `.mcp.json` no longer matches the preview's digest                                                      |
+| `POST /v1/ferrets/:ferretId/mcp/login/preview`           | `fleet.use`            | the runtime, profile and ferret count a login add would reach                                                                                                                                                                                        |
+| `POST /v1/ferrets/:ferretId/mcp/login`                   | `fleet.configure`      | adds an MCP component and appends it to the runtime's profile                                                                                                                                                                                        |
 
 - **`filesystem.configure` now also gates a project `.mcp.json` write.** It is a write into the
   person's repository, so it lands only at the root of a folder the daemon already knows — a
@@ -1165,3 +1717,15 @@ already owns that place. A route declares exactly one capability, so each scope 
   naming the session and the server, never its command, address or environment. The previews are not.
 - No secret value crosses either route: a project file may reference `${NAME}`, a login may reference
   `${secret:NAME}`, and a value that looks like a raw key is refused by both ends.
+
+## Owner device time-zone report
+
+`POST /v1/usage/time-zone` is a person-only `fleet.use` route. The normal device grant and machine unlock apply;
+there is no configure gate or extra passkey act. The handler also requires the kernel-stamped `device` principal,
+so a member, connector, ferret or host/admin API call cannot claim an owner device’s location. Its strictly parsed
+body contains only an IANA `timeZone`, kept in Usage's own runtime state (`state/usage/reminder-zone.json`): the route
+holds no config writer, so it never writes `usage.yaml` and can never be a background path to removing a budget key
+through Gate's loosening hold. The app reports only on foreground use (page visible and focused, or an input), never on a
+reconnect, from its background client, so a locked machine never prompts merely to save a reminder fact and an idle
+device does not move the prompt. A limited (`fleet.use`-only) device may report: only the prompt time moves. No
+budget reads this fact; the budget's separate `timeZone` keeps its loosening hold for every set, change or removal.

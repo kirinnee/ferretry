@@ -97,16 +97,16 @@ describe('how long one call may wait', () => {
     return timeouts[0];
   };
 
-  it('is 60 s unless the call asks for more, and a call may ask for up to 10 minutes', async () => {
+  it('is 60 s unless the call asks for more, and a call may ask for up to 30 minutes', async () => {
     expect(await spy({})).toBe(60_000);
     expect(await spy({ timeoutMs: 5_000 })).toBe(5_000);
     expect(await spy({ timeoutMs: 5_000 }, 330_000)).toBe(330_000);
-    expect(await spy({}, 600_000)).toBe(600_000);
+    expect(await spy({}, 1_800_000)).toBe(1_800_000);
   });
 
-  it('an ask outside 1 s .. 10 min is ignored', async () => {
+  it('an ask outside 1 s .. 30 min is ignored', async () => {
     expect(await spy({}, 999)).toBe(60_000);
-    expect(await spy({}, 600_001)).toBe(60_000);
+    expect(await spy({}, 1_800_001)).toBe(60_000);
     expect(await spy({ timeoutMs: 7_000 }, Number.NaN)).toBe(7_000);
   });
 });

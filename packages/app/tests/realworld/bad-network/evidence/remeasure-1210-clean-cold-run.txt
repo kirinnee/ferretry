@@ -1,0 +1,8 @@
+2026-12-10T04:41:50.285Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/2b2315e6-d1e3-47be-940d-1625f990af7b/scratchpad/bn/clean
+2026-12-10T04:41:50.286Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 30.8)
+2026-12-10T04:42:18.182Z [clean] openCurrent run 1: drop log []
+2026-12-10T04:42:18.187Z [clean] openCurrent run 1: 926 ms
+2026-12-10T04:42:18.187Z [clean] openCurrent took 21 s
+2026-12-10T04:42:18.312Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 2 TCP sockets owned, 0 with a non-loopback peer
+2026-12-10T04:42:18.315Z done
+2026-12-10T04:42:18.315Z peak RSS of the rig process (the sandbox daemon is in it): 0 MB

@@ -3,6 +3,7 @@
  * before it removes one, and a removal FAILS CLOSED when nothing can answer. The provider here stands where Runtimes
  * stands (the key and the hook are the real ones); Runtimes' own answer is tested with Runtimes.
  */
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { describe, expect, test } from 'bun:test';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
@@ -34,7 +35,7 @@ function provider(users: LoginUsers) {
 async function removal(users: LoginUsers | undefined) {
   const host = await testHost({
     plugins: users === undefined ? [daemon] : [daemon, provider(users)],
-    fakes: { vault: emptyVault() },
+    fakes: { gate: new FakeGate(), vault: emptyVault() },
     config: files,
   });
   const staged = await host.request('POST', '/v1/logins/changes', { body: { kind: 'login.remove', id: 'work' } });
@@ -100,7 +101,7 @@ describe('the logins list names the runtimes that use each login', () => {
   async function listed(users: LoginUsers | undefined) {
     const host = await testHost({
       plugins: users === undefined ? [daemon] : [daemon, provider(users)],
-      fakes: { vault: emptyVault() },
+      fakes: { gate: new FakeGate(), vault: emptyVault() },
       config: files,
     });
     try {
@@ -120,6 +121,27 @@ describe('the logins list names the runtimes that use each login', () => {
   test('an asynchronous answer is read too', async () => {
     const logins = await listed({ of: async () => ['claude-a'] });
     expect(logins.find(login => login.id === 'work')?.usedBy).toEqual(['claude-a']);
+  });
+
+  test('a login only a derived runtime launches on lists it, while a removal still asks only the files', async () => {
+    // Runtimes derives a runtime for every ready login with no file of its own: `listed` is what `runtime ls` shows.
+    const users: LoginUsers = {
+      of: () => [],
+      listed: async handed => Object.fromEntries(handed.map(login => [login.id, login.id === 'work' ? ['work'] : []])),
+    };
+    const logins = await listed(users);
+    expect(logins.find(login => login.id === 'work')?.usedBy).toEqual(['work']);
+    // A login nothing derives a runtime for still says so.
+    expect((await listed({ ...users, listed: async () => ({}) })).find(login => login.id === 'work')?.usedBy).toEqual(
+      [],
+    );
+    // The derived runtime is not a file: it never blocks the login's removal.
+    const { host, staged } = await removal(users);
+    try {
+      expect(staged.status).toBe(200);
+    } finally {
+      await host.stop();
+    }
   });
 
   test('with no provider, or one that throws, the list still reads and names none', async () => {

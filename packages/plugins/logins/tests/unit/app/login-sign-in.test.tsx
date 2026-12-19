@@ -59,6 +59,11 @@ const wait = async (ms: number): Promise<void> => {
     await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
 };
 
+/** Waits for what an answer draws, up to a bound that only a hung screen reaches: the condition is the event, not the time. */
+const until = async (reached: () => boolean): Promise<void> => {
+  for (let slice = 0; slice < 300 && !reached(); slice += 1) await wait(10);
+};
+
 const settle = async (): Promise<void> => {
   await wait(30);
 };
@@ -98,7 +103,22 @@ interface OpenProps {
 const open = async (routes: Record<string, unknown>, props: OpenProps = {}) => {
   const calls: Call[] = [];
   const signedIn: string[] = [];
-  const client = scripted({ [GRANTS]: OPEN, ...routes }, calls);
+  // A screen waiting on a sign-in re-reads it on its own clock. Unless a test scripts that read, the daemon answers it with
+  // the flow it started, so a read that lands after the test's own step can never replace what the test is looking at.
+  const startAnswer = routes[LOGIN];
+  let latest: unknown = new Error('no sign-in was started');
+  const remembered: Record<string, unknown> =
+    LOGIN in routes
+      ? {
+          [LOGIN]: async (call: Call) => {
+            const answer =
+              typeof startAnswer === 'function' ? await (startAnswer as (call: Call) => unknown)(call) : startAnswer;
+            if (!(answer instanceof Error)) latest = answer;
+            return answer;
+          },
+        }
+      : {};
+  const client = scripted({ [GRANTS]: OPEN, [FLOW_GET]: () => latest, ...routes, ...remembered }, calls);
   const view = await mount(
     <LoginSignIn
       login={props.login ?? WORK}
@@ -115,6 +135,16 @@ const open = async (routes: Record<string, unknown>, props: OpenProps = {}) => {
 const only = (calls: readonly Call[], key: string): Call[] => calls.filter(call => call.route === key);
 
 describe('LoginSignIn', () => {
+  it('draws neither harness’s panel for a flow of a harness the wire refuses, and says the copy does not understand', async () => {
+    const { view } = await open({ [LOGIN]: { ...claudeFlow('awaiting-code'), harness: 'gemni' } });
+
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+
+    expect(view.container.querySelector('[data-change-refusal]')?.textContent).toContain('doesn’t understand');
+    expect(view.container.querySelector('input[type="password"]')).toBeNull();
+    await view.unmount();
+  });
+
   it('says why a sign-in does not apply, and offers none', async () => {
     const env = login({
       id: 'claude-env',
@@ -153,7 +183,7 @@ describe('LoginSignIn', () => {
       view.container.querySelector('[data-claude-login-identity]')?.getAttribute('data-claude-login-identity'),
     ).toBe('claude-work');
     expect(view.container.querySelector('h3')?.textContent).toBe('you@example.com (work)');
-    const field = must(view.container.querySelector<HTMLTextAreaElement>('textarea'), 'the code field');
+    const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
     await type(field, 'the-code-on-the-page');
     await click(button(view.container, 'Finish sign-in'), 'Finish sign-in');
 
@@ -170,12 +200,12 @@ describe('LoginSignIn', () => {
     const shared = login({ id: 'claude-work', usedBy: ['claude-a', 'claude-b', 'claude-c'] });
     let answer: unknown = { outcome: 'refused', reason: 'Claude didn’t take that code. Copy all of it.' };
     const { view, signedIn } = await open(
-      { [LOGIN]: claudeFlow('awaiting-code'), [FLOW_POST]: () => answer },
+      { [LOGIN]: claudeFlow('awaiting-code'), [FLOW_GET]: claudeFlow('awaiting-code'), [FLOW_POST]: () => answer },
       { login: shared },
     );
     expect(view.container.textContent).toContain('(3 runtimes)');
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
-    const field = must(view.container.querySelector<HTMLTextAreaElement>('textarea'), 'the code field');
+    const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
     await type(field, 'wrong');
     await click(button(view.container, 'Finish sign-in for 3 runtimes'), 'the finish button');
     expect(text(view.container, '[role="alert"]')).toBe('Claude didn’t take that code. Copy all of it.');
@@ -327,12 +357,13 @@ describe('LoginSignIn', () => {
       { login: CODEX, pollMs: 5 },
     );
     expect(text(view.container, 'p.font-semibold')).toBe('Sign in to Codex');
+    await click(button(view.container, 'Use a device code instead'), 'the device choice');
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     expect(only(calls, LOGIN)[0]?.body).toEqual({ loginId: 'codex' });
     expect(text(view.container, '[data-codex-login-user-code]')).toBe('0IER-FFQW6');
     expect(view.container.textContent).toContain('https://auth.openai.com/codex/device');
     expect(view.container.textContent).toContain('Waiting for the provider.');
-    expect(view.container.querySelector('textarea')).toBeNull();
+    expect(view.container.querySelector('input[type="password"]')).toBeNull();
 
     await wait(80);
     expect(only(calls, FLOW_GET)).toHaveLength(2);
@@ -399,9 +430,9 @@ const codexLink = (state: 'awaiting-callback' | 'finishing' | 'failed', extra: R
 describe('LoginSignIn with a Codex link', () => {
   it('offers a link on the start screen and starts with one when chosen', async () => {
     const { view, calls } = await open({ [LOGIN]: codexLink('awaiting-callback') }, { login: CODEX });
-    expect(view.container.textContent).toContain('Device code didn’t work?');
-    await click(button(view.container, 'Sign in with a link instead'), 'the link choice');
+    // A link is the default (r11 O6): the start button already says so, and the other way is the offered switch.
     expect(view.container.textContent).toContain('Sign in to Codex with a link');
+    expect(view.container.textContent).toContain('You’ll paste back the address');
     await click(button(view.container, 'Use a device code instead'), 'the device choice');
     expect(view.container.querySelector('[data-login-sign-in-method]')?.getAttribute('data-login-sign-in-method')).toBe(
       'device-code',
@@ -414,18 +445,32 @@ describe('LoginSignIn with a Codex link', () => {
     await view.unmount();
   });
 
+  it('starts a Codex sign-in with a link by default, with no choice made', async () => {
+    const { view, calls } = await open({ [LOGIN]: codexLink('awaiting-callback') }, { login: CODEX });
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    expect(only(calls, LOGIN)[0]?.body).toEqual({ loginId: 'codex', method: 'link' });
+    expect(state(view.container)).toBe('awaiting-callback');
+    await view.unmount();
+  });
+
   it('never offers a link for Claude, and never sends a method for it', async () => {
     const { view, calls } = await open({ [LOGIN]: claudeFlow('awaiting-code') });
     expect(view.container.querySelector('[data-login-sign-in-method]')).toBeNull();
+    // The Codex default (a link) never leaks into Claude's start button.
+    expect(view.container.querySelector('[data-change-submit]')?.textContent).toBe('Sign in to Claude Code');
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     expect(only(calls, LOGIN)[0]?.body).toEqual({ loginId: 'claude-work' });
     await view.unmount();
   });
 
   it('moves a device code to a link in the same flow, then hands the address over and finishes', async () => {
-    // The daemon's answer to a re-read follows what was sent, so the poll can never run ahead of the person.
+    // The daemon's answer to a re-read follows what was sent, so the poll can never run ahead of the person: once the
+    // address is handed over, it answers nothing until the test has seen the finishing panel and says so.
     let stage: HarnessLoginFlow = codexFlow('awaiting-approval');
-    let delivered = 0;
+    let finish: () => void = () => undefined;
+    const finishing = new Promise<void>(resolve => {
+      finish = resolve;
+    });
     const { view, calls, signedIn } = await open(
       {
         [LOGIN]: codexFlow('awaiting-approval'),
@@ -433,25 +478,28 @@ describe('LoginSignIn with a Codex link', () => {
           stage = 'method' in (call.body as object) ? codexLink('awaiting-callback') : codexLink('finishing');
           return { outcome: 'accepted', flow: stage };
         },
-        [FLOW_GET]: () => {
-          if (stage.state === 'finishing') delivered += 1;
-          return delivered > 1 ? codexFlow('complete') : stage;
+        [FLOW_GET]: async () => {
+          if (stage.state !== 'finishing') return stage;
+          await finishing;
+          return codexFlow('complete');
         },
       },
       { login: CODEX, pollMs: 5 },
     );
+    await click(button(view.container, 'Use a device code instead'), 'the device choice');
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     await click(button(view.container, 'Sign in with a link instead'), 'the switch');
     expect(only(calls, FLOW_POST)[0]?.body).toEqual({ method: 'link' });
     expect(state(view.container)).toBe('awaiting-callback');
 
-    await type(must(view.container.querySelector('textarea'), 'the address field'), ADDRESS);
+    await type(must(view.container.querySelector('input'), 'the address field'), ADDRESS);
     await click(button(view.container, 'Finish sign-in'), 'Finish sign-in');
     expect(only(calls, FLOW_POST)[1]?.body).toEqual({ code: ADDRESS });
     expect(view.container.textContent).toContain('Codex is finishing the sign-in…');
     expect(view.container.innerHTML).not.toContain('code-TESTONLY');
 
-    // Waits for the outcome rather than for a fixed time, so a slow machine cannot outrun it.
+    // The daemon now answers, and the outcome is waited for rather than for a fixed time, so a slow machine cannot outrun it.
+    finish();
     for (let slice = 0; slice < 300 && state(view.container) !== 'complete'; slice += 1) await wait(10);
     expect(state(view.container)).toBe('complete');
     expect(signedIn).toEqual(['signed-in']);
@@ -499,6 +547,7 @@ describe('LoginSignIn with a Codex link', () => {
     await moved.view.unmount();
 
     const failed = await open({ [LOGIN]: codexLink('failed') }, { login: CODEX });
+    await click(button(failed.view.container, 'Use a device code instead'), 'the device choice');
     await click(failed.view.container.querySelector('[data-change-submit]'), 'the start button');
     await click(button(failed.view.container, 'Sign in with a link instead'), 'the link restart');
     // One press restarts as a link sign-in; there is no idle card to press a second time.
@@ -582,39 +631,80 @@ describe('LoginSignIn with a Codex link', () => {
   it('starts a new sign-in with an empty code field after a pasted, unsent code was left on the failed one', async () => {
     let started = 0;
     let reads = 0;
+    // The first flow's failure is held until the code is pasted: the person types, then the daemon says it failed.
+    let pasted: () => void = () => undefined;
+    const pastedFirst = new Promise<void>(resolve => {
+      pasted = resolve;
+    });
     const { view } = await open(
       {
         [LOGIN]: () => {
           started += 1;
           return started === 1 ? claudeFlow('awaiting-code') : { ...claudeFlow('awaiting-code'), flowId: 'flow-2' };
         },
-        [FLOW_GET]: () => {
+        // Only the first flow fails: the new one must stay awaiting-code however fast the poll reads it.
+        [FLOW_GET]: async (call: Call) => {
           reads += 1;
+          if (call.params?.flowId === 'flow-2') return { ...claudeFlow('awaiting-code'), flowId: 'flow-2' };
+          await pastedFirst;
           return claudeFlow('failed');
         },
       },
       { pollMs: 5 },
     );
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    await until(() => view.container.querySelector('input[type="password"]') !== null);
     await type(
-      must(view.container.querySelector<HTMLTextAreaElement>('textarea'), 'the code field'),
+      must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field'),
       'fake-unsent-code',
     );
-    await wait(30);
+    pasted();
+    // Waits for the failure to show rather than for a fixed time, so a slow machine cannot outrun it.
+    await until(() => state(view.container) === 'failed');
     expect(reads).toBeGreaterThan(0);
     expect(state(view.container)).toBe('failed');
     await click(button(view.container, 'Start a new sign-in'), 'Start a new sign-in');
+    await until(() => state(view.container) === 'awaiting-code');
     expect(state(view.container)).toBe('awaiting-code');
-    expect(must(view.container.querySelector<HTMLTextAreaElement>('textarea'), 'the code field').value).toBe('');
+    expect(must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field').value).toBe(
+      '',
+    );
     await view.unmount();
   });
 
   it('offers a link sign-in as a real outlined button, never a bare ghost', async () => {
     const { view } = await open({ [LOGIN]: codexFlow('awaiting-approval') }, { login: CODEX });
+    await click(button(view.container, 'Use a device code instead'), 'the device choice');
     expect(button(view.container, 'Sign in with a link instead').getAttribute('data-variant')).toBeNull();
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     expect(button(view.container, 'Sign in with a link instead').getAttribute('data-variant')).toBeNull();
     expect(button(view.container, 'Start over').getAttribute('data-variant')).toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('LoginSignIn handing its idle press to a first-run footer (onboarding O3)', () => {
+  it('with onAct: no start button in the card, the footer gets the press, and the footer is given back once it runs', async () => {
+    const calls: Call[] = [];
+    const acts: ({ label: string; onClick: () => void; disabled?: boolean } | null)[] = [];
+    const view = await mount(
+      <LoginSignIn
+        login={CODEX}
+        machineName="studio-mac"
+        client={scripted({ [GRANTS]: OPEN, [LOGIN]: codexFlow('awaiting-approval') }, calls)}
+        onSignedIn={() => undefined}
+        onAct={spec => acts.push(spec)}
+      />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    const act = acts.findLast(spec => spec !== null);
+    expect(act?.label).toBe('Sign in to Codex with a link');
+    expect(act?.disabled).toBe(false);
+    await interact(() => act?.onClick());
+    await settle();
+    expect(only(calls, LOGIN)).toHaveLength(1);
+    expect(acts.at(-1)).toBeNull();
     await view.unmount();
   });
 });

@@ -44,7 +44,14 @@ const daemon = (log: () => string) =>
     {
       // What Ferrets' route serves: its summary, built through Ferrets' own schema.
       [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
-      [LOG_PAGE]: call => ({ v: 1, ferret: call.params['ferretId'], log: log(), start: 0, file: 'f1' }),
+      [LOG_PAGE]: call => ({
+        v: 2,
+        ferret: call.params['ferretId'],
+        log: log(),
+        start: 0,
+        end: log().length,
+        file: 'f1',
+      }),
       [SENDS]: () => ({ sends: [] }),
       [QUEUE]: () => ({ messages: [] }),
       [QUESTION]: () => ({ question: null }),
@@ -296,7 +303,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
     const emit = withEvents(client);
     const view = await openWithTurnPanel(client, placed);
     await waitFor(() => client.callsTo(PROMPT).length >= 1, 'the first read');
-    const said = async (expected: string, why: string) => {
+    const said = async (expected: string | null, why: string) => {
       if (placed)
         await waitFor(
           () => word(view) === expected,
@@ -304,7 +311,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
           () => view.container.textContent ?? '',
         );
     };
-    await said('Your turn', 'Your turn');
+    await said(null, 'no turn word: the status mark says Your turn');
 
     turnState = 'needs-input';
     emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
@@ -314,7 +321,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
     turnState = 'your-turn';
     emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
     await waitFor(() => client.callsTo(PROMPT).length >= 3, 'the third read');
-    await said('Your turn', 'Your turn again');
+    await said(null, 'no turn word again');
     await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 30)));
     return client.callsTo(PROMPT).length;
   };
@@ -456,6 +463,7 @@ describe('the live event stream, as the screen wires it', () => {
       from: 'now',
       live: '1',
       transcript: '1',
+      draft: '1',
     });
 
     await view.unmount();
@@ -571,6 +579,75 @@ describe('the live event stream, as the screen wires it', () => {
     await runAsync(async () => opened[0]?.listeners.onFrame(moved('shared')));
     await waitFor(() => view.container.textContent?.includes('second') === true, 'the nudged read');
     expect(client.callsTo(LOG_PAGE).length).toBeGreaterThan(before);
+  });
+
+  describe('the reply the ferret is writing right now (draft frames)', () => {
+    const draftFrame = (draft: Record<string, unknown>, ferret = 'shared') =>
+      JSON.stringify({
+        kind: 'draft',
+        draft: { sessionId: ferret, id: 'd1', at: '2026-12-17T10:00:00.000Z', ...draft },
+      });
+    const asked = '[10:11:10] user/message: Check the build';
+    const occurrences = (text: string | null | undefined, word: string) => (text ?? '').split(word).length - 1;
+
+    test('draws the growing draft as the last assistant message, then the covering message takes its place in the same render', async () => {
+      let text = asked;
+      const client = daemon(() => text);
+      const opened = withSocket(client);
+      const view = await open(client, 'shared');
+      await waitFor(() => view.container.textContent?.includes('Check the build') === true, 'the first read');
+
+      await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ from: 0, text: 'The build is gre' })));
+      expect(view.container.textContent).toContain('The build is gre');
+      await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ from: 16, text: 'en today.' })));
+      expect(view.container.textContent).toContain('The build is green today.');
+      // Another ferret's draft is never drawn here.
+      await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ from: 0, text: 'Elsewhere' }, 'other')));
+      expect(view.container.textContent).not.toContain('Elsewhere');
+
+      // The transcript catches up: the message that covers the draft appears and the draft is gone, with nothing doubled.
+      text = `${asked}\n[10:11:20] assistant/message: The build is green today. Merged.`;
+      await runAsync(async () =>
+        opened[0]?.listeners.onFrame(
+          JSON.stringify({ kind: 'transcript', transcript: { sessionId: 'shared', at: '2026-12-17T10:00:01.000Z' } }),
+        ),
+      );
+      await waitFor(() => view.container.textContent?.includes('Merged.') === true, 'the covering message');
+      expect(occurrences(view.container.textContent, 'The build is green today.')).toBe(1);
+
+      // The draft's end afterwards changes nothing on screen.
+      await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ end: true })));
+      expect(occurrences(view.container.textContent, 'The build is green today.')).toBe(1);
+    });
+
+    test('an ended draft that nothing covers goes ten seconds after it ended', async () => {
+      const realSetTimeout = globalThis.setTimeout;
+      const lingers: (() => void)[] = [];
+      const realNow = Date.now;
+      let skew = 0;
+      Date.now = () => realNow() + skew;
+      // The ten-second linger is held, so the suite does not wait it out; every other timer runs as it would.
+      globalThis.setTimeout = ((callback: () => void, ms?: number, ...rest: unknown[]) =>
+        typeof ms === 'number' && ms > 9_000 && ms <= 10_001
+          ? (lingers.push(callback), 0)
+          : realSetTimeout(callback, ms, ...rest)) as typeof setTimeout;
+      try {
+        const client = daemon(() => asked);
+        const opened = withSocket(client);
+        const view = await open(client, 'shared');
+        await waitFor(() => view.container.textContent?.includes('Check the build') === true, 'the first read');
+        await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ from: 0, text: 'Half a thought' })));
+        await runAsync(async () => opened[0]?.listeners.onFrame(draftFrame({ end: true })));
+        expect(view.container.textContent).toContain('Half a thought');
+        expect(lingers).toHaveLength(1);
+        skew = 10_000;
+        await runAsync(async () => lingers.shift()?.());
+        expect(view.container.textContent).not.toContain('Half a thought');
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+        Date.now = realNow;
+      }
+    });
   });
 
   test('a dropped stream is opened again after a pause; a refusal is not', async () => {

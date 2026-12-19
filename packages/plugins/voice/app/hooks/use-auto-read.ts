@@ -64,6 +64,7 @@ import {
   type WatchedTurn,
 } from '../lib/voice-chat/auto-read.ts';
 import { readOptionsOf } from '../lib/voice-chat/live-settings.ts';
+import type { StopReason } from '../lib/voice-chat/ports.ts';
 import { IDLE } from '../lib/voice-chat/read-aloud.ts';
 import {
   type PickerRow,
@@ -71,6 +72,7 @@ import {
   pickReply,
   pickReplyToSend,
   type QuestionLike,
+  type ReplyPick,
   type SendEvidence,
 } from '../lib/voice-chat/reply-picker.ts';
 import { useDocumentVisible } from '../shell-voice.ts';
@@ -102,6 +104,13 @@ export interface AutoReadInput {
   readonly question: QuestionLike | null | undefined;
   /** The daemon's own send ledger for this session (not the browser's outbox): where `acceptedAt` comes from. */
   readonly sends: readonly SendAcceptance[];
+  /** Read replies whatever the device's Auto-read switch says (voice mode: hands-free has no other way to hear them). */
+  readonly forced?: boolean;
+  /**
+   * True for a reply whose spoken lines were already said while the ferret worked (voice mode's live lines): the reading at
+   * the end of the turn then leaves it alone instead of saying it twice. A question is never covered.
+   */
+  readonly unsaid?: (pick: ReplyPick, again: () => void) => string;
   /** The clock, for tests. */
   readonly now?: () => number;
 }
@@ -150,8 +159,9 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
   const visible = useDocumentVisible();
 
   // Everything the evaluation reads, in one ref, so a timer always sees the latest without re-arming.
-  const latest = useRef({ ...input, settings, visible });
-  latest.current = { ...input, settings, visible };
+  const enabled = settings.autoRead || input.forced === true;
+  const latest = useRef({ ...input, settings, visible, enabled });
+  latest.current = { ...input, settings, visible, enabled };
   const watch = useRef<TurnWatch>(IDLE_WATCH);
   const token = useRef<SendToken | null>(null);
   const pending = useRef<PendingReply | null>(null);
@@ -167,21 +177,63 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
    * Null until this hook has read a prompt of the turn: a prompt already on screen when the page opened is never read.
    */
   const asked = useRef<AskedPrompt | null>(null);
+  /**
+   * The reading of a reply whose lines were still being said when the turn ended: if one of them then FAILS to be made, this
+   * is what says the reply instead. Anything that ends the reading (a new send, a tap, a new conversation, the tab hidden)
+   * takes it away, so a late failure never speaks at someone who has moved on.
+   */
+  const recovery = useRef<object | null>(null);
+  /** The words of the end-of-turn reading this hook started from what voice mode did not say live (not what it read of a prompt). */
+  const fallback = useRef<{ readonly key: string; readonly words: string } | null>(null);
 
   const state = useSyncExternalStore(controller.subscribe, controller.getState, () => IDLE);
   const reading = mine.current !== null && state.status === 'reading' && state.key === mine.current;
 
-  const stop = useCallback(() => {
-    if (mine.current !== null && controller.getState().key === mine.current) controller.stop();
-    mine.current = null;
-  }, [controller]);
+  /** Stops a reading this hook started; `reason` is who stopped it, so a cut-off the person made is told to the ferret and no other is. */
+  const halt = useCallback(
+    (reason: StopReason) => {
+      recovery.current = null;
+      fallback.current = null;
+      if (mine.current !== null && controller.getState().key === mine.current) controller.stop(reason);
+      mine.current = null;
+    },
+    [controller],
+  );
+  const stop = useCallback(() => halt('person'), [halt]);
+
+  /** The words of a picked reply that were not said live; a reply still being said when asked keeps the reading waiting for a failure. */
+  const unsaidOf = useCallback(
+    (pick: ReplyPick): string => {
+      const ticket = {};
+      recovery.current = ticket;
+      const again = (): void => {
+        if (recovery.current !== ticket) return;
+        recovery.current = null;
+        const current = latest.current;
+        if (!current.enabled || !current.visible || !controller.supported) return;
+        const owed = unsaidOf(pick);
+        if (owed === '') return;
+        // Lines the earlier fallback has not finished saying stay in the reading: a second failure adds to it, never replaces it.
+        const before = fallback.current;
+        const state = controller.getState();
+        const unfinished =
+          before !== null && before.key === pick.key && state.key === pick.key && state.status === 'reading';
+        const words = unfinished ? `${before.words}\n\n${owed}` : owed;
+        mine.current = pick.key;
+        fallback.current = { key: pick.key, words };
+        controller.read(pick.key, words, readOptionsOf(current.settings));
+      };
+      return latest.current.unsaid?.(pick, again) ?? pick.markdown;
+    },
+    [controller],
+  );
 
   const evaluate = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
     const current = latest.current;
     const sendId = token.current?.sendId ?? null;
-    if (!current.settings.autoRead || !controller.supported) {
+    if (!current.enabled || !controller.supported) {
       // Off: nothing is watched, but what was already read stays read.
       watch.current = stopWatching(watch.current);
       token.current = null;
@@ -240,10 +292,14 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
           step.fire.outcome === 'needs-input'
             ? pickQuestion(current.question)
             : pickReply(current.entries, step.fire.startedAt, current.settings.whatToRead);
+        // Voice mode said some of these lines live: only the ones not played are read.
+        const words = step.fire.outcome === 'needs-input' ? pick.markdown : unsaidOf(pick);
+        if (words === '') return;
         mine.current = pick.key;
+        fallback.current = step.fire.outcome === 'needs-input' ? null : { key: pick.key, words };
         if (step.fire.outcome === 'needs-input')
           asked.current = { turnAt: parseInstant(current.turnStateAt), words: pick.markdown };
-        controller.read(pick.key, pick.markdown, readOptionsOf(current.settings));
+        controller.read(pick.key, words, readOptionsOf(current.settings));
         return;
       }
     }
@@ -264,14 +320,17 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
           timer.current = setTimeout(evaluate, Math.max(1, Math.ceil(TEXT_SETTLED_MS - Math.max(0, quiet))));
         } else {
           pending.current = null;
+          const words = unsaidOf(pick);
+          if (words === '') return;
           mine.current = pick.key;
-          controller.read(pick.key, pick.markdown, readOptionsOf(current.settings));
+          fallback.current = { key: pick.key, words };
+          controller.read(pick.key, words, readOptionsOf(current.settings));
         }
       }
       return;
     }
     if (step.recheckInMs !== null) timer.current = setTimeout(evaluate, step.recheckInMs);
-  }, [controller, now]);
+  }, [controller, now, unsaidOf]);
 
   // A different conversation starts clean.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `scope` is the trigger.
@@ -280,6 +339,8 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
     token.current = null;
     pending.current = null;
     asked.current = null;
+    recovery.current = null;
+    fallback.current = null;
     mine.current = null;
     return () => {
       if (timer.current !== null) clearTimeout(timer.current);
@@ -310,7 +371,7 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
       changedAt.current = now();
     }
     evaluate();
-  }, [changeKey, settings.autoRead, evaluate, now]);
+  }, [changeKey, enabled, evaluate, now]);
 
   /** Arms a send from what the page has seen up to this moment — or arms nothing when this daemon dates no turns. */
   const arm = useCallback(
@@ -318,8 +379,9 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
       const current = latest.current;
       // A newer send replaces whatever the older one was still waiting to read.
       pending.current = null;
+      recovery.current = null;
       if (
-        !current.settings.autoRead ||
+        !current.enabled ||
         !controller.supported ||
         !current.authoritative ||
         parseInstant(current.turnStateAt) === null
@@ -379,14 +441,15 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
 
   // Switched off: silence what this hook started.
   useEffect(() => {
-    if (!settings.autoRead) stop();
-  }, [settings.autoRead, stop]);
+    if (!enabled) halt('automatic');
+  }, [enabled, halt]);
 
   // The tab goes to the background: speech stops, the timer is cancelled and anything that has ended is
   // judged now, while nobody is looking — so it can never be read on return.
   useEffect(() => {
     if (visible) return;
-    controller.stop();
+    recovery.current = null;
+    controller.stop('automatic');
     evaluate();
   }, [visible, controller, evaluate]);
 

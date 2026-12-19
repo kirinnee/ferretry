@@ -99,13 +99,60 @@ describe('startup dialogs', () => {
 
   it('should press Enter on the theme picker, where every row is an acceptable answer', () => {
     // Act
-    const actual = [startupDialogAction('Choose the text style that looks best'), startupDialogAction('Select theme')];
+    const actual = [
+      startupDialogAction(
+        [
+          " Let's get started.",
+          '',
+          ' Choose the text style that looks best with your terminal',
+          ' To change this later, run /theme',
+          '',
+          ' ❯ 1. Dark mode ✔',
+          '   2. Light mode',
+        ].join('\n'),
+      ),
+      startupDialogAction(['Select theme', '❯ 1. Dark mode', '  2. Light mode'].join('\n')),
+    ];
 
     // Assert
     should(actual).deepEqual([
       { kind: 'onboarding', keys: ['Enter'] },
       { kind: 'onboarding', keys: ['Enter'] },
     ]);
+  });
+
+  it('3449 r1: should press nothing for the theme picker’s words read off a transcript, or with no choice drawn', () => {
+    // Act
+    const actual = [
+      // The agent quoting the heading, over an idle composer.
+      startupDialogAction(
+        ['● Choose the text style that looks best with your terminal, it said.', '────', '❯ ', '────'].join('\n'),
+      ),
+      // The heading with no choice the cursor sits on.
+      startupDialogAction('Choose the text style that looks best'),
+    ];
+
+    // Assert — a question asking in those words is held before this is read (the readiness test below).
+    should(actual).deepEqual([undefined, undefined]);
+  });
+
+  it('3449 r1: should wait, pressing no startup key, at an open question form whatever startup words it shows', () => {
+    // Arrange
+    const visible = [
+      'Choose the text style for the banner?',
+      '❯ 1. Bold',
+      '  2. Italic',
+      'Enter to select · ↑/↓ to navigate · Esc to cancel',
+    ].join('\n');
+
+    // Act
+    const step = nextReadinessStep(
+      { alive: true, dead: false, visible, promptReady: true } as unknown as DeliveryFrame,
+      new Map(),
+    );
+
+    // Assert
+    should(step).deepEqual({ kind: 'wait' });
   });
 
   it('should choose the configured resume row and never the one that changes the account', () => {
@@ -1093,5 +1140,34 @@ describe('claude development-channels warning (2.1.317)', () => {
     should(devChannelsAction('WARNING: Loading development channels\n❯ 1. Exit')).be.undefined();
     should(devChannelsAction('the user asked about the dev flag')).be.undefined();
     should(startupDialogAction('I read: loading development channels is only for development')).be.undefined();
+  });
+});
+
+describe('startup dialogs keyed on the REGISTERED harness (a screen never picks the family)', () => {
+  const frame = (name: string): string =>
+    readFileSync(join(import.meta.dir, '../../../fixtures/harness-dialogs', `${name}.txt`), 'utf8');
+  const claudeTrust =
+    'Quick safety check: is this a project you created or one you trust?\n  1. Yes, I trust this folder\n❯ 2. No';
+  const codexUpdate = frame('codex-0.156.1-update');
+
+  it('should answer nothing for a key the family table has no row for, whatever the screen shows', () => {
+    for (const harness of ['fake-third', 'claude', '']) {
+      should(startupDialogAction(codexUpdate, { harness })).be.undefined();
+      should(startupDialogAction(claudeTrust, { harness })).be.undefined();
+    }
+  });
+
+  it('should give the harnesses the table names exactly the answers they had without an identity', () => {
+    for (const harness of ['claude-code', 'codex']) {
+      should(startupDialogAction(codexUpdate, { harness })).deepEqual(startupDialogAction(codexUpdate));
+      should(startupDialogAction(claudeTrust, { harness })).deepEqual(startupDialogAction(claudeTrust));
+    }
+    should(startupDialogAction(claudeTrust, { harness: 'claude-code' })).not.be.undefined();
+  });
+
+  it('should hand a third harness’s pane to the wait, not to a keypress', () => {
+    const step = nextReadinessStep(modal(...codexUpdate.split('\n')), noAttempts, { harness: 'fake-third' });
+
+    should(step.kind).equal('wait');
   });
 });

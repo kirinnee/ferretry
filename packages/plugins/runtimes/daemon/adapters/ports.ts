@@ -10,6 +10,7 @@ import type { StoodInLogin } from '../lib/account/runtimes-model.ts';
 import type { RuntimeRename } from '../lib/service/foreign.ts';
 import type { DisplacedState, FleetApplyPlan, FleetApplyPreview, UnrestoredPath } from '../lib/provisioning.ts';
 import type { FleetDisk } from './fleet-disk.ts';
+import type { SkillLinks } from './skill-link.ts';
 
 // ─── host files (read side) ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -30,14 +31,22 @@ export interface HostEntry {
 export interface HostFiles {
   /** The UTF-8 text of the file, or `undefined` when nothing is at the path. */
   readText(path: string): Promise<string | undefined>;
-  /** The bytes of the file, or `undefined` when nothing is at the path. */
-  readBytes(path: string): Promise<Uint8Array | undefined>;
+  /** The bytes of the file, or `undefined` when nothing is at the path. With `limit`, at most that many bytes (a longer file is cut there). */
+  readBytes(path: string, limit?: number): Promise<Uint8Array | undefined>;
   /** The entry, following a link; `undefined` when nothing is at the path (or an ancestor is not a directory). */
   stat(path: string): Promise<HostEntry | undefined>;
   /** The entry itself, never followed; `undefined` when nothing is at the path. */
   lstat(path: string): Promise<HostEntry | undefined>;
   /** The names in a directory, or `undefined` when nothing is at the path. */
   list(path: string): Promise<readonly string[] | undefined>;
+  /**
+   * The names in a directory WITH each leaf's own kind (a link is `link`, never followed), in ONE look; `undefined` when
+   * nothing is at the path. Optional: a host without it is walked with {@link list} and one {@link lstat} per name. `modified`
+   * is the leaf's own modified time, when the host knows it.
+   */
+  entries?(
+    path: string,
+  ): Promise<readonly (HostEntry & { readonly name: string; readonly modified?: string })[] | undefined>;
 }
 
 /** Looking a bare command name up on this machine's `PATH` (`kernel.paths.which`, resolved before it is asked). */
@@ -92,6 +101,8 @@ interface ConfigLoad<Model, Files = unknown> {
    * load and is never a field shared between loads, so a decision about a plan asks the load the plan was made from.
    */
   readonly unreadable: readonly string[];
+  /** Plain sentences about a saved setting this load read as unset; they block nothing. Absent: none. */
+  readonly notices?: readonly string[];
   /**
    * The environment logins whose variables stand in, in THIS load. They block only a model that names one (a runtime
    * using it), so a change that stops using a login stays possible while a runtime on it is in effect.
@@ -146,9 +157,16 @@ export interface ConfigFileService {
 export interface MutationJournal {
   beginOperation(): number;
   sealOperation(from: number): Promise<void>;
+  /** Seal the private replacement BEFORE it is published; later arrivals must never become our undo evidence. */
+  sealCopy(target: string, staged: string): Promise<void>;
   /** Runs `read` with the name the capture of `target` moved it to; `undefined` when nothing was there. */
   withBackup<T>(target: string, read: (backup: string) => Promise<T>): Promise<T | undefined>;
   capture(target: string): Promise<boolean>;
+  /**
+   * Put back what the last capture of `target` moved aside, as if it had never been captured: the entry is back under its
+   * name, and nothing is left to roll back or to discard. For an entry the plan then judged not its own.
+   */
+  keep(target: string): Promise<void>;
   captureDirectory(target: string, mode?: number): Promise<void>;
   rollback(): Promise<{
     readonly unrestored: readonly UnrestoredPath[];
@@ -202,6 +220,8 @@ export interface AdapterHost {
   readonly commands: CommandLocator;
   /** The provisioner's disk: the fleet root and the folders a component may come from. */
   readonly disk: FleetDisk;
+  /** Follows a skill link the first-run scan meets, and serves what it leads to through `files` and `disk`. */
+  readonly skillLinks?: Pick<SkillLinks, 'follow'>;
   /** Milliseconds since the epoch, from the kernel's clock. */
   readonly now: () => number;
   /** The apply claim for the fleet whose manifest is at the path (one claim per fleet, however many provisioners). */

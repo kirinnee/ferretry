@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,10 +47,14 @@ async function onPage<T>(work: (driver: BrowserAutomation, pageId: string) => Pr
   );
 }
 
-/** What the password field holds now, read from the page. */
+/**
+ * What the password field holds now, read from the page: `typed` while it holds the typed secret. Compared in the page,
+ * because every capture masks a value a fill typed (#2629), so the value itself reads back redacted.
+ */
 async function passwordNow(): Promise<unknown> {
   return await onPage(async (driver, pageId) => {
-    const read = await driver.evaluate(pageId, { source: '() => document.querySelector("#pw").value' });
+    const source = `() => { const v = document.querySelector("#pw").value; return v === ${JSON.stringify(SECRET)} ? "typed" : v; }`;
+    const read = await driver.evaluate(pageId, { source });
     return JSON.parse(read.text);
   });
 }
@@ -105,6 +109,11 @@ describe.if(process.platform === 'linux')('a grant fill’s field emptying, in a
     );
   }, 60_000);
 
+  // A test that fails mid-way must not leave `login` open for the next one ("already has a browser page named login").
+  afterEach(async () => {
+    await browser?.closePage('s1', 'login').catch(() => undefined);
+  });
+
   afterAll(async () => {
     await browser?.closeAll();
     site?.stop(true);
@@ -114,7 +123,7 @@ describe.if(process.platform === 'linux')('a grant fill’s field emptying, in a
   it('should empty the typed password when the page is hidden, from the listener armed before the write', async () => {
     await browser.openPage('s1', 'login', { url: `${base}/` });
     await armedAndTyped();
-    should(await passwordNow()).equal(SECRET);
+    should(await passwordNow()).equal('typed');
 
     // The page is hidden (what entering the back/forward cache fires): the armed listener empties the field.
     const after = await onPage(async (driver, pageId) => {

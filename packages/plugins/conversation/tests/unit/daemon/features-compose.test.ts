@@ -26,8 +26,8 @@ describe('composeConversation', () => {
     expect(twice({ routes: { 'GET /x': handler } })).toThrow('the features a and b both serve route GET /x');
     expect(twice({ tools: { t: handler } })).toThrow('the features a and b both serve tool t');
     expect(twice({ hooks: () => ({ 'sitrep.lines': () => [] }) })).toThrow('both serve hook sitrep.lines');
-    expect(twice({ subscribers: { 'asks.changed': async () => undefined } })).toThrow(
-      'both serve subscriber asks.changed',
+    expect(twice({ subscribers: { 'asks.v2.answered': async () => undefined } })).toThrow(
+      'both serve subscriber asks.v2.answered',
     );
     expect(() => composeConversation([feature('a', () => undefined), feature('a', () => undefined)], context)).toThrow(
       'two features are called a',

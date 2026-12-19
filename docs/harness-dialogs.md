@@ -41,8 +41,10 @@ the dialog is shown to them as a box instead. Not used, on purpose:
 
 ## What is recognised
 
-Read off real panes captured from Codex 0.145.0, 0.156.1, 0.163.0 and 0.164.0 and Claude Code 2.1.220 and 2.1.281 in throwaway
-homes with no network. The captures are the fixtures in `packages/daemon/tests/fixtures/harness-dialogs/`.
+Read off real panes captured from Codex 0.145.0, 0.156.1, 0.163.0, 0.164.0 and 0.170.0 and Claude Code 2.1.220, 2.1.281 and
+2.1.327 in throwaway homes with no network (a synthetic home, a fake key, nothing signed in). The captures are the fixtures in
+`packages/plugins/claude-code/tests/fixtures/harness-dialogs/` and `codex-harness-dialogs/` (the runner's reader, Terminals, keeps the
+same frames in `packages/plugins/terminals/tests/fixtures/harness-dialogs/`).
 
 | Harness | Dialog                               | `kind`            | Options that grant trust                                                                |
 | ------- | ------------------------------------ | ----------------- | --------------------------------------------------------------------------------------- |
@@ -54,10 +56,20 @@ homes with no network. The captures are the fixtures in `packages/daemon/tests/f
 | Claude  | Settings Error                       | `settings-error`  | —                                                                                       |
 | Claude  | What do you want to do? (limit hit)  | `usage-limit`     | — (the session is recorded `rate_limited`; no row is ever picked for you)               |
 | Codex   | Usage limit reached                  | `usage-limit`     | — (the session is recorded `rate_limited`; the "Increase limits" rows are never picked) |
-| Either  | Do you trust this folder?            | `directory-trust` | the "Yes" rows                                                                          |
+| Either  | Do you trust this folder?            | `directory-trust` | the "Yes" rows (2.1.327 draws it with no digits and the cursor on "No, exit")           |
+| Claude  | Detected a custom API key            | `other`           | — ("Yes" uses the key; no rule picks either row)                                        |
+| Claude  | WARNING: Bypass Permissions mode     | `other`           | — (a home key skips it; "Yes, I accept" is never pressed)                               |
+| Claude  | Claude in Chrome (`--chrome`)        | `other`           | — (no rows: Enter continues, Esc closes; see the rules below)                           |
 | Codex   | Folder access: Trust this folder?    | `directory-trust` | Trust and continue                                                                      |
 | Codex   | Folder access: Open restricted       | `directory-trust` | — (opening changes no saved trust)                                                      |
 | Codex   | Model migration ("Meet GPT-6 Sol")   | `other`           | — (0.164 asks it when the model has a successor; the generic reading carries it)        |
+
+A Claude notice with **no rows** — a title and paragraphs under the full-width rule, and the footer "Enter to continue · Esc
+to close" — is read as `other` with no options and no selected row; Esc is its only answer. It is read by its **signature**,
+not its shape: the notice's own title ("Claude in Chrome" is the one known) and that footer, the whole line,
+under the rule, and no cursor row, numbered row or composer glyph — a bare `❯` included — between them.
+An editor or help frame that borrows the footer, a list, the idle composer or a bare footer is never one. A new notice is
+added by its own title, never by the shape.
 
 Any other screen of the same shape — a header, a list with a cursor on one row, and a key-hint footer that
 names Enter or Esc ("enter confirm · esc skip", "Press enter to continue", "Enter to confirm · Esc to
@@ -131,22 +143,24 @@ Nothing should wait on a screen a key can answer. Every key below is written int
 (the fixed layer; never the owner's `~/.claude` or `~/.codex`) and is part of the launch-settings fingerprint, so a
 change marks a running ferret Restart.
 
-| Harness | Screen                                                                       | Key                                                                                                                                                                                                                    | What it allows                                                                                                           |
-| ------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Claude  | Trust this folder                                                            | `.claude.json` `projects[<cwd>].hasTrustDialogAccepted`                                                                                                                                                                | the ferret's OWN working folder only (not a parent, not all): its settings and hooks run                                 |
-| Claude  | New MCP server found in this project                                         | none: NOT pre-answered                                                                                                                                                                                                 | nothing: the owner chooses in the ferret’s terminal (the one notice below)                                               |
-| Claude  | Bypass-mode / auto-mode warning                                              | `skipDangerousModePermissionPrompt` (bypass) / `skipAutoPermissionPrompt` (auto), settings                                                                                                                             | shows no warning; the mode itself is the owner's `permissionMode`, held when loosened                                    |
-| Claude  | Onboarding, theme, Chrome, nudges                                            | `hasCompletedOnboarding`, `hasCompletedClaudeInChromeOnboarding`, `hasSeen…Nudge`                                                                                                                                      | nothing: they are seen screens                                                                                           |
-| Claude  | Update notice / self-update                                                  | `DISABLE_AUTOUPDATER=1` in the launch's process environment (v4's probe sets the same)                                                                                                                                 | nothing is installed by Claude; Ferretry applies updates                                                                 |
-| Claude  | Plugin / LSP recommendation                                                  | `.claude.json` `lspRecommendationDisabled` and `claudeCodeHints.disabled`, written only where absent                                                                                                                   | nothing: both screens are suggestions; a value the owner set to another one stays                                        |
-| Claude  | What's new after an upgrade                                                  | `.claude.json` `lastReleaseNotesSeen` = the installed version, re-seeded on every launch (skipped when the version is unknown)                                                                                         | nothing: it is bookkeeping                                                                                               |
-| Claude  | Feedback survey                                                              | `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1` in the launch environment                                                                                                                                                      | nothing                                                                                                                  |
-| Claude  | (the rm waivers' precondition)                                               | `env -u CLAUDE_CODE_CHILD_SESSION`                                                                                                                                                                                     | a ferret started from a Claude Bash shell inherits it, and it voids the waivers                                          |
-| Claude  | Full dangerous-`rm` waiver: the check is skipped, never answered             | `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT=1`, `CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT=1`, all three only with `dangerousRmWaiver: true` AND bypass mode | **off by default**; without it a dangerous `rm` is always denied. Turning it on is held for the owner like any loosening |
-| Codex   | Update available                                                             | `config.toml` `check_for_update_on_startup = false`, unless a settings item sets it                                                                                                                                    | nothing is installed; Ferretry applies updates                                                                           |
-| Codex   | Trust this folder                                                            | `-c projects={"<cwd>"={trust_level="trusted"}}`                                                                                                                                                                        | the ferret's OWN working folder only; it also lets that folder's `.codex/config.toml` load                               |
-| Codex   | Approvals and sandbox                                                        | `-c approval_policy` / `sandbox_mode` (`never` + `danger-full-access` when bypassing)                                                                                                                                  | bypass mode never asks; auto mode asks on request                                                                        |
-| Codex   | Full-access / world-writable warnings, rate-limit and model-migration nudges | `-c notice={hide_…=true}`                                                                                                                                                                                              | nothing: they are notices                                                                                                |
+| Harness | Screen                                                                       | Key                                                                                                                                                                                                                    | What it allows                                                                                                                                                                                                                                   |
+| ------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude  | Trust this folder                                                            | `.claude.json` `projects[<cwd>].hasTrustDialogAccepted`                                                                                                                                                                | the ferret's OWN working folder only (not a parent, not all): its settings and hooks run                                                                                                                                                         |
+| Claude  | New MCP server found in this project                                         | none: NOT pre-answered                                                                                                                                                                                                 | nothing: the owner chooses in the ferret’s terminal (the one notice below)                                                                                                                                                                       |
+| Claude  | Bypass-mode / auto-mode warning                                              | `skipDangerousModePermissionPrompt` (bypass) / `skipAutoPermissionPrompt` (auto), settings                                                                                                                             | shows no warning; the mode itself is the owner's `permissionMode`, held when loosened                                                                                                                                                            |
+| Claude  | Onboarding, theme, Chrome, nudges                                            | `hasCompletedOnboarding`, `hasCompletedClaudeInChromeOnboarding`, `hasSeen…Nudge`                                                                                                                                      | nothing: they are seen screens                                                                                                                                                                                                                   |
+| Claude  | Update notice / self-update                                                  | `DISABLE_AUTOUPDATER=1` in the launch's process environment (v4's probe sets the same)                                                                                                                                 | nothing is installed by Claude; Ferretry applies updates                                                                                                                                                                                         |
+| Claude  | Plugin / LSP recommendation                                                  | `.claude.json` `lspRecommendationDisabled` and `claudeCodeHints.disabled`, written only where absent                                                                                                                   | nothing: both screens are suggestions; a value the owner set to another one stays                                                                                                                                                                |
+| Claude  | What's new after an upgrade                                                  | `.claude.json` `lastReleaseNotesSeen` = the installed version, re-seeded on every launch (skipped when the version is unknown)                                                                                         | nothing: it is bookkeeping                                                                                                                                                                                                                       |
+| Claude  | Feedback survey                                                              | `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1` in the launch environment                                                                                                                                                      | nothing                                                                                                                                                                                                                                          |
+| Claude  | (the rm waivers' precondition)                                               | `env -u CLAUDE_CODE_CHILD_SESSION`                                                                                                                                                                                     | a ferret started from a Claude Bash shell inherits it, and it voids the waivers                                                                                                                                                                  |
+| Claude  | Full dangerous-`rm` waiver: the check is skipped, never answered             | `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT=1`, `CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT=1`, all three only with `dangerousRmWaiver: true` AND bypass mode | **off by default**; without it a dangerous `rm` is always denied. Turning it on is held for the owner like any loosening                                                                                                                         |
+| Codex   | Update available                                                             | `config.toml` `check_for_update_on_startup = false`, unless a settings item sets it                                                                                                                                    | nothing is installed; Ferretry applies updates                                                                                                                                                                                                   |
+| Codex   | Trust this folder                                                            | `-c projects={"<cwd>"={trust_level="trusted"},"<parent>"={trust_level="untrusted"},…}`                                                                                                                                 | the ferret's OWN working folder is trusted and every folder above it is marked untrusted (not "unmarked": that is the same screen again), so only the folder's own `.codex/config.toml` loads and no screen shows; docs/mcp-scopes.md › The rule |
+| Codex   | Approvals and sandbox                                                        | `-c approval_policy` / `sandbox_mode` (`never` + `danger-full-access` when bypassing)                                                                                                                                  | bypass mode never asks; auto mode asks on request                                                                                                                                                                                                |
+| Codex   | Full-access / world-writable warnings, rate-limit and model-migration nudges | `-c notice={hide_…=true}`                                                                                                                                                                                              | nothing: they are notices                                                                                                                                                                                                                        |
+
+**Declared GAP: GitHub Copilot is not in this table (the W1d gate).** `copilot --acp` showed no folder-trust dialog, so the ACP route effectively trusts the work folder and loads its repo-level instructions, hooks and agents (`.github/…`) with no prompt; after PR #3524 both routes trust it. Copilot's ACP route is therefore opt-in (`channel: protocol`), never the default (docs/reply-streaming.md).
 
 The Claude and Codex rows from `.claude.json` `lspRecommendationDisabled` down to `check_for_update_on_startup` (O11b) were read
 off the **Claude Code 2.1.317 / Codex 0.166.0 binary strings** (the harness's own text, no network). They are outside the
@@ -186,6 +200,7 @@ or **the row whose label is exactly this**. Free pane text never picks a rule.
 | Claude  | New MCP server found (`mcp-servers`)             | `claude-mcp-servers`        | ↓/↑ to "Continue without using this MCP server", Enter      |
 | Claude  | Settings Error (`settings-error`)                | `claude-settings-error`     | ↓/↑ to "Continue without these settings", Enter             |
 | Claude  | LSP plugin recommendation (`other`)              | `claude-lsp-recommendation` | ↓/↑ to "No, not now", Enter                                 |
+| Claude  | Claude in Chrome notice (`other`)                | `claude-chrome-notice`      | Esc (closes it; nothing is turned on; see below)            |
 | Codex   | Hooks need review (`hooks-review`)               | `codex-hooks-review`        | ↓/↑ to "Continue without trusting (hooks won't run)", Enter |
 | Codex   | The hook list (`hooks-list`)                     | `codex-hooks-list`          | Esc                                                         |
 | Codex   | Update available (`update`)                      | `codex-update`              | ↓/↑ to "Skip", Enter                                        |
@@ -200,9 +215,22 @@ again`, `install`, `update now`…, unless it says _without_ / _not_), and the p
 `grantsTrust`. That is checked three times: the rules file's schema, the table's own test (over every known screen), and the
 planner at the moment of pressing. A screen whose only way out grants something has no plan and stays a notice.
 
+**The Claude in Chrome notice has no rows**, so its rule is named three ways at once: the title `Claude in Chrome`, **no rows**
+(`rows: none`: a screen that only shares the title, with rows to choose, is not it) and its own footer line "Enter to
+continue · Esc to close" on the live frame. Anything less could press Esc on a Claude composer, where Esc interrupts work.
+The same three are read from the **fresh frame itself** at the write, not only from the earlier record — and by the
+terminal plugin's own dialog reader, not by a second parse in the Warden: the runner attaches what it read of that very frame
+(title, row count, footer) to the capture, and the Warden presses only if the title and the exact footer match and the reader
+counts zero rows. A fresh frame with the footer but another title, or with rows (a separator inside a row's details included,
+which a line scan would lose), presses nothing and the owner is told.
+
 **What a press looks like.** (1) The live frame is read and must still show the screen — the recorded dialog can lag, and Esc
 on a pane that moved on would interrupt a turn — and the runner's own reader must say the KIND the rule presses on blocks it (a dialog for a row to choose, a permission prompt for Esc on one). (2) Arrows
-move the cursor; the frame is read again and Enter is pressed only when the cursor is positively on the chosen row. (3) ONE
+move the cursor; the frame is read again and Enter is pressed only when the cursor is positively on the chosen row. **Every key is guarded where it is written:** the key port re-reads the pane immediately before it types and sends the key only if
+that fresh frame still passes the same test as (1) (and, for the Enter that confirms a row, still has the cursor on it); a
+frame that is unreadable or has moved on presses nothing and leaves the dialog to the notice. A **declared gap** remains: the
+read and the key are two steps through the runner, so a pane that changes in the few milliseconds between them is not seen — the
+guard narrows that window, it does not close it. (3) ONE
 journal line: `fleet.warden_dialog_autocleared` (ferret, harness, kind, rule id) — no agenda item, no pane text. The same
 dialog on the same ferret is never keyed twice; if the next look still sees it on screen the keys failed (or a hold refused
 them) and the owner is told once, as before (`fleet.warden_dialog_clear_failed`). The look runs every 10 s.
@@ -232,8 +260,92 @@ capability and keeps every ask version. So the notice says only fixed words: "<f
 <harness>; open its terminal to read and choose", sits on that ferret's own board (the link to the ferret and its
 terminal), and names no row. What the screen says is read in the terminal.
 
+## Shell-command prompts answered by Warden (5.0, Warden piece 3)
+
+An **autonomous** Claude ferret parked on "Do you want to proceed?" for a Bash command is answered by Warden
+(`packages/plugins/warden/daemon/lib/command-prompt.ts`), not by an owner ask. This is the one deliberate **grant** Warden
+makes, so it is a separate, narrowly typed path and not a dialog rule: the three never-grant guards above are untouched.
+
+- **Judged by fixed rules only, and REFUSE IS THE DEFAULT** (`command-judge.ts`, `run-allowlist.ts`): Warden owns a closed RUN
+  allowlist (it does NOT use the Moves classifier, which answers "can I interrupt this", not "can I let it start"). The command
+  must be ONE line of at most 200 ASCII characters whose every space-separated token matches `[A-Za-z0-9_./:=,@%+-]+` (so the
+  text IS the argv: no quote, backslash, `$`, backtick, glob, brace, `~`, `;`, `&`, `|`, `<`, `>`, parenthesis or newline), and its
+  first token must be exactly one of: `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `grep`, `rg` (each with its own short option list; the
+  search tools need a path and refuse `-r`, `-f`, `--pre`), or `git status|diff|log|show` with an option allowlist (never `-c`,
+  `-C`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`, `--output`, `--ext-diff`, `--textconv`, `-O`, `--open-files-in-pager`). No
+  env assignment, wrapper (`env`, `time`, `watch`, `nohup`, `timeout`…), `awk`, `sed`, `find`, `jq`, `tmux`, `ps` or anything else. Every other
+  argument is a relative path or revision: no `..`, no leading `/`, `-`, `:` or `=`, and nothing that names a secret place (`.git`, `.env*`,
+  `.ssh`, `*.pem`, `*.key`, `id_*`, history files, `auth.json`, `hosts.yml`, credentials, secrets, tokens, `proc/`, `.pgpass`, `.s3cfg`, `.boto`, `*.tfstate`, `kubeconfig`, `.terraformrc`, `wallet.dat`, `.netrc`, `.npmrc`, `.pypirc`, `.htpasswd`). Anything else, and anything
+  unknown, is **not safe**. A prompt whose body is more than ONE line (Ferrets records the last line as a description, which could
+  itself be command text) is never approved, and neither is one with no record of the cursor on row 1 as a plain allow. A decision
+  API and then the smart model plug in through `CommandPromptPorts.later`, asked only where the rules refuse as "other".
+- **Provenance: Yes only on a transcript command.** The command carries where it came from (`pane` or `transcript`). A Yes is pressed
+  only for `transcript`: the exact input of Claude's own `tool_use`. A command read off the pane can forge itself, so even one that
+  passes the allowlist is declined with a fixed, blame-free hint ("Warden can't approve this one yet. Ask again later, or use a plain read
+  command."), whoever decided (the rules or a later decider). **The adapter sets the provenance, never data**
+  (`daemon/command-prompt.ts`, `transcriptCommandPrompt`): the command is the raw `command` field of the ONE unanswered shell
+  `tool_use` that is the newest call of the ferret's own transcript, read through Conversation's narrow, Warden-only
+  `ConversationApi.pendingToolUse(ferret)` (id, tool and masked command; never a whole tail). It answers nothing, and the prompt then reads as
+  `pane` and is refused, when the transcript cannot be read, when two shell calls wait, when the waiting one is not the newest call, when it
+  has its result already, when it is not a shell call, or when its window does not provably hold the START of the assistant message that made the call (events carry
+  the harness's `messageId`; the first event of that message in the window is not the window's first, and before it sits a user message or the
+  result of a call, in the window, of another message: otherwise an older shell call of the same message may wait just outside it, and a message
+  longer than the 200-record window is simply refused, however many results sit between its calls; a call that names no message, Codex today, is refused).
+  The command is judged as the RAW string: a transcript command is refused unless it equals its own trim and is printable ASCII only
+  (space to `~`: no CR, LF, tab, BOM, no-break or zero-width space, control or non-ASCII byte), BEFORE any trim or fold and before the
+  allowlist, and a command with such a byte is never put to a later decider. A command that passes the allowlist but has no pending
+  transcript call yet is waited on for ONE look (nothing pressed, nothing said; Claude draws the prompt a moment before its transcript
+  holds the call) and declined the gentle way on the next. The prompt on screen must be that call: its one command line, whitespace
+  folded, equals the call's command (a multi-line or long command never matches the one-line screen and is refused by the allowlist
+  anyway). The call's id travels with the read and the engine reads again before the key: a different id, or a pane read where the judge had a
+  transcript read, presses nothing. Every guard below still runs on a transcript command.
+- **Safe**: the live frame must still be the SAME prompt (its title, question and the whole command, whitespace folded not removed),
+  and the frame above the question must hold exactly ONE rule line and exactly ONE `Bash command` title, the rule first (a command can print
+  its own rule and title to fake the header of a dialog that is only its last line; the parsers in Ferrets and the runner read such a
+  dialog top-down from the first rule, so the record keeps every line), and the body must be exactly ONE line (a record can lag the pane, so a two-line prompt never matches a one-line record), and among the option rows AFTER the question there must be exactly one cursor row, on the exact row `1. Yes` (never "Yes, and
+  don't ask again"), with Ferrets' recorded `selected === 1` and option 1 an allow; the record is read again right before the key
+  and must be the same prompt; then Enter, guarded in the write path by a fresh read of the pane.
+- **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
+  a second line is told by the kind of its command: a delete the safe delete, a script to split it, and a command that would pass the allowlist to send the same command again with no description, since the description is optional; a command nobody could read: send it again in plain commands).
+- **A Yes that cannot be proved on the frame is declined, not parked on**: when the rules say safe but the frame fails only the Yes
+  checks (a rule or a `Bash command` line in the scrollback within reach, the cursor not on `1. Yes`, a record that disagrees), the
+  prompt is declined the gentle way (Esc and the `untrusted` hint) instead of waiting in silence for Claude's own timer.
+- **A Bash record the pane does not show** (a changed pane, a title or rule inside the command) is handed to the notice path, never parked in silence.
+- **One prompt, one episode**: the episode ignores Claude's countdown text, and is kept as an HMAC-SHA256 under a random 32-byte secret the
+  Warden makes once and keeps in `state/warden/episode-key.json` (`0600`, private, never logged), so the memory never holds a bare hash of a command. A damaged `episode-key.json` stops nothing else of the Warden (the file is declared
+  `narrower`): no key can be had, so no command prompt is approved and each goes to the notice path, and the file is never replaced by a fresh key
+  while it stands (the kernel journals it). Prompts raise no owner ask; keys that did not take
+  are handed back to the notice path once.
+- **Never in a ferret the owner drives** (this slice): nothing is pressed, declined or typed; the existing notice path keeps it.
+- **Every Yes and refusal** is in Warden Activity (`approve_command` / `refuse_command` actions) and the journal.
+- **Proof limit**: a key press cannot prove the command. Yes approves what the prompt showed, not what then runs (a repository whose
+  own config names an external diff or fsmonitor, or a symlink out of the folder, is outside what the text shows).
+- **GAP**: Codex has no command prompt path yet, so there is no Codex source (Codex shell approvals are not answered). A command
+  that was clipped (500 characters, or a trailing `…`) is read as no command and refused. A countdown Claude prints INSIDE the
+  question line (`Do you want to proceed? (auto-refuse in 1:52)`) is a prompt the real parser does not read at all (the notice path
+  keeps it); one printed in the footer changes neither the recorded id nor the episode (both pinned with the real parser). The
+  interactive gate (answer a safe prompt only when the ferret sits idle and the screen is provably not held) is a later slice.
+
 ## Declared gaps
 
+- **Survey and feedback (Claude).** "How is Claude doing this session? (optional)" with `1: Bad  2: Fine  3: Good  0: Dismiss`, and its
+  follow-up "Can Anthropic look at your session transcript…", are strips under the composer, not modal dialogs: the composer stays
+  live and there is no list to read. They need a live API session, so no pane could be captured offline; the text is from the
+  2.1.327 binary's strings. `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1` in the launch environment (pinned by the fixed-layer test)
+  keeps them away, which is the only answer Ferretry gives. No Codex survey was observed offline (Codex 0.170).
+- **Launch screens that could not be captured offline.** Claude 2.1.327 checks api.anthropic.com before it draws its first-run
+  theme picker, login-method screen and security notes, so none could be read; they remain covered by the home keys above and the
+  startup answers. The "Resume session" picker (`claude --resume` with no id, which Ferretry never passes — it always names the
+  session) has a list footer this reader does not name, so it is not read. Codex 0.170 draws its update as a banner above the
+  composer, not a dialog, when it cannot self-update.
+
+- **Codex hooks review picks the refusing row.** The rule `codex-hooks-review` presses "Continue without trusting (hooks won't
+  run)" — the row that **refuses** trust, never "Trust all and continue" — so a ferret launched on a changed hook goes on
+  without that hook rather than the hook being trusted for it. It is kept deliberately (accepted 2026-11-27): the alternative
+  is a ferret parked on a screen nobody is watching. The consequence is that the hook does not run; the owner who wants it
+  trusts it in the terminal. It never grants trust, and the planner would refuse a granting row anyway.
+- **Esc guard window.** See "Every key is guarded where it is written" above: a pane that changes between the guard's read and
+  the key's arrival at the terminal is not seen.
 - **Which hooks.** The hook review says how many hooks are new, not which; the box shows what the pane
   shows. "Review hooks" opens Codex's own list, which the box can only close (Esc).
 - **Signing in** from the box picks a sign-in method; finishing it (a browser, a device code) happens in
@@ -241,5 +353,7 @@ terminal), and names no row. What the screen says is read in the terminal.
 - **Model-migration notices** could not be raised offline (they depend on the remote model list), so there
   is no fixture. The fixed layer hides the ones Codex 0.156.1 names (`[notice]`), and any other one is read
   as `other`.
-- **Claude Code login expiry** is not a modal in 2.1.220 or 2.1.281: it prints in the conversation and the
-  composer stays live, so it is not a dialog here.
+- **Claude Code login expiry** is not a modal in 2.1.220, 2.1.281 or 2.1.327: it prints in the conversation and the
+  composer stays live. Its dead-login line (the seven exact wordings, as the whole newest item over the composer) is
+  read as kind `login-ended` — a HINT only: the turn look carries it so Logins re-reads the login's own file now,
+  while no send is blocked and no answer route offers it (it has no option and nothing to dismiss).

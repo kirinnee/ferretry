@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { BearerDigest, FerretBearerDirectory } from '@ferretry/core-gate/contract';
 import { FERRET_TOKEN_PREFIX } from '@ferretry/core-gate/contract';
-import type { Instant } from '@ferretry/std';
+import { epochMs, type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { FerretId } from '../../../contract/index.ts';
 
 /**
@@ -11,6 +11,13 @@ import type { FerretId } from '../../../contract/index.ts';
  * never stored, logged or returned by a route. Gate asks `bearers:ferret` (this directory) who a digest belongs to.
  */
 
+/**
+ * How long a revoked token's row is kept. A revoked token is refused because `ferretFor` matches live rows only, and a
+ * digest no row holds is refused the same way, so dropping the row cannot make it valid again (a token is 256 random
+ * bits: nothing re-issues it). The row stays 7 days for the owner to see recent rotations, then goes in the next write.
+ */
+export const REVOKED_TOKEN_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** 256 bits: once a board is mounted this token is the only thing telling one ferret from another. */
 const TOKEN_BYTES = 32;
 
@@ -19,6 +26,7 @@ export interface TokenEntry {
   readonly digest: string;
   readonly issuedAt: string;
   readonly revoked?: true;
+  readonly revokedAt?: string;
   readonly cutOff?: true;
 }
 
@@ -74,14 +82,14 @@ export class FerretTokenDirectory implements FerretBearerDirectory {
 
   /** Records a newly issued token for its ferret and revokes that ferret's previous ones. */
   add(entry: TokenEntry): void {
-    this.entries = [...this.revokedFor(entry.ferret), entry];
+    this.entries = [...this.revokedFor(entry.ferret, entry.issuedAt, entry.issuedAt), entry];
     this.moved += 1;
   }
 
   /** Revokes every live token of `ferret`; true when one was live. */
-  revoke(ferret: FerretId): boolean {
+  revoke(ferret: FerretId, at: Instant): boolean {
     const live = this.entries.some(entry => entry.ferret === ferret && entry.revoked !== true);
-    this.entries = this.revokedFor(ferret);
+    this.entries = this.revokedFor(ferret, at, at);
     if (live) this.moved += 1;
     return live;
   }
@@ -114,7 +122,7 @@ export class FerretTokenDirectory implements FerretBearerDirectory {
     if (!this.entries.some(entry => entry.ferret === ferret))
       this.entries.push({ ferret, digest: '0'.repeat(64), issuedAt: at, revoked: true, cutOff: true });
     this.entries = this.entries.map(entry =>
-      entry.ferret === ferret ? { ...entry, revoked: true, cutOff: true } : entry,
+      entry.ferret === ferret ? { ...entry, revoked: true, cutOff: true, revokedAt: entry.revokedAt ?? at } : entry,
     );
     this.moved += 1;
   }
@@ -133,9 +141,28 @@ export class FerretTokenDirectory implements FerretBearerDirectory {
     return this.entries;
   }
 
-  private revokedFor(ferret: FerretId): TokenEntry[] {
-    return this.entries.map(entry =>
-      entry.ferret === ferret && entry.revoked !== true ? { ...entry, revoked: true as const } : entry,
-    );
+  /**
+   * Every row, with `ferret`'s live ones revoked at `at`, minus the revoked rows older than 7 days at `now` — one pass,
+   * in the write that touches the store anyway. An owner's cut-off mark is never dropped, and a revoked row with no
+   * stamp (never written by this build) is dropped at once.
+   */
+  private revokedFor(ferret: FerretId, at: string, now: string): TokenEntry[] {
+    // Instants are canonical ISO strings, so they order as text: no date parse per row on a store this write walks.
+    const nowMs = epochMs(now as Instant);
+    const cutoff = Number.isNaN(nowMs) ? undefined : instantFromEpochMs(nowMs - REVOKED_TOKEN_KEEP_MS);
+    const kept: TokenEntry[] = [];
+    for (const entry of this.entries) {
+      if (entry.ferret === ferret && entry.revoked !== true) {
+        kept.push({ ...entry, revoked: true as const, revokedAt: at });
+        continue;
+      }
+      const expired =
+        entry.revoked === true &&
+        entry.cutOff !== true &&
+        cutoff !== undefined &&
+        (entry.revokedAt === undefined || entry.revokedAt < cutoff);
+      if (!expired) kept.push(entry);
+    }
+    return kept;
   }
 }

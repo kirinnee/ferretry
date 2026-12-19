@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import type {
@@ -137,7 +137,7 @@ async function world(allows = true) {
     fakes: {
       gate: gateFake,
       vault,
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       sealed: new FakeSealedDocuments(),
     },
   });

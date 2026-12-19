@@ -1,8 +1,8 @@
 /**
- * The browser entry for the Browser tab's visual tests (browser-mode, browser-proxy, browser-tab): the REAL tab, sections,
+ * The browser entry for the Browser scene=mode|stealth|stealth-held|stealth-on|proxy|tab's visual tests (browser-mode, browser-proxy, browser-tab): the REAL tab, sections,
  * status line and banners over a scripted client — no daemon, no network. Every name, address and secret name is fake.
  *
- *   ?theme=<family>-<mode>&scene=mode|proxy|tab|status|firewall|invalid|proxy-test
+ *   ?theme=<family>-<mode>&scene=mode|proxy|tab|status|firewall|invalid|proxy-first-time|proxy-replace|proxy-test
  */
 
 import { SetupSection } from '@ferretry/app/ui';
@@ -13,6 +13,7 @@ import { BrowserChallengeBanner } from '../../../../app/features/browser/browser
 import { RemoteBrowserStatusBar } from '../../../../app/features/browser/remote-browser-chrome.tsx';
 import { BrowserModeSection } from '../../../../app/features/settings/browser-mode-section.tsx';
 import { BrowserProxySection } from '../../../../app/features/settings/browser-proxy-section.tsx';
+import { BrowserStealthSection } from '../../../../app/features/settings/browser-stealth-section.tsx';
 import { BrowserProxyTestBlock } from '../../../../app/features/settings/browser-proxy-test-block.tsx';
 import type { ProxyTestShown } from '../../../../app/features/settings/browser-proxy-test-result.tsx';
 import { BrowserStateLine } from '../../../../app/features/settings/browser-state-line.tsx';
@@ -86,6 +87,24 @@ const FIREWALL_VIEWS: readonly BrowserStateView[] = [
   ),
   firewall('unverified', 'the 5-minute firewall check is not running: ask the host admin to enable the verify timer'),
 ];
+
+/** What a first-time credentialed setup needs from the daemon: the secret store answers, and a new sign-in is held for the owner. */
+const firstTime = (): CallClient => ({
+  call: (async (route: string) => {
+    if (route === 'GET /v1/secrets') return { health: 'ready', secrets: [], names: [] };
+    if (route === 'POST /v1/secrets') return {};
+    throw new Error(`the picture asks nothing of ${route}`);
+  }) as CallClient['call'],
+});
+
+/** The two stored sign-in secrets a saved proxy names, so Replace is offered. */
+const stored = (): CallClient => ({
+  call: (async (route: string) => {
+    if (route === 'GET /v1/secrets')
+      return { health: 'ready', secrets: [{ name: 'PROXY_USER' }, { name: 'PROXY_PASSWORD' }] };
+    throw new Error(`the picture asks nothing of ${route}`);
+  }) as CallClient['call'],
+});
 
 /** Only `changes` is read while nothing is pending: the state a settled section shows. */
 const OPEN = { kind: 'open' } as const;
@@ -180,6 +199,14 @@ const body = (): React.ReactNode => {
           </section>
         </>
       );
+    case 'stealth':
+      // Off, nothing waiting.
+      return <BrowserStealthSection stealth="off" held={false} save={saved} />;
+    case 'stealth-held':
+      // The file holds an on the owner has not confirmed: the value in effect is off, and the page says it waits.
+      return <BrowserStealthSection stealth="off" held save={saved} />;
+    case 'stealth-on':
+      return <BrowserStealthSection stealth="on" held={false} save={saved} />;
     case 'proxy':
       return (
         <>
@@ -209,6 +236,18 @@ const body = (): React.ReactNode => {
           save={saved}
         />
       );
+    case 'proxy-first-time':
+      return (
+        <BrowserProxySection
+          client={firstTime()}
+          machineName="studio"
+          authority={OPEN}
+          saved={null}
+          save={async () => ({ kind: 'pending', sentence: 'Saved, but not in effect until you confirm it.' })}
+        />
+      );
+    case 'proxy-replace':
+      return <BrowserProxySection client={stored()} machineName="studio" authority={OPEN} saved={PROXY} save={saved} />;
     case 'proxy-test':
       return gallery;
     default:

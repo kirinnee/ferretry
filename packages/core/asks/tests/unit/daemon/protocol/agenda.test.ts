@@ -15,8 +15,8 @@ import {
   readsAgendaHeaders,
   agendaBriefRequiredProblems,
   agendaNoticeProblems,
-} from '../../../../daemon/lib/protocol/agenda.ts';
-import { agendaTurn } from '../../../../daemon/lib/protocol/agenda-task.ts';
+} from '../../../../contract/snapshot/agenda.ts';
+import { agendaTurn } from '../../../../contract/snapshot/agenda-task.ts';
 
 const AT = '2026-10-26T09:00:00.000Z';
 
@@ -436,7 +436,7 @@ describe('the bounds of an owner response', () => {
 });
 
 it('sheds oldest history when it crowds the transport bound, retaining gate receipts', async () => {
-  const { fitAgendaItem, MAX_AGENDA_ITEM_LENGTH } = await import('../../../../daemon/lib/protocol/agenda.ts');
+  const { fitAgendaItem, MAX_AGENDA_ITEM_LENGTH } = await import('../../../../contract/snapshot/agenda.ts');
   const item = {
     body: 'b'.repeat(MAX_AGENDA_ITEM_LENGTH - 100),
     history: [

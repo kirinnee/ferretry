@@ -77,7 +77,7 @@ refuse_in_block() {
 # EACH SHELL NEEDS TWO RULES. Pages' pretty URLs redirect `/<name>.html` to `/<name>`, and
 # `_headers` matches the REQUESTED path, so the document itself is served under the extensionless
 # rule. Shipping only the `.html` rule framed the shell with `frame-ancestors 'none'` in production.
-for shell in /fy-render-sandbox.html /fy-render-sandbox /fy-render-html.html /fy-render-html; do
+for shell in /fy-render-sandbox.html /fy-render-sandbox /fy-render-html.html /fy-render-html /mcp-app.html /mcp-app /plugin-frame.html /plugin-frame; do
   require_in_block "${shell}" '^  ! Content-Security-Policy$'
   require_in_block "${shell}" "^  Content-Security-Policy: frame-ancestors 'self'; sandbox allow-scripts$"
   require_in_block "${shell}" '^  X-Content-Type-Options: nosniff$'
@@ -95,6 +95,17 @@ require_in_block '/*' "media-src 'self' blob: https:;"
 # exactly, and the refusal below is for a BARE `https:` scheme, which is the widening this guards against.
 require_in_block '/*' "img-src 'self' data: blob: https://tile.openstreetmap.org;"
 refuse_in_block '/*' "img-src[^;]* https:( |;)" 'widened img-src to https:, which makes every Markdown image an automatic request'
+
+# FRAMES: `'self'` (the fy-render sandbox shells and card embeds are same-origin) and ONE third-party path, the
+# Google Maps EMBED API (docs/fy-render.md, "Maps": the opt-in Google map style). It is the origin + `/maps/embed/v1/`
+# prefix, and refused if widened to a bare scheme, a wildcard or the whole google.com origin. `default-src` stays
+# 'self', so nothing else on the page can frame anything.
+require_in_block '/*' "media-src 'self' blob: https:; frame-src 'self' https://www.google.com/maps/embed/v1/; connect-src"
+refuse_in_block '/*' "frame-src[^;]* (https:|\*|https://www\.google\.com/?)( |;)" 'widened frame-src beyond the Google Maps embed path'
+[[ "$(block_of '/*' | rg -o 'frame-src' | wc -l)" -eq 1 ]] || {
+  echo "❌ ${headers}: rule /* must carry exactly one frame-src" >&2
+  exit 1
+}
 
 # The shell's CONTENT policy lives in the generated document, not here. Assert the
 # `/*` policy was not widened to accommodate it: the app still frames nothing, and
@@ -127,18 +138,15 @@ rg -q '^/manifest\*\.webmanifest$' "${headers}"
 rg -q '^/assets/\*$' "${headers}"
 rg -q '^  Cache-Control: no-cache, no-store, must-revalidate$' "${headers}"
 rg -q '^  Cache-Control: public, max-age=31536000, immutable$' "${headers}"
-# The static landing owns `/`; the app and its durable daemon/pair/setup routes
+# The static landing owns `/`; the app and its durable daemon and pair routes
 # are selectively rewritten to the PWA entry before the landing fallback.
 rg -q '^/app/\* /app/ 200$' "${redirects}"
 rg -q '^/d/\* /app/ 200$' "${redirects}"
-rg -q '^/setup /app/ 200$' "${redirects}"
 rg -q '^/pair /app/ 200$' "${redirects}"
 rg -q '^/pair/\* /app/ 200$' "${redirects}"
 rg -q '^/join /app/ 200$' "${redirects}"
 rg -q '^/shared /app/ 200$' "${redirects}"
 rg -q '^/settings /app/ 200$' "${redirects}"
-rg -q '^/onboarding /app/ 200$' "${redirects}"
-rg -q '^/onboarding/\* /app/ 200$' "${redirects}"
 require_in_block "/join" '^  Cache-Control: no-store$'
 last_redirect="$(tail -n 1 "${redirects}")"
 [[ ${last_redirect} == '/* /index.html 200' ]]

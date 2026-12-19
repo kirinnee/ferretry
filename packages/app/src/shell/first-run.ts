@@ -17,11 +17,8 @@
  * It is a pure function of the evidence so the rule can be proved without a router, a store or a browser.
  */
 
-/** The key of Onboarding's daemon-less first-run screen: `<plugin>.<screen>`. */
-export const ONBOARDING_SCREEN = 'onboarding.onboarding';
-
 /**
- * The key of Access's daemon-less pairing screen: its "Your daemons" page lists every paired daemon with its address,
+ * The key of Access's daemon-less pairing screen, which is also the first-run Connect page: its "Your daemons" page lists every paired daemon with its address,
  * the selected one ticked and a Forget button on each, beside "Pair another daemon". The home page links it instead of
  * drawing a second list (a second Forget would be a second place for the unpair seam to drift).
  */

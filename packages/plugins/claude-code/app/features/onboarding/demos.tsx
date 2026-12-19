@@ -1,15 +1,20 @@
-/** The two small demos Claude's pages show: the shared ones from the import kit (Codex's pages draw the same), with Claude's words. */
-import {
-  InstalledDemo as InstalledDemoBox,
-  PermissionDemo as PermissionDemoBox,
-} from '@ferretry/plugin-runtimes/import-kit';
+/** The demo Claude's install page shows in the frame's demo column. */
 
-/** A terminal line typing `claude --version`, then the answer. */
-export const InstalledDemo = () => (
-  <InstalledDemoBox command="claude --version" answer="2.1.0 (Claude Code)" label="Claude" />
-);
-
-/** An agent that asks before running a command, against one that runs it straight through. */
-export const PermissionDemo = ({ mode }: { readonly mode: 'auto' | 'skip' }) => (
-  <PermissionDemoBox tool="Claude" mode={mode} />
+/** A terminal typing the command the Install button runs (the installer's own plan, never made up here), then the answer. */
+export const InstalledDemo = ({ command }: { readonly command: string }) => (
+  <div
+    className="cc-term"
+    role="img"
+    aria-label={`A terminal running ${command}, then Claude Code is installed`}
+    data-demo="installed"
+    data-demo-tool="Claude"
+  >
+    <p className="cc-term__line">
+      <span aria-hidden="true">$ </span>
+      <span className="cc-term__cmd" data-demo-command="">
+        {command}
+      </span>
+    </p>
+    <p className="cc-term__line cc-term__done">Claude Code is installed.</p>
+  </div>
 );

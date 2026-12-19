@@ -1,0 +1,15 @@
+2026-12-05T21:05:32.091Z world up: 10 big board items; results go to /tmp/claude-1000/bnb-evidence/base-A5
+2026-12-05T21:05:34.497Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 8.9)
+2026-12-05T21:06:37.838Z [A] openCurrent run 1: drop log []
+2026-12-05T21:06:37.844Z [A] openCurrent run 1: 43172 ms
+2026-12-05T21:07:56.882Z [A] openCurrent run 2: drop log [[1006,"the carrier showed no sign of life for 5.204 s after a heartbeat","requests"]]
+2026-12-05T21:07:56.888Z [A] openCurrent run 2: 58866 ms
+2026-12-05T21:09:39.883Z [A] openCurrent run 3: drop log [[1006,"the carrier showed no sign of life for 5.216 s after a heartbeat","requests"],[1006,"the carrier showed no sign of life for 5.212 s after a heartbeat","requests"]]
+2026-12-05T21:09:39.889Z [A] openCurrent run 3: 82821 ms
+2026-12-05T21:10:33.044Z [A] openCurrent run 4: drop log []
+2026-12-05T21:10:33.048Z [A] openCurrent run 4: 32985 ms
+2026-12-05T21:11:31.016Z [A] openCurrent run 5: drop log []
+2026-12-05T21:11:31.021Z [A] openCurrent run 5: 37803 ms
+2026-12-05T21:11:31.021Z [A] openCurrent took 357 s
+2026-12-05T21:11:31.077Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 9 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T21:11:31.080Z done

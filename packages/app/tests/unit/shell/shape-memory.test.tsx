@@ -14,7 +14,8 @@ import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtu
 
 /**
  * WHAT A DEVICE REMEMBERS OF A MACHINE (shape only), and the rules that keep it harmless: keyed by daemon AND device,
- * cleared on every answer that is not a good list, never data, and the daemon still decides every read.
+ * cleared on every answer that is not a good list (a read that got no answer at all is not one), never data, and the
+ * daemon still decides every read.
  */
 const board = surface('board', { routes: ['GET /v1/board'] });
 const compiled = [...CORE, board];
@@ -48,6 +49,14 @@ describe('the shape store', () => {
     expect(memory.read('d2', 'dev-a')).toEqual({});
   });
 
+  test('a machine in simple mode is remembered as one, so a reload draws no UI the chat does not need, and one that is not comes back plain', () => {
+    const memory = new ShapeMemory(memoryStore());
+    memory.saveInventory('d1', 'dev-a', { ...read(), simpleMode: true });
+    memory.saveInventory('d2', 'dev-a', read());
+    expect(memory.read('d1', 'dev-a').inventory?.simpleMode).toBe(true);
+    expect('simpleMode' in (memory.read('d2', 'dev-a').inventory ?? {})).toBe(false);
+  });
+
   test('another device id reads as nothing (a re-pair never inherits a shape) and the next live answer replaces it', () => {
     const store = memoryStore();
     const memory = new ShapeMemory(store);
@@ -58,11 +67,26 @@ describe('the shape store', () => {
     expect(memory.read('d1', 'dev-a')).toEqual({});
   });
 
-  test('anything but a good list forgets the machine: refused, mismatched or unreadable', () => {
+  test('a read that got no answer (a daemon restarting) forgets nothing', () => {
+    for (const none of [
+      { kind: 'unreadable', cause: 'connect ECONNREFUSED' },
+      { kind: 'unreadable' },
+      { kind: 'unreadable', versionUnsupported: true },
+    ] as const) {
+      const memory = new ShapeMemory(memoryStore());
+      memory.saveInventory('d1', 'dev-a', read());
+      memory.saveGrants('d1', 'dev-a', rows(row('fleet', true)));
+      memory.saveInventory('d1', 'dev-a', none);
+      expect(memory.read('d1', 'dev-a').inventory).toBeDefined();
+      expect(memory.read('d1', 'dev-a').grants).toBeDefined();
+    }
+  });
+
+  test('an answer that is not a good list forgets the machine: refused or mismatched', () => {
     for (const bad of [
       { kind: 'unreadable', refusal: { status: 403 } },
+      { kind: 'unreadable', refusal: { status: 401, code: 'unknown_device' } },
       { kind: 'protocol-mismatch', daemonProtocol: 9 },
-      { kind: 'unreadable' },
     ] as const) {
       const memory = new ShapeMemory(memoryStore());
       memory.saveInventory('d1', 'dev-a', read());
@@ -452,7 +476,7 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     return { closes, listeners: { onFrame: () => {}, onClose: (r: string, c?: number) => void closes.push([r, c]) } };
   };
 
-  test('the live list answered but the health read is held: stop() tells the waiting socket once, and none ever opens', async () => {
+  test('the live list answered but the health read is held: the socket opens on the live list at once, and stop() closes it', async () => {
     const transport = new FakeTransport((request: TransportRequest) =>
       request.path === '/v1/plugins' ? json(inventoryOf(withSocket)) : never,
     );
@@ -461,15 +485,12 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     client.forPackage('stream').socket('GET /v1/stream', {}, listeners);
     void client.start();
     await wait(10);
-    expect(transport.sockets).toHaveLength(0);
+    expect(transport.sockets).toHaveLength(1);
     expect(closes).toEqual([]);
     client.stop();
-    await wait(10);
-    expect(closes).toHaveLength(1);
-    expect(closes[0]?.[1]).toBe(1008);
-    expect(transport.sockets).toHaveLength(0);
+    expect(transport.sockets[0]?.closed).toBe(true);
     client.stop();
-    expect(closes).toHaveLength(1);
+    expect(transport.sockets).toHaveLength(1);
   });
 
   test('a health read that never answers is given up after the deadline and the socket opens on the live list', async () => {

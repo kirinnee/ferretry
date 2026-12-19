@@ -31,12 +31,16 @@ export function describeFailure(cause: unknown, formatTime: (ms: number) => stri
 
 const localTime = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-/** Loads a PR's files. A change of PR starts over; `reload` reads again (a `304` costs GitHub nothing). */
+/**
+ * Loads a PR's files. A change of PR starts over; `reload` reads again (a `304` costs GitHub nothing), and so does a
+ * change of `outside` (the PR page counts the changes the daemon saw, so the diff follows a push without a press).
+ */
 export function usePullFiles(
   client: PullsClient,
   project: string,
   { owner, name }: Pick<RepoRef, 'owner' | 'name'>,
   number: number,
+  outside = 0,
 ) {
   const [held, setHeld] = useState<Held>({ key: '', state: { status: 'loading' } });
   const [round, setRound] = useState(0);
@@ -60,7 +64,7 @@ export function usePullFiles(
     return () => {
       live = false;
     };
-  }, [client, key, project, segment, number, round]);
+  }, [client, key, project, segment, number, round, outside]);
   const reload = useCallback(() => {
     pressed.current = true;
     setRound(value => value + 1);

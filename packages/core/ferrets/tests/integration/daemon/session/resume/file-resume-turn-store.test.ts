@@ -275,3 +275,32 @@ describe('what the store proves before it hands a turn over again, and what it w
     expect(await readFile(`${folder}/turns/turn-002.md`, 'utf8')).toBe('The same words.\n');
   });
 });
+
+describe('a turn written only when absent never replaces what another writer landed', () => {
+  test('creates the document and its author beside it when nothing is at the number', async () => {
+    const { store, folder } = await subject();
+
+    const made = await store.writeTurnIfAbsent(FERRET, 1, 'The opening.\n', { kind: 'ferretry', feature: 'Warden' });
+
+    expect(made).toBe(true);
+    expect(await readFile(`${folder}/turns/turn-001.md`, 'utf8')).toBe('The opening.\n');
+    expect(JSON.parse(await readFile(`${folder}/turns/turn-001.by.json`, 'utf8'))).toEqual({
+      kind: 'ferretry',
+      feature: 'Warden',
+    });
+  });
+
+  test('leaves a number another writer already holds, document and author, exactly as it was', async () => {
+    const { store, folder } = await subject();
+    await store.writeTurn(FERRET, 1, 'Their words.\n', { kind: 'ferretry', feature: 'Warden' });
+
+    const made = await store.writeTurnIfAbsent(FERRET, 1, 'Other words.\n', { kind: 'ferretry', feature: 'Voice' });
+
+    expect(made).toBe(false);
+    expect(await readFile(`${folder}/turns/turn-001.md`, 'utf8')).toBe('Their words.\n');
+    expect(JSON.parse(await readFile(`${folder}/turns/turn-001.by.json`, 'utf8'))).toEqual({
+      kind: 'ferretry',
+      feature: 'Warden',
+    });
+  });
+});

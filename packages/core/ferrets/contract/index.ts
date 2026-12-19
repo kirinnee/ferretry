@@ -16,6 +16,7 @@ export {
 export * from './app-hooks.ts';
 export * from './callsign.ts';
 export * from './compaction-text.ts';
+export * from './context-window.ts';
 export * from './agent-address.ts';
 export * from './file-reference.ts';
 export * from './instructions-report.ts';
@@ -24,19 +25,28 @@ export * from './job-keeping.ts';
 export * from './hooks.ts';
 export * from './ids.ts';
 export * from './last-words.ts';
+export * from './pinned-archive.ts';
+export * from './pinned-program.ts';
+export * from './harness-fallback.ts';
+export * from './which-harness.ts';
 export * from './kinds.ts';
 export * from './launch-origin.ts';
 export * from './live-read.ts';
+export * from './media-bytes.ts';
 export * from './transcript-bytes.ts';
 export * from './port.ts';
 export * from './records.ts';
 export * from './skill-home.ts';
 export * from './history-pool-home.ts';
 export * from './slots.ts';
+export * from './start-fingerprint.ts';
 export * from './state.ts';
 export { type CompactAtParse, checkCompactAt, parseCompactAt } from './view/compact-at.ts';
 export * from './transfer.ts';
 export * from './subtree.ts';
+export * from './task-title.ts';
+export * from './tree-git.ts';
+export * from './tree-index.ts';
 export * from './fork.ts';
 export * from './handover.ts';
 export * from './move.ts';
@@ -54,10 +64,19 @@ export {
   type FerretCompactionRunning,
   type FerretLiveActivity,
   FerretLiveActivitySchema,
+  applyDraftPiece,
+  SESSION_DRAFT_MAX_CHARS,
+  SESSION_DRAFT_PIECE_MAX_CHARS,
+  SESSION_DRAFT_STREAM_FLAG,
+  type SessionReplyDraft,
+  SessionReplyDraftSchema,
 } from './view/session-live.ts';
 export * from './view/session-search.ts';
+export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';
 export * from './pins.ts';
 export * from './session-restart.ts';
 export * from './worktrees.ts';
+export * from './worktree-move.ts';
 export * from './view/event-stream.ts';
 export * from './view/runtime-control.ts';
+export * from './tail/index.ts';

@@ -2,6 +2,8 @@
  * The host scan against a real filesystem. Every path is inside a temporary directory this test made
  * and stands in for a person's home; every credential is a placeholder that authenticates nothing.
  */
+import { claudeRuntimesKit } from '../../../claude-code/daemon/lib/runtimes-kit/index.ts';
+import { codexRuntimesKit } from '../../../codex/daemon/lib/runtimes-kit/index.ts';
 import { afterEach, describe, it } from 'bun:test';
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,6 +14,11 @@ import type { HostFiles } from '../../daemon/adapters/ports.ts';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { planImport } from '../../daemon/lib/account/import-plan.ts';
 import { nodeHostFiles } from './support/node-host.ts';
+
+const IMPORT_KITS = new Map([
+  ['claude', claudeRuntimesKit],
+  ['codex', codexRuntimesKit],
+] as const);
 
 const created: string[] = [];
 afterEach(async () => {
@@ -31,6 +38,7 @@ async function put(file: string, content: string): Promise<void> {
 
 const scanner = (userHome: string, patch: Partial<HostHarnessScanDeps> = {}): HostHarnessScanner =>
   new HostHarnessScanner({
+    kits: () => IMPORT_KITS,
     files: nodeHostFiles,
     userHome,
     commands: { resolve: name => (['claude', 'codex', 'npx'].includes(name) ? `/bin/${name}` : undefined) },
@@ -66,6 +74,31 @@ const spiedFiles = (): { files: HostFiles; opened: string[] } => {
     },
   };
 };
+
+describe('HostHarnessScanner — bounded reads', () => {
+  it('should read no skill file past the cap, however large it is, and still list the skill', async () => {
+    // Arrange
+    const user = await home();
+    await put(path.join(user, '.claude/skills/big/SKILL.md'), 'big');
+    await put(path.join(user, '.claude/skills/big/huge.bin'), 'x'.repeat(300 * 1024));
+    const limits: (number | undefined)[] = [];
+    const files: HostFiles = {
+      ...nodeHostFiles,
+      readBytes: async (file, limit) => {
+        if (file.includes('/skills/')) limits.push(limit);
+        return await nodeHostFiles.readBytes(file, limit);
+      },
+    };
+
+    // Act
+    const [claude] = await scanner(user, { files }).scan();
+
+    // Assert
+    should(claude?.skills.map(skill => skill.item)).deepEqual(['big']);
+    should(limits).have.length(2);
+    should(limits.every(limit => limit !== undefined && limit <= 256 * 1024 + 1)).be.true();
+  });
+});
 
 describe('HostHarnessScanner — a set-up machine', () => {
   // The checked-read seam exists (`HostFiles` over the harness-home roots): a setup document is checked component by
@@ -119,7 +152,7 @@ describe('HostHarnessScanner — a set-up machine', () => {
     }
     const plan = planImport(
       [claude, codex].filter(scan => scan !== undefined),
-      { digest: text => text },
+      { kits: IMPORT_KITS, digest: text => text },
     );
     // Both harnesses hold the same rules text, which is only knowable now that it is read.
     should(plan.preview.instructionsIdentical).be.true();
@@ -247,7 +280,9 @@ describe('HostHarnessScanner — where the setup lives', () => {
     await put(path.join(claudeDir, 'CLAUDE.md'), 'moved');
     await put(path.join(claudeDir, '.claude.json'), JSON.stringify({ mcpServers: {} }));
     await put(path.join(codexDir, 'AGENTS.md'), 'moved');
-    const [claude, codex] = await scanner(user, { claudeConfigDir: claudeDir, codexHome: codexDir }).scan();
+    const [claude, codex] = await scanner(user, {
+      environment: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexDir },
+    }).scan();
     // Found where they were moved to (an absent document would say so) and read there.
     should(claude?.instructions).match({ kind: 'text', source: path.join(claudeDir, 'CLAUDE.md'), text: 'moved' });
     should(claude?.mcp).match({ kind: 'text', source: path.join(claudeDir, '.claude.json') });
@@ -256,7 +291,9 @@ describe('HostHarnessScanner — where the setup lives', () => {
 
   it('should say when CLAUDE_CONFIG_DIR or CODEX_HOME is a relative path', async () => {
     const user = await home();
-    const [claude, codex] = await scanner(user, { claudeConfigDir: 'rel', codexHome: 'rel' }).scan();
+    const [claude, codex] = await scanner(user, {
+      environment: { CLAUDE_CONFIG_DIR: 'rel', CODEX_HOME: 'rel' },
+    }).scan();
     should(claude?.problems).deepEqual([
       `CLAUDE_CONFIG_DIR is the relative path "rel", so ${path.join(user, '.claude')} was read instead.`,
     ]);
@@ -289,7 +326,7 @@ describe('HostHarnessScanner — where the setup lives', () => {
     await mkdir(path.join(user, '.claude/skills'), { recursive: true });
     await put(path.join(user, '.codex/skills/big/a.md'), 'a');
     await put(path.join(user, '.codex/skills/big/b.md'), 'b');
-    await put(path.join(user, '.codex/skills/small/a.md'), 'a');
+    await put(path.join(user, '.codex/skills/small/SKILL.md'), 'a');
     const [claude, codex] = await scanner(user, { maxSkillFiles: 1 }).scan();
     // The empty folder is no skills and no problem; the oversized skill is a named problem, the small one is found.
     should(claude?.skills).deepEqual([]);

@@ -4,7 +4,7 @@ import { type AccountModel, parseAccountModel } from '../../../daemon/lib/accoun
 import {
   componentScope,
   describeScopeConflict,
-  HARNESS_SCOPE_WORDS,
+  scopeWord,
   layersScope,
   layerWords,
   modelSetScope,
@@ -66,7 +66,11 @@ describe('component scope', () => {
     should(scopeFits('generic', 'claude')).be.true();
     should(scopeFits('claude', 'claude')).be.true();
     should(scopeFits('codex', 'claude')).be.false();
-    should(HARNESS_SCOPE_WORDS).deepEqual({ generic: 'Generic', claude: 'Claude only', codex: 'Codex only' });
+    should([scopeWord('generic'), scopeWord('claude'), scopeWord('codex')]).deepEqual([
+      'Generic',
+      'Claude only',
+      'Codex only',
+    ]);
   });
 });
 
@@ -102,8 +106,10 @@ describe('profile scope', () => {
     });
     should(profileScope(catalogue, 'mixed')).deepEqual({
       kind: 'mixed',
-      claude: 'settings/claude-settings',
-      codex: 'mcp/linear',
+      layers: [
+        { harness: 'claude', layer: 'settings/claude-settings' },
+        { harness: 'codex', layer: 'mcp/linear' },
+      ],
     });
   });
 
@@ -114,8 +120,10 @@ describe('profile scope', () => {
     });
     should(profileScope(catalogue, 'top')).deepEqual({
       kind: 'mixed',
-      claude: 'profile/legacy',
-      codex: 'profile/legacy',
+      layers: [
+        { harness: 'claude', layer: 'profile/legacy' },
+        { harness: 'codex', layer: 'profile/legacy' },
+      ],
     });
   });
 
@@ -138,7 +146,13 @@ describe('describeScopeConflict', () => {
   it('should name the profile and both layers in one sentence', () => {
     should(
       describeScopeConflict(
-        { kind: 'mixed', claude: 'settings/claude-settings', codex: 'modelSets/codex-models' },
+        {
+          kind: 'mixed',
+          layers: [
+            { harness: 'claude', layer: 'settings/claude-settings' },
+            { harness: 'codex', layer: 'modelSets/codex-models' },
+          ],
+        },
         'work',
       ),
     ).equal(
@@ -147,7 +161,15 @@ describe('describeScopeConflict', () => {
   });
 
   it('should say "A profile" for a draft and name a mixed base once', () => {
-    should(describeScopeConflict({ kind: 'mixed', claude: 'profile/legacy', codex: 'profile/legacy' })).equal(
+    should(
+      describeScopeConflict({
+        kind: 'mixed',
+        layers: [
+          { harness: 'claude', layer: 'profile/legacy' },
+          { harness: 'codex', layer: 'profile/legacy' },
+        ],
+      }),
+    ).equal(
       "A profile can't be both Claude only and Codex only: profile legacy already mixes Claude only and Codex only layers.",
     );
   });
@@ -205,7 +227,7 @@ describe('newlyMisfitRuntimes', () => {
     );
     const broken = {
       ...base,
-      runtimes: { ...base.runtimes, ghost: { credential: 'nobody', profile: 'legacy', agent: false } },
+      runtimes: { ...base.runtimes, ghost: { credential: 'nobody', profile: 'legacy' } },
     } as AccountModel;
     should(newlyMisfitRuntimes(base, broken)).deepEqual([]);
   });
@@ -227,7 +249,7 @@ describe('newlyMisfitRuntimes', () => {
           codex: { env: { OPENROUTER_API_KEY: '${secret:S}' } },
         },
       },
-      runtimes: { glm: { credential: 'glm', profile: 'tools', agent: false } },
+      runtimes: { glm: { credential: 'glm', profile: 'tools' } },
     } as AccountModel;
     const after = {
       ...before,

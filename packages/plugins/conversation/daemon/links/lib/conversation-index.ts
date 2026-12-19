@@ -3,16 +3,28 @@ import {
   HARNESS_HISTORY_READ_MAX_BYTES,
   type HarnessHistoryFiles,
   type HarnessHistoryKind,
+  type ConversationSource,
+  recordedHarnessOf,
 } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
-import { CONVERSATION_NAME_MAX, CONVERSATION_PREVIEW_MAX, type LinkableConversation } from '../../../contract/index.ts';
+import { CONVERSATION_NAME_MAX, type LinkableConversation } from '../../../contract/index.ts';
 import type { TranscriptEvent, TranscriptHarness } from '../../reader/lib/transcript/types.ts';
+import { byHarnessFamily } from '../../seams/harness-family.ts';
 import { describeConversation, type DescribedConversation } from './conversation-describer.ts';
+import { openSearchTable } from './conversation-search-table.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
-import { codexIndexNames, transcriptNames } from './conversation-name.ts';
-import { spokenMessages, truncateText, writtenMessages } from './conversation-text.ts';
+import { codexIndexNames, type TranscriptNames, transcriptNames } from './conversation-name.ts';
+import { spokenMessages, spokenSources, truncateText, writtenSources } from './conversation-text.ts';
+import {
+  cleanTitle,
+  fileTitle,
+  hasCredentialCue,
+  type ScrubText,
+  scrubShown,
+  type TitleAuthor,
+} from './conversation-title.ts';
 
 /**
  * THE CONVERSATION INDEX (shared-history design §3.3): one row per transcript file of every history Conversation lists,
@@ -61,8 +73,22 @@ const CODEX_INDEX = 'session_index.jsonl';
 const CODEX_INDEX_READ_MAX_BYTES = 1024 * 1024;
 const ROLLOUT_ID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/iu;
 /** Bump when a column or what a column holds changes: the cache is dropped and rebuilt. */
-const LAYOUT = '1';
+const LAYOUT = '3';
+/**
+ * Bump when the RULE that makes a fallback title (`file_title`, from the first message) changes: every cached row is then read
+ * again once, so a conversation indexed under the old rule gets the new title. Unlike `LAYOUT` nothing is dropped: a row's ferret
+ * name and title (an owner's Rename included) are carried over. The row's title is made again with the precedence a fresh index
+ * gives it (a /rename, else a generated title, else the first message), from names found by one read of the WHOLE transcript
+ * (`#wholeNames`), so a /rename in the middle of a long transcript is found. A guess from the cached words is never made.
+ * A cached title is replaced ONLY past one guard (`#scanComplete`, shared by every way a stale row is read): the read reached the
+ * size the walk saw and the file still has that size and modified time. Otherwise the cached title stays and the row stays stale.
+ */
+const TITLE_RULE = '2';
+/** A row's `size` while its fallback title waits to be made again: no file can match it. */
+const STALE_SIZE = -1;
 const NAME_FALLBACK_MAX = 60;
+/** What a row is called when nothing readable is left to name it by (every word of it was masked). */
+const UNTITLED_NAME = 'Conversation';
 
 /** One tree of transcripts the index reads: which harness wrote it, what parses it, and the read-only view of it. */
 export interface IndexSource {
@@ -75,7 +101,22 @@ export interface IndexSource {
 }
 
 /** The ferret that runs, or ran, a harness conversation, by `"<harness>:<conversation id>"`. */
-export type FerretConversationNames = ReadonlyMap<string, { readonly ferret: string; readonly name: string }>;
+export type FerretConversationNames = ReadonlyMap<
+  string,
+  {
+    readonly ferret: string;
+    readonly name: string;
+    /** The ferret's task title (Ferrets' record), and who chose it; absent when it has none. */
+    readonly title?: string;
+    readonly titleSource?: 'owner' | 'auto';
+  }
+>;
+
+/** Opens the vault's values for one read and hands `work` the scrub that masks them (the kernel's read-scoped redaction). */
+export type ScrubBatch = <T>(work: (scrub: ScrubText) => T) => Promise<T>;
+
+/** What a title scrub does with no vault: nothing (a test); the credential shapes are dropped whatever the vault says. */
+const NO_VALUES: ScrubText = text => text;
 
 /** What the index needs of a parser: a text in, its events out. Where the parse runs (and how it paces itself) is the caller's. */
 export interface IndexParser {
@@ -90,12 +131,26 @@ export interface ConversationIndexNeeds {
   readonly sqlite: () => SqliteHandle;
   readonly sources: () => Promise<readonly IndexSource[]>;
   readonly ferretNames: () => Promise<FerretConversationNames>;
+  /**
+   * Whether the snapshot {@link ferretNames} gives is the WHOLE registry (loaded, every record read). Only then may a full refresh
+   * clear a ferret or an owner's title from a conversation the snapshot lacks; otherwise it clears nothing (offers still run). Asked
+   * BEFORE the snapshot is read, so a registry that finishes loading in between is never taken as complete for a snapshot read
+   * early. Absent: complete (a test).
+   */
+  readonly rosterComplete?: () => Promise<boolean>;
   readonly parsers: Readonly<Record<TranscriptHarness, IndexParser>>;
   readonly nowMs: () => number;
   /** Waits `ms`. Absent: a listing waits for its refresh to finish, however long (a test). */
   readonly sleep?: (ms: number) => Promise<void>;
   readonly yieldToLoop?: () => Promise<void>;
   readonly warn?: (message: string) => void;
+  /** Every title is scrubbed before it is stored, in ONE read per batch of rows. Absent: no vault values (a test). */
+  readonly scrubbing?: ScrubBatch;
+  /**
+   * Offers Ferrets a title made from the conversation (`adoptTitle`, in-process): only for a ferret whose title is not the
+   * owner's. Absent: nothing is offered.
+   */
+  readonly adoptTitle?: (ferret: string, title: string) => Promise<'adopted' | 'kept'>;
 }
 
 /** A row as the index holds it. */
@@ -116,6 +171,9 @@ interface Row {
   readonly title: string | null;
   readonly ferret_id: string | null;
   readonly ferret_name: string | null;
+  /** The ferret's own task title, scrubbed, and whether the owner chose it (1) or the conversation did (0). */
+  readonly ferret_title: string | null;
+  readonly ferret_title_owner: number;
   readonly preview: string;
   readonly latest: string | null;
   readonly first_at: number;
@@ -129,10 +187,33 @@ interface Row {
 }
 
 type RowInput = Omit<Row, 'hay' | 'title' | 'written'> & {
+  /** What a title is made from, not yet scrubbed: scrubbed with the rest of its batch, then written as `file_title`. */
+  readonly titleParts?:
+    | {
+        readonly name?: string | undefined;
+        readonly nameBy?: TitleAuthor | undefined;
+        readonly firstMessage?: string | undefined;
+      }
+    | undefined;
+  /**
+   * `preview` and `latest` are the messages AS WRITTEN (lines kept, not cut short): they are masked with the batch too, because a row
+   * is shown wherever a title is, and only then made one line and cut to the preview length.
+   */
+  readonly fresh?: true | undefined;
   readonly written?: number | undefined;
   readonly hay?: string | undefined;
   readonly title?: string | null | undefined;
 };
+
+/**
+ * A fresh row's `preview` and `latest` as they are stored: each masked from the whole message, THEN on one line, THEN cut. A
+ * `latest` that masks to nothing, or to the preview, is not kept (the wire refuses an empty one).
+ */
+function shownRow(row: { readonly preview: string; readonly latest: string | null }, scrub: ScrubText) {
+  const preview = scrubShown(row.preview, scrub);
+  const latest = row.latest === null ? '' : scrubShown(row.latest, scrub);
+  return { preview, latest: latest === '' || latest === preview ? null : latest };
+}
 
 /** What the walk compares a file against, without loading the row. */
 interface Stamp {
@@ -148,8 +229,31 @@ export interface IndexQuery {
   readonly kinds?: readonly HarnessHistoryKind[] | undefined;
   readonly words?: readonly string[] | undefined;
   readonly sinceMs?: number | undefined;
+  /** The page's size; absent: every match. */
   readonly limit?: number | undefined;
+  /** A `next` this index gave: the rows after it. Absent: the first page, which also counts what matches. */
+  readonly cursor?: string | undefined;
 }
+
+/** A cursor this index did not give: the caller named it, so it is refused, never guessed at. */
+export class BadCursor extends Error {
+  constructor() {
+    super('that cursor is not one this list gave');
+  }
+}
+
+/** Where a page stops: the last row's activity and row id, the keyset the next page starts after. */
+const cursorOf = (row: { readonly last_at: number; readonly rid: number }): string =>
+  Buffer.from(`${String(row.last_at)}.${String(row.rid)}`).toString('base64url');
+const readCursor = (cursor: string): { readonly lastAt: number; readonly rid: number } => {
+  const [lastAt, rid, ...rest] = Buffer.from(cursor, 'base64url').toString().split('.');
+  if (rest.length > 0 || !/^-?\d{1,16}$/u.test(lastAt ?? '') || !/^\d{1,16}$/u.test(rid ?? '')) throw new BadCursor();
+  return { lastAt: Number(lastAt), rid: Number(rid) };
+};
+/** Rows one slice of filling the search table writes. */
+const SEARCH_FILL_ROWS = 500;
+/** What a trigram index can find: a word of three characters or more; shorter ones are looked for in the rows already narrowed. */
+const TRIGRAM_MIN = 3;
 
 /** A conversation as the index answers it: the wire fields, and where its file is. */
 export interface IndexedConversation {
@@ -164,7 +268,10 @@ export interface IndexedConversation {
 
 export interface IndexAnswer {
   readonly conversations: readonly IndexedConversation[];
-  readonly matched: number;
+  /** What matches in all; counted for a first page only. */
+  readonly matched: number | undefined;
+  /** The cursor of the page after this one; absent on the last. */
+  readonly next: string | undefined;
   readonly skipped: number;
   /** `skipped` split by harness; empty when nothing was skipped. */
   readonly skippedBy: Readonly<Record<string, number>>;
@@ -208,7 +315,7 @@ function lastRecordEnd(bytes: Uint8Array): number {
  * parses was fully written; the newline that follows is a blank line). Counting such a record and then starting the next read
  * before it would read it again and count it twice. A half-written record stays out until the rest of it arrives.
  */
-function completeRecordsEnd(bytes: Uint8Array): number {
+export function completeRecordsEnd(bytes: Uint8Array): number {
   const terminated = lastRecordEnd(bytes);
   const rest = decode(bytes.subarray(terminated)).trim();
   if (!rest.startsWith('{')) return terminated;
@@ -254,6 +361,31 @@ interface Work {
   readonly old: Row | undefined;
 }
 
+/**
+ * The title a row goes by. The owner's own title on the ferret first; then a name the CLI gave (Codex's thread index, the
+ * transcript's own: `/rename`, then the title it generated), then the one made from the first message; a title the conversation
+ * gave the ferret earlier last (it is only ever one of those, offered back).
+ */
+const titleOf = (row: {
+  readonly ferret_title: string | null;
+  readonly ferret_title_owner: number;
+  readonly index_title: string | null;
+  readonly file_title: string | null;
+}): string | null =>
+  (row.ferret_title_owner === 1 ? row.ferret_title : null) ?? row.index_title ?? row.file_title ?? row.ferret_title;
+
+/** What a conversation with no title is called: its folder when the first message is only a hand-off pointer, else its opening words. */
+const untitledName = (row: {
+  readonly written: number;
+  readonly project: string;
+  readonly preview: string;
+}): string => {
+  const folder = row.project.split(/[\\/]/u).findLast(part => part !== '') ?? '';
+  if (row.written === 1 && folder !== '') return folder;
+  // An opening that names a credential is not shown as the name either: the words after the cue may be the secret's.
+  return hasCredentialCue(row.preview) ? UNTITLED_NAME : truncateText(row.preview, NAME_FALLBACK_MAX);
+};
+
 export class ConversationIndex {
   #db: SqliteHandle | undefined;
   #running: Promise<void> | undefined;
@@ -261,6 +393,10 @@ export class ConversationIndex {
   #changed = false;
   #lastDoneMs: number | undefined;
   #sources: ReadonlyMap<string, IndexSource> = new Map();
+  /** Rows of the search table not yet filled: the rowids after `next` up to `end`. Absent once it holds every row. */
+  #fill: { next: number; end: number } | undefined;
+  /** Whether the search table exists here: false where it could not be made, and then a search compares every row. */
+  #searchTable = true;
 
   constructor(private readonly needs: ConversationIndexNeeds) {}
 
@@ -272,6 +408,7 @@ export class ConversationIndex {
     db.run('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
     const layout = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'layout'")[0]?.v;
     if (layout !== LAYOUT) {
+      db.run('DROP TABLE IF EXISTS conv_fts');
       db.run('DROP TABLE IF EXISTS conv');
       db.run('DROP TABLE IF EXISTS index_names');
       db.run('DELETE FROM meta');
@@ -280,18 +417,51 @@ export class ConversationIndex {
       harness TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, path TEXT NOT NULL, id TEXT NOT NULL,
       size INTEGER NOT NULL, mtime_ms INTEGER NOT NULL, scanned INTEGER NOT NULL, head_sha TEXT NOT NULL, ok INTEGER NOT NULL,
       project TEXT NOT NULL, file_title TEXT, index_title TEXT, title TEXT, ferret_id TEXT, ferret_name TEXT,
+      ferret_title TEXT, ferret_title_owner INTEGER NOT NULL DEFAULT 0,
       preview TEXT NOT NULL, latest TEXT, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL,
       turns INTEGER NOT NULL, turns_at_least INTEGER NOT NULL, model TEXT, hay TEXT NOT NULL,
       win INTEGER NOT NULL DEFAULT 1, written INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (harness, kind, label, path)
     )`);
-    db.run('CREATE INDEX IF NOT EXISTS conv_by_id ON conv (harness, id)');
+    // By id first: a lookup by (harness, id) uses both columns either way, and a lookup by id alone (no harness) is a seek
+    // too, not a scan of `conv_by_last` (~65 ms on 66,000). A new name, because `IF NOT EXISTS` would keep the old
+    // (harness, id) index under its own; the one it replaces goes.
+    db.run('DROP INDEX IF EXISTS conv_by_id');
+    db.run('CREATE INDEX IF NOT EXISTS conv_by_id_harness ON conv (id, harness)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_last ON conv (last_at DESC)');
-    db.run('CREATE INDEX IF NOT EXISTS conv_by_win ON conv (win, last_at DESC)');
+    // The two reads a page always makes are answered from an index alone, never by reading the wide rows: the count of the
+    // listed rows (`win = 1 AND ok = 1`, then newest first) and the count of the skipped ones (`ok = 0`, by harness and
+    // kind; a partial index, so it is tiny and the planner never prefers it to `conv_by_id_harness` for the `ok = 1` lookups). Without
+    // `ok` in the first and with no index for the second, each was a scan of every row (~22 ms on 66,000). Both are new names, because `IF NOT EXISTS` would keep an older index of the same name; the one they replace goes.
+    db.run('DROP INDEX IF EXISTS conv_by_win');
+    db.run('CREATE INDEX IF NOT EXISTS conv_by_win_ok ON conv (win, ok, last_at DESC)');
+    db.run('CREATE INDEX IF NOT EXISTS conv_skipped ON conv (harness, kind) WHERE ok = 0');
+    // A listing filtered to one harness reads its count and its page from the same place: the listed rows of that harness,
+    // newest first. Without `harness` in an index each listed row was read to test it (~65 ms on 66,000). It is a second
+    // index beside `conv_by_win_ok`, which stays: with no harness the page is ordered by that one alone.
+    db.run('CREATE INDEX IF NOT EXISTS conv_by_win_ok_harness ON conv (win, ok, harness, last_at DESC)');
+    // A listing of some kinds (the computer's own, or Ferretry's) lists the newest copy among those kinds, which the settled flag
+    // only answers for a row that wins among all of them; the others are compared with their copies one by one. This index lets that
+    // listing read its rows newest first and test the harness, the kind and the flag from the index itself, stopping at the page
+    // (and counting without reading a wide row): without it every row of the kinds was read and sorted (150-330 ms on 66,000). `last_at`
+    // leads, so no lookup of copies by (harness, id) can ever prefer it. It holds only the rows a listing shows (`ok = 1`).
+    db.run('CREATE INDEX IF NOT EXISTS conv_by_last_kind ON conv (last_at DESC, harness, kind, win) WHERE ok = 1');
+    // The search table and the fill it is owed: see `openSearchTable`; where it cannot be made the index runs without it.
+    const search = openSearchTable(db, this.needs.warn);
+    this.#searchTable = search.available;
+    this.#fill = search.fill;
     db.run(
       'CREATE TABLE IF NOT EXISTS index_names (source TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (source, id))',
     );
     db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('layout', ?)", [LAYOUT]);
+    if (db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'title_rule'")[0]?.v !== TITLE_RULE)
+      db.transaction(() => {
+        // No stamp can match a file again, and `scanned = 0` keeps an append from being folded onto the old title (`#delta`).
+        db.run('UPDATE conv SET size = ?, mtime_ms = -1, scanned = 0', [STALE_SIZE]);
+        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('title_rule', ?)", [TITLE_RULE]);
+      });
+    // Rows written (or dropped) by a run that stopped before it settled the winners: they are settled by the next one.
+    this.#changed = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'winners_dirty'")[0]?.v === '1';
     this.#db = db;
     return db;
   }
@@ -301,13 +471,21 @@ export class ConversationIndex {
     return this.#open().query<{ v: string }>("SELECT v FROM meta WHERE k = 'built'")[0]?.v === '1';
   }
 
+  /** Rows are about to be dropped: the winners must be settled again, even by a later run if this one stops first. */
+  #markChanged(): void {
+    this.#changed = true;
+    this.#open().run("INSERT OR REPLACE INTO meta (k, v) VALUES ('winners_dirty', '1')");
+  }
+
   #write(rows: readonly RowInput[]): void {
     if (rows.length === 0) return;
     this.#changed = true;
     const db = this.#open();
     db.transaction(() => {
+      // In the transaction of the rows: they and the need to settle their winners are saved together, or neither is.
+      db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('winners_dirty', '1')");
       for (const input of rows) {
-        const title = input.title ?? input.index_title ?? input.file_title;
+        const title = input.title ?? titleOf(input);
         const hay =
           input.hay ??
           hayOf({
@@ -317,10 +495,17 @@ export class ConversationIndex {
             latest: input.latest,
             project: input.project,
           });
+        db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ? AND path = ?', [
+          input.harness,
+          input.kind,
+          input.label,
+          input.path,
+        ]);
         db.run(
-          `INSERT OR REPLACE INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, file_title,
-             index_title, title, ferret_id, ferret_name, preview, latest, first_at, last_at, turns, turns_at_least, model, hay, written)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, file_title,
+             index_title, title, ferret_id, ferret_name, ferret_title, ferret_title_owner, preview, latest, first_at, last_at, turns,
+             turns_at_least, model, hay, written)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             input.harness,
             input.kind,
@@ -338,6 +523,8 @@ export class ConversationIndex {
             title,
             input.ferret_id,
             input.ferret_name,
+            input.ferret_title,
+            input.ferret_title_owner,
             input.preview,
             input.latest,
             input.first_at,
@@ -392,7 +579,7 @@ export class ConversationIndex {
   async #refreshNow(): Promise<void> {
     const db = this.#open();
     const sources = await this.needs.sources();
-    this.#sources = new Map(sources.map(source => [sourceKeyOf(source), source]));
+    this.#sources = new Map(sources.map(source => [sourceKeyOf(source), source] as const));
     const present = new Set(this.#sources.keys());
     const harnesses = new Set(sources.map(source => source.harness));
 
@@ -402,7 +589,7 @@ export class ConversationIndex {
       'SELECT DISTINCT harness, kind, label FROM conv',
     )) {
       if (harnesses.has(stale.harness) && !present.has(sourceKeyOf(stale))) {
-        this.#changed = true;
+        this.#markChanged();
         db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ?', [
           stale.harness,
           stale.kind,
@@ -446,7 +633,7 @@ export class ConversationIndex {
       }
       for (const [path] of existing)
         if (!seen.has(path)) {
-          this.#changed = true;
+          this.#markChanged();
           db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ? AND path = ?', [
             source.harness,
             source.kind,
@@ -461,13 +648,50 @@ export class ConversationIndex {
     await this.#applyFerretNames();
     this.#settleWinners();
     db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('built', '1')");
+    await this.#fillSearch();
+  }
+
+  /**
+   * Fills the search table from the rows held, {@link SEARCH_FILL_ROWS} at a time with the loop given back between slices, so
+   * the one-time build on an index that predates it is never one block. A slice and its progress are one transaction. A row
+   * written after the fill began is already in by the trigger; `OR REPLACE` covers a rowid reused inside the range.
+   */
+  async #fillSearch(): Promise<void> {
+    const db = this.#open();
+    if (!this.#searchTable) return;
+    for (let fill = this.#fill; fill !== undefined; fill = this.#fill) {
+      const upto = db.query<{ n: number | null }>(
+        'SELECT max(rowid) AS n FROM (SELECT rowid FROM conv WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?)',
+        [fill.next, fill.end, SEARCH_FILL_ROWS],
+      )[0]?.n;
+      db.transaction(() => {
+        if (upto === null || upto === undefined) {
+          db.run("DELETE FROM meta WHERE k IN ('fill_next', 'fill_end')");
+          return;
+        }
+        db.run(
+          'INSERT OR REPLACE INTO conv_fts (rowid, hay) SELECT rowid, hay FROM conv WHERE rowid > ? AND rowid <= ?',
+          [fill.next, upto],
+        );
+        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('fill_next', ?)", [String(upto)]);
+      });
+      this.#fill = upto === null || upto === undefined ? undefined : { next: upto, end: fill.end };
+      await this.needs.yieldToLoop?.();
+    }
   }
 
   /** Every transcript file of one tree, from directory listings alone: no file is opened. */
   async #walk(source: IndexSource): Promise<readonly Found[]> {
     const found: Found[] = [];
     const { files } = source;
-    if (source.parser === 'claude') {
+    // The index lists a tree through the parser it is read with; a parser with no walker lists nothing.
+    const claudeLayout = byHarnessFamily(source.parser, {
+      claude: () => true,
+      codex: () => false,
+      unknown: () => undefined,
+    });
+    if (claudeLayout === undefined) return found;
+    if (claudeLayout) {
       const projects = (await files.entries('projects')).filter(project => project.kind === 'directory');
       await inParallel(projects, WALK_CONCURRENCY, async project => {
         for (const entry of await files.entries(`projects/${project.name}`)) {
@@ -505,9 +729,7 @@ export class ConversationIndex {
   async #run(work: readonly Work[]): Promise<void> {
     let next = 0;
     const pending: RowInput[] = [];
-    const flush = (): void => {
-      this.#write(pending.splice(0));
-    };
+    const flush = async (): Promise<void> => this.#write(await this.#titled(pending.splice(0)));
     const worker = async (): Promise<void> => {
       for (let index = next++; index < work.length; index = next++) {
         const item = work[index] as Work;
@@ -518,12 +740,36 @@ export class ConversationIndex {
           return undefined;
         });
         if (row !== undefined) pending.push(row);
-        if (pending.length >= BATCH_ROWS) flush();
+        if (pending.length >= BATCH_ROWS) await flush();
         await this.needs.yieldToLoop?.();
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, work.length) }, worker));
-    flush();
+    await flush();
+  }
+
+  /** One read of the vault's values for the whole batch. */
+  async #scrub<T>(work: (scrub: ScrubText) => T): Promise<T> {
+    return this.needs.scrubbing === undefined ? work(NO_VALUES) : await this.needs.scrubbing(work);
+  }
+
+  /**
+   * The rows of a batch with their `file_title` made: every title is scrubbed before it is stored (the vault's values masked,
+   * credential-shaped words dropped), in ONE read for the batch. A scrub that fails fails the batch: nothing is written, and the
+   * files are read again by the next update.
+   */
+  async #titled(rows: readonly RowInput[]): Promise<readonly RowInput[]> {
+    if (!rows.some(row => row.titleParts !== undefined || row.fresh === true)) return rows;
+    return await this.#scrub(scrub =>
+      rows.map(row => {
+        const { titleParts, fresh, ...rest } = row;
+        return {
+          ...rest,
+          ...(titleParts === undefined ? {} : { file_title: fileTitle(titleParts, scrub) }),
+          ...(fresh === true ? shownRow(rest, scrub) : {}),
+        };
+      }),
+    );
   }
 
   // ─── describing one file ──────────────────────────────────────────────────────────────────────────────────────
@@ -534,6 +780,7 @@ export class ConversationIndex {
     if (
       old !== undefined &&
       old.ok === 1 &&
+      old.size !== STALE_SIZE &&
       old.scanned > 0 &&
       found.size > old.size &&
       found.size - old.scanned <= DELTA_READ_MAX_BYTES
@@ -550,7 +797,11 @@ export class ConversationIndex {
       found.path,
       found.size,
       HEAD_READ_BYTES,
-      source.parser === 'claude' ? TAIL_NARROW_BYTES : TAIL_READ_BYTES,
+      byHarnessFamily(source.parser, {
+        claude: () => TAIL_NARROW_BYTES,
+        codex: () => TAIL_READ_BYTES,
+        unknown: () => TAIL_READ_BYTES,
+      }),
     );
     if (read === undefined) return undefined;
     let result = await this.#describeText(source, found, read);
@@ -570,15 +821,28 @@ export class ConversationIndex {
         result = await this.#describeText(source, found, wide);
       }
     }
+    // A row waiting on the title rule replaces its cached title ONLY from a COMPLETE scan (`#scanComplete`), whichever way the
+    // file was read: the names of one read of the whole file (`#wholeNames`) when what was read left the middle out, or the whole
+    // read itself (a file small enough, or a widened tail, that was taken whole).
+    const stale = old?.size === STALE_SIZE;
+    const scanned = stale && (result !== undefined || old.ok === 1);
+    const whole = scanned && read.partial ? await this.#wholeNames(source, found) : undefined;
+    const incomplete =
+      scanned && !(read.partial ? whole !== undefined : await this.#scanComplete(source, found, read.wholeBytes));
+    // The scan was not complete: the cached row stands untouched and keeps waiting, so the next refresh scans the file again.
+    if (incomplete && result === undefined) return undefined;
+    if (whole !== undefined) result = await this.#describeText(source, found, read, whole);
     const used = read;
     const common = {
       ...base,
-      size: found.size,
-      mtime_ms: found.mtimeMs,
-      scanned: used.scanned,
+      size: incomplete ? STALE_SIZE : found.size,
+      mtime_ms: incomplete ? -1 : found.mtimeMs,
+      scanned: incomplete ? 0 : used.scanned,
       head_sha: used.headSha,
       ferret_id: old?.ferret_id ?? null,
       ferret_name: old?.ferret_name ?? null,
+      ferret_title: old?.ferret_title ?? null,
+      ferret_title_owner: old?.ferret_title_owner ?? 0,
       index_title: this.#indexTitle(source, result?.row.id ?? found.nameId),
     };
     if (result === undefined)
@@ -598,12 +862,21 @@ export class ConversationIndex {
         turns_at_least: 0,
         model: null,
       };
+    const kept = incomplete ? (old?.file_title ?? undefined) : undefined;
     return {
       ...common,
       id: result.row.id,
       ok: 1,
       project: result.row.project,
-      file_title: result.row.name ?? null,
+      fresh: true as const,
+      // What the title is made from, scrubbed with its batch (`#titled`). A conversation that is only hand-off pointers has no
+      // first message of its own: its ferret's title stands.
+      ...(kept === undefined
+        ? {
+            file_title: null,
+            titleParts: { name: result.row.name, nameBy: result.row.nameBy, firstMessage: result.row.brief },
+          }
+        : { file_title: kept }),
       preview: result.row.preview,
       latest: result.row.latest ?? null,
       first_at: result.firstAt ?? Date.parse(result.row.lastActivityAt),
@@ -613,6 +886,50 @@ export class ConversationIndex {
       model: result.row.model ?? null,
       written: result.written ? 1 : 0,
     };
+  }
+
+  /**
+   * The names of a transcript read WHOLE, for a row waiting on the title rule (`STALE_SIZE`): the latest /rename and the latest
+   * generated title anywhere in the file, which the two ends of a long one may not hold. Read in runs, each cut to whole records;
+   * only the name records are parsed, so the file is never held. `undefined` when the scan is not complete: a run cannot be read,
+   * the file ends before the size the scan began with, or its size or time is no longer the one it began with.
+   */
+  async #wholeNames(source: IndexSource, found: Found): Promise<TranscriptNames | undefined> {
+    let chosen: string | undefined;
+    let generated: string | undefined;
+    let carry: Uint8Array = new Uint8Array(0);
+    let offset = 0;
+    while (offset < found.size) {
+      const run = await source.files.read(
+        found.path,
+        offset,
+        Math.min(found.size - offset, HARNESS_HISTORY_READ_MAX_BYTES),
+      );
+      // An early end (nothing left to read short of the size the scan began with) is not a whole read.
+      if (run === undefined || run.length === 0) return undefined;
+      offset += run.length;
+      const bytes = new Uint8Array(carry.length + run.length);
+      bytes.set(carry);
+      bytes.set(run, carry.length);
+      const end = offset >= found.size ? bytes.length : lastRecordEnd(bytes);
+      const names = transcriptNames(source.parser, decode(bytes.subarray(0, end)));
+      chosen = names.chosen ?? chosen;
+      generated = names.generated ?? generated;
+      carry = bytes.slice(end);
+    }
+    if (!(await this.#scanComplete(source, found, offset))) return undefined;
+    return { ...(chosen === undefined ? {} : { chosen }), ...(generated === undefined ? {} : { generated }) };
+  }
+
+  /**
+   * THE guard every path that replaces a cached title goes through (a row waiting on `TITLE_RULE` clears only past it): a scan is
+   * complete only when it read up to the size the walk saw (`readTo`: not an early end, not a failed read) AND the file still has
+   * that size and modified time (it did not change while it was read). Anything else keeps the cached title and the row waiting.
+   */
+  async #scanComplete(source: IndexSource, found: Found, readTo: number): Promise<boolean> {
+    if (readTo !== found.size) return false;
+    const after = await Promise.resolve(source.files.stat(found.path)).catch(() => undefined);
+    return after !== undefined && after.size === found.size && after.modifiedMs === found.mtimeMs;
   }
 
   /**
@@ -635,6 +952,7 @@ export class ConversationIndex {
         headText: undefined,
         tailText: undefined,
         partial: false,
+        wholeBytes: bytes.length,
         scanned: completeRecordsEnd(bytes),
         headSha: sha(bytes.subarray(0, Math.min(HASH_BYTES, bytes.length))),
       };
@@ -656,6 +974,7 @@ export class ConversationIndex {
       headText: headCut,
       tailText: tailCut,
       partial: true,
+      wholeBytes: 0,
       scanned: tailStart + completeRecordsEnd(tail),
       headSha: sha(head.subarray(0, Math.min(HASH_BYTES, head.length))),
     };
@@ -665,6 +984,7 @@ export class ConversationIndex {
     source: IndexSource,
     found: Found,
     read: Bounded,
+    names?: TranscriptNames,
   ): Promise<
     | {
         readonly row: DescribedConversation;
@@ -675,6 +995,7 @@ export class ConversationIndex {
     | undefined
   > {
     const parser = this.needs.parsers[source.parser];
+    if (parser === undefined) return undefined;
     // The two ends of a big file are parsed on their own, so it is known whether the end held anything the owner said.
     let events: readonly TranscriptEvent[];
     let tailSpoke = true;
@@ -695,6 +1016,7 @@ export class ConversationIndex {
       undefined,
       read.partial,
       true,
+      names,
     );
     return row === undefined
       ? undefined
@@ -712,10 +1034,13 @@ export class ConversationIndex {
     // A rename (or a new generated title) changes the name, and the name's wrapper rule needs the whole conversation: re-read.
     const names = transcriptNames(source.parser, text);
     if (names.chosen !== undefined || names.generated !== undefined) return undefined;
-    const { events } = await this.needs.parsers[source.parser].parse({ text, source: found.path, endOfInput: true });
-    const spoken = old.written === 1 ? writtenMessages(events) : spokenMessages(events);
+    const parser = this.needs.parsers[source.parser];
+    if (parser === undefined) return undefined;
+    const { events } = await parser.parse({ text, source: found.path, endOfInput: true });
+    // As written (lines kept, not cut short): `#titled` masks the secrets in it, and only then makes it a line and cuts it.
+    const spoken = old.written === 1 ? writtenSources(events) : spokenSources(events);
     const seen = activity(events);
-    const latest = spoken.at(-1)?.slice(0, CONVERSATION_PREVIEW_MAX);
+    const latest = spoken.at(-1);
     return {
       harness: source.harness,
       kind: source.kind,
@@ -732,8 +1057,11 @@ export class ConversationIndex {
       index_title: old.index_title,
       ferret_id: old.ferret_id,
       ferret_name: old.ferret_name,
+      ferret_title: old.ferret_title,
+      ferret_title_owner: old.ferret_title_owner,
+      fresh: true as const,
       preview: old.preview,
-      latest: latest === undefined ? old.latest : latest === old.preview ? null : latest,
+      latest: latest === undefined ? old.latest : latest,
       first_at: old.first_at,
       last_at: seen.last === undefined ? Math.max(old.last_at, found.mtimeMs) : Math.max(old.last_at, seen.last),
       turns: old.turns + spoken.length,
@@ -751,17 +1079,27 @@ export class ConversationIndex {
    */
   #settleWinners(): void {
     if (!this.#changed) return;
-    this.#open().run(
-      `UPDATE conv SET win = CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
-         AND d.ok = 1 AND d.rowid <> conv.rowid AND (d.last_at > conv.last_at OR (d.last_at = conv.last_at AND d.rowid < conv.rowid)))
-         THEN 1 ELSE 0 END`,
-    );
+    const db = this.#open();
+    db.transaction(() => {
+      // Only a row whose flag flips is written: `win` is in two indexes, so rewriting all 66,000 rows (almost none change) cost an
+      // entry in each, 223-278 ms against 45-51 ms for the flips. `win` is only ever 0 or 1 (NOT NULL, default 1), so a flip is `1 - win`.
+      // And only a row that CAN flip is compared with its copies: one marked as a loser, one skipped (`ok = 0`), or one with another
+      // copy of its own (found by one pass over `conv_by_id_harness` alone, which holds both columns). Every other row is a lone
+      // listed winner and stays one, so the seek that compares it with its copies is never made (that seek was most of the 66,000 rows' ~57 ms).
+      db.run(
+        `UPDATE conv SET win = 1 - win WHERE (win = 0 OR ok = 0 OR (id, harness) IN (SELECT id, harness FROM conv GROUP BY id, harness HAVING count(*) > 1))
+           AND win IS NOT (CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
+           AND d.ok = 1 AND d.rowid <> conv.rowid AND (d.last_at > conv.last_at OR (d.last_at = conv.last_at AND d.rowid < conv.rowid)))
+           THEN 1 ELSE 0 END)`,
+      );
+      db.run("DELETE FROM meta WHERE k = 'winners_dirty'");
+    });
     this.#changed = false;
   }
 
   /** Codex's own name for each thread (its `session_index.jsonl`), which wins over the one a rollout recorded. */
   async #codexNames(source: IndexSource): Promise<void> {
-    if (source.parser !== 'codex') return;
+    if (!byHarnessFamily(source.parser, { claude: () => false, codex: () => true, unknown: () => false })) return;
     const db = this.#open();
     const key = sourceKeyOf(source);
     const stat = await source.files.stat(CODEX_INDEX);
@@ -777,7 +1115,18 @@ export class ConversationIndex {
       );
       if (bytes === undefined) return;
       const text = decode(bytes);
-      names = codexIndexNames(stat.size > CODEX_INDEX_READ_MAX_BYTES ? text.slice(text.indexOf('\n') + 1) : text);
+      const named = codexIndexNames(stat.size > CODEX_INDEX_READ_MAX_BYTES ? text.slice(text.indexOf('\n') + 1) : text);
+      // Scrubbed before they are stored (a failing scrub leaves this stamp unrecorded, so the names are read again).
+      names = new Map(
+        await this.#scrub(scrub =>
+          [...named].flatMap(([id, name]) => {
+            // A Codex manual name and its automatic title are the same record, so neither is known to be the owner's:
+            // the credential cue applies (`transcriptNames` reads them as `generated` too).
+            const title = cleanTitle(name, scrub, 'generated');
+            return title === undefined ? [] : [[id, title] as const];
+          }),
+        ),
+      );
     }
     const before = new Map(
       db
@@ -811,28 +1160,109 @@ export class ConversationIndex {
     this.#write(rows);
   }
 
-  /** The ferret that runs each conversation, and its name today: a rename shows on the next listing. */
+  /**
+   * The ferret that runs each conversation, its name and its title today: a rename shows on the next listing. The title is
+   * scrubbed here too (it may have been typed with a secret in it). A ferret whose title is not the owner's is then OFFERED the
+   * conversation's own title, once per change (`adoptTitle`), so the drawer, the header and this list say the same words.
+   *
+   * The update treats the snapshot (Ferrets' registry, read in one go) as the truth: a conversation whose ferret is not in it has lost its ferret, and only then does its
+   * row drop the ferret's name and title (an owner's title included: it belonged to a ferret that is no longer there). A snapshot
+   * that could not be read changes nothing. That clearing runs ONLY from a snapshot known to be complete
+   * ({@link ConversationIndexNeeds.rosterComplete}: Ferrets has loaded its records AND read every one): an empty registry that is
+   * merely still loading, a load that failed, or one record left unread would otherwise look like "no such ferret" and clear a
+   * name or an owner title that a ferret still owns. An incomplete snapshot still updates the ferrets it does list and still
+   * offers titles; it just clears nothing.
+   */
   async #applyFerretNames(): Promise<void> {
     const db = this.#open();
-    const names = await this.needs.ferretNames().catch((): FerretConversationNames | undefined => undefined);
-    if (names === undefined) return;
+    const complete = await (this.needs.rosterComplete?.() ?? Promise.resolve(true)).catch(() => false);
+    const all = await this.needs.ferretNames().catch((): FerretConversationNames | undefined => undefined);
+    if (all === undefined) return;
+    const names = all;
+    const titles = await this.#scrub(
+      scrub =>
+        new Map(
+          [...names].map(([key, ferret]) => [
+            key,
+            ferret.title === undefined
+              ? null
+              : (cleanTitle(ferret.title, scrub, ferret.titleSource === 'auto' ? 'generated' : 'owner') ?? null),
+          ]),
+        ),
+    );
     const rows: RowInput[] = [];
     const wanted = new Set<string>();
+    const offers = new Map<string, string>();
     for (const [key, ferret] of names) {
       const split = key.indexOf(':');
       const harness = key.slice(0, split);
       const id = key.slice(split + 1);
-      for (const row of db.query<Row>('SELECT * FROM conv WHERE harness = ? AND id = ?', [harness, id])) {
+      const name = ferret.name.slice(0, CONVERSATION_NAME_MAX);
+      const snapshotTitle = titles.get(key) ?? null;
+      for (const row of db.query<Row>('SELECT * FROM conv WHERE harness = ? AND id = ? ORDER BY last_at DESC, rowid', [
+        harness,
+        id,
+      ])) {
         wanted.add(`${row.harness}\u0000${row.kind}\u0000${row.label}\u0000${row.path}`);
-        const name = ferret.name.slice(0, CONVERSATION_NAME_MAX);
-        if (row.ferret_id !== ferret.ferret || row.ferret_name !== name)
-          rows.push({ ...row, ferret_id: ferret.ferret, ferret_name: name, title: undefined, hay: undefined });
+        // A snapshot that is not whole may have lost this ferret's details (its title): a title the row already holds for the SAME
+        // ferret is then kept, not cleared, when the snapshot offers none.
+        const keep =
+          !complete && snapshotTitle === null && row.ferret_id === ferret.ferret && row.ferret_title !== null;
+        const title = keep ? row.ferret_title : snapshotTitle;
+        const owner = keep ? row.ferret_title_owner : ferret.titleSource === 'auto' ? 0 : 1;
+        if (
+          row.ferret_id !== ferret.ferret ||
+          row.ferret_name !== name ||
+          row.ferret_title !== title ||
+          row.ferret_title_owner !== (title === null ? 0 : owner)
+        )
+          rows.push({
+            ...row,
+            ferret_id: ferret.ferret,
+            ferret_name: name,
+            ferret_title: title,
+            ferret_title_owner: title === null ? 0 : owner,
+            title: undefined,
+            hay: undefined,
+          });
+        const own = row.index_title ?? row.file_title;
+        const ownerTitled = title !== null && owner === 1;
+        if (!ownerTitled && own !== null && own !== title && !offers.has(ferret.ferret)) offers.set(ferret.ferret, own);
       }
     }
-    for (const row of db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL'))
+    // An incomplete snapshot clears nothing, so it selects nothing.
+    const linked = complete ? db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL') : [];
+    for (const row of linked)
       if (!wanted.has(`${row.harness}\u0000${row.kind}\u0000${row.label}\u0000${row.path}`))
-        rows.push({ ...row, ferret_id: null, ferret_name: null, title: undefined, hay: undefined });
+        rows.push({
+          ...row,
+          ferret_id: null,
+          ferret_name: null,
+          ferret_title: null,
+          ferret_title_owner: 0,
+          title: undefined,
+          hay: undefined,
+        });
     this.#write(rows);
+    await this.#offerTitles(offers);
+  }
+
+  /** The ferret a title was last offered, and the title: a change is offered again, an unchanged title is not. */
+  readonly #offered = new Map<string, string>();
+
+  async #offerTitles(offers: ReadonlyMap<string, string>): Promise<void> {
+    const adopt = this.needs.adoptTitle;
+    if (adopt === undefined) return;
+    for (const [ferret, title] of offers) {
+      if (this.#offered.get(ferret) === title) continue;
+      this.#offered.set(ferret, title);
+      await adopt(ferret, title).catch((error: unknown) => {
+        this.#offered.delete(ferret);
+        this.needs.warn?.(
+          `A conversation's title could not be offered to its ferret: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    }
   }
 
   // ─── query ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -857,7 +1287,14 @@ export class ConversationIndex {
       where.push('c.last_at >= ?');
       params.push(query.sinceMs);
     }
-    for (const word of query.words ?? []) {
+    const words = query.words ?? [];
+    const indexed =
+      this.#searchTable && this.#fill === undefined ? words.filter(word => [...word].length >= TRIGRAM_MIN) : [];
+    if (indexed.length > 0) {
+      where.push('c.rowid IN (SELECT rowid FROM conv_fts WHERE conv_fts MATCH ?)');
+      params.push(indexed.map(word => `"${word.replaceAll('"', '""')}"`).join(' AND '));
+    }
+    for (const word of words.filter(word => !indexed.includes(word))) {
       where.push('instr(c.hay, ?) > 0');
       params.push(word);
     }
@@ -870,15 +1307,33 @@ export class ConversationIndex {
     // Across every kind the newest copy is a settled flag — unless rows were written since it was settled (a build or a
     // refresh in progress: a row just written has not been compared with its copies yet), when it is compared in the query
     // like among some kinds only.
-    const filter = `FROM conv c WHERE ${where.join(' AND ')} AND ${kinds.length === 0 && !this.#changed ? 'c.win = 1' : winner}`;
+    // Among some kinds a row that wins among all of them (`win = 1`) wins among those too, so only the few that lose are compared
+    // with their copies. For one harness, name the index above: the planner would prefer the primary key's (harness, kind) and
+    // sort every row. Across harnesses, conv_by_last keeps timestamp ties in rowid order without sorting them. A search that the
+    // search table answers drives from its rowids instead.
+    const settled = !this.#changed;
+    const some = kinds.length > 0 && settled;
+    const named = some && query.harness !== undefined && indexed.length === 0 ? ' INDEXED BY conv_by_last_kind' : '';
+    const flag = kinds.length === 0 && settled ? 'c.win = 1' : some ? `(c.win = 1 OR ${winner})` : winner;
+    const filter = `FROM conv c${named} WHERE ${where.join(' AND ')} AND ${flag}`;
     const filterParams = [...params, ...kinds];
-    const matched = db.query<{ n: number }>(`SELECT count(*) AS n ${filter}`, filterParams)[0]?.n ?? 0;
-    const limit = query.limit === undefined ? -1 : query.limit;
-    const rows = db.query<Row & { also: number }>(
-      `SELECT c.*, EXISTS (SELECT 1 FROM conv e WHERE e.harness = c.harness AND e.id = c.id AND e.kind = 'computer' AND e.ok = 1
-         AND e.rowid <> c.rowid) AS also ${filter} ORDER BY c.last_at DESC, c.rowid LIMIT ?`,
-      [...filterParams, limit],
+    // The count is for the first page: a page after it is a seek, not another scan of every match.
+    const matched =
+      query.cursor === undefined
+        ? (db.query<{ n: number }>(`SELECT count(*) AS n ${filter}`, filterParams)[0]?.n ?? 0)
+        : undefined;
+    const after = query.cursor === undefined ? undefined : readCursor(query.cursor);
+    // One row more than the page tells whether another page follows.
+    const limit = query.limit === undefined ? -1 : query.limit + 1;
+    const found = db.query<Row & { also: number; rid: number }>(
+      `SELECT c.*, c.rowid AS rid, EXISTS (SELECT 1 FROM conv e WHERE e.harness = c.harness AND e.id = c.id AND e.kind = 'computer' AND e.ok = 1
+         AND e.rowid <> c.rowid) AS also ${filter}${after === undefined ? '' : ' AND (c.last_at < ? OR (c.last_at = ? AND c.rowid > ?))'}
+         ORDER BY c.last_at DESC, c.rowid LIMIT ?`,
+      [...filterParams, ...(after === undefined ? [] : [after.lastAt, after.lastAt, after.rid]), limit],
     );
+    const rows = query.limit === undefined ? found : found.slice(0, query.limit);
+    const last = rows.at(-1);
+    const next = last !== undefined && found.length > rows.length ? cursorOf(last) : undefined;
     const skippedBy: Record<string, number> = {};
     for (const { harness: skippedHarness, n } of db.query<{ harness: string; n: number }>(
       `SELECT c.harness AS harness, count(*) AS n FROM conv c WHERE c.ok = 0${query.harness === undefined ? '' : ' AND c.harness = ?'}${kinds.length === 0 ? '' : ` AND c.kind IN (${kinds.map(() => '?').join(', ')})`} GROUP BY c.harness ORDER BY c.harness`,
@@ -886,21 +1341,51 @@ export class ConversationIndex {
     ))
       skippedBy[skippedHarness] = n;
     const skipped = Object.values(skippedBy).reduce((sum, n) => sum + n, 0);
-    return { conversations: rows.map(row => this.#wire(row)), matched, skipped, skippedBy };
+    return { conversations: rows.map(row => this.#wire(row)), matched, next, skipped, skippedBy };
   }
 
   /** One conversation, as listed (the newest copy), or `undefined`. */
-  get(harness: string | undefined, id: string, kinds?: readonly HarnessHistoryKind[]): IndexedConversation | undefined {
+  get(
+    harness: string | undefined,
+    id: string,
+    kinds?: readonly HarnessHistoryKind[],
+    selected?: ConversationSource,
+  ): IndexedConversation | undefined {
     const db = this.#open();
     const kindSql =
       kinds === undefined || kinds.length === 0 ? '' : ` AND c.kind IN (${kinds.map(() => '?').join(', ')})`;
-    const row = db.query<Row & { also: number }>(
+    const rows = db.query<Row & { also: number }>(
       `SELECT c.*, EXISTS (SELECT 1 FROM conv e WHERE e.harness = c.harness AND e.id = c.id AND e.kind = 'computer' AND e.ok = 1
          AND e.rowid <> c.rowid) AS also FROM conv c WHERE c.id = ? AND c.ok = 1${harness === undefined ? '' : ' AND c.harness = ?'}${kindSql}
-         ORDER BY c.last_at DESC, c.rowid LIMIT 1`,
+         ORDER BY c.last_at DESC, c.rowid${selected === undefined ? ' LIMIT 1' : ''}`,
       [id, ...(harness === undefined ? [] : [harness]), ...(kinds ?? [])],
-    )[0];
+    );
+    const row =
+      selected === undefined
+        ? rows[0]
+        : rows.find(row => row.kind === selected.kind && this.#source(row).row === selected.row);
     return row === undefined ? undefined : this.#wire(row);
+  }
+
+  #source(row: Row): ConversationSource {
+    return {
+      kind: row.kind,
+      row: createHash('sha256')
+        .update(
+          JSON.stringify([
+            row.harness,
+            row.kind,
+            row.label,
+            row.path,
+            row.id,
+            row.size,
+            row.mtime_ms,
+            row.head_sha,
+            row.last_at,
+          ]),
+        )
+        .digest('hex'),
+    };
   }
 
   /** The tree a listed conversation's file is in, for the one fresh read of a preview. */
@@ -910,16 +1395,14 @@ export class ConversationIndex {
 
   #wire(row: Row & { also: number }): IndexedConversation {
     const title = row.title ?? undefined;
-    const ferretName = row.ferret_name ?? undefined;
-    const name = truncateText(
-      ferretName === undefined
-        ? (title ?? truncateText(row.preview, NAME_FALLBACK_MAX))
-        : title === undefined || title === ferretName
-          ? ferretName
-          : `${ferretName} — ${title}`,
-      CONVERSATION_NAME_MAX,
-    );
-    const parser: TranscriptHarness = row.harness === 'codex' ? 'codex' : 'claude';
+    const ferretName = row.ferret_name === null || row.ferret_name === '' ? undefined : row.ferret_name;
+    // The title alone: no callsign leads it and no opening message labels it. A conversation with no title (nothing readable in
+    // its first message, or only hand-off pointers) goes by the folder it works in, else its opening words.
+    // Never empty: a row whose words were all masked still has a name (the wire refuses an empty one, and one bad row would
+    // fail the whole listing).
+    const name = truncateText(title ?? untitledName(row), CONVERSATION_NAME_MAX).trim() || UNTITLED_NAME;
+    // The parser a row is read with is its harness's family; a harness with no family keeps its own key, which no parser answers to.
+    const parser: TranscriptHarness = recordedHarnessOf(row.harness);
     return {
       harness: row.harness,
       kind: row.kind,
@@ -941,6 +1424,7 @@ export class ConversationIndex {
         ...(row.turns_at_least === 1 ? { turnsAtLeast: true as const } : {}),
         ...(row.model === null ? {} : { model: row.model }),
         keptIn: row.kind === 'computer' ? 'computer' : 'ferretry',
+        source: this.#source(row),
         ...(row.also === 1 && row.kind !== 'computer' ? { alsoOnComputer: true as const } : {}),
       },
     };
@@ -966,6 +1450,8 @@ interface Bounded {
   readonly headText: string | undefined;
   readonly tailText: string | undefined;
   readonly partial: boolean;
+  /** How many bytes of the file the read returned from its start, when it took the whole file (`partial` false); else 0. */
+  readonly wholeBytes: number;
   readonly scanned: number;
   readonly headSha: string;
 }

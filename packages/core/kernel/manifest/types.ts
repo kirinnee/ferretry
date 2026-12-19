@@ -2,11 +2,16 @@ import type { z } from 'zod';
 import type { Op } from '../contract/act.ts';
 import type { ConfigDef, EventDef, HookDef, PortToken, StateFileDef } from '../contract/define.ts';
 import type { ItemKind, PluginApi } from '../contract/ids.ts';
-import type { RootName } from '../contract/ports.ts';
+import type { ManifestKernelFields } from '../contract/kernel.ts';
+import type { PublicDoorPermission, RootName, RouteKey } from '../contract/ports.ts';
 import type { MemberRouteDescriptor, RouteDescriptor, ScopedRoute } from '../contract/route.ts';
 import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
+import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
+import type { TailHalfDecl } from './tail.ts';
+export type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
+import type { WritePinPermission } from '../contract/root-write.ts';
 
 /** What a plugin can add (§4). Each kind brings its contract and conformance suite. */
 export type PluginKind =
@@ -143,6 +148,8 @@ export interface ScreenDecl<Id extends string = string> {
   readonly path: string;
   /** On purpose, the screen belongs to no daemon (a share link's landing page, first-run setup). Absolute paths only. */
   readonly daemonless?: true;
+  /** What the screen is called where the shell names the page (the phone's title bar, the command bar) when it is not a nav place: the plugin's title when left off. */
+  readonly title?: string;
   readonly nav?: { readonly label: string; readonly icon?: string; readonly order: number };
   /** `none`: the screen is drawn WITHOUT the shell's chrome (no drawer, bottom nav, side column, title bar or command bar); first-run setup. */
   readonly chrome?: 'none';
@@ -250,6 +257,14 @@ export interface OnboardingDecl {
   readonly group?: string;
   /** True when the step's page is written against `StepHost` (it calls `ready()`/`skip()`): the shell then draws it under a loading cover. A step without it is a legacy page: no cover, Next enabled, recorded done on Next. */
   readonly stepHost?: true;
+  /** True when the step only SHOWS something (a tool's Ready page): it never holds the first run open, so adding one to a finished setup never reopens it. */
+  readonly informational?: true;
+  /**
+   * `false` when the step is never ASKED: the setup flow never draws a page for it, answers it with its own default at the
+   * closing page (its page is mounted hidden and its registered save runs once), and lists it there as "set for you" with a
+   * Change link. Absent means asked.
+   */
+  readonly asked?: false;
 }
 
 /**
@@ -262,14 +277,9 @@ export interface OnboardingDecl {
 export type PermissionEntry = string | { readonly items: ItemKind } | ResolverEntry;
 
 /**
- * A `permissions.network` or `permissions.spawn` entry whose answers the plugin's OWN daemon half gives at each call
- * (Connections' relay endpoint, from its configured or advertised value): the half implements `resolvers: { [name]:
- * () => readonly string[] }`, called with no request data. In `network` the host is allowed only when it equals one
- * answer exactly (`host` or `host:port`, no wildcard). In `spawn` the program is allowed only when an answer names it
- * exactly: an absolute answer allows only that path, a bare name allows that basename, and an answer with `*` in it
- * allows nothing. A throwing or missing resolver refuses. A resolver name serves ONE of the two fields (its answers are
- * programs in `spawn` and hosts in `network`); a name in both is refused. The resolver is the plugin's own code: the
- * kernel does not prove what it answers from.
+ * The plugin's own `resolvers[name]()` answers at each call, with no request data. `network` matches exact hosts
+ * or host:port; `spawn` matches exact absolute paths or bare basenames. Wildcards and missing/throwing resolvers
+ * grant nothing. A name serves only one field. The kernel trusts the plugin's resolver, not its source of answers.
  */
 export interface ResolverEntry {
   readonly resolver: string;
@@ -305,16 +315,31 @@ export interface HistoryPoolPermission {
 }
 
 /** What it may touch outside its own folder (§3.7). Anything undeclared is refused by the kernel ports. */
-export interface Permissions {
+export interface Permissions extends PublicDoorPermission {
+  /** Only the allow-listed connector may call these declared route templates through Gate. */
+  readonly delegate?: readonly RouteKey[];
   readonly roots?: readonly RootName[];
   readonly network?: readonly PermissionEntry[];
   readonly spawn?: readonly SpawnEntry[];
+  /**
+   * Programs read-only for EVERY invocation (spawn name/path matching; no wildcard or $daemon). Only classifies
+   * programs already in spawn; other pinned programs need write authority. An author's contract, not an OS sandbox.
+   */
+  readonly readOnlySpawn?: readonly ReadOnlySpawnEntry[];
+  /** Allows asking for a write pin under the named capability; Gate still checks the caller's own authority. */
+  readonly writePins?: readonly WritePinPermission[];
   /** Vault secret names it may use by name (never read). */
   readonly secrets?: readonly string[];
   /**
-   * The names of Vault secrets this plugin MINTS itself (an OAuth sign-in's access token), each a pattern the whole
-   * name must match (written without anchors). The Vault lets the plugin put, remove and list a name matching one, and
-   * nothing else it was not already given by `secrets` or a credential record of its own.
+   * Whole-name PREFIXES for secrets it may use by name through `kernel.secrets` ONLY (Proxies: `PROXY_`, so each proxy
+   * of a pool has its own pair). A prefix is `A-Z`, `0-9` and `_`, starts with a letter, ends in `_` and is at least
+   * 3 characters; a name must be longer than it. It widens nothing but the NAME check: the plugin's own configuration
+   * must still name the secret as `${secret:NAME}` and the owner must have confirmed that reference. The Vault's
+   * reach (`allowedSecretNames`) does NOT read it.
+   */
+  readonly secretPrefixes?: readonly string[];
+  /** Whole-name patterns (no anchors) for secrets this plugin mints, e.g. OAuth tokens.
+   * Vault put/remove/list stays limited to these, explicit `secrets`, or its own credential records.
    */
   readonly mintedSecrets?: readonly string[];
   /**
@@ -323,12 +348,10 @@ export interface Permissions {
    * other non-core plugin lists only the names it may use or mints.
    */
   readonly secretNamePicker?: true;
-  /**
-   * It may CREATE a secret under any name the Vault does not hold yet (`VaultApi.putNew`: Runtimes' import of a machine's
-   * own API keys). Create-only: it can never replace, remove or read a secret, and a name already held is refused with
-   * nothing changed. Only a non-core plugin that declares it is handed the method.
-   */
+  /** It may CREATE a secret under a name the Vault does not hold yet (`VaultApi.putNew`: Runtimes' import); never replace, remove or read one. */
   readonly createSecrets?: true;
+  /** It may read back a secret IT MINTED, and only that (the Vault's `mintedValueOf` reader: MCP's and the ChatGPT sign-in's exceptions, docs/secrets.md); the kernel's boot refuses any other plugin that declares it. */
+  readonly revealMinted?: true;
   /**
    * It starts a command for a RUNTIME (MCP's check) and may put into that one child exactly the secrets the runtime's
    * profile references (`VaultApi.childEnvironmentForRuntime`; Runtimes answers which). Not a general grant: no other name,
@@ -490,15 +513,42 @@ export interface PrivacyDecl {
 // the manifest ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The one declaration (§3.3). Plain data; every field of the "Every field" table. */
-export interface Manifest {
+export interface Manifest extends ManifestKernelFields {
   // identity
   readonly id: string;
   readonly title: string;
   readonly version: string;
   readonly api: PluginApi;
   readonly core: boolean;
+  /**
+   * In the fixed chat set (docs/code-plugins.md "Simple mode"): the plugins that stay on when simple mode turns every
+   * other plugin off. A chat-set plugin cannot be switched off and may only consume the contracts of core or of other
+   * chat-set plugins (`scripts/validate/chat-set-closed.ts`). Absent is false.
+   */
+  readonly chatSet?: boolean;
+  /**
+   * A chat-set plugin whose own UI is hidden while simple mode is on (docs/simple-mode.md "What stays on"): the app
+   * skips every `ui` contribution of it (screens, panels, settings tabs, renderers, layouts, themes) on a machine that says it runs
+   * in simple mode. Its daemon half, its routes and its app half's shell parts (the carriers, the pairing walk) are untouched. Only
+   * meaningful with `chatSet: true`. Absent shows the plugin's UI as usual.
+   */
+  readonly simpleModeUi?: 'hidden';
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
+
+  // listing metadata (optional for an in-tree plugin; an ADDED plugin must give `describe`, and `whatChanged` on every version after its first)
+  /** Who wrote it: a name or `name <address>`, shown on the review and in the registry listing. */
+  readonly author?: string;
+  /** One sentence for the listing: what the plugin does. */
+  readonly describe?: string;
+  /** What changed since the last version: read at the owner's yes, above the diff. Required on every version of an added plugin after the first. */
+  readonly whatChanged?: string;
+  /** The owner asked for OS limits (a memory cap, only the declared folders) on the plugin's own process. Default false; P1 records it and enforces nothing. */
+  readonly osLimits?: boolean;
+  /** The daemon half may load or run code at run time that was not in the build (`import(name)`, `eval`, a Worker). Default false; true is shown to the owner in red at the yes. */
+  readonly loadsCodeAtRunTime?: boolean;
+  /** Programs the daemon half may start besides itself (Go, Rust, anything). Declared so the review sheet names them. */
+  readonly programs?: readonly string[];
 
   // dependencies (by token)
   readonly needs?: Readonly<Record<string, PortToken<any>>>;
@@ -554,4 +604,7 @@ export interface Manifest {
 
   /** The state files a ferret must never reach, and the secret-named ones that are safe (`PrivacyDecl`). */
   readonly privacy?: PrivacyDecl;
+
+  /** The half the Tail host runs for this plugin. */
+  readonly tail?: TailHalfDecl;
 }

@@ -3,9 +3,14 @@ import type { FerretLiveActivity } from '@ferretry/core-ferrets/contract';
 import { COUNT_UP_MS, countUpValue, msToNextSecond, wholeSecondsSince } from '@ferretry/app';
 import {
   formatElapsedSeconds,
+  formatElapsedWords,
   formatTokenCount,
   instantMs,
+  interruptedSentence,
   liveReadout,
+  plainPrintedElapsed,
+  plainPrintedTokens,
+  plainVerb,
 } from '../../../../app/transcript/live-counter.ts';
 import type { PaneActivity } from '../../../../app/transcript/pane-activity.ts';
 
@@ -196,5 +201,45 @@ describe('liveReadout', () => {
     expect(liveReadout({ turnStartedAt: TURN, live: sample({ verb: 'From sample…' }), pane: pane() }).verb).toBe(
       'Pontificating…',
     );
+  });
+});
+
+describe('the turn a restart cut off (D1 review r2, finding 3)', () => {
+  const CUT = 'the daemon restarted while this turn was running; it was not finished';
+  const interrupted = { turnStartedAt: undefined, verb: CUT, interrupted: true as const };
+
+  test('a stopped ferret has no working turn, so the readout alone drops the sample — the sentence has its own reader', () => {
+    const frame = sample(interrupted);
+    expect(liveReadout({ turnStartedAt: null, live: frame, pane: null }).verb).toBeNull();
+    expect(interruptedSentence(frame)).toBe(CUT);
+  });
+
+  test('only a frame the daemon marked interrupted says it, and never an empty one', () => {
+    expect(interruptedSentence(null)).toBeNull();
+    expect(interruptedSentence(sample({ verb: CUT }))).toBeNull();
+    expect(interruptedSentence(sample({ interrupted: true }))).toBeNull();
+    expect(interruptedSentence(sample({ interrupted: true, verb: ' ' }))).toBeNull();
+  });
+});
+
+describe('the live line in plain words (B5-25)', () => {
+  test('elapsed time reads as `6 s`, `5 min 45 s`, `1 h 2 min`', () => {
+    expect(formatElapsedWords(6)).toBe('6 s');
+    expect(formatElapsedWords(345)).toBe('5 min 45 s');
+    expect(formatElapsedWords(3_720)).toBe('1 h 2 min');
+  });
+
+  test('the harness’s own clock and counter are put in the same words', () => {
+    expect(plainPrintedElapsed('6m52s')).toBe('6 min 52 s');
+    expect(plainPrintedElapsed('42s')).toBe('42 s');
+    expect(plainPrintedTokens('↓ 3.1k tokens')).toBe('3.1k tokens out');
+    expect(plainPrintedTokens('↑ 48k tokens')).toBe('48k tokens in');
+    expect(plainPrintedTokens('esc to interrupt')).toBeNull();
+  });
+
+  test('the harness’s trailing ellipsis is dropped from the verb', () => {
+    expect(plainVerb('Pontificating…')).toBe('Pontificating');
+    expect(plainVerb('Working...')).toBe('Working');
+    expect(plainVerb('Editing app.tsx')).toBe('Editing app.tsx');
   });
 });

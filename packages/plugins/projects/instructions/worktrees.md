@@ -1,0 +1,1 @@
+Worktrees: run `fy worktree fork <branch> --project <project-name>` (`fy project list` names them) from a checkout of the project's repository, or add `--from <path>`; not bare `git worktree add`. `--project` only picks the project's worktree root folder: the repository decides which project it belongs to. `fy worktree adopt <path>` takes an existing one in without moving it.

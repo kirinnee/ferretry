@@ -7,7 +7,8 @@
  *   bun scripts/release/compile-executable.ts --entry <file> --outfile <file> [--target <bun-target>]
  *                                             [--define KEY=VALUE ...]
  *
- * TWO REWRITES OF PLAYWRIGHT'S BUNDLE make the compiled browser worker work at all:
+ * TWO REWRITES OF PLAYWRIGHT'S BUNDLE make the compiled browser worker work at all (and of patchright-core's, its stealth
+ * fork of the same release, which carries the same two anchors):
  *
  * 1. Its CDP WebSocket. Playwright's bundled copy of the `ws` client upgrades the connection through
  *    `node:http`, and under Bun 1.3 that upgrade never completes: the 101 reply arrives as an ordinary
@@ -65,15 +66,15 @@ interface Rewrite {
   readonly to: string;
 }
 
-const PLAYWRIGHT_LIB = /playwright-core[\\/]lib[\\/][^\\/]+\.js$/;
+const PLAYWRIGHT_LIB = /(?:playwright|patchright)-core[\\/]lib[\\/][^\\/]+\.js$/;
 const REWRITES: readonly Rewrite[] = [
   {
-    file: /playwright-core[\\/]lib[\\/]utilsBundle\.js$/,
+    file: /(?:playwright|patchright)-core[\\/]lib[\\/]utilsBundle\.js$/,
     from: /var ws = wrapper_default;/g,
     to: 'var ws = require("ws");',
   },
   {
-    file: /playwright-core[\\/]lib[\\/]coreBundle\.js$/,
+    file: /(?:playwright|patchright)-core[\\/]lib[\\/]coreBundle\.js$/,
     from: /require\(import_path\d*\.default\.join\(packageRoot, "(package|browsers)\.json"\)\)/g,
     to: 'require("../$1.json")',
   },
@@ -161,6 +162,18 @@ function parse(argv: readonly string[]): Options {
 }
 
 const options = parse(Bun.argv.slice(2));
+// The build's stamp, from the one script every channel asks (`scripts/ci/build-time.sh`): this is the single compile point,
+// so no caller passes it. The script FAILS with no `FY_BUILD_TIME` and no git, and so does this compile.
+// Through `bash`, never the shebang: the nix sandbox has no `/usr/bin/env`.
+const stamp = Bun.spawnSync(['bash', join(import.meta.dir, '../ci/build-time.sh'), '--defines']);
+if (stamp.exitCode !== 0) {
+  console.error(stamp.stderr.toString().trim());
+  process.exit(1);
+}
+for (const line of stamp.stdout.toString().split('\n')) {
+  const split = line.indexOf('=');
+  if (split > 0) options.define[line.slice(0, split)] = line.slice(split + 1);
+}
 /**
  * The entry spelled the way `join` spells the workers beside it. Bun 1.4 lays a compiled binary's
  * entrypoints out by their spelling: `./packages/daemon/bin/fyd.ts` (compile.sh's) beside

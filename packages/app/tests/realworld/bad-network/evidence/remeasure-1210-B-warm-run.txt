@@ -1,0 +1,18 @@
+2026-12-10T04:36:56.910Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/2b2315e6-d1e3-47be-940d-1625f990af7b/scratchpad/bn/warm-b
+2026-12-10T04:36:56.911Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 37.7)
+2026-12-10T04:37:33.407Z [B] warm return N=1 run 1: held chat 1229 ms, 1/1 new shown at 22945 ms, 15610 B delivered by then, 15946 B when quiet
+2026-12-10T04:37:33.410Z [B] warm return N=1 run 1: drop log []
+2026-12-10T04:38:39.937Z [B] warm return N=1 run 2: held chat 1424 ms, 1/1 new shown at 55163 ms, 18955 B delivered by then, 21214 B when quiet
+2026-12-10T04:38:39.939Z [B] warm return N=1 run 2: drop log []
+2026-12-10T04:39:22.346Z [B] warm return N=1 run 3: held chat 1579 ms, 1/1 new shown at 33341 ms, 16991 B delivered by then, 17191 B when quiet
+2026-12-10T04:39:22.349Z [B] warm return N=1 run 3: drop log []
+2026-12-10T04:40:03.673Z [B] warm return N=5 run 1: held chat 1116 ms, 5/5 new shown at 30124 ms, 21662 B delivered by then, 22214 B when quiet
+2026-12-10T04:40:03.675Z [B] warm return N=5 run 1: drop log []
+2026-12-10T04:40:43.373Z [B] warm return N=5 run 2: held chat 1177 ms, 5/5 new shown at 27464 ms, 21029 B delivered by then, 21648 B when quiet
+2026-12-10T04:40:43.376Z [B] warm return N=5 run 2: drop log []
+2026-12-10T04:41:16.714Z [B] warm return N=5 run 3: held chat 1133 ms, 5/5 new shown at 21661 ms, 20122 B delivered by then, 20960 B when quiet
+2026-12-10T04:41:16.716Z [B] warm return N=5 run 3: drop log []
+2026-12-10T04:41:16.720Z [B] warmReturn took 256 s
+2026-12-10T04:41:16.855Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 7 TCP sockets owned, 0 with a non-loopback peer
+2026-12-10T04:41:16.859Z done
+2026-12-10T04:41:16.859Z peak RSS of the rig process (the sandbox daemon is in it): 1477 MB

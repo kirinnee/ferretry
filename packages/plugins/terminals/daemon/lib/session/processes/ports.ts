@@ -90,7 +90,8 @@ export interface SessionTranscriptTailPort {
 
 /** Masks every stored secret value in text, failing closed when the vault cannot be opened. */
 export interface ProcessTextRedactor {
-  batch<T>(work: (scrub: { text(text: string): string }) => T): Promise<T>;
+  /** One masking read; `text` is sliced by work when the scope can (a transcript result or an output chunk may be large). */
+  batch<T>(work: (scrub: { text(text: string): Promise<string> }) => Promise<T>): Promise<T>;
 }
 
 export interface ProcessClock {

@@ -16,13 +16,25 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import should from 'should';
 import { parseArgs } from '../../src/lib/argv.ts';
-import { optionList, parseHarness } from '../../src/lib/machine/flags.ts';
-import { renderMachine, installTools, machineSettingsEdit, parseCloneBundle } from '../../src/lib/commands/machine.ts';
-import { ClientMachineGateway, MACHINE_ROUTES } from '../../src/lib/machine/gateway.ts';
+import { optionList, resolveTools } from '../../src/lib/machine/flags.ts';
+import {
+  agentControlEdit,
+  renderMachine,
+  setAgendaMode,
+  setAgentControl,
+  installTools,
+  machineSettingsEdit,
+  parseCloneBundle,
+} from '../../src/lib/commands/machine.ts';
+import { HttpTransport } from '../../src/adapters/daemon/http-transport.ts';
+import { ClientMachineGateway, INSTALL_TIMEOUT_MS, MACHINE_ROUTES } from '../../src/lib/machine/gateway.ts';
 import { runClone } from '../../src/lib/machine/clone-command.ts';
 import { runChange } from '../../src/lib/machine/change.ts';
 import type { IMachineGateway, MachineDeps } from '../../src/lib/machine/ports.ts';
+import { registry as generated } from '../../src/generated/commands.ts';
 import { runFy } from '../../src/lib/run.ts';
+import { buildVerbTable, resolveVerb } from '../../src/lib/verbs.ts';
+import { renderVerbHelp } from '../../src/lib/help.ts';
 import { CapturedOutput } from './update/support.ts';
 import { fakeWorld, inventoryOf, registryOf, skeletonEntry } from './fakes.ts';
 
@@ -31,16 +43,11 @@ const machineView = (over: Partial<MachineView> = {}): MachineView =>
     name: 'laptop',
     format: 'present',
     setUp: true,
-    agentPermissions: 'auto',
     defaultRuntime: 'claude-default',
     agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-    browserMode: 'headless',
-    browserProxy: null,
     browserPorts: 'random',
     browserFirewallFailure: 'warn',
     autoResume: true,
-    agendaMode: false,
-    publicUsageFeed: false,
     lastAutoResume: { at: '2026-11-06T10:00:00.000Z', resumed: 2, skipped: [{ sessionId: 'ada', reason: 'no pane' }] },
     tools: [
       { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/bin/claude' },
@@ -68,7 +75,7 @@ const bundle = (): CloneBundle =>
     keys: {},
   });
 
-const changeView = (summary = 'Set agent permissions'): AccountChangeView =>
+const changeView = (summary = 'Set auto-resume after restart off'): AccountChangeView =>
   ({
     id: 'fy_fprop_aaaaaaaaaaaaaaaaaaaaaa',
     summary,
@@ -80,6 +87,7 @@ interface Calls {
   readonly staged: AccountChange[];
   readonly applied: string[];
   readonly installs: string[][];
+  readonly shown: { harness: string; command: string }[][];
   readonly reviews: unknown[];
   readonly forgotten: string[];
 }
@@ -93,7 +101,7 @@ function fakeGateway(
     installOutcomes?: unknown[];
   } = {},
 ) {
-  const calls: Calls = { staged: [], applied: [], installs: [], reviews: [], forgotten: [] };
+  const calls: Calls = { staged: [], applied: [], installs: [], shown: [], reviews: [], forgotten: [] };
   const gateway: IMachineGateway = {
     machine: async () => options.view ?? machineView(),
     stage: async change => {
@@ -107,10 +115,13 @@ function fakeGateway(
       );
     },
     scan: async () => ({ tools: [], ...options.scan }) as unknown as SetupScan,
-    installTools: async harnesses => {
+    installTools: async (harnesses, shown) => {
       calls.installs.push([...harnesses]);
+      calls.shown.push([...shown]);
       return { outcomes: options.installOutcomes ?? [] } as never;
     },
+    agendaMode: async () => false,
+    setAgendaMode: async () => 'applied',
     exportBundle: async () => bundle(),
     reviewClone: async request => {
       calls.reviews.push(request);
@@ -121,6 +132,7 @@ function fakeGateway(
       calls.forgotten.push(source);
       return source === 'known';
     },
+    setAgentControl: async () => 'applied',
   };
   return { gateway, calls };
 }
@@ -164,7 +176,7 @@ const item = (ref: string, outcome: string, extra: object = {}) =>
 
 describe('fy machine (V-0312)', () => {
   it('V-0312 renders the machine in words: setup, permissions, control, ferrets and tools', () => {
-    const text = renderMachine(machineView(), 'fy');
+    const text = renderMachine(machineView(), 'fy', false);
     should(text).containEql('laptop');
     should(text).containEql('Setup: the account model, 2 runtime(s)');
     should(text).containEql('What agents may control: terminals on, browsers on, files on, settings off, scripts off');
@@ -174,7 +186,7 @@ describe('fy machine (V-0312)', () => {
   });
 
   it('V-0312 points an unset machine at onboarding', () => {
-    should(renderMachine(machineView({ format: 'none', setUp: false }), 'fy')).containEql(
+    should(renderMachine(machineView({ format: 'none', setUp: false }), 'fy', true)).containEql(
       'Set it up with `fy onboard`',
     );
   });
@@ -209,9 +221,13 @@ describe('fy machine (V-0312)', () => {
     );
 
   const wired = (replies: unknown[]) => {
+    // The real kernel: `agenda.yaml` is read through its config-file route (it is not a Runtimes file).
     const made = fakeWorld({
-      registry: registryOf(runtimes()),
-      inventory: inventoryOf({ id: 'runtimes', contract: 'h-runtimes' }),
+      registry: { ...registryOf(runtimes()), kernel: generated.kernel },
+      inventory: inventoryOf(
+        { id: 'runtimes', contract: 'h-runtimes' },
+        { id: 'kernel', contract: generated.kernel.contract },
+      ),
     });
     for (const body of replies) made.transport.replies.push({ status: 200, body });
     return {
@@ -225,10 +241,16 @@ describe('fy machine (V-0312)', () => {
   };
 
   it('V-0312 reads the machine through the Runtimes route and prints it, or (--json) the daemon’s own view', async () => {
-    const { world, io, transport } = wired([machineView(), machineView()]);
+    // The machine view, then agenda.yaml (the Agenda plugin's file, so the kernel's route), then the view for --json.
+    const { world, io, transport } = wired([
+      machineView(),
+      { path: 'agenda.yaml', exists: true, text: 'agendaMode: false\n', etag: 'e-1' },
+      machineView(),
+    ]);
     should(await runFy(['machine'], world)).equal(0);
-    should(io.stdout()).containEql('Setup: the account model');
+    should(io.stdout()).containEql('Setup: the account model').and.containEql('Agenda mode for new ferrets: off');
     should(transport.sent[0]?.path).equal('/v1/runtimes/machine');
+    should(transport.sent[1]?.path).equal('/v1/config/file?path=agenda.yaml');
     should(await runFy(['machine', '--json'], world)).equal(0);
     should(JSON.parse(io.stdout().slice(io.stdout().indexOf('{'))).name).equal('laptop');
   });
@@ -259,19 +281,13 @@ describe('fy machine (V-0312)', () => {
 describe('fy machine set (V-0316)', () => {
   it('V-0316 changes ONLY the named field and restates every other machine setting', () => {
     const current = machineView();
-    const edit = machineSettingsEdit('agent-permissions', ['skip'], current, 'fy');
+    const edit = machineSettingsEdit('auto-resume', ['off'], current, 'fy');
     should(edit).deepEqual({
       kind: 'machine.settings',
-      agentPermissions: 'skip',
       defaultRuntime: 'claude-default',
-      agentControl: current.agentControl,
-      browserMode: 'headless',
-      browserProxy: null,
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
-      autoResume: true,
-      agendaMode: false,
-      publicUsageFeed: false,
+      autoResume: false,
     });
   });
 
@@ -281,34 +297,93 @@ describe('fy machine set (V-0316)', () => {
     should(() => machineSettingsEdit('default-runtime', [], machineView(), 'fy')).throw(/Name a runtime/u);
   });
 
-  it('V-0316 turns one agent-control kind on or off by the word the verb takes', () => {
-    const edit = machineSettingsEdit('agent-control', ['settings', 'on'], machineView(), 'fy');
-    should(edit.agentControl).deepEqual({
-      terminals: true,
-      browsers: true,
-      files: true,
-      ferretrySettings: true,
-      pageScripts: false,
-    });
-    should(() => machineSettingsEdit('agent-control', ['nothing', 'on'], machineView(), 'fy')).throw(/is not one of/u);
-    should(() => machineSettingsEdit('agent-control', ['files', 'maybe'], machineView(), 'fy')).throw(/Say on or off/u);
+  it('V-0316 names one agent-control kind by the word the verb takes; it is no machine.settings change', () => {
+    should(agentControlEdit(['settings', 'on'], 'fy')).deepEqual({ field: 'ferretrySettings', on: true });
+    should(agentControlEdit(['terminals', 'off'], 'fy')).deepEqual({ field: 'terminals', on: false });
+    should(() => agentControlEdit(['nothing', 'on'], 'fy')).throw(/is not one of/u);
+    should(() => agentControlEdit(['files', 'maybe'], 'fy')).throw(/Say on or off/u);
+    // Runtimes holds no copy of the fact, so this setting is not one of the ones a settings change carries.
+    should(() => machineSettingsEdit('agent-control', ['files', 'off'], machineView(), 'fy')).throw(
+      /is not a machine setting/u,
+    );
   });
 
-  it('V-0316 sets auto-resume and agenda-mode, and refuses anything that is not a machine setting', () => {
+  it('V-0316 sets agenda mode where it lives (agenda.yaml), refuses a bad word, and a dry run writes nothing', async () => {
+    const set: boolean[] = [];
+    const { gateway } = fakeGateway();
+    const { deps, text } = depsOf({
+      ...gateway,
+      setAgendaMode: async on => {
+        set.push(on);
+        return 'applied';
+      },
+    });
+    await setAgendaMode(deps, ['off'], false);
+    should(set).deepEqual([false]);
+    should(text()).containEql('Agenda mode for new ferrets: off');
+    await setAgendaMode(deps, ['on'], true);
+    should(set).deepEqual([false]);
+    should(text()).containEql('agenda.yaml').and.containEql('Nothing was changed');
+    let refused: unknown;
+    await setAgendaMode(deps, ['maybe'], false).catch(error => (refused = error));
+    should(String(refused)).containEql('Say on or off');
+  });
+
+  it('V-0312 shows agenda mode from agenda.yaml, and says so when that file cannot be read', () => {
+    should(renderMachine(machineView(), 'fy', true)).containEql('Agenda mode for new ferrets: on');
+    should(renderMachine(machineView(), 'fy', false)).containEql('Agenda mode for new ferrets: off');
+    should(renderMachine(machineView(), 'fy', null)).containEql('agenda.yaml has a problem');
+  });
+
+  it('V-0316 sets one agent-control switch where it lives, says when it is held, and a dry run writes nothing', async () => {
+    const set: [string, boolean][] = [];
+    const made = (result: 'applied' | 'held') => {
+      const { gateway } = fakeGateway();
+      const { deps, text } = depsOf({
+        ...gateway,
+        setAgentControl: async (field, on) => {
+          set.push([field, on]);
+          return result;
+        },
+      });
+      return { deps, text };
+    };
+    const off = made('applied');
+    await setAgentControl(off.deps, ['terminals', 'off'], false);
+    should(set).deepEqual([['terminals', false]]);
+    should(off.text()).containEql('no longer use terminals');
+    const held = made('held');
+    await setAgentControl(held.deps, ['settings', 'on'], false);
+    should(held.text()).containEql('waits for the owner');
+    should(held.text()).containEql('config confirm limits.yaml');
+    const dry = made('applied');
+    await setAgentControl(dry.deps, ['scripts', 'on'], true);
+    should(set).deepEqual([
+      ['terminals', false],
+      ['ferretrySettings', true],
+    ]);
+    should(dry.text()).containEql('Nothing was changed');
+  });
+
+  it('V-0316 sets auto-resume, and refuses anything that is not a machine setting', () => {
     should(machineSettingsEdit('auto-resume', ['off'], machineView(), 'fy').autoResume).equal(false);
-    should(machineSettingsEdit('agenda-mode', ['on'], machineView(), 'fy').agendaMode).equal(true);
+    // Agenda mode is `agenda.yaml`'s (the Agenda plugin's file), not a setting Runtimes carries.
+    should(() => machineSettingsEdit('agenda-mode', ['on'], machineView(), 'fy')).throw(/is not a machine setting/u);
     should(() => machineSettingsEdit('colour', ['red'], machineView(), 'fy')).throw(/is not a machine setting/u);
-    should(() => machineSettingsEdit('agent-permissions', ['maybe'], machineView(), 'fy')).throw(/auto or skip/u);
+    // The permission mode lives in each harness's own file; the machine has no such setting.
+    should(() => machineSettingsEdit('agent-permissions', ['skip'], machineView(), 'fy')).throw(
+      /is not a machine setting/u,
+    );
   });
 
   it('V-0316 stages the change, shows its preview, and applies exactly what was staged after a yes', async () => {
     const { gateway, calls } = fakeGateway();
     const { deps, text } = depsOf(gateway, { interactive: true });
-    const change = machineSettingsEdit('agent-permissions', ['skip'], machineView(), 'fy');
+    const change = machineSettingsEdit('auto-resume', ['off'], machineView(), 'fy');
     await runChange(deps, { change, destructive: true, options: {} });
     should(calls.staged).deepEqual([change]);
     should(calls.applied).deepEqual(['fy_fprop_aaaaaaaaaaaaaaaaaaaaaa']);
-    should(text()).containEql('Set agent permissions');
+    should(text()).containEql('Set auto-resume after restart off');
   });
 
   it('V-0316 --dry-run stages and shows, and applies nothing', async () => {
@@ -397,6 +472,138 @@ describe('fy machine install (V-0315)', () => {
     should(await installTools(deps, ['codex'], { yes: true })).equal(false);
     should(text()).containEql('cannot be installed from here: no npm');
     should(out.exitCode).equal(1);
+  });
+
+  it('a tool with no known install step says what to install once, with no command line to run', async () => {
+    const reason = 'Ferretry has no install step for Codex: install its CLI so `codex` is on PATH.';
+    const { gateway } = fakeGateway({
+      scan: { tools: [missing('codex', { kind: 'no-package-manager', reason })] },
+    });
+    const { deps, text } = depsOf(gateway);
+    should(await installTools(deps, ['codex'], { yes: true })).equal(false);
+    should(text()).containEql(`cannot be installed from here: ${reason}`);
+    should(text()).not.containEql('Run it yourself');
+  });
+
+  it('V-0315 installs a tool the old word table refused (opencode), sending the command it showed', async () => {
+    const { gateway, calls } = fakeGateway({
+      scan: {
+        tools: [missing('opencode', { kind: 'runnable', command: 'npm i -g @opencode/cli' })],
+      },
+      installOutcomes: [{ harness: 'opencode', outcome: 'installed' }],
+    });
+    const { deps, text } = depsOf(gateway);
+    should(await installTools(deps, ['opencode'], { yes: true })).equal(true);
+    should(calls.installs).deepEqual([['opencode']]);
+    should(calls.shown).deepEqual([[{ harness: 'opencode', command: 'npm i -g @opencode/cli' }]]);
+    should(text()).containEql('is installed.');
+  });
+
+  it('V-0315 "all" is every missing tool but the opt-in ones, and "both" is no longer a word', async () => {
+    const { gateway, calls } = fakeGateway({
+      scan: {
+        tools: [
+          missing('codex', { kind: 'runnable', command: 'npm i -g codex' }),
+          missing('opencode', { kind: 'runnable', command: 'npm i -g oc' }),
+          {
+            harness: 'dsh',
+            label: 'dsh',
+            installed: false,
+            optIn: true,
+            install: { kind: 'runnable', command: 'npm ci dsh' },
+          } as never,
+          { harness: 'claude-code', label: 'Claude Code', installed: true } as never,
+        ],
+      },
+      installOutcomes: [],
+    });
+    const { deps } = depsOf(gateway);
+    await installTools(deps, ['all'], { yes: true });
+    should(calls.installs).deepEqual([['codex', 'opencode']]);
+    await expect(installTools(deps, ['both'], { yes: true })).rejects.toThrow(
+      '"both" is not a tool this machine knows',
+    );
+  });
+
+  it('V-0315 a tool with no install step (antigravity) prints the daemon’s sentence and exits 1', async () => {
+    const reason = 'Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.';
+    const { gateway, calls } = fakeGateway({
+      scan: { tools: [missing('antigravity', { kind: 'no-package-manager', reason })] },
+    });
+    const { deps, text, out } = depsOf(gateway);
+    should(await installTools(deps, ['antigravity'], { yes: true })).equal(false);
+    should(text()).containEql(`cannot be installed from here: ${reason}`);
+    should(out.exitCode).equal(1);
+    should(calls.installs).deepEqual([]);
+  });
+
+  it('refuses an ambiguous word before anything is sent, and installs nothing', async () => {
+    const { gateway, calls } = fakeGateway({
+      scan: {
+        tools: ['foo-a', 'foo-b'].map(harness => ({
+          harness,
+          label: 'Foo',
+          installed: false,
+          install: { kind: 'runnable', command: `npm i -g ${harness}` },
+        })) as never,
+      },
+    });
+    const { deps, text } = depsOf(gateway);
+    await expect(installTools(deps, ['foo'], { yes: true })).rejects.toThrow('"foo" names more than one tool');
+    should(calls.installs).deepEqual([]);
+    should(text()).not.containEql('will be installed');
+  });
+
+  describe('all, with a tool that has no install step', () => {
+    const reason = 'Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.';
+    const noStep = () => missing('antigravity', { kind: 'no-package-manager', reason });
+    const runnableCodex = () => missing('codex', { kind: 'runnable', command: 'npm i -g codex' });
+
+    it('skips it with the daemon’s reason, installs the rest and exits 0', async () => {
+      const { gateway, calls } = fakeGateway({
+        scan: { tools: [noStep(), runnableCodex()] },
+        installOutcomes: [{ harness: 'codex', outcome: 'installed' }],
+      });
+      const { deps, text, out } = depsOf(gateway);
+      should(await installTools(deps, ['all'], { yes: true })).equal(true);
+      should(calls.installs).deepEqual([['codex']]);
+      should(text()).containEql(`was skipped, it has no install step here: ${reason}`);
+      should(text()).not.containEql('cannot be installed from here');
+      should(out.exitCode ?? 0).equal(0);
+    });
+
+    it('exits 0 when nothing runnable was needed, and sends nothing', async () => {
+      const { gateway, calls } = fakeGateway({ scan: { tools: [noStep()] } });
+      const { deps, text, out } = depsOf(gateway);
+      should(await installTools(deps, ['all'], { yes: true })).equal(true);
+      should(calls.installs).deepEqual([]);
+      should(text()).containEql(reason);
+      should(out.exitCode ?? 0).equal(0);
+    });
+
+    it('still exits 1 when a runnable install fails', async () => {
+      const { gateway } = fakeGateway({
+        scan: { tools: [noStep(), runnableCodex()] },
+        installOutcomes: [
+          { harness: 'codex', outcome: 'failed', cause: 'needs-admin', reason: 'needs sudo', manualCommand: 'sudo x' },
+        ],
+      });
+      const { deps, out } = depsOf(gateway);
+      should(await installTools(deps, ['all'], { yes: true })).equal(false);
+      should(out.exitCode).equal(1);
+    });
+
+    it('still exits 1 when the tool is named as well as reached by all', async () => {
+      const { gateway, calls } = fakeGateway({
+        scan: { tools: [noStep(), runnableCodex()] },
+        installOutcomes: [{ harness: 'codex', outcome: 'installed' }],
+      });
+      const { deps, text, out } = depsOf(gateway);
+      should(await installTools(deps, ['all', 'antigravity'], { yes: true })).equal(false);
+      should(calls.installs).deepEqual([['codex']]);
+      should(text()).containEql(`cannot be installed from here: ${reason}`);
+      should(out.exitCode).equal(1);
+    });
   });
 });
 
@@ -689,18 +896,18 @@ describe('the machine verbs through the router, by row', () => {
     // The daemon's answers are not what is under test (the Runtimes tests own their shape): the verb must read the
     // machine and then STAGE exactly the one field named, through the declared route. Without the verb nothing is sent.
     const { world, transport } = wired([machineView(), machineView()]);
-    await runFy(['machine', 'set', 'agent-permissions', 'skip', '--dry-run'], world);
+    await runFy(['machine', 'set', 'auto-resume', 'off', '--dry-run'], world);
     should(paths(transport.sent)).containEql('/v1/runtimes/proposals');
     const staged = transport.sent.find(request => request.path === '/v1/runtimes/proposals')?.body as {
       change: AccountChange;
     };
-    should(staged.change).containEql({ kind: 'machine.settings', agentPermissions: 'skip', autoResume: true });
+    should(staged.change).containEql({ kind: 'machine.settings', autoResume: false });
   });
 
   it('V-0316 fy machine set refuses a value the setting does not take, and sends nothing', async () => {
     const { world, io, transport } = wired([machineView()]);
-    should(await runFy(['machine', 'set', 'agent-permissions', 'auto', 'skip'], world)).equal(1);
-    should(io.stderr()).containEql('has no place for "skip"');
+    should(await runFy(['machine', 'set', 'auto-resume', 'off', 'on'], world)).equal(1);
+    should(io.stderr()).containEql('has no place for "on"');
     should(transport.sent).deepEqual([]);
   });
 
@@ -734,6 +941,80 @@ describe('the machine verbs through the router, by row', () => {
     should(await runFy(['machine', 'install', 'codex', '--dry-run'], world)).equal(0);
     should(io.stdout()).containEql('Codex will be installed with: npm install -g @openai/codex');
     should(paths(transport.sent)).deepEqual(['/v1/runtimes/machine', '/v1/runtimes/setup/scan']);
+  });
+
+  it('fy machine install dsh names the size first and installs it on an already configured machine', async () => {
+    const dshCommand = 'about 1.3 GB on disk (the private Node comes on top): download Node, then npm ci dsh';
+    const scan = {
+      machine: 'laptop',
+      format: 'present',
+      harnesses: [],
+      runtimes: [],
+      updates: [],
+      duplicates: [],
+      notes: [],
+      importing: { available: true },
+      tools: [
+        {
+          harness: 'dsh',
+          label: 'dsh',
+          installed: false,
+          optIn: true,
+          install: { kind: 'runnable', command: dshCommand },
+        },
+      ],
+    };
+    const { world, io, transport } = wired([machineView(), scan]);
+    should(await runFy(['machine', 'install', 'dsh', '--dry-run'], world)).equal(0);
+    should(io.stdout()).containEql(`dsh will be installed with: ${dshCommand}`);
+    should(paths(transport.sent)).deepEqual(['/v1/runtimes/machine', '/v1/runtimes/setup/scan']);
+  });
+
+  it('fy machine install opencode --yes sends the daemon the command it showed, in the request body', async () => {
+    const scan = {
+      machine: 'laptop',
+      format: 'present',
+      harnesses: [],
+      runtimes: [],
+      updates: [],
+      duplicates: [],
+      notes: [],
+      importing: { available: true },
+      tools: [
+        {
+          harness: 'opencode',
+          label: 'OpenCode',
+          installed: false,
+          install: { kind: 'runnable', command: 'npm i -g @opencode/cli' },
+        },
+      ],
+    };
+    const result = {
+      outcomes: [{ harness: 'opencode', outcome: 'installed', command: 'npm i -g @opencode/cli', output: [] }],
+    };
+    const { world, io, transport } = wired([machineView(), scan, result]);
+    should(await runFy(['machine', 'install', 'opencode', '--yes'], world)).equal(0);
+    should(io.stdout()).containEql('OpenCode is installed.');
+    const sent = transport.sent.find(request => request.path === '/v1/runtimes/machine/tools/install');
+    should(sent?.body).deepEqual({
+      harnesses: ['opencode'],
+      shown: [{ harness: 'opencode', command: 'npm i -g @opencode/cli' }],
+    });
+  });
+
+  it('fy machine install --help names every harness this fy was built with, read from the registry', () => {
+    const harness = (id: string) =>
+      skeletonEntry(
+        definePlugin({ id, title: id, version: '5.0.0', api: 5, core: false, kinds: ['harness'] }),
+        'h-' + id,
+      );
+    const ids = ['kiro', 'dsh', 'opencode', 'copilot', 'antigravity', 'zed'];
+    const table = buildVerbTable(registryOf(...ids.map(harness)));
+    const resolved = resolveVerb(table, ['machine', 'install']);
+    if (resolved.kind !== 'verb') throw new Error('no machine install verb');
+    const text = renderVerbHelp('fy', resolved.entry, table);
+    for (const word of ['claude', 'codex', ...ids, 'all']) should(text).containEql(word);
+    should(text).not.containEql('both');
   });
 
   it('V-0315 fy machine install --yes=claude is refused: the attached value would have lost the tool', async () => {
@@ -801,7 +1082,7 @@ describe('the machine verbs through the router, by row', () => {
   });
 
   it('V-0312 a machine that has never auto-resumed says nothing about a last restart', () => {
-    const text = renderMachine(machineView({ lastAutoResume: null }), 'fy');
+    const text = renderMachine(machineView({ lastAutoResume: null }), 'fy', true);
     should(text).containEql('Auto-resume after restart: on');
     should(text).not.containEql('Last restart');
   });
@@ -827,6 +1108,44 @@ describe('the machine verbs through the router, by row', () => {
     should(out.exitCode).not.equal(1);
   });
 
+  it('an install outcome for a tool the old label table never knew uses the scan label, never "undefined"', async () => {
+    const dsh = {
+      harness: 'dsh',
+      label: 'dsh',
+      installed: false,
+      install: { kind: 'runnable', command: 'npm ci dsh' },
+    };
+    const run = async (outcome: unknown, tool: unknown = dsh) => {
+      const { gateway } = fakeGateway({ scan: { tools: [tool as never] }, installOutcomes: [outcome] });
+      const { deps, text } = depsOf(gateway);
+      await installTools(deps, ['dsh' as never], { yes: true });
+      return text();
+    };
+    const installed = await run({ harness: 'dsh', outcome: 'installed' });
+    should(installed).containEql('ok: dsh is installed.');
+    should(installed).not.containEql('undefined');
+    const already = await run({ harness: 'dsh', outcome: 'already-installed' });
+    should(already).containEql('dsh was already installed.');
+    should(already).not.containEql('undefined');
+    const failed = await run({
+      harness: 'dsh',
+      outcome: 'failed',
+      cause: 'needs-admin',
+      reason: 'needs sudo',
+      manualCommand: 'sudo npm ci dsh',
+    });
+    should(failed).containEql('dsh was not installed: needs sudo');
+    should(failed).not.containEql('undefined');
+    // An outcome whose tool the scan did not list falls back to the harness id.
+    const { gateway } = fakeGateway({
+      scan: { tools: [{ ...dsh, harness: 'codex', label: 'Codex' } as never] },
+      installOutcomes: [{ harness: 'dsh', outcome: 'installed' }],
+    });
+    const { deps, text } = depsOf(gateway);
+    await installTools(deps, ['codex'], { yes: true });
+    should(text()).containEql('ok: dsh is installed.');
+  });
+
   it('V-0312 a fy with no terminal adapters says so and is unavailable, before the daemon is asked anything', async () => {
     const { world, io, transport } = fakeWorld();
     should(await runFy(['machine'], world)).equal(69);
@@ -844,7 +1163,7 @@ describe('the machine verbs through the router, by row', () => {
   it('V-0315 fy machine install with no tool names the choices, and sends nothing', async () => {
     const { world, io, transport } = wired([]);
     should(await runFy(['machine', 'install'], world)).equal(1);
-    should(io.stderr()).containEql('Name a tool: fy machine install claude, codex, or both.');
+    should(io.stderr()).containEql('Name a tool, or all: fy machine install <tool…>.');
     should(transport.sent).deepEqual([]);
   });
 
@@ -916,15 +1235,108 @@ describe('fy machine change confirmations (V-0316)', () => {
   });
 });
 
+/** A kernel client that must never be asked: the routes under test are Runtimes' own. */
+const NO_KERNEL = {
+  call: async (route: string) => {
+    throw new Error(`unexpected kernel call: ${route}`);
+  },
+} as never;
+
+describe('the machine gateway sets "What agents may control" in limits.yaml, not through machine.settings', () => {
+  const kernelOver = (text: string, outcome: 'applied' | 'pending' = 'applied') => {
+    const sent: { route: string; init: unknown }[] = [];
+    const kernel = {
+      call: async (route: string, init?: unknown) => {
+        sent.push({ route, init });
+        return route.startsWith('GET') ? { text, etag: 'e-1' } : { outcome };
+      },
+    } as never;
+    return { sent, gateway: new ClientMachineGateway(NO_KERNEL, kernel) };
+  };
+
+  it('writes only agentControl into the file the owner has, against the etag it read, and sends nothing to Runtimes', async () => {
+    const { gateway, sent } = kernelOver('# mine\nenabled: true\n');
+    should(await gateway.setAgentControl('pageScripts', true)).equal('applied');
+    should(sent).deepEqual([
+      { route: 'GET /v1/config/file', init: { query: { path: 'limits.yaml' } } },
+      {
+        route: 'PUT /v1/config/file',
+        init: {
+          body: {
+            path: 'limits.yaml',
+            text: '# mine\nenabled: true\nagentControl:\n  pageScripts: true\n',
+            etag: 'e-1',
+          },
+        },
+      },
+    ]);
+  });
+
+  it('writes nothing when the switch already reads that way, says held when the daemon holds a widening, and refuses a broken file', async () => {
+    const same = kernelOver('agentControl:\n  terminals: false\n');
+    should(await same.gateway.setAgentControl('terminals', false)).equal('applied');
+    should(same.sent.map(call => call.route)).deepEqual(['GET /v1/config/file']);
+    should(await kernelOver('', 'pending').gateway.setAgentControl('ferretrySettings', true)).equal('held');
+    let refused: unknown;
+    await kernelOver('agentControl: nope\n')
+      .gateway.setAgentControl('files', false)
+      .catch(error => (refused = error));
+    should(String(refused)).containEql('limits.yaml has a problem');
+  });
+});
+
+describe('the machine gateway sets agenda mode in agenda.yaml, not through machine.settings', () => {
+  const kernelOver = (text: string, outcome: 'applied' | 'pending' = 'applied') => {
+    const sent: { route: string; init: unknown }[] = [];
+    const kernel = {
+      call: async (route: string, init?: unknown) => {
+        sent.push({ route, init });
+        return route.startsWith('GET') ? { text, etag: 'e-2' } : { outcome };
+      },
+    } as never;
+    return { sent, gateway: new ClientMachineGateway(NO_KERNEL, kernel) };
+  };
+
+  it('reads it ON when the file says nothing, and writes only agendaMode against the etag it read', async () => {
+    const empty = kernelOver('');
+    should(await empty.gateway.agendaMode()).equal(true);
+    should(await kernelOver('agendaMode: false\n').gateway.agendaMode()).equal(false);
+    const { gateway, sent } = kernelOver('# mine\nagendaNudge: false\n');
+    should(await gateway.setAgendaMode(false)).equal('applied');
+    should(sent).deepEqual([
+      { route: 'GET /v1/config/file', init: { query: { path: 'agenda.yaml' } } },
+      {
+        route: 'PUT /v1/config/file',
+        init: { body: { path: 'agenda.yaml', text: '# mine\nagendaNudge: false\nagendaMode: false\n', etag: 'e-2' } },
+      },
+    ]);
+  });
+
+  it('writes nothing when it already reads that way, and refuses a broken file', async () => {
+    const same = kernelOver('agendaMode: false\n');
+    should(await same.gateway.setAgendaMode(false)).equal('applied');
+    should(same.sent.map(call => call.route)).deepEqual(['GET /v1/config/file']);
+    let refused: unknown;
+    await kernelOver('agendaMode: nope\n')
+      .gateway.setAgendaMode(true)
+      .catch(error => (refused = error));
+    should(String(refused)).containEql('agenda.yaml has a problem');
+    should(await kernelOver('agendaMode: nope\n').gateway.agendaMode()).equal(null);
+  });
+});
+
 describe('the machine gateway speaks the Runtimes routes', () => {
   it('V-0316 applies a staged change by its id, to the apply route, and reads the daemon’s outcome', async () => {
     const calls: { route: string; init: unknown }[] = [];
-    const gateway = new ClientMachineGateway({
-      call: async (route: string, init?: unknown) => {
-        calls.push({ route, init });
-        return { outcome: 'executed', executor: 'clone', summary: 'Copied.' };
-      },
-    } as never);
+    const gateway = new ClientMachineGateway(
+      {
+        call: async (route: string, init?: unknown) => {
+          calls.push({ route, init });
+          return { outcome: 'executed', executor: 'clone', summary: 'Copied.' };
+        },
+      } as never,
+      NO_KERNEL,
+    );
 
     const outcome = await gateway.apply('fy_fprop_aaaaaaaaaaaaaaaaaaaaaa');
 
@@ -937,10 +1349,112 @@ describe('the machine gateway speaks the Runtimes routes', () => {
     ]);
   });
 
-  it('V-0315 names a tool the machine does not know, as claude or codex', () => {
-    should(parseHarness(' Claude ')).equal('claude-code');
-    should(parseHarness('claude-code')).equal('claude-code');
-    should(parseHarness('CODEX')).equal('codex');
-    should(() => parseHarness('vim')).throw('"vim" is not a tool this machine knows: use claude or codex.');
+  it('a tool install waits for the installer’s own limits, not the CLI’s 60 s: a slow installer still reports its success', async () => {
+    // The installer stub takes 14 simulated minutes (dsh's `npm ci` may take 15): nothing sleeps, the stub answers only when the
+    // request's wait budget (read from the transport's timer) covers its duration, and otherwise fails as a timed-out request does.
+    const INSTALLER_MS = 14 * 60_000;
+    const original = AbortSignal.timeout;
+    let budget = 0;
+    AbortSignal.timeout = (ms: number) => {
+      budget = ms;
+      return new AbortController().signal;
+    };
+    try {
+      const transport = new HttpTransport({
+        baseUrl: async () => 'http://127.0.0.1:7431',
+        authorization: async () => undefined,
+        fetcher: async () => {
+          if (budget < INSTALLER_MS) throw new DOMException('The operation timed out.', 'TimeoutError');
+          return new Response(
+            JSON.stringify({ outcomes: [{ harness: 'dsh', outcome: 'installed', command: 'npm ci', output: [] }] }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      });
+      const gateway = new ClientMachineGateway(
+        {
+          call: async (route: string, init?: { body?: unknown; timeoutMs?: number }) => {
+            const [method, path] = route.split(' ') as [string, string];
+            const reply = await transport.send({ method, path, body: init?.body } as never, {
+              repeatable: false,
+              ...(init?.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }),
+            });
+            return reply.body;
+          },
+        } as never,
+        NO_KERNEL,
+      );
+
+      const result = await gateway.installTools(['dsh'], [{ harness: 'dsh', command: 'npm ci' }]);
+
+      should(result.outcomes).have.length(1);
+      should(result.outcomes[0]?.outcome).equal('installed');
+      should(budget).equal(INSTALL_TIMEOUT_MS);
+      should(INSTALL_TIMEOUT_MS).be.aboveOrEqual(INSTALLER_MS + 60_000);
+    } finally {
+      AbortSignal.timeout = original;
+    }
+  });
+
+  it('V-0315 reads a typed word against the daemon’s own tool list: key, label or command word, or all', () => {
+    const tool = (harness: string, label: string, over: object = {}) =>
+      ({ harness, label, installed: false, install: { kind: 'runnable', command: 'x' }, ...over }) as never;
+    const tools = [
+      tool('claude-code', 'Claude Code'),
+      tool('codex', 'Codex', { installed: true, install: undefined }),
+      tool('opencode', 'OpenCode'),
+      tool('dsh', 'dsh', { optIn: true }),
+    ];
+    const keys = (words: string[]) => resolveTools(words, tools).map(pick => pick.tool.harness);
+    should(keys([' Claude '])).deepEqual(['claude-code']);
+    should(keys(['claude-code'])).deepEqual(['claude-code']);
+    should(keys(['OPENCODE', 'opencode'])).deepEqual(['opencode']);
+    should(keys(['all'])).deepEqual(['claude-code', 'opencode']);
+    should(() => resolveTools(['both'], tools)).throw(
+      '"both" is not a tool this machine knows: use claude, codex, opencode, dsh, all.',
+    );
+  });
+
+  describe('a word two tools answer to', () => {
+    const tool = (harness: string, label: string) =>
+      ({ harness, label, installed: false, install: { kind: 'runnable', command: `npm i -g ${harness}` } }) as never;
+    const both = (a: never, b: never) => [
+      [a, b],
+      [b, a],
+    ];
+    const keysOf = (tools: never[], word: string, notes: string[] = []) =>
+      resolveTools([word], tools, note => notes.push(note)).map(pick => pick.tool.harness);
+
+    it('refuses a shared label before anything is sent, naming each candidate by key, in both scan orders', () => {
+      for (const tools of both(tool('foo-a', 'Foo'), tool('foo-b', 'foo'))) {
+        should(() => resolveTools(['FOO'], tools)).throw(
+          /"FOO" names more than one tool: (foo-a \(Foo\), foo-b \(foo\)|foo-b \(foo\), foo-a \(Foo\))\. Nothing was installed\./,
+        );
+        should(keysOf(tools, 'foo-a')).deepEqual(['foo-a']);
+        should(keysOf(tools, 'foo-b')).deepEqual(['foo-b']);
+      }
+    });
+
+    it('a key that is also another tool’s command word selects the tool with that key, in both scan orders, and says so', () => {
+      const claudeCode = tool('claude-code', 'Claude Code');
+      const registered = tool('claude', 'Registered Claude');
+      for (const tools of both(claudeCode, registered)) {
+        const notes: string[] = [];
+        should(keysOf(tools, 'claude', notes)).deepEqual(['claude']);
+        should(notes).deepEqual([
+          '"claude" is the key of claude (Registered Claude), not Claude Code: type claude-code for Claude Code.',
+        ]);
+        should(keysOf(tools, 'claude-code')).deepEqual(['claude-code']);
+      }
+    });
+
+    it('a label equal to another tool’s key never wins over that key, in both scan orders', () => {
+      const labelled = tool('alpha', 'beta');
+      const keyed = tool('beta', 'Beta Tool');
+      for (const tools of both(labelled, keyed)) {
+        should(keysOf(tools, 'beta')).deepEqual(['beta']);
+        should(keysOf(tools, 'alpha')).deepEqual(['alpha']);
+      }
+    });
   });
 });

@@ -16,6 +16,7 @@ import {
 } from './agenda-state.ts';
 import { BoardReopenAttachmentsSchema, TaskRefSchema } from './board-refs.ts';
 import { InstantSchema, NonNegativeIntegerSchema, PositiveIntegerSchema } from './common.ts';
+import { MACHINE_AGENDA_ID } from '../v2/ids.ts';
 
 export const AGENDA_SCHEMA_VERSION = 1 as const;
 
@@ -74,13 +75,13 @@ export const MAX_AGENDA_POINTS_LENGTH = 16_000;
 export const MAX_AGENDA_WHERE_LENGTH = 200_000;
 export const MAX_AGENDA_FOLDED_DETAIL_LENGTH = 200_000;
 export const MAX_AGENDA_SOURCE_REF_LENGTH = 512;
-const MAX_AGENDA_ASK_OPTIONS = 12;
-const MAX_AGENDA_ASK_OPTION_LENGTH = 120;
+export const MAX_AGENDA_ASK_OPTIONS = 12;
+export const MAX_AGENDA_ASK_OPTION_LENGTH = 120;
 /** The most fields a form carries, and the longest id one has. */
-const MAX_AGENDA_FIELDS = 12;
-const MAX_AGENDA_FIELD_ID_LENGTH = 24;
-const MAX_AGENDA_FIELD_NAME_LENGTH = 40;
-const MAX_AGENDA_ASK_OPTION_DETAIL_LENGTH = 240;
+export const MAX_AGENDA_FIELDS = 12;
+export const MAX_AGENDA_FIELD_ID_LENGTH = 24;
+export const MAX_AGENDA_FIELD_NAME_LENGTH = 40;
+export const MAX_AGENDA_ASK_OPTION_DETAIL_LENGTH = 240;
 const MAX_AGENDA_WARNINGS = 12;
 const MAX_AGENDA_WARNING_LENGTH = 400;
 /**
@@ -311,7 +312,7 @@ export const MAX_AGENDA_TERMS = 12;
 const MAX_AGENDA_TERM_LENGTH = 80;
 export const MAX_AGENDA_TERM_MEANING_LENGTH = 400;
 export const MAX_AGENDA_QUESTIONS = 6;
-const MAX_AGENDA_QUESTION_LENGTH = 600;
+export const MAX_AGENDA_QUESTION_LENGTH = 600;
 export const MAX_AGENDA_REASON_LENGTH = 1_024;
 const MAX_AGENDA_URGENCY_LENGTH = 120;
 export const MAX_AGENDA_LINKS = 10;
@@ -788,7 +789,7 @@ export const agendaBriefRequiredProblems = (value: {
 const AGENDA_FLAG_CLEARABLE_FIELDS = ['blockingNow', 'willBlock', 'neededBy', 'questionAnswer'] as const;
 
 /**
- * The agenda fields an edit can clear. A PATCH's `null` (`fy agenda patch`, `agenda.patch.1`, docs/agenda.md § Patch)
+ * The agenda fields an edit can clear. An older PATCH's `null` (`agenda.patch.1`; 5.0's `fy agenda patch` writes a whole document instead, docs/agenda.md § Patch)
  * also clears the optional writing past {@link AGENDA_FLAG_CLEARABLE_FIELDS}; a daemon without that feature refuses
  * those as malformed, so a client sends them only to one that reports it. Never `title`, `subject`, `premise` or
  * `context` (a cold reader starts from them), nor the ask's shape (a new ask replaces it).
@@ -1068,6 +1069,9 @@ export type AgendaConfirms = z.infer<typeof AgendaConfirmsSchema>;
 const AgendaInputRefSchema = z.strictObject({ requestId: z.string().regex(/^[0-9a-f]{32}$/u) });
 export type AgendaInputRef = z.infer<typeof AgendaInputRefSchema>;
 
+/** The ref an ask source registered (`AgendaItem.askRef`): its kind and whatever its own schema reads. */
+export const AgendaAskRefSchema = z.looseObject({ kind: z.string() });
+
 /**
  * The paste plan a card presents (docs/secure-copy.md): a ferret's planned pastes, answered with the plan's own
  * Allow and Decline, which only the owner's plan route carries. Only the daemon raises one.
@@ -1264,11 +1268,8 @@ const AgendaTaskAskSchema = z.object({
 });
 export type AgendaTaskAsk = z.infer<typeof AgendaTaskAskSchema>;
 
-/**
- * THE OWNER'S LATEST ANSWER TO AN OPEN ITEM'S ASK (docs/agenda.md § States): an answer rests the item, it never
- * closes it, so the answer is kept on the item until the ferret replies or marks it done. `request` is the item's
- * request counter (`infoRequests`) when it was given: it names this answer's one delivery to the ferret.
- */
+/** The owner's answer rests an open item until the ferret replies or marks it done (docs/agenda.md § States).
+ * `request` is `infoRequests` when answered: it names this answer's one delivery to the ferret. */
 const AgendaOwnerAnswerSchema = z
   .object({
     at: InstantSchema,
@@ -1281,6 +1282,8 @@ const AgendaOwnerAnswerSchema = z
   });
 
 const AgendaItemBaseShape = {
+  /** Durable daemon order of the latest owner answer, including cancellation. Legacy items have only wall-clock time. */
+  answerSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   id: AgendaIdSchema,
   source: AgendaSourceSchema,
   sourceRef: z.string().max(MAX_AGENDA_SOURCE_REF_LENGTH).nullable(),
@@ -1322,11 +1325,11 @@ const AgendaItemBaseShape = {
   conversation: z.array(AgendaConversationEntrySchema).min(1).optional(),
   conversationCount: z.number().int().nonnegative().optional(),
   conversationLastAt: InstantSchema.optional(),
-  /** The items this one absorbed (`fy agenda merge`), oldest first; on the survivor. */
+  /** The items this one absorbed, oldest first; on the survivor (5.0 merges by `done <from> --reason "merged into ^A<to>"` + `patch`, which records no link). */
   mergedFrom: z.array(AgendaIdSchema).min(1).optional(),
   /** The item this one was merged into; on the closed, absorbed item. */
   mergedInto: AgendaIdSchema.optional(),
-  /** The item this one was split off (`fy agenda split`); on the new item. */
+  /** The item this one was split off; on the new item (5.0 has no `split` verb: `add` the new item). */
   splitFrom: AgendaIdSchema.optional(),
   /** The items split off this one, oldest first; on the original. */
   splitInto: z.array(AgendaIdSchema).min(1).optional(),
@@ -1373,6 +1376,8 @@ const AgendaItemBaseShape = {
   twoFactorSeed: AgendaTwoFactorSeedRefSchema.optional(),
   /** A ferret's suggested standing rule: its card opens the create sheet with nothing ticked, never the generic answer. */
   signInRuleSuggestion: AgendaSignInRuleSuggestionRefSchema.optional(),
+  /** The ref the Asks port kept for the ask's source (ids only: agenda text is every ferret's to read); the daemon alone sets it. */
+  askRef: AgendaAskRefSchema.optional(),
   /** A standing rule a fill suspended; only an `info` item carries one, and no answer resumes it. */
   signInRuleSuspended: AgendaSignInRuleSuspendedRefSchema.optional(),
   /** The task asks this agenda carries, oldest first (`AgendaTaskAsk`); only the daemon writes them. */
@@ -1588,6 +1593,7 @@ const AGENDA_CONTROL_KEYS: ReadonlySet<string> = new Set([
   'stepsDone',
   'stage',
   'resolvedAt',
+  'answerSequence',
   'resolutionNote',
   'response',
   'answerReceipt',
@@ -1892,7 +1898,7 @@ export const AgendaEditRequestSchema = z.strictObject({
   why: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   howToResolve: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   /**
-   * READ BEFORE WRITE (`agenda.patch.1`, `fy agenda patch`): the item's revision (`agendaItemRevision`) as the writer
+   * READ BEFORE WRITE (`agenda.patch.1`, the older patch; 5.0's `fy agenda patch` reads the document's `etag` instead): the item's revision (`agendaItemRevision`) as the writer
    * read it. When the item has changed since, the edit is refused `stale` and nothing is written: read it again.
    */
   revision: z
@@ -1995,7 +2001,7 @@ export const AgendaActionRequestSchema = z
       now: z.literal(true).optional(),
     }),
     /**
-     * The raising ferret TAKES AN ITEM ON without asking anything yet (`fy agenda rest --why`, `agenda.channel.1`):
+     * The raising ferret TAKES AN ITEM ON without asking anything yet (`agenda.channel.1`; 5.0 has no `rest` verb):
      * it rests as `working`, quiet and never nudged, until the ferret answers on it (it then asks again, fresh) or
      * marks it done.
      */
@@ -2005,7 +2011,7 @@ export const AgendaActionRequestSchema = z
       why: z.string().trim().min(1).max(MAX_AGENDA_REST_WHY_LENGTH),
     }),
     /**
-     * The ferret LOGS THE OWNER'S CHAT WORDS on an item (`fy agenda log`, `agenda.conversation.1`): the daemon copies
+     * The ferret LOGS THE OWNER'S CHAT WORDS on an item (`agenda.conversation.1`; 5.0 has no `log` verb, the ferret patches them in as a `Conversation` tab): the daemon copies
      * them verbatim from this session's own message store — the owner's latest chat message, or `messageId` — and
      * the ferret never retypes them. `reply` returns the item to its old place as an answer does; `rest` (what the
      * ferret is doing) leaves it resting as working.
@@ -2135,11 +2141,10 @@ export type AgendaErrorCode = z.infer<typeof AgendaErrorCodeSchema>;
 
 /**
  * The id the MACHINE AGENDA goes by (docs/agenda.md § The machine agenda): the daemon's own ledger for notices that
- * belong to no ferret. The daemon keys its ledger and its snapshot by it and the app reads that snapshot as the
- * conversation of this name, so it lives here, once, for both. No ferret can hold it: sessions are minted by the
- * daemon from `<base36 ms>-<hex>`.
+ * belong to no ferret. The daemon keys its ledger and snapshot by it and the app reads that snapshot as the conversation
+ * of this name, so it lives here, once. No ferret can hold it: the daemon mints sessions as `<base36 ms>-<hex>`.
  */
-export const MACHINE_AGENDA_ID = 'machine-agenda';
+export { MACHINE_AGENDA_ID };
 
 export const isMachineAgendaId = (sessionId: string): boolean => sessionId === MACHINE_AGENDA_ID;
 
@@ -2154,17 +2159,3 @@ export const AgendaCountResponseSchema = z.object({
   count: NonNegativeIntegerSchema,
 });
 export type AgendaCountResponse = z.infer<typeof AgendaCountResponseSchema>;
-
-/** The query parameter a conversation link names an ask by: `?ask=A3` (the one spelling; pushes write it too). */
-export const ASK_LINK_PARAMETER = 'ask';
-
-/**
- * Where a push about a conversation opens, RELATIVE TO THE MACHINE'S OWN PAGES: the daemon names the ferret, and the
- * browser's per-machine push worker puts it under that machine; the daemon never names an origin for itself. A push
- * with no item to point at opens here.
- */
-export const sessionNotificationPath = (sessionId: string): string => `/ferrets/${encodeURIComponent(sessionId)}/chat`;
-
-/** Where an Agenda notification opens: the ferret's chat, AT the ask (`/ferrets/<ferret>/chat?ask=A3`). */
-export const agendaNotificationPath = (sessionId: string, id: AgendaId): string =>
-  `${sessionNotificationPath(sessionId)}?${ASK_LINK_PARAMETER}=${encodeURIComponent(id)}`;

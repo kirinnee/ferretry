@@ -1,3 +1,4 @@
+import { isSecretFileName, isSecretFolderName, isSecretPath, type SecretPathBase } from '@ferretry/std';
 import { BINARY_SNIFF_BYTES, FsError } from './types.ts';
 
 /**
@@ -10,33 +11,6 @@ import { BINARY_SNIFF_BYTES, FsError } from './types.ts';
  * root pinner port; nothing here is a substitute for it.
  */
 
-/** Basenames and globs refused unconditionally, in content and in diff. */
-const DENY_PATTERNS: readonly RegExp[] = [
-  /^\.env$/i,
-  /^\.env\..*$/i,
-  /^secrets?\.ya?ml$/i,
-  /^secrets?\.enc\.ya?ml$/i,
-  /^secrets?\.json$/i,
-  /\.pem$/i,
-  /\.key$/i,
-  /^id_rsa/i,
-  /^id_ed25519/i,
-  /^id_ecdsa/i,
-  /^id_dsa/i,
-  /\.age$/i,
-  /credentials.*\.json$/i,
-  /\.kdbx$/i,
-  /^\.netrc$/i,
-  /^\.npmrc$/i,
-  /^\.pypirc$/i,
-  /^\.pgpass$/i,
-  /^\.htpasswd$/i,
-  /\.p12$/i,
-  /\.pfx$/i,
-  /\.jks$/i,
-  /\.keystore$/i,
-];
-
 /**
  * Directories refused wholesale, at any depth.
  *
@@ -44,6 +18,10 @@ const DENY_PATTERNS: readonly RegExp[] = [
  * `node_modules` is pure noise and hundred-thousand-entry listings. Matched case-insensitively
  * because a macOS checkout is case-preserving but case-INsensitive, so `.GIT/config` opens the same
  * file as `.git/config`.
+ *
+ * Which NAMES say "secret" — files (`.env`, `*.pem`, `id_*`, `auth.json`) and key-store folders
+ * (`.ssh`, `.gnupg`) — is not decided here: `secret-names.ts` in `@ferretry/std` is the one list this gate and
+ * the project folder explorer both read.
  */
 const DENY_DIRECTORIES: readonly string[] = ['.git', 'node_modules'];
 
@@ -99,22 +77,22 @@ export function normalizeRelativePath(input: string | undefined | null): string 
  * Every segment is checked, not just the leaf: `.git/config` and a directory named `foo.key` are both
  * refused, which is the safe direction to err in.
  */
-export function isDeniedPath(rel: string): boolean {
-  return deniedSegment(rel) !== undefined;
+export function isDeniedPath(rel: string, base?: SecretPathBase): boolean {
+  return deniedSegment(rel, base) !== undefined;
 }
 
 /**
  * The first segment of this path the denylist matches, or `undefined` — so a refusal can say WHICH
  * name it refused rather than only that it refused.
  */
-export function deniedSegment(rel: string): string | undefined {
+export function deniedSegment(rel: string, base?: SecretPathBase): string | undefined {
   if (rel === '') return undefined;
-  return rel
-    .split('/')
-    .find(
-      segment =>
-        DENY_DIRECTORIES.includes(segment.toLowerCase()) || DENY_PATTERNS.some(pattern => pattern.test(segment)),
-    );
+  const segments = rel.split('/');
+  const own = segments.find(segment => DENY_DIRECTORIES.includes(segment.toLowerCase()));
+  if (own !== undefined) return own;
+  // The shared predicate (`@ferretry/std`): the first segment at which the path, read from its start, is a secret.
+  // Prefixes, not the leaf, so a pair (`.docker/config.json`) or a private folder is named by the segment that completes it.
+  return segments.find((_segment, index) => isSecretPath(segments.slice(0, index + 1).join('/'), base));
 }
 
 /**
@@ -133,7 +111,12 @@ export function deniedSegment(rel: string): string | undefined {
  * by construction.
  */
 export function rootIsDenied(rootReal: string): boolean {
-  return isDeniedPath(rootReal.split('/').filter(Boolean).join('/'));
+  return rootReal
+    .split('/')
+    .some(
+      segment =>
+        DENY_DIRECTORIES.includes(segment.toLowerCase()) || isSecretFileName(segment) || isSecretFolderName(segment),
+    );
 }
 
 /** A NUL inside the sniff window means "do not try to render this as text". */

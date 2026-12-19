@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
 import { fixedClock, MemoryStateFolder, owner, testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -98,7 +99,7 @@ describe('conversation daemon half, through the kernel test host', () => {
   const boot = async () =>
     await testHost({
       plugins: [mailboxDaemon, daemon],
-      fakes: { ferrets, asks: {} },
+      fakes: { ferrets, asks: new StubAsksV2() },
       clock: fixedClock('2026-11-06T09:00:00Z'),
     });
 
@@ -137,7 +138,7 @@ describe('conversation daemon half, through the kernel test host', () => {
       plugins: [mailboxDaemon, daemon],
       fakes: {
         ferrets: { get: async () => undefined, resolve: async () => ({ kind: 'unknown' as const }) },
-        asks: {},
+        asks: new StubAsksV2(),
       },
       clock: fixedClock('2026-11-06T09:00:00Z'),
     });
@@ -191,7 +192,7 @@ describe('the merged half', () => {
           list: async () => [],
           resolve: async () => ({ kind: 'unknown' as const }),
         },
-        asks: { get: async () => undefined, open: async () => [] },
+        asks: new StubAsksV2(),
       },
       clock: fixedClock('2026-11-06T09:00:00Z'),
     });

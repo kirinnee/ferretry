@@ -1,12 +1,18 @@
 import {
+  type AdoptWorktreeRequest,
+  AdoptWorktreeRequestSchema,
   type CreateWorktreeRequest,
   CreateWorktreeRequestSchema,
   type CreatedWorktree,
   type RemovedWorktree,
+  type RepoWorktreeListResponse,
   type WorktreeListResponse,
   type WorktreeRemovalDecision,
   type WorktreeRemovalRequest,
   WorktreeRemovalRequestSchema,
+  type MoveProjectWorktreeRequest,
+  type MovedProjectWorktree,
+  MoveProjectWorktreeRequestSchema,
 } from '../../../../contract/index.ts';
 import {
   ApiError,
@@ -18,6 +24,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { parseBody } from '../../http/body.ts';
 import { WorktreeError, type WorktreeErrorCode } from '../../worktrees/index.ts';
+import { repoListScope, type ProjectListPaths, type RepoListScope } from './repo-list-gate.ts';
 
 type RouteContext = CallContext;
 
@@ -50,10 +57,19 @@ type RouteContext = CallContext;
 
 /** The whole surface, as the routes need it. The composition root supplies the real implementation. */
 export interface WorktreeSubsystem {
+  moveProject(request: MoveProjectWorktreeRequest): Promise<MovedProjectWorktree>;
+  adopt(request: AdoptWorktreeRequest): Promise<CreatedWorktree>;
   list(): Promise<WorktreeListResponse>;
   checkRemoval(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   remove(request: WorktreeRemovalRequest): Promise<RemovedWorktree>;
   create(request: CreateWorktreeRequest): Promise<CreatedWorktree>;
+  /** Every worktree of the repository whose git common directory this is, hand-made ones included. */
+  listRepo(commonDirectory: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse>;
+  /** The same list for the repository a REGISTERED project records, named by the project's id. */
+  listProjectRepo(project: string, commonDirectory?: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse>;
+  /** The folders of the registered projects; absent or unreadable means none, so a path-named listing asks `configure`. */
+  readonly projectRoots?: () => Promise<readonly string[]>;
+  readonly projectPaths?: ProjectListPaths;
 }
 
 /**
@@ -68,6 +84,7 @@ const STATUS: Readonly<Record<WorktreeErrorCode, number>> = {
   unknown_worktree: 404,
   no_managed_root: 409,
   unsafe_remove: 409,
+  unsafe_move: 409,
   branch_in_use: 409,
   destination_exists: 409,
   registry_damaged: 500,
@@ -75,6 +92,8 @@ const STATUS: Readonly<Record<WorktreeErrorCode, number>> = {
   not_git_repository: 422,
   invalid_branch: 422,
   invalid_session_id: 422,
+  invalid_group: 422,
+  invalid_common_directory: 422,
   invalid_ownership_token: 500,
   ambiguous_remote_branch: 422,
   unresolved_base: 422,
@@ -89,7 +108,7 @@ const STATUS: Readonly<Record<WorktreeErrorCode, number>> = {
  * into "refused" would leave the caller with a verdict and no way to learn what would have been
  * destroyed, and the check route they would then have to ask is the one they just asked.
  */
-function refuse(error: unknown): never {
+export function refuse(error: unknown): never {
   if (!(error instanceof WorktreeError)) throw error;
   throw new ApiError(STATUS[error.code], error.message, error.code);
 }
@@ -121,14 +140,53 @@ async function remove(worktrees: WorktreeSubsystem, context: RouteContext): Prom
   return jsonResponse(await worktrees.remove(request).catch(refuse));
 }
 
+/**
+ * The repository a listing is about. Like a checkout it travels as a query parameter: the path has slashes, and it is
+ * validated twice (the contract's shape check here, Git's proof that it is a common directory in the adapter).
+ */
+async function listRepo(worktrees: WorktreeSubsystem, context: RouteContext): Promise<ApiResponse> {
+  const commonDirectory = queryValue(context.request, 'commonDir')?.trim();
+  const project = queryValue(context.request, 'project')?.trim();
+  const moveProject = queryValue(context.request, 'moveProject')?.trim();
+  const scope = await repoListScope(
+    context,
+    worktrees.projectRoots,
+    worktrees.projectPaths,
+    queryValue(context.request, 'full') === '1',
+  );
+  if (moveProject !== undefined && moveProject !== '') {
+    if (project !== undefined || commonDirectory === undefined || commonDirectory === '')
+      throw new ApiError(
+        400,
+        'moveProject needs exactly one registered repository commonDir',
+        'invalid_common_directory',
+      );
+    return jsonResponse(await worktrees.listProjectRepo(moveProject, commonDirectory, scope).catch(refuse));
+  }
+  if (project !== undefined && project !== '') {
+    // A project is named by its id and its directory is the registry's, so a path beside it would be a second answer.
+    if (commonDirectory !== undefined && commonDirectory !== '')
+      throw new ApiError(400, 'name a project or a "commonDir", not both', 'invalid_common_directory');
+    return jsonResponse(await worktrees.listProjectRepo(project, undefined, scope).catch(refuse));
+  }
+  if (commonDirectory === undefined || commonDirectory === '') {
+    throw new ApiError(400, 'query parameter "commonDir" or "project" is required', 'invalid_common_directory');
+  }
+  await scope.require(commonDirectory);
+  return jsonResponse(await worktrees.listRepo(commonDirectory, scope).catch(refuse));
+}
+
 async function create(worktrees: WorktreeSubsystem, context: RouteContext): Promise<ApiResponse> {
   const request = await parseBody(context.request, CreateWorktreeRequestSchema);
   return jsonResponse(await worktrees.create(request).catch(refuse));
 }
 
-/** The four route keys, exactly as `manifest.ts` declares them (R-… rows of the parity table, paths unchanged). */
+/** The five route keys, exactly as `manifest.ts` declares them (R-… rows of the parity table, paths unchanged). */
 export const WORKTREE_ROUTE_KEYS = [
+  'POST /v1/worktrees/move',
+  'POST /v1/worktrees/adopt',
   'GET /v1/worktrees/removal',
+  'GET /v1/worktrees/repo',
   'POST /v1/worktrees/remove',
   'GET /v1/worktrees',
   'POST /v1/worktrees',
@@ -142,7 +200,14 @@ export type WorktreeRouteKey = (typeof WORKTREE_ROUTE_KEYS)[number];
  */
 export function worktreeRoutes(worktrees: WorktreeSubsystem): { readonly [K in WorktreeRouteKey]: RouteHandler } {
   return {
+    'POST /v1/worktrees/move': async context =>
+      jsonResponse(
+        await worktrees.moveProject(await parseBody(context.request, MoveProjectWorktreeRequestSchema)).catch(refuse),
+      ),
+    'POST /v1/worktrees/adopt': async context =>
+      jsonResponse(await worktrees.adopt(await parseBody(context.request, AdoptWorktreeRequestSchema)).catch(refuse)),
     'GET /v1/worktrees/removal': async context => await checkRemoval(worktrees, context),
+    'GET /v1/worktrees/repo': async context => await listRepo(worktrees, context),
     'POST /v1/worktrees/remove': async context => await remove(worktrees, context),
     'GET /v1/worktrees': async () => jsonResponse(await worktrees.list().catch(refuse)),
     'POST /v1/worktrees': async context => await create(worktrees, context),

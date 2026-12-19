@@ -1,14 +1,20 @@
 /**
  * Access's state files (§9.2), each a kernel `defineState` at `format: 1`. The record schemas are today's adapters'
  * (`daemon/src/adapters/{pairing,step-up,push,grants}/…`), copied field for field; every reader of an older shape is
- * gone (the bearer-token `devices.json`, the missing-`grants` default, the missing-capability fill, push `prefs`).
+ * gone (the bearer-token `devices.json`, the missing-`grants` default, push `prefs`); the one fill kept is a capability the file predates, read as OFF.
  * The kernel parses each file against its schema and reports a mismatch as damaged; no route returns a key.
  */
 import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { CapabilityGrantsSchema } from '@ferretry/core-gate/contract';
-import { DaemonIdSchema, PairedDeviceIdSchema, PairingDeviceNameSchema } from './pairing.ts';
+import { StoredCapabilityGrantsSchema } from '@ferretry/core-gate/contract';
+import {
+  DaemonIdSchema,
+  DeviceFormSchema,
+  DevicePlatformSchema,
+  PairedDeviceIdSchema,
+  PairingDeviceNameSchema,
+} from './pairing.ts';
 import { AppOriginSchema } from './step-up.ts';
 import { BrowserPushSubscriptionSchema, PushDeviceViewSchema, RegisterPushDeviceRequestSchema } from './push.ts';
 
@@ -19,19 +25,23 @@ const Base64Url = z.string().regex(/^[A-Za-z0-9_-]+$/u);
 /**
  * One device grant. The public key is the ONLY thing kept about the device: SPKI, base64url, Ed25519 (the daemon half
  * checks the key shape when it writes). `grants` is required and closed: a malformed one fails the document closed
- * (G141's kept half); a missing one is not filled in.
+ * (G141's kept half); a capability the file predates reads as OFF (`StoredCapabilityGrantsSchema`), so a new capability never strands an older record.
  */
 export const DeviceRecordSchema = z.strictObject({
   id: PairedDeviceIdSchema,
   daemonId: DaemonIdSchema,
   name: PairingDeviceNameSchema,
-  platform: z.literal('browser'),
+  platform: DevicePlatformSchema,
   createdAt: InstantSchema,
   lastSeenAt: InstantSchema,
   pairedOver: z.enum(['direct', 'relay']).optional(),
   /** The device's non-extractable signing key, public half (SPKI, base64url). Never on the wire. */
   publicKey: Base64Url.min(1).max(512),
-  grants: CapabilityGrantsSchema,
+  grants: StoredCapabilityGrantsSchema,
+  /** What the minter said this device is. Absent on a record from before it was kept: read as `laptop`. */
+  form: DeviceFormSchema.optional(),
+  /** Whether the machine asks this device to unlock with a passkey (owner ruling 2026-12-17). ABSENT READS AS ON: the safe reading of an older record. */
+  unlock: z.boolean().optional(),
   /** When `publicKey` last replaced an earlier one. Absent until a first rotation. */
   keyRotatedAt: InstantSchema.optional(),
 });
@@ -170,4 +180,24 @@ export const PairingRedirectsFile = defineState({
   format: 1,
   schema: z.instanceof(Uint8Array),
   mode: 0o600,
+});
+
+// ─── ask-buzzes.jsonl ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** One line per ask whose buzz went out: the moment's key, when, and which kind. Holds no endpoint, key or words. */
+export const AskBuzzRecordSchema = z.strictObject({
+  format: z.literal(1),
+  key: z.string().min(1),
+  at: InstantSchema,
+  kind: z.enum(['card-ask', 'notice']),
+});
+export type AskBuzzRecord = z.infer<typeof AskBuzzRecordSchema>;
+
+/** The ask-buzz ledger: what keeps an ask from buzzing the phone twice, across a restart too. */
+export const AskBuzzesFile = defineState({
+  name: 'ask-buzzes',
+  path: 'ask-buzzes.jsonl',
+  store: 'jsonl',
+  format: 1,
+  schema: AskBuzzRecordSchema,
 });

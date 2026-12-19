@@ -1,0 +1,30 @@
+2026-12-09T04:19:39.861Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/4c895c79-3807-4eb0-98ba-f8407f5293e8/scratchpad/full
+2026-12-09T04:19:39.862Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 18.6)
+2026-12-09T04:19:57.174Z [clean] warm return N=1 run 1: held chat 842 ms, 1/1 new shown at 1145 ms, 82262 B delivered by then, 97064 B when quiet
+2026-12-09T04:20:08.046Z [clean] warm return N=1 run 2: held chat 852 ms, 1/1 new shown at 1241 ms, 82329 B delivered by then, 97131 B when quiet
+2026-12-09T04:20:18.593Z [clean] warm return N=1 run 3: held chat 831 ms, 1/1 new shown at 986 ms, 76988 B delivered by then, 91248 B when quiet
+2026-12-09T04:20:53.298Z [clean] warm return N=5 run 1: held chat 817 ms, 5/5 new shown at 1249 ms, 84625 B delivered by then, 97797 B when quiet
+2026-12-09T04:21:04.368Z [clean] warm return N=5 run 2: held chat 859 ms, 5/5 new shown at 1235 ms, 84625 B delivered by then, 97797 B when quiet
+2026-12-09T04:21:15.009Z [clean] warm return N=5 run 3: held chat 859 ms, 5/5 new shown at 1472 ms, 94550 B delivered by then, 97704 B when quiet
+2026-12-09T04:21:15.015Z [clean] warmReturn took 89 s
+2026-12-09T04:21:15.128Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 2 TCP sockets owned, 0 with a non-loopback peer
+2026-12-09T04:21:15.132Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 17.5)
+2026-12-09T04:22:19.820Z [A] warm return N=1 run 1: held chat 1389 ms, 1/1 new shown at 12864 ms, 74575 B delivered by then, 79200 B when quiet
+2026-12-09T04:22:39.816Z [A] warm return N=1 run 2: held chat 1064 ms, 1/1 new shown at 9335 ms, 70991 B delivered by then, 96766 B when quiet
+2026-12-09T04:23:02.689Z [A] warm return N=1 run 3: held chat 1206 ms, 1/1 new shown at 13690 ms, 71304 B delivered by then, 74798 B when quiet
+2026-12-09T04:23:28.240Z [A] warm return N=5 run 1: held chat 1058 ms, 5/5 new shown at 15797 ms, 76094 B delivered by then, 88891 B when quiet
+2026-12-09T04:23:46.815Z [A] warm return N=5 run 2: held chat 1051 ms, 5/5 new shown at 7814 ms, 73856 B delivered by then, 99736 B when quiet
+2026-12-09T04:24:07.220Z [A] warm return N=5 run 3: held chat 1094 ms, 5/5 new shown at 11031 ms, 74708 B delivered by then, 84454 B when quiet
+2026-12-09T04:24:07.226Z [A] warmReturn took 131 s
+2026-12-09T04:24:07.331Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 8 TCP sockets owned, 0 with a non-loopback peer
+2026-12-09T04:24:07.337Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 15.9)
+2026-12-09T04:36:09.286Z [B] warm return N=1 run 1: held chat 1110 ms, 0/1 new shown, 0 B delivered by then, 0 B when quiet
+2026-12-09T04:48:07.658Z [B] warm return N=1 run 2: held chat 1279 ms, 0/1 new shown, 0 B delivered by then, 0 B when quiet
+2026-12-09T05:00:06.434Z [B] warm return N=1 run 3: held chat 1122 ms, 0/1 new shown, 0 B delivered by then, 0 B when quiet
+2026-12-09T05:12:05.038Z [B] warm return N=5 run 1: held chat 1117 ms, 0/5 new shown, 0 B delivered by then, 0 B when quiet
+2026-12-09T05:24:03.767Z [B] warm return N=5 run 2: held chat 1306 ms, 0/5 new shown, 0 B delivered by then, 0 B when quiet
+2026-12-09T05:36:02.228Z [B] warm return N=5 run 3: held chat 1159 ms, 0/5 new shown, 0 B delivered by then, 0 B when quiet
+2026-12-09T05:36:02.235Z [B] warmReturn took 4311 s
+2026-12-09T05:36:02.351Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 4 TCP sockets owned, 0 with a non-loopback peer
+2026-12-09T05:36:02.354Z done
+2026-12-09T05:36:02.355Z peak RSS of the rig process (the sandbox daemon is in it): 1556 MB

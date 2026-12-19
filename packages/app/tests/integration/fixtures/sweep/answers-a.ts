@@ -202,22 +202,23 @@ const copyRules = {
 
 const gitAccounts = [
   {
-    id: 'gha_1000001',
+    id: 'github-1000001',
     provider: 'github',
-    githubId: 1000001,
+    host: 'github.com',
+    hostUserId: '1000001',
     login: 'workshop-user',
     name: 'Workshop User',
     scopes: ['repo', 'read:org'],
     keys: {
-      ssh: { githubKeyId: '555001', title: 'workshop-host (ferretry)', source: 'generated' },
       signing: { title: 'workshop-host signing', source: 'generated' },
     },
     createdAt: AT,
   },
   {
-    id: 'gha_1000002',
+    id: 'github-1000002',
     provider: 'github',
-    githubId: 1000002,
+    host: 'github.com',
+    hostUserId: '1000002',
     login: 'workshop-work',
     scopes: ['repo'],
     keys: {},
@@ -266,6 +267,8 @@ export const answer = (request: TransportRequest): TransportAnswer | undefined =
       return json({ stages: [] });
     case '/v1/git-accounts':
       return json(gitAccounts);
+    case '/v1/git-accounts/project-keys':
+      return json({ keys: [], pending: [], problems: [] });
     case '/v1/carriers':
       return json(carriers);
     case '/v1/tunnel':

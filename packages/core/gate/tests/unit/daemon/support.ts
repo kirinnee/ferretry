@@ -18,6 +18,7 @@ import {
   cap,
   DEFAULT_GATE_CONFIG,
   FULL_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   type GateConfig,
   type WardenRemedyAuthorizer,
 } from '../../../contract/index.ts';
@@ -54,12 +55,24 @@ export interface RequestOptions {
   readonly headers?: Readonly<Record<string, string>>;
   readonly device?: string;
   readonly member?: string;
+  /**
+   * The page-lifetime id the kernel stamps beside the transcript-keyed `session`. Absent, the principal carries none
+   * (the old fixture shape, where `session` alone named the page); set, the two differ, as in a real session.
+   */
+  readonly appSession?: string;
   readonly clientAddress?: string;
+  /**
+   * The carrying session's end, shared by EVERY request of that session (the kernel's `CarriedRequests`). The request's
+   * own `signal` is that session signal joined with its own settle, as in production: ending the request
+   * (`settle()`) does not end the session, and the session staying open does not keep the request alive.
+   */
+  readonly session?: AbortSignal;
 }
 
 /** A call; reading its body throws, so a test proves a refusal came before the body was read. */
-export function request(options: RequestOptions = {}): ApiRequest & { bodyRead: () => boolean } {
+export function request(options: RequestOptions = {}): ApiRequest & { bodyRead: () => boolean; settle: () => void } {
   let read = false;
+  const own = new AbortController();
   const headers = new Map<string, string>(Object.entries(options.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
   if (options.bearer !== undefined) headers.set('authorization', `Bearer ${options.bearer}`);
   const who = options.device ?? options.member;
@@ -71,6 +84,7 @@ export function request(options: RequestOptions = {}): ApiRequest & { bodyRead: 
           holder: who as HolderId,
           session: `s-${who}` as SessionId,
           leaseUntil: addDuration(T0, minutes(15)),
+          ...(options.appSession === undefined ? {} : { appSession: options.appSession }),
         };
   return {
     method: options.method ?? 'GET',
@@ -80,11 +94,13 @@ export function request(options: RequestOptions = {}): ApiRequest & { bodyRead: 
     arrival: options.arrival ?? (principal === undefined ? local() : carried()),
     ...(principal === undefined ? {} : { principal }),
     ...(options.clientAddress === undefined ? {} : { clientAddress: options.clientAddress }),
+    signal: options.session === undefined ? own.signal : AbortSignal.any([options.session, own.signal]),
     text: async () => {
       read = true;
       throw new Error('a refusal must come before the body is read');
     },
     bodyRead: () => read,
+    settle: () => own.abort(),
   };
 }
 
@@ -121,11 +137,17 @@ export interface World {
   devicesOff: boolean;
   /** No `step-up:device` provider (Access off), or one that throws. */
   stepUpsOff: boolean | 'throwing';
+  /** Devices whose own unlock setting is OFF (a phone, owner ruling 2026-12-17); every other device is asked. */
+  readonly unlockOff: Set<string>;
   /** Enrols a device, unlocked for an hour unless told otherwise. */
   enrol(id: string, grants?: CapabilityGrants, unlocked?: boolean): void;
+  /** Registers a worker machine: no grants, never unlocked (it holds no passkey), `platform: 'worker'`. */
+  enrolWorker(id: string): void;
 }
 
-export function world(initial: Partial<Pick<World, 'policy'>> = {}): World {
+export function world(
+  initial: Partial<Pick<World, 'policy'>> & { readonly skipsPasskey?: boolean; readonly auditFails?: boolean } = {},
+): World {
   const devices = new FakeDeviceProvider();
   const members = new FakeDeviceProvider();
   const ferrets = new FakeFerretBearers();
@@ -144,14 +166,19 @@ export function world(initial: Partial<Pick<World, 'policy'>> = {}): World {
     devicesOff: false,
     stepUpsOff: false,
     stepUps: undefined as never,
+    unlockOff: new Set<string>(),
     gate: undefined as never,
     enrol(id, grants = FULL_DEVICE_GRANTS, unlocked = true) {
       devices.enrol(holder(id), grants, unlocked ? addDuration(state.now, minutes(60)) : undefined);
+    },
+    enrolWorker(id) {
+      devices.enrol(holder(id), NO_DEVICE_GRANTS, undefined, 'worker');
     },
   };
   const stepUps = new FakeStepUpWitness({
     nowMs: () => epochMs(state.now),
     settings: () => state.policy?.security,
+    unlockOn: deviceId => !state.unlockOff.has(deviceId),
     unlockedUntil: deviceId => {
       const standing = devices.standing(holder(deviceId));
       return typeof standing === 'object' && standing.unlockedUntil !== undefined
@@ -171,10 +198,13 @@ export function world(initial: Partial<Pick<World, 'policy'>> = {}): World {
     stepUps: new FailClosedStepUps(() => {
       if (state.stepUpsOff === 'throwing') throw new Error('the step-up provider failed');
       return state.stepUpsOff ? undefined : stepUps;
-    }),
+    }, initial.skipsPasskey === true),
     now: () => state.now,
     refused: draft => audits.push(draft),
-    recorded: draft => recorded.push(draft),
+    recorded: draft => {
+      if (initial.auditFails === true) throw new Error('the audit log could not be written');
+      recorded.push(draft);
+    },
     clientName: 'fy',
   });
   Object.assign(state, { gate, stepUps });

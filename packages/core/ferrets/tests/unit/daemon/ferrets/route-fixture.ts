@@ -1,4 +1,4 @@
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -7,6 +7,9 @@ import { definePlugin } from '@ferretry/kernel/manifest';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import {
+  CONVERSATION_STAGE_KEY,
+  ConversationStage,
+  type ConversationStageSource,
   FerretFiles,
   FerretsPort,
   type FerretId,
@@ -53,15 +56,17 @@ export const record = (id: string, parent?: string, folder = `/work/${id}`): Fer
 const harnessPlugin = (harness: FakeHarness) =>
   implementDaemon(
     definePlugin({
-      id: 'claude-code',
-      title: 'Claude Code (fake)',
+      // The plugin's id IS its harness key (`claude-code`, `codex`): the only two takers `harnesses` names.
+      id: harness.key,
+      title: `${harness.key} (fake)`,
       version: '5.0.0',
       api: 5,
       core: false,
       kinds: [],
-      hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
+      hooks: { takes: [{ hook: Harnesses, key: harness.key }] },
     }),
-    { build: () => ({ hooks: { 'harnesses:claude-code': harness } }) },
+    // Each plugin id takes only its own key; the type names both, so the one it does not take is absent by construction.
+    { build: () => ({ hooks: { [`harnesses:${harness.key}`]: harness } as never }) },
   );
 const runnerPlugin = (runner: FakeRunner) =>
   implementDaemon(
@@ -93,6 +98,21 @@ export const fakeAttachmentsOwner = (source: OpeningAttachmentsSource, id = 'con
       hooks: { takes: [{ hook: OpeningAttachments, key: OPENING_ATTACHMENTS_KEY }] },
     }),
     { build: () => ({ hooks: { 'opening.attachments:opening': source } }) },
+  );
+
+/** A stand-in for Conversation on `conversation.stage` (a security-path provide hook): the one provider, under its one key. */
+export const fakeStageOwner = (source: ConversationStageSource, id = 'conversation') =>
+  implementDaemon(
+    definePlugin({
+      id,
+      title: 'Conversation index (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: ConversationStage, key: CONVERSATION_STAGE_KEY }] },
+    }),
+    { build: () => ({ hooks: { 'conversation.stage:conversation': source } }) },
   );
 
 /**
@@ -170,6 +190,8 @@ export async function host(
     readonly stateHome?: string;
     /** Text the stand-in redaction masks (same-width `*`). */
     readonly secrets?: readonly string[];
+    /** A whole redaction in place of the stand-in (a test of what door a caller asks of the scope). */
+    readonly redaction?: Parameters<typeof testHost>[0]['redaction'];
   } = {},
 ): Promise<TestHost> {
   const plugins = [
@@ -182,7 +204,7 @@ export async function host(
     everyDirectory: true,
     plugins,
     gate: new StandInAdmission(extra.standing ?? standingFor),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     ...(extra.config === undefined ? {} : { config: extra.config }),
     ...(extra.pinner === undefined ? {} : { pinner: extra.pinner }),
     ...(extra.spawn === undefined ? {} : { spawn: extra.spawn }),
@@ -191,6 +213,7 @@ export async function host(
     ...(extra.stateHomeHolding === undefined ? {} : { stateHomeHolding: extra.stateHomeHolding }),
     ...(extra.stateHome === undefined ? {} : { stateHome: extra.stateHome }),
     ...(extra.secrets === undefined ? {} : { secrets: extra.secrets }),
+    ...(extra.redaction === undefined ? {} : { redaction: extra.redaction }),
   });
   if (records.length === 0) return first;
   for (const each of records) first.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);

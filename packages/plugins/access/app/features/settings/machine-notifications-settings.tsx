@@ -4,8 +4,9 @@
  * service-worker enrolment, the device memory) comes from `lib/push-host.ts`.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { daemonOfClient, SettingGroup } from '@ferretry/app';
+import { daemonOfClient, SettingGroup, useBanner } from '@ferretry/app';
 import { type ReactNode, useMemo } from 'react';
+import { machinesOffEverywhere } from '../../lib/machine-notifications.ts';
 import { type MachineNotification, useMachineNotification } from '../../hooks/use-machine-notification.ts';
 import { type MachineSource, useMachinesNotifications } from '../../hooks/use-machines-notifications.ts';
 import { clientPushService } from '../../lib/push-client-service.ts';
@@ -115,18 +116,38 @@ export function MachinesNotificationsSettings({ sources, host }: MachinesNotific
   );
 }
 
+/**
+ * The banner, once it has its turn: it asks the banner queue (`@ferretry/app`) and draws only while it is the one banner
+ * showing on this machine. Its X puts it away on this device, so the next banner waits no longer.
+ */
+function OffBannerWhenItsTurn({
+  daemon,
+  notification,
+}: {
+  readonly daemon: string;
+  readonly notification: MachineNotification;
+}) {
+  const { turn, dismiss } = useBanner(daemon, 'notifications', machinesOffEverywhere(notification.rows).length > 0);
+  if (!turn) return null;
+  return (
+    <NotificationsOffBanner
+      rows={notification.rows}
+      canEnrol={notification.canEnrol}
+      busy={notification.busy}
+      onEnable={notification.enable}
+      onDismiss={dismiss}
+    />
+  );
+}
+
 /** `daemon.status` › notifications-off: one line when this machine has no device enrolled anywhere. */
 export function NotificationsOffPanel(props: MachineNotificationsProps) {
+  const daemon = daemonOfClient(props.client);
   return (
     <ForMachine {...props}>
-      {notification => (
-        <NotificationsOffBanner
-          rows={notification.rows}
-          canEnrol={notification.canEnrol}
-          busy={notification.busy}
-          onEnable={notification.enable}
-        />
-      )}
+      {notification =>
+        daemon === undefined ? null : <OffBannerWhenItsTurn daemon={daemon} notification={notification} />
+      }
     </ForMachine>
   );
 }

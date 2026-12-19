@@ -1,14 +1,12 @@
 /**
- * THE SPLIT CHANGED NO PIXEL. Before `styles/themes.css` was split into styles, palettes and a mode, each of the eleven
- * families was ONE block per mode and a theme was `data-theme="<family>-<mode>"`. The captured resolution of every custom
- * property under that arrangement (`fixtures/theme-parity-snapshot.json`, taken from `themes.css` at 536f48bc9f, in
- * Chromium, at 1280 and at 390 wide) is the reference. Each old family is now `style = the same name` (the five real
- * styles) or `style = its suggested style` (the six compact ones) + `palette = the family`; this suite resolves the new
- * stylesheet in the real engine and requires:
+ * THE SPLIT CHANGED NO PIXEL. Before `styles/themes.css` was split into styles, palettes and a mode, each family was ONE
+ * block per mode and a theme was `data-theme="<family>-<mode>"`. The captured resolution of every custom property under
+ * that arrangement (`fixtures/theme-parity-snapshot.json`, taken from `themes.css` at 536f48bc9f, in Chromium, at 1280 and
+ * at 390 wide) is the reference. r11 T1 retired the rows of the families that no longer exist (the six compact palettes
+ * and the `contrast` style, now a palette) and keeps the four that do: Studio, Mission, Neo and Geist, each now
+ * `style = the same name` + `palette = the family`; this suite resolves the new stylesheet in the real engine and requires:
  *
- *  - the five real styles × their own palette × both modes × both widths: EVERY token identical;
- *  - the six compact palettes × both modes: EVERY colour token identical (their structure was folded into pairings, on
- *    purpose, so only their colours are held to the capture);
+ *  - those styles × their own palette × both modes × both widths: EVERY token identical;
  *  - the three shadow tokens, the panel texture and Mission Control's ruled page field (`--body-wash`), which are now
  *    assembled from a style's geometry and a palette's colours, drawn identically (compared as the browser serialises
  *    them, ignoring a fully transparent layer).
@@ -18,8 +16,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { sharedChromium } from '../support/browser/index.ts';
-import { readStyleFile, readThemeCss } from '../../src/testing/theme-css.ts';
-import { PALETTES, STYLE_IDS } from '../../src/theme/catalog.ts';
+import { readPaletteCss, readStyleFile, readThemeCss } from '../../src/testing/theme-css.ts';
+import { STYLE_IDS } from '../../src/theme/catalog.ts';
 
 setDefaultTimeout(60_000);
 
@@ -31,7 +29,6 @@ const snapshot = JSON.parse(
 const ASSEMBLED = ['--shadow-sm', '--shadow-md', '--shadow-lg'] as const;
 const TEXTURE = '--panel-texture';
 const FIELD = '--body-wash';
-const suggested = new Map(PALETTES.map(palette => [palette.id as string, palette.suggestedStyle as string]));
 
 /** A fully transparent shadow layer draws nothing; the new styles carry some where the old blocks had fewer layers. */
 const drawn = (value: string): string =>
@@ -59,7 +56,7 @@ const resolved = async (page: Page, family: string, mode: string, width: number,
       for (const name of tokens as readonly string[]) out[name] = computed.getPropertyValue(name).trim();
       return out;
     },
-    [suggested.get(family) ?? family, family, mode, names] as const,
+    [family, family, mode, names] as const,
   );
 };
 
@@ -102,30 +99,6 @@ const drawnNow = async (page: Page) =>
   });
 
 let page: Page;
-const palettePart = (names: readonly string[]) => {
-  const own = new Set(
-    [
-      ...readStyleFile('tokens/base-palette.css')
-        .replace(/\/\*[\s\S]*?\*\//gu, '')
-        .matchAll(/(--[\w-]+)\s*:/gu),
-    ].map(match => match[1] as string),
-  );
-  for (const added of [
-    '--shadow-sm-1',
-    '--shadow-sm-2',
-    '--shadow-sm-3',
-    '--shadow-md-1',
-    '--shadow-md-2',
-    '--shadow-md-3',
-    '--shadow-lg-1',
-    '--shadow-lg-2',
-    '--shadow-lg-3',
-    '--texture-ink',
-  ])
-    own.delete(added);
-  return names.filter(name => own.has(name));
-};
-
 beforeAll(async () => {
   const browser = await sharedChromium();
   const context = await browser.newContext();
@@ -134,6 +107,23 @@ beforeAll(async () => {
     `<!doctype html><html><head><style>${readThemeCss()}</style></head><body><div id="probe"></div></body></html>`,
   );
 }, 120_000);
+
+/** Styles whose kit (r11 T5-T12) deliberately dropped the old gradient field and panel texture; each unit adds its own styles. */
+const NO_GRADIENT_FIELD: ReadonlySet<string> = new Set(['mission', 'hud', 'lucid', 'retro', 'pixel']);
+
+/** Styles whose kit (r11 T7, T11) moved the focus ring INSIDE the control: `--focus-offset` is no longer the captured outward 0 or 2px. */
+const RING_INSIDE: ReadonlySet<string> = new Set(['neo', 'lucid', 'briefing']);
+
+/**
+ * The round-safe rule (3e8802cc6b, docs/standards/theme) moved three captured tokens ON PURPOSE: a padding is never less than half
+ * its own corner radius, so the old length L is now max(L, calc(R * 0.5)); and "fully round" is the 22px cap, not 9999px.
+ * Each is still held to the capture: the old value must be the floor of the new one.
+ */
+const roundSafeEquivalent = (name: string, was: string, now: string): boolean => {
+  if (name === '--radius-pill') return was === '9999px' && now === '22px';
+  if (name !== '--pad-control-x' && name !== '--pad-panel') return false;
+  return now.startsWith('max(' + was + ', calc(') && /^max\([^,]+, calc\([0-9.]+px \* 0\.5\)\)$/u.test(now);
+};
 
 describe('every old family-mode resolves to the same tokens on the three axes', () => {
   for (const [key, was] of Object.entries(snapshot)) {
@@ -150,12 +140,14 @@ describe('every old family-mode resolves to the same tokens on the three axes', 
           !(ASSEMBLED as readonly string[]).includes(name) &&
           name !== TEXTURE &&
           name !== FIELD &&
-          name !== '--shadow-ink',
+          name !== '--shadow-ink' &&
+          !(RING_INSIDE.has(family) && name === '--focus-offset'),
       );
       const different = compared
-        .filter(name => now[name] !== was[name])
+        .filter(name => now[name] !== was[name] && !roundSafeEquivalent(name, was[name] ?? '', now[name] ?? ''))
         .map(name => `${name}: ${was[name]} → ${now[name]}`);
       expect(different).toEqual([]);
+      if (RING_INSIDE.has(family)) expect(now['--focus-offset']).toMatch(/^calc\(-1 \* /u);
       if (!real) return;
       const [before, after] = [
         await drawnOld(
@@ -167,17 +159,17 @@ describe('every old family-mode resolves to the same tokens on the three axes', 
         await drawnNow(page),
       ];
       for (const name of ASSEMBLED) expect(drawn(after[name] ?? '')).toBe(drawn(before[name] ?? ''));
+      if (NO_GRADIENT_FIELD.has(family)) {
+        // The owner's theme line (turn 4247, item 12): no gradient on any background. The style's kit (r11 T5-T12) replaced the
+        // old gradient wash and panel texture with the style contract's pattern tile, so both draw nothing now.
+        expect(after['--panel-texture']).toBe('none');
+        expect(after[FIELD]).toBe('none');
+        return;
+      }
       expect(drawn(after['--panel-texture'] ?? '')).toBe(drawn(before['--panel-texture'] ?? ''));
       expect(drawn(after[FIELD] ?? '')).toBe(drawn(before[FIELD] ?? ''));
     });
   }
-
-  it('the colour part of the capture is a real subset of the palette tokens', () => {
-    // The assembled tokens (`--body-wash`, built from a style's geometry and a palette's inks) are not palette tokens.
-    const sample = Object.keys(snapshot['1280:ma-dark'] ?? {}).filter(name => name !== FIELD);
-    expect(sample.length).toBeGreaterThan(60);
-    expect(palettePart(sample)).toEqual(sample);
-  });
 });
 
 describe('the ruled page field is the Mission style’s geometry and a palette’s inks', () => {
@@ -189,34 +181,39 @@ describe('the ruled page field is the Mission style’s geometry and a palette�
         root.setAttribute('data-palette', paletteId as string);
         root.setAttribute('data-mode', tone as string);
         const probe = document.getElementById('probe') as HTMLElement;
-        probe.style.backgroundImage = 'var(--body-wash)';
+        // r11 T6: the ruled field is the style contract's own pattern tile (`--bg-pattern`), not a wash; the tile's size is
+        // `--bg-pattern-size`. Read both: the image, then the size after it.
+        probe.style.backgroundImage = 'var(--bg-pattern)';
         const image = getComputedStyle(probe).backgroundImage;
         probe.style.backgroundImage = '';
-        return image;
+        const size = getComputedStyle(root).getPropertyValue('--bg-pattern-size').trim();
+        return image === 'none' ? image : `${image} @${size}`;
       },
       [style, palette, mode] as const,
     );
 
   it('keeps no geometry in the palette file', () => {
-    expect(readStyleFile('palette/mission.css').replace(/\/\*[\s\S]*?\*\//gu, '')).not.toMatch(
-      /gradient|\b(?:32|96)px\b/u,
-    );
+    expect(readPaletteCss('mission').replace(/\/\*[\s\S]*?\*\//gu, '')).not.toMatch(/gradient|\b(?:32|96)px\b/u);
   });
 
-  it('Mission style on another palette draws the grid at 96px and 32px, in that palette’s inks', async () => {
-    const wash = await field('mission', 'studio');
-    expect(wash).toContain('repeating-linear-gradient');
-    expect(wash).not.toContain('rgba(11, 82, 95');
+  it('Mission style on another palette draws the grid tile at 32px, in that palette’s inks', async () => {
+    const grid = await field('mission', 'studio');
+    expect(grid).toContain('conic-gradient');
+    expect(grid).toEndWith('@32px');
+    // Mission's own ink is rgba(11, 82, 95, 0.075); Studio's is another colour entirely.
+    expect(grid).not.toBe(await field('mission', 'mission'));
   });
 
   it('Mission palette under another style draws no grid at all', async () => {
-    for (const style of ['studio', 'neo', 'geist', 'contrast']) expect(await field(style, 'mission')).toBe('none');
+    // (Geist draws its own grid tile since r11 T5 and Neo its own dot tile since r11 T7, so the styles read here are the ones whose field is still none.)
+    for (const style of ['studio', 'raw']) expect(await field(style, 'mission')).toBe('none');
   });
 
   it('the swapped pair and the original pair differ only in the inks', async () => {
     const swapped = await field('mission', 'studio');
     const own = await field('mission', 'mission');
-    expect(own.replace(/rgba?\([^)]*\)/gu, 'C')).toBe(swapped.replace(/rgba?\([^)]*\)/gu, 'C'));
+    const inks = /(?:rgba?|color)\([^)]*\)/gu;
+    expect(own.replace(inks, 'C')).toBe(swapped.replace(inks, 'C'));
   });
 });
 
@@ -248,7 +245,7 @@ describe('the shell page heading takes its weight from the style, and only Brief
       expect(await headingWeight(style)).toBe('400');
     });
 
-  it('Briefing draws it in its display weight (600), not the 400 that falls to the 300 face', async () => {
+  it("Briefing draws it in its display weight (600, Poppins as the owner's reference does)", async () => {
     expect(await headingWeight('briefing')).toBe('600');
   });
 

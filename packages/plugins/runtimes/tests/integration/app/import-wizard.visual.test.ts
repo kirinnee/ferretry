@@ -19,7 +19,7 @@ const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_IMPORT_WIZARD_SHOTS_DIR ?? '';
 
 const VIEWPORTS = [
-  { name: '1280', width: 1_280, height: 800, phone: false },
+  { name: '1440', width: 1_440, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 
@@ -146,7 +146,7 @@ const CASES: readonly Case[] = [
       'MCP server',
       'Claude settings',
       'This login’s environment',
-      'kept in the Vault: agents use them, and nothing can fetch a value back out of the Vault',
+      'Secrets go to the Vault.',
       'Not imported: Ferretry doesn’t use hooks',
       'Stay in each project; agents read them there',
       'already read automatically, one way. Nothing to import.',
@@ -165,7 +165,7 @@ const CASES: readonly Case[] = [
   {
     name: 'secret-env',
     view: 'secrets',
-    expectText: ['ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'kept in the Vault', 'in its own environment'],
+    expectText: ['ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'kept in the Vault', 'Secrets go to the Vault.'],
   },
   {
     name: 'hooks-present',
@@ -176,7 +176,7 @@ const CASES: readonly Case[] = [
   {
     name: 'retry-same-runtime',
     view: 'retry',
-    expectText: ['A runtime named claude-default already uses this setup, so no second one is added.'],
+    expectText: ['A runtime already uses this setup, so no second one is added.'],
     expectNo: ['Runtime name'],
   },
   {
@@ -199,6 +199,30 @@ const CASES: readonly Case[] = [
     ],
   },
   {
+    // E3 item 4: the import never answered, the page stopped waiting, asked the machine ONCE, and shows what landed.
+    name: 'partial-after-timeout',
+    view: 'timeout',
+    prepare: async tab => {
+      await tab.locator('[data-change-submit]').click();
+      await tab.waitForSelector('[data-import-partial]', { timeout: 15_000 });
+      await tab.waitForSelector('[data-change-refusal]');
+    },
+    expectText: [
+      'Part of the Claude Code import is on this machine',
+      'Brought in',
+      'secret-store key ANTHROPIC_API_KEY',
+      'login claude-default',
+      'claude-code/settings/default.yaml',
+      'Not brought in',
+      'skills/review.yaml',
+      'the runtimes and fleet files',
+      'variables of login claude-default',
+      'Part of it did land on this machine',
+      'Press Try again to bring in the rest',
+    ],
+    expectNo: ['is set up'],
+  },
+  {
     name: 'done',
     view: 'claude',
     prepare: async tab => {
@@ -206,11 +230,7 @@ const CASES: readonly Case[] = [
       await tab.locator('[data-change-submit]').click();
       await tab.waitForSelector('[data-import-answer]');
     },
-    expectText: [
-      'Claude Code is set up',
-      'Written by the parts that own them',
-      'Not written: skills/release-notes.yaml',
-    ],
+    expectText: ['Claude Code is set up', 'Saved: your MCP servers', 'Not written: your Claude settings'],
   },
 ];
 

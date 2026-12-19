@@ -171,3 +171,18 @@ describe('ProbeCache', () => {
     should(port.calls).have.length(2);
   });
 });
+
+describe('the probe cache bound', () => {
+  it('keeps at most 256 answers and asks again for the least recently used one', async () => {
+    const port = new FakeProbe({ ok: true, ms: 1 });
+    const cache = new ProbeCache(port, () => 0);
+    const request = (i: number): PackProbeRequest => ({ ...REQUEST, model: `m${i}` });
+    for (let i = 0; i < 256; i++) await cache.probe(request(i), 1_000_000);
+    await cache.probe(request(0), 1_000_000); // m0 is kept: now the newest
+    await cache.probe(request(256), 1_000_000); // the 257th answer evicts m1, the oldest
+    port.calls.length = 0;
+    await cache.probe(request(0), 1_000_000);
+    await cache.probe(request(1), 1_000_000);
+    should(port.calls.map(call => call.model)).deepEqual(['m1']);
+  });
+});

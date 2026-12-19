@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok } from '@ferretry/std';
-import { type LaunchPart, PERSON_ORIGIN } from '../../../../contract/index.ts';
+import { type Harness, type LaunchPart, PERSON_ORIGIN } from '../../../../contract/index.ts';
 import {
   emptyChildEnvironment,
   FakeHarness,
@@ -12,6 +12,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A ferret launch carries the environment of its login. The service asks the login-env port for it, merges it into the
@@ -21,15 +22,26 @@ import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 
 type Env = Readonly<Record<string, string>>;
 
+const SUBSCRIPTION_SENTENCE =
+  'OpenCode refuses Anthropic subscription credentials; choose an API key or endpoint login';
+
 function fixture(options: {
   readonly loginEnv?: FerretsPorts['loginEnv'];
   readonly loginLaunchEnv?: FerretsPorts['loginLaunchEnv'];
   readonly parts?: readonly LaunchPart[];
   readonly unknownSecrets?: readonly string[];
+  readonly harness?: string;
+  readonly subscriptionRefused?: boolean;
 }) {
   const registry = new FerretRegistry([]);
   const tokens = new FerretTokenDirectory();
-  const harness = new FakeHarness('claude-code');
+  const key = options.harness ?? 'claude-code';
+  // OpenCode's two launch rules are what its harness declares; no other harness declares them.
+  const harness: FakeHarness =
+    key === 'opencode'
+      ? Object.assign(new FakeHarness(key), { stagesRelaunch: true, subscriptionRefusal: SUBSCRIPTION_SENTENCE })
+      : new FakeHarness(key);
+  const runner = new FakeRunner();
   const asked: Env[] = [];
   let next = 0;
   const ports: FerretsPorts = {
@@ -43,9 +55,9 @@ function fixture(options: {
     },
     save: async () => {},
     saveTokens: async () => {},
-    harness: key => (key === 'claude-code' ? harness : undefined),
-    harnessKeys: () => ['claude-code'],
-    runner: () => new FakeRunner(),
+    harness: key => (key === harness.key ? harness : undefined),
+    harnessKeys: () => [harness.key],
+    runner: () => runner,
     decide: async () => ({ allow: true }),
     launchParts: () => [{ parts: async () => options.parts ?? [] }],
     sitrepSources: () => [],
@@ -55,15 +67,18 @@ function fixture(options: {
     ...(options.loginEnv === undefined ? {} : { loginEnv: options.loginEnv }),
     ...(options.loginLaunchEnv === undefined ? {} : { loginLaunchEnv: options.loginLaunchEnv }),
     vault: {
-      childEnvironment: async (_ferret, env) => {
+      childEnvironment: async (_ferret, env, refuseSubscription) => {
+        // Told to refuse a subscription exactly when the harness declares its refusal sentence.
+        expect(refuseSubscription).toBe((harness as Harness).subscriptionRefusal !== undefined);
         asked.push({ ...env });
+        if (options.subscriptionRefused) return err({ unknown: [], code: 'subscription_login' });
         const unknown = options.unknownSecrets ?? [];
         return unknown.length > 0 ? err({ unknown: [...unknown] }) : ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
-  return { asked, harness, service: new FerretsService(registry, tokens, ports) };
+  return { asked, harness, runner, ports, service: new FerretsService(registry, tokens, ports) };
 }
 
 const env =
@@ -72,6 +87,115 @@ const env =
     ok(values);
 
 describe('a ferret launch carries its login’s environment', () => {
+  test('records only secret NAMES from profile env, MCP config and launch env before resolution', async () => {
+    const f = fixture({
+      loginEnv: env({ PROFILE: '${secret:PROFILE_TOKEN}' }),
+      parts: [
+        { kind: 'env', env: { LOCAL: '${secret:ENV_TOKEN}' } },
+        { kind: 'mcp', name: 'fixture', config: { env: { TOKEN: '${secret:MCP_TOKEN}' } } },
+      ],
+    });
+    const recorded: (readonly string[])[] = [];
+    f.ports.recordLaunchSecrets = async (_ferret, names) => {
+      recorded.push(names);
+    };
+    const launched = await f.service.start(
+      { folder: '/work', harness: 'claude-code', login: 'login', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+    expect(launched.ok).toBe(true);
+    expect([...new Set(recorded[0])].sort()).toEqual(['ENV_TOKEN', 'MCP_TOKEN', 'PROFILE_TOKEN']);
+    expect(JSON.stringify(recorded)).not.toContain('${secret:');
+  });
+  test('an owner cutoff after sealed replacement preflight still prevents the replacement from launching', async () => {
+    const f = fixture({ harness: 'opencode' });
+    let cutOff = false;
+    f.ports.cutOffMark = {
+      isCutOff: async () => cutOff,
+      cutOff: async () => {
+        cutOff = true;
+      },
+      restore: async () => {
+        cutOff = false;
+      },
+    };
+    const started = await f.service.start({ folder: '/work', harness: 'opencode', by: 'owner' }, PERSON_ORIGIN);
+    if (!started.ok) throw new Error('fixture must start');
+    const replaced = await f.service.resume(started.value, undefined, {
+      origin: PERSON_ORIGIN,
+      replaceLiveTerminal: true,
+      committed: async () => {
+        await f.ports.cutOffMark?.cutOff(started.value);
+      },
+    });
+    expect(replaced).toMatchObject({ ok: false, error: { code: 'refused' } });
+    if (!replaced.ok) expect(replaced.error.reason).toContain('owner cut off');
+    expect(f.asked).toHaveLength(2);
+    expect(f.harness.launched).toHaveLength(1);
+    expect(f.runner.starts).toBe(1);
+  });
+  test('a permitted OpenCode replacement spends the already checked sealed environment once after releasing the old pane', async () => {
+    const options = { harness: 'opencode', subscriptionRefused: false };
+    const f = fixture(options);
+    const started = await f.service.start({ folder: '/work', harness: 'opencode', by: 'owner' }, PERSON_ORIGIN);
+    if (!started.ok) throw new Error('fixture must start');
+    const before = await f.service.handle(started.value);
+    expect(before).toBeDefined();
+    const prepareHome = f.harness.prepareHome.bind(f.harness);
+    f.harness.prepareHome = async spec => {
+      // A second Vault check would now refuse: the launch must spend exactly the handle it preflighted.
+      options.subscriptionRefused = true;
+      expect(await f.runner.alive(before!)).toBe(false);
+      return await prepareHome(spec);
+    };
+    const replaced = await f.service.resume(started.value, undefined, {
+      origin: PERSON_ORIGIN,
+      replaceLiveTerminal: true,
+    });
+    expect(replaced).toMatchObject({ ok: true });
+    expect(f.asked).toHaveLength(2);
+    expect(f.harness.launched).toHaveLength(2);
+    const after = await f.service.handle(started.value);
+    expect(after).not.toBe(before);
+    expect(await f.runner.alive(after!)).toBe(true);
+  });
+  test('a harness that declares neither rule releases the old pane first and tells the Vault to refuse nothing', async () => {
+    const f = fixture({ harness: 'fake-third', subscriptionRefused: false });
+    const started = await f.service.start({ folder: '/work', harness: 'fake-third', by: 'owner' }, PERSON_ORIGIN);
+    if (!started.ok) throw new Error('fixture must start');
+    const before = await f.service.handle(started.value);
+    const alive: boolean[] = [];
+    const prepareHome = f.harness.prepareHome.bind(f.harness);
+    f.harness.prepareHome = async spec => {
+      alive.push(await f.runner.alive(before as NonNullable<typeof before>));
+      return await prepareHome(spec);
+    };
+    const replaced = await f.service.resume(started.value, undefined, {
+      origin: PERSON_ORIGIN,
+      replaceLiveTerminal: true,
+    });
+    expect(replaced).toMatchObject({ ok: true });
+    // Not staged: the old pane was already released when the new launch was prepared; the fixture's Vault stub
+    // asserts it was told to refuse nothing on both asks.
+    expect(alive).toEqual([false]);
+    expect(f.asked).toHaveLength(2);
+  });
+  test('a Vault refusal for a harness that declared no sentence is not worded as OpenCode', async () => {
+    const f = fixture({ harness: 'fake-third', subscriptionRefused: true });
+    const started = await f.service.start({ folder: '/work', harness: 'fake-third', by: 'owner' }, PERSON_ORIGIN);
+    expect(started).toMatchObject({ ok: false, error: { code: 'login_unavailable' } });
+    if (started.ok) throw new Error('the stand-in Vault refuses');
+    expect(started.error.reason).not.toContain('OpenCode');
+    expect(f.harness.launched).toHaveLength(0);
+  });
+  test('the sealed subscription policy returns a typed start refusal without launching a harness', async () => {
+    const f = fixture({ harness: 'opencode', subscriptionRefused: true });
+    const started = await f.service.start({ folder: '/work', harness: 'opencode', by: 'owner' }, PERSON_ORIGIN);
+    expect(started).toMatchObject({ ok: false, error: { code: 'refused' } });
+    if (started.ok) throw new Error('subscription must refuse');
+    expect(started.error.reason).toBe(SUBSCRIPTION_SENTENCE);
+    expect(f.asked).toHaveLength(1);
+  });
   test('a literal and a ${secret:X} login value both reach the Vault by name, as written', async () => {
     const f = fixture({
       loginEnv: env({
@@ -101,6 +225,77 @@ describe('a ferret launch carries its login’s environment', () => {
     // Nothing hands a harness the login's values to pin: a project's own `.claude` env wins over them (docs/secrets.md).
     expect(f.harness.launched[0]).not.toHaveProperty('loginEnv');
     expect(f.harness.launched[0]?.parts).toEqual([]);
+  });
+
+  test('a pane-env part (the Git account’s no-identity ssh) outranks a login that sets GIT_SSH_COMMAND / GIT_SSH', async () => {
+    const f = fixture({
+      loginEnv: env({
+        GIT_SSH_COMMAND: 'ssh -i /login/key',
+        GIT_SSH: '/login/ssh',
+        GIT_CONFIG_COUNT: '9',
+        FOO: 'login',
+      }),
+      parts: [
+        {
+          kind: 'pane-env',
+          plugin: 'git-accounts',
+          env: { GIT_SSH_COMMAND: 'ssh -F none -o IdentityAgent=none', GIT_CONFIG_COUNT: '0' },
+        },
+      ],
+    });
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.asked[0]?.GIT_SSH_COMMAND).toBe('ssh -F none -o IdentityAgent=none');
+    expect(f.asked[0]?.GIT_CONFIG_COUNT).toBe('0');
+    // What the part does not name is still the login's.
+    expect(f.asked[0]?.GIT_SSH).toBe('/login/ssh');
+    expect(f.asked[0]?.FOO).toBe('login');
+  });
+
+  test('a pane-env GIT_CONFIG_PARAMETERS is APPENDED to the login’s, so git (which applies it last, in order) reads the part’s entry over the login’s and keeps the login’s others', async () => {
+    const f = fixture({
+      loginEnv: env({
+        GIT_CONFIG_PARAMETERS: `'commit.gpgsign'='true' 'tag.gpgsign'='true' 'http.proxy'='http://login.example.test'`,
+      }),
+      parts: [
+        {
+          kind: 'pane-env',
+          plugin: 'git-accounts',
+          env: { GIT_CONFIG_PARAMETERS: `'commit.gpgsign'='false' 'tag.gpgsign'='false'` },
+        },
+      ],
+    });
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    // Real git reads the FINAL environment the launch handed the Vault.
+    const final = f.asked[0] ?? {};
+    const git = (name: string): string => {
+      const run = Bun.spawnSync(['git', 'config', '--get', name], {
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: '/nonexistent-fy-home',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_PARAMETERS: final.GIT_CONFIG_PARAMETERS ?? '',
+        },
+      });
+      return new TextDecoder().decode(run.stdout).trim();
+    };
+    expect(git('commit.gpgsign')).toBe('false');
+    expect(git('tag.gpgsign')).toBe('false');
+    expect(git('http.proxy')).toBe('http://login.example.test');
+  });
+
+  test('a pane-env GIT_CONFIG_PARAMETERS with no login value is just the part’s', async () => {
+    const f = fixture({
+      parts: [{ kind: 'pane-env', plugin: 'git-accounts', env: { GIT_CONFIG_PARAMETERS: `'commit.gpgsign'='false'` } }],
+    });
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.asked[0]?.GIT_CONFIG_PARAMETERS).toBe(`'commit.gpgsign'='false'`);
   });
 
   test('FY_*, an MCP env part and a shell part keep precedence over the login', async () => {

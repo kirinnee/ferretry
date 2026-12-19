@@ -1,10 +1,13 @@
 import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
 import type { HomePlan, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { materializeSkills } from '@ferretry/core-ferrets/contract';
+import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
+import { seconds } from '@ferretry/std';
 import { tomlDocument, tomlTables } from '../../lib/index.ts';
 import { settingsDocument } from '../../lib/settings.ts';
 import type { SettingsItem } from '../../../contract/index.ts';
 import { CODEX_CONFIG_DEFAULTS } from '../../lib/fixed-layer.ts';
+import { CODEX_FACTS } from '../../lib/facts.ts';
 import type { HarnessPart } from './context.ts';
 
 /** What Codex itself writes into `skills/` on its first start (its bundled skills): never swept, never replaced. */
@@ -24,8 +27,11 @@ function agentsDocument(spec: LaunchSpec): string {
  * so `shell_environment_policy.set` and every other Codex setting reaches the harness), then one `[mcp_servers.<name>]`
  * table per MCP server the launch adds. A server the launch adds replaces a settings item's server of the same name.
  */
-function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsItem>): string {
-  const { mcp_servers: declared, ...settings } = settingsDocument(items);
+export function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsItem>): string {
+  // `projects` (a host's imported `[projects."<folder>"] trust_level = "trusted"`) is never carried into a ferret's home: a trusted
+  // folder is one whose own `.codex/config.toml` Codex would load, and the launch marks every folder untrusted (the `-c projects`
+  // in `codexProjectTrustOverride`; docs/mcp-scopes.md › The harness loads no repository MCP file).
+  const { mcp_servers: declared, projects: _hostTrust, ...settings } = settingsDocument(items);
   const servers: Record<string, Record<string, unknown>> = {};
   if (typeof declared === 'object' && declared !== null && !Array.isArray(declared)) {
     for (const [name, config] of Object.entries(declared))
@@ -33,7 +39,8 @@ function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsIte
         servers[name] = config as Record<string, unknown>;
   }
   for (const part of spec.parts) {
-    if (part.kind !== 'mcp') continue;
+    // The reserved name is the launch's own server (pinned by `codexToolsServerArguments`): a profile never supplies it.
+    if (part.kind !== 'mcp' || part.name === FERRETRY_MCP_SERVER) continue;
     const config = part.config;
     servers[part.name] = typeof config === 'object' && config !== null && !Array.isArray(config) ? config : {};
   }
@@ -102,19 +109,41 @@ export const homePart: HarnessPart<'homeFor' | 'prepareHome'> = ({
         );
       }
       for (const [name, text] of [
-        ['AGENTS.md', agentsDocument(spec)],
-        ['config.toml', configDocument(spec, items)],
+        [CODEX_FACTS.instructionFile, agentsDocument(spec)],
+        [CODEX_FACTS.mcp.file, configDocument(spec, items)],
       ] as const) {
         const target = root.resolve(name);
         if (!target.ok) throw new Error(`Codex's ${name} could not be placed in the ferret's home: ${target.error}`);
+        const found = await root.lstat(target.value);
+        if (found?.kind === 'symlink') {
+          // Repair only a dangling link to an absent name in this home. The scoped checks prove its parent exists
+          // inside the home too; an existing target, an escape or an unprovable target stays refused. `readlink` is
+          // already a declared host program and reads only the link text, never a target's contents.
+          const link = await kernel.spawn
+            ?.run('readlink', [target.value], { timeout: seconds(10) })
+            .catch(() => undefined);
+          const destination = link?.exitCode === 0 ? root.resolve(link.stdout.replace(/\n$/u, '')) : undefined;
+          if (destination?.ok !== true || (await root.lstat(destination.value)) !== undefined)
+            throw new Error('root refused: link_escape');
+          const parent = destination.value.slice(0, destination.value.lastIndexOf('/')) as FencedPath;
+          await root.realPath(parent).catch(() => {
+            throw new Error('root refused: link_escape');
+          });
+          await root.unlink(target.value);
+        }
         if (text === '') {
           // Nothing to say now: a config.toml an earlier launch of this reused home left must not stay applied (the
-          // settings this profile no longer selects). Agent homes are Ferretry's only, so a FILE there is ours to clear.
-          if (name === 'config.toml' && (await root.lstat(target.value))?.kind === 'file')
-            await root.remove(target.value);
+          // settings this profile no longer selects). A FILE there is ours to clear too.
+          if (name === CODEX_FACTS.mcp.file && found?.kind === 'file') await root.remove(target.value);
           continue;
         }
-        await root.writeText(target.value, text);
+        // Both modes keep the leaf literal and use the kernel's scoped no-follow write: a link swapped in after
+        // the look above is refused, including one that points at another file in the same home.
+        await root.writeText(
+          target.value,
+          text,
+          found?.kind === 'file' ? { replaceExisting: true } : { exclusive: true },
+        );
         files.push(target.value);
       }
       return { files, args: [] };

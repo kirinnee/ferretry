@@ -163,7 +163,7 @@ Kernel ports (`ports.ts`, §7.4) — `KernelPorts { clock, log, state, config, r
 
 Snapshot (`snapshot.ts`): `Word`, `InstructionWhen`, `InstructionEntry`, `NavEntry`, `DoctorEntry`, `OnboardingEntry`, `PostBuildSnapshot`.
 
-Home (`home.ts`, §9.3): `HOME_FORMAT = 1`, `HomeJsonSchema`, `HomeProbe`, `HomeDecision`, `decideHome(home, probe)` (implemented, pure), `BEFORE_SUFFIX`, `insideFence(home, path)` (implemented, pure), `beforeFolderName(id, at)`.
+Home (`home.ts`, §9.3): `HOME_FORMAT = 1`, `HomeJsonSchema`, `HomeProbe`, `HomeDecision`, `decideHome(home, probe)` (implemented, pure), `BEFORE_SUFFIX`, `insideFence(home, path)` (implemented, pure).
 
 Kernel's own surface (`kernel.ts`): hooks `Carriers` (provide, takers `connections`), `SessionModes` (provide, takers `access`, `catalogs`), `DoctorChecks` (contribute, `DoctorCheck`, `DoctorFinding`); event `PluginsChanged`; `HealthSchema`, `PluginInventorySchema`.
 

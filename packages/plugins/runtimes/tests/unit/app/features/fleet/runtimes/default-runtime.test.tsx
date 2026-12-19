@@ -1,4 +1,6 @@
+import { chooseStarting, closeBox, labelOf, openBox, optionsOpen, shownBy } from '../../../../support/select-box.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import { InstantSchema } from '@ferretry/std';
 import type { MachineView, RuntimeCatalog } from '../../../../../../contract/index.ts';
 import { RuntimesTab } from '../../../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
@@ -49,31 +51,25 @@ const click = async (container: ParentNode, selector: string): Promise<void> => 
   await settle();
 };
 
-const choose = async (select: HTMLSelectElement, value: string): Promise<void> => {
-  await interact(() => {
-    select.value = value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+const choose = async (select: Element, value: string): Promise<void> => {
+  await chooseStarting(select, value);
   await settle();
 };
 
 const AGENTS: RuntimeCatalog = {
   format: 'present',
   runtimes: [
-    runtime({ name: 'claude-default', agent: true }),
+    runtime({ name: 'claude-default' }),
     runtime({
       name: 'claude-work',
-      agent: true,
       credential: { id: 'claude-work', store: 'ferretry', label: 'work', status: 'needs_sign_in' },
     }),
     runtime({
       name: 'claude-atomi',
-      agent: true,
       disabled: { source: 'runtime', until: InstantSchema.parse('2026-11-04T00:00:00.000Z') },
     }),
     runtime({
       name: 'codex-kirin',
-      agent: true,
       harness: 'codex',
       credential: { id: 'codex', store: 'host', status: 'ready' },
     }),
@@ -81,13 +77,46 @@ const AGENTS: RuntimeCatalog = {
   ],
 };
 
+/** The words the select shows for each runtime above: the three on one terminal sign-in tell themselves apart by their stored name. */
+const SHOWN = {
+  default: 'Claude · signed in on this machine (personal) — claude-default',
+  work: 'Claude · Claude.ai sign-in (work)',
+  atomi: 'Claude · signed in on this machine (personal) — claude-atomi',
+  kirin: 'Codex · signed in on this machine',
+  plain: 'Claude · signed in on this machine (personal) — claude-plain',
+} as const;
+
 interface Options {
   readonly runtimes?: RuntimeCatalog;
   readonly machine?: MachineView | null;
   readonly routes?: Record<string, Route>;
   readonly calls?: Call[];
   readonly refreshes?: string[];
+  /** Draw it inside the shell's unsaved-changes guard, with a Back button that leaves through it. */
+  readonly left?: string[];
 }
+
+/** The shell's Back: it leaves through the guard. */
+function Back({ onLeave }: { readonly onLeave: () => void }) {
+  const leave = useAskBeforeLeaving();
+  return (
+    <button type="button" data-test-back="" onClick={() => leave(onLeave)}>
+      Back
+    </button>
+  );
+}
+
+const reloadAsks = (): boolean => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+const dialogButton = (name: string): HTMLElement =>
+  must(
+    [...document.body.querySelectorAll<HTMLElement>('button')].find(button => button.textContent === name),
+    name,
+  );
 
 const open = async (options: Options = {}) => {
   const shown = options.machine === undefined ? machine() : options.machine;
@@ -102,7 +131,7 @@ const open = async (options: Options = {}) => {
     },
     options.calls,
   );
-  const view = await mountView(
+  const tab = (
     <RuntimesTab
       client={client}
       machineName="studio-mac"
@@ -112,7 +141,18 @@ const open = async (options: Options = {}) => {
       onRetry={() => options.refreshes?.push('retry')}
       onRefresh={() => options.refreshes?.push('refresh')}
       pollMs={5}
-    />,
+    />
+  );
+  const { left } = options;
+  const view = await mountView(
+    left === undefined ? (
+      tab
+    ) : (
+      <UnsavedChangesGuard>
+        {tab}
+        <Back onLeave={() => left.push('left')} />
+      </UnsavedChangesGuard>
+    ),
   );
   mounted.push(view);
   await settle();
@@ -122,51 +162,67 @@ const open = async (options: Options = {}) => {
 /** Every machine setting as the fixture machine holds it: what a save of the default carries beside the default. */
 const UNCHANGED_SETTINGS = {
   kind: 'machine.settings',
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 };
 
-const select = (container: ParentNode): HTMLSelectElement =>
-  must(container.querySelector<HTMLSelectElement>('[data-default-runtime-select]'), 'default runtime select');
+const select = (container: ParentNode): HTMLElement =>
+  must(container.querySelector<HTMLElement>('[data-default-runtime-select]'), 'default runtime select');
 
-const optionTexts = (container: ParentNode): string[] =>
-  [...select(container).options].map(option => option.textContent ?? '');
+/** The list's rows, read with the box open and then shut again. */
+const optionTexts = async (container: ParentNode): Promise<string[]> => {
+  await openBox(select(container));
+  const rows = optionsOpen().map(labelOf);
+  await closeBox(select(container));
+  return rows;
+};
+
+/** What the box shows: "automatic" is the empty value. */
+const shown = (container: ParentNode): string => shownBy(select(container));
 
 const machineChanges = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === PROPOSE).map(call => (call.body as { change: unknown }).change);
 
 describe('Default for new agents on the Runtimes tab', () => {
-  it('is one labelled row: a select of the agent runtimes, each by name, the picked one’s state as a badge, and the hint', async () => {
+  it('is one labelled row: a select of the runtimes, each by name, the picked one’s state as a badge, and the hint', async () => {
     const view = await open();
 
     const control = must(view.container.querySelector('[data-default-runtime]'), 'control');
     expect(control.querySelector('h3')?.textContent).toBe('Default for new agents');
-    expect(select(view.container).getAttribute('aria-label')).toBe('Default for new agents');
+    expect(must(select(view.container).querySelector('[role="combobox"]'), 'the box').getAttribute('aria-label')).toBe(
+      'Default for new agents',
+    );
     expect(control.querySelector('[data-default-runtime-hint]')?.textContent).toBe(
       'Used when a start names no runtime.',
     );
-    expect(optionTexts(view.container)).toEqual(['claude-default', 'claude-work', 'claude-atomi', 'codex-kirin']);
-    expect(select(view.container).value).toBe('claude-default');
+    expect(await optionTexts(view.container)).toEqual([
+      SHOWN.default,
+      SHOWN.work,
+      SHOWN.atomi,
+      SHOWN.kirin,
+      SHOWN.plain,
+    ]);
+    expect(shown(view.container)).toBe(SHOWN.default);
     expect(view.container.querySelector('[data-change-apply]')).toBeNull();
   });
 
   it('marks a switched-off runtime in words and does not let it be picked, unless it is already the default', async () => {
     const view = await open();
-    const off = (container: ParentNode) =>
-      [...select(container).options].filter(option => option.disabled).map(option => option.value);
-    expect(off(view.container)).toEqual(['claude-atomi']);
+    const off = async (container: ParentNode): Promise<string[]> => {
+      await openBox(select(container));
+      const rows = optionsOpen()
+        .filter(option => option.getAttribute('aria-disabled') === 'true')
+        .map(labelOf);
+      await closeBox(select(container));
+      return rows;
+    };
+    expect(await off(view.container)).toEqual([SHOWN.atomi]);
 
     const held = await open({ machine: machine({ defaultRuntime: 'claude-atomi' }) });
-    expect(off(held.container)).toEqual([]);
-    expect(select(held.container).value).toBe('claude-atomi');
+    expect(await off(held.container)).toEqual([]);
+    expect(shown(held.container)).toBe(SHOWN.atomi);
   });
 
   it('names a CLI that is not installed, in the picked runtime’s badge and not in its option', async () => {
@@ -180,17 +236,8 @@ describe('Default for new agents on the Runtimes tab', () => {
       }),
     });
 
-    expect(optionTexts(view.container)).toContain('codex-kirin');
+    expect(await optionTexts(view.container)).toContain(SHOWN.kirin);
     expect(view.container.querySelector('[data-default-runtime-state]')?.textContent).toBe('Codex not installed');
-  });
-
-  it('says there is no agent runtime yet when none of the runtimes is one', async () => {
-    const view = await open({ runtimes: { format: 'present', runtimes: [runtime({ name: 'claude-plain' })] } });
-
-    expect(must(view.container.querySelector('[data-default-runtime-empty]'), 'empty').textContent).toContain(
-      'has no agent runtime yet',
-    );
-    expect(view.container.querySelector('[data-default-runtime-select]')).toBeNull();
   });
 
   it('is not shown while the machine has not answered', async () => {
@@ -205,28 +252,58 @@ describe('Default for new agents on the Runtimes tab', () => {
     const refreshes: string[] = [];
     const view = await open({ calls, refreshes });
 
-    await choose(select(view.container), 'codex-kirin');
+    await choose(select(view.container), SHOWN.kirin);
 
     expect(must(view.container.querySelector('[data-default-runtime-undo]'), 'keep').textContent).toBe(
-      'Keep claude-default',
+      'Keep ' + SHOWN.default,
     );
     expect(must(view.container.querySelector('[data-change-submit]'), 'save').textContent).toBe('Save default runtime');
     await click(view.container, '[data-change-submit]');
 
     // The wire carries every machine setting together, so a change of the default can never clobber the rest.
     expect(machineChanges(calls)).toEqual([{ ...UNCHANGED_SETTINGS, defaultRuntime: 'codex-kirin' }]);
+    // limits.yaml owns agentControl: this save must never carry it (the daemon refused the whole change).
+    expect(machineChanges(calls)[0]).not.toHaveProperty('agentControl');
     expect(refreshes).toEqual(['refresh']);
     expect(view.container.querySelector('[data-default-runtime-undo]')).toBeNull();
+  });
+
+  it('an unsaved pick says "Unsaved changes", asks before leaving or reloading, and is quiet after Keep', async () => {
+    const left: string[] = [];
+    const view = await open({ left });
+    expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+    expect(reloadAsks()).toBe(false);
+    await choose(select(view.container), SHOWN.kirin);
+    expect(must(view.container.querySelector('[data-unsaved-hint]'), 'hint').textContent).toBe('Unsaved changes');
+    expect(reloadAsks()).toBe(true);
+    await click(view.container, '[data-test-back]');
+    expect(document.body.textContent).toContain('Leave without saving?');
+    await interact(() => dialogButton('Stay').click());
+    expect(left).toEqual([]);
+    await click(view.container, '[data-default-runtime-undo]');
+    expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+    expect(reloadAsks()).toBe(false);
+    await click(view.container, '[data-test-back]');
+    expect(left).toEqual(['left']);
+  });
+
+  it('after Save the hint and the prompts are gone', async () => {
+    const left: string[] = [];
+    const view = await open({ left });
+    await choose(select(view.container), SHOWN.kirin);
+    await click(view.container, '[data-change-submit]');
+    expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+    expect(reloadAsks()).toBe(false);
   });
 
   it('Keep puts the select back and sends nothing', async () => {
     const calls: Call[] = [];
     const view = await open({ calls });
-    await choose(select(view.container), 'claude-work');
+    await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-default-runtime-undo]');
 
-    expect(select(view.container).value).toBe('claude-default');
+    expect(shown(view.container)).toBe(SHOWN.default);
     expect(view.container.querySelector('[data-change-apply]')).toBeNull();
     expect(machineChanges(calls)).toEqual([]);
   });
@@ -234,20 +311,20 @@ describe('Default for new agents on the Runtimes tab', () => {
   it('a machine with no default shows "automatic", and Keep returns to it', async () => {
     const view = await open({ machine: machine({ defaultRuntime: null }) });
 
-    expect(optionTexts(view.container)[0]).toBe('automatic');
+    expect((await optionTexts(view.container))[0]).toBe('automatic');
     expect(view.container.querySelector('[data-runtime-default-badge]')).toBeNull();
-    await choose(select(view.container), 'claude-default');
+    await choose(select(view.container), SHOWN.default);
     expect(must(view.container.querySelector('[data-default-runtime-undo]'), 'keep').textContent).toBe(
       'Keep automatic',
     );
     await click(view.container, '[data-default-runtime-undo]');
-    expect(select(view.container).value).toBe('');
+    expect(shown(view.container)).toBe('automatic');
   });
 
   it('R3-M1: a rolled-back save names the file that stayed, keeps the pick and does not refresh', async () => {
     const refreshes: string[] = [];
     const view = await open({ refreshes, routes: { [APPLY]: ROLLED_BACK } });
-    await choose(select(view.container), 'claude-work');
+    await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-change-submit]');
 
@@ -255,14 +332,14 @@ describe('Default for new agents on the Runtimes tab', () => {
     expect(alert.getAttribute('role')).toBe('alert');
     expect(alert.textContent).toStartWith('This change was not applied: the fleet apply failed and was rolled back.');
     expect(alert.textContent).toContain(LANDED_FILE);
-    expect(select(view.container).value).toBe('claude-work');
+    expect(shown(view.container)).toBe(SHOWN.work);
     expect(refreshes).toEqual([]);
   });
 
   it('R3-M1: a rollback-incomplete save names the paths left partly changed and does not refresh', async () => {
     const refreshes: string[] = [];
     const view = await open({ refreshes, routes: { [APPLY]: ROLLBACK_INCOMPLETE } });
-    await choose(select(view.container), 'claude-work');
+    await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-change-submit]');
 
@@ -270,20 +347,20 @@ describe('Default for new agents on the Runtimes tab', () => {
     expect(said).toContain('needs a look');
     expect(said).toContain(UNRESTORED_PATH);
     expect(said).toContain(LANDED_FILE);
-    expect(select(view.container).value).toBe('claude-work');
+    expect(shown(view.container)).toBe(SHOWN.work);
     expect(refreshes).toEqual([]);
   });
 
   it('a refused save says why and keeps the pick', async () => {
     const view = await open({ routes: { [PROPOSE]: new Error('unreachable') } });
-    await choose(select(view.container), 'claude-work');
+    await choose(select(view.container), SHOWN.work);
 
     await click(view.container, '[data-change-submit]');
 
     expect(must(view.container.querySelector('[data-change-refusal]'), 'refusal').textContent).toContain(
       'didn’t answer',
     );
-    expect(select(view.container).value).toBe('claude-work');
+    expect(shown(view.container)).toBe(SHOWN.work);
   });
 });
 
@@ -299,7 +376,7 @@ describe('The Default badge and Make default on the runtimes list', () => {
     ).not.toBeNull();
   });
 
-  it('puts the Default and Not agent badges after the name, wrapping under it instead of cutting it, and badges no switched-off runtime', async () => {
+  it('puts the Default badge after the name, wrapping under it instead of cutting it, and badges no switched-off runtime', async () => {
     const view = await open();
     const card = (name: string) =>
       must(view.container.querySelector<HTMLElement>(`[data-runtime-card="${name}"]`), name);
@@ -314,7 +391,8 @@ describe('The Default badge and Make default on the runtimes list', () => {
       return element;
     };
     expect(badgesOn('claude-default', 'data-runtime-default-badge').textContent).toBe('Default');
-    expect(badgesOn('claude-plain', 'data-runtime-kind-badge').textContent).toBe('Not agent');
+    // A runtime has no autonomous/interactive property, so nothing is badged for it.
+    expect(view.container.querySelector('[data-runtime-kind-badge]')).toBeNull();
     // A switched-off runtime carries no badge: the off switch and the off note already say it.
     expect(card('claude-atomi').querySelector('[data-runtime-disabled-badge]')).toBeNull();
     expect(card('claude-atomi').textContent).not.toMatch(/disabled/i);
@@ -338,12 +416,12 @@ describe('The Default badge and Make default on the runtimes list', () => {
     expect(card('claude-atomi').querySelector('[data-disable-note]')).not.toBeNull();
   });
 
-  it('offers Make default in the ⋯ menu of each non-default agent runtime, not on the default, a plain runtime or a switched-off one', async () => {
+  it('offers Make default in the ⋯ menu of each non-default runtime, not on the default or a switched-off one', async () => {
     const view = await open();
 
-    for (const name of ['claude-default', 'claude-plain', 'claude-atomi'])
+    for (const name of ['claude-default', 'claude-atomi'])
       expect((await openRuntimeMenu(view.container, name)).has('make-default')).toBe(false);
-    for (const name of ['claude-work', 'codex-kirin'])
+    for (const name of ['claude-work', 'codex-kirin', 'claude-plain'])
       expect((await openRuntimeMenu(view.container, name)).get('make-default')?.textContent).toContain('Make default');
   });
 
@@ -363,9 +441,9 @@ describe('The Default badge and Make default on the runtimes list', () => {
 
     await chooseRuntimeAction(view.container, 'claude-work', 'make-default');
 
-    expect(select(view.container).value).toBe('claude-work');
+    expect(shown(view.container)).toBe(SHOWN.work);
     expect(must(view.container.querySelector('[data-default-runtime-undo]'), 'keep').textContent).toBe(
-      'Keep claude-default',
+      'Keep ' + SHOWN.default,
     );
     await click(view.container, '[data-change-submit]');
     expect(machineChanges(calls)).toEqual([

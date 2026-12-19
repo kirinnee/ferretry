@@ -6,8 +6,12 @@ import { ferretRead, fragment } from '../kit.ts';
 export default fragment({
   routes: [
     // R-0134: conditional (R501, R503); registered before the pattern below.
+    // `keep`: the app holds this list sealed on the device and draws it at once on a reopen. At rest it is names, titles,
+    // folders, states and launch notices, with no pane, vault or credential text (the guard below); sealed per machine and
+    // wiped on unpair, refusal and a changed standing (docs/security/held-reads.md).
     ferretRead('GET /v1/ferrets', {
       compress: true,
+      keep: true,
       audit: { skip: 'a fleet read records nothing' },
       guard: { none: 'ferret identity records: names, lineage, folders and states, no pane or vault text' },
     }),
@@ -26,6 +30,14 @@ export default fragment({
     ferretRead('GET /v1/ferrets/:ferretId/live', {
       audit: { skip: 'a ferret read records nothing' },
       guard: { none: 'a turn count and a context percentage; no text' },
+    }),
+    // Who started, stopped and revived a ferret and why (the cause written before each act): ids, instants and one bounded
+    // sentence, the same text the ferret's journal already keeps for a stop. `fy status` prints the latest.
+    ferretRead('GET /v1/ferrets/:ferretId/causes', {
+      audit: { skip: 'a ferret read records nothing' },
+      guard: {
+        none: 'actor kinds and ids, instants, a boot id and one bounded reason sentence; no pane or vault text',
+      },
     }),
     // A stopped ferret's STORED last screen (`FerretsApi.lastSnapshot`): what `fy status` and Info say a ferret that ended
     // on its own showed last. A screen is pane text, so it asks `terminal.use` of a remote device like the pane routes do,

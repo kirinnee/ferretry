@@ -1,4 +1,5 @@
 import { close as closeDescriptor } from 'node:fs';
+import { type Duration, milliseconds } from '@ferretry/std';
 import type { ChildEnvironment, ChildEnvironmentOpener } from '../../contract/bound.ts';
 import type {
   ChildHandle,
@@ -14,11 +15,28 @@ import type {
   WorkersPort,
 } from '../../contract/ports.ts';
 import { detachedAsked, detachedHandle, plainEnvironment } from '../detached.ts';
+import { PLUGIN_CHILD_FLAG } from '../plugin-child.ts';
+import { programName } from '../../manifest/reach.ts';
 import { embeddedWorkerUrl } from './embedded-worker.ts';
+import { ABANDONED, readCapped } from './process-capture.ts';
+
+/** What a child gets when its caller names no deadline or byte cap (CORE-1); a long-lived `start` has neither. */
+export interface SpawnLimits {
+  readonly timeout: Duration;
+  readonly maxBytes: number;
+}
+export const DEFAULT_SPAWN_LIMITS: SpawnLimits = Object.freeze({
+  timeout: milliseconds(60_000),
+  maxBytes: 1024 * 1024,
+});
+
+/** How long a killed child's pipes are waited on: a grandchild may hold them open past the kill. */
+const PIPE_GRACE_MS = 1_000;
 
 /**
  * The unrestricted spawn adapter; the host wraps it per plugin (`restrictSpawn`). The child sees the base the host
- * names plus the caller's env. A Vault `ChildEnvironment` is opened HERE, at exec time, by the bound opener, so its
+ * names plus the caller's env, except `--plugin-child` launches of the daemon itself, whose environment is kernel-only.
+ * A Vault `ChildEnvironment` is opened HERE, at exec time, by the bound opener, so its
  * values go straight into the child and never back to the caller (lead decision 9). A handle with no opener bound, or
  * one the opener does not recognise, refuses the start: it is never passed through as if it were plain values.
  */
@@ -51,7 +69,7 @@ export function startDetached(
   program: string,
   args: readonly string[],
   options: SpawnOptions,
-  env: (program: string, options?: SpawnOptions) => Record<string, string>,
+  env: (program: string, options: SpawnOptions | undefined, args: readonly string[]) => Record<string, string>,
   call: DetachedSpawnCall = bunDetachedSpawn,
 ): ChildHandle {
   const cwd = options.cwd;
@@ -69,7 +87,7 @@ export function startDetached(
     );
   const child = call([program, ...args], {
     ...(cwd === undefined ? {} : { cwd }),
-    env: env(program, options),
+    env: env(program, options, args),
     stdin: 'ignore',
     stdout: 'ignore',
     stderr: 'ignore',
@@ -84,6 +102,25 @@ const signalName = (code: string | number | null): string | null => (code === nu
 
 /** The most extra pipes one child may have (Chrome's DevTools pipe needs two). */
 const MAX_EXTRA_PIPES = 4;
+
+/**
+ * WHO CLOSES THE DAEMON'S END OF AN EXTRA PIPE depends on the runtime, and this is the one place that knows.
+ * - Bun 1.4.0 and later: reading `child.stdio` hands the descriptors to the caller and finalization skips them, so
+ *   `closePipes` is the only close there is (bun-v1.4.4 src/runtime/api/bun/subprocess.rs L903-L936, the getter, and
+ *   L1292-L1301, finalize_streams closing only OwnedFd).
+ * - Bun 1.3.x: Bun keeps the descriptors and closes them when the child is finalized (bun-v1.3.13
+ *   src/bun.js/api/bun/subprocess.zig L726-L745, finalizeStreams), so a close here would be a second close of a number the
+ *   next child may already hold.
+ * One owner either way. FAIL SAFE: a version that is unknown or does not parse counts as "the caller owns them", because
+ * a leaked descriptor per child is the worse failure on what ships (the pinned Bun is 1.4.x, nix/bun.nix).
+ */
+const callerOwnsExtraPipes = (): boolean => {
+  const match = /^(\d+)\.(\d+)/u.exec(Bun.version);
+  if (match === null) return true;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return !(major === 1 && minor < 4);
+};
 
 /**
  * The NON-secret environment names `git` and `gh` children are given from the daemon's own environment, so a
@@ -134,8 +171,8 @@ export function sealedEnvironment(source: Readonly<Record<string, string | undef
 }
 
 /**
- * The ONLY names a host-manager child (`systemctl`, `systemd-run`) is given from the daemon's own environment: the two
- * by which a `--user` manager is found. Without them the child cannot reach the session bus, so Terminals' resource-limit
+ * The ONLY names a host-manager child (`systemctl`, `systemd-run`, and `tmux`, see {@link MANAGER_PROGRAMS}) is given
+ * from the daemon's own environment: the two by which a `--user` manager is found. Without them the child cannot reach the session bus, so Terminals' resource-limit
  * probe falls to "no manager" and the limits silently stop protecting the host (v4 inherited the whole environment here).
  * Deliberately not {@link TOOL_ENVIRONMENT_NAMES}: no proxy, no ssh agent, no config folder, and never a token.
  */
@@ -170,8 +207,17 @@ export function childEnvironments(source: Readonly<Record<string, string | undef
 /** The programs that are given {@link TOOL_ENVIRONMENT_NAMES}. */
 const TOOL_PROGRAMS: ReadonlySet<string> = new Set(['git', 'gh']);
 
-/** The programs that are given {@link MANAGER_ENVIRONMENT_NAMES}. */
-const MANAGER_PROGRAMS: ReadonlySet<string> = new Set(['systemctl', 'systemd-run']);
+/**
+ * The programs that are given {@link MANAGER_ENVIRONMENT_NAMES}. `tmux` is one because a limited pane's FIRST program is
+ * `systemd-run --user --scope` (Terminals' ferret limits), and a pane sees only the tmux server's environment and what its
+ * launching client copies in: a server started with nothing but the base had a pane whose `systemd-run` could not reach
+ * the user manager ("Failed to connect to bus: No medium found"), so every limited ferret, agent terminal and agent job
+ * exited 1 at once while the daemon's own probe, run as `systemd-run` with these names, said the scope worked.
+ */
+const MANAGER_PROGRAMS: ReadonlySet<string> = new Set(['systemctl', 'systemd-run', 'tmux']);
+
+/** A daemon worker inherits only these names from the kernel's base, never caller values or tool overlays. */
+const DAEMON_CHILD_ENVIRONMENT_NAMES = ['PATH', 'HOME'] as const;
 
 /** The allow-listed names that are set in `source`: nothing else of it is copied. */
 export function toolEnvironment(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
@@ -212,12 +258,25 @@ export function bunSpawn(
   sealedBase: Readonly<Record<string, string>> = {},
   /** What `systemctl` / `systemd-run` children inherit ({@link managerEnvironment}). */
   managers: Readonly<Record<string, string>> = {},
+  /** The deadline and byte cap a caller that names none is given. */
+  defaults: SpawnLimits = DEFAULT_SPAWN_LIMITS,
 ): SpawnPort {
-  const env = (program: string, options?: SpawnOptions): Record<string, string> =>
-    options?.sealed === true
-      ? // Never the tool overlay, whatever the program is called.
-        { ...sealedBase, ...resolveEnv(options.env, opener()) }
-      : childEnvironment(program, baseEnv, tools, resolveEnv(options?.env, opener()), managers);
+  // Fixed when the kernel builds the adapter. Loader/runtime options must not run code before --plugin-child dispatch.
+  const daemonEnv: Record<string, string> = {};
+  for (const name of DAEMON_CHILD_ENVIRONMENT_NAMES) {
+    const value = baseEnv[name];
+    if (value !== undefined) daemonEnv[name] = value;
+  }
+  Object.freeze(daemonEnv);
+  const env = (program: string, options: SpawnOptions | undefined, args: readonly string[]): Record<string, string> =>
+    program === process.execPath && args[0] === PLUGIN_CHILD_FLAG
+      ? { ...daemonEnv }
+      : options?.inheritEnv === false
+        ? resolveEnv(options.env, opener())
+        : options?.sealed === true
+          ? // Never the tool overlay, whatever the program is called.
+            { ...sealedBase, ...resolveEnv(options.env, opener()) }
+          : childEnvironment(program, baseEnv, tools, resolveEnv(options?.env, opener()), managers);
   /**
    * One piped child. `signalCode` is read from the Bun subprocess after `exited` settles: a killed child (Bun's
    * `timeout`, an abort `signal`, `kill`) resolves `exited` with `128 + n` while `signalCode` names the signal, and
@@ -239,7 +298,7 @@ export function bunSpawn(
     try {
       child = Bun.spawn([program, ...args], {
         ...(cwd === undefined ? {} : { cwd: typeof cwd === 'string' ? cwd : '.' }),
-        env: env(program, options),
+        env: env(program, options, args),
         ...(extra === 0
           ? { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }
           : { stdio: ['pipe', 'pipe', 'pipe', ...Array.from({ length: extra }, () => 'pipe' as const)] }),
@@ -257,12 +316,14 @@ export function bunSpawn(
     // Reading `stdio` hands the daemon's ends over; Bun made them close-on-exec.
     const pipes = extra === 0 ? [] : (child.stdio as unknown as readonly (number | null)[]).slice(3, 3 + extra);
     let pipesOpen = pipes.length > 0;
+    const ownsPipes = callerOwnsExtraPipes();
     const handle: ChildHandle = {
       pid: child.pid,
       pipes: pipes.filter((fd): fd is number => typeof fd === 'number'),
       closePipes: () => {
         if (!pipesOpen) return;
         pipesOpen = false;
+        if (!ownsPipes) return;
         for (const fd of pipes) if (typeof fd === 'number') closeDescriptor(fd, () => undefined);
       },
       stdout: child.stdout,
@@ -295,23 +356,37 @@ export function bunSpawn(
       const maxStdout = checkedLimit(options?.maxStdoutBytes, DEFAULT_STDOUT_LIMIT, 'maxStdoutBytes');
       const maxStderr = checkedLimit(options?.maxStderrBytes, DEFAULT_STDERR_LIMIT, 'maxStderrBytes');
       // The timeout is ours (SIGKILL, then stop reading): a grandchild holding the pipe cannot hang the caller.
-      const { timeout, ...rest } = options ?? {};
-      const child = start(program, args, rest as SpawnBytesOptions);
+      const { timeout = defaults.timeout, signal, ...rest } = options ?? {};
+      signal?.throwIfAborted();
+      // The child leads its own process group, so every kill below takes its grandchildren with it (CORE-1).
+      const child = start(program, args, { ...(rest as SpawnBytesOptions), ownGroup: true });
       let timedOut = false;
       const abandoned = Promise.withResolvers<typeof ABANDONED>();
-      const timer =
-        timeout === undefined
-          ? undefined
-          : setTimeout(() => {
-              timedOut = true;
-              child.kill('SIGKILL');
-              abandoned.resolve(ABANDONED);
-            }, timeout);
+      const stop = () => {
+        child.kill('SIGKILL');
+        abandoned.resolve(ABANDONED);
+      };
+      signal?.addEventListener('abort', stop, { once: true });
+      if (signal?.aborted === true) stop();
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, timeout);
       try {
         const [exited, stdout, stderr] = await Promise.all([
           Promise.race([child.exited, abandoned.promise]),
-          readCapped(child.stdout, maxStdout, abandoned.promise),
-          readCapped(child.stderr, maxStderr, abandoned.promise),
+          readCapped(
+            child.stdout,
+            maxStdout,
+            abandoned.promise,
+            options?.killOnOutputLimit === true ? stop : undefined,
+          ),
+          readCapped(
+            child.stderr,
+            maxStderr,
+            abandoned.promise,
+            options?.killOnOutputLimit === true ? stop : undefined,
+          ),
         ]);
         return {
           exitCode: exited === ABANDONED || exited === null ? -1 : exited,
@@ -323,22 +398,68 @@ export function bunSpawn(
         };
       } finally {
         if (timer !== undefined) clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
       }
     },
     run: async (program, args, options): Promise<SpawnResult> => {
       if (detachedAsked(options)) throw new Error('A detached child is started with start, never run.');
-      const { handle: child, signalCode } = spawnChild(program, args, options);
-      const [stdout, stderr, exited] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      // A child ended by a signal (a timeout, an abort, a kill) has NO exit code: Bun's `exited` says 128 + n, which a
-      // caller would read as the program's own verdict.
-      const signal = signalCode();
-      return signal === null
-        ? { exitCode: exited, signal: null, stdout, stderr }
-        : { exitCode: null, signal, stdout, stderr };
+      const maxBytes = checkedLimit(options?.maxBytes, defaults.maxBytes, 'maxBytes');
+      const { signal: aborter, timeout: named, ...rest } = options ?? {};
+      const timeout = named ?? defaults.timeout;
+      aborter?.throwIfAborted();
+      // The child leads its own process group and the deadline, the cap and an abort are ours: each kill signals the
+      // whole group, so no grandchild is left running (CORE-1). Bun's own `timeout` / `signal` reach only the child.
+      const { handle: child, signalCode } = spawnChild(program, args, { ...rest, ownGroup: true });
+      const abandoned = Promise.withResolvers<typeof ABANDONED>();
+      let capped = false;
+      let ended = false;
+      let hardKill: ReturnType<typeof setTimeout> | undefined;
+      /** SIGTERM the group now; whatever still holds a pipe a moment later is SIGKILLed and the reads are given up. */
+      const end = (): void => {
+        if (ended) return;
+        ended = true;
+        child.kill('SIGTERM');
+        hardKill = setTimeout(() => {
+          child.kill('SIGKILL');
+          abandoned.resolve(ABANDONED);
+        }, PIPE_GRACE_MS);
+      };
+      const stop = (): void => {
+        capped = true;
+        ended = true;
+        child.kill('SIGKILL');
+        abandoned.resolve(ABANDONED);
+      };
+      const deadline = setTimeout(end, timeout);
+      aborter?.addEventListener('abort', end, { once: true });
+      try {
+        const [stdout, stderr, exited] = await Promise.all([
+          readCapped(child.stdout, maxBytes, abandoned.promise, stop),
+          readCapped(child.stderr, maxBytes, abandoned.promise, stop),
+          Promise.race([child.exited, abandoned.promise]),
+        ]);
+        if (capped && (stdout.truncated || stderr.truncated) && options?.allowTruncated !== true)
+          throw new Error(
+            `${programName(program)} wrote more than ${String(maxBytes)} bytes of output, so it was stopped and its output is not used. ` +
+              'Raise the limit with maxBytes in the run options, or pass allowTruncated: true to accept a cut answer.',
+          );
+        const decoder = new TextDecoder();
+        const out = decoder.decode(stdout.bytes);
+        const err = decoder.decode(stderr.bytes);
+        const cut = stdout.truncated || stderr.truncated ? ({ truncated: true } as const) : {};
+        // A child ended by a signal (a timeout, an abort, a kill) has NO exit code: Bun's `exited` says 128 + n,
+        // which a caller would read as the program's own verdict.
+        const signal = signalCode() ?? (exited === ABANDONED || capped ? 'SIGKILL' : null);
+        return signal === null
+          ? { exitCode: exited as number, signal: null, stdout: out, stderr: err, ...cut }
+          : { exitCode: null, signal, stdout: out, stderr: err, ...cut };
+      } finally {
+        clearTimeout(deadline);
+        clearTimeout(hardKill);
+        aborter?.removeEventListener('abort', end);
+        // A deadline, cap or abort leaves nothing of the group behind, even a grandchild that holds no pipe.
+        if (ended) child.kill('SIGKILL');
+      }
     },
   };
 }
@@ -351,51 +472,6 @@ function checkedLimit(value: number | undefined, fallback: number, label: string
   const limit = value ?? fallback;
   if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError(`${label} must be a non-negative safe integer`);
   return limit;
-}
-
-const ABANDONED = Symbol('abandoned');
-
-/**
- * Reads at most `maxBytes`, and stops the moment `abandoned` settles (today's Git runner `readCapped`, copied).
- * Without that escape a grandchild inheriting the pipe would keep the stream open past the timeout.
- */
-async function readCapped(
-  stream: ReadableStream<Uint8Array>,
-  maxBytes: number,
-  abandoned: Promise<typeof ABANDONED>,
-): Promise<{ readonly bytes: Uint8Array; readonly truncated: boolean }> {
-  const chunks: Uint8Array[] = [];
-  let keptBytes = 0;
-  let truncated = false;
-  let abandonedRead = false;
-  const reader = stream.getReader();
-  try {
-    while (true) {
-      const result = await Promise.race([reader.read(), abandoned]);
-      if (result === ABANDONED) {
-        abandonedRead = true;
-        break;
-      }
-      if (result.done) break;
-      const chunk = result.value;
-      // `remaining` is never negative, so an empty chunk after the cap keeps `kept` empty and is not a truncation.
-      const remaining = maxBytes - keptBytes;
-      const kept = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
-      chunks.push(kept);
-      keptBytes += kept.byteLength;
-      truncated ||= kept.byteLength < chunk.byteLength;
-    }
-  } finally {
-    if (abandonedRead) await reader.cancel();
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(keptBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { bytes, truncated };
 }
 
 /** Plain values pass as they are; anything else must be a handle the bound opener recognises. */

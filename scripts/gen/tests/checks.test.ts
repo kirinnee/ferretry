@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
-import type { Finding } from '../lib/graph.ts';
+import { type Finding, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
 import { check as actRunner } from '../../validate/act-runner.ts';
 import { appHookFindings } from '../../validate/app-hooks.ts';
 import { check as shellProvides, shellProvidesFindings } from '../../validate/shell-provides.ts';
@@ -15,6 +15,7 @@ import { bannedIn, check as bannedGlobals } from '../../validate/banned-globals.
 import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
+import { check as chatSetClosed } from '../../validate/chat-set-closed.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
 import { parity } from '../../../packages/core/kernel/testing/parity.ts';
 import { readChanges } from '../../validate/descriptor-parity.ts';
@@ -299,6 +300,95 @@ describe('core-closed', () => {
   });
 });
 
+describe('chat-set-closed', () => {
+  /** The `needs` closure alone (the fixtures provide no runner or carrier, which the real requirement would flag). */
+  const closure = async (f: Fixture) => chatSetClosedFindings((await contextFor(f.root, NO_BASE).model()).graph);
+  const taker = (id: string, hookName: string, key: string, chatSet: boolean) => ({
+    id,
+    manifestImports: '',
+    manifest: `${chatSet ? '  chatSet: true,\n' : ''}  hooks: { takes: [{ hook: { name: '${hookName}', mode: 'provide' }, key: '${key}' }] },`,
+  });
+  const alpha = {
+    id: 'alpha',
+    contract: portContract('alpha'),
+    manifestImports: `import { alphaPort } from './contract/index.ts';`,
+    manifest: '  provides: { alpha: alphaPort },',
+  };
+  const needsAlpha = (extra: string) => ({
+    id: 'beta',
+    manifestImports: `import { alphaPort } from '../alpha/contract/index.ts';`,
+    manifest: `${extra}  needs: { alpha: alphaPort },`,
+  });
+  test('planted: a chat-set plugin needs a port a non-chat-set plugin provides', async () => {
+    const f = ws([alpha, needsAlpha('  chatSet: true,\n')], { pending: ['alpha', 'beta'] });
+    expect(messages(await closure(f))).toContain('needs "alpha", provided by plugin alpha');
+  });
+  test('a chat-set plugin that needs another chat-set plugin passes', async () => {
+    const f = ws([{ ...alpha, manifest: `  chatSet: true,\n${alpha.manifest}` }, needsAlpha('  chatSet: true,\n')], {
+      pending: ['alpha', 'beta'],
+    });
+    expect(messages(await closure(f))).toBe('');
+  });
+  test('a plugin outside the chat set may need anything', async () => {
+    const f = ws([alpha, needsAlpha('')], { pending: ['alpha', 'beta'] });
+    expect(messages(await closure(f))).toBe('');
+  });
+  const required = { hooks: { runners: ['tmux'] }, ports: ['alpha'] };
+  const serves = async (f: Fixture) =>
+    messages(chatSetServesFindings((await contextFor(f.root, NO_BASE).model()).graph, required));
+  test('planted: the only taker of a required key sits outside the chat set', async () => {
+    const f = ws(
+      [taker('terminals', 'runners', 'tmux', false), { ...alpha, manifest: `  chatSet: true,\n${alpha.manifest}` }],
+      {
+        pending: ['terminals', 'alpha'],
+      },
+    );
+    expect(await serves(f)).toBe(
+      'terminals: simple mode keeps no taker of runners:tmux (only terminals, not in the chat set)',
+    );
+  });
+  test('planted: nothing takes a required key and nothing provides a required port', async () => {
+    const f = ws([{ id: 'other', manifestImports: '', manifest: '' }], { pending: ['other'] });
+    expect(await serves(f)).toBe(
+      'runners: simple mode keeps no taker of runners:tmux\nalpha: simple mode keeps no provider of port "alpha"',
+    );
+  });
+  test('planted: a required port is provided only outside the chat set', async () => {
+    const f = ws([taker('terminals', 'runners', 'tmux', true), alpha], { pending: ['terminals', 'alpha'] });
+    expect(await serves(f)).toBe(
+      'alpha: simple mode keeps no provider of port "alpha" (only alpha, not in the chat set)',
+    );
+  });
+  test('clean: a chat-set taker and a chat-set provider serve what is required', async () => {
+    const f = ws(
+      [taker('terminals', 'runners', 'tmux', true), { ...alpha, manifest: `  chatSet: true,\n${alpha.manifest}` }],
+      {
+        pending: ['terminals', 'alpha'],
+      },
+    );
+    expect(await serves(f)).toBe('');
+  });
+  test('the REAL registry: the kept set provides Runners tmux and acp, Carriers direct and relay, and placement', async () => {
+    const root = join(import.meta.dir, '../../..');
+    const { graph } = await contextFor(root, NO_BASE).model();
+    const kept = (id: string) => graph.manifests.get(id)?.core === true || graph.manifests.get(id)?.chatSet === true;
+    const takers = (name: string, key: string) =>
+      graph.ids.filter(id =>
+        (graph.manifests.get(id)?.hooks?.takes ?? []).some(take => take.hook.name === name && take.key === key),
+      );
+    for (const [name, key] of [
+      ['runners', 'tmux'],
+      ['runners', 'acp'],
+      ['carriers', 'direct'],
+      ['carriers', 'relay'],
+    ] as const)
+      expect(takers(name, key).some(kept)).toBe(true);
+    expect((graph.providers.get('placement') ?? []).some(kept)).toBe(true);
+    expect(messages(await run(chatSetClosed, { root } as Fixture))).toBe('');
+    // It reads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
+  }, 60_000);
+});
+
 // ─── import checks ────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('context-imports', () => {
@@ -408,6 +498,157 @@ describe('context-imports', () => {
     expect(found).toContain('codex/app/page.ts:1: @ferretry/plugin-onboarding/app');
     expect(found).toContain('claude-code/app/page.ts:1: @ferretry/plugin-onboarding/app');
     expect(found).toContain('other/tests/flow.test.ts:1: @ferretry/plugin-onboarding/app');
+  });
+
+  test("only Gate's tests may load halves through the kernel's generated daemon registry: Gate's daemon and any other package's tests are still refused", async () => {
+    const f = ws([
+      KERNEL_PACKAGE,
+      {
+        id: 'gate',
+        core: true,
+        files: {
+          'tests/import.test.ts': `import '../../kernel/src/generated/plugins.ts';\n`,
+          'daemon/host.ts': `import '../../kernel/src/generated/plugins.ts';\n`,
+        },
+      },
+      { id: 'other', files: { 'tests/import.test.ts': `import '../../../core/kernel/src/generated/plugins.ts';\n` } },
+    ]);
+    f.write('packages/core/kernel/src/generated/plugins.ts', 'export const daemonImplementations = [];\n');
+    const found = messages(await run(contextImports, f));
+    expect(found).not.toContain('gate/tests/import.test.ts');
+    expect(found).toContain('gate/daemon/host.ts:1: ../../kernel/src/generated/plugins.ts');
+    expect(found).toContain('other/tests/import.test.ts:1: ../../../core/kernel/src/generated/plugins.ts');
+  });
+
+  test("only Gate's tests may reach Access's step-up witness adapter and fixture, and no other Access file", async () => {
+    const f = ws([
+      {
+        id: 'gate',
+        core: true,
+        files: {
+          'tests/witness.test.ts': `import '../../../plugins/access/daemon/step-up-provider.ts';\nimport '../../../plugins/access/tests/support/daemon/step-up-fixture.ts';\n`,
+          'tests/other.test.ts': `import '../../../plugins/access/daemon/runtime.ts';\n`,
+          'daemon/host.ts': `import '../../../plugins/access/daemon/step-up-provider.ts';\n`,
+        },
+      },
+      {
+        id: 'access',
+        files: {
+          'daemon/step-up-provider.ts': 'export {};\n',
+          'daemon/runtime.ts': 'export {};\n',
+          'tests/support/daemon/step-up-fixture.ts': 'export {};\n',
+        },
+      },
+      { id: 'other', files: { 'tests/witness.test.ts': `import '../../access/daemon/step-up-provider.ts';\n` } },
+    ]);
+    const found = messages(await run(contextImports, f));
+    expect(found).not.toContain('gate/tests/witness.test.ts');
+    expect(found).toContain('gate/tests/other.test.ts:1: ../../../plugins/access/daemon/runtime.ts');
+    expect(found).toContain('gate/daemon/host.ts:1: ../../../plugins/access/daemon/step-up-provider.ts');
+    expect(found).toContain('other/tests/witness.test.ts:1: ../../access/daemon/step-up-provider.ts');
+  });
+
+  test("only Conversation's tests may reach the harness Asks mounts its real half with, and no other Asks file", async () => {
+    const f = ws([
+      {
+        id: 'conversation',
+        files: {
+          'tests/real.test.ts': `import '../../../core/asks/tests/support/daemon/asks-half.ts';\n`,
+          'tests/other.test.ts': `import '../../../core/asks/daemon/index.ts';\n`,
+          'daemon/host.ts': `import '../../../core/asks/tests/support/daemon/asks-half.ts';\n`,
+        },
+      },
+      {
+        id: 'asks',
+        core: true,
+        files: { 'tests/support/daemon/asks-half.ts': 'export {};\n', 'daemon/index.ts': 'export {};\n' },
+      },
+      {
+        id: 'other',
+        files: { 'tests/real.test.ts': `import '../../../core/asks/tests/support/daemon/asks-half.ts';\n` },
+      },
+    ]);
+    const found = messages(await run(contextImports, f));
+    expect(found).not.toContain('conversation/tests/real.test.ts');
+    expect(found).toContain('conversation/tests/other.test.ts:1: ../../../core/asks/daemon/index.ts');
+    expect(found).toContain('conversation/daemon/host.ts:1: ../../../core/asks/tests/support/daemon/asks-half.ts');
+    expect(found).toContain('other/tests/real.test.ts:1: ../../../core/asks/tests/support/daemon/asks-half.ts');
+  });
+
+  test("only Projects' tests may reach Ferrets' New ferret page and client type, and no other Ferrets app file", async () => {
+    const f = ws([
+      {
+        id: 'projects',
+        files: {
+          'tests/page.test.ts': `import '../../../core/ferrets/app/features/new-ferret/new-ferret-page.tsx';\nimport '../../../core/ferrets/app/lib/client.ts';\n`,
+          'tests/other.test.ts': `import '../../../core/ferrets/app/lib/other.ts';\n`,
+          'app/host.ts': `import '../../../core/ferrets/app/features/new-ferret/new-ferret-page.tsx';\n`,
+        },
+      },
+      {
+        id: 'ferrets',
+        core: true,
+        files: {
+          'app/features/new-ferret/new-ferret-page.tsx': 'export {};\n',
+          'app/lib/client.ts': 'export {};\n',
+          'app/lib/other.ts': 'export {};\n',
+        },
+      },
+      { id: 'other', files: { 'tests/page.test.ts': `import '../../../core/ferrets/app/lib/client.ts';\n` } },
+      {
+        id: 'runtimes',
+        files: {
+          'tests/page.test.ts': `import '../../../core/ferrets/app/features/new-ferret/new-ferret-page.tsx';\n`,
+        },
+      },
+    ]);
+    const found = messages(await run(contextImports, f));
+    expect(found).not.toContain('projects/tests/page.test.ts');
+    expect(found).not.toContain('runtimes/tests/page.test.ts');
+    expect(found).toContain('projects/tests/other.test.ts:1: ../../../core/ferrets/app/lib/other.ts');
+    expect(found).toContain(
+      'projects/app/host.ts:1: ../../../core/ferrets/app/features/new-ferret/new-ferret-page.tsx',
+    );
+    expect(found).toContain('other/tests/page.test.ts:1: ../../../core/ferrets/app/lib/client.ts');
+  });
+
+  test("only Antigravity's one delivery test may reach Terminals' pane delivery, its tmux contract and harness screen", async () => {
+    const f = ws([
+      {
+        id: 'antigravity',
+        files: {
+          'tests/unit/delivery.test.ts': `import '../../../terminals/daemon/adapters/tmux/pane-delivery.ts';\nimport '../../../terminals/daemon/lib/tmux/contracts.ts';\nimport '../../../terminals/daemon/lib/tmux/harness-screen.ts';\n`,
+          'tests/unit/other.test.ts': `import '../../../terminals/daemon/adapters/tmux/pane-delivery.ts';\n`,
+          'tests/unit/delivery-too.test.ts': `import '../../../terminals/daemon/index.ts';\n`,
+          'daemon/host.ts': `import '../../terminals/daemon/lib/tmux/harness-screen.ts';\n`,
+        },
+      },
+      {
+        id: 'terminals',
+        files: {
+          'daemon/index.ts': 'export {};\n',
+          'daemon/adapters/tmux/pane-delivery.ts': 'export {};\n',
+          'daemon/lib/tmux/contracts.ts': 'export {};\n',
+          'daemon/lib/tmux/harness-screen.ts': 'export {};\n',
+        },
+      },
+      {
+        id: 'other',
+        files: {
+          'tests/unit/delivery.test.ts': `import '../../../terminals/daemon/adapters/tmux/pane-delivery.ts';\n`,
+        },
+      },
+    ]);
+    const found = messages(await run(contextImports, f));
+    expect(found).not.toContain('antigravity/tests/unit/delivery.test.ts');
+    expect(found).toContain(
+      'antigravity/tests/unit/other.test.ts:1: ../../../terminals/daemon/adapters/tmux/pane-delivery.ts',
+    );
+    expect(found).toContain('antigravity/tests/unit/delivery-too.test.ts:1: ../../../terminals/daemon/index.ts');
+    expect(found).toContain('antigravity/daemon/host.ts:1: ../../terminals/daemon/lib/tmux/harness-screen.ts');
+    expect(found).toContain(
+      'other/tests/unit/delivery.test.ts:1: ../../../terminals/daemon/adapters/tmux/pane-delivery.ts',
+    );
   });
 
   test('a cli half may import its own generated verb list and no other generated file', async () => {
@@ -1787,6 +2028,15 @@ describe('shell-provides', () => {
   test('planted: a links provider outside the taker list is found', () => {
     expect(found(half('conversation', { links: true }))).toEqual([
       expect.stringContaining('provides `shell.links`, but only browsers may'),
+    ]);
+  });
+  test('planted: a prose view outside the taker list, or on a skeleton half, is found; Conversation may provide it', () => {
+    expect(found(half('conversation', { prose: true }))).toEqual([]);
+    expect(found(half('agenda', { prose: true }))).toEqual([
+      expect.stringContaining('provides `shell.prose`, but only conversation may'),
+    ]);
+    expect(found(half('conversation', { prose: true, skeleton: true }))).toEqual([
+      'is a skeleton half with a `shell.prose` view: nothing mounts it',
     ]);
   });
   test('planted: a navBadges key that is not an own screen with a nav entry is found', () => {

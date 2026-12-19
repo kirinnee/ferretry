@@ -140,7 +140,9 @@ export function routeTable(screens: Iterable<ScreenRef>): RouteTable {
             ...(tabId === undefined ? {} : { tabId }),
           };
         }
-        const found = find(false, rest);
+        // The v4 per-daemon Inbox is the Agenda now: its old address (and the `?from=` filter it carried) opens the Agenda, unless a screen of that very name is installed.
+        const found =
+          find(false, rest) ?? (rest.length === 1 && rest[0] === 'inbox' ? find(false, ['agenda']) : undefined);
         return found === undefined ? { kind: 'not-found', path: pathname } : { kind: 'screen', daemon, ...found };
       }
       const found = find(true, parts);
@@ -189,7 +191,10 @@ export const daemonHomeHref = (daemon: string): string => `/d/${encodeURICompone
 export const daemonSettingsHref = (daemon: string, plugin?: string, tab?: string): string =>
   `/d/${encodeURIComponent(daemon)}/settings${plugin === undefined ? '' : `/${encodeURIComponent(plugin)}${tab === undefined ? '' : `/${encodeURIComponent(tab)}`}`}`;
 export const DEVICE_SETTINGS_HREF = '/settings';
-/** Access's pairing page, told which machine refused this browser (a machine id is not a secret; no code rides it). */
-export const pairAgainHref = (daemon: string): string => `/pair?refused=${encodeURIComponent(daemon)}`;
+/** This device's own section of a machine's Settings (`/d/<daemon>/settings/device`); the bare `/settings` page is the recovery page for a browser with no usable machine. */
+export const deviceSettingsHref = (daemon: string): string => daemonSettingsHref(daemon, 'device');
+/** Access's pairing page, told which machine needs pairing and why (a non-secret id, never a code). */
+export const pairAgainHref = (daemon: string, reason: 'refused' | 'replaced' | 'unreachable' = 'refused'): string =>
+  `/pair?${reason}=${encodeURIComponent(daemon)}`;
 /** The app's home (the daemon list). `/` is the public landing page; the app lives under `/app/`. */
 export const HOME_HREF = '/app/';

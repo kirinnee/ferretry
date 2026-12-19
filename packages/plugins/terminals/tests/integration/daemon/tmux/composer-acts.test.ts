@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import type { HarnessScreenReading } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { ComposerActs } from '../../../../daemon/adapters/tmux/composer-acts.ts';
 import { TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
@@ -69,6 +70,35 @@ describe('ComposerActs', () => {
 
       // Assert
       should(actual.blockingPrompt).not.be.undefined();
+    });
+
+    it('should read a failed capture as NOT a ready prompt, so it never passes for an empty box (review of PR 3357, fix 3)', async () => {
+      // Arrange: the stored draft is still in the pane, but tmux fails the screen capture once.
+      const server = new FakeTmuxServer();
+      server.composer = 'the words the harness rewound';
+      let failing = true;
+      const port = {
+        execute: async (argv: readonly string[], stdin?: string) =>
+          failing && argv[0] === 'capture-pane'
+            ? { code: 1, stdout: '', stderr: 'capture failed' }
+            : await server.execute(argv, stdin),
+      };
+      const flaky = new ComposerActs(new TmuxController(port), SESSION, async ms => server.advance(ms), KEYS);
+
+      // Act
+      const lost = await flaky.observe();
+      failing = false;
+      const recovered = await flaky.observe();
+
+      // Assert: the failed look reads no draft AND no ready prompt — unknown, not "cleared".
+      should(lost.alive).equal(true);
+      should(lost.activeWork).equal(false);
+      should(lost.draft).be.undefined();
+      should(lost.promptReady).equal(false);
+      should(recovered.draft).not.be.undefined();
+      // A real empty box, by contrast, is positively read as a ready prompt.
+      server.composer = '';
+      should((await flaky.observe()).promptReady).equal(true);
     });
 
     it('should report a draft a person left in the composer', async () => {
@@ -312,6 +342,18 @@ describe('ComposerActs', () => {
       should(actual).equal('submitted');
     });
 
+    it('should press nothing strictly for a draft that differs from the payload only by whitespace (review of PR 3357)', async () => {
+      // Arrange: our rewound "123456" was edited by a person into "123 456"; ignoring whitespace pressed it.
+      const server = new FakeTmuxServer();
+      server.composer = 'Please compare item 123 456';
+
+      // Act
+      const actual = await acts(server).submitComposer('Please compare item 123456', true);
+
+      // Assert
+      should(actual).equal('absent');
+    });
+
     it('should report holding when the harness never reads the Enter', async () => {
       // Arrange
       const server = new FakeTmuxServer();
@@ -325,5 +367,49 @@ describe('ComposerActs', () => {
       should(actual).equal('holding');
       should(server.calls.filter(call => call.at(-1) === 'Enter')).have.length(1);
     });
+  });
+});
+
+/** The same acts over a controller whose harness reader states what the screen is (the production binding for a registered harness). */
+function actsReadBy(server: FakeTmuxServer, reading: HarnessScreenReading): ComposerActs {
+  return new ComposerActs(
+    new TmuxController(server, undefined, { key: 'fixture', read: () => reading }),
+    SESSION,
+    async milliseconds => server.advance(milliseconds),
+    KEYS,
+  );
+}
+
+describe('ComposerActs over a harness that says what its screen is', () => {
+  it('should press no Enter while the harness says it is working or is not at its prompt, whatever the text shows', async () => {
+    for (const reading of [
+      { working: true, atPrompt: true, composer: null },
+      { working: false, atPrompt: false, composer: null },
+    ] satisfies HarnessScreenReading[]) {
+      const server = new FakeTmuxServer();
+      server.composer = 'ship it';
+
+      const actual = await actsReadBy(server, reading).submitComposer('ship it');
+
+      should(actual).equal('absent');
+      should(server.calls.some(call => call.at(-1) === 'Enter')).equal(false);
+      should(server.composer).equal('ship it');
+    }
+  });
+
+  it('should leave the composer alone, as stuck, while the harness says it is working or is not at its prompt', async () => {
+    for (const reading of [
+      { working: true, atPrompt: true, composer: null },
+      { working: false, atPrompt: false, composer: null },
+    ] satisfies HarnessScreenReading[]) {
+      const server = new FakeTmuxServer();
+      server.composer = 'one line payload';
+
+      const actual = await actsReadBy(server, reading).clearComposer('one line payload');
+
+      should(actual).equal('stuck');
+      should(server.calls.some(call => call.at(-1) === 'C-u')).equal(false);
+      should(server.composer).equal('one line payload');
+    }
   });
 });

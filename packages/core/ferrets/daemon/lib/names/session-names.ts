@@ -279,7 +279,7 @@ export class SessionRenameService {
   }
 }
 
-/** What the archive registry kept of an archived session's name (`DaemonStorage.listArchivedSessions`). */
+/** What the archive kept of an archived session's name (`DaemonStorage.listArchivedSessions`). */
 export interface ArchivedSessionName {
   readonly id: string;
   readonly name?: string;

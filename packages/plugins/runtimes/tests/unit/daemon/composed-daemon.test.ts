@@ -8,6 +8,9 @@
  * hold through the routes, and a seam that is unavailable still answers in a sentence.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import type { RuntimesHarnessKit } from '../../../contract/index.ts';
+import { claudeRuntimesKit } from '../../../../claude-code/daemon/lib/runtimes-kit/index.ts';
+import { codexRuntimesKit } from '../../../../codex/daemon/lib/runtimes-kit/index.ts';
 import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { AutoResumeDecide, FerretsChanged } from '@ferretry/core-ferrets/contract';
@@ -28,6 +31,9 @@ import type { Instant } from '@ferretry/std';
 import type { ChildHandle, KernelPorts } from '@ferretry/kernel/contract';
 import {
   type MachineBrowserPorts,
+  PROFILE_COMPONENTS_KEY,
+  ProfileClaudeSettingsSource,
+  ProfileCodexSettingsSource,
   PROFILE_ITEMS,
   RuntimeHomeUnreadable,
   RuntimesPort,
@@ -46,7 +52,7 @@ afterEach(cleanupWorlds);
 const INERT = 'INERT_SIGN_IN_FIXTURE';
 
 const CONFIG = {
-  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default', agent: true } },
+  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default' } },
   profiles: { default: { contents: ['modelSets/heavy'] } },
   'model-sets': { heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
 };
@@ -57,6 +63,43 @@ interface Composed {
   readonly stubbed: string[];
 }
 
+/** A harness plugin's kit per harness; a key present with `undefined` is a plugin that offers none. */
+type HarnessKits = { claude?: RuntimesHarnessKit | undefined; codex?: RuntimesHarnessKit | undefined };
+
+/** Synthetic settings collections carrying the real kits offered by the harness settings sources. */
+function settingsOwners(kits: HarnessKits = {}): DaemonImplementation<any>[] {
+  return (
+    [
+      [
+        'claude-code',
+        ProfileClaudeSettingsSource,
+        'runtimes.components.settings.claude:components',
+        'claude' in kits ? kits.claude : claudeRuntimesKit,
+      ],
+      [
+        'codex',
+        ProfileCodexSettingsSource,
+        'runtimes.components.settings.codex:components',
+        'codex' in kits ? kits.codex : codexRuntimesKit,
+      ],
+    ] as const
+  ).map(
+    ([id, hook, name, kit]) =>
+      implementDaemon(
+        definePlugin({
+          id,
+          title: id,
+          version: '5.0.0',
+          api: 5,
+          core: false,
+          kinds: [],
+          hooks: { takes: [{ hook, key: PROFILE_COMPONENTS_KEY }] },
+        }),
+        { build: () => ({ hooks: { [name]: { kit, list: async () => [], read: async () => undefined } } }) } as never,
+      ) as DaemonImplementation<any>,
+  );
+}
+
 /** The composed daemon over the real roots of a fleet world; `assemble` swaps the composition (the unavailable one). */
 async function compose(
   options: {
@@ -64,6 +107,8 @@ async function compose(
     readonly config?: Record<string, unknown>;
     readonly logins?: ReturnType<typeof sampleLogin>[];
     readonly executables?: readonly string[];
+    /** A harness plugin's kit, when a test wants it partial. */
+    readonly kits?: HarnessKits;
     readonly ferrets?: FakeFerrets;
     readonly vault?: FakeVault;
     readonly sources?: ModelCatalogSourcesView;
@@ -89,7 +134,7 @@ async function compose(
   const real: RuntimesAssembler = ctx =>
     (options.assemble ?? hostAssembly)({ ...ctx, kernel: { ...ctx.kernel, roots: world.roots } } as never);
   const host = await testHost({
-    plugins: [runtimesDaemon(real) as DaemonImplementation<any>],
+    plugins: [...settingsOwners(options.kits), runtimesDaemon(real) as DaemonImplementation<any>],
     fakes: {
       ferrets: options.ferrets ?? new FakeFerrets(),
       logins: composedLogins,
@@ -125,7 +170,6 @@ const put = (name: string, extra: Record<string, unknown> = {}) => ({
     name,
     credential: 'claude-you',
     profile: 'default',
-    agent: true,
     create: true,
     addAnother: true,
     ...extra,
@@ -135,16 +179,10 @@ const put = (name: string, extra: Record<string, unknown> = {}) => ({
 /** A `machine.settings` change as a client sends it: every machine setting together, with the ones named here moved. */
 const MACHINE_SETTINGS = (moved: Record<string, unknown>) => ({
   kind: 'machine.settings',
-  agentPermissions: 'skip',
   defaultRuntime: null,
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: true,
-  publicUsageFeed: false,
   ...moved,
 });
 
@@ -329,6 +367,99 @@ describe('a real apply through the composed daemon', () => {
     ]);
   });
 
+  describe.each([
+    ['claude', 'claude-code'],
+    ['codex', 'codex'],
+  ] as const)('%s, whose plugin offers no kit at all', (word, key) => {
+    const absent = { kits: { [word]: undefined } };
+
+    it('answers the scan with a typed 409 refusal, not the unreadable one', async () => {
+      const { host } = await compose(absent);
+      const scan = await host.request('GET', '/v1/runtimes/setup/scan');
+      expect(scan.status).toBe(409);
+      expect(scan.json<{ error: string; code: string }>()).toMatchObject({
+        error: `${word} is not supported here`,
+        code: 'fleet_setup_refused',
+      });
+    });
+
+    it('answers a staged import with a typed 409 refusal, not an internal error', async () => {
+      const { host } = await compose(absent);
+      const staged = await host.request('POST', '/v1/runtimes/proposals', {
+        body: { change: { kind: 'setup.import', include: [key] } },
+      });
+      expect(staged.status).toBe(409);
+      expect(staged.json<{ error: string; code: string }>()).toMatchObject({
+        error: `${word} is not supported here`,
+        code: 'fleet_change_refused',
+      });
+    });
+  });
+
+  describe.each([
+    ['claude', 'claude-code', claudeRuntimesKit],
+    ['codex', 'codex', codexRuntimesKit],
+  ] as const)('%s, whose plugin gives no import harvest', (word, key, kit) => {
+    const partial = { kits: { [word]: { ...kit, harvest: undefined } } };
+
+    it('answers the scan with a typed 409 refusal, never an internal error', async () => {
+      const { host } = await compose(partial);
+      const scan = await host.request('GET', '/v1/runtimes/setup/scan');
+      expect(scan.status).toBe(409);
+      expect(scan.json<{ error: string; code: string }>()).toMatchObject({
+        error: `${word} is not supported here`,
+        code: 'fleet_setup_refused',
+      });
+    });
+
+    it('answers a staged import with a typed 409 refusal and stages nothing', async () => {
+      const { host } = await compose(partial);
+      const staged = await host.request('POST', '/v1/runtimes/proposals', {
+        body: { change: { kind: 'setup.import', include: [key] } },
+      });
+      expect(staged.status).toBe(409);
+      expect(staged.json<{ error: string; code: string }>()).toMatchObject({
+        error: `${word} is not supported here`,
+        code: 'fleet_change_refused',
+      });
+    });
+  });
+
+  describe('two harnesses requested, the second one losing its harvest after the scan', () => {
+    /** Claude's real kit with a counter on its harvest; Codex scans fine but cannot harvest. */
+    const counted = () => {
+      const calls = { harvest: 0 };
+      const claude = {
+        ...claudeRuntimesKit,
+        harvest: (...args: Parameters<NonNullable<RuntimesHarnessKit['harvest']>>) => {
+          calls.harvest += 1;
+          return claudeRuntimesKit.harvest!(...args);
+        },
+      };
+      return { calls, kits: { claude, codex: { ...codexRuntimesKit, harvest: undefined } } };
+    };
+
+    it('refuses the scan with the typed 409 and runs no harvest at all', async () => {
+      const { calls, kits } = counted();
+      const { host } = await compose({ kits });
+      const scan = await host.request('GET', '/v1/runtimes/setup/scan');
+      expect(scan.status).toBe(409);
+      expect(scan.json<{ code: string }>().code).toBe('fleet_setup_refused');
+      expect(calls.harvest).toBe(0);
+    });
+
+    it('refuses the staged import with the typed 409 and runs no harvest at all', async () => {
+      const { calls, kits } = counted();
+      const { host } = await compose({ kits });
+      const staged = await host.request('POST', '/v1/runtimes/proposals', {
+        body: { change: { kind: 'setup.import', include: ['claude-code', 'codex'] } },
+      });
+      expect(staged.status).toBe(409);
+      expect(staged.json<{ code: string }>().code).toBe('fleet_change_refused');
+      expect(calls.harvest).toBe(0);
+    });
+  });
+
   describe('an install through the registered wiring (route -> host assembly -> installer)', () => {
     const closed = (text = '') =>
       new ReadableStream<Uint8Array>({
@@ -393,6 +524,22 @@ describe('a real apply through the composed daemon', () => {
     });
   });
 
+  it('K4-1 refuses a native runtime name with a space or a capital in one sentence naming the rule, never a 500, and nothing is written', async () => {
+    const { host, world } = await compose();
+
+    const staged = await host.request('POST', '/v1/runtimes/proposals', {
+      body: put('Ferretry strict', { harness: 'ferretry-strict' }),
+    });
+
+    expect(staged.status).toBe(409);
+    expect(staged.json()).toMatchObject({
+      code: 'runtime_refused',
+      error: 'Use only letters, digits and dashes. Use Ferretry-strict?',
+    });
+    expect(JSON.stringify((await host.request('GET', '/v1/runtimes')).json())).not.toContain('Ferretry strict');
+    expect(await readdir(world.fleet)).not.toContain('manifest.json');
+  });
+
   it('C2 refuses a change in a sentence while a part of the model stands in, BEFORE any file is written: the runtime file is absent and the next apply does not publish it', async () => {
     const { host, world } = await compose({
       config: { ...CONFIG, profiles: { default: { contents: ['modelSets/heavy', 'mcp/github'] } } },
@@ -449,28 +596,23 @@ describe('a real apply through the composed daemon', () => {
     expect(JSON.stringify(staged.json())).toContain('guard');
   });
 
-  it('C1 refuses a machine.settings change of a field no file of Runtimes holds, saves nothing and writes no home with a loosened permission mode', async () => {
+  it('C1 refuses a machine.settings change that names a setting another plugin owns, saves nothing and writes no home', async () => {
     const { host, world } = await compose();
 
     const staged = await host.request('POST', '/v1/runtimes/proposals', {
-      body: { change: MACHINE_SETTINGS({ agentPermissions: 'auto', publicUsageFeed: true }) },
+      body: { change: MACHINE_SETTINGS({ browserMode: 'window', publicUsageFeed: true, agendaMode: false }) },
     });
 
+    // The wire holds none of them: browsers.yaml, usage.yaml and agenda.yaml own them, so the change is refused as a shape.
     expect(staged.status).toBeGreaterThanOrEqual(400);
-    const sentence = JSON.stringify(staged.json());
-    expect(sentence).toContain('agentPermissions');
-    expect(sentence).toContain('publicUsageFeed');
-    expect(sentence).toContain('nothing was changed');
     // Nothing was reported applied, nothing saved, and no home or wrapper was published at all.
     expect(await readdir(world.fleet)).not.toContain('manifest.json');
-    const machine = (await host.request('GET', '/v1/runtimes/machine')).json<{
-      agentPermissions: string;
-      publicUsageFeed: boolean;
-    }>();
-    expect(machine).toMatchObject({ agentPermissions: 'skip', publicUsageFeed: false });
+    const machine = (await host.request('GET', '/v1/runtimes/machine')).json<Record<string, unknown>>();
+    for (const key of ['browserMode', 'browserProxy', 'agendaMode', 'publicUsageFeed'])
+      expect(machine).not.toHaveProperty(key);
   });
 
-  it('C1 refuses an agent-permissions change for the owner as for anyone, and a later apply publishes the Skip default, never Auto', async () => {
+  it('C1 refuses a stale agentPermissions field for the owner as for anyone (the machine no longer has one), and a later apply publishes the Skip default, never Auto', async () => {
     const { host, world } = await compose();
     await host.request('POST', '/v1/runtimes/proposals', {
       body: { change: MACHINE_SETTINGS({ agentPermissions: 'auto' }) },
@@ -501,8 +643,8 @@ describe('a real apply through the composed daemon', () => {
       config: {
         ...CONFIG,
         runtimes: {
-          'claude-default': { login: 'claude-you', profile: 'default', agent: true },
-          'claude-second': { login: 'claude-you', profile: 'default', agent: true },
+          'claude-default': { login: 'claude-you', profile: 'default' },
+          'claude-second': { login: 'claude-you', profile: 'default' },
         },
       },
     });
@@ -889,6 +1031,7 @@ describe('the default composition stands in for the services and keeps a broken 
     const world = await fleetWorld();
     const host = await testHost({
       plugins: [
+        ...settingsOwners(),
         runtimesDaemon(ctx =>
           hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: world.roots } } as never),
         ) as DaemonImplementation<any>,
@@ -916,7 +1059,7 @@ describe('the default composition stands in for the services and keeps a broken 
     codexEnded(ferrets);
     const world = await fleetWorld();
     const host = await testHost({
-      plugins: [runtimesDaemon(brokenFleet(world.roots)) as DaemonImplementation<any>],
+      plugins: [...settingsOwners(), runtimesDaemon(brokenFleet(world.roots)) as DaemonImplementation<any>],
       fakes: {
         ferrets,
         logins: fakeLogins([sampleLogin('claude-you', { store: 'ferretry' })]),
@@ -1367,5 +1510,48 @@ describe('secretNamesOver: the name listing is the only thing the setup is hande
     // @ts-expect-error — `run` is not `names`; the port takes `Pick<VaultApi, 'names'>` and nothing wider is read.
     secretNamesOver({ run: async () => undefined });
     expect(true).toBe(true);
+  });
+});
+
+describe('the first-run scan over a synthetic Claude and Codex setup (C59 O8-15)', () => {
+  /** Every path under a directory with the BYTES of each file (base64; a directory is `null`): a rewrite in place shows. */
+  const listing = async (directory: string): Promise<Record<string, string | null>> => {
+    const found: Record<string, string | null> = {};
+    for (const path of (await readdir(directory, { recursive: true })).sort())
+      found[path] = (await stat(join(directory, path))).isFile()
+        ? (await readFile(join(directory, path))).toString('base64')
+        : null;
+    return found;
+  };
+
+  it('finds Claude and Codex ready to import, and writes nothing until the person confirms', async () => {
+    const { host, world } = await compose();
+    const claude = join(world.person, '.claude');
+    const codex = join(world.person, '.codex');
+    await writeFile(join(claude, 'CLAUDE.md'), '# rules\nBe brief.');
+    await writeFile(join(claude, 'settings.json'), JSON.stringify({ model: 'claude-opus-5-5', env: {} }));
+    for (let index = 0; index < 20; index += 1) {
+      const skill = join(claude, 'skills', `skill-${index}`);
+      await mkdir(skill, { recursive: true });
+      await writeFile(join(skill, 'SKILL.md'), `---\nname: skill-${index}\n---\nDo thing ${index}.`);
+    }
+    await writeFile(join(codex, 'config.toml'), 'model = "gpt-6.1-sol"\n');
+    await writeFile(join(codex, 'AGENTS.md'), '# rules\nBe brief.');
+    for (let index = 0; index < 10; index += 1) {
+      const skill = join(codex, 'skills', `tool-${index}`);
+      await mkdir(skill, { recursive: true });
+      await writeFile(join(skill, 'SKILL.md'), `---\nname: tool-${index}\n---\nUse tool ${index}.`);
+    }
+    const before = { fleet: await listing(world.fleet), person: await listing(world.person) };
+
+    const scan = await host.request('GET', '/v1/runtimes/setup/scan');
+    expect(scan.status).toBe(200);
+    const body = JSON.stringify(scan.json());
+
+    // Both tools' setup is found, so the import is ready to apply; the scan is a read and left both folders as they were.
+    expect(body).toContain('skill-19');
+    expect(body).toContain('tool-9');
+    expect(body).toContain('CLAUDE.md');
+    expect({ fleet: await listing(world.fleet), person: await listing(world.person) }).toEqual(before);
   });
 });

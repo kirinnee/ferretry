@@ -1,0 +1,14 @@
+# The models the Kiro CLI offers, for a Kiro API-key login.
+label: Kiro
+docs: https://kiro.dev/docs/cli/
+verified: '2026-12-02'
+unverified:
+  - "Kiro's own list (`kiro-cli chat --list-models`) needs a sign-in, so this build lists only `auto`, Kiro's own default; no other id was confirmed."
+  - 'A model Kiro names by another id can be typed as a custom id; which models a key can use depends on the Kiro plan.'
+customIds: true
+kiro:
+  models:
+    - id: auto
+      label: Auto
+      tier: balanced
+      default: true

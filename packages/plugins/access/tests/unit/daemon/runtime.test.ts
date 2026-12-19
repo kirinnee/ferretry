@@ -13,6 +13,7 @@ import {
   type GateApi,
   type GateConfig,
   LIMITED_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   STEP_UP_ACTS,
 } from '@ferretry/core-gate/contract';
 import { stepUpWitnessConformance } from '@ferretry/core-gate/contract/testing';
@@ -517,6 +518,22 @@ describe('the pair session mode', () => {
       kind: 'device',
       holder: deviceId as HolderId,
       grants: FULL_DEVICE_GRANTS,
+      platform: 'browser',
+    });
+  });
+
+  test('W2 a registered worker is answered as platform worker with every grant off, so Gate admits it only on a worker route', async () => {
+    const w = world();
+    const { pairing } = await w.runtime.ready();
+    const key = await newDeviceKey();
+    const outcome = await redeem(w, { code: pairing.mint('full', undefined, 'worker').code, deviceKey: key });
+    if (outcome === 'refused') throw new Error('the worker registration was refused');
+    const { deviceId } = PairingResponseSchema.parse(outcome.fields.response);
+    expect(w.runtime.credentials.standing(deviceId as HolderId, w.clock.now())).toEqual({
+      kind: 'device',
+      holder: deviceId as HolderId,
+      grants: NO_DEVICE_GRANTS,
+      platform: 'worker',
     });
   });
 
@@ -1349,4 +1366,35 @@ describe('the buzz port', () => {
     expect(await clear(['two words'])).toBe(0);
     expect(await clear([], 'device_1')).toBe(0);
   });
+});
+
+test('E-06 mounted verification refusal reaches the grant journal without assertion bytes', async () => {
+  const w = world();
+  const device = await paired(w);
+  const refused = await asDevice(w, 'POST /v1/step-up', device.deviceId, {
+    credentialId: 'c3ludGhldGlj',
+    clientDataJSON: 'c3ludGhldGlj',
+    authenticatorData: 'c3ludGhldGlj',
+    signature: 'c3ludGhldGlj',
+  });
+  expect(refused.status).toBe(401);
+  const journal = w.folder.raw(GrantAuditFile) ?? '';
+  expect(journal).toContain('passkey.verification-refused=not-verified');
+  expect(journal).toContain(`device:${device.deviceId}`);
+  expect(journal).not.toContain('c3ludGhldGlj');
+});
+
+test('E-24 mounted browser-failure report records only the fixed reason and proved device', async () => {
+  const w = world();
+  const device = await paired(w);
+  const response = await asDevice(w, 'POST /v1/passkeys/failure', device.deviceId, {
+    ceremony: 'unlock',
+    reason: 'cancelled',
+  });
+  expect(response.status).toBe(200);
+  const journal = w.folder.raw(GrantAuditFile) ?? '';
+  expect(journal).toContain('passkey.browser-failed=unlock:cancelled');
+  expect(journal).toContain(`device:${device.deviceId}`);
+  const wired = await w.runtime.ready();
+  expect(wired.stepUp.unlockRequired({ deviceId: device.deviceId, appSession: 'page' })).toBe(true);
 });

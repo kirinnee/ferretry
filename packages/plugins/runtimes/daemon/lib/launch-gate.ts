@@ -25,14 +25,17 @@ import {
   type StartDecideInput,
 } from '@ferretry/core-ferrets/contract';
 import type { HookDecision } from '@ferretry/kernel/contract';
+import { type HarnessKind, kindOrUndefined } from './harness-kind.ts';
 import { FleetManifestUnreadableError } from './manifest-reading.ts';
 import { launchContextWindow, type ModelWindows, resolveLaunchCompactAt } from './launch-compact-at.ts';
 
 /** What the launch gate needs of one published runtime. */
 interface RuntimeLaunchFacts {
-  readonly kind: 'claude' | 'codex';
+  readonly kind: HarnessKind;
   /** Where ferrets on this account compact, in tokens, when the manifest names a number (`auto` is absent). */
   readonly compactAt?: number;
+  /** Why an AUTO launch of it alone is refused (the account's `autoRefusal`); absent when none is. */
+  readonly autoRefusal?: string;
   /** The account's default model and the context window its catalog declares per model: what caps a trigger. */
   readonly windows: ModelWindows;
 }
@@ -47,7 +50,7 @@ export interface RuntimeLaunchFactsSource {
 
 const CLAUDE_CODE = 'claude-code';
 
-/** No window is declared anywhere: the launch falls back to v4's default for a model that states none. */
+/** No window is declared anywhere: an unstated window is UNKNOWN, and only the compact-at floor is checked. */
 const NO_WINDOWS: ModelWindows = { models: [] };
 
 /** What a `start.decide` checked and `launch.parts` is to use: the runtime asked for and the facts it read. */
@@ -77,13 +80,13 @@ export class LaunchGate {
     // A START's own compaction trigger is judged against the window of the model it names, for EVERY harness (v4's
     // `checkCompactAt` on the plan's window, before anything was written). A relaunch carries none here (the later launch
     // falls back to Auto). A runtime that is not named, or not published, has no declared window: an EXPLICIT value is then
-    // judged against the conservative 200k window v4 used for a model that states none (a `[1m]` selector still states 1M).
+    // judged against the floor only: a model that states no window has an UNKNOWN one (a `[1m]` selector still states 1M).
     const explicitCompactAt = input.by === 'resume' ? undefined : input.compactAt;
     if (input.runtime === undefined) {
       const refusal =
         explicitCompactAt === undefined
           ? undefined
-          : checkCompactAt(explicitCompactAt, launchContextWindow(input.model, NO_WINDOWS));
+          : checkCompactAt(explicitCompactAt, launchContextWindow(input.harness, input.model, NO_WINDOWS));
       return refusal === undefined ? { allow: true } : { allow: false, reason: refusal };
     }
     if (input.harness !== CLAUDE_CODE && explicitCompactAt === undefined) return { allow: true };
@@ -103,7 +106,10 @@ export class LaunchGate {
       };
     }
     if (explicitCompactAt !== undefined) {
-      const refusal = checkCompactAt(explicitCompactAt, launchContextWindow(input.model, facts?.windows ?? NO_WINDOWS));
+      const refusal = checkCompactAt(
+        explicitCompactAt,
+        launchContextWindow(input.harness, input.model, facts?.windows ?? NO_WINDOWS),
+      );
       if (refusal !== undefined) return { allow: false, reason: refusal };
     }
     if (input.harness !== CLAUDE_CODE) return { allow: true };
@@ -123,12 +129,12 @@ export class LaunchGate {
           `the login settings of runtime ${spec.runtime} were not checked for this launch, so the ferret was not started`,
         );
       const facts = checked.facts;
-      if (facts === undefined || facts.kind !== 'claude') return [];
+      if (facts === undefined || facts.kind !== kindOrUndefined(spec.harness)) return [];
       // v4's `resolveCompactAt`: the ferret's own value over the login's default, and nothing the model cannot honour.
       const at = resolveLaunchCompactAt({
         own: spec.compactAt,
         accountDefault: facts.compactAt,
-        window: launchContextWindow(spec.model, facts.windows),
+        window: launchContextWindow(spec.harness, spec.model, facts.windows),
       });
       const organizationType =
         spec.login === undefined ? undefined : await this.deps.organizationType?.(spec.login).catch(() => undefined);

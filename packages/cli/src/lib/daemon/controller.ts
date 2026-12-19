@@ -124,7 +124,7 @@ class DaemonShutdownFailedError extends Error {
 /** What the shell's launcher came to. */
 type DaemonLaunchOutcome = { readonly started: true } | { readonly started: false; readonly why: string };
 
-/** What `fy daemon status` learns of the daemon's supervisor; `unread` is a manager this build does not ask (launchd). */
+/** What `fy daemon status` learns of the daemon's supervisor; `unread` is a manager that could not be read, and says why. */
 export type DaemonSupervision =
   | {
       readonly kind: 'read';
@@ -135,7 +135,7 @@ export type DaemonSupervision =
       /** Serving, but not as the installed service manager's daemon. */
       readonly orphan: boolean;
     }
-  | { readonly kind: 'unread'; readonly daemon: string; readonly manager: DaemonManagerKind };
+  | { readonly kind: 'unread'; readonly daemon: string; readonly manager: DaemonManagerKind; readonly why: string };
 
 /** The two reads that need a connection to the daemon, supplied by the verb that runs. */
 export interface DaemonControlReads {
@@ -288,14 +288,15 @@ export class DaemonController {
   }
 
   /**
-   * What supervises the daemon, for `fy daemon status`: a read, never a change. launchd is not read in 5.0 (the Mac end
-   * list), so a Mac says so instead of asking `launchctl`. The pid is the answering daemon's own (`GET /healthz`).
+   * What supervises the daemon, for `fy daemon status`: a read, never a change. A launchd that cannot be read (no
+   * `launchctl`, a refusal, output no one understands) is said as such, not guessed. The pid is the answering daemon's own
+   * (`GET /healthz`).
    */
   async supervision(): Promise<DaemonSupervision> {
     const { manager, daemonName: daemon } = this.deps.layout;
-    if (manager === 'launchd') return { kind: 'unread', daemon, manager };
     const owner = await this.#owner();
     const report = await owner.inspect();
+    if (report.unreadable !== undefined) return { kind: 'unread', daemon, manager, why: report.unreadable };
     const answering = await this.deps.health.probe();
     return {
       kind: 'read',
@@ -727,11 +728,14 @@ export class DaemonController {
   }
 
   async #stopAndWatch(owner: IDaemonSupervisor, pidHint: number | undefined): Promise<void> {
-    await owner.stop({ pidHint, escalate: false });
+    // The daemon's identity BEFORE the first signal: every later look and signal is tied to it, so a pid reused by an
+    // unrelated process after the daemon exits reads as "gone", never as a daemon still to be killed.
+    const identity = pidHint === undefined ? undefined : await owner.identify(pidHint);
+    await owner.stop({ pidHint, identity, escalate: false });
     const startedAtMs = this.deps.clock.now();
     let escalated = false;
     while (true) {
-      if (await this.#down(owner, pidHint)) return;
+      if (await this.#down(owner, pidHint, identity)) return;
       const decision = decideShutdown(this.deps.clock.now() - startedAtMs, escalated, this.shutdown);
       if (decision === 'give-up') {
         throw new DaemonShutdownFailedError(
@@ -741,15 +745,15 @@ export class DaemonController {
       if (decision === 'escalate') {
         escalated = true;
         this.deps.out.warn(`${this.#name} has not stopped; escalating to an unconditional kill`);
-        await owner.stop({ pidHint, escalate: true });
+        await owner.stop({ pidHint, identity, escalate: true });
       }
       await this.deps.clock.sleep(this.shutdown.cadenceMs);
     }
   }
 
-  async #down(owner: IDaemonSupervisor, pidHint: number | undefined): Promise<boolean> {
+  async #down(owner: IDaemonSupervisor, pidHint: number | undefined, identity: string | undefined): Promise<boolean> {
     if ((await this.deps.health.probe()) !== undefined) return false;
-    const report = await owner.inspect(pidHint === undefined ? undefined : { pid: pidHint });
+    const report = await owner.inspect(pidHint === undefined ? undefined : { pid: pidHint, identity });
     return report.state !== 'running';
   }
 }

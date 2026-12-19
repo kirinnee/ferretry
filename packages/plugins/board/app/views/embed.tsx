@@ -190,7 +190,8 @@ function ChildTasks({
   readonly names: FerretNames;
 }) {
   const proof = useBoardTask(store, THIS_MACHINE, parent, { beat: false });
-  const { model, status, machines } = useBoard(store, MACHINES, CHILD_FILTERS, { beat: false });
+  const scope = useMemo(() => ({ parent }), [parent]);
+  const { model, status, machines } = useBoard(store, MACHINES, CHILD_FILTERS, { beat: false, scope });
   const lanes = useMemo(() => childLanes(model, parent), [model, parent]);
   if (proof.task === null) {
     if (proof.missing) return note(parent, 'No task with this id.');

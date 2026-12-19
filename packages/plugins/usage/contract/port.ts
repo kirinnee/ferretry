@@ -42,6 +42,8 @@ export interface PaneLimitView {
  * catalog. Nothing returns a token: a provider is asked inside Usage and only the reading comes out.
  */
 export interface UsageApi {
+  /** The zone of the owner device last in use, from Usage's runtime state (never usage.yaml); the host zone on a fresh install until one reports; `undefined` while the stored file is damaged and no device has reported this run (reminders stay quiet). */
+  reminderTimeZone(): Promise<string | undefined>;
   /** Percent of the 5-hour/weekly quota left for a login (the tighter of the two), or `undefined` when unknown. */
   headroomPercent(login: string): Promise<number | undefined>;
   /** The account-health feed: one cached reading per daemon, shared by every reader. */
@@ -51,6 +53,11 @@ export interface UsageApi {
   pauseOf(login: LoginId): LoginPause | undefined;
   /** The limits live panes prove, by login (see {@link PaneLimitView}); none when Ferrets cannot say. */
   paneLimits(): Promise<readonly PaneLimitView[]>;
+  /**
+   * What one finished session cost in dollars, priced from its own transcript, or `undefined` when it has no priced row
+   * yet (analytics reads a transcript some time after it ends). A keyed read of that session only.
+   */
+  sessionCostUsd(session: string): Promise<number | undefined>;
   /** Every budgeted login's standing. */
   budgets(): Promise<BudgetsView>;
   /** The last provider quota reading for a login, when it has one. */
@@ -71,4 +78,13 @@ export interface UsageApi {
 export const UsagePort = definePort<UsageApi>('usage');
 
 /** The read models others and the app may call (`manifest.data.readModels`). */
-export const USAGE_READ_MODELS = ['feed', 'pauses', 'paneLimits', 'budgets', 'quota', 'insights', 'pricing'] as const;
+export const USAGE_READ_MODELS = [
+  'reminderTimeZone',
+  'feed',
+  'pauses',
+  'paneLimits',
+  'budgets',
+  'quota',
+  'insights',
+  'pricing',
+] as const;

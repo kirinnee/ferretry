@@ -101,10 +101,30 @@ describe('fy login ls / check / test / presets', () => {
     should(text).containEql('Needs sign-in:\n  fz login signin codex-you');
   });
 
+  it('should say a runtime was made automatically, for a login with one and for a mix', async () => {
+    const world = fakeWorld({
+      gateway: {
+        logins: () =>
+          loginList(
+            login({ id: 'ds', usedBy: ['ds-auto'], usedByDerived: ['ds-auto'] }),
+            login({ id: 'mixed', usedBy: ['hand', 'mixed-auto'], usedByDerived: ['mixed-auto'] }),
+          ),
+      },
+    });
+
+    await loginLs(world.deps, { args: [], options: {} });
+
+    const text = world.out.text('report');
+    should(text).containEql('Used by 1 runtime (made automatically): ds-auto');
+    should(text).containEql('Used by 2 runtimes: hand, mixed-auto (made automatically)');
+  });
+
   it('should say how to add the first login when there are none, and print JSON when asked', async () => {
     const world = fakeWorld({ gateway: { logins: () => loginList() } });
     await loginLs(world.deps, { args: [], options: {} });
-    should(world.out.text('report')).equal('No logins on box yet. Add one with `fz login add claude` (or codex).');
+    should(world.out.text('report')).equal(
+      'No logins on box yet. Add one with `fz login add <tool-or-provider>` (tools: `fz runtime scan`, providers: `fz login presets`).',
+    );
     await loginLs(world.deps, { args: [], options: { json: true } });
     should(JSON.parse(world.out.lines[1]?.text as string)).match({ format: 1, machine: 'box' });
   });

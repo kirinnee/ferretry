@@ -7,10 +7,10 @@
 
 /** localStorage: this device's dictation settings. */
 export const STT_SETTINGS_STORAGE_KEY = 'fy:voice:stt-settings';
-/** localStorage: what this device learned about which engines run well. */
-export const SPEED_MEMORY_STORAGE_KEY = 'fy:voice:speed-memory';
 /** localStorage: this device's Auto-read replies, voice and rate. */
 export const LIVE_VOICE_STORAGE_KEY = 'fy:voice:live-settings';
+/** localStorage: this device has seen (and tapped past) the one-time "Talk to this ferret" hint over the Voice mode icon. */
+export const VOICE_MODE_HINT_STORAGE_KEY = 'fy:voice:voice-mode-hint';
 /** localStorage: the dictation debug switch. */
 export const DICTATION_DEBUG_STORAGE_KEY = 'fy:voice:dictation-debug';
 

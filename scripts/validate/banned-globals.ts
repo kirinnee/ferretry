@@ -119,7 +119,30 @@ export function bannedIn(file: string, where = file, browser = false): Finding[]
  */
 export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folder: string; readonly reason: string }[] =
   [
+    {
+      pkg: 'conversation',
+      folder: 'app/vite-durian.ts',
+      reason:
+        'a build-time Vite plugin the shell config registers: it runs the installed Durian package stylesheet script with bun; it never runs in a browser or a daemon',
+    },
+    {
+      pkg: 'voice',
+      folder: 'app/vite-voice.ts',
+      reason:
+        "a build-time Vite plugin the shell config registers (the Voice speech workers' build): it reads one installed .wasm file (libopus) into the phone's Opus worker script; it never runs in a browser or a daemon",
+    },
     { pkg: 'connections', folder: 'worker/', reason: 'the standalone Cloudflare relay Worker, deployed on its own' },
+    {
+      pkg: 'ferretry-harness',
+      folder: 'agent/',
+      reason: 'the agent process fy acp runs under the ACP runner, outside any kernel',
+    },
+    {
+      pkg: 'remotes',
+      folder: 'agent/',
+      reason:
+        'the worker program (fyw), its own process on another machine, outside any kernel: it registers with a daemon over a relay, keeps its key in one 0600 file and reads its own clock',
+    },
     { pkg: 'catalogs', folder: 'worker/', reason: 'the standalone Cloudflare catalog Worker, deployed on its own' },
     {
       pkg: 'logins',
@@ -128,9 +151,27 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'logins',
+      folder: 'scripts/suggestions-source.ts',
+      reason:
+        'the build-time reader of models.dev and LiteLLM for the published suggestions (and its --refresh); it never runs inside a daemon',
+    },
+    {
+      pkg: 'logins',
       folder: 'scripts/built-ins.ts',
       reason:
         'a developer-run generator that writes daemon/lib/built-ins.json from the shipped YAML (and its --check); it never runs inside a daemon',
+    },
+    {
+      pkg: 'feed',
+      folder: 'scripts/poll.ts',
+      reason:
+        "the model-feed poller the hourly workflow's keyless `poll` job runs with plain node (it reads models.dev and OpenRouter and writes a file); it never runs inside a daemon",
+    },
+    {
+      pkg: 'feed',
+      folder: 'scripts/sign.ts',
+      reason:
+        "the model-feed signer the workflow's `sign` job runs with plain node and no installed package (it reads the key from stdin and writes the signed site); it never runs inside a daemon",
     },
     {
       pkg: 'connections',
@@ -213,6 +254,36 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at the person terminal writes the signed catalog file to the path the person named, outside every declared root: create-exclusive, or a temp file renamed over, a symbolic link refused; the file holds only what the daemon signed (v4 FileCatalogWriter; same owner-ruled gap as the Browsers screenshot: the CLI half has no file-write port)',
     },
     {
+      pkg: 'tools',
+      folder: 'cli/adapters/disk-package-folder.ts',
+      reason:
+        'fy at the person terminal reads the package folder the person named (tool.yaml and its skill folder, a path outside every declared root) to send it to the daemon: lstat, a directory listing and text reads only; a link, a file past the skill size bounds or a depth past 8 is refused, nothing is written (Registry 4a; same owner-ruled gap as the Catalogs export: the CLI half has no directory-read port)',
+    },
+    {
+      pkg: 'git-accounts',
+      folder: 'cli/adapters/regular-file.ts',
+      reason:
+        "fy at the ferret's terminal asks `lstat`/`stat` (never an open) whether a `.git` file or `HEAD` in the folder it runs in is a regular file before `fy gh` reads it, because opening a FIFO there blocks for good; it reads no content, and the CliContext has no stat or non-blocking read (E6 L52, end-list plan)",
+    },
+    {
+      pkg: 'git-accounts',
+      folder: 'daemon/adapters/agent-processes.ts',
+      reason:
+        "the boot sweep reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; it reads nothing but those two files and `stat`s the system ps candidates, and signals only a pid it matched and re-read (E6 security round; kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path)",
+    },
+    {
+      pkg: 'git-accounts',
+      folder: 'cli/adapters/ssh.ts',
+      reason:
+        'fy git-ssh, run by git as core.sshCommand in the ferret terminal, execs the ONE absolute ssh binary with argv the daemon approved and inherited stdio so the pack stream flows; never through a shell (lead ruling, like terminals tmux-attacher)',
+    },
+    {
+      pkg: 'acp',
+      folder: 'daemon/adapters/process-groups.ts',
+      reason:
+        "the boot's reaper of agent children a SIGKILLed daemon left running: it reads one pid's start mark and group (/proc/<pid>/stat on Linux, the absolute system ps with an empty environment on macOS) and signals the process group of a leader it has just matched to the recorded start mark; kernel.processes answers about a folder of its own roots only, and no kernel port signals a group (D1 review round 2)",
+    },
+    {
       pkg: 'terminals',
       folder: 'cli/adapters/jobs/process-ports.ts',
       reason:
@@ -263,6 +334,48 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       reason:
         'the single host-fs seam for owner-named executables, output files, working-directory checks (stat of any cwd path) and login shells outside FY_HOME, and the /proc and /sys reads; it also reaches this process pid and uid, process.kill (signals), the CPU and memory counts, userInfo and process.platform; its one environment read is SHELL (lead ruling, DECISIONS-2 #21)',
     },
+    {
+      pkg: 'voice',
+      folder: 'daemon/adapters/host-pipe.ts',
+      reason:
+        'reads (never closes: the child handle owns it) the raw descriptor the spawn port hands over as the frame pipe of a speech host (extraPipes): no kernel port reads a descriptor, and the frames must not share stdout with the output of a native library',
+    },
+    {
+      pkg: 'mcp',
+      folder: 'daemon/worker/mcp-wrapper.ts',
+      reason:
+        "the MCP wrapper is its own child process, outside the daemon's loop: it serves one signed-in server's address, calls that server (fetch) and reads the process's own clock and timers; it takes everything (the server, where to listen, the token) from its stdin and writes its two events to stdout, and the kernel's ports are the daemon's, not a child's",
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/voice-host.ts',
+      reason:
+        'the voice host is its own child process: it writes its answers to fd 3, the frame pipe the daemon gave it, so a native library printing on stdout cannot be read as a broken frame',
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/bulk-ops.ts',
+      reason:
+        "the voice host's bulk lane (a thread of the host child, never the daemon's loop): it hashes a model file and writes a download 64 KiB at a time under the models folder the daemon names, so no file is ever held whole in the daemon; no kernel port reads or writes a file by piece",
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/pinned.ts',
+      reason:
+        'an engine worker (a thread of the voice host child) reads the model file it was told the path and pin of, and hashes the bytes it just read, so what it loads is exactly what it checked and the daemon never holds a model',
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/reply-lexicon.ts',
+      reason:
+        'the reply voice worker (a thread of the voice host child) reads the pinned lexicon and the model sounds file it was told the paths of (refused above 16 MiB and 1 MiB) and writes the small second lexicon beside it, whole and in place, at every load: sherpa-onnx reads lexicons by path only, and the daemon never holds either',
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/adapters/native-selftest.ts',
+      reason:
+        'the `voice` line of `fyd --check`: it stats and hashes the saved native engine files under the plugin state folder it is handed as TEXT (no port opens a file by path) and names this binary platform (process.platform), read-only, writing nothing, so that the check proves the engine loads from the COMPILED binary',
+    },
   ];
 
 /** A `.ts`/`.tsx` entry is one file, matched exactly; any other entry is a folder, matched by prefix. */
@@ -287,9 +400,15 @@ export const check: Check = {
     for (const pkg of ws.packages) {
       if (ctx.packageId !== undefined && pkg.id !== ctx.packageId) continue;
       for (const file of sourceFiles(pkg))
-        if (bannedScope(pkg, file))
-          findings.push(...bannedIn(file, relative(ws.root, file).split(sep).join('/'), areaOf(pkg, file) === 'app'));
+        if (bannedScope(pkg, file)) {
+          const where = relative(ws.root, file).split(sep).join('/');
+          const browser = areaOf(pkg, file) === 'app';
+          findings.push(
+            ...ctx.cache.get('banned-globals', file, `${where}\0${browser}`, () => bannedIn(file, where, browser)),
+          );
+        }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

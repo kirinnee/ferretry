@@ -74,6 +74,30 @@ describe('the navigation ledger', () => {
     expect(evidence.origins.find(entry => entry.origin === 'https://app.example.test')?.lastSeq).toBe(seeded + 2);
   });
 
+  test('V-B20 says when the oldest document the target shows now began: a real commit moves it, an in-document move does not', async () => {
+    const clock = { at: 100 };
+    const ledger = new NavigationLedger(() => clock.at);
+    const { session, emit } = source({ frame: frame('main', 'https://app.example.test/pair') });
+    await ledger.attach(session);
+    expect(ledger.evidence().documentAt).toBe(100);
+
+    clock.at = 200;
+    emit('Page.navigatedWithinDocument', { frameId: 'main', url: 'https://app.example.test/d/m1' });
+    expect(ledger.evidence().documentAt).toBe(100);
+
+    clock.at = 300;
+    emit('Page.frameNavigated', { frame: frame('main', 'https://app.example.test/d/m1') });
+    expect(ledger.evidence().documentAt).toBe(300);
+
+    // a frame that came later is the younger document; the target's answer stays the OLDEST one it shows
+    clock.at = 400;
+    emit('Page.frameAttached', { frameId: 'kid' });
+    emit('Page.frameNavigated', { frame: frame('kid', 'https://app.example.test/x', { parentId: 'main' }) });
+    expect(ledger.evidence().documentAt).toBe(300);
+    emit('Page.frameDetached', { frameId: 'main' });
+    expect(ledger.evidence().documentAt).toBe(400);
+  });
+
   test('a committed address carrying the pairing grammar taints the target for life, even after it is replaced', async () => {
     const ledger = new NavigationLedger(() => 5);
     const { session, emit } = source({ frame: frame('main', 'https://docs.example.test/') });
@@ -88,6 +112,44 @@ describe('the navigation ledger', () => {
 
     expect(tainted).toBeGreaterThan(0);
     expect(ledger.evidence().taintSeq).toBe(tainted);
+  });
+
+  test('D-07 says a frame is entered by a link while its current document was, on any origin, and no longer once it moved on', async () => {
+    const ledger = new NavigationLedger(() => 5);
+    const { session, emit } = source({ frame: frame('main', 'https://docs.example.test/') });
+    await ledger.attach(session);
+    expect(ledger.evidence().linked).toBe(false);
+
+    // a deployment nobody told the daemon about
+    emit('Page.frameNavigated', {
+      frame: frame('main', 'https://self-hosted.example.test/pair', { urlFragment: '#v1;url=x;code=FAKE-PAIR-0000' }),
+    });
+    expect(ledger.evidence().linked).toBe(true);
+    // the same document, its address changed: still the document the link opened
+    emit('Page.navigatedWithinDocument', { frameId: 'main', url: 'https://self-hosted.example.test/pair' });
+    expect(ledger.evidence().linked).toBe(true);
+    // a new document replaces it: the history keeps the taint, the document does not
+    emit('Page.frameNavigated', { frame: frame('main', 'https://docs.example.test/') });
+    expect(ledger.evidence().linked).toBe(false);
+    expect(ledger.evidence().taintSeq).toBeGreaterThan(0);
+  });
+
+  test('D-07 stops saying linked once the frame that was entered by a link is gone', async () => {
+    const ledger = new NavigationLedger(() => 5);
+    const { session, emit } = source({ frame: frame('main', 'https://docs.example.test/') });
+    await ledger.attach(session);
+    emit('Page.frameAttached', { frameId: 'kid' });
+    emit('Page.frameNavigated', {
+      frame: frame('kid', 'https://self-hosted.example.test/pair', {
+        parentId: 'main',
+        urlFragment: '#v1;code=FAKE-PAIR-0000',
+      }),
+    });
+    expect(ledger.evidence().linked).toBe(true);
+
+    emit('Page.frameDetached', { frameId: 'kid' });
+
+    expect(ledger.evidence().linked).toBe(false);
   });
 
   test('a page that cannot be seeded is a ledger that says it cannot tell where the page is', async () => {
@@ -187,7 +249,9 @@ describe('the daemon’s belief in the worker’s navigation evidence', () => {
     overflow: false,
     frames: ['https://app.example.test'],
     taintSeq: 0,
+    linked: false,
     watchedSince: 5,
+    documentAt: 6,
     totals: { links: {}, lost: 0 },
   };
 
@@ -207,7 +271,11 @@ describe('the daemon’s belief in the worker’s navigation evidence', () => {
       { ...good, seq: '3' },
       { ...good, overflow: 'no' },
       { ...good, taintSeq: 9 },
+      { ...good, linked: 'yes' },
+      { ...good, linked: undefined },
       { ...good, watchedSince: Number.POSITIVE_INFINITY },
+      { ...good, documentAt: -1 },
+      { ...good, documentAt: undefined },
       { ...good, frames: 'x' },
       { ...good, frames: [1] },
       { ...good, frames: [''] },

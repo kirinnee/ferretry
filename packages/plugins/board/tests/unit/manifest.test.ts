@@ -16,15 +16,18 @@ describe('board manifest', () => {
     expect(keys.some(key => /import|\/sessions\//.test(key))).toBe(false);
     expect(manifest.actions.cli.some(verb => verb.verb.includes('import'))).toBe(false);
     const verbs = manifest.actions.cli.map(verb => verb.verb);
-    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(26);
+    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(28);
     expect(verbs.some(verb => /^card\b/u.test(verb))).toBe(false);
   });
   test('each task route is answered again under its former path, by the same descriptor (same guard, grant and audit)', () => {
     const byKey = new Map<string, Record<string, unknown>>(
       manifest.actions.routes.map(route => [route.key, route as unknown as Record<string, unknown>] as const),
     );
-    const taskKeys = [...byKey.keys()].filter(key => key.includes('/v1/board/tasks'));
-    expect(taskKeys).toHaveLength(5);
+    // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
+    const taskKeys = [...byKey.keys()].filter(
+      key => key.includes('/v1/board/tasks') && !/\/(triage|stage)$/u.test(key),
+    );
+    expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
       const former = key.replace('/v1/board/tasks', '/v1/board/cards').replace(':taskId', ':cardId');
       const { key: _was, path: _wasPath, ...current } = byKey.get(key) ?? {};
@@ -44,6 +47,9 @@ describe('board manifest', () => {
       ['POST /v1/board/cards/:cardId', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/start', 'task.started'],
       ['POST /v1/board/cards/:cardId/start', 'task.started'],
+      // Work (E2): the triage record and a stage move, audited as any other act on a task, with no former path.
+      ['POST /v1/board/tasks/:taskId/triage', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/stage', 'task.acted'],
     ]);
   });
   test('the progress tool is task_progress, and card_progress is its old name', () => {
@@ -68,29 +74,28 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes the card ask source, start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ session.archive-keeps, Asks’ agenda.context (board), uses Conversation, and offers card.moving', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board), Ferrets’ launch.parts (the compaction lines), uses Conversation, and offers card.moving', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
-      'ask.sources',
       'start.decide',
       'sitrep.lines',
       'turn.ended',
       'ferret.started',
+      'ferret.changed',
       'search.sources',
       'reference.catalog',
       'session.archive-keeps',
       'agenda.context',
+      'launch.parts',
     ]);
-    expect(manifest.hooks.takes[0]?.key).toBe('card');
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual(['task.moving']);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation']);
   });
-  test('state files are the §9.2 five plus the ferret focus, all format 1', () => {
+  test('state files are the cards database, the boards, the sweep, the answers cursor and the watch, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
-      ['cards/*.json', 1],
-      ['counters.json', 1],
+      ['board.sqlite', 1],
       ['boards/*.json', 1],
       ['sweep.json', 1],
-      ['focus.json', 1],
+      ['answers.json', 1],
       ['github.json', 1],
     ]);
   });

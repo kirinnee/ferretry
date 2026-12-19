@@ -1,14 +1,9 @@
 /**
- * Who uses what in a machine's account model: the one reading of "used by" that the catalogue shows
- * and every change refuses or warns with (K1, K7, P6, E20, E21), so a list and the refusal of a delete
- * can never count differently.
- *
- * Below the usage helpers are the catalogue's projections — what the machine, component, profile and
- * runtime reads answer — so the layering module decides what a stack IS and this only says it in the
- * product's words (§4.2).
- *
- * Pure.
+ * Pure catalog projections and usage counts (K1, K7, P6, E20, E21): every view and deletion warning share one model.
+ * Layering owns stack composition; this module expresses the machine, component, profile and runtime views (§4.2).
  */
+import { effectiveAgentControl } from '@ferretry/core-ferrets/contract';
+import type { AgentControl } from '../../../contract/index.ts';
 import {
   type AccountModel,
   type ComponentKind,
@@ -17,7 +12,8 @@ import {
   resolveDefaultRuntime,
   wouldIncludeItself,
 } from '../account/schema.ts';
-import { applyFixedLayer, type FixedEntry, fixedLayerFor } from '../account/fixed-layer.ts';
+import { applyFixedLayer, type FixedEntry, fixedLayerOf, permissionModeOf } from '../account/fixed-layer.ts';
+import type { RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
 import {
   COMPONENT_KIND_WORDS,
   componentScope,
@@ -33,16 +29,16 @@ import {
   describeConflict,
   type FlatLayer,
   flattenProfile,
-  HARNESS_DISPLAY_NAMES,
   type PartialSupport,
   type ResolvedProfile,
   resolveProfile,
   type SkippedLayer,
 } from '../account/layering.ts';
-import { componentPartialSupport, describePartialSupport } from '../account/adapt.ts';
+import { componentPartialSupport, describePartialSupport, runtimeKitRefusal } from '../account/adapt.ts';
 import { freeName } from '../account/import.ts';
-import { findFlagSecrets, looksSecret, rawTextHoldsSecret, SECRET_TOKEN_SOURCE } from '@ferretry/std/credential-words';
-import { hooksDocumentRefusedLines } from './hooks-document-net.ts';
+import { looksSecret, SECRET_TOKEN_SOURCE, unnamedSecretRanges } from '@ferretry/std/credential-words';
+import { HIDDEN_TEXT, netTextLines, type TextMode } from './text-lines-net.ts';
+import { displayNameOf, supportedKinds } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { runtimeDisable, type BudgetHolds } from '../account/disabled-runtime.ts';
 import type { SettingsObject } from '../settings.ts';
@@ -73,9 +69,9 @@ import type {
 } from '../../../contract/index.ts';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
 import { WITHHELD_WORDS_TEXT } from '../../../contract/index.ts';
-import { claudeFastSupport, harnessKey, scopeKey } from './foreign.ts';
+import { fastSupportOf, harnessKey, scopeKey } from './foreign.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
-import { runtimeModels } from '../models/runtime.ts';
+import { noModelReason, runtimeModels } from '../models/runtime.ts';
 import { runtimeDisabledView } from './disabled-view.ts';
 import { resolvedEntries } from './resolved-view.ts';
 import {
@@ -87,6 +83,9 @@ import {
   valueWithheld,
   writtenWithheld,
 } from './command-line.ts';
+
+/** What stands in place of a line the write rule still refuses once the cut is made (the line net's own sentence). */
+export { WITHHELD_LINE } from './text-lines-net.ts';
 
 const byName = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
@@ -199,13 +198,17 @@ export interface CatalogFacts {
   readonly modelCatalogs?: ModelCatalogSources;
   /** What the last auto-resume pass did, or `null`/absent when none has run. */
   readonly lastAutoResume?: AutoResumeSummary | null;
+  /** What agents may control, as `limits.yaml` (Ferrets' file) says now; absent, Ferrets' own defaults. Runtimes holds no copy. */
+  readonly agentControl?: AgentControl;
   /** The instant (ms) a `disabled.until` is read against; absent, no switch has expired. */
   readonly now?: number;
   /** The logins their spend budget holds now (docs/budgets.md); absent, none. */
   readonly budgetHolds?: BudgetHolds;
+  /** What each harness's own plugin hands Runtimes, read live; a harness whose plugin gives none is shown as unsupported. */
+  readonly kits?: ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
 }
 
-const HARNESSES: readonly HarnessKind[] = ['claude', 'codex'];
+const HARNESSES: readonly HarnessKind[] = supportedKinds();
 
 const act = (reason: string | undefined): CatalogAct =>
   reason === undefined ? { available: true } : { available: false, reason };
@@ -217,22 +220,17 @@ export function machineView(model: AccountModel, facts: CatalogFacts, authority:
     name: facts.machineName,
     format: facts.format,
     setUp: runtimeCount > 0,
-    agentPermissions: model.machine.agentPermissions,
     defaultRuntime: resolveDefaultRuntime(model) ?? null,
-    agentControl: { ...model.machine.agentControl },
-    browserMode: model.machine.browserMode,
-    browserProxy: model.machine.browserProxy ?? null,
+    agentControl: { ...(facts.agentControl ?? effectiveAgentControl(undefined)) },
     browserPorts: model.machine.browserPorts,
     browserFirewallFailure: model.machine.browserFirewallFailure,
     autoResume: model.machine.autoResume,
-    agendaMode: model.machine.agendaMode,
-    publicUsageFeed: model.machine.publicUsageFeed,
     lastAutoResume: facts.lastAutoResume ?? null,
     tools: HARNESSES.map(harness => {
       const command = facts.tools[harness];
       return {
         harness: harnessKey(harness),
-        label: HARNESS_DISPLAY_NAMES[harness],
+        label: displayNameOf(harness),
         installed: command !== undefined,
         ...(command === undefined ? {} : { command }),
       };
@@ -333,20 +331,13 @@ function componentDetail(kind: ComponentKind, component: Record<string, unknown>
 
 /** The partial-support table for this machine's components, from the bodies the caller read. */
 const partialSupportOf = (model: AccountModel, facts: CatalogFacts): readonly PartialSupport[] =>
-  componentPartialSupport({
-    components: model.components,
-    ...(facts.instructionBodies === undefined ? {} : { instructionBodies: facts.instructionBodies }),
-    ...(facts.skillFrontmatter === undefined ? {} : { skillFrontmatter: facts.skillFrontmatter }),
-  });
+  componentPartialSupport({ components: model.components, ...facts });
 
 // ── Component content ────────────────────────────────────────────────────────────────────────────
 //
 // What a component's file says, for the edit screen: instructions and hooks as text, settings as
 // dotted entries. Every value `looksSecret` flags is cut out before it leaves, the same rule the
 // environment rows follow (K4), so a credential pasted into a file never reaches a browser.
-
-/** What a hidden value is replaced by in a component's text. */
-const HIDDEN_TEXT = '‹hidden›';
 
 /**
  * `NAME=value`, `name: value`, `"name": "value"` — a value with the name that says what it is, on ONE line (a
@@ -883,10 +874,7 @@ function withCuts(text: string, cuts: readonly (readonly [number, number])[]): s
   return out + text.slice(open?.[1] ?? from);
 }
 
-/**
- * A component's text with every secret-looking value replaced by {@link HIDDEN_TEXT}. `isSecret` is the rule for
- * a value beside its name (the fleet's `looksSecret` unless a caller needs a stricter one).
- */
+/** Cuts named values from outbound component text; isSecret chooses the named-value rule. */
 function redactText(
   text: string,
   isSecret: (name: string, value: string) => boolean = looksSecret,
@@ -942,61 +930,18 @@ function redactText(
   return { text: cut, redacted: redacted || lines.redacted };
 }
 
-/** What stands in place of a line of an instructions or hooks text that the write rule still refuses after the cut. */
-export const WITHHELD_LINE = `${HIDDEN_TEXT}: this line is not shown because it looks like it holds a secret; it stays as written in the file`;
-
-/**
- * The line net of a component's text: after {@link redactText}, each line (cut at `\n`, the unit the write rule reads)
- * that the write rule's text test (`rawTextHoldsSecret`) still refuses is replaced by {@link WITHHELD_LINE}, so no
- * line shown is one the write rule would refuse and every other line stays as the cut left it. A line is judged alone,
- * as the write rule judges it, and also by its parts when a lone `\r` splits it. Linear: each line is read once.
- */
-function netTextLines(text: string, mode: TextMode): { readonly text: string; readonly withheld: boolean } {
-  let withheld = false;
-  // A hooks file is a JSON document the write rule judges by its parsed values: the lines its refused paths stand on.
-  const document = mode === 'hooks' ? hooksDocumentRefusedLines(text) : undefined;
-  // An instructions text is also a VALUE (held in the component YAML): the write rule's flag test reads a string with
-  // blanks as words, and a flag may end one line while its value starts the next.
-  const flagged = (line: string): boolean => mode === 'instructions' && findFlagSecrets({ text: line }).length > 0;
-  // The last word of the last line that held one: a flag, then blank lines, then its value is still a flag and its value.
-  let before = '';
-  const lines = text.split('\n').map((unit, index) => {
-    const carriage = unit.endsWith('\r') ? '\r' : '';
-    const line = carriage === '' ? unit : unit.slice(0, -1);
-    const last = before;
-    before = lastWordOf(line) || last;
-    if (document === 'whole' || document?.has(index) === true) {
-      withheld = true;
-      return `${WITHHELD_LINE}${carriage}`;
-    }
-    // A lone `\r` is a line break to a reader, not to the write rule: the unit is refused whole, or by a part, and
-    // each part it holds a secret in (all of them, when the whole is refused) is replaced, so the breaks stay.
-    const whole = rawTextHoldsSecret(line) || flagged(line) || (last !== '' && flagged(`${last}\n${line}`));
-    const parts = line.split('\r');
-    if (!whole && (parts.length === 1 || !parts.some(part => rawTextHoldsSecret(part)))) return unit;
-    withheld = true;
-    return `${parts.map(part => (whole || rawTextHoldsSecret(part) ? WITHHELD_LINE : part)).join('\r')}${carriage}`;
-  });
-  return { text: lines.join('\n'), withheld };
-}
-
-/** What a text is read as: prose of an instructions file, a hooks JSON document, or any other text. */
-type TextMode = 'instructions' | 'hooks' | 'plain';
-
-/** The last blank-separated word of a line, `''` for a blank one (read from the end, once). */
-function lastWordOf(line: string): string {
-  let end = line.length;
-  while (end > 0 && line.charAt(end - 1).trim() === '') end -= 1;
-  let start = end;
-  while (start > 0 && line.charAt(start - 1).trim() !== '') start -= 1;
-  return line.slice(start, end);
-}
-
-/** A component's text as the views show it: cut by {@link redactText}, then netted line by line. */
+/** Only component text exempts Git object ids; work, media and settings still mask hexadecimal credentials. */
 function shownComponentText(text: string, mode: TextMode): { readonly text: string; readonly redacted: boolean } {
   const cut = redactText(text);
   const netted = netTextLines(cut.text, mode);
-  return { text: netted.text, redacted: cut.redacted || netted.withheld };
+  const unnamed = unnamedSecretRanges(netted.text).filter(
+    ({ start, end }) => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(netted.text.slice(start, end)),
+  );
+  const cuts = unnamed.map(({ start, end }) => [start, end] as const);
+  return {
+    text: withCuts(netted.text, cuts),
+    redacted: cut.redacted || netted.withheld || unnamed.length > 0,
+  };
 }
 
 const isTable = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -1027,7 +972,9 @@ const settingsValueText = (value: unknown): string => (typeof value === 'string'
 function settingsEntries(settings: SettingsObject): SettingsEntry[] {
   return flattenSettings(settings).map(([key, value]) => {
     const text = settingsValueText(value);
-    return looksSecret(key, text) || valueWithheld(key, value) ? { key, hidden: true as const } : { key, value: text };
+    return looksSecret(key, text) || valueWithheld(key, value) || unnamedSecretRanges(text).length > 0
+      ? { key, hidden: true as const }
+      : { key, value: text };
   });
 }
 
@@ -1147,9 +1094,9 @@ const KIND_LABELS: Readonly<Record<ComponentKind, string>> = {
 function skippedSentence(skip: SkippedLayer, harness: HarnessKind): string {
   const what = `${KIND_LABELS[skip.layer.componentKind]} ${skip.layer.name}`;
   if (skip.reason === 'no-model-for-harness') {
-    return `${what} has no ${HARNESS_DISPLAY_NAMES[harness]} model, so it is skipped on ${HARNESS_DISPLAY_NAMES[harness]}.`;
+    return `${what} has no ${displayNameOf(harness)} model, so it is skipped on ${displayNameOf(harness)}.`;
   }
-  return `${what} is for ${HARNESS_DISPLAY_NAMES[skip.harness ?? harness]} only, so it is skipped on ${HARNESS_DISPLAY_NAMES[harness]}.`;
+  return `${what} is for ${displayNameOf(skip.harness ?? harness)} only, so it is skipped on ${displayNameOf(harness)}.`;
 }
 
 /** P5, E14: why a profile cannot be used with a login of this harness. */
@@ -1158,10 +1105,10 @@ function unavailableReason(resolved: ResolvedProfile): string | undefined {
   if (availability.available) return undefined;
   if (availability.reason === 'empty') return 'This profile has no layers yet.';
   const owners = new Set(resolved.skipped.flatMap(skip => (skip.harness === undefined ? [] : [skip.harness])));
-  const only = owners.size === 1 ? HARNESS_DISPLAY_NAMES[[...owners][0] as HarnessKind] : undefined;
+  const only = owners.size === 1 ? displayNameOf([...owners][0] as HarnessKind) : undefined;
   return only === undefined
-    ? `Nothing here applies on ${HARNESS_DISPLAY_NAMES[resolved.harness]}.`
-    : `Only ${only} settings. Nothing here applies on ${HARNESS_DISPLAY_NAMES[resolved.harness]}.`;
+    ? `Nothing here applies on ${displayNameOf(resolved.harness)}.`
+    : `Only ${only} settings. Nothing here applies on ${displayNameOf(resolved.harness)}.`;
 }
 
 const shown = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
@@ -1275,6 +1222,7 @@ function modelsView(
   harness: HarnessKind,
   credential: AccountModel['credentials'][string],
   sources: ModelCatalogSources | undefined,
+  kit: RuntimesHarnessKit | undefined,
 ): { readonly models?: RuntimeModels } {
   if (sources === undefined) return {};
   const derived = runtimeModels({
@@ -1290,7 +1238,7 @@ function modelsView(
         ...model,
         efforts: [...model.efforts],
         // Claude's fast mode is a rule on the model id; Codex's is the live account's to say.
-        ...(harness === 'claude' ? { fast: claudeFastSupport(model.id) } : {}),
+        ...fastSupportOf(harness, model.id, kit),
       })),
       ...(derived.default === undefined ? {} : { default: derived.default }),
       ...(derived.local === undefined ? {} : { local: derived.local }),
@@ -1330,26 +1278,13 @@ function overriddenFlag(tokens: readonly string[]): { readonly key: string; read
 }
 
 function fixedLayerView(
-  model: AccountModel,
   harness: HarnessKind,
   resolved: ResolvedProfile | undefined,
   facts: CatalogFacts,
 ): { readonly view?: FixedLayerView; readonly refusal?: string } {
-  const result =
-    harness === 'claude'
-      ? fixedLayerFor({
-          harness,
-          agentPermissions: model.machine.agentPermissions,
-          cwd: VIEW_FOLDER,
-          acceptsAutoPermissionMode: facts.acceptsAutoPermissionMode,
-          fyCommand: VIEW_FY_COMMAND,
-        })
-      : fixedLayerFor({
-          harness,
-          agentPermissions: model.machine.agentPermissions,
-          cwd: VIEW_FOLDER,
-          fyCommand: VIEW_FY_COMMAND,
-        });
+  const kit = facts.kits?.get(harness);
+  const shared = { agentPermissions: permissionModeOf(kit), cwd: VIEW_FOLDER, fyCommand: VIEW_FY_COMMAND };
+  const result = fixedLayerOf(harness, { ...shared, acceptsAutoPermissionMode: facts.acceptsAutoPermissionMode }, kit);
   if (!result.ok) return { refusal: result.refusal.message };
   const fixed = result.layer;
   const overridden =
@@ -1396,19 +1331,23 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
         const harness = runtimeHarness(model, runtime) as HarnessKind;
         const resolved = resolvedFor(model, runtime.profile, harness, facts, partial);
         const stack = stackView(resolved, harness);
-        const fixed = runtime.agent ? fixedLayerView(model, harness, resolved, facts) : {};
+        const fixed = fixedLayerView(harness, resolved, facts);
         const status = facts.credentialStatus?.[runtime.credential];
         const off = runtimeDisable(model, name, facts.now ?? 0, VIEW_FY_COMMAND, facts.budgetHolds);
+        // The runtime-wide kit refusal the account plan makes (one decision), read before the install, Auto and login checks.
+        const kitRefusal = runtimeKitRefusal(harness, facts.kits?.get(harness));
         const blocked =
           off !== undefined
             ? off.clauses.join('. ')
-            : facts.tools[harness] === undefined
-              ? `Install ${HARNESS_DISPLAY_NAMES[harness]} to launch`
-              : status === 'needs_sign_in'
-                ? 'Sign in to launch'
-                : stack.available.available
-                  ? fixed.refusal
-                  : stack.available.reason;
+            : kitRefusal !== undefined
+              ? kitRefusal.message
+              : facts.tools[harness] === undefined
+                ? `Install ${displayNameOf(harness)} to launch`
+                : status === 'needs_sign_in'
+                  ? 'Sign in to launch'
+                  : stack.available.available
+                    ? (fixed.refusal ?? noModelReason(resolved?.modelSet, harness, credential, facts.modelCatalogs))
+                    : stack.available.reason;
         // A runtime whose apply never landed has no id yet; its name stands in, and it cannot have
         // a session for any other id to name.
         const id = facts.runtimeIds?.[name] ?? name;
@@ -1420,6 +1359,7 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
             // The wrapper is named after the runtime (`<bin>/<name>`), and `fy start --agent` takes that name.
             wrapper: name,
             harness: harnessKey(harness),
+            ...(runtime.namedByOwner === undefined ? {} : { namedByOwner: true as const }),
             credential: {
               id: runtime.credential,
               store: credential.store,
@@ -1427,10 +1367,9 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
               ...(status === undefined ? {} : { status }),
             },
             profile: runtime.profile,
-            agent: runtime.agent,
             stack,
             modelSet: modelSetView(resolved),
-            ...modelsView(resolved, harness, credential, facts.modelCatalogs),
+            ...modelsView(resolved, harness, credential, facts.modelCatalogs, facts.kits?.get(harness)),
             ...(fixed.view === undefined ? {} : { fixedLayer: fixed.view }),
             launch: act(blocked),
             // A budget alone is no switch: the runtime cannot launch (its `launch` says why), but nothing is off.

@@ -1,23 +1,33 @@
-import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
-import { audit, GatePort } from '@ferretry/core-gate/contract';
+import { FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { GatePort } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
-  GIT_ACCOUNT_AUDIT,
-  GIT_ACCOUNT_AUDIT_SKIP,
-  GIT_ACCOUNT_CAPS,
-  GIT_ACCOUNT_GH_GUARD,
-  GIT_ACCOUNT_GUARD,
-  GIT_ACCOUNT_KEY_GUARD,
+  ProjectChanged,
+  ProjectAccountsChanged,
+  ProjectRegistered,
+  ProjectRemoved,
+  ProjectsPort,
+} from '@ferretry/plugin-projects/contract';
+import {
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
+  GIT_JOB_LOG_HOSTS,
   GIT_ACCOUNTS_WORDS,
+  GitAccountRetirers,
   GitAccountsConfigDef,
   GitAccountDisconnected,
   GitAccountsPort,
   GitAccountsState,
+  GitBackupState,
+  GitProjectKeysState,
+  MergeClaimsState,
+  MergeGrantsState,
+  MergeRequestsState,
 } from './contract/index.ts';
+import { GIT_ACCOUNT_ROUTES } from './manifest/routes.ts';
 
 /**
  * Git accounts (r9 B1): GitHub accounts connected to this machine by the OAuth device flow. No client secret exists.
@@ -27,12 +37,15 @@ import {
  * daemon half opens it, to place it on a request to `api.github.com`. No route, command, port method, `use` or
  * `${secret:}` returns or reaches it. The plugin is called `git-accounts` because `connections` is the network carrier.
  *
- * THE SSH KEY (B3). One ed25519 key per account, made in the daemon, its private half sealed in `keys.json` (also private)
- * and fed to a per-account `ssh-agent` on stdin; only the public half is registered at GitHub and returned. A ferret
- * can use the agent's socket and can never read the key (docs/secrets.md, "A Git account's SSH key").
+ * THE SSH KEY (B3, per project since P7). Each project has its OWN ed25519 key on each account it uses, made in the daemon when
+ * the project gets the account and removed with the project. Its private half is sealed in `keys.json` (also private) and fed to
+ * an `ssh-agent` of its own on stdin; only the public half is registered at GitHub and returned. A ferret can use the agent's
+ * socket and can never read the key (docs/secrets.md, "A project's SSH key").
  *
- * Capabilities: no new one. Connect and remove are `secrets.configure` (passkey step-up from a paired device); the
- * list is `secrets.use`.
+ * THE GPG KEY (G8). A signing key may be an OpenPGP one instead: sealed in the same `keys.json` under `<id>:gpg`, used only in daemon memory,
+ * and reached by a ferret through a signature-only socket and public-only keyring (docs/secrets.md, "A Git account's GPG signing key").
+ *
+ * Capabilities: no new one. Connect and remove are `secrets.configure` (passkey step-up); the list is `secrets.use`.
  */
 export default definePlugin({
   id: 'git-accounts',
@@ -45,72 +58,18 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort },
+  // Asks: the owner's yes to one ferret merge. Without it only a session grant lets a lead merge.
+  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2 },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {
-    routes: [
-      route('POST /v1/git-accounts/github/device', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.startFlow,
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('GET /v1/git-accounts/github/device/:flowId', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        // A poll is not an act. The connect is recorded once, by the service, with the account id (not the flow id).
-        audit: GIT_ACCOUNT_AUDIT_SKIP.pollFlow,
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('GET /v1/git-accounts', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.list,
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('DELETE /v1/git-accounts/:id', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: audit(GIT_ACCOUNT_AUDIT.removed),
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('POST /v1/git-accounts/:id/keys', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: audit(GIT_ACCOUNT_AUDIT.keyAdded),
-        guard: GIT_ACCOUNT_KEY_GUARD,
-      }),
-      route('DELETE /v1/git-accounts/:id/keys/:purpose', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: audit(GIT_ACCOUNT_AUDIT.keyRemoved),
-        guard: GIT_ACCOUNT_KEY_GUARD,
-      }),
-      route('POST /v1/git-accounts/gh/run', {
-        minimum: 'operator',
-        // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route
-        // refuses a ferret that names an account, and a folder that is not the ferret's own.
-        caller: 'any',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.ghRun,
-        guard: GIT_ACCOUNT_GH_GUARD,
-      }),
-    ],
+    routes: GIT_ACCOUNT_ROUTES,
     cli: [
+      verb('git-ssh', {
+        summary: 'check a Git remote command against this ferret’s project, then run pinned SSH',
+        args: [{ name: 'args', help: 'SSH arguments from git, after --', variadic: true }],
+        options: [],
+      }),
       verb('gh', {
         summary:
           "Ferretry's gh: runs gh as the GitHub account this folder's project is linked to (the `gh` on a ferret's PATH calls it)",
@@ -124,10 +83,35 @@ export default definePlugin({
         args: [],
         options: [],
       }),
+      verb('merge grant', {
+        summary: 'let a lead ferret merge in a project for its session (owner only; a helper is never granted)',
+        args: [{ name: 'ferret', help: 'the lead ferret: its id or callsign' }],
+        options: [
+          { flag: '--project <id>', help: "the project (default: the project of the ferret's own folder)" },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('merge revoke', {
+        summary: 'take back a ferret’s leave to merge (owner only)',
+        args: [{ name: 'ferret', help: 'the ferret: its id or callsign' }],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
+      verb('merge grants', {
+        summary: 'list the leads that may merge now, in which project, who said so and when (owner only)',
+        args: [],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
       verb('git account add', {
         summary: 'connect a GitHub account: shows a code to type on GitHub, then waits',
         args: [],
-        options: [{ flag: '--json', help: 'print the code and the result as JSON' }],
+        options: [
+          { flag: '--json', help: 'print the code and the result as JSON' },
+          {
+            flag: '--token',
+            help: 'connect with a classic token typed here (hidden) instead of a code, for orgs that block apps',
+          },
+          { flag: '--replace', help: 'with --token: replace the account if it is already connected' },
+        ],
       }),
       verb('git account ls', {
         summary: 'list the Git accounts connected to this machine (never a token)',
@@ -136,7 +120,7 @@ export default definePlugin({
       }),
       verb('git account rm', {
         summary: 'disconnect a Git account: deletes the keys Ferretry registered on it, then forgets its token',
-        args: [{ name: 'account', help: 'the account id (gha_…) or its GitHub name' }],
+        args: [{ name: 'account', help: 'the account id (github-…) or its GitHub name' }],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
     ],
@@ -146,22 +130,51 @@ export default definePlugin({
     settings: [settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 })],
   },
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
-  hooks: { takes: [{ hook: LaunchParts }] },
+  hooks: { takes: [{ hook: LaunchParts }], offers: [{ hook: GitAccountRetirers }] },
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
-  privacy: { private: ['tokens.json', 'keys.json'] },
+  privacy: {
+    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests', 'merge-grants'],
+    public: [
+      {
+        path: 'project-keys.json',
+        reason:
+          "Public facts about each project key: ids, names, the public key line, its fingerprint and the host's registration ids; the private halves are sealed in keys.json.",
+      },
+    ],
+  },
   data: {
-    state: [GitAccountsState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
+    state: [
+      GitAccountsState,
+      GitBackupState,
+      GitProjectKeysState,
+      GIT_ACCOUNT_TOKENS.state,
+      GIT_ACCOUNT_KEYS.state,
+      MergeClaimsState,
+      MergeRequestsState,
+      MergeGrantsState,
+    ],
     config: [GitAccountsConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
+    // A project made, removed or given another account re-runs the one rule that keeps each project's key (P7).
+    subscribes: [
+      ProjectRegistered,
+      ProjectRemoved,
+      ProjectAccountsChanged,
+      ProjectChanged,
+      GitAccountDisconnected,
+      FerretsChanged,
+    ],
   },
 
   permissions: {
-    // `downloads`: this plugin's own kernel-made folder, the stable, private home of the agents' sockets and the pinned `known_hosts`.
-    roots: ['downloads'],
+    // `downloads`: agents' stable sockets and known_hosts. `agent-homes`: exact managed shim/config directory scopes.
+    roots: ['downloads', 'agent-homes'],
+    setMode: true,
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
-    spawn: ['gh', 'ssh-agent', 'ssh-add'],
+    // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
+    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl'],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,
@@ -170,6 +183,7 @@ export default definePlugin({
     // `fy gh-doctor`: where this pane's `gh` is and whether a GitHub token sits in it. Names only are read; no value is ever printed.
     cliEnvReads: ['PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
     // The device flow and the profile read (github.com), the profile and key calls (api.github.com): nowhere else.
-    network: ['github.com', 'api.github.com'],
+    // A job's log (`jobLog`): GitHub answers with one redirect to a signed address on a GitHub Actions blob host, read WITHOUT the token.
+    network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS],
   },
 });

@@ -16,8 +16,14 @@ import {
 
 type McpTransport = 'command' | 'url';
 
+/**
+ * Where a server goes. `machine` is "Every ferret" (the default): one item the daemon carries for every runtime, with no
+ * ferret and no profile in the request. `login` and `project` are the per-ferret scopes the daemon already knew.
+ */
+export type McpDraftScope = SessionMcpScope | 'machine';
+
 export interface McpDraft {
-  readonly scope: SessionMcpScope;
+  readonly scope: McpDraftScope;
   readonly transport: McpTransport;
   readonly name: string;
   /** The whole command line, as typed: `npx -y @sentry/mcp-server`. */
@@ -25,12 +31,12 @@ export interface McpDraft {
   readonly url: string;
   /** One `NAME=value` per line. */
   readonly env: string;
-  /** Login scope, URL only: sign in through Ferretry. */
+  /** Login scope, URL only: sign in through Ferretry. (Every ferret has no choice: the daemon decides from the address.) */
   readonly oauth: boolean;
 }
 
 export const EMPTY_MCP_DRAFT: McpDraft = {
-  scope: 'project',
+  scope: 'machine',
   transport: 'command',
   name: '',
   command: '',
@@ -112,7 +118,8 @@ export const draftRequest = (draft: McpDraft): DraftResult => {
     if ('error' in parsed) return { kind: 'incomplete', reason: parsed.error };
     server = { transport: 'command', command, args, env: parsed.env };
   }
-  const refusal = mcpServerRefusal(draft.scope, server);
+  // Every ferret holds `${secret:NAME}` and refuses a raw key exactly as a login does.
+  const refusal = mcpServerRefusal(draft.scope === 'machine' ? 'login' : draft.scope, server);
   if (refusal !== null) return { kind: 'incomplete', reason: refusal };
   return { kind: 'ready', request: { name, server } };
 };

@@ -107,14 +107,27 @@ describe('Runtimes tab list', () => {
     expect(view.container.querySelector('[data-runtime-row="claude-default"]')?.getAttribute('href')).toBe(
       '#machines/studio-mac/runtimes/claude-default',
     );
-    const card = (name: string) =>
-      must(view.container.querySelector<HTMLElement>(`[data-runtime-card="${name}"]`), name);
-    // "Agent" says nothing on a list of agent runtimes; only the exceptions are marked.
-    expect(card('claude-agent').textContent).not.toMatch(/\bAgent\b(?! work)/);
-    expect(card('claude-agent').querySelector('[data-runtime-kind-badge]')).toBeNull();
-    expect(card('claude-default').querySelector('[data-runtime-kind-badge]')?.textContent).toBe('Not agent');
+    // A runtime carries no autonomous/interactive property, so no row is marked for it.
+    expect(view.container.querySelector('[data-runtime-kind-badge]')).toBeNull();
     expect(view.container.querySelector('[data-runtime-missing-harness]')).toBeNull();
-    expect(text(view.container, '[data-add-runtime]')).toBe('Add runtime');
+    expect(text(view.container, '[data-add-runtime]')).toBe('Advanced');
+    await view.unmount();
+  });
+
+  it('L268 says in words on the row that an enabled runtime needs sign-in, and draws no word for one that is ready', async () => {
+    const stuck = runtime({
+      name: 'codex-work',
+      harness: 'codex',
+      credential: { id: 'codex-work', store: 'ferretry', status: 'needs_sign_in' },
+    });
+    const view = await open({ routes: reads([stuck, runtime({ name: 'claude-default' })]) });
+    const word = view.container.querySelector<HTMLElement>(
+      '[data-runtime-row="codex-work"] [data-status-shape] > span:not([aria-hidden])',
+    );
+    expect(word?.textContent).toBe('Needs sign-in');
+    expect(word?.classList.contains('sr-only')).toBe(false);
+    const ready = view.container.querySelector<HTMLElement>('[data-runtime-row="claude-default"] [data-status-shape]');
+    expect(ready?.querySelector('.sr-only')?.textContent).toBe('Uses the sign-in on this machine');
     await view.unmount();
   });
 
@@ -129,7 +142,21 @@ describe('Runtimes tab list', () => {
     await view.unmount();
   });
 
-  it('says on the row when the tool is not installed here, with a link to Settings', async () => {
+  it('O9-5 names the profile an import made in words on the row and on the runtime’s page, never claude-default', async () => {
+    const imported = runtime({ name: 'claude-default', profile: 'claude-default' });
+    const list = await open({ routes: reads([imported]) });
+    expect(text(list.container, '[data-runtime-card="claude-default"]')).toContain(
+      'you@example.com (personal) · Your Claude setup profile',
+    );
+    expect(text(list.container, '[data-runtime-card="claude-default"]')).not.toContain('claude-default profile');
+    await list.unmount();
+    const own = await pageWith({ name: 'claude-default', profile: 'claude-default' });
+    expect(text(own.container, '[data-runtime-profile]')).toContain('Your Claude setup');
+    expect(text(own.container, '[data-runtime-profile]')).not.toContain('claude-default');
+    await own.unmount();
+  });
+
+  it('says on the row when the tool is not installed here, with an Install that acts', async () => {
     const view = await open({
       machine: machine({
         tools: [
@@ -141,8 +168,9 @@ describe('Runtimes tab list', () => {
     const notes = view.container.querySelectorAll('[data-runtime-missing-harness]');
     expect(notes).toHaveLength(1);
     expect(notes[0]?.textContent).toBe('Codex isn’t installed here · Install');
-    // Codex is installed and checked on the Codex plugin's own Settings tab.
-    expect(notes[0]?.querySelector('a')?.getAttribute('href')).toBe('/d/d1/settings/codex');
+    // Install is an action on this page, never a link to a plugin Settings page the tool may not have.
+    expect(notes[0]?.querySelector('a')).toBeNull();
+    expect(notes[0]?.querySelector('button[data-install-harness="codex"]')?.textContent).toBe('Install');
     await view.unmount();
 
     const unknown = await open({ machine: null });
@@ -154,12 +182,12 @@ describe('Runtimes tab list', () => {
     const view = await open({ routes: reads([]) });
     expect(text(view.container, '[data-runtimes-empty] h3')).toBe('No runtimes on studio-mac yet');
     expect(text(view.container, '[data-runtimes-empty] p')).toBe(
-      'A runtime is a login plus a profile. It’s the thing you launch.',
+      'Add a login and its runtime appears here by itself. Or build one by hand under Advanced.',
     );
-    expect(text(view.container, '[data-runtimes-empty] button')).toBe('Add your first runtime');
+    expect(text(view.container, '[data-runtimes-empty] button')).toBe('Advanced: add a runtime');
     expect(view.container.querySelector('[data-runtime-row]')).toBeNull();
     await click(view.container, '[data-add-runtime]');
-    expect(text(view.container, '[data-add-runtime] h3')).toBe('Add a runtime');
+    expect(text(view.container, '[data-add-runtime] h3')).toBe('Advanced: add a runtime');
     await view.unmount();
   });
 
@@ -169,11 +197,11 @@ describe('Runtimes tab list', () => {
     expect(text(note, 'h3')).toBe('No runtimes on studio-mac yet');
     expect(note.textContent).toContain('Finish setting it up above to bring in your Claude Code and Codex setup');
     // A machine with no host login to import has no other way to its first runtime, so the card offers it.
-    expect(text(note, 'button')).toBe('Add a runtime');
+    expect(text(note, 'button')).toBe('Advanced: add a runtime');
     expect(note.querySelector('a')).toBeNull();
     expect(view.container.querySelector('[data-runtimes-tab]')).toBeNull();
     await click(view.container, '[data-runtimes-not-set-up] [data-add-runtime]');
-    expect(text(view.container, '[data-add-runtime] h3')).toBe('Add a runtime');
+    expect(text(view.container, '[data-add-runtime] h3')).toBe('Advanced: add a runtime');
     expect(view.container.querySelector('[data-runtimes-not-set-up]')).toBeNull();
     await view.unmount();
   });
@@ -204,11 +232,9 @@ describe('Runtimes tab list', () => {
 describe('Add runtime from the tab', () => {
   const journey = async (view: Awaited<ReturnType<typeof open>>): Promise<void> => {
     await click(view.container, '[data-add-runtime]');
-    await click(view.container, '[data-add-runtime-credential="claude-personal"] input');
-    await click(view.container, '[data-add-runtime-profile="Claude hooks"] input');
-    expect(must(view.container.querySelector<HTMLInputElement>('#add-runtime-name'), 'name').value).toBe(
-      'claude-claude-hooks',
-    );
+    // No name to type: the id the runtime gets is made for it and never drawn.
+    expect(view.container.querySelector('#add-runtime-name')).toBeNull();
+    expect(view.container.querySelector('[data-add-runtime-id]')).toBeNull();
     await click(view.container, '[data-change-submit]');
     await settle();
   };
@@ -216,7 +242,7 @@ describe('Add runtime from the tab', () => {
   it('opens the one form in place of the list, and its way back returns to the list', async () => {
     const view = await open();
     await click(view.container, '[data-add-runtime]');
-    expect(text(view.container, 'h3')).toBe('Add a runtime');
+    expect(text(view.container, 'h3')).toBe('Advanced: add a runtime');
     expect(view.container.querySelector('[data-runtimes-tab]')).toBeNull();
     await click(view.container, '[data-page-back]');
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(5);
@@ -241,7 +267,7 @@ describe('Add runtime from the tab', () => {
       },
     });
     await journey(view);
-    expect(text(view.container, '[data-add-runtime-done]')).toContain('claude-claude-hooks is ready to launch');
+    expect(text(view.container, '[data-add-runtime-done]')).toContain('is ready to launch');
     await click(view.container, '[data-add-runtime-finish="open"]');
     expect(view.container.querySelector('[data-runtime-page="claude-claude-hooks"]')).not.toBeNull();
     expect(window.location.hash).toBe('#machines/studio-mac/runtimes/claude-claude-hooks');
@@ -273,8 +299,8 @@ describe('Add runtime from the tab', () => {
 describe('a runtime’s own page', () => {
   it('shows the login and profile as links, with the profile’s size', async () => {
     const view = await page('claude-default');
-    expect(text(view.container, 'h3')).toBe('claude-default');
-    expect(text(view.container, '[data-runtime-page] p')).toContain('Ready');
+    expect(text(view.container, 'h3')).toBe('Claude · signed in on this machine (personal) — Default profile');
+    expect(text(view.container, '[data-runtime-page] p')).toContain('Uses the sign-in on this machine');
     expect(text(view.container, '[data-runtime-page] p')).not.toContain('Agent runtime');
     const login = must(view.container.querySelector('[data-runtime-credential]'), 'login link');
     expect(login.getAttribute('href')).toBe(
@@ -305,7 +331,7 @@ describe('a runtime’s own page', () => {
     await view.unmount();
   });
 
-  it('notes a missing tool, with the link to install it', async () => {
+  it('notes a missing tool, with the button to install it', async () => {
     const view = await page('claude-default', {
       machine: machine({
         tools: [{ harness: 'claude-code', label: 'Claude Code', installed: false }],
@@ -314,9 +340,126 @@ describe('a runtime’s own page', () => {
     const note = must(view.container.querySelector('[data-runtime-note="missing"]'), 'missing note');
     expect(note.textContent).toContain('Claude Code isn’t installed here');
     expect(note.textContent).toContain('Install it on studio-mac to launch this runtime.');
-    expect(note.querySelector('a')?.textContent).toBe('Install Claude Code');
-    expect(note.querySelector('a')?.getAttribute('href')).toBe('/d/d1/settings/claude-code');
+    expect(note.querySelector('a')).toBeNull();
+    expect(note.querySelector('button[data-install-harness="claude-code"]')?.textContent).toBe('Install');
     await view.unmount();
+  });
+
+  describe('Install of a missing tool (dsh)', () => {
+    const DSH_COMMAND = 'about 1.3 GB on disk (the private Node 24 comes on top): download Node, then npm ci dsh';
+    const scan = (tool: object) => ({
+      machine: 'studio-mac',
+      format: 'present',
+      tools: [tool],
+      harnesses: [],
+      runtimes: [],
+      updates: [],
+      duplicates: [],
+      notes: [],
+      importing: { available: true },
+    });
+    const missingDsh = {
+      harness: 'dsh',
+      label: 'dsh',
+      installed: false,
+      optIn: true,
+      install: { kind: 'runnable', command: DSH_COMMAND },
+    };
+    const dshMachine = () => machine({ tools: [{ harness: 'dsh', label: 'dsh', installed: false }] });
+    const openDsh = async (extra: Record<string, unknown>, calls: Call[]) =>
+      await pageWith(
+        { name: 'dsh-deepseek', harness: 'dsh' },
+        {
+          machine: dshMachine(),
+          calls,
+          routes: { ...reads([runtime({ name: 'dsh-deepseek', harness: 'dsh' })]), ...extra },
+        },
+      );
+
+    it('shows the size before anything is installed, then installs exactly what was shown', async () => {
+      const calls: Call[] = [];
+      const view = await openDsh(
+        {
+          'GET /v1/runtimes/setup/scan': scan(missingDsh),
+          'POST /v1/runtimes/machine/tools/install': {
+            outcomes: [{ harness: 'dsh', outcome: 'installed', command: DSH_COMMAND, output: [] }],
+          },
+        },
+        calls,
+      );
+      await click(view.container, '[data-runtime-note="missing"] [data-install-harness="dsh"]');
+      await settle();
+      expect(text(view.container, '[data-install-command]')).toBe(DSH_COMMAND);
+      // Looking installs nothing.
+      expect(calls.some(call => call.route === 'POST /v1/runtimes/machine/tools/install')).toBe(false);
+      await click(view.container, '[data-install-run="dsh"]');
+      await settle();
+      expect(calls.find(call => call.route === 'POST /v1/runtimes/machine/tools/install')?.body).toEqual({
+        harnesses: ['dsh'],
+        shown: [{ harness: 'dsh', command: DSH_COMMAND }],
+      });
+      expect(text(view.container, '[data-install-note]')).toContain(`Installed with: ${DSH_COMMAND}`);
+      await view.unmount();
+    });
+
+    it('says why when there is no way to install it from here, and offers no Install run', async () => {
+      const view = await openDsh(
+        {
+          'GET /v1/runtimes/setup/scan': scan({
+            harness: 'dsh',
+            label: 'dsh',
+            installed: false,
+            install: {
+              kind: 'no-package-manager',
+              reason: 'No supported package manager.',
+              manualCommand: 'npm i dsh',
+            },
+          }),
+        },
+        [],
+      );
+      await click(view.container, '[data-install-harness="dsh"]');
+      await settle();
+      expect(text(view.container, '[data-install-note]')).toBe(
+        'No supported package manager. Run it yourself: npm i dsh',
+      );
+      expect(view.container.querySelector('[data-install-run]')).toBeNull();
+      await view.unmount();
+    });
+
+    it('says so when the tool turns out to be installed already, and when the machine refuses', async () => {
+      const installed = await openDsh(
+        { 'GET /v1/runtimes/setup/scan': scan({ harness: 'dsh', label: 'dsh', installed: true }) },
+        [],
+      );
+      await click(installed.container, '[data-install-harness="dsh"]');
+      await settle();
+      expect(text(installed.container, '[data-install-note]')).toBe('dsh is already installed.');
+      await installed.unmount();
+
+      const refused = await openDsh(
+        {
+          'GET /v1/runtimes/setup/scan': scan(missingDsh),
+          'POST /v1/runtimes/machine/tools/install': Object.assign(
+            new Error('The install command changed; check the tool again'),
+            { status: 409 },
+          ),
+        },
+        [],
+      );
+      await click(refused.container, '[data-install-harness="dsh"]');
+      await settle();
+      await click(refused.container, '[data-install-run="dsh"]');
+      await settle();
+      expect(text(refused.container, '[data-install-note]')).toContain('The install command changed');
+      await refused.unmount();
+
+      const unreadable = await openDsh({ 'GET /v1/runtimes/setup/scan': new Error('down') }, []);
+      await click(unreadable.container, '[data-install-harness="dsh"]');
+      await settle();
+      expect(text(unreadable.container, '[data-install-note]').length).toBeGreaterThan(0);
+      await unreadable.unmount();
+    });
   });
 
   it('a login that needs sign-in says so and links to where it is signed in', async () => {
@@ -434,11 +577,10 @@ describe('a runtime’s own page', () => {
     await none.unmount();
   });
 
-  it('E24: an agent runtime shows its locked fixed layer and what it overrides', async () => {
+  it('E24: a runtime with a fixed layer shows its locked fixed layer and what it overrides', async () => {
     const view = await page('claude-agent');
-    expect(text(view.container, '[data-runtime-page] p')).toContain('Agent runtime');
     const fixed = must(view.container.querySelector('[data-runtime-fixed-layer]'), 'fixed layer');
-    expect(fixed.textContent).toContain('Ferretry launches claude-agent as an agent, so it adds a locked layer last.');
+    expect(fixed.textContent).toContain('When Ferretry launches claude-agent it adds a locked layer last.');
     expect(fixed.textContent).toContain('You can’t edit it here.');
     expect(fixed.textContent).toContain('permissions.defaultMode = auto');
     expect(fixed.textContent).toContain('trust prompt = off');
@@ -453,7 +595,6 @@ describe('a runtime’s own page', () => {
 
     const quiet = await pageWith({
       name: 'claude-quiet',
-      agent: true,
       fixedLayer: { agentPermissions: 'auto', entries: [{ key: 'trust prompt', value: 'off' }], overridden: [] },
     });
     expect(quiet.container.querySelector('[data-runtime-fixed-layer]')).not.toBeNull();
@@ -476,7 +617,6 @@ describe('a runtime’s own page', () => {
       };
       const view = await pageWith({
         name: 'claude-twin',
-        agent: true,
         fixedLayer: { agentPermissions: 'auto', entries: [], overridden: [withheld, withheld] },
       });
       expect(view.container.querySelectorAll('[data-runtime-overridden] li')).toHaveLength(2);
@@ -496,7 +636,7 @@ describe('Launch', () => {
     const calls: Call[] = [];
     const view = await page('claude-default', { calls });
     const launch = must(view.container.querySelector<HTMLAnchorElement>('a[data-runtime-launch]'), 'launch');
-    expect(launch.textContent).toBe('Launch claude-default');
+    expect(launch.textContent).toBe('Launch Claude · signed in on this machine (personal) — Default profile');
     expect(launch.getAttribute('href')).toBe('/d/d1/new?agent=claude-default');
     expect(launchHref('d1', 'a b')).toBe('/d/d1/new?agent=a%20b');
     expect(calls.every(call => call.route.startsWith('GET '))).toBe(true);
@@ -565,11 +705,11 @@ describe('Launch', () => {
 });
 
 describe('Runtimes tab › Import conversations', () => {
-  it('V-0285 links to Conversation’s links screen, where `fy link` is drawn, next to Add runtime', async () => {
+  it('V-0285 links to New ferret with its “Continue a past conversation” section open (the Conversations page is gone), next to Add runtime', async () => {
     const view = await open();
     const link = must(view.container.querySelector<HTMLAnchorElement>('a[data-import-conversations-link]'), 'link');
     expect(link.textContent).toBe('Import conversations');
-    expect(link.getAttribute('href')).toBe('/d/d1/links');
+    expect(link.getAttribute('href')).toBe('/d/d1/new?continue=1');
     expect(link.getAttribute('href')).toBe(conversationsHref('d1'));
     expect(view.container.querySelector('[data-import-conversations-open]')).toBeNull();
     await view.unmount();
@@ -603,7 +743,7 @@ describe('Runtimes tab › items the provisioner skipped', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const items = [...line.querySelectorAll('li')];
     expect(items.map(item => item.querySelector('code')?.textContent)).toEqual(['skills/review', 'commands/ship.md']);
-    expect(items[0]?.textContent).toContain('left as it was');
+    expect(items[0]?.textContent).toContain('left this as it was');
     expect(view.container.textContent).not.toContain('/home/kirin');
     await view.unmount();
   });
@@ -628,6 +768,19 @@ describe('Runtimes tab › items the provisioner skipped', () => {
       'page line',
     );
     expect(line.textContent).toContain('1 item skipped');
+    await view.unmount();
+  });
+});
+
+describe('Add runtime from a link', () => {
+  it('opens the add form for the tool the link names, not a runtime page that says it is gone', async () => {
+    window.location.hash = '#machines/d1/runtimes/add%3Aclaude-code';
+    const view = await open();
+    expect(view.container.querySelector('section[data-add-runtime]')).not.toBeNull();
+    expect(view.container.querySelector('[data-runtime-missing]')).toBeNull();
+    await click(view.container, '[data-page-back]');
+    expect(view.container.querySelector('section[data-add-runtime]')).toBeNull();
+    expect(window.location.hash).toBe('#machines/studio-mac/runtimes');
     await view.unmount();
   });
 });

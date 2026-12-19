@@ -18,16 +18,27 @@ import {
   type LaneCategory,
   type Rollup,
 } from '../../../contract/index.ts';
-import { type BoardIndex, blockedBy, taskCategory, type LaneSets, shippedIn } from './graph.ts';
+import { type BoardIndex, blockedBy, danglingBy, taskCategory, type LaneSets, shippedIn } from './graph.ts';
 import { askFerretOf, taskAskedBy, taskOrigin, humanParentOf, type OriginFacts } from './origin.ts';
-import type { ActivityDeriver, TaskAskLinkSource, TaskActivityFacts, TaskAsks, FerretParents } from './ports.ts';
+import type {
+  ActivityDeriver,
+  BoardClock,
+  TaskAskLinkSource,
+  TaskActivityFacts,
+  TaskAsks,
+  FerretParents,
+} from './ports.ts';
+import { isOpenOnBoard } from './query.ts';
 import { taskVisibility } from './visibility.ts';
+import { workViewFacts } from '../work/view-facts.ts';
 
 export interface DerivationInputs {
   readonly index: BoardIndex;
   readonly laneSets: LaneSets;
   readonly activity: ReadonlyMap<TaskId, TaskActivityFacts>;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
+  /** The instant the views are read at (the injected clock): a snooze that has run out no longer parks a task. */
+  readonly now: string;
   /** Which sessions a ferret started; absent, every session reads as the owner's. */
   readonly origins?: OriginFacts;
 }
@@ -110,6 +121,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
   const activity = inputs.activity.get(task.id) ?? UNOBSERVED;
   const asks = inputs.asks.get(task.id) ?? NO_ASKS;
   const origins = inputs.origins ?? OWNER_STARTED;
+  const blocked = [...blockedBy(task, inputs.index, inputs.laneSets)];
   return {
     ...task,
     lastTouchedAt: activity.lastTouchedAt,
@@ -118,7 +130,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     rollup: rollupOf(task, inputs),
     suggestedLane: suggestedLaneOf(task, inputs),
     openAsks: [...asks.open],
-    blockedBy: [...blockedBy(task, inputs.index, inputs.laneSets)],
+    blockedBy: blocked,
     blocks: inputs.index
       .dependents(task.id)
       .filter(dependent => dependent.dropped === null)
@@ -128,6 +140,14 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     askedBy: task.askedBy ?? taskAskedBy(task),
     visibility: taskVisibility(task),
     humanParent: humanParentOf(task, inputs.index, ancestor => taskOrigin(ancestor, origins)),
+    ...workViewFacts(task, {
+      category: taskCategory(task, inputs.laneSets),
+      index: inputs.index,
+      blockedBy: blocked,
+      dangling: danglingBy(task, inputs.index, inputs.laneSets).length > 0,
+      openAsks: [...asks.open],
+      now: inputs.now,
+    }),
   };
 };
 
@@ -165,13 +185,15 @@ export const gatherDerivation = async (
     readonly activity: ActivityDeriver;
     readonly asks: TaskAskLinkSource;
     readonly parents?: FerretParents;
+    readonly clock: BoardClock;
   },
   signal?: AbortSignal,
 ): Promise<DerivationInputs> => {
   const asks = await ports.asks.asksFor(tasks, signal);
   const activity = await ports.activity.derive({ cards: tasks, index, laneSets, asks });
-  if (ports.parents === undefined) return { index, laneSets, activity, asks };
-  return { index, laneSets, activity, asks, origins: await originFacts(tasks, ports.parents) };
+  const now = ports.clock.now();
+  if (ports.parents === undefined) return { index, laneSets, activity, asks, now };
+  return { index, laneSets, activity, asks, now, origins: await originFacts(tasks, ports.parents) };
 };
 
 /**
@@ -187,4 +209,38 @@ const originFacts = async (tasks: readonly Task[], parents: FerretParents): Prom
   );
   const started = new Set(parented.flat());
   return { startedByFerret: session => started.has(session) };
+};
+
+/** Whose views a sweep derives: every open task, or every task one ferret owns or holds. */
+export type SweepScope = 'open' | { readonly ferret: string };
+
+/**
+ * The views a sweep reads: the open tasks (the default) or one ferret's tasks, open or closed. A closed task's view
+ * is derived only when asked for by name or because a task shown waits on it (its blockers), so the 60 s sweep costs
+ * the open board, not every task the machine ever had. The index covers every task: parents, children and
+ * dependencies are looked up in it, never derived.
+ */
+export const sweepViews = async (
+  cards: readonly Task[],
+  index: BoardIndex,
+  laneSets: LaneSets,
+  scope: SweepScope,
+  ports: Parameters<typeof gatherDerivation>[3],
+  signal?: AbortSignal,
+): Promise<readonly TaskView[]> => {
+  const asked =
+    scope === 'open'
+      ? cards.filter(task => isOpenOnBoard(taskCategory(task, laneSets), task.dropped !== null))
+      : cards.filter(task => task.owner === scope.ferret || task.assignee === scope.ferret);
+  const shown = new Map<TaskId, Task>(asked.map(task => [task.id, task]));
+  for (const task of asked) {
+    for (const dependency of task.dependsOn) {
+      const blocker = index.get(dependency.task);
+      if (blocker !== undefined) shown.set(blocker.id, blocker);
+    }
+  }
+  const around = new Map<TaskId, Task>();
+  for (const task of shown.values()) for (const near of neighbourhoodOf(task, index)) around.set(near.id, near);
+  const derivation = await gatherDerivation([...around.values()], index, laneSets, ports, signal);
+  return [...shown.values()].map(task => deriveView(task, derivation));
 };

@@ -78,6 +78,12 @@ export interface SendNoticeOwed {
 }
 
 export interface SendRecord {
+  /** Passive inbox receipt: never eligible for a harness act, queue, tracker retry or Enter. */
+  readonly passive?: true | undefined;
+  /** Passive inbox ids carried by this independently requested turn; acceptance consumes them atomically. */
+  readonly passiveNotices?: readonly string[] | undefined;
+  /** The daemon-authored block typed after the sender's own `message`, kept apart so a notice is never the sender's words. */
+  readonly passiveBlock?: string | undefined;
   /** The caller's idempotency key. A retry with the same one must never become a second message. */
   readonly sendId: string;
   readonly acceptedAt: string;
@@ -88,9 +94,10 @@ export interface SendRecord {
   readonly matchText?: string | undefined;
   /**
    * The earliest instant a transcript input may count as proof this send was delivered, with NO clock-skew slack. Written
-   * ONLY by a person's Retry of an update-unconfirmed send, at the moment that Retry was accepted, and moved by nothing
-   * else: an input from before it is the history that left the send unconfirmed. Absent for every other send, whose
-   * evidence window opens `matchSlackMs` before its acceptance. The daemon's own bookkeeping: it never leaves the daemon.
+   * by a person's Retry of an update-unconfirmed send, at the moment that Retry was accepted (an input from before it is
+   * the history that left the send unconfirmed), and by each repair of a send the harness took back, at that Enter (the
+   * user records before it are the ones the harness rewound). Absent for every other send, whose evidence window opens
+   * `matchSlackMs` before its acceptance. The daemon's own bookkeeping: it never leaves the daemon.
    */
   readonly evidenceNotBefore?: string | undefined;
   /** The turn this send STARTS, when it starts one. Absent for a native-queue ride. */
@@ -137,6 +144,19 @@ export interface SendRecord {
    * bounded per attempt, and the daemon's own bookkeeping: it never leaves the daemon.
    */
   readonly submitNudges?: number | undefined;
+  /**
+   * Enters the daemon pressed for this send after the harness took its delivered text back (&B153), bounded per send by
+   * `RETRACTION_REPAIR_LIMIT` and counted apart from `submitNudges`. The daemon's own bookkeeping: it never leaves the daemon.
+   */
+  readonly retractionRepairs?: number | undefined;
+  /**
+   * What the send path has SEEN of this delivered send's text rewound into the composer (&B153): `seen` once an idle box
+   * showed it exactly, `cleared` once a later idle box no longer did. Cleared is final for that rewind — the words left the
+   * prompt, so text reading the same that appears later is a person's, and no path presses it (review of PR 3357). A repair
+   * Enter resets it, since the send is open again and only a NEW rewind of its new record can be seen. The daemon's own
+   * bookkeeping: it never leaves the daemon.
+   */
+  readonly rewind?: 'seen' | 'cleared' | undefined;
   /**
    * A re-attempt typed it into a BUSY pane. With a first transport that rode a harness queue, this
    * is what `typedIntoBusyPane` reads, and the daemon's own bookkeeping: it never leaves the daemon.
@@ -186,6 +206,8 @@ export type SendSettlement = Partial<
     | 'retryable'
     | 'typedNotSent'
     | 'submitNudges'
+    | 'retractionRepairs'
+    | 'rewind'
     | 'busyTyped'
     | 'untyped'
     | 'stuckAt'
@@ -253,8 +275,17 @@ export interface SendLedger {
  * live segment and replaces it, and an append between the two would be lost.
  */
 export interface SessionQueueStore {
-  /** Every message the session's queue holds, in the order they were first accepted; none when it has none. */
+  /**
+   * Every message the session's queue holds, in the order they were first accepted; none when it has none. A store that
+   * keeps a big message's text as a file of its own lists it with a short preview in `text`: the whole text is {@link textOf}'s.
+   */
   messages(id: SessionId): Promise<readonly QueuedMessage[]>;
+  /**
+   * The text to TYPE for a message about to be handed over; `undefined` when it cannot be read back whole and proved (the
+   * message then fails, never typed in part). Asked only for the message being handed over, so nothing else holds a big text.
+   * A store that never abbreviates has nothing to add and leaves it out: the message's own `text` is it.
+   */
+  textOf?(id: SessionId, message: QueuedMessage): Promise<string | undefined>;
   /** Records one event; it is on disk when this resolves. */
   append(id: SessionId, event: QueueEvent): Promise<void>;
 }

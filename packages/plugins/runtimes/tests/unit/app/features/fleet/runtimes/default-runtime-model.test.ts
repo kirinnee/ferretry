@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import {
-  agentRuntimes,
   defaultOptionLabel,
   isDefaultRuntime,
   keepDefaultLabel,
@@ -13,7 +12,8 @@ const at = (value: string): Instant => InstantSchema.parse(value);
 
 describe('runtimeStateWords', () => {
   it('says the login word of a runtime that is fine', () => {
-    expect(runtimeStateWords(runtime({ name: 'a' }), machine())).toBe('ready');
+    const ferretry = runtime({ name: 'a', credential: { id: 'x', store: 'ferretry', status: 'ready' } });
+    expect(runtimeStateWords(ferretry, machine())).toBe('ready');
     expect(
       runtimeStateWords(
         runtime({ name: 'a', credential: { id: 'x', store: 'host', status: 'refresh_due' } }),
@@ -23,6 +23,16 @@ describe('runtimeStateWords', () => {
     expect(runtimeStateWords(runtime({ name: 'a', credential: { id: 'x', store: 'host' } }), machine())).toBe(
       'checking',
     );
+  });
+
+  it('never calls a terminal sign-in Ferretry cannot see ready', () => {
+    expect(runtimeStateWords(runtime({ name: 'a' }), machine())).toBe('uses the sign-in on this machine');
+    expect(
+      runtimeStateWords(
+        runtime({ name: 'a', credential: { id: 'x', store: 'host', status: 'needs_sign_in' } }),
+        machine(),
+      ),
+    ).toBe('needs sign-in');
   });
 
   it('says a switch-off first, with the day it ends when there is one', () => {
@@ -36,16 +46,14 @@ describe('runtimeStateWords', () => {
     const codex = runtime({ name: 'a', harness: 'codex' });
     const noCodex = machine({ tools: [{ harness: 'codex', label: 'Codex', installed: false }] });
     expect(runtimeStateWords(codex, noCodex)).toBe('Codex not installed');
-    expect(runtimeStateWords(codex, null)).toBe('ready');
+    expect(runtimeStateWords(codex, null)).toBe('uses the sign-in on this machine');
   });
 });
 
 describe('the control’s words', () => {
-  it('names the runtime only, keeps only agent runtimes, and says what is kept', () => {
-    const plain = runtime({ name: 'plain' });
-    const agent = runtime({ name: 'agent', agent: true });
-    expect(defaultOptionLabel(agent)).toBe('agent');
-    expect(agentRuntimes([plain, agent])).toEqual([agent]);
+  it('names the runtime only and says what is kept', () => {
+    const agent = runtime({ name: 'agent' });
+    expect(defaultOptionLabel(agent, [agent], new Map())).toBe('agent');
     expect(isDefaultRuntime(machine({ defaultRuntime: 'agent' }), agent)).toBe(true);
     expect(isDefaultRuntime(null, agent)).toBe(false);
     expect(keepDefaultLabel('agent')).toBe('Keep agent');

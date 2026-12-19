@@ -40,7 +40,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { findFlagSecrets, looksSecret, rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import { findFlagSecrets, looksSecret, rawTextHoldsSecret, unnamedSecretRanges } from '@ferretry/std/credential-words';
 import { WITHHELD_LINE } from '../../../daemon/lib/service/catalog.ts';
 import { redactTodayText } from './redact-today.ts';
 import { referenceRedactText } from './redact-reference.ts';
@@ -394,6 +394,10 @@ function tightenedLines(text: string): ReadonlySet<number> {
     return next;
   };
   const tightened = new Set<number>();
+  // SEC-PF2 deliberately hides unnamed high-entropy runs; all previously hidden bytes must still stay hidden.
+  lines.forEach((line, at) => {
+    if (unnamedSecretRanges(line).length > 0) tightened.add(at);
+  });
   /** Blocks of the family named on the line at `at`, each at the line its indicator stands on. */
   const indicatorLines = (at: number): number[] => {
     const line = lines[at] ?? '';

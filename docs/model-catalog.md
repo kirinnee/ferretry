@@ -42,6 +42,22 @@ codex: # what Codex is given, the same shape without tiers
   models: []
 ```
 
+- **Halves.** A catalog lists models per harness: `claude:` and `codex:`, and the newer `gemini:`, `copilot:`,
+  `opencode:` and `kiro:` (Gemini CLI, GitHub Copilot CLI, OpenCode, Kiro CLI). At least one is required, every half has the same
+  shape (one default, tiers only on `claude:`, a context `suffix` only on `claude:`). The newer halves are data
+  only for now: no preset or picker reads them until the harness plugins land. Catalogs that only have a newer
+  half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `kiro` (`kiro:`, only `auto`: Kiro's own list needs a sign-in), `xai` and
+  `mistral` (`opencode:`).
+- Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
+  says**; an id nobody could confirm is left out, never guessed. Each catalog's `docs:` is its source.
+- **Context windows.** `context:` is the model's FULL window in tokens and the one place a listed number is written. Every
+  reader (the launch's compact-at check, a move's downgrade check, the move screen) asks the ONE function `windowOf`
+  (`packages/core/ferrets/contract/context-window.ts`), which answers in this order: (1) the OWNER's own number, set as
+  `ownContext:` on the model in a machine's `config/models/<id>.yaml`; (2) the number the harness reports each turn;
+  (3) `context:` here, or a `[1m]` selector's million; (4) otherwise the window is **unknown** — there is no default, and
+  a model that states none is never read against a guessed 200,000. Readers use the USABLE part: the whole window, except
+  on Codex, which lets a conversation use 95 % (`gpt-6.1-sol` and `gpt-6.2-sol` are listed at 500,000 and report
+  475,000). A list must never claim more than the harness gives. An `ownContext` above the list's usable window is a loosening: written by anyone but the owner it is held for the owner's confirmation ([config-files.md](config-files.md)); lowering it applies at once.
 - `suffix: "[1m]"` on a Claude Code model is the context suffix the provider tells Claude Code to use;
   it is part of the value the picker sends and the wrapper passes (`--model deepseek-flash[1m]`).
 - A tier slot holds a model id, optionally with a context suffix, and must name one of the half's models.
@@ -169,31 +185,34 @@ paired daemon follows them.
 **Publishing.** The hosted app's build (Logins' `packages/plugins/logins/scripts/publish-model-catalog.ts`, chained by `packages/app`'s `bun run build` and run by
 `pwa-pages.yaml` on every push to `main`) writes two files beside the app:
 
-- `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N }`;
-- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "catalogs": { … }, "prices": { … } }`,
-  every `packages/plugins/logins/daemon/data/models/*.yaml` as JSON, with each model's price moved into `prices` (§ Prices).
+- `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
+- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "catalogs": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
+  every `packages/plugins/logins/daemon/data/models/*.yaml` as JSON, with each model's price moved into `prices` (§ Prices),
+  the catalogs with a newer half in `catalogsV2` and a trimmed models.dev snapshot in `suggestions` (§ Suggestions).
 
 `N` is the number of commits that changed `packages/plugins/logins/daemon/data/models/`, so it moves exactly when a catalog
 does (the Pages build checks out the full history for it, and fails rather than publish from a shallow
 one). Both files are listed in the app's **signed release list** ([pwa-release-signing.md](pwa-release-signing.md)),
 so `catalog/models.json` carries the same Ed25519 signature the app's own files do — no second key.
 
-**Following.** A daemon reads `catalog/version.json` and compares it with the version it holds:
+**Following.** A daemon reads `catalog/version.json` and compares its version and digest with the verified catalog it holds:
 
-- **equal** — nothing else is downloaded;
-- **different** — it reads `catalog/models.json`, `release-manifest.json` and `release-manifest.sig`,
+- **both equal** — nothing else is downloaded;
+- **different, or no digest** — it reads `catalog/models.json`, `release-manifest.json` and `release-manifest.sig`,
   and takes the catalog only if the signature verifies with the release key compiled into the daemon
   (`packages/pwa/release-signing-key.pub`) and the signed list names the catalog's exact SHA-256. A
   catalog in it that does not check is left out on its own; anything else wrong refuses the whole
   update, and the catalog held — or the built-in one — stays in effect.
 
-A taken catalog is kept in the state home (`state/model-catalog.json`), so a restart or an offline
-machine starts from it. The daemon then republishes the fleet, so every runtime's models, default and
+A taken catalog and its exact signed release list, signature and catalog bytes are kept in the state home
+(`state/model-catalog.json`). A restart verifies that proof again against the compiled release key before using
+either curated catalogs or discovery. Missing or invalid proof is refused with a reason; built-in catalogs remain
+available. The daemon then republishes the fleet, so every runtime's models, default and
 tier pins move with it.
 
-**When it checks.** At boot, and whenever something reads the catalogs (a picker, the runtime list, an
-apply) and the last check is older than six hours — never on an idle timer. `fy models refresh` checks
-now. A check is plain GETs with no credential and no inference.
+**When it checks.** At boot, and then every hour (Logins' `logins.catalog-check` job, which replaced the lazy six-hour
+check a read of the catalogs used to start). `fy models refresh` checks now. A check is plain GETs with no credential and
+no inference.
 
 **Precedence.** `config/models/<id>.yaml` > the published catalog > the built-in one, per id.
 `fy models list` shows which is in effect for each, and `fy models list --login <id>` the one a login
@@ -201,8 +220,10 @@ reads.
 
 **Switches.** `FY_MODEL_CATALOG=off` follows no published catalog; `FY_MODEL_CATALOG_ORIGIN=<origin>`
 reads it from another origin (a self-hosted app built from this repository). Every test tier runs with
-`FY_MODEL_CATALOG=off`, `FY_LOCAL_MODELS=off`, `FY_RELAY_DIRECTORY_ORIGIN=off` and `FY_UPDATE_CHECK=off` (`packages/daemon/tests/support/offline-environment.ts`,
-preloaded by each `bunfig.*.toml`), and refuses any in-process fetch to a Ferretry-hosted origin or GitHub's release API.
+`FY_MODEL_CATALOG=off`, `FY_LOCAL_MODELS=off`, `FY_RELAY_DIRECTORY_ORIGIN=off` and `FY_UPDATE_CHECK=off` (`packages/core/kernel/tests/support/offline-guard.ts`,
+preloaded by each `bunfig.*.toml`), and refuses any in-process fetch or socket to the hosted relay. A test that boots a real
+`fyd` starts it through `testDaemon` (`packages/core/kernel/testing/test-daemon.ts`), which preloads the same guard in the
+daemon and makes it exit once the test process is gone, even if that process was killed.
 
 ### How to update the model list
 
@@ -211,8 +232,147 @@ preloaded by each `bunfig.*.toml`), and refuses any in-process fetch to a Ferret
 2. `bun test packages/fleet/tests/unit/models.test.ts` — every preset must still have a catalog with
    models, exactly one default per CLI, and tier pins that name its models.
 3. Merge to `main`. The Pages deploy publishes the new version within minutes; each daemon takes it at
-   its next check (at most six hours, or now with `fy models refresh`). The next release also builds it
+   its next check (at most an hour, or now with `fy models refresh`). The next release also builds it
    in.
+
+## The signed model feed
+
+A model id changes in a picker without a release, and without anybody editing a file: one hourly job publishes what each
+provider is seen to serve, and every daemon follows it. It is **ids only**. It carries no tier, default, effort, label or
+price, so the curated catalogs above stay the only place a model is described, and a feed id is never adopted as a default.
+
+**Publishing.** `.github/workflows/model-feed.yaml` runs about once an hour from `rebuild/5.0-after` (and by hand with
+`workflow_dispatch`). It never runs on a pull request.
+
+**Why it keeps its own clock.** GitHub fires a `schedule` only from the default branch's copy of a workflow, and nothing changes
+on `main` until 4.x retires. So every run's `clock` job waits on the environment `model-feed-clock`, whose 60-minute wait timer
+holds it with no runner and no billed minutes (wait timers are free on a public repository), and then dispatches the next run
+on the same branch with the run's own token (`packages/plugins/feed/scripts/clock.sh`). A push to the branch registers the
+workflow and restarts a stopped clock. Nothing runs by itself before set-up has published once, so there are no red runs in
+between. Two clocks become one: a clock that finds another run still waiting, or another dispatched run created in the last
+5 minutes, stops. A floor stops a runaway: a clock whose run started under 50 minutes ago (the wait timer was lost) fails red
+instead of dispatching.
+
+Four jobs, so no secret meets code it should not:
+
+- `poll` reads models.dev's `api.json` and OpenRouter's public list, both keyless (`packages/plugins/feed/scripts/poll.ts`), and
+  writes the **unsigned** feed as an artifact. It holds no secret and no provider key. A keyed list stays on the machine that
+  owns the key (§ Live model list).
+- `sign` runs in the protected environment `model-feed` and **installs nothing** (plain `node`, a script that imports no
+  package: `scripts/sign.ts`, run with `node --experimental-strip-types`, so any runner node from 22.6 works), the same custody as the app release key ([pwa-release-signing.md](pwa-release-signing.md)).
+  It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the live feed's, an expiry of now + 7
+  days) and signs RFC 8785 canonical JSON with Ed25519. It passes the site on only when the lists changed, or when the live
+  feed has under three days left (an unchanged list is signed again so it never reads as old).
+- `deploy` holds the try app's Pages token (the environment `pwa-deploy-try`, which already admits `rebuild/5.0-after` alone), has
+  no checkout, and uploads the two files to its own Pages project, `ferretry-feed` (https://ferretry-feed.pages.dev), so a feed
+  deploy cannot touch the app. Its environment sets `deployment: false`, so the hourly uploads stay out of that environment's
+  deployment list; GitHub documents that such a job keeps full access to environment secrets.
+- `clock` holds no secret. Its token may dispatch and read this repository's workflow runs, nothing else.
+
+The three environments (`model-feed`, `model-feed-clock`, `pwa-deploy-try`) admit `rebuild/5.0-after` and nothing else
+(`scripts/validate/release-guards.sh` § 4c holds the workflow to it). When 5.0 moves to `main`, the workflow, the guard and the script's `feed_branch` move together.
+
+**Following.** The Feed plugin's kernel job reads `feed.json` at boot and every hour; Refresh joins the same read.
+A feed is taken only when a compiled public key signed exactly that document, its sequence is not lower than the one held, and
+it has not expired. Anything else keeps the feed already held and says why in one sentence ("model feed unverified: …; kept
+the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Updates & models**
+shows the last read, its age and that sentence beside a **Refresh** button. Refresh also checks the published catalog, and
+where the caller may configure the machine it reads each login's own keyed list again (the existing forced read).
+
+**In a picker.** Logins reads `feed.models(<catalog id>)` for any login with no list of its own (a sign-in, or a key whose
+provider lists nothing), so the picker's existing "New from <provider>, not reviewed" rows work for every login, keyless. A
+feed list is never complete, so it never marks a curated model "not offered to this key"; a keyed list the login holds wins.
+A build without the Feed plugin behaves as it always did.
+
+**A build with no key.** Until the script below has run and the key pull request is merged, the daemon says
+"model feed not set up on this build: no key compiled in", asks nobody, and keeps the curated lists. It never accepts an unsigned feed.
+
+### Set up the key (once, no owner step)
+
+The owner does nothing. **britnee**, or any agent with the owner's `gh` login, runs `scripts/local/bootstrap-model-feed.sh` once,
+after the workflows are merged (`--dry-run` first prints every step and calls nothing). The private key is never held by a
+person or an agent. Five lines:
+
+1. The script makes the two feed environments (`model-feed`, `model-feed-clock`), each locked to `rebuild/5.0-after`. It sets rules only, never a secret, and never touches `pwa-deploy-try`.
+2. It makes a one-time RSA transport key and dispatches `model-feed-key.yaml` (`mode=seal`). CI makes the Ed25519 key, seals it to the `model-feed` environment's own secrets key (pinned in that workflow, not an input), wraps the result for the transport certificate and prints it. It also publishes the **public** key as an attested artifact.
+3. The script unwraps the blob, which only GitHub can open, and stores it as `MODEL_FEED_SIGNING_KEY` through stdin.
+4. **The public key comes only from that attested artifact.** The script verifies the attestation and reads the key from the file. Nobody types or pastes it, so nobody can swap in a key made elsewhere.
+5. A `mode=verify` run, in the `model-feed` environment, signs a fixed challenge with the stored key and checks it against the attested public key. Red if it does not verify. The script then opens the key pull request as a **draft**. A second `verify` run checks that the pull request changes exactly one `FEED_KEYS` line, to exactly that key, posts the commit status `model-feed-key/verified`, and only then marks it ready.
+
+**The first run stops at step 2, once.** Step 1 creates the `model-feed` environment, and every environment has its own secrets
+public key, so the key pinned in `model-feed-key.yaml` can only be the one the environment gets when it is made. The script says
+so, prints the `gh api repos/<owner>/<repo>/environments/model-feed/secrets/public-key` command a reviewer runs to check it, and
+stops. One small pull request pins that key (never the script: a pin comes through review); the second run goes through.
+
+Last, the script starts the first publish when no feed is live. That publish creates the Pages project and starts the clock.
+
+**One conditional owner step, not expected.** The first publish creates the `ferretry-feed` Pages project with the try token. If
+Cloudflare refuses (the job says "the try token may not create Pages projects"), create a Pages project named `ferretry-feed`
+once (dash › Workers & Pages › Create › Pages › Upload assets) and run the first publish again. The try token already deploys
+Pages and Pages Edit covers project creation, so this is a fallback only.
+
+**The key pull request is merged as usual**, once it shows `model-feed-key/verified`. A build with no compiled key signs with any key,
+so the first publish does not wait for it; a daemon takes the feed once its build carries the key.
+
+If the script stops midway, run the job by hand: `gh workflow run model-feed-key.yaml --ref rebuild/5.0-after -f mode=seal -f transport_cert=<base64 PEM>`.
+
+### Rotating the key
+
+Run `scripts/local/bootstrap-model-feed.sh --slot next --force`. Its key pull request puts the new key in `FEED_KEYS.next`; ship that release. Once the new build is
+what daemons run, swap `next` into `current` and run the workflow. Until a daemon holds the new key it refuses a feed signed by it.
+
+## The newer halves and the published document
+
+A daemon older than the `gemini`, `copilot` and `opencode` halves reads every published catalog with a strict
+schema, so one unknown key would make it refuse that catalog and fall back to its built-in one. The same trick
+that carries prices therefore carries the halves:
+
+- `catalogs` keeps **exactly the shape those daemons read**: only catalogs that have a `claude:` or `codex:` half,
+  with only those halves. A test pins that this key is byte-identical to what it was before the newer halves.
+- `catalogsV2` holds, **whole**, every catalog that has a newer half (a catalog with both kinds is therefore in
+  both keys). A daemon that knows the halves reads `catalogsV2[id]` in place of `catalogs[id]`; when that entry
+  does not check it falls back to `catalogs[id]`, and a catalog that exists only in `catalogsV2` is left out and named.
+  A test pins that both routes give the same `claude` and `codex` halves, prices included.
+- Old daemons read neither `catalogsV2` nor `suggestions` (the document schema ignores keys it does not know).
+  A test parses a document with both under the old rules.
+
+## Suggestions
+
+`suggestions` is a **trimmed snapshot of models.dev**, the public model database, so a picker can offer "new from
+<provider>" rows the curated catalog has not reviewed. It is information, never configuration: tiers, defaults and
+efforts stay the curated YAML's, and a suggestion only ADDS a row marked "new / not reviewed"
+(`suggestedModels` in `daemon/lib/catalog/suggestions.ts`). Nothing reads it yet; the live per-login list is the next step.
+
+- **Shape:** `{ generated, sources: { modelsDev, litellm? }, providers: { <models.dev provider id>: { name, api?, env?, models: { <id>: { name, reasoning?, tool_call?, modalities?, limit?, cost?, status? (`alpha`, `beta`, `retiring`), release_date?, retires? } } } } }`.
+  `cost` is the flat USD-per-million fields only. `env` is environment variable NAMES, never values.
+- **Providers kept:** those Ferretry has a preset or a catalog for (`SUGGESTION_PROVIDERS`, 22 of models.dev's ~320).
+- **LiteLLM** adds `retires` (LiteLLM's `deprecation_date`) where its entry matches a model id (bare, or under LiteLLM's prefix for that provider).
+- **Same signature.** It sits inside `catalog/models.json`, whose SHA-256 the signed release list names — no second key.
+  Measured 2026-11-23: the whole file is about 46 KB gzipped; a test holds it **under 300 KB gzipped**.
+- **Only the build contacts models.dev and LiteLLM** (`https://models.dev/api.json` and LiteLLM's
+  `model_prices_and_context_window.json` on GitHub raw: fixed URLs, no environment override). An owner's machine never does.
+- **Untrusted data.** Both documents go through the suggestions schema: every string and list is capped, a row that
+  does not check is dropped and named in the build log, and nothing from them reaches a default or a tier. That
+  includes a model row past the per-provider cap (1,000) and a LiteLLM `deprecation_date` that is not a day: each is
+  left out and named, never cut silently.
+- **Bounded downloads.** Each of the two downloads is read at most **8 MiB** (several times either file today, so a
+  runaway body stops the build and a normal one never meets the cap) and is refused before it is parsed: a declared
+  length over the cap at once, a streamed body as soon as it outgrows it. models.dev over the cap is a source that is
+  down (the committed snapshot below); LiteLLM over it costs only the dates.
+- **When a source is down** (`packages/plugins/logins/scripts/suggestions-source.ts`): the build publishes the last
+  committed snapshot, `daemon/data/suggestions/models-dev.json`, with a `::warning::` line. A fresh models.dev that lost
+  a provider the snapshot has, or half of its models, is not believed either. LiteLLM down costs only the dates. No
+  usable fetch and no valid snapshot fails the build — it never publishes an empty list, and an app deploy never
+  waits on a third party. A snapshot is valid only when it reads whole and **every provider we keep holds models**:
+  one provider with none is not a snapshot, so an offline build with it fails.
+- **The budget is enforced on the final file, before anything is written.** The publisher gzips the finished
+  `catalog/models.json`; over **300 KB** it publishes the committed snapshot instead (with a `::warning::` giving both
+  sizes), and when that is over too the build fails loudly. A test of the committed snapshot alone would not catch a
+  fresh fetch that grew (schema-valid rows reached 834 KB gzipped).
+- **Refreshing the snapshot** is a PR: `bun run packages/plugins/logins/scripts/suggestions-source.ts --refresh`
+  rewrites it with sorted keys and two-space indentation, so the diff reads line by line.
+- **Versioning.** `version` still moves only when `daemon/data/models/` does. The digest covers the entire signed
+  `catalog/models.json`, so a changed suggestions snapshot is taken at the next check even at the same curated version.
 
 ## Prices
 
@@ -355,8 +515,103 @@ models too, so `/model` in a Codex session offers what Ollama has, not the two s
 A read that changes what a runtime offers republishes the fleet (as a newer catalog does); one that does not
 changes nothing.
 
+## Live model list
+
+An environment login whose provider documents a model list also keeps **the ids that list returned for this
+key**, so a picker can say which curated models the key lacks and which models the catalog has not reviewed yet
+(§ The picker below draws it; the rest of this section is the daemon half).
+
+**Reading.** The request is the one a login's **Test** already sends, through the Vault's `authorizeFetch`: the
+Vault puts the key on that one request to that one host and returns only the body. Logins never holds the key.
+Only a Test that is **a free read at a path ending `/models`** is a model list (Anthropic, OpenAI, Azure OpenAI,
+DeepSeek, Kimi, LiteLLM and a custom gateway today); a Test that reads a quota, a key or sends one message is
+never read as a list, so a balance can never be taken for models. Three reply shapes are read, each as the
+provider documents it: Anthropic's `{ data: [{ id }], has_more }` (also MiniMax's Anthropic-compatible
+`/anthropic/v1/models`), OpenAI-style `{ object: "list", data: [{ id }] }`, and Gemini's
+`{ models: [{ name: "models/<id>" }], nextPageToken }`.
+
+**What is kept.** Ids only, in `state/logins/model-lists/<login>.json`: the ids (an id that is not one word of
+the catalog's grammar is dropped, at most 2,000 are kept), when they were read, and `complete`. `complete: false`
+means the provider paged or the list was cut, so an id missing from it proves nothing. No name, price, owner,
+header, key or body is kept, logged or returned. A reply that is not a model list (an error status, `[]`, a
+page that is HTML, a map) is **never stored** and the last list stands.
+
+**When it reads.** Only when somebody's act causes it — never on a timer:
+
+- **Add login** (and an edit of one): once, when the login's file appears or changes.
+- **Test**: the same reply is kept, with no second request.
+- **A picker opens and the list is older than 24 hours**: `POST /v1/logins/:loginId/model-list/refresh` (body `{}`,
+  `fleet.use`) reads only when due and otherwise answers from the held list.
+- **"Refresh list"**: `POST /v1/logins/:loginId/model-list/force` (body `{}`, **`fleet.configure`**, like the keyed
+  Test). A device holding only `fleet.use` (a limited one) is refused it. (It is not "Update now", which moves a
+  runtime's pinned default; a list refresh **never moves a default or a pin**.)
+
+**Attempt cooldown.** No caller can aim requests at a provider, however often it asks. Every attempt to read a login's
+list, whatever it came to, is on record (in memory, per login and per revision of the login's file), and a login's
+provider is **not asked again within 60 seconds of an attempt**; a _plain_ read (a picker opening on a stale list)
+also waits **15 minutes after an attempt that gave no list**. A request that falls inside answers `cooling` with the
+held list and sends nothing. An edit of the login's key or address is a different revision, so it is read at once.
+Callers that arrive while a read of the same login (and revision) is under way share one request.
+
+**An edit or a removal while a read is under way.** Each read is tagged with the revision of the login's file in effect
+when it began, and how many times the login had been removed. Its reply is kept **only if that revision is still in
+effect and the login is still there**: a reply from the key or address the login had before an edit never marks the
+list fresh, an edit always gets its own read, and a list is never written back for a login that was removed (nor for
+one removed and added again under the same name). A Test's reply is held to the same rule.
+
+Offline or a provider that is down keeps the last list and answers `kept`: an answer, never an error. **Each keyed
+read is recorded** as `secrets.used` ([audit.md](audit.md)): the secret's name, the host, the login id and the
+outcome's kind, never the key or the reply. A removed login's list is deleted with it. The cooldown record is in
+memory, so a daemon restart clears it.
+
+### The picker
+
+The new-session form's model field (`ModelSelect`, also Settings › Warden's and a lessons scan's model) draws the list of
+the login it is for. The panel that proposes the runtime reads it (`use-live-model-list.ts`): opening the picker sends
+`POST …/model-list/refresh` once, and the daemon reads the provider only when the held list is a day old or more. One pure
+function (`liveModelPicker`, `packages/app/src/ui/live-model-list.ts`) turns the catalog's models and the list into what is
+drawn:
+
+1. the curated models, by tier, as before; one the list lacks says **not offered to this key** and stays pickable (some
+   providers hide models from `/models`). Only a **complete** list can say so;
+2. **New from <provider>**: ids the list has that no curated model names, in id order, marked **not reviewed**, offered and
+   never adopted. A context suffix (`[1m]`) on a curated id and a dated snapshot (`-20261101`) on a live one are ignored when
+   matching, so a snapshot of a curated model is neither new nor missing;
+3. **Custom id…** last, where the provider takes any id.
+
+A line under the field says when the list was read, and **List out of date: read 3 days ago** when it is a day old or more
+(the provider could not be asked again; the old list stands). **Refresh list** (`…/model-list/force`, `fleet.configure`) is
+drawn only for a browser that holds that axis, so a limited device never sees a button it would be refused. A login with no
+model list, or a read that failed, draws the picker as before. **Nothing here reads or moves a default**: the first option
+names the catalog's default, whatever the list holds.
+
+`LoginsApi.modelLists()` hands the held lists (by login id, no network) to Runtimes; `ModelsChanged` is published
+when a stored list differs from the one before it.
+
 ## Declared gaps
 
+- **The model feed carries ids only, and no harness version.** Slice 2 of the model feed polls model lists. Harness pins (a newer
+  Claude Code or Codex) still move only with a Ferretry release; the feed's `harnesses` field is carried and checked, and nothing reads it.
+- **The feed is only as good as models.dev and OpenRouter.** A provider whose ids neither lists (a sign-in only provider, Antigravity,
+  Kiro) stays curated, and an id a source lists wrongly shows as "New, not reviewed" until it is dropped from the source.
+- **The feed's clock is a chain of runs.** If GitHub cannot take a dispatch three times in a row, the clock stops and that run is
+  red. A cancelled run stops the clock silently, and so does a clock job that dies before it dispatches (review note 3 of PR 3215): no run is red. Either way the next push to `rebuild/5.0-after` (several a day) or a run by hand starts it again. Until then daemons keep the last
+  feed, which reads as old after 7 days. The cadence drifts by about a minute an hour; it is "hourly", not ":23 past".
+
+- **The sealed hand-off trusts the pinned GitHub key and the runner image's PHP sodium.** The seal job pins GitHub's secrets public
+  key in reviewed code (a rotation stops the script and asks for a one-line pull request) and seals with the PHP sodium that the
+  runner image ships; if it is missing the job fails closed and installs nothing. The unit test of the seal step runs against a
+  stand-in for PHP, and the real sealing is tested only where PHP sodium is installed: the nix shell has none, so that test is
+  skipped there. The attestation check (`gh attestation verify`) is exercised by stubs; its first real run is the first bootstrap.
+- **The key pull request is held back by a draft, not by branch protection.** `rebuild/5.0-after` has no required checks, so
+  nothing in GitHub stops a person marking the draft ready, or merging a pull request pushed to after its check ran. The status
+  `model-feed-key/verified` is per commit, so a changed head shows no status.
+- **The picker's "New from" rows carry no description yet.** The U5 `suggestions` (context, price, reasoning) stay in
+  Logins and do not reach the wire, so a new row shows its id and "not reviewed" only; describing it needs Runtimes to carry
+  the suggestion rows. The composer's chip and Info › Runtime (a live session's menus) do not draw the live list yet.
+- **The New ferret page's picker has no tier groups.** The slot hands the page each model's id, label and availability
+  (`ChosenFerretAccount.models`), not its tier or context, so on that page the curated models read in catalog order, then
+  **New from <provider>**, then **Custom id…**. Every other `ModelSelect` that is handed tiers still groups by them.
 - **Only Ollama on this machine is detected.** Another host (a GPU box on the network) is refused, not
   dialled, and LM Studio and other local servers are not read. The address comes from the daemon's own
   `OLLAMA_HOST`, which a service started outside a shell may not have.

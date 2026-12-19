@@ -7,6 +7,8 @@ import {
   OnboardingChanged,
   OnboardingPort,
 } from './contract/index.ts';
+import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 
@@ -27,7 +29,9 @@ export default definePlugin({
   words: ONBOARDING_WORDS,
 
   // Runtimes is optional: it says whether the machine is set up (it has a runtime). Off, the answer is "not set up".
-  uses: { runtimes: RuntimesPort },
+  // Logins offers the provider catalog the "Which AI do you want to use?" page lists under Others; Ferrets says which harnesses are
+  // installed (the page lists those, never a list of its own).
+  uses: { runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort },
   provides: { onboarding: OnboardingPort },
 
   actions: {
@@ -39,6 +43,16 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read' },
         guard: { none: 'step titles, states and step ids and states only' },
+      }),
+      route('GET /v1/onboarding/host-tools', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read' },
+        guard: {
+          none: 'tool names, whether each is on this machine and the command that gets it; no path outside the tool locations',
+        },
       }),
       route('POST /v1/onboarding/steps/:plugin/:stepId', {
         minimum: 'operator',
@@ -94,12 +108,7 @@ export default definePlugin({
   },
 
   ui: {
-    // Daemon-less on purpose: the first run happens before any daemon is paired.
     screens: [
-      screen('onboarding', { path: '/onboarding', daemonless: true, chrome: 'none' }),
-      // The address a hand-off link carries to the OTHER device (`/setup#fy-setup=…`, v4's `setupPath`): the SAME first-run page,
-      // drawn by the same view, with the place the link carries read from its fragment. One page, two addresses.
-      screen('handoff', { path: '/setup', daemonless: true, chrome: 'none' }),
       // The setup flow: every plugin's declared steps as ONE multi-page stepper, drawn alone (no drawer, bars or side
       // column); it OFFERS the `onboarding.step` slot (contract/slots.ts), one panel mounted per page.
       screen('flow', { path: 'onboarding/setup', chrome: 'none' }),
@@ -113,14 +122,42 @@ export default definePlugin({
     panels: [
       panel('daemon.status', { id: 'first-run-stepper', order: 1 }),
       // Onboarding's own two pages: name this machine (the machine's) and appearance (this device's).
+      // The first page of setup: which AI the person wants (the flow hides the pages of every harness not picked).
+      panel('onboarding.step', { id: 'agents-step', order: 2 }),
+      // The second page: one row per ticked tool with no login that works (shown only then).
+      panel('onboarding.step', { id: 'sign-in-step', order: 3 }),
       panel('onboarding.step', { id: 'name-step', order: 5 }),
+      // One Permissions page for every harness the person picked (Claude Code and Codex together).
+      panel('onboarding.step', { id: 'permissions-step', order: 6 }),
+      // The tools this machine lacks (tmux, git, Chrome, ...): shown only when one is missing.
+      panel('onboarding.step', { id: 'host-tools-step', order: 7 }),
       panel('onboarding.step', { id: 'appearance-step', order: 1 }),
     ],
   },
 
   onboarding: [
-    { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true },
-    { id: 'appearance', title: 'Appearance', order: 1, side: 'client', group: 'This device', stepHost: true },
+    { id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools', stepHost: true },
+    { id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in', stepHost: true },
+    { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true, asked: false },
+    { id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', stepHost: true, asked: false },
+    // Only SHOWS what is missing, so a finished setup is never reopened by it (`informational`).
+    {
+      id: 'host-tools',
+      title: 'Tools on this machine',
+      order: 7,
+      group: 'This machine',
+      stepHost: true,
+      informational: true,
+    },
+    {
+      id: 'appearance',
+      title: 'Appearance',
+      order: 1,
+      side: 'client',
+      group: 'This device',
+      stepHost: true,
+      asked: false,
+    },
   ],
 
   data: {
@@ -129,5 +166,19 @@ export default definePlugin({
     publishes: [OnboardingChanged],
   },
 
-  permissions: { roots: [], network: [], spawn: [], secrets: [] },
+  // tmux has Terminals' own doctor row; these are the rest of the tools Ferretry runs on.
+  doctor: ['git', 'chrome', 'x11', 'cloudflared'],
+
+  permissions: {
+    roots: [],
+    network: [],
+    // `xcode-select -p`: whether a Mac has the Command Line Tools, asked BEFORE `git` (whose stub opens an install dialog).
+    spawn: ['xcode-select'],
+    secrets: [],
+    // A command's place on the daemon's search path (nothing is run), the Mac app folders Chrome lives in, the platform name.
+    which: true,
+    whichOverrides: ['FY_CLOUDFLARED'],
+    checkDirectory: true,
+    selfCounters: true,
+  },
 });

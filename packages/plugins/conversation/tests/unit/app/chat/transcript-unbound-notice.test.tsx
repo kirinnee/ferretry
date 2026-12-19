@@ -16,6 +16,20 @@ const button = (notice: ReactTestRenderer, label: string): ReactTestInstance =>
   notice.root.find(node => node.type === 'button' && textOf(node) === label);
 
 describe('TranscriptUnboundNotice', () => {
+  test('draws its buttons as the shared secondary Button, with no custom class', () => {
+    const notice = render(<TranscriptUnboundNotice onCheckAgain={() => undefined} onRestart={async () => undefined} />);
+    for (const label of ['Check again', 'Restart']) {
+      const { className, 'data-variant': variant } = button(notice, label).props;
+      expect(String(className).split(/\s+/)).toContain('kt-btn');
+      expect(
+        String(className)
+          .split(/\s+/)
+          .filter(name => name !== 'kt-btn' && !name.startsWith('kt-btn--')),
+      ).toEqual([]);
+      expect(variant).toBeUndefined();
+    }
+  });
+
   test('says what is known and offers a fresh look', async () => {
     let looks = 0;
     const notice = render(<TranscriptUnboundNotice onCheckAgain={() => (looks += 1)} />);
@@ -49,6 +63,7 @@ describe('TranscriptUnboundNotice', () => {
 
     expect(restarts).toEqual(['restart', 'restart']);
     expect(textOf(notice.root.findByProps({ role: 'alert' }))).toContain('did not go through');
+    expect(textOf(notice.root.findByProps({ role: 'alert' }))).toContain('the daemon refused');
   });
 
   test('turns a second tap during a restart into nothing', async () => {
@@ -69,7 +84,9 @@ describe('TranscriptUnboundNotice', () => {
     await runAsync(async () => button(notice, 'Restart').props.onClick());
     const busy = button(notice, 'restarting…');
     expect(busy.props.disabled).toBe(true);
-    await runAsync(async () => busy.props.onClick());
+    expect(busy.props['aria-busy']).toBe(true);
+    expect(busy.findAllByProps({ 'data-spinner': '' })).toHaveLength(1);
+    await runAsync(async () => busy.props.onClick({ preventDefault() {}, stopPropagation() {} }));
     await runAsync(async () => release());
 
     expect(calls).toBe(1);

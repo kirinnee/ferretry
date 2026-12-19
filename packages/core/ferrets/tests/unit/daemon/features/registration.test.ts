@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
@@ -28,7 +28,7 @@ test('the registered features serve exactly the routes and sockets the manifest 
       } as never,
     ],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   const declared = (kind: 'routes' | 'sockets'): string[] =>
     (manifest.actions?.[kind] ?? []).map((entry: { readonly key: string }) => entry.key).sort();

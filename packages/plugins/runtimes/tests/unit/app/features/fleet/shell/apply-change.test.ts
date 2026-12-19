@@ -28,16 +28,10 @@ import {
 
 const CHANGE = {
   kind: 'machine.settings',
-  agentPermissions: 'skip',
   defaultRuntime: 'claude-default',
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 } as const;
 const PROPOSE = 'POST /v1/runtimes/proposals';
 const APPLY = `POST /v1/runtimes/proposals/${CHANGE_ID}/apply`;

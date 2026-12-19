@@ -104,6 +104,20 @@ let
     }
   );
 
+  # The one owner of the dependency hash: nix/bun-deps.hashes.d/, ONE FILE PER LOCKFILE STATE. The file is
+  # named by the digest of the install inputs and holds just the SRI hash, so two lockfile PRs add different
+  # paths and GitHub never sees a conflict (a shared file would, merge driver or not: GitHub ignores
+  # .gitattributes). Only the file for the digest of the inputs as they are NOW is read; any other file is
+  # never looked at, so stale and merged-in ones are harmless. A file that is not exactly an SRI hash reads
+  # as "no entry", never as a wrong hash.
+  recordedHashFile = "${src}/nix/bun-deps.hashes.d/${installDigest}";
+  recordedFields =
+    if builtins.pathExists recordedHashFile then
+      builtins.match "(sha256-[A-Za-z0-9+/]{43}=)[[:space:]]*" (builtins.readFile recordedHashFile)
+    else
+      null;
+  recordedHash = if recordedFields == null then null else builtins.elemAt recordedFields 0;
+
   bunDeps = pkgs.stdenvNoCC.mkDerivation {
     pname = "ferretry-bun-deps";
     # Part of the store path, so it is what makes a changed input a cache miss (see installDigest).
@@ -113,18 +127,16 @@ let
     nativeBuildInputs = [ bun ];
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    # When a build reports a hash mismatch here, the install inputs changed what it installs: take the
-    # `got:` hash. It is the same on every builder, so a mismatch is never fixed by rerunning.
-    outputHash = "sha256-btTWns/7g7l4ZalK2hO/ZEDXDh84Nq2kaaiNh1vFRus=";
+    # No entry for this digest means the build fails with a mismatch whose `got:` hash is the entry to
+    # record (`scripts/validate/bun-deps-hash.sh --refresh` does that). It is the same on every builder,
+    # so a mismatch is never fixed by rerunning.
+    outputHash = if recordedHash == null then lib.fakeHash else recordedHash;
     dontFixup = true;
 
-    # Read by scripts/validate/bun-deps-hash.sh, which fails a change to the install inputs that did not
-    # refresh `outputHash` in minutes instead of inside this build. Neither moves the store path.
+    # Read by scripts/validate/bun-deps-hash.sh, which fails a change to the install inputs that recorded no
+    # hash in seconds instead of inside this build. Neither moves the store path.
     passthru = {
-      inherit installDigest;
-      # The digest the committed `outputHash` was taken at: nix/bun-deps.inputs, refreshed in the same
-      # commit as `outputHash`.
-      pinnedInstallDigest = lib.removeSuffix "\n" (builtins.readFile "${src}/nix/bun-deps.inputs");
+      inherit installDigest recordedHash;
     };
 
     buildPhase = ''
@@ -223,6 +235,9 @@ let
       # origin and the release key must come out, or the build stops (a missing key file only warns).
       definesStep = lib.optionalString preview ''
         export FY_HOSTED_APP_ORIGIN=${lib.escapeShellArg hostedAppOrigin}
+        # The preview is a TEST build (no passkey, two-hour codes): the one switch is honoured only for the preview origin,
+        # and this block exists only in the `-preview` derivations. scripts/validate/try-instance.sh holds both facts.
+        export FY_TRY_INSTANCE=1
         hosted_app_defines=()
         hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"
         while IFS= read -r define; do
@@ -265,6 +280,8 @@ let
         # The hosts import the git-ignored generated registries; the source tree has none, so generate them
         # (scripts/local/gen.sh).
         bash scripts/local/gen.sh
+        # The sandbox has no .git: the flake input's own commit time is the stamp (scripts/ci/build-time.sh).
+        export FY_BUILD_TIME=${toString src.lastModified}
         ${definesStep}${
           lib.concatMapStringsSep "\n" (
             executable:
@@ -319,7 +336,12 @@ let
         ++ lib.mapAttrsToList (name: entry: {
           inherit name;
           entry = "packages/plugins/browsers/${entry}";
-        }) (lib.importJSON "${src}/packages/plugins/browsers/package.json").bin;
+        }) (lib.importJSON "${src}/packages/plugins/browsers/package.json").bin
+        # The worker program (`fyw`) is the Remotes package's bin: it runs on another machine that dials a daemon, and ships beside it.
+        ++ lib.mapAttrsToList (name: entry: {
+          inherit name;
+          entry = "packages/plugins/remotes/${entry}";
+        }) (lib.importJSON "${src}/packages/plugins/remotes/package.json").bin;
       };
     in
     {
@@ -344,7 +366,9 @@ in
 // lib.optionalAttrs (previewOrigin != null) {
   # The same build for the 5.0 preview's own hosted app (nix profile install <flake>#preview). A separate
   # output, never a switch on `default`: this branch lands on main, and main's default must keep linking
-  # to the production app.
+  # to the production app. It is a TEST build (no passkey, two-hour codes): its daemon boots only on port 7457 with FY_PREVIEW_INSTANCE=1.
+  # The fy5 unit needs a systemd drop-in with Environment=FY_PREVIEW_INSTANCE=1 (and the daemon on port 7457); without it this
+  # test build refuses to boot (exit 78) and says why.
   fy-preview = preview.fy;
   fyd-preview = preview.fyd;
   preview = preview.bundle;

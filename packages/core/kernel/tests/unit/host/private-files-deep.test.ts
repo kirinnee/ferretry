@@ -195,7 +195,7 @@ const DEEP: readonly (readonly [string, (l: Layout) => string])[] = [
 describe('PF-deep the files inside a private folder are pinned by identity, through every root', () => {
   for (const [label, source] of DEEP)
     for (const door of DOORS)
-      test(`PF-deep ${label}: bound as an innocent name in the ${door.label} root it is fenced, and read once undeclared`, async () => {
+      test(`PF-deep ${label}: bound as an innocent name in the ${door.label} root it stays fenced after undeclaration`, async () => {
         const l = await layout();
         const decoy = `${door.folder(l)}/${DECOY}`;
         await writeFile(decoy, 'decoy');
@@ -207,9 +207,9 @@ describe('PF-deep the files inside a private folder are pinned by identity, thro
         expect(await refusal(() => root.readDurable(path))).toBe('refused:fenced');
         expect(await refusal(() => root.stat(path))).toBe('refused:fenced');
         expect(await refusal(() => root.fileIdentity(path))).toBe('refused:fenced');
-        // The control: the same name, the same disk, nothing declared — the declaration alone stood in the way.
+        // Dropping a declaration cannot declassify an identity already observed private.
         const open = door.make(l, fs, []);
-        expect(await refusal(() => open.readText(named(open, DECOY)))).toBe('allowed');
+        expect(await refusal(() => open.readText(named(open, DECOY)))).toBe('refused:fenced');
       });
 
   test("PF-deep another ferret's session credential bound into a ferret's own session folder is fenced; its own is read", async () => {
@@ -273,7 +273,7 @@ describe('PF-bound the index looks to a bounded depth, pins every folder it reac
       files: [],
       recheckMs: 0,
     });
-    expect(open.ok).toBe(true);
+    expect(open).toEqual({ ok: false, error: 'fenced' });
   });
 
   test('PF-bound past the place limit the rest are not indexed and the snapshot names the folder it stopped in', async () => {
@@ -559,12 +559,12 @@ describe('PF-shared a shared tree is judged with the private list too', () => {
       });
     for (const [list, expected] of [
       [LIST, 'refused:fenced'],
-      [[], 'allowed'],
+      [[], 'refused:fenced'],
     ] as const) {
       const skills = port('skills', ['imports'], true, list);
       const tree = await skills.share({ state: INSTALLED, name: 'abc' });
       const receiver = port('codex', ['agent-homes'], false, list).root('agent-homes', { subfolder: 'F2' });
-      expect(await refusal(() => receiver.copyShared(tree, named(receiver, `copy-${expected.length}`)))).toBe(expected);
+      expect(await refusal(() => receiver.copyShared(tree, named(receiver, `copy-${list.length}`)))).toBe(expected);
     }
   });
 });
@@ -579,7 +579,7 @@ describe('PF-entries a listing with sizes and times tells nothing about a privat
     expect(names).toContain('own.txt');
     expect(names).not.toContain(DECOY);
     const open = makeRoot(l, bound(REAL, decoy, l.files.auth), 'codex', 'agent-homes', { subfolder: 'F1' }, []);
-    expect((await open.entries(named(open, '.'))).map(entry => entry.name)).toContain(DECOY);
+    expect((await open.entries(named(open, '.'))).map(entry => entry.name)).not.toContain(DECOY);
   });
 
   test('PF-entries the identity key is the device and the inode, the same on both sides of a bind mount', () => {

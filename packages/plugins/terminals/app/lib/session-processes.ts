@@ -17,7 +17,14 @@ import {
   type SessionProcessStopResult,
   SessionProcessStopResultSchema,
 } from './protocol/session-processes.ts';
-import { assertScopeDaemon, type DaemonConnection, type DaemonSessionScope, grantRefusalNotice } from '../shell.ts';
+import { type JobView, JobViewSchema } from '../../contract/index.ts';
+import {
+  assertScopeDaemon,
+  type DaemonConnection,
+  type DaemonSessionScope,
+  grantRefusalNotice,
+  grantRefusalText,
+} from '../shell.ts';
 
 /** What a 403 means to the reader: the grant is the answer, in the words the brief fixes. */
 export const PROCESSES_FORBIDDEN_TEXT =
@@ -106,10 +113,7 @@ export const stopSessionProcess = async (
  * capability, a device not given it, or a missing passkey each want a different remedy), else the plain 403 copy.
  */
 export const processForbiddenText = (error: unknown): string => {
-  const grant = grantRefusalNotice(error);
-  if (grant !== null)
-    return grant.detail === '' ? grant.guidance.explanation : `${grant.guidance.explanation} ${grant.detail}`;
-  return PROCESSES_FORBIDDEN_TEXT;
+  return grantRefusalText(error, 'Processes') ?? PROCESSES_FORBIDDEN_TEXT;
 };
 
 /** A failure, in the words the reader should see: the 403 copy, the changed-process copy, else the daemon's. */
@@ -269,4 +273,19 @@ export const applyOutput = (held: HeldOutput, answer: SessionProcessOutput): Hel
   const joined = held.text + answer.text;
   if (joined.length <= PROCESS_OUTPUT_HELD_MAX) return { ...base, text: joined, skipped: held.skipped };
   return { ...base, text: joined.slice(joined.length - PROCESS_OUTPUT_HELD_MAX), skipped: true };
+};
+
+/** The job stop route, by manifest key (the daemon records who asked from the credential, never from this call). */
+const JOB_STOP_ROUTE = 'POST /v1/ferrets/:ferretId/jobs/:jobId/stop' as const;
+
+/** Asks the daemon to stop one background job and its whole tree; answers the job as it stands after (`stoppedBy` set). */
+export const stopJob = async (client: ProcessCalls, scope: DaemonSessionScope, jobId: string): Promise<JobView> => {
+  const stopped = JobViewSchema.parse(
+    await client.call(JOB_STOP_ROUTE, {
+      params: { ferretId: scope.sessionId, jobId },
+      headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() } as { readonly 'x-fy-request-id': string },
+    }),
+  );
+  if (stopped.id !== jobId) throw mismatch('daemon stopped another job');
+  return stopped;
 };

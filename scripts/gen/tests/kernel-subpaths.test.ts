@@ -4,12 +4,57 @@
  * `@ferretry/kernel/host` stays the shells' and the test host's.
  */
 import { describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { type ImportEdge, areaOf, resolveSpecifier } from '../lib/imports.ts';
 import { loadWorkspace } from '../lib/workspace.ts';
 import { refusal } from '../../validate/context-imports.ts';
 
 const ws = loadWorkspace(join(import.meta.dir, '..', '..', '..'));
+
+const moveRelayImports = {
+  'tests/support/relay-machine.ts': [
+    'app/carriers/router.ts',
+    'app/adapters/browser-relay-dial.ts',
+    'tests/support/browser-network.ts',
+    'tests/support/kernel-session.ts',
+    'tests/support/rendezvous-bridge.ts',
+  ],
+  'tests/integration/relay/resume.test.ts': ['tests/support/rendezvous-bridge.ts'],
+};
+
+function relayEdge(pkg: string, from: string, target: string): ImportEdge {
+  const source = ws.byId(pkg);
+  const connections = ws.byId('connections');
+  if (source === undefined || connections === undefined) throw new Error('missing fixture package');
+  return edge(pkg, from, relative(dirname(join(source.dir, from)), join(connections.dir, target)));
+}
+
+describe('context-imports: Move relay acceptance', () => {
+  test('only the two named Move fixtures may drive the exact production carrier and rendezvous fixtures', () => {
+    for (const [from, targets] of Object.entries(moveRelayImports))
+      for (const target of targets) {
+        const imported = relayEdge('relocate', from, target);
+        expect(imported.toPkg?.id).toBe('connections');
+        expect(refusal(imported)).toBeUndefined();
+      }
+  });
+
+  test('other tests, product halves, packages and Connections private modules remain refused', () => {
+    for (const target of moveRelayImports['tests/support/relay-machine.ts'])
+      for (const [pkg, from] of [
+        ['relocate', 'tests/support/other.ts'],
+        ['relocate', 'app/relay-machine.ts'],
+        ['relocate', 'daemon/relay-machine.ts'],
+        ['accounts', 'tests/support/relay-machine.ts'],
+      ])
+        expect(refusal(relayEdge(pkg!, from!, target))).toContain(
+          'another package is reached only through its contract',
+        );
+    expect(refusal(relayEdge('relocate', 'tests/support/relay-machine.ts', 'daemon/lib/relay/link.ts'))).toContain(
+      'another package is reached only through its contract',
+    );
+  });
+});
 
 function edge(fromPackage: string, fromFile: string, specifier: string): ImportEdge {
   const fromPkg = ws.byId(fromPackage);
@@ -58,6 +103,12 @@ describe('context-imports: the kernel wire and session subpaths', () => {
     const specifier = '@ferretry/kernel/contract/home-port';
     expect(edge('connections', 'contract/home-port.ts', specifier).toArea).toBe('kernel-contract');
     expect(refusal(edge('connections', 'contract/home-port.ts', specifier))).toBeUndefined();
+  });
+
+  test('the Process bus contract is contract surface by its own subpath, for hosted processes and the plugin SDK', () => {
+    const specifier = '@ferretry/kernel/contract/bus';
+    expect(edge('connections', 'contract/index.ts', specifier).toArea).toBe('kernel-contract');
+    expect(refusal(edge('connections', 'contract/index.ts', specifier))).toBeUndefined();
   });
 
   test('a plugin contract may import them too (they are pure)', () => {
@@ -119,6 +170,15 @@ describe('context-imports: the app shell public API', () => {
     expect(refusal(edge('connections', 'tests/unit/app/x.test.ts', '@ferretry/app/testing'))).toBeUndefined();
   });
 
+  test("an app half also imports the two pure subpaths a worker can carry, and nothing else of the shell's src", () => {
+    for (const specifier of ['@ferretry/app/fy-render', '@ferretry/app/references/grammar'])
+      expect(refusal(edge('conversation', 'app/hypermedia/x.ts', specifier))).toBeUndefined();
+    expect(
+      refusal(edge('conversation', 'app/hypermedia/x.ts', '@ferretry/app/src/session/session-client.ts')),
+    ).toContain('only by app halves');
+    expect(refusal(edge('conversation', 'daemon/index.ts', '@ferretry/app/fy-render'))).toContain('only by app halves');
+  });
+
   test('a daemon half, a contract, or an app half reaching for the fakes is refused', () => {
     expect(refusal(edge('connections', 'daemon/index.ts', '@ferretry/app'))).toContain('only by app halves');
     expect(refusal(edge('connections', 'app/index.ts', '@ferretry/app/testing'))).toContain('only by tests');
@@ -136,5 +196,23 @@ describe('context-imports: the app shell public API', () => {
       expect(refusal(edge('connections', 'tests/unit/app/x.test.ts', specifier))).toContain(
         "not the app shell's public API",
       );
+  });
+});
+
+describe('context-imports: the kernel worker-db subpath', () => {
+  test('a daemon half and a test may import @ferretry/kernel/worker-db; an app half, a contract and a CLI may not', () => {
+    const specifier = '@ferretry/kernel/worker-db';
+    expect(edge('connections', 'daemon/lib/store.ts', specifier).toArea).toBe('kernel-worker');
+    expect(refusal(edge('connections', 'daemon/lib/store.ts', specifier))).toBeUndefined();
+    expect(refusal(edge('connections', 'tests/unit/store.test.ts', specifier))).toBeUndefined();
+    for (const from of ['app/index.ts', 'contract/index.ts', 'cli/index.ts'])
+      expect(refusal(edge('connections', from, specifier))).toBeDefined();
+  });
+
+  test('the folder is the worker-db area, so its own files may import the kernel contract and host by path', () => {
+    const kernel = ws.byId('kernel');
+    if (kernel === undefined) throw new Error('no kernel package');
+    expect(areaOf(kernel, join(kernel.dir, 'worker-db/client.ts'))).toBe('kernel-worker');
+    expect(areaOf(kernel, join(kernel.dir, 'worker.ts'))).toBe('kernel-worker');
   });
 });

@@ -58,9 +58,11 @@ export interface TurnWatchDeps {
   readonly record: (ferret: FerretId) => FerretRecord | undefined;
   /** Every ferret the registry holds, with the runner handle the list view leaves out: what the gone sweep walks. */
   readonly live?: () => readonly FerretRecord[];
-  readonly runner: () => Runner | undefined;
+  readonly runner: (ferret: FerretId) => Runner | undefined;
   /** The ferret's registry state follows a recorded turn (`FerretsService.turnObserved`). */
   readonly turnObserved: (ferret: FerretId, turn: SessionTurnState) => Promise<void>;
+  /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
+  readonly loginEndedHint?: (ferret: FerretId) => void;
   /**
    * A live ferret whose pane a look could not read and the runner PROVES gone is settled stopped, `terminal_gone`, on
    * exactly that handle, or exactly NO handle for a record that holds none (`FerretsService.settleGone`: a compare-and-set
@@ -70,7 +72,7 @@ export interface TurnWatchDeps {
   readonly settleGone?: (
     ferret: FerretId,
     handle: string | undefined,
-    exited: { readonly from: string; readonly reason: string },
+    exited: { readonly from: string; readonly reason: string; readonly explained?: string },
     stillGone: () => Promise<boolean>,
   ) => Promise<boolean>;
   /**
@@ -144,6 +146,8 @@ const DAMAGE_SENTENCE: Readonly<Record<Exclude<InvalidStateDocumentError['damage
   schema: 'it does not match the state document it should be',
   missing: 'it is missing',
   io: 'it could not be read',
+  upgrade_failed: 'it could not be upgraded to the current format',
+  too_old: 'it is in a format too old to upgrade',
 };
 
 /**
@@ -199,6 +203,12 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     answersNotMounted,
     new KeyedSerialExecutor(),
     QUESTIONS_NOT_MOUNTED,
+    // A ferret with no tmux pane has no pane to show its turn: its card still dates its last one after a stop.
+    id => {
+      const record = deps.record(id as unknown as FerretId);
+      return record !== undefined && record.runner !== 'tmux';
+    },
+    id => deps.loginEndedHint?.(id as unknown as FerretId),
   );
   // The ONE writer, then the registry: only a turn that was written moves the ferret, and never on the tick's time.
   const recording = {
@@ -221,7 +231,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     const record = ferretOf(id);
     if (record === undefined || record.state === 'stopped' || record.handle === undefined) return undefined;
     const look = await deps
-      .runner()
+      .runner(record.id)
       ?.look?.(record.handle as RunnerHandle, record.id)
       .catch(() => undefined);
     if (look === undefined) noticeGone(record);
@@ -244,9 +254,13 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     );
     return document.success && OUTCOME_STATUSES.has(document.data.status);
   };
+  const interrupted = async (runner: Runner, ferret: FerretId, from: string) => {
+    const cut = await runner.interruption?.(ferret).catch(() => undefined);
+    return cut === undefined ? { from, reason: GONE_REASON } : { from, reason: cut, explained: cut };
+  };
   const notFinished = async (ferret: FerretId): Promise<boolean> => !(await outcomeRecorded(ferret));
   const noticeGone = (record: FerretRecord): void => {
-    const runner = deps.runner();
+    const runner = deps.runner(record.id);
     const handle = record.handle;
     if (deps.settleGone === undefined || runner?.gone === undefined) return;
     if (deps.bootPass !== undefined && !deps.bootPass.open) return;
@@ -267,7 +281,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
           await deps.settleGone?.(
             record.id,
             handle,
-            { from, reason: GONE_REASON },
+            await interrupted(runner, record.id, from),
             async () => (await runner.gone?.(record.id)) === true && (await notFinished(record.id)),
           );
           return;

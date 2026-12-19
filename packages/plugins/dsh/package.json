@@ -1,0 +1,30 @@
+{
+  "name": "@ferretry/plugin-dsh",
+  "version": "5.0.0",
+  "private": true,
+  "description": "DeepSeek dsh harness: an ACP agent over stdio with an isolated per-ferret DSH_HOME, no web UI and no telemetry",
+  "type": "module",
+  "ferretry": {
+    "id": "dsh",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-acp": "workspace:*",
+    "@ferretry/plugin-logins": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@ferretry/plugin-claude-code": "workspace:*"
+  },
+  "sideEffects": false
+}

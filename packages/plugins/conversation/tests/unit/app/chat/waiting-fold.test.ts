@@ -33,11 +33,14 @@ const row = (id: string, ledger: LedgerSendRecord, extra: Partial<TranscriptEntr
 describe('isWaitingSend', () => {
   test('a message in the machine’s queue, on this device, or held waits', () => {
     expect(isWaitingSend(send({ queue: queue('queued') }))).toBe(true);
-    expect(
-      isWaitingSend(send({ queue: queue('queued'), outbox: { reason: 'waiting for connection', position: 1, of: 1 } })),
-    ).toBe(true);
     expect(isWaitingSend(send({ held: true }))).toBe(true);
     expect(isWaitingSend(send({ fate: 'queued' }))).toBe(true);
+  });
+
+  test('a message this device still holds (the person’s own send) is drawn, not waiting', () => {
+    expect(
+      isWaitingSend(send({ queue: queue('queued'), outbox: { reason: 'waiting for connection', position: 1, of: 1 } })),
+    ).toBe(false);
   });
 
   test('a ferret’s held note waits too, whoever sent it', () => {

@@ -120,12 +120,6 @@ export function internalRootFolder(plugin: string, root: RootName): string {
   return `state/${plugin}/${root}`;
 }
 
-/** The folder name a plugin's state is moved aside to. */
-export function beforeFolderName(id: string, at: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${id}-before-${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-${pad(at.getUTCDate())}-${pad(at.getUTCHours())}${pad(at.getUTCMinutes())}`;
-}
-
 function stripTrailingSlash(path: string): string {
   return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
 }

@@ -1,0 +1,7 @@
+2026-12-04T20:21:19.312Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/13b6e3ef-efe2-46e6-b663-d2b604eef27e/scratchpad/rerunB
+2026-12-04T20:21:22.011Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 5.3)
+2026-12-04T20:45:00.749Z [B] quiet run skipped: unmeasurable: no live session was seen before the quiet window (no readable agenda in 709 s (timed out; page said: "Agenda Slow connection: saving data. Text first, voice on this phone. Change Open All Can’t reach ip-172-27-76-90. Trying again. Offline cop"))
+2026-12-04T20:45:00.756Z [B] reconnect took 1419 s
+2026-12-04T20:45:20.833Z [B] voice took 20 s
+2026-12-04T20:45:20.936Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 7 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T20:45:20.939Z done

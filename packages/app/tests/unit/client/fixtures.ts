@@ -65,8 +65,10 @@ export class FakeTransport implements DaemonTransport {
   readonly requests: TransportRequest[] = [];
   readonly sockets: { path: string; closed: boolean; listeners: SocketListeners }[] = [];
   eventStreams = 0;
+  /** A feed that answers as soon as it is asked for (a scene's machine that is simply up), instead of waiting for `openFeed()`. */
+  autoOpenFeed = false;
   #eventListener: ((event: RawEvent) => void) | undefined;
-  #feedClosed: ((reason: string) => void) | undefined;
+  #feedClosed: ((reason: string, code?: number) => void) | undefined;
   #feedOpened: (() => void) | undefined;
   #reconnect = new Set<() => void>();
 
@@ -77,11 +79,16 @@ export class FakeTransport implements DaemonTransport {
     return this.answer(request);
   }
 
-  events(listener: (event: RawEvent) => void, onClose?: (reason: string) => void, onOpen?: () => void): () => void {
+  events(
+    listener: (event: RawEvent) => void,
+    onClose?: (reason: string, code?: number) => void,
+    onOpen?: () => void,
+  ): () => void {
     this.eventStreams += 1;
     this.#eventListener = listener;
     this.#feedClosed = onClose;
     this.#feedOpened = onOpen;
+    if (this.autoOpenFeed) queueMicrotask(() => onOpen?.());
     return () => {
       this.#eventListener = undefined;
     };
@@ -108,9 +115,9 @@ export class FakeTransport implements DaemonTransport {
     this.#feedOpened?.();
   }
 
-  /** The event feed dropped. */
-  dropFeed(): void {
-    this.#feedClosed?.('dropped');
+  /** The event feed dropped, with the close code the daemon (or the carrier) ended it with, if any. */
+  dropFeed(code?: number): void {
+    this.#feedClosed?.('dropped', code);
   }
 
   emit(event: RawEvent): void {

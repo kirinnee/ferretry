@@ -102,7 +102,10 @@ measurement changes.
 no assertion dropped, if a FAST blocking file in `tests/integration/` still proves every distinct behaviour
 once, on one form factor, over the same scene. The shared rig lives in `tests/integration/support/`; the
 blocking file names what it dropped. The first one is `nav-cache` (Back, reload and the session cache):
-`tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix.
+`tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix. The same shape (the rig takes the part of
+the matrix a file runs, so both files assert the same things) holds `packages/app`'s `round-safe-settings` (blocking: Gen Z and Neumorphism, 390, light; ~1,690 s down to ~300 s) and
+`step-frame-centred` (blocking: 1440, light; ~700 s down to ~110 s), measured 2026-12-08 for the nightly's 60-minute cap.
+The onboarding step pages follow it too: `packages/plugins/onboarding`'s `agents-step` (~1,450 s under CI load, blocking: every state at 390 light and 1440 dark in Studio and Gen Z, ~50 s) and `packages/plugins/projects`'s `first-ferret-step` (~1,270 s, the same shape, ~50 s) keep the FULL matrix (every style x default palette x light + dark x four widths, and every palette on one style) in `tests/realworld/`, which the Realworld workflow runs nightly (~09:17 UTC) and on a manual dispatch; their shared rigs are `tests/integration/support/*-rig.ts`. `packages/plugins/onboarding`'s `sign-in-step` (the Sign in page, its Antigravity row and its built-in row: three matrices, 28 tests, ~1,800 s and the file timeout in the six-shard verdict run 48298861982) is moved the same way: blocking = every state at 390 light and 1440 dark in Studio and Gen Z (26 tests, ~120 s), full matrix in `tests/realworld/sign-in-step.visual.test.ts`, rig `tests/integration/support/sign-in-step-rig.ts`.
 
 **A fixture never hands a daemon a port it guessed.** Probing a free port, closing it and passing the number
 on is a check-then-use race: a parallel test file or the kernel's outgoing-connection ports can take the
@@ -136,12 +139,40 @@ group's 100% is exactly what one serial run would conclude. If a file is only co
 groups, the job names it with each group's hit/found count; give it a test in the group that owns
 it. Locally, `task test` still runs each tier serially and judges it the same way.
 
+**A new plugin's integration tests need no edit to `config/test-groups.json`.** A file's group is decided by
+`scripts/ci/test-group-owners.ts`, the one answer both `scripts/ci/group-files.sh` (the runner) and
+`scripts/validate/test-tiers.sh` (the gate) read: (1) a **pin**, a group `prefixes` entry the file starts with
+(kept where measured test time balanced the shards); else (2) for an **int** file under `packages/core/<id>/` or
+`packages/plugins/<id>/`, the **folder's stable hash**: the first four bytes of `sha256("packages/plugins/<id>")`
+mod the number of groups that set `"folderDefault": true` (their names sorted, so file order never moves a folder).
+The whole plugin lands in one group, as the ledger needs. To put a folder somewhere on purpose, add a pin. A file
+no pin claims outside those folders (`packages/app`, `packages/std`, …) is in no group and the gate fails it, so
+does a file two pins claim.
+
 **A pull request into `rebuild/5.0-after` that only touches plugins runs a SCOPED unit tier** (the changed plugins, their dependents and
 every platform package; `scripts/ci/scope.ts`, [CI/CD](../ci-cd/index.md)). The ledger is then judged for the packages that ran and says
 "SCOPED ... NOT the complete unit production ledger"; the complete ledger is still the `full-ci` run's and `main`'s. A test you write
 for a plugin is picked up with no list to edit: the plugin's folder is the whole contract, so a test that exercises another plugin's
 code must live in a plugin that depends on it (a `package.json` dependency, a manifest `needs`/`uses`, or an `@ferretry/<package>` import
 all count), or its owner's tests will not run when the other plugin changes.
+
+### Where each tier runs, and what that run proves (5.0 merge train)
+
+On `rebuild/5.0-after` a pull request is proved in four places, cheapest first. Each catches what the one
+before let through; nothing a PR lands with was proved only locally. The flow and its rules are
+[Merge Train](../ci-cd/merge-train.md).
+
+| Where                             | Runs                                                                                                                                                                       | Proves                                                               | Does not prove                            |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| Local proof (`task ci:prove`)     | every pre-commit hook on the change, the scoped unit set, one bun process per unit group as Quick runs it                                                                  | this tree passed them on the author's machine (a claim, not a check) | anything CI saw                           |
+| Ready CI (`ready` label)          | scoped unit + ledger, Static (format, gates, typecheck, build), counters                                                                                                   | the PR alone, on GitHub, for the packages it reaches                 | integration, SIT, perf, other PRs         |
+| Train (`train/<n>`, the full set) | every tier: unit and integration (with ledgers), SIT, compile, smoke, perf (blocking once the [perf rule](#performance-tests-the-perf-tier) lands; report-only until then) | **the members together, on the exact tree that lands**               | a member alone; the trees between members |
+| int-after (push to the base)      | the integration set, unless a green train proved this tree                                                                                                                 | the base after the merge (a backstop)                                | —                                         |
+
+A red unit or integration tier is rerun once inside the tier, in every one of these runs, **only when every failing
+test in it is listed** in [the quarantine](#flaky-tests-and-the-quarantine) and nothing failed outside a test; one
+unlisted failure leaves it red. Perf has its own one re-run of failing files. The train adds no retry of its own for
+a test.
 
 ---
 
@@ -542,6 +573,31 @@ never in `tests/unit/`.
   (`scripts/ci/perf-tier.sh`, [CI/CD](../ci-cd/index.md#performance-tests-report-only-on-prs-blocking-on-main)). A budget measured next to other test processes measures the neighbours: on the first run of the parallel
   unit groups a slice budget read 128-164 ms against 100 because of where the test sat, not what the code did.
   `task test:perf` runs it locally - on a quiet machine, or the numbers mean nothing.
+- **What blocks, on a train (owner, 2026-12-18): p90, never a max.** A perf test takes enough samples for a
+  percentile and **fails only when its p90 is over the budget, or any one sample is over 10× the budget** (a real
+  stall, which a percentile would hide). **p99 is reported, never blocking**: a warning line with the value and its
+  trend. A test that measures main-thread slices subtracts the time the thread spent waiting for a CPU (the
+  scheduler's run-queue wait, as `/proc/<pid>/schedstat` reports it), so a busy runner is not charged to the code.
+  The shared helper owns the arithmetic; a test does not compute its own percentile. This replaces "p99 of ≥ 101
+  samples, ≤ 2 over, none over 10×". The [merge train](../ci-cd/merge-train.md) is where it blocks, once the shared
+  helper carries the rule; until then a train runs perf report-only, as a pull request does today.
+- **One process per perf file** (`scripts/ci/perf-run-files.sh`). A perf file is measured on a fresh heap: each file runs in
+  its own `bun test` process (swept and stall-watched like every tier process), one after the other inside each of the
+  `FY_CI_PERF_PARALLEL` shares, and the reports are merged into the one `junit.xml` `perf-tier.sh` reads (a process that failed
+  with no failed test named gets one synthetic failed case, so it never passes by omission). Why: in ONE process a major
+  collection of the heap earlier files left lands inside a later file's measured slice (`turn-watch-budget`, file 46 of 60:
+  one 403 ms slice against 50 ms; a fresh heap has none, 3 M inherited objects make 517 ms), and `Bun.gc(true)` in a test is
+  not the answer (it is forbidden below). Cost: about 0.3 s a file (the sweep and stall watch around each `bun` start,
+  measured 0.22-0.34 s), so ~18 s a share of ~60 files, against ~600 s of tests. The blocking re-run of failing files on
+  `main` is unchanged.
+- **The clock is shared, and what it cannot see is declared** (`packages/std/testing/slice-clock.ts`). A gap, a call and a slice are all read from
+  the one slice clock: wall time minus run-queue wait (always), minus cgroup v2 `cpu.stat` `throttled_usec` (this cgroup and
+  its ancestors that have a quota (`cpu.max` not `max`), read at most every 2 ms; never below the CPU the thread really used, because the counter is the cgroup's, summed over its CPUs).
+  Hypervisor steal (`/proc/stat`) is **not** subtracted: it is machine-wide, in 10 ms ticks, and cannot be attributed to one
+  slice, so a sample in which it advanced is counted starved and the gap helper prints
+  `perf-note: <file>:<line>: N of M gaps were starved by the host (...)`. Without schedstat (macOS) or a cgroup quota
+  counter, that part is plain wall time. A runner that starves a process for seconds (CPU quota at 30%, a stolen vCPU) is
+  therefore either corrected (quota) or named (steal), never silently charged to the code.
 - **The correctness half stays in unit at a small size.** A file that proved both "the answer is right" and "it came
   fast" splits: the answer is checked in unit on an input small enough to be instant, the budget moves to perf at the
   size that makes it meaningful. The unit coverage ledger must stay green without the perf tier - perf has no ledger.
@@ -622,6 +678,13 @@ a passing run of the same files at the same commit, so this proves nothing a gre
 **Leaving the quarantine.** Fix the test, delete its entry, and close the issue in the same PR. An
 entry older than 14 days still works, and its warning says it has outstayed the budget.
 
+**Integration shard-b flakes (2026-12-18).** Across 300 shard-b runs (2026-12-14 → 12-17), 63 had a failing
+test and 39 of those (62%) were one file, `layout-shift.visual.test.ts` (route `projects`, 39 / 300 = 13%). No
+shard hit the timeout and `oom_kill` was 0 in all 300, so memory is not the cause. Rows 1, 3 and 4 (layout-shift
+`projects`, `relaunch-origin-real-disk`, `receipts-caps`) are listed while their fix PRs (#3582, #3591, #3592)
+are open, and each is deleted when its fix merges; rows 5–10 (1–2 sightings each, not investigated) stay until
+their issue is fixed. Real base reds (worker-grants-hardening, carrier-listener, state-upgrade) are never listed.
+
 ---
 
 ### A group that runs several processes (last resort)
@@ -635,6 +698,11 @@ tmux sockets in their own home, so the processes share nothing. Files are split 
 (`scripts/test/partition-files.ts`), never one package across two processes, because the coverage ledger
 passes a source file only when ONE run covers it to 100%: a split by test directory was measured and failed
 that. `scripts/validate/test-tiers.sh` holds the bounds.
+
+**Where the homes live.** `swept.sh` makes its run root under `/tmp`; `FY_TEST_TMP_BASE` moves it. On a host whose `/tmp` is
+an overlay with split devices and `xino` off (a container, some CI runners) the private-files fence refuses any walk through a folder of that overlay
+(`docs/design/kernel-fence.md`), so set `FY_TEST_TMP_BASE` to a folder on a tmpfs or the host disk, as
+`scripts/ci/test-tmp-base.sh` does on CI (it prints the facts it decided on and mounts `/fyt` only when needed).
 
 ### A group that fails leaks (`leakGuard`)
 
@@ -742,7 +810,13 @@ by name against the host `PATH`. Three rules now hold, and each has a mechanism 
   `FY_TEST_STALL_SECONDS` (default 300), a test is wedged or the finished run is not exiting. A test
   whose main thread is stuck in a synchronous call cannot fire its own timeout, because the timer runs
   on that thread. The watchdog prints the last line, the live processes and each thread with what it
-  waits in (a `Worker` is a thread), then kills the tree and exits 124.
+  waits in (a `Worker` is a thread), then kills the tree and exits 124. A file that keeps printing but
+  runs past `FY_TEST_FILE_SECONDS` (default 1800 s, from its `<path>.test.ts:` header) is ended the
+  same way and named (`FILE TIMEOUT`); in an integration group the files that had not started then run
+  in a fresh process (`scripts/ci/test.sh`, `run_continuing`).
+- **The real-app scene server runs `--smol`.** Spawn it with `sceneServerCommand(scene)`
+  (`packages/app/tests/support/browser/index.ts`); `serve-scene.ts` refuses to start without the flag.
+  It cuts the server's peak from 3.4 GB to 1.9 GB, and six integration shards share one 16 GB runner.
 - **No `Bun.gc(true)` in the test process, and no measured threads either.** `Bun.gc(true)` is
   synchronous. On 2026-10-29 it wedged the daemon integration group twice, in two different files.
   Each time it ran just after earlier files had terminated real `Worker`s, and `terminate()` returns
@@ -774,6 +848,9 @@ reaches the live server. Three rules hold:
 - **Never by pattern.** Test code kills by pid, or a tmux process whose argv names `-S` and its own
   socket verbatim — never `pkill`/`killall`, which match every command line on the machine
   (`scripts/validate/no-pattern-kill.sh`).
+- **Never a fixed port.** An integration or SIT test serves on port 0 and reads the real port back; a literal
+  port collides with another parallel stream and can name a real daemon on a dev box
+  (`scripts/validate/integration-fixed-ports.sh`, with an allow list for files that only hold a string a fake answers to).
 
 The product keeps the same line: `fy daemon stop`'s escalation is `systemctl --user kill
 --kill-who=main`, because the unit's control group also holds the tmux server, and a kill of the whole

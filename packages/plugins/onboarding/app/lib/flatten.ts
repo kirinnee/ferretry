@@ -10,7 +10,7 @@
  * Onboarding's own pages (name, appearance) first; steps inside a segment sort by `order`, then id. The shell knows no
  * plugin's logic: a step that decides it is not needed says so itself when it mounts (`StepHost.skip`).
  */
-import { type StepView, sideOf } from '../../contract/index.ts';
+import { type HarnessView, type StepView, sideOf } from '../../contract/index.ts';
 import { clientStepKey } from '../../contract/step-host.ts';
 import { type ClientLedger, isClientStepSet } from './client-ledger.ts';
 
@@ -22,6 +22,8 @@ export interface PairedDaemon {
   readonly id: string;
   readonly name: string;
   readonly steps: readonly StepView[];
+  /** The harnesses installed on that machine (`GET /v1/onboarding` `harnesses`). */
+  readonly harnesses?: readonly HarnessView[];
 }
 
 export interface FlowStep {
@@ -38,10 +40,14 @@ export interface FlowStep {
   readonly onlyOn: readonly string[];
   /** The step's page is written against `StepHost`: the shell draws it under a loading cover. Without it the page is a legacy one: no cover, Next enabled, done recorded on Next. */
   readonly stepHost: boolean;
+  /** `false`: the flow never draws this step's page; its own default answers it at the closing page (`OnboardingDecl.asked`). */
+  readonly asked?: false;
   /** Set when the flow never mounts the step. */
   readonly skip?: 'already-set';
   /** A daemon step's recorded state on the machine (`pending` when nothing was recorded); client steps have none. */
   readonly state?: StepView['state'];
+  /** The step bar's own name for THIS page (a daemon step's declared `group`), which wins over its plugin's segment label. */
+  readonly group?: string;
 }
 
 export interface FlowSegment {
@@ -55,6 +61,8 @@ export interface FlowSegment {
 export interface Flow {
   readonly daemon: readonly FlowSegment[];
   readonly client: readonly FlowSegment[];
+  /** The harnesses installed on the machine being set up: the picker lists them and the run passes over the pages of those left out. */
+  readonly harnesses: readonly HarnessView[];
 }
 
 export interface FlattenInput {
@@ -129,7 +137,9 @@ export function flattenFlow(input: FlattenInput): Flow {
               appliesTo: [{ daemon: target.id, name: target.name }],
               onlyOn: [],
               stepHost: step.stepHost === true,
+              ...(step.asked === false ? { asked: false as const } : {}),
               state: step.state,
+              ...(step.group === undefined ? {} : { group: step.group }),
             };
           });
 
@@ -164,6 +174,7 @@ export function flattenFlow(input: FlattenInput): Flow {
         appliesTo: on.map(daemon => ({ daemon: daemon.id, name: daemon.name })),
         onlyOn: partial ? on.map(daemon => daemon.name) : [],
         stepHost: step.stepHost === true,
+        ...(step.asked === false ? { asked: false as const } : {}),
         ...(isClientStepSet(input.ledger, step.plugin, step.id) ? { skip: 'already-set' as const } : {}),
       };
     });
@@ -171,6 +182,7 @@ export function flattenFlow(input: FlattenInput): Flow {
   return {
     daemon: segmentsOf(daemonSteps, groups, titles, 'daemon'),
     client: segmentsOf(clientSteps, groups, titles, 'client'),
+    harnesses: input.daemons.find(daemon => daemon.id === input.target)?.harnesses ?? [],
   };
 }
 
@@ -178,9 +190,13 @@ export function flattenFlow(input: FlattenInput): Flow {
 export const stepsOf = (segments: readonly FlowSegment[]): readonly FlowStep[] =>
   segments.flatMap(segment => segment.steps);
 
-/** The steps the flow will mount: everything not marked skipped. */
+/** The steps the flow will mount: everything not marked skipped and not declared `asked: false` (those are answered by their own default at the closing page). */
 export const askableSteps = (segments: readonly FlowSegment[]): readonly FlowStep[] =>
-  stepsOf(segments).filter(step => step.skip === undefined);
+  stepsOf(segments).filter(step => step.skip === undefined && step.asked !== false);
+
+/** The steps the flow never asks (`asked: false`) that are not already set on this device: what the closing page settles by default. */
+export const unaskedSteps = (segments: readonly FlowSegment[]): readonly FlowStep[] =>
+  stepsOf(segments).filter(step => step.skip === undefined && step.asked === false);
 
 /**
  * Where to resume: the first askable step with no answer yet. A daemon step is answered once the machine recorded

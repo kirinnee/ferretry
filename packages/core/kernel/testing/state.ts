@@ -4,17 +4,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
-import type { StateFileDef } from '../contract/define.ts';
+import { type StateFileDef, stepOf } from '../contract/define.ts';
 import type { CliContext } from '../manifest/implement.ts';
 import type { Manifest } from '../manifest/types.ts';
 import {
   type JsonlRecords,
+  MAX_STATE_RANGE_BYTES,
   MAX_STATE_TAIL_BYTES,
   type SqliteHandle,
   type StateDamage,
+  type StateLine,
   type StatePort,
   type StateRead,
+  type StateVersion,
 } from '../contract/ports.ts';
+import { scanJsonlWindow } from '../host/state/jsonl-scan.ts';
 
 /** Thrown by the write that `crashAfterNextWrite()` armed: the write landed, then the process "died". */
 export class SimulatedCrash extends Error {
@@ -140,16 +144,31 @@ export function parseDocument<Shape>(file: StateFileDef<string, Shape>, text: st
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value) || !('format' in value))
     return err(damage(file, 'no_format', 'it has no format number'));
-  const { format, ...rest } = value as { format: unknown };
+  const { format, ...old } = value as { format: unknown };
   if (typeof format !== 'number') return err(damage(file, 'no_format', 'its format is not a number'));
-  if (format < file.format) return err(damage(file, 'lower_format', `format ${format} is older than ${file.format}`));
+  let rest: Record<string, unknown> = old;
+  const step = stepOf(file);
+  if (format < file.format && step !== undefined && 'run' in step) {
+    // As the real port (CORE-76): the previous format is upgraded by the def's one step; older is too old. This store
+    // keeps the upgraded value in memory only, so the file on the "disk" is rewritten by the next write.
+    if (format < step.from) return err(damage(file, 'too_old', `format ${format} is too old to upgrade`));
+    try {
+      const made = step.run(old);
+      if (made === null || typeof made !== 'object' || Array.isArray(made)) throw new TypeError('not an object');
+      const { format: _own, ...body } = made as Record<string, unknown>;
+      rest = body;
+    } catch {
+      return err(damage(file, 'upgrade_failed', 'the upgrade step could not upgrade it'));
+    }
+  } else if (format < file.format)
+    return err(damage(file, 'lower_format', `format ${format} is older than ${file.format}`));
   if (format > file.format) return err(damage(file, 'higher_format', `format ${format} is newer than ${file.format}`));
   if (file.schema === undefined) return ok(rest as Shape);
   // As the real host (host/state/format.ts shapeOf): the bare body first, then the body stamped with its format, so a
   // schema that declares `format: z.literal(n)` itself reads back too.
   const parsed = file.schema.safeParse(rest);
   if (parsed.success) return ok(parsed.data);
-  const stamped = file.schema.safeParse({ format, ...rest });
+  const stamped = file.schema.safeParse({ format: file.format, ...rest });
   return stamped.success ? ok(stamped.data) : err(damage(file, 'schema', 'it does not match its schema'));
 }
 
@@ -193,6 +212,14 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     return run;
   };
   const isBytes = (file: StateFileDef): boolean => file.store === 'secret' || file.store === 'opaque';
+  const versionOf = (file: StateFileDef, name?: string): StateVersion | undefined => {
+    const path = pathOf(file, name);
+    const stored = isBytes(file) ? folder.bytes.get(path) : folder.files.get(path);
+    if (stored === undefined) return undefined;
+    const size = typeof stored === 'string' ? new TextEncoder().encode(stored).byteLength : stored.byteLength;
+    // content-addressed: equal etags mean the same bytes (the real port's moves on any rewrite or append)
+    return { size, etag: `${size}:${Bun.hash(stored).toString(36)}`, settled: true };
+  };
   const entries = (): string[] => [
     ...folder.files.keys(),
     ...folder.bytes.keys(),
@@ -319,8 +346,11 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
       guard(file);
       if (file.store !== 'jsonl') throw new TypeError(`state ${file.name}: only a jsonl file is appended to`);
       const path = pathOf(file, name);
-      folder.files.set(path, `${folder.files.get(path) ?? ''}${stamp(file, entry)}\n`);
+      const before = folder.files.get(path) ?? '';
+      const line = stamp(file, entry);
+      folder.files.set(path, `${before}${line}\n`);
       folder.landed();
+      return { offset: new TextEncoder().encode(before).byteLength, length: new TextEncoder().encode(line).byteLength };
     },
     async *lines(file, name) {
       guard(file);
@@ -330,12 +360,31 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     },
     async version(file, name) {
       guard(file);
-      const path = pathOf(file, name);
-      const stored = isBytes(file) ? folder.bytes.get(path) : folder.files.get(path);
-      if (stored === undefined) return undefined;
-      const size = typeof stored === 'string' ? new TextEncoder().encode(stored).byteLength : stored.byteLength;
-      // content-addressed: equal etags mean the same bytes (the real port's moves on any rewrite or append)
-      return { size, etag: `${size}:${Bun.hash(stored).toString(36)}`, settled: true };
+      return versionOf(file, name);
+    },
+    async range(file, options) {
+      guard(file);
+      if (file.store !== 'jsonl') throw new TypeError(`state ${file.name}: only a jsonl file is read by range`);
+      const { offset, length } = options;
+      if (!Number.isSafeInteger(offset) || offset < 0)
+        throw new TypeError(`state ${file.name}: a range starts at a non-negative byte`);
+      if (!Number.isInteger(length) || length < 1 || length > MAX_STATE_RANGE_BYTES)
+        throw new TypeError(`state ${file.name}: range reads 1 to ${MAX_STATE_RANGE_BYTES} bytes`);
+      const text = folder.files.get(pathOf(file, options.name));
+      const version = versionOf(file, options.name);
+      if (text === undefined || version === undefined) return undefined;
+      const window = new TextEncoder().encode(text).subarray(offset, offset + length);
+      const atEnd = offset + window.byteLength >= version.size;
+      const scanned = scanJsonlWindow(window, offset, atEnd);
+      let unreadable = scanned.problems;
+      const lines: StateLine<unknown>[] = [];
+      for (const record of scanned.records) {
+        const parsed = parseDocument(file, JSON.stringify(record.value));
+        if (parsed.ok && parsed.value !== undefined)
+          lines.push({ value: parsed.value, offset: record.byteOffset, length: record.byteLength });
+        else unreadable += 1;
+      }
+      return { lines, unreadable, next: scanned.next, end: atEnd, version } as never;
     },
     async records(file, name) {
       guard(file);

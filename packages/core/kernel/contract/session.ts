@@ -1,5 +1,5 @@
 import type { Instant } from '@ferretry/std';
-import type { CarrierKey, HolderId, SessionId } from './ids.ts';
+import type { CarrierKey, HolderId, PluginId, SessionId } from './ids.ts';
 
 /**
  * The session layer's protocol number (§9.6). Covers the sealed session, its records and its modes only;
@@ -17,7 +17,7 @@ export type Protocol = typeof PROTOCOL;
  * imports no core contract; Gate re-exports it.
  */
 export interface SessionPrincipal {
-  readonly kind: 'device' | 'member';
+  readonly kind: 'device' | 'member' | 'link';
   /** For a Catalogs member session: the member KEY id (SessionMember.keyId), for per-key tracking, unlock and revoke. */
   readonly holder: HolderId;
   readonly session: SessionId;
@@ -51,7 +51,18 @@ export interface CarriedArrival {
 }
 
 /** How a call arrived; today's `loopback` / `privilegedLoopback` / `carrier` folded into one value. */
-export type Arrival = LocalArrival | CarriedArrival;
+export type Arrival = LocalArrival | CarriedArrival | DelegatedArrival | DoorArrival;
+
+/** A connector tool acting for a passkey-approved grant. Always remote; carries no host or device credential. */
+export interface DelegatedArrival {
+  readonly kind: 'delegated';
+  readonly by: 'connector';
+  readonly grant: string;
+}
+/** Public HTTP: always remote and unprivileged, even behind a forwarder on loopback. Gate parses no credential. */
+export type DoorArrival =
+  | { readonly kind: 'door'; readonly door: 'own'; readonly plugin: PluginId }
+  | { readonly kind: 'door'; readonly door: 'tunnel' };
 
 /** One sealed frame handed to a carrier. Opaque bytes; the carrier never opens them. */
 export interface SealedFrame {
@@ -60,9 +71,8 @@ export interface SealedFrame {
 }
 
 /**
- * How a session ended: the close code and the one public reason a carrier may put on the wire (a relay's
- * `closed` control, a direct socket's close frame). Never a description of a holder; `4440` always carries the
- * shared "the session concluded", because the real outcome already crossed inside the channel.
+ * Carrier teardown, following a keyed session's sealed `session-end` record: always `4440` and "the session
+ * concluded". Only a pre-handshake end may carry a specific code and public reason in the plain carrier.
  */
 export interface SessionEnd {
   readonly code: number;
@@ -149,7 +159,7 @@ export interface SignedTunnelSignature {
 
 /** A shared-catalog document to sign (docs/catalogs.md): its kind and its canonical (RFC 8785) JSON bytes. */
 export interface CatalogSignRequest {
-  readonly kind: 'manifest' | 'versions' | 'link';
+  readonly kind: 'manifest' | 'versions' | 'link' | 'plugin-list';
   readonly canonical: Uint8Array;
 }
 
@@ -192,6 +202,33 @@ export interface SecretOfferSignRequest {
   readonly expiresAt: string;
 }
 
+/** A move offer to sign (Relocate): the fields the target publishes; the kernel adds its own id and key. */
+export interface RelocateOfferSignRequest {
+  readonly v: number;
+  readonly offerId: string;
+  /** The offer's one-time X25519 public key, base64url. */
+  readonly publicKey: string;
+  readonly expiresAt: string;
+}
+
+/** What the kernel adds to a move offer: the daemon id, the identity key (SPKI, base64url) and the signature. */
+export interface SignedRelocateOffer {
+  readonly daemonId: string;
+  readonly identityKey: string;
+  readonly signature: string;
+}
+
+/** Relocate's SOURCE header; the kernel supplies sourceDaemonId and identityKey. */
+export interface RelocateBundleSignRequest {
+  readonly v: number;
+  readonly offerId: string;
+  readonly targetDaemonId: string;
+  readonly expiresAt: string;
+  readonly ephemeralKey: string;
+  readonly chunks: number;
+  readonly bytes: number;
+}
+
 /** What the kernel adds to an offer: the daemon id, the identity key (SPKI, base64url) and the signature. */
 export interface SignedSecretOffer {
   readonly daemonId: string;
@@ -216,6 +253,9 @@ export interface IdentitySigner {
   signLinkStoreRequest(request: LinkStoreSignRequest): Promise<SignedLinkStoreSignature>;
   /** LP(`ferretry-secret-import-offer-v1`) ‖ LP(v) ‖ LP(importId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt). */
   signSecretOffer(request: SecretOfferSignRequest): Promise<SignedSecretOffer>;
+  /** LP(`ferretry-relocate-offer-v1`) ‖ LP(v) ‖ LP(offerId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt). */
+  signRelocateOffer(request: RelocateOfferSignRequest): Promise<SignedRelocateOffer>;
+  signRelocateBundle(request: RelocateBundleSignRequest): Promise<SignedRelocateOffer>;
 }
 
 /**
@@ -328,7 +368,7 @@ export interface ModeRedeemed {
  * refusal (R605) and the kernel's `endMode` closes every session it verified.
  */
 export interface SessionMode {
-  readonly principalKind: 'device' | 'member' | 'none';
+  readonly principalKind: 'device' | 'member' | 'link' | 'none';
   /** The holder a credential names and its key; `undefined` for unknown, revoked or expired, all one refusal. Asked again at every lease renewal. */
   holder?(proof: ModeProof): Promise<ModeHolder | undefined>;
   /** Track a verified session; the release stops it. `undefined` refuses the session (the key went away meanwhile). */
@@ -339,4 +379,43 @@ export interface SessionMode {
   rotateBy?(holder: HolderId): Instant | undefined;
   /** Redeems a one-time record (an invite, a pairing code); one attempt per session is the kernel's limit, not the mode's. */
   redeem?(attempt: ModeRedemption): Promise<ModeRedeemed | 'refused'>;
+}
+
+/**
+ * The daemon's end of ONE host link, as the layer hands it over: the sealed session as a byte pipe (docs/relay-protocol.md §18).
+ * The bytes are the process bus's own length-prefixed frames, so a bus transport sits on this unchanged. It never waits.
+ */
+export interface LinkDownstream {
+  /** Aborted as soon as this session ends, including while admission is pending. */
+  readonly signal?: AbortSignal;
+  /** Bytes taken, 0 to `bytes.length`; 0 is "full": the layer calls `onWritable` when it can take more. A closed session takes none. */
+  write(bytes: Uint8Array): number;
+  onWritable(listener: () => void): () => void;
+  /** End the session. */
+  close(): void;
+}
+
+/** What accepts the inbound half of a host link: the bytes in order, and the end. */
+export interface LinkEndpoint {
+  /** One run of inbound bytes, in order. */
+  receive(bytes: Uint8Array): void;
+  /** The session ended, from either side, for any reason. Called once. */
+  closed(): void;
+}
+
+/** Who opened a host link, as the layer proved it: the holder the `link` mode named, over this session's transcript. */
+export interface LinkOpen {
+  readonly holder: HolderId;
+  /** The id the credential named (the host key's id). */
+  readonly linkId: string;
+  readonly session: SessionId;
+  readonly carrier: CarrierKey;
+}
+
+/**
+ * What serves host links: the kernel's bus side. `accept` answers the endpoint for this link, or `undefined` to refuse it
+ * (the peer is told the one refusal every unknown holder is). A throw is a refusal too.
+ */
+export interface LinkDispatch {
+  accept(open: LinkOpen, downstream: LinkDownstream): Promise<LinkEndpoint | undefined>;
 }

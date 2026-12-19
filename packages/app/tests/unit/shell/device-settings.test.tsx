@@ -36,7 +36,7 @@ describe('Settings › This device', () => {
     expect(page().querySelector('select')).toBeNull();
   });
 
-  test('Style is one card per style, each drawn in its own style and the palette in force', async () => {
+  test("Style is one card per style, each drawn in its own style and in that style's own default palette", async () => {
     await boot();
     const cards = [...page().querySelectorAll('[role="radiogroup"][aria-label="Style"] [data-choice]')];
     expect(cards.map(card => card.getAttribute('data-choice'))).toEqual(STYLES.map(style => style.id));
@@ -44,14 +44,17 @@ describe('Settings › This device', () => {
       const id = card.getAttribute('data-choice');
       const scene = card.querySelector('[data-swatch]');
       expect(scene?.getAttribute('data-style')).toBe(id);
-      expect(scene?.getAttribute('data-palette')).toBe(document.documentElement.dataset.palette ?? 'studio');
+      // r11 T13: a card shows the style as it will look when picked, i.e. in the style's default palette.
+      expect(scene?.getAttribute('data-palette')).toBe(STYLES.find(style => style.id === id)?.defaultPalette);
     }
   });
 
   test('Palette is one chip per palette, each holding its light and its dark half in the style in force', async () => {
     await boot();
     const chips = [...page().querySelectorAll('[data-palette-chips] [data-palette-chip]')];
-    expect(chips.map(chip => chip.getAttribute('data-palette-chip'))).toEqual(PALETTES.map(palette => palette.id));
+    // Flat palettes first, then the gradient ones under their own "Gradient" group (the order on screen).
+    const onScreen = [...PALETTES.filter(palette => !palette.mesh), ...PALETTES.filter(palette => palette.mesh)];
+    expect(chips.map(chip => chip.getAttribute('data-palette-chip'))).toEqual(onScreen.map(palette => palette.id));
     for (const chip of chips) {
       const id = chip.getAttribute('data-palette-chip');
       const halves = [...chip.querySelectorAll('[data-swatch]')];
@@ -61,7 +64,7 @@ describe('Settings › This device', () => {
     }
   });
 
-  test('picking a style changes only the style, and picking a palette changes only the palette', async () => {
+  test('picking a style brings its default palette, and picking a palette changes only the palette', async () => {
     await boot();
     const root = document.documentElement;
     const geist = page().querySelector<HTMLInputElement>('[data-choice="geist"] input');
@@ -69,12 +72,12 @@ describe('Settings › This device', () => {
     await settle();
     expect(geist?.checked).toBe(true);
     expect(root.dataset.style).toBe('geist');
-    expect(root.dataset.palette).toBe('studio');
-    const phosphor = page().querySelector<HTMLInputElement>('[data-palette-chip="phosphor"] input');
-    await interact(() => phosphor?.click());
+    expect(root.dataset.palette).toBe('geist');
+    const hacker = page().querySelector<HTMLInputElement>('[data-palette-chip="hacker"] input');
+    await interact(() => hacker?.click());
     await settle();
-    expect(phosphor?.checked).toBe(true);
-    expect(root.dataset.palette).toBe('phosphor');
+    expect(hacker?.checked).toBe(true);
+    expect(root.dataset.palette).toBe('hacker');
     expect(root.dataset.style).toBe('geist');
     // The chips now show their palettes in the style that is in force.
     const half = page().querySelector('[data-palette-chip="neo"] [data-swatch]');
@@ -88,7 +91,20 @@ describe('Settings › This device', () => {
     const sections = [...(specimens[0]?.querySelectorAll('[data-spec-section]') ?? [])].map(node =>
       node.getAttribute('data-spec-section'),
     );
-    expect(sections).toEqual(['Type', 'Buttons', 'Input', 'Panel', 'Shape', 'Spacing', 'Select', 'Rows']);
+    expect(sections).toEqual([
+      'Type',
+      'Buttons',
+      'Input',
+      'Panel',
+      'Shape',
+      'Spacing',
+      'Select',
+      'Markdown',
+      'Hypermedia',
+      'Spinner',
+      'Background',
+      'Rows',
+    ]);
     const states = [...(specimens[0]?.querySelectorAll('.kt-btn[data-spec-state]') ?? [])].map(node =>
       node.getAttribute('data-spec-state'),
     );

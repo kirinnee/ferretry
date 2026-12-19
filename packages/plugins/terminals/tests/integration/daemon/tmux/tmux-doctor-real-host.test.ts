@@ -15,7 +15,7 @@ import { fakeFerrets, fakeVault } from '../../../support/daemon/half.ts';
 
 /**
  * The `tmux` doctor row through the REAL Terminals half on the REAL host (real config, real executable probe, real
- * `PATH` search over a temporary folder), with every spawn, network and worker launch refused: tmux absent is a
+ * `PATH` search over a temporary folder), with every spawn and network call refused (the kernel's own workers are real): tmux absent is a
  * REQUIRED, missing check and the report is not ready, exactly as the v4 doctor says (`Sessions cannot start or be
  * managed`); a tmux that is there is `ok`, and the checks nobody built yet stay notes.
  */
@@ -90,11 +90,8 @@ async function boot(withTmux: boolean) {
           throw new Error('no network allowed');
         },
       },
-      workers: {
-        start: () => {
-          throw new Error('no worker allowed');
-        },
-      },
+      // The host's REAL workers: the kernel's own receipts database is a worker, and the doctor's REQUIRED `receipts` row is
+      // missing ("cannot be opened") when none may start, so a host with its worker refused is never ready, whatever tmux says.
     } as never,
     implementations: [
       implementDaemon(gate, {

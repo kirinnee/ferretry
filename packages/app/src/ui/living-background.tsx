@@ -17,7 +17,7 @@
  *
  * STARS (r10 O3, `stars`, on by default with `fill="viewport"`): a still sky of 17 faint stars (one element, many `box-shadow`s,
  * never animated) and three shooting streaks on staggered CSS delays, one every 6 to 11 s, each moving only `transform` and
- * `opacity`. The look is the Pair page's sky ported as CSS (`access/app/features/pairing/pairing-sky.tsx`), not imported.
+ * `opacity`. The look is the old Pair page's sky, ported as CSS.
  * Under reduced motion the stars stay and the streaks are never drawn; a hidden tab pauses them with everything else.
  *
  * LOW CONTRAST ON PURPOSE. Dots and glow use the theme's accent at low opacity and the grid fades out toward the middle,

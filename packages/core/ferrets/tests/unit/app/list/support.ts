@@ -2,6 +2,7 @@
  * A scripted daemon for the list suites: the ferrets it holds, the events it can announce, the reads it was asked for,
  * and a way to make the next read fail or wait.
  */
+import type { HeldStore } from '@ferretry/kernel/manifest';
 import type { LiveFerretsClient } from '../../../../app/lib/client.ts';
 import { FerretsChanged, type FerretSummary } from '../../../../contract/index.ts';
 import { ferretSummary } from '../header/support.ts';
@@ -26,7 +27,10 @@ export interface ListDaemon {
   readonly listeners: Set<Listener>;
 }
 
-export const listDaemon = (ferrets: readonly FerretSummary[], options: { conditional?: boolean } = {}): ListDaemon => {
+export const listDaemon = (
+  ferrets: readonly FerretSummary[],
+  options: { conditional?: boolean; store?: HeldStore } = {},
+): ListDaemon => {
   const listeners = new Set<Listener>();
   const daemon: ListDaemon = {
     ferrets,
@@ -54,12 +58,16 @@ export const listDaemon = (ferrets: readonly FerretSummary[], options: { conditi
       }) as never,
     },
   };
-  if (options.conditional === true)
-    (daemon.client as { conditional?: LiveFerretsClient['conditional'] }).conditional = async () => {
+  if (options.conditional === true || options.store !== undefined)
+    (daemon.client as { conditional?: LiveFerretsClient['conditional'] }).conditional = async (_key, _params, init) => {
       daemon.reads += 1;
       await daemon.hold;
       if (daemon.failWith !== undefined) throw daemon.failWith;
-      return { status: 200, etag: `"e${daemon.reads}"`, body: daemon.ferrets };
+      // The tag names the list served: the same list again is a 304, as the daemon answers it.
+      const etag = `"${JSON.stringify(daemon.ferrets)}"`;
+      return init?.ifNoneMatch === etag ? { status: 304, etag } : { status: 200, etag, body: daemon.ferrets };
     };
+  if (options.store !== undefined)
+    Object.assign(daemon.client, { heldStore: options.store, keeps: (route: string) => route === 'GET /v1/ferrets' });
   return daemon;
 };

@@ -3,9 +3,8 @@
  * so the screen, the tests and the owner's reading of it agree.
  */
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { harnessWords } from '../../../contract/harness-words.ts';
 import type { ImportNamedItem, ImportSingleItem } from '../../../contract/index.ts';
-
-export const HARNESS_LABEL: Readonly<Record<HarnessKey, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 /** What one item becomes, by kind and harness. */
 export const becomes = (harness: HarnessKey, kind: ImportSingleItem | ImportNamedItem): string => {
@@ -17,7 +16,7 @@ export const becomes = (harness: HarnessKey, kind: ImportSingleItem | ImportName
     case 'skill':
       return 'Skill';
     case 'settings':
-      return harness === 'claude-code' ? 'Claude settings' : 'Codex settings';
+      return `${harnessWords(harness)?.short ?? harness} settings`;
     case 'env':
       return 'This login’s environment';
     case 'model-set':
@@ -32,6 +31,9 @@ export const SECRET_KEPT = 'kept in the Vault: agents use them, and nothing can 
 
 /** Said once under the secret keys: where the value lives and how a ferret gets it, so "use it" is not read as "can read it". */
 export const VAULT_VS_ENVIRONMENT = 'A ferret on this login gets each value in its own environment when it starts.';
+
+/** The one visible line under the secret keys; the two sentences above stay on it as its `title` (hover) so nothing is lost. */
+export const VAULT_LINE = 'Secrets go to the Vault.';
 
 /** The variables that carry a GitHub account's token (the same three Logins' A8 import leaves out unless ticked). */
 export const GITHUB_TOKEN_NAMES: readonly string[] = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'];

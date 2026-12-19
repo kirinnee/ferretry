@@ -4,11 +4,14 @@
  * real single-use state, and the code is a word.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import {
   type McpInventory,
   McpInventorySchema,
   type McpInventoryServer,
   type McpOAuthCompletion,
+  type McpOAuthRefreshed,
+  type McpOAuthRefreshOutcome,
   type McpOAuthConnection,
   type McpOAuthFlow,
 } from '../../../contract/index.ts';
@@ -42,6 +45,7 @@ export const mcpConnection = (overrides: Partial<McpOAuthConnection> = {}): McpO
   signedInAt: '2026-10-16T09:00:00.000Z',
   expiresAt: '2026-10-16T10:59:00.000Z',
   renewable: true,
+  origin: { kind: 'global' },
   secrets: [...SECRETS],
   ...overrides,
 });
@@ -50,6 +54,11 @@ export const completion = (connection: McpOAuthConnection = mcpConnection()): Mc
   component: connection.component,
   connection,
 });
+
+export const refreshed = (
+  connection: McpOAuthConnection = mcpConnection(),
+  outcome: McpOAuthRefreshOutcome = 'renewed',
+): McpOAuthRefreshed => ({ ...completion(connection), outcome });
 
 export const mcpServer = (overrides: Partial<McpInventoryServer> & { name: string }): McpInventoryServer => ({
   id: `id-${overrides.name}-${overrides.scope ?? 'component'}`,
@@ -75,6 +84,7 @@ export const MCP: McpInventory = McpInventorySchema.parse({
         issuer: 'https://auth.linear.example',
         expiresAt: '2026-10-23T10:00:00.000Z',
         renewable: true,
+        origin: { kind: 'global' },
         secrets: [],
       },
     }),
@@ -169,3 +179,77 @@ export const fakeChannels = (): { factory: McpSignInChannelFactory; opened: Fake
   };
   return { factory, opened };
 };
+
+// ── The runtimes behind "Seen by" ────────────────────────────────────────────────────────────────
+
+/** `GET /v1/runtimes` with the one runtime the fixtures' servers name (`claude-work`), to the wire schema. */
+export const RUNTIMES = RuntimeCatalogSchema.parse({
+  format: 'present',
+  runtimes: [
+    {
+      id: 'rt-claude-work',
+      name: 'claude-work',
+      wrapper: 'claude-work',
+      harness: 'claude-code',
+      credential: { id: 'claude-work', store: 'host', status: 'ready' },
+      profile: 'ferretry-claude',
+      stack: {
+        harness: 'claude-code',
+        available: { available: true },
+        applied: [],
+        skipped: [],
+        conflicts: [],
+        partial: [],
+      },
+      modelSet: { source: 'harness-default' },
+      launch: { available: true },
+      sameAs: [],
+    },
+  ],
+});
+
+/** What "Seen by" says for `claude-work`: its words, never its stored name. */
+export const CLAUDE_WORK_WORDS = 'Claude · signed in on this machine';
+
+// ── Two runtimes that read alike (L231b) ─────────────────────────────────────────────────────────
+
+const claudeRuntime = (login: string) => ({
+  id: `rt-${login}`,
+  name: `claude-${login}`,
+  wrapper: `claude-${login}`,
+  harness: 'claude-code',
+  credential: { id: login, store: 'host', status: 'ready' },
+  // Both sit on the SAME profile, so only the account can tell them apart.
+  profile: 'claude-default',
+  stack: {
+    harness: 'claude-code',
+    available: { available: true },
+    applied: [],
+    skipped: [],
+    conflicts: [],
+    partial: [],
+  },
+  modelSet: { source: 'harness-default' },
+  launch: { available: true },
+  sameAs: [],
+});
+
+/** `GET /v1/runtimes` with two terminal sign-ins on one profile: the same words until an account tells them apart. */
+export const TWIN_RUNTIMES = RuntimeCatalogSchema.parse({
+  format: 'present',
+  runtimes: [claudeRuntime('atomi'), claudeRuntime('llm1')],
+});
+
+/** `GET /v1/logins` for those two: the account each one is (the words Logins' own list shows). */
+export const TWIN_LOGINS = {
+  logins: [
+    { id: 'atomi', email: 'atomi@example.test', status: { state: 'ready' } },
+    { id: 'llm1', email: 'llm1@example.test', status: { state: 'ready' } },
+  ],
+};
+
+/** One server seen by both twins. */
+export const TWIN_MCP: McpInventory = McpInventorySchema.parse({
+  problems: [],
+  servers: [mcpServer({ name: 'notion', runtimes: [{ runtime: 'claude-atomi' }, { runtime: 'claude-llm1' }] })],
+});

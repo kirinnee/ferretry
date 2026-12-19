@@ -9,9 +9,13 @@ import {
   arrivedOnHost,
   arrivedPrivileged,
   type CallStanding,
+  type CapabilityDemand,
   type ConfigAccessJudgement,
   type ConfigAccessVerdict,
   type ConfigWriteJudgement,
+  type RootWriteJudgement,
+  CONNECTOR_GRANT_PATTERN,
+  decodeParameter,
   errorResponse,
   headerValue,
   type InventoryEntry,
@@ -19,6 +23,7 @@ import {
   jsonResponse,
   type MemberStanding,
   type PluginInventory,
+  PASSKEY_SKIPPED_REASON,
   PROTOCOL,
   type RecordedCall,
   type RouteParameters,
@@ -27,16 +32,20 @@ import {
   type SessionPrincipal,
 } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
+import { actCovers } from '../../../contract/claimed-standings.ts';
 import {
   type ApiActor,
   type AuditDraft,
   AUDIT_KINDS,
+  type AuthenticatedCredential,
   type CallerGovernance,
   type CapabilityPresentation,
   type ClaimFreshStepUp,
   type ClaimStoredProof,
   type CredentialProvider,
   callerIsAgent,
+  cap,
+  demandNeedsStepUp,
   type DeviceHolderStanding,
   type EveryCallerStepUpAct,
   type FerretBearerDirectory,
@@ -60,19 +69,24 @@ import {
   type StoredProofStepUpAct,
   type TokenClass,
   UNLOCK_REQUIRED_CODE,
+  WORKER_NOT_ADMITTED_CODE,
+  WORKER_ONLY_CODE,
   type WardenRemedyAuthorizer,
   type WardenRemedyDecision,
   type WardenRemedyGrant,
 } from '../../../contract/index.ts';
+import { auditActorOf } from '../audit/policy.ts';
 import { recordedCallDraft, secretSentDraft } from '../audit/recorder.ts';
 import { judgeLooseningWrite } from '../policy/config-judge.ts';
 import { judgeConfigAccess } from '../policy/config-access.ts';
+import { judgeRootWrite } from '../policy/root-write.ts';
 import type { FailClosedStepUps } from '../step-up/witness.ts';
 import { resolveApiActor } from './actor.ts';
 import {
   type Authentication,
   authenticate,
   bearerToken,
+  ferretBearerUndecided,
   type FerretTokenRefusal,
   type GateTokens,
 } from './authentication.ts';
@@ -119,7 +133,26 @@ export interface GateAdmissionDeps {
 
 /** Whether a route is served before authentication is attempted — the public shortcut (today's `servedPublicly`). */
 const servedPublicly = (route: ScopedRoute): boolean =>
-  route.minimum === 'none' && route.wardenRemedy === undefined && route.caller === 'any';
+  route.minimum === 'none' &&
+  route.wardenRemedy === undefined &&
+  route.caller === 'any' &&
+  route.principal === undefined;
+
+/** A worker machine on a route that is not a worker route: the one answer, whatever else the route would ask. */
+const workerNotAdmitted = (request: ApiRequest): AdmissionDecision<never> =>
+  refused(
+    errorResponse(
+      403,
+      `a worker machine may only use its own link, not ${request.method} ${request.path}`,
+      WORKER_NOT_ADMITTED_CODE,
+    ),
+  );
+
+/** Anyone but a registered worker machine on a worker route. */
+const workerOnly = (request: ApiRequest): AdmissionDecision<never> =>
+  refused(
+    errorResponse(403, `only a registered worker machine may use ${request.method} ${request.path}`, WORKER_ONLY_CODE),
+  );
 
 /** Today's `meetsMinimum`. */
 function meetsMinimum(tokenClass: TokenClass, minimum: ScopedRoute['minimum']): boolean {
@@ -179,11 +212,53 @@ export class GateAdmission implements Admission {
     this.#guard = grantGuard(() => deps.policy()?.grants, deps.clientName);
   }
 
+  /** The kernel asks after the route's final check; neither token is handed to the connector. */
+  maskHostCredentials(text: string): string | undefined {
+    const tokens = this.deps.tokens();
+    if (tokens === undefined || tokens.admin === '') return undefined;
+    let masked = text;
+    for (const token of [tokens.admin, tokens.warden])
+      if (token !== undefined && token !== '') masked = masked.split(token).join('[redacted]');
+    return masked;
+  }
+
   admit(input: AdmissionInput & { readonly table: 'route' | 'socket' | 'tool' }): AdmissionDecision {
-    return this.#authorize(input.descriptor, input.request, input.params, input.table);
+    const decision = this.#authorize(input.descriptor, input.request, input.params, input.table);
+    if (decision.outcome === 'refused') return decision;
+    const reference = input.params.get('ferretId');
+    if (
+      reference !== undefined &&
+      ((input.table === 'socket' &&
+        (input.descriptor.capability?.capability === 'terminal' ||
+          /\/shared-draft\/stream\/?$/u.test(input.descriptor.path) ||
+          /\/shared-draft\/stream\/?(?:\?|$)/u.test(input.request.path))) ||
+        !['GET', 'HEAD', 'OPTIONS'].includes(input.request.method))
+    ) {
+      const decoded = decodeParameter(reference);
+      if (decoded === undefined) return refused(errorResponse(400, 'invalid ferret id', 'bad_request'));
+      const ferrets = this.deps.ferrets();
+      if (ferrets?.mutationReady?.() === false)
+        return refused(
+          errorResponse(503, 'The moved-away fence could not be checked; try again.', 'fence_unavailable'),
+        );
+      const reason = ferrets?.mutationRefusal?.(decoded);
+      if (reason !== undefined) return refused(errorResponse(409, reason, 'moved_away'));
+    }
+    return decision;
   }
 
   readmit(request: ApiRequest, descriptor: ScopedRoute): boolean {
+    const reference = /^\/v1\/ferrets\/([^/]+)(?:\/|$)/u.exec(request.path)?.[1];
+    if (
+      (descriptor.capability?.capability === 'terminal' ||
+        /\/shared-draft\/stream\/?$/u.test(descriptor.path) ||
+        /\/shared-draft\/stream\/?(?:\?|$)/u.test(request.path)) &&
+      reference !== undefined &&
+      (decodeParameter(reference) === undefined ||
+        this.deps.ferrets()?.mutationReady?.() === false ||
+        this.deps.ferrets()?.mutationRefusal?.(decodeParameter(reference) ?? '') !== undefined)
+    )
+      return false;
     // No path parameters on a re-ask: only a warden remedy reads them, and readmit re-asks the descriptor, not one call.
     return this.#authorize(descriptor, request, new Map()).outcome === 'admitted';
   }
@@ -240,6 +315,10 @@ export class GateAdmission implements Admission {
     return judgeConfigAccess(input);
   }
 
+  judgeRootWrite(input: RootWriteJudgement): boolean {
+    return judgeRootWrite({ ...input, standing: this.#liveStanding(input.standing) });
+  }
+
   /**
    * A plugin's own loosening config write (`kernel.config.write`/`remove`): today's held-loosening rule. A secret add
    * (`ConfigPort.writeAsCaller`) is judged from the standing as it is NOW, not as it was at admission: the work a call
@@ -250,11 +329,7 @@ export class GateAdmission implements Admission {
     return judgeLooseningWrite({ ...input, standing: this.#liveStanding(input.standing) });
   }
 
-  /**
-   * The call's standing re-read from the providers now (devices, step-ups, the policy), keeping the claim functions the
-   * admission minted so one proof is still one act. `undefined` (the judge then holds) for a device its provider no
-   * longer holds or cannot place, one that must unlock again, or a standing with no presentation.
-   */
+  /** Re-read live grants and unlock, retaining admission's claim functions so one proof remains one act. */
   #liveStanding(standing: CallStanding | undefined): CallStanding | undefined {
     const presentation = standing?.presentation;
     if (standing === undefined || presentation === undefined) return undefined;
@@ -266,22 +341,35 @@ export class GateAdmission implements Admission {
     const principal = credential.principal;
     const answer = this.#device(principal);
     if (answer.kind !== 'device') return undefined;
-    const subject: StepUpSubject = { deviceId: principal.holder, appSession: principal.session };
+    const subject: StepUpSubject = {
+      deviceId: principal.holder,
+      appSession: principal.appSession ?? principal.session,
+    };
     const policy = this.deps.policy();
-    const unlocked = answer.standing.unlockedUntil !== undefined && answer.standing.unlockedUntil > this.deps.now();
-    if (
-      ((policy === undefined || policy.security.unlockOnOpen) && !unlocked) ||
-      this.deps.stepUps.unlockRequired(subject)
-    )
-      return undefined;
+    const unlocked =
+      this.deps.stepUps.skipsPasskey ||
+      (answer.standing.unlockedUntil !== undefined && answer.standing.unlockedUntil > this.deps.now());
+    if (this.#unlockRequired(policy, subject, unlocked)) return undefined;
     const live: CapabilityPresentation = {
       ...presentation,
-      stepUp: this.deps.stepUps.held(subject),
+      // A zero-minute window is spent at admission. The proof claimed for THIS open act still covers its write;
+      // grants, revocation and locking above remain live, and end() removes this coverage.
+      stepUp: actCovers(standing.claimFreshStepUp) || this.deps.stepUps.held(subject),
       freshStepUp: this.deps.stepUps.freshlyHeld(subject),
       useAsksStepUp: policy === undefined || policy.security.stepUpOnActions,
       deviceGrants: answer.standing.grants,
     };
     return { ...standing, presentation: live, governance: this.#guard.governance(live) };
+  }
+
+  /**
+   * Whether this device must unlock the machine before it is served. PER DEVICE (owner ruling 2026-12-17): Access
+   * answers it (`StepUpWitness.unlockRequired`), knowing the device's own setting, the machine-wide `unlockOnOpen`
+   * master switch and the device's last unlock, so this reads NEITHER setting itself. The one thing it keeps is the
+   * stricter reading of an UNDETERMINED policy: with no `gate.yaml` in effect a device that has not unlocked is not served.
+   */
+  #unlockRequired(policy: GateConfig | undefined, subject: StepUpSubject, unlocked: boolean): boolean {
+    return (policy === undefined && !unlocked) || this.deps.stepUps.unlockRequired(subject);
   }
 
   admitMember(input: AdmissionInput & { readonly table: 'member' }): AdmissionDecision<MemberStanding> {
@@ -334,10 +422,13 @@ export class GateAdmission implements Admission {
   }
 
   #viewerOf(request: ApiRequest): InventoryViewer {
+    if (request.arrival.kind === 'door') return { kind: 'none' };
     if (request.principal?.kind === 'member') return { kind: 'member' };
     const authentication = this.#authenticate(request);
     if (authentication.kind === 'anonymous') return { kind: 'none' };
     switch (authentication.tokenClass) {
+      case 'connector':
+        return this.#governedViewer();
       case 'admin':
         return arrivedOnHost(request, true) ? { kind: 'owner' } : this.#governedViewer();
       case 'ferret':
@@ -347,7 +438,8 @@ export class GateAdmission implements Admission {
       case 'device': {
         const answer = this.#device(authentication.principal);
         const daemonWide = this.deps.policy()?.grants;
-        if (answer.kind !== 'device' || daemonWide === undefined) return { kind: 'none' };
+        if (answer.kind !== 'device' || daemonWide === undefined || answer.standing.platform === 'worker')
+          return { kind: 'none' };
         return { kind: 'device', grants: intersectGrants(daemonWide, answer.standing.grants) };
       }
     }
@@ -372,7 +464,27 @@ export class GateAdmission implements Admission {
     }
   }
 
+  /** A ferret bearer Ferrets has not loaded its tokens to judge yet: retryable, and never the 401 a pane's pump counts. */
+  #stillStarting(request: ApiRequest): ApiResponse | undefined {
+    if (request.arrival.kind === 'door') return undefined;
+    const bearer = bearerToken(headerValue(request, 'authorization'));
+    const undecided = ferretBearerUndecided(this.deps.ferrets(), {
+      ...(bearer === undefined ? {} : { bearer }),
+      privilegedLocal: request.arrival.kind === 'local' && request.arrival.privileged,
+    });
+    return undecided
+      ? jsonResponse({ error: 'the daemon is still starting; try again in a moment', code: 'daemon_starting' }, 503, {
+          'retry-after': '2',
+        })
+      : undefined;
+  }
+
   #authenticate(request: ApiRequest): Authentication {
+    if (request.arrival.kind === 'door') return { kind: 'anonymous' };
+    if (request.arrival.kind === 'delegated')
+      return request.arrival.by === 'connector' && CONNECTOR_GRANT_PATTERN.test(request.arrival.grant)
+        ? { kind: 'authenticated', tokenClass: 'connector', grant: request.arrival.grant }
+        : { kind: 'anonymous' };
     const principal = request.principal;
     if (principal !== undefined) {
       // A DEVICE IS WHOEVER ITS SESSION PROVED, while its provider still holds it. A session's call carries no
@@ -404,16 +516,26 @@ export class GateAdmission implements Admission {
     params: RouteParameters,
     table?: 'route' | 'socket' | 'tool',
   ): AdmissionDecision {
+    // Public listeners carry no Gate credential or session principal, whatever Authorization says.
+    if (request.arrival.kind === 'door')
+      return servedPublicly(descriptor) && descriptor.privilegedOnly !== true && descriptor.capability === undefined
+        ? { outcome: 'admitted', standing: {}, actor: 'owner-viewer' }
+        : refused(UNAUTHORIZED());
     // A MEMBER IS REFUSED BY THE MAIN TABLE BEFORE ANYTHING ELSE, the public shortcut included.
     if (request.principal?.kind === 'member') return forbidden(request);
-    if (servedPublicly(descriptor)) {
+    if (request.arrival.kind !== 'delegated' && servedPublicly(descriptor)) {
+      // A WORKER'S SESSION IS REFUSED HERE TOO: its one door is its own route, so a public read is not another.
+      if (request.principal?.kind === 'device') {
+        const answer = this.#device(request.principal);
+        if (answer.kind === 'device' && answer.standing.platform === 'worker') return workerNotAdmitted(request);
+      }
       if (descriptor.privilegedOnly === true && !(request.arrival.kind === 'local' && request.arrival.privileged))
         return forbidden(request);
       return { outcome: 'admitted', standing: {}, actor: 'owner-viewer' };
     }
 
     const authentication = this.#authenticate(request);
-    if (authentication.kind === 'anonymous') return refused(UNAUTHORIZED());
+    if (authentication.kind === 'anonymous') return refused(this.#stillStarting(request) ?? UNAUTHORIZED());
 
     // A FERRET TOKEN NAMES ITS OWN FERRET, so a header naming any other one is a forged attribution.
     if (authentication.tokenClass === 'ferret') {
@@ -451,6 +573,7 @@ export class GateAdmission implements Admission {
 
     const actor = resolveApiActor({
       tokenClass: authentication.tokenClass,
+      ...(authentication.tokenClass === 'connector' ? { grant: authentication.grant } : {}),
       ...(authentication.tokenClass === 'device' ? { holder: authentication.principal.holder } : {}),
       ...(authentication.tokenClass === 'ferret'
         ? { ferret: authentication.ferret }
@@ -477,6 +600,10 @@ export class GateAdmission implements Admission {
     )
       return forbidden(request, 'the presented credential may not use');
 
+    // A WORKER ROUTE IS A WORKER'S ALONE: no admin token, ferret, warden or connector reaches it (a device is judged below,
+    // once its record says what it is).
+    if (descriptor.principal === 'worker' && authentication.tokenClass !== 'device') return workerOnly(request);
+
     // THE PROVED DEVICE, as its provider answers for it now. A device whose record is gone is undetermined (G140).
     let device: DeviceHolderStanding | undefined;
     if (authentication.tokenClass === 'device') {
@@ -491,14 +618,25 @@ export class GateAdmission implements Admission {
           ),
         );
       device = answer.standing;
+      // THE WORKER GATE (fails closed): a worker is admitted ONLY where the route says so, and a worker route admits ONLY a
+      // worker. A route that declares nothing is not a worker route, so a worker is refused there, the other
+      // `unlockExempt` routes included.
+      const worker = device.platform === 'worker';
+      if (worker !== (descriptor.principal === 'worker'))
+        return worker ? workerNotAdmitted(request) : workerOnly(request);
     }
     const policy = this.deps.policy();
     const subject: StepUpSubject | undefined =
       authentication.tokenClass === 'device'
-        ? { deviceId: authentication.principal.holder, appSession: authentication.principal.session }
+        ? {
+            deviceId: authentication.principal.holder,
+            appSession: authentication.principal.appSession ?? authentication.principal.session,
+          }
         : undefined;
     const now = this.deps.now();
-    const unlocked = device?.unlockedUntil !== undefined && device.unlockedUntil > now;
+    // A test build has no passkey, so a paired device counts as unlocked (`FailClosedStepUps.skipsPasskey`).
+    const unlocked =
+      this.deps.stepUps.skipsPasskey || (device?.unlockedUntil !== undefined && device.unlockedUntil > now);
 
     // A MACHINE THAT WANTS A PERSON ON OPENING serves a device nothing until one has confirmed (G74, R253).
     // An undetermined policy asks the stricter way.
@@ -506,9 +644,10 @@ export class GateAdmission implements Admission {
       device !== undefined &&
       !onHost &&
       descriptor.unlockExempt !== true &&
+      // A worker holds no passkey and can never unlock: its own route is the one place it is served without.
+      descriptor.principal !== 'worker' &&
       subject !== undefined &&
-      (((policy === undefined || policy.security.unlockOnOpen) && !unlocked) ||
-        this.deps.stepUps.unlockRequired(subject))
+      this.#unlockRequired(policy, subject, unlocked)
     )
       return refused(
         errorResponse(
@@ -522,6 +661,9 @@ export class GateAdmission implements Admission {
     // asked for one per act (G47, G79). The SESSION's proven device, never a header's claim.
     const stepUp = subject !== undefined && this.deps.stepUps.held(subject);
     const presentation: CapabilityPresentation = {
+      ...(authentication.tokenClass === 'connector'
+        ? { connector: { route: `${descriptor.method} ${descriptor.path}` } }
+        : {}),
       // The CARRIER's proof, never a header's. A ferret's own token is on the host too, and is looked up only for a
       // call on the privileged local listener, so grants never govern it.
       local: onHost || authentication.tokenClass === 'ferret',
@@ -533,8 +675,20 @@ export class GateAdmission implements Admission {
       ...(device === undefined ? {} : { deviceGrants: device.grants }),
     };
 
+    // Even capability-free/public parity reads must pass a real fleet.use verdict before their handler runs.
+    if (authentication.tokenClass === 'connector') {
+      const fleet = cap('fleet', 'use');
+      const decision = this.#guard.decide(fleet, presentation);
+      if (!decision.allowed)
+        return refused(
+          errorResponse(403, this.#guard.explain(fleet, decision.refusal), grantRefusalCode(decision.refusal)),
+        );
+    }
     const demand = descriptor.capability;
     let governance: CallerGovernance | undefined;
+    // Whether THIS admission spent the step-up it rode on (a window of `0`): its claim then still takes the proof it was
+    // admitted with, which the spend left in place (`StepUpRegistry.claimFresh`, `spentAtAdmission`).
+    let spentStepUp = false;
     if (demand !== undefined) {
       const decision = this.#guard.decide(demand, presentation);
       if (!decision.allowed) {
@@ -545,23 +699,42 @@ export class GateAdmission implements Admission {
                 {
                   error: message,
                   code: STEP_UP_REQUIRED_CODE,
-                  demand: { capability: demand.capability, axis: demand.axis },
+                  demand: {
+                    capability: demand.capability,
+                    axis: demand.axis,
+                    // A route that names the act its passkey is for (an import) gets the proof stamped for it on the FIRST ask.
+                    ...(demand.act === undefined ? {} : { act: demand.act }),
+                  },
                 } as unknown as StepUpRequiredBody,
                 403,
               )
             : errorResponse(403, message, grantRefusalCode(decision.refusal)),
         );
       }
+      // A TEST BUILD asked no passkey for an act that would have: say so in the audit log, by name, once per act.
+      if (
+        this.deps.stepUps.skipsPasskey &&
+        subject !== undefined &&
+        demandNeedsStepUp(demand) &&
+        request.method !== 'GET' &&
+        request.method !== 'HEAD'
+      )
+        this.#passkeySkipped(authentication, demand, `${request.method} ${request.path}`);
       // A step-up the machine wants asked every time is good for this one act (G97): spent at the decision.
-      if (decision.steppedUp === true && subject !== undefined) this.deps.stepUps.spend(subject);
+      if (decision.steppedUp === true && subject !== undefined) {
+        this.deps.stepUps.spend(subject);
+        spentStepUp = true;
+      }
       governance = this.#guard.governance(presentation);
-    } else if (descriptor.consultsGrants === true) {
+    } else if (descriptor.consultsGrants === true || authentication.tokenClass === 'connector') {
       governance = this.#guard.governance(presentation);
     }
+    if (governance !== undefined) governance = { ...governance, watch: listener => this.watch(listener) };
 
     const remedy = this.#wardenRemedy(descriptor, authentication, request, params, actor);
     if (remedy.kind === 'refused') return refused(remedy.response);
 
+    let claimedStepUp = false;
     const standing: CallStanding = {
       actor,
       credential: authentication,
@@ -571,12 +744,54 @@ export class GateAdmission implements Admission {
       spendStepUp: () => {
         if (subject !== undefined) this.deps.stepUps.spend(subject);
       },
+      claimStepUp: () => {
+        if (claimedStepUp || subject === undefined || !presentation.stepUp || request.signal?.aborted === true)
+          return false;
+        // No await between the live check and spend: two admitted handlers cannot share a single-use window.
+        // A proof spent by THIS admission belongs to this request alone; a reusable window's spend is a no-op.
+        if (!spentStepUp && !this.deps.stepUps.held(subject)) return false;
+        this.deps.stepUps.spend(subject);
+        claimedStepUp = true;
+        return true;
+      },
       spendFreshStepUp: () => {
         if (subject !== undefined) this.deps.stepUps.spendFresh(subject);
       },
-      claimFreshStepUp: this.#claimFresh(subject, now),
-      claimStoredProof: this.#claimStored(subject),
+      claimFreshStepUp: this.#claimFresh(subject, now, spentStepUp, request.signal, act =>
+        this.#proofSkipped(authentication, act, `${request.method} ${request.path}`),
+      ),
+      claimStoredProof: this.#claimStored(subject, act =>
+        this.#proofSkipped(authentication, act, `${request.method} ${request.path}`),
+      ),
     };
+    if (authentication.tokenClass === 'device' && governance !== undefined) {
+      // A long-lived caller may lose grants, never acquire any beyond this admission's snapshot.
+      const grantsAtAdmission = this.deps.policy()?.grants;
+      const ceiling = grantGuard(() => grantsAtAdmission, this.deps.clientName).governance(presentation);
+      const narrowing: CallerGovernance = {
+        governed: governance.governed,
+        watch: governance.watch,
+        decide: demand => {
+          const original = ceiling.decide(demand);
+          if (!original.allowed) return original;
+          try {
+            // The credential provider is synchronous and cached. No network is performed per frame.
+            const device = this.#device(authentication.principal);
+            if (device.kind !== 'device' || device.standing.grants === undefined)
+              return { allowed: false, refusal: 'undetermined' };
+            // The act keeps the proof it was admitted with, even if admission spent a zero-minute proof.
+            return this.#guard.decide(demand, { ...presentation, deviceGrants: device.standing.grants });
+          } catch {
+            return { allowed: false, refusal: 'undetermined' };
+          }
+        },
+      };
+      return {
+        outcome: 'admitted',
+        standing: { ...standing, governance: narrowing },
+        actor: actOf(authentication, actor),
+      };
+    }
     return { outcome: 'admitted', standing, actor: actOf(authentication, actor) };
   }
 
@@ -585,12 +800,32 @@ export class GateAdmission implements Admission {
    * The claim takes only a proof that ALREADY EXISTED when the call was admitted (`admittedAt`): a passkey proved
    * after that instant is never taken by this standing, however long its continuations outlive the request, and stays
    * where it is for the act it was given for.
+   *
+   * `spentAtAdmission` (a window of 0 spent the step-up this call rode on) lasts only for the admitting request: once
+   * `requestEnded` aborts, a continuation claim of the same standing is asked as any other caller's, which a spent
+   * window answers `false`. A request that carries no signal keeps the right for its own claims.
+   *
+   * `requestEnded` is the request's OWN signal. A device (the only caller with a step-up subject) arrives on a session,
+   * and the kernel (`CarriedRequests`) joins the session's end with the request's own settle: the signal aborts when
+   * the handler answered or failed, even while the session stays open. It is never the session's signal alone, which
+   * outlives every request it carries.
    */
-  #claimFresh(subject: StepUpSubject | undefined, admittedAt: Instant): ClaimFreshStepUp {
+  #claimFresh(
+    subject: StepUpSubject | undefined,
+    admittedAt: Instant,
+    spentAtAdmission: boolean,
+    requestEnded?: AbortSignal,
+    skipped: (act: string | undefined) => void = () => undefined,
+  ): ClaimFreshStepUp {
     const registry = this.deps.stepUps;
     const notAfterMs = epochMs(admittedAt);
     return ((act?: StepUpAct, bound?: string): boolean => {
       if (subject === undefined) return false;
+      // A TEST BUILD asks no fresh proof either: the one witness predicate answers yes; the skip is named, once per claim.
+      if (registry.skipsPasskey) {
+        skipped(act as string | undefined);
+        return true;
+      }
       if (act !== undefined && !stepUpSkippableAtMachine(act))
         return (
           bound !== undefined &&
@@ -598,17 +833,24 @@ export class GateAdmission implements Admission {
           !stepUpKeepsProof(act) &&
           registry.claimFresh(subject, act as Exclude<EveryCallerStepUpAct, StoredProofStepUpAct>, bound)
         );
-      return registry.claimFresh(subject, act as MachineSkippableStepUpAct | undefined, undefined, notAfterMs);
+      return registry.claimFresh(
+        subject,
+        act as MachineSkippableStepUpAct | undefined,
+        bound,
+        notAfterMs,
+        spentAtAdmission && requestEnded?.aborted !== true,
+      );
     }) as ClaimFreshStepUp;
   }
 
   /** A route's claim on the caller's KEPT proof: only a stored-proof act, with its own kind of stage. */
-  #claimStored(subject: StepUpSubject | undefined): ClaimStoredProof {
+  #claimStored(subject: StepUpSubject | undefined, skipped: (act: string) => void = () => undefined): ClaimStoredProof {
     const registry = this.deps.stepUps;
     return ((act: StoredProofStepUpAct, stage: string, expectedChallenge: Uint8Array) => {
       if (subject === undefined || !stepUpKeepsProof(act)) return undefined;
       const parsed = STEP_UP_SUBJECTS[act as string as 'approve-sign-in-rule'].safeParse(stage);
       if (!parsed.success || !(expectedChallenge instanceof Uint8Array)) return undefined;
+      if (registry.skipsPasskey) skipped(act as string);
       return registry.claimStoredProof(
         subject,
         act,
@@ -616,6 +858,36 @@ export class GateAdmission implements Admission {
         expectedChallenge,
       );
     }) as ClaimStoredProof;
+  }
+
+  /** `step-up.skipped`: names the act, the route and the reason (`PASSKEY_SKIPPED_REASON`), never a credential. */
+  #passkeySkipped(authentication: AuthenticatedCredential, demand: CapabilityDemand, route: string): void {
+    try {
+      this.deps.recorded?.({
+        event: AUDIT_KINDS['step-up.skipped'],
+        actor: auditActorOf(authentication),
+        subject: `${demand.capability}.${demand.axis}`.slice(0, 160),
+        outcome: 'succeeded',
+        detail: { reason: PASSKEY_SKIPPED_REASON, route: route.slice(0, 160) },
+      });
+    } catch {
+      // The audit log reports its own failures; the act is admitted either way.
+    }
+  }
+
+  /** `step-up.skipped` for a FRESH or stored proof a test build took without a ceremony: names the act and the route only. */
+  #proofSkipped(authentication: AuthenticatedCredential, act: string | undefined, route: string): void {
+    try {
+      this.deps.recorded?.({
+        event: AUDIT_KINDS['step-up.skipped'],
+        actor: auditActorOf(authentication),
+        subject: (act ?? 'fresh-proof').slice(0, 160),
+        outcome: 'succeeded',
+        detail: { reason: PASSKEY_SKIPPED_REASON, route: route.slice(0, 160) },
+      });
+    } catch {
+      // The audit log reports its own failures; the act is admitted either way.
+    }
   }
 
   #refusedFerret(refusal: FerretTokenRefusal): void {

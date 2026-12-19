@@ -32,6 +32,7 @@ export function reviveRuling(status: SessionStatus): SessionRevive {
     case 'awaiting_user':
     case 'interrupted':
     case 'rate_limited':
+    case 'login_ended':
     case 'waiting':
       return { revivable: false, reason: 'It is still running.' };
   }

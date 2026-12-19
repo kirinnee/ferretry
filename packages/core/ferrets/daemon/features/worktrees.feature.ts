@@ -1,23 +1,60 @@
 import { randomUUID } from 'node:crypto';
+import type { FerretId } from '@ferretry/kernel/contract';
 import { createKernelWorktreeHostIo } from '../adapters/worktrees/kernel-host-io.ts';
+import { liveTerminalRoots, withTerminalRemoval } from '../lib/worktrees/terminal-roots.ts';
+import { refuse } from '../lib/runtime/mounts/worktrees.ts';
 import { buildWorktrees } from '../modules/worktrees.ts';
+import {
+  GuardedWorktreeRemovalRequestSchema,
+  ProjectWorktreeRemovalRequestSchema,
+  LAUNCH_ROOTS_KEY,
+  LaunchRoots,
+  TerminalRoots,
+  type FerretsApi,
+} from '../../contract/index.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, registry, ready, late } = f;
+  const { kernel, hooks, registry, ready, late } = f;
   // Managed worktrees (today's worktrees module). Its Git and disk IO is the kernel's roots and spawn: the `worktrees` root
   // (`<home>-worktrees`) is the managed folder, and a repository a checkout is made from is reached through the `work`
   // root of the ferret standing in it. A host whose `worktrees` root names no folder hosts none, and every route says so.
-  const worktreeIo = createKernelWorktreeHostIo({
+  const hostInputs = {
     worktrees: kernel.roots.root('worktrees'),
-    work: ferret => kernel.roots.root('work', { ferret }),
+    work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
     ferrets: () => registry.list().map(ferret => ({ id: ferret.id, folder: ferret.folder })),
     spawn: kernel.spawn,
-  });
+  };
+  const worktreeIo = createKernelWorktreeHostIo(hostInputs);
   const worktrees = buildWorktrees({
     ...(worktreeIo === undefined ? {} : { io: worktreeIo }),
+    // A listing asked about a registered project may also read the folders its record names (read-only, `imports`).
+    ioFor: folders =>
+      createKernelWorktreeHostIo({
+        ...hostInputs,
+        registered: { folders, root: folder => kernel.roots.root('imports', { subfolder: folder }) },
+      }),
+    // The project registry is Projects'; Ferrets asks it by id through `launch.roots` and never reads a path from the caller.
+    projectRepository: async (project, commonDirectory) => {
+      const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+      return found === 'unavailable' ? undefined : await found.repository?.(project, commonDirectory);
+    },
+    projectRoots: async () => {
+      const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+      return found === 'unavailable' ? [] : await found.roots();
+    },
+    projectPaths: {
+      home: kernel.paths.home(),
+      realPath: async folder => {
+        const root = kernel.roots.root('imports', { subfolder: folder });
+        const own = root.resolve('.');
+        if (!own.ok) throw new Error('the project folder cannot be resolved');
+        return await root.realPath(own.value);
+      },
+    },
     state: kernel.state,
     clock: kernel.clock,
+    stateHomeHolding: async folder => await kernel.paths.stateHomeHolding(folder),
     sessions: async () => {
       await ready();
       // A ferret standing in a folder, as today's session directory reported it: stopped ferrets are finished.
@@ -25,15 +62,63 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         id: ferret.id,
         cwd: ferret.folder,
         status: ferret.state === 'stopped' ? ('stopped' as const) : ('running' as const),
+        ...(ferret.state === 'stopped' ? {} : { activity: ferret.state }),
         ...(ferret.state === 'stopped' ? { finishedAt: ferret.stateAt } : {}),
       }));
     },
-    terminalRoots: async () => undefined,
+    terminalRoots: async () => await liveTerminalRoots(hooks.contributions(TerminalRoots).map(entry => entry.item)),
+    withFerretMove: async (path, move) => {
+      f.relocations.assertFolder(path, true);
+      return await f.service.withWorktreeMove(path, move);
+    },
+    withTerminalRemoval: async (path, remove) => {
+      f.relocations.assertFolder(path, true);
+      return await withTerminalRemoval(
+        hooks.contributions(TerminalRoots).map(entry => entry.item),
+        path,
+        remove,
+      );
+    },
     newId: () => randomUUID(),
   });
   late.worktrees = worktrees;
 
-  return { routes: worktrees.routes };
+  // The repository listing is also a read other plugins make (Projects' worktrees section): the same refusals, as ApiErrors.
+  return {
+    routes: worktrees.routes,
+    port: {
+      repoWorktrees: async commonDir => await worktrees.listRepo(commonDir).catch(refuse),
+      checkWorktreeRemoval: async (path, cwd) => await worktrees.service.checkRemoval(path, cwd, true).catch(refuse),
+      removeWorktree: async request =>
+        await worktrees.service
+          .remove({
+            ...GuardedWorktreeRemovalRequestSchema.parse(request),
+            overrides: [],
+            deleteBranch: true,
+            confirmations: ['delete_preexisting_branch', 'delete_unmerged_branch'],
+          })
+          .catch(refuse),
+      // Projects deleting a project: the checkout goes with the losses the person accepted; the branch stays in the repository.
+      removeProjectWorktree: async request =>
+        await worktrees.service
+          .remove({
+            ...ProjectWorktreeRemovalRequestSchema.parse(request),
+            deleteBranch: false,
+            confirmations: [],
+          })
+          .catch(refuse),
+    },
+  };
+}
+
+/** Only Tidy may apply its configure-gated, exact-head merged-worktree decision; only Projects may remove a deleted project's worktrees. */
+export function worktreePortFor(needer: string, port: Partial<FerretsApi>): Partial<FerretsApi> {
+  const { removeWorktree, removeProjectWorktree, ...reads } = port;
+  return {
+    ...reads,
+    ...(needer === 'tidy' && removeWorktree !== undefined ? { removeWorktree } : {}),
+    ...(needer === 'projects' && removeProjectWorktree !== undefined ? { removeProjectWorktree } : {}),
+  };
 }
 
 export default { id: 'worktrees', register } satisfies FerretsFeature;

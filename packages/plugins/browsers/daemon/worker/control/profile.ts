@@ -2,6 +2,8 @@ export interface BrowserProfileLeaseRecord {
   readonly sessionId: string;
   readonly daemonPid: number;
   readonly chromePid?: number;
+  /** When that Chrome started, stamped by Ferretry at launch: the proof, with the pid, that the process is its own. */
+  readonly chromeStartedAt?: string;
   readonly acquiredAt: string;
 }
 
@@ -27,6 +29,8 @@ export class BrowserProfileBusyError extends Error {
 }
 
 export interface BrowserProfileLease {
+  /** The identity this lease holds: the key of the profile folder under `data/`. */
+  readonly identity: string;
   readonly profile: string;
   readonly sessionId: string;
   readonly daemonPid: number;
@@ -40,7 +44,7 @@ export interface BrowserProfileLease {
 
 export interface BrowserProfilePort {
   /**
-   * Takes the one shared profile. Acquisition is EXCLUSIVE per daemon and the session id is an owner
+   * Takes one identity's profile. Acquisition is EXCLUSIVE per identity (two identities hold leases at the same time) and the session id is an owner
    * label, not a key: an extant lease blocks every later acquirer including the session already named
    * on it. That is what makes a retained lease a quarantine — when a browser's cleanup could not be
    * confirmed, the lease is deliberately kept, and it must then block the retry as firmly as it
@@ -49,9 +53,12 @@ export interface BrowserProfilePort {
    * names — and only once those are confirmed gone, so a lease whose Chrome is still alive stays
    * refused across a restart.
    */
-  acquire(options: { readonly sessionId: string; readonly chromeVersion?: string }): Promise<BrowserProfileLease>;
-  isPrimed(): Promise<boolean>;
-  assertChromeVersionCompatible(runningChromeVersion: string): Promise<void>;
+  acquire(
+    identity: string,
+    options: { readonly sessionId: string; readonly chromeVersion?: string },
+  ): Promise<BrowserProfileLease>;
+  isPrimed(identity: string): Promise<boolean>;
+  assertChromeVersionCompatible(identity: string, runningChromeVersion: string): Promise<void>;
 }
 
 export function isPositiveInteger(value: unknown): value is number {
@@ -69,6 +76,9 @@ export function parseBrowserProfileLease(value: string): BrowserProfileLeaseReco
       sessionId: parsed.sessionId,
       daemonPid: parsed.daemonPid,
       ...(parsed.chromePid === undefined ? {} : { chromePid: parsed.chromePid }),
+      ...(typeof parsed.chromeStartedAt === 'string' && parsed.chromeStartedAt
+        ? { chromeStartedAt: parsed.chromeStartedAt }
+        : {}),
       acquiredAt: parsed.acquiredAt,
     };
   } catch {

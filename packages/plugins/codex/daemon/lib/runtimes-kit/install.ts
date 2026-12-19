@@ -1,0 +1,50 @@
+import type { PinnedRelease } from '@ferretry/core-ferrets/contract';
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
+import { installPinnedCodex, verifiedPinnedCodexPath } from '../pinned.ts';
+import { CODEX_RELEASES, CODEX_VERSION } from '../release.ts';
+
+/**
+ * What Codex hands Runtimes so ticking Codex installs it when nothing here runs it: Ferretry's own pinned copy
+ * (`../pinned.ts`), used when no package manager can (a fresh machine, or an npm that cannot write where it installs).
+ */
+export type CodexInstallerKit = Required<Pick<RuntimesHarnessKit, 'installer'>>;
+
+/** The tree is about 410 MB on disk and about 150 MB to download; the sentence says the bigger one, as dsh's does. */
+const SIZE_MB = 410;
+
+/** What a person can run themselves when the pinned install fails and no package manager did it. */
+const MANUAL_COMMAND = `npm install -g @openai/codex@${CODEX_VERSION}`;
+const YOURSELF = `Install it yourself: ${MANUAL_COMMAND}`;
+
+/**
+ * @param version What `--version` of the program at that path says (its bare version), or `undefined` when it does not run.
+ * @param releases The pinned releases; the real ones unless a test brings smaller ones.
+ */
+export function codexInstallKit(
+  kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
+  version: (path: string) => Promise<string | undefined>,
+  releases: readonly PinnedRelease[] = CODEX_RELEASES,
+): CodexInstallerKit {
+  return {
+    installer: {
+      command: `download Codex ${CODEX_VERSION} from registry.npmjs.org (about ${SIZE_MB} MB on disk; size and SHA-256 are checked first; npm and Node never run)`,
+      manualCommand: MANUAL_COMMAND,
+      run: async () => {
+        const refusal = `The pinned Codex ${CODEX_VERSION} does not run on this machine.`;
+        try {
+          const done = await installPinnedCodex(
+            kernel,
+            { accept: async candidate => (await version(candidate)) === CODEX_VERSION, refusal },
+            releases,
+          );
+          return done.installed ? { installed: true } : { installed: false, reason: `${done.sentence} ${YOURSELF}` };
+        } catch {
+          return { installed: false, reason: `Codex ${CODEX_VERSION} could not be installed. ${YOURSELF}` };
+        }
+      },
+      // The newest VERIFIED copy of ANY release: after a pin bump the older copy still runs, so Codex never reads as missing.
+      installed: async () => await verifiedPinnedCodexPath(kernel),
+    },
+  };
+}

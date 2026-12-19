@@ -130,6 +130,18 @@ test('the published model catalog v4 last took becomes models.json', async () =>
   });
 });
 
+test('a catalog v4 never fetched (only the last check, no document) converts: nothing held, v5 downloads it', async () => {
+  // What v4.295.1 leaves when the hosted app was unreachable: the check, never a published catalog.
+  await f.put('state/model-catalog.json', {
+    checkedAt: AT,
+    last: { outcome: 'unreachable', reason: 'FAKE: could not be reached' },
+  });
+  const report = await loginsStep.run(f.ctx());
+  expect(report.status).toBe('converted');
+  expect(report.kept).toContainEqual({ what: 'published model catalog', count: 0 });
+  expect(await stat(join(f.to, V5_MODELS)).catch(() => undefined)).toBeUndefined();
+});
+
 test('a damaged model catalog is not carried: v5 downloads it again', async () => {
   await mkdir(join(f.from, 'state'), { recursive: true });
   await writeFile(join(f.from, 'state/model-catalog.json'), '{"FAKE-TORN');

@@ -5,11 +5,14 @@ import type {
 } from '@ferretry/plugin-conversation/contract';
 import { referenceCatalogLimit } from '@ferretry/plugin-conversation/contract';
 import { type TaskView, cap, type LaneCategory } from '../../contract/index.ts';
-import type { LaneSets } from '../lib/board/index.ts';
+import type { LaneSets, SweepScope } from '../lib/board/index.ts';
 
-/** What Board reads of itself to answer the `&` menu: every task's view with the lanes of each board (`sweepBoard`). */
+/** What Board reads of itself to answer the `&` menu: the asking ferret's task views, open or closed, with the lanes of each board (`sweepBoard`). */
 export interface BoardTaskViews {
-  sweepBoard(): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }>;
+  sweepBoard(
+    signal: undefined,
+    scope: SweepScope,
+  ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }>;
 }
 
 /** The detail a task with no assignee prints (today's `&` menu row). */
@@ -84,7 +87,7 @@ export class BoardReferenceCatalog implements ReferenceCatalogProvider {
   constructor(private readonly board: BoardTaskViews) {}
 
   async entries(input: ReferenceCatalogInput): Promise<readonly ReferenceCatalogEntry[]> {
-    const { views, laneSets } = await this.board.sweepBoard();
+    const { views, laneSets } = await this.board.sweepBoard(undefined, { ferret: input.ferret });
     const needle = (input.query ?? '').trim().toLowerCase();
     const rows: Row[] = [];
     for (const view of views) {

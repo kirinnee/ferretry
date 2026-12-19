@@ -168,3 +168,19 @@ describe('GET /v1/ferrets/:ferretId/snapshot, a stopped ferret’s last screen (
     expect(reads.map(read => read.caller)).toEqual(['s1', 's2', 's2']);
   });
 });
+
+describe('GET /v1/ferrets/:ferretId/snapshot ink', () => {
+  it('asks for plain text unless ink=true, and refuses another value', async () => {
+    const asked: boolean[] = [];
+    const pane: PaneSnapshotSource = {
+      capture: async (_ferret, _extent, ink) => {
+        asked.push(ink);
+        return 'x';
+      },
+    };
+    await snapshotRoute(call(), ferretDirectory(), pane);
+    await snapshotRoute(call({ query: [['ink', 'true']] }), ferretDirectory(), pane);
+    expect(asked).toEqual([false, true]);
+    expect((await refusal(snapshotRoute(call({ query: [['ink', 'yes']] }), ferretDirectory(), pane))).status).toBe(400);
+  });
+});

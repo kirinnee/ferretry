@@ -141,7 +141,12 @@ export class KernelProcessProbe implements ProcessProbePort {
 
   private async readTable(): Promise<ProcessTableRead> {
     try {
-      const { exitCode: code, signal, stdout, stderr } = await this.spawn.run('ps', processTableArguments);
+      const {
+        exitCode: code,
+        signal,
+        stdout,
+        stderr,
+      } = await this.spawn.run('ps', processTableArguments, { maxBytes: 8 * 1024 * 1024 });
       return code === 0
         ? { kind: 'read', stdout }
         : { kind: 'failed', reason: `ps exited ${String(code ?? signal)}: ${stderr.trim() || 'no output'}` };
