@@ -7,13 +7,13 @@ Owner order, 2026-12-17: "those that can stream, should stream".
 
 ## Where the words come from
 
-| Harness                     | Source                                                                                                                                               | Why                                                                                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                                                                | native, every chunk                                                                                                                                         |
-| Antigravity                 | the ACP chunks of `agy acp`, **once an ACP ferret can sign in** (the host login linked in place, not built yet); **a pane with no draft until then** | agy streams over ACP (agy 1.5.32: 10 chunks about 0.12 s apart on a 15-line reply), but a pane's conversation cannot be read, so a pane has nothing to grow |
-| Kiro                        | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-kiro.yaml`); **none by default**                                       | the default run is a pane whose conversation Ferretry cannot read. The ACP route streams (kiro-cli 3.11.1: 9 chunks about 0.25 s apart on a 15-line reply)  |
-| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                                                                                           | native, in the file it already writes                                                                                                                       |
-| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                                                          | their transcript files get a message only when it is finished                                                                                               |
+| Harness                     | Source                                                                                                                                                | Why                                                                                                                                                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                                                                 | native, every chunk                                                                                                                                                                                                    |
+| Antigravity                 | the ACP chunks of `agy acp`, **once an ACP ferret can sign in** (the host login linked in place, not built yet); **a pane with no draft until then**  | agy streams over ACP (agy 1.5.32: 10 chunks about 0.12 s apart on a 15-line reply), but a pane's conversation cannot be read, so a pane has nothing to grow                                                            |
+| Kiro                        | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-kiro.yaml`); **none by default**                                        | the default run is a pane whose conversation Ferretry cannot read. The ACP route streams (kiro-cli 3.11.1: 9 chunks about 0.25 s apart on a 15-line reply)                                                             |
+| Copilot                     | **ACP chunks** (`copilot --acp`) when its runtime says `channel: protocol`; **by default** the `assistant.message_delta` pieces in its `events.jsonl` | the ACP route streams every delta (575 chunks over 14.8 s, first at 0.06 s, measured), but its GitHub sign-in has never run live, so it is opt-in; the pane route writes the same deltas to the file it already writes |
+| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                                                           | their transcript files get a message only when it is finished                                                                                                                                                          |
 
 Measured 2026-12-17 with a fake model streaming ~3.7k characters over ~15 s: the Claude Code TUI painted text 0.42 s after
 Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted about every 0.1 s; both transcript files got
@@ -72,36 +72,42 @@ need a working Kiro TUI to fixture, which is out of scope.
 
 Only a protocol that was **measured to stream** is ever offered. A harness declares that as data (`HarnessFacts.protocol`: kind, `streams`, `typedRoute`, one evidence line); `resolveChannel` (`packages/plugins/runtimes/contract/channel.ts`) is the one place that decides:
 
-| Asked      | The harness's protocol             | Live replies | Runs on                                             |
-| ---------- | ---------------------------------- | ------------ | --------------------------------------------------- |
-| `typed`    | has a normal route                 | any          | typed                                               |
-| `default`  | streams, has a normal route        | on           | protocol                                            |
-| `default`  | streams, has a normal route        | off          | typed (nothing would stream)                        |
-| `protocol` | streams, has a normal route        | any          | protocol (an explicit ask beats the global switch)  |
-| any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked |
-| any        | the protocol is its **only** route | any          | protocol, never typed                               |
+| Asked      | The harness's protocol             | Live replies | Runs on                                                         |
+| ---------- | ---------------------------------- | ------------ | --------------------------------------------------------------- |
+| `typed`    | has a normal route                 | any          | typed                                                           |
+| `default`  | streams, has a normal route        | on           | protocol (typed when the harness says `defaultsTyped`: Copilot) |
+| `default`  | streams, has a normal route        | off          | typed (nothing would stream)                                    |
+| `protocol` | streams, has a normal route        | any          | protocol (an explicit ask beats the global switch)              |
+| any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked             |
+| any        | the protocol is its **only** route | any          | protocol, never typed                                           |
 
-| Harness                 | Protocol            | Streams (measured 2026-12-17)                                                                                                           | Control shown                                                    |
-| ----------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Codex                   | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms                                                                                            | Live (default) / Normal                                          |
-| Claude Code             | none                | n/a                                                                                                                                     | one line: shows live text from its screen, nothing to switch     |
-| Ferretry harness        | ACP, the only route | yes: 139 chunks over 14.7 s                                                                                                             | one line: replies always stream live                             |
-| dsh                     | ACP, the only route | **no**: one chunk, the whole reply at the end                                                                                           | one line: sends its reply when it is finished                    |
-| Antigravity             | ACP (`agy acp`)     | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply, **held back** until a ferret can sign in through the host login link | one line: has no live route in Ferretry yet, so it runs normally |
-| Kiro, OpenCode, Copilot | none declared yet   | not declared                                                                                                                            | one line: has no live route in Ferretry yet, so it runs normally |
+| Harness          | Protocol              | Streams (measured 2026-12-17)                                                                                                           | Control shown                                                    |
+| ---------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Codex            | app-server            | yes: 628 deltas over 16.6 s, first at 126 ms                                                                                            | Live (default) / Normal                                          |
+| Claude Code      | none                  | n/a                                                                                                                                     | one line: shows live text from its screen, nothing to switch     |
+| Ferretry harness | ACP, the only route   | yes: 139 chunks over 14.7 s                                                                                                             | one line: replies always stream live                             |
+| dsh              | ACP, the only route   | **no**: one chunk, the whole reply at the end                                                                                           | one line: sends its reply when it is finished                    |
+| Antigravity      | ACP (`agy acp`)       | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply, **held back** until a ferret can sign in through the host login link | one line: has no live route in Ferretry yet, so it runs normally |
+| Copilot          | ACP (`copilot --acp`) | yes: 575 chunks over 14.8 s, first at 0.06 s, GitHub Copilot CLI 1.0.121 on a fake BYOK endpoint                                        | Live / Normal (default): Normal until a person picks Live        |
+| Kiro, OpenCode   | none declared yet     | not declared                                                                                                                            | one line: has no live route in Ferretry yet, so it runs normally |
 
 A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 
-**Declared GAP:** the resolver and the control are built; no launch reads the resolved channel yet (the Codex app-server route and the ACP runner choice are later changes), and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
+**Copilot** is the first harness whose launch reads it, and **its default stays Normal (the pane)**: the ACP route's GitHub sign-in has never run live (only a fake bring-your-own-provider endpoint did), so Copilot declares `defaultsTyped` and only an explicit `channel: protocol` runs `copilot --acp`. On a `default` Copilot runtime, with Live replies on, a NEW ferret still runs the pane with argv byte-identical to before. A NEW ferret on a runtime whose channel is `protocol` is stamped with the ACP runner (`Harness.runnerFor`, asked once at creation; it reads only that runtime file's `channel` and Live replies, never the whole catalog) and runs `copilot --acp` over stdio with no pane — the same wrapper, private home, login environment and safety flags as the pane. A ferret keeps the runner its record names, so changing the channel later never moves one. Its transcript, usage and reply drafts come from the ACP runner; a pane ferret keeps reading `events.jsonl`. **The Replies control writes the key** for Copilot and for every harness that declares a protocol with a normal route (OpenCode included once it does): the write edits only the `channel` key and keeps the file's comments. A harness with no protocol, or whose protocol is its only route, still has no control and a write is refused. Not yet measured: a real GitHub sign-in over ACP.
+
+**Declared GAP (folder trust, owner rule A703, W1d gate):** `copilot --acp` showed **no folder-trust dialog**, so the ACP route effectively trusts the work folder and loads that folder's own instructions, hooks and agents (`.github/…`) with no prompt; after PR #3524 both routes trust it. Copilot is **not yet in the W1d gate table** (docs/harness-dialogs.md), so nothing proves a person agreed to that trust. This is why the ACP route is opt-in and not the default.
+
+**Declared GAP:** the resolver and the control are built; Copilot's launch reads the resolved channel, but the Codex app-server route, Antigravity and Kiro (which still read their `acp` switch) do not yet, and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
 
 ## The wire
 
 `GET /v1/events?sessionId=<id>&draft=1` adds `draft` frames to a session's own stream
 (`SessionReplyDraftSchema`, `packages/core/ferrets/contract/view/session-live.ts`):
 
-- `{ kind: 'draft', draft: { sessionId, id, at, from, text } }` — from character `from` on, the draft is `text`. The
+- `{ kind: 'draft', draft: { sessionId, id, turn?, at, from, text } }` — from character `from` on, the draft is `text`. The
   first frame a socket gets for an `id` has `from: 0`. A reader applies it with `applyDraftPiece`; a piece past what it
-  holds means it missed one, and it waits for the next `from: 0`.
+  holds means it missed one, and it waits for the next `from: 0`. `turn` (optional) names the turn the block belongs to: every
+  block of one turn shares it and a new turn has a new one (Claude Code and Codex send it; a harness that cannot tell omits it).
 - `{ kind: 'draft', draft: { sessionId, id, at, end: true } }` — that draft is over.
 
 A draft frame is not a journal event: nothing is stored and nothing replays. At most one burst of frames per 150 ms per
@@ -135,7 +141,19 @@ message after the turn's last user message (or a send of theirs still landing) t
 held the draft, that no other draft covered, and whose text, reduced to lowercase letters and digits, starts with the draft's
 first 60 such characters (a draft with fewer than 60 is covered only by a message that reduces to exactly the same text). The draft
 goes in the same render the real message appears, so there is no duplicate, no
-flicker and nothing lost. A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
+flicker and nothing lost.
+
+**A held spoken turn and a draft.** A spoken send the harness holds (native inline, native file, revive, or Ferretry's own
+queue) trails the conversation until the harness takes it up. Only a draft of a turn AFTER the one the send was held in proves that, and only for a send still
+travelling (sending or queued): the next block of the SAME turn, and a draft after a settled (cancelled or timed-out) note, take
+nothing up. The chat remembers the turn a send was held in when it first sees the send pending, and only when it has seen a
+draft of the current turn (no later user message since). When it has not (a turn that opens with a tool and has written no text
+yet, or a reload in the middle of a turn) that turn is UNKNOWN and no draft takes the send up: it trails until delivery evidence
+or the echo. The same holds when the person's own direct message (one the harness does not hold) is still travelling and not yet echoed:
+it already opens a new turn the chat cannot see, so a send held after it has an UNKNOWN held-in turn too. "Has a user message arrived since" is judged on the rows as DRAWN (the person's own delivered send wears its echo as `send:<id>`), because the remembered draft's row ids are drawn ids. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
+once, kept in draw memory and persisted on this device until the echo lands.
+
+A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
 next user message appears.
 
 ## Voice

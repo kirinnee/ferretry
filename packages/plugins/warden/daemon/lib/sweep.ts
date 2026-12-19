@@ -1,3 +1,4 @@
+import { recordWardenAction, wardenActionKey } from './record-action.ts';
 /**
  * The warden sweep runtime — the thing that actually PRODUCES reports.
  *
@@ -87,7 +88,6 @@ import type {
 import {
   displaySystemCallsign,
   nextWardenInvestigatorSequence,
-  wardenActionActor,
   wardenInvestigatorName,
   wardenInvestigatorSequence,
 } from './protocol.ts';
@@ -132,14 +132,7 @@ import {
   wardenConfigWarnings,
   wardenDetectOptions,
 } from './config.ts';
-import {
-  recordWardenAsk,
-  recordWardenJevCheck,
-  recordWardenOutcome,
-  wardenAskActor,
-  wardenHistory,
-  withDailyRollup,
-} from './daily.ts';
+import { recordWardenAsk, recordWardenJevCheck, wardenAskActor, wardenHistory, withDailyRollup } from './daily.ts';
 import type { WardenAnomaly, WardenDetectResult } from './detect.ts';
 import type { WardenReadScope } from './ferret-view.ts';
 import { detectAnomalies, fingerprintAnomalies, isWardenScannableStatus } from './detect.ts';
@@ -258,7 +251,7 @@ import {
 } from './inbox-stuck.ts';
 import type { StuckInboxNotice } from './inbox-stuck-list.ts';
 import type { WardenReviveService } from './revive-service.ts';
-import { resolveReviveWatch, watchRevive } from './revive-watch.ts';
+import { resolveReviveWatch } from './revive-watch.ts';
 import {
   jevHandoffKey,
   parseWardenRuntimeState,
@@ -2363,13 +2356,18 @@ export class WardenSweepService {
       if (result.actions.length === 0) return { state, moved: result.moved, resumed: result.resumed };
       // A budget stop may have moved a ferret, and written its action, while this sweep ran: fold in every action the
       // store holds from since the sweep began that this sweep has not seen, so this write never drops one.
-      let next = this.withForeignActions(state, parseWardenRuntimeState(await this.ports.state.read()), nowMs);
-      for (const action of result.actions) next = this.recordAction(next, action);
+      const stored = parseWardenRuntimeState(await this.ports.state.read());
+      const durable = new Set((stored.actions ?? []).map(wardenActionKey));
+      let next = this.withForeignActions(state, stored, nowMs);
+      // Keep the durable identity set for the whole batch, even when replay evicts a row from bounded history.
+      for (const action of result.actions)
+        if (!durable.has(wardenActionKey(action))) next = this.recordAction(next, action);
       await this.ports.state.write(next);
       return { state: next, moved: result.moved, resumed: result.resumed };
     } catch (error) {
       this.ports.journal.record('fleet.warden_auto_move_failed', { message: failureMessage(error) });
-      return { state, moved: new Set(), resumed: new Set() };
+      const latest = parseWardenRuntimeState(await this.ports.state.read());
+      return { state: this.withForeignActions(state, latest, nowMs), moved: new Set(), resumed: new Set() };
     }
   }
 
@@ -2428,26 +2426,7 @@ export class WardenSweepService {
    * investigator it was.
    */
   private recordAction(state: WardenRuntimeState, action: WardenAction): WardenRuntimeState {
-    const record =
-      action.reportPath === undefined
-        ? undefined
-        : state.investigations?.find(entry => entry.reportPath === action.reportPath);
-    const investigator = action.investigator ?? record?.wardenName;
-    // An investigation's act says what Jev did first, so the list never shows an LLM verdict without it.
-    const jev = action.jev ?? record?.jev;
-    const stamped: WardenAction = {
-      ...action,
-      actor: action.actor ?? wardenActionActor(action),
-      ...(investigator === undefined ? {} : { investigator }),
-      ...(jev === undefined ? {} : { jev }),
-    };
-    return watchRevive(
-      recordWardenOutcome(
-        { ...state, actions: [stamped, ...(state.actions ?? [])].slice(0, WARDEN_HISTORY_LIMIT) },
-        stamped,
-      ),
-      stamped,
-    );
+    return recordWardenAction(state, action);
   }
 
   /**

@@ -72,6 +72,12 @@ export class IdentityBrowsers implements BrowserSubsystem {
 
   constructor(private readonly options: IdentityBrowsersOptions) {}
 
+  /** A profile is machine-local and shared across ferrets; only the named ferret's own page resolves. */
+  async profileOf(sessionId: string, key: string): Promise<string | undefined> {
+    const identity = this.holder(sessionId, key);
+    return identity === undefined ? undefined : await this.serviceOf(identity).profileOf(sessionId, key);
+  }
+
   async status(sessionId: string, viewer?: ViewerRef): Promise<BrowserStatus> {
     const home = this.homeOf(sessionId, viewer);
     const main = tagged(home, await this.serviceOf(home).status(sessionId, this.viewerIn(home, viewer)));
