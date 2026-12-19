@@ -378,7 +378,7 @@ describe('Settings forms: one save model, said out loud', () => {
         expect(
           await status.evaluate(node => node.closest('[data-setting-row]')?.getAttribute('data-setting-row') ?? ''),
           'it sits in the row of the switch that failed',
-        ).toBe('Unlock with a passkey on opening');
+        ).toBe('Ask again for each change');
         expect(
           await status.evaluate(node => node.closest('[data-setting-group]')?.getAttribute('data-setting-group')),
           'inside the Prompts group, not below the Limits',
