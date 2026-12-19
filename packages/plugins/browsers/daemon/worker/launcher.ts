@@ -5,7 +5,11 @@ import {
   type BrowserProxyStatus,
   DEFAULT_BROWSER_IDENTITY,
   isRemoteBrowserMachine,
+  REMOTE_BROWSER_LAUNCH_VERSION,
+  type RemoteBrowserLaunch,
 } from '../../contract/index.ts';
+import type { RemoteOpen } from '@ferretry/plugin-remotes/contract';
+import { remoteChild } from './remote.ts';
 import type { ResolvedBrowserPorts } from '../proxy/wire/ports.ts';
 import {
   type StealthLaunch,
@@ -64,6 +68,8 @@ export interface SessionBrowserModeOptions {
   readonly machine?: (identity: string) => string | undefined;
   /** Whether a named worker is linked right now. Absent: no worker is known to this daemon yet, so every name is `unknown`. */
   readonly machineState?: (machine: string) => MachineState;
+  /** Starts the remote browser program on a linked worker (`launch` is its one JSON text). Absent: no worker can be reached. */
+  readonly remote?: (machine: string, launch: string) => Promise<RemoteOpen>;
   /**
    * Why the worker cannot start on this host (no worker beside the daemon, no Node for a source checkout), checked
    * BEFORE the profile is leased like today's `worker.kind === 'missing'`; `undefined` when it can.
@@ -124,7 +130,7 @@ export type MachineState = 'online' | 'offline' | 'unknown';
 /**
  * Why an identity cannot launch where its profile lives, or `undefined` when it is here. A profile lives on exactly one
  * machine and a launch never quietly falls back to this one: that would make a second copy of the profile. The sentence
- * always names the machine, and a machine that IS online still refuses until the remote browser is built (piece 30).
+ * always names the machine; an online one has no refusal: the launch goes to it (`launchRemote`).
  */
 export function machineRefusal(identity: string, machine: string | undefined, state: MachineState): string | undefined {
   if (!isRemoteBrowserMachine(machine)) return undefined;
@@ -133,7 +139,19 @@ export function machineRefusal(identity: string, machine: string | undefined, st
     return `${where}, which this daemon does not know. Link that worker, or set machine: local in browsers.yaml to use it here.`;
   if (state === 'offline')
     return `${where}, which is offline. Bring it back online, or set machine: local in browsers.yaml to use it here.`;
-  return `${where}, which is online, but remote browsers are not built yet.`;
+  return undefined;
+}
+
+/**
+ * Why an identity's sign-in WINDOW cannot open here: the launch's own refusal, and for a worker that is online too, because that
+ * window opens the profile on this machine and the profile is not here.
+ */
+export function signInRefusal(identity: string, machine: string | undefined, state: MachineState): string | undefined {
+  if (!isRemoteBrowserMachine(machine)) return undefined;
+  return (
+    machineRefusal(identity, machine, state) ??
+    `The ${identity} browser identity lives on the machine "${machine}", so its sign-in window cannot open here. Signing in on another machine is not built yet.`
+  );
 }
 
 /** The sentence a pipe-transport launch is refused with, before anything is leased or spawned. */
@@ -172,12 +190,7 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
   ): Promise<BrowserAutomation> {
     // Where the profile lives comes first: a remote identity needs nothing from this machine, and is never launched on it.
     const machine = this.modes.machine?.(identity);
-    const elsewhere = machineRefusal(
-      identity,
-      machine,
-      isRemoteBrowserMachine(machine) ? (this.modes.machineState?.(machine) ?? 'unknown') : 'unknown',
-    );
-    if (elsewhere !== undefined) throw new BrowserControlError('launch_failed', elsewhere);
+    if (isRemoteBrowserMachine(machine)) return await this.launchRemote(machine, identity, viewport);
     // Both preconditions are checked BEFORE the profile is leased: a machine with no worker or no browser has
     // nothing to clean up, and the refusal is the one plain sentence that names the fix.
     const noWorker = this.modes.workerRefusal?.();
@@ -324,6 +337,68 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
     }
   }
 
+  /**
+   * The identity's browser on the worker machine that holds its profile. The daemon decides everything it decides for a local
+   * launch (mode, proxy and its sign-in, stealth) and the worker's own program carries it out: Chrome, its DevTools port and the
+   * proxy sign-in relay all stay on that machine. A machine that is not linked refuses with a sentence; nothing falls back to
+   * this one, because that would make a second copy of the profile.
+   */
+  private async launchRemote(
+    machine: string,
+    identity: string,
+    viewport: { readonly width: number; readonly height: number },
+  ): Promise<BrowserAutomation> {
+    const state = this.modes.machineState?.(machine) ?? 'unknown';
+    const refusal = machineRefusal(identity, machine, state);
+    if (refusal !== undefined) throw new BrowserControlError('launch_failed', refusal);
+    const remote = this.modes.remote;
+    if (remote === undefined)
+      throw new BrowserControlError('launch_failed', machineRefusal(identity, machine, 'unknown') ?? '');
+    const proxy = await this.modes.proxy?.(identity);
+    const stealth = await this.modes.stealth?.(proxy, identity).catch(() => undefined);
+    const launch: RemoteBrowserLaunch = {
+      v: REMOTE_BROWSER_LAUNCH_VERSION,
+      identity,
+      viewport: { width: viewport.width, height: viewport.height },
+      // A stealth identity is always a real window, as it is here.
+      mode: stealth === undefined ? await this.mode() : 'window',
+      engine: (this.modes.engine?.(identity) ?? chromiumEngine).id,
+      ...(stealth === undefined ? {} : { stealth }),
+      ...(identity === DEFAULT_BROWSER_IDENTITY ? {} : { pagePrefix: `${identity}-` }),
+      ...(proxy === undefined
+        ? {}
+        : {
+            proxy: {
+              url: proxy.setting.url,
+              bypass: [...proxy.setting.bypass],
+              ...(proxy.credentials === undefined ? {} : { credentials: proxy.credentials }),
+            },
+          }),
+    };
+    const opened = await remote(machine, JSON.stringify(launch));
+    if (!opened.ok) throw new BrowserControlError('launch_failed', opened.sentence);
+    let worker: BrowserWorkerClient;
+    try {
+      worker = await this.connectWorker({
+        start: () => remoteChild(opened.process),
+        clock: this.ports.clock,
+        endpoint: 'remote',
+        readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
+        lostSentence: `The machine "${machine}" went offline, so its browser ended.`,
+      });
+    } catch (error) {
+      opened.process.close();
+      throw error;
+    }
+    return new RemoteBrowser(
+      machine,
+      worker,
+      this.ports.clock,
+      this.modes.shutdownTimeoutMs,
+      proxy === undefined ? undefined : browserProxyStatus(proxy.setting),
+    );
+  }
+
   /** The Browser mode to launch in. A setting that cannot be read is the default, never a refusal: the
    *  agent browser must still start on a machine whose configuration is momentarily unreadable. */
   private async mode(): Promise<BrowserMode> {
@@ -358,8 +433,9 @@ class LeasedBrowser implements BrowserAutomation {
   private teardown?: Promise<void>;
   constructor(
     private readonly worker: BrowserWorkerClient,
-    private readonly chrome: ChromeChild,
-    private readonly lease: Awaited<ReturnType<BrowserProfilePort['acquire']>>,
+    /** Absent for a remote browser: Chrome and the profile lease are the worker machine's. */
+    private readonly chrome: ChromeChild | undefined,
+    private readonly lease: Awaited<ReturnType<BrowserProfilePort['acquire']>> | undefined,
     private readonly clock: Clock,
     private readonly shutdownTimeoutMs: number = CHROME_SHUTDOWN_TIMEOUT_MS,
     private readonly relay?: ProxySignInRelay,
@@ -373,12 +449,13 @@ class LeasedBrowser implements BrowserAutomation {
     // reattached to. So both mean the same teardown, and the one that
     // survived is what teardown exists to kill. The browser service then launches a fresh pair on the
     // next need: a worker crash is a browser restart, never a reattach.
-    this.unexpectedExit = Promise.race([worker.unexpectedExit, chrome.exited.then(code => code ?? -1)]).then(
-      async code => {
-        await this.stop();
-        return code;
-      },
-    );
+    this.unexpectedExit = Promise.race([
+      worker.unexpectedExit,
+      ...(chrome === undefined ? [] : [chrome.exited.then(code => code ?? -1)]),
+    ]).then(async code => {
+      await this.stop();
+      return code;
+    });
   }
   navigate: BrowserAutomation['navigate'] = (pageId, url) => this.worker.navigate(pageId, url);
   onPageClosed = (listener: (pageId: string) => void): void => this.worker.onPageClosed(listener);
@@ -449,7 +526,8 @@ class LeasedBrowser implements BrowserAutomation {
     const workerGone = await this.worker.close().then(succeeded, failed);
     // Chrome is reaped HERE, by the daemon that spawned it, either way — a worker that would not die, or one that
     // died first, is no reason to leave a browser up (and the worker's process group is not signalled: GAP).
-    const chromeGone = await reapChrome(this.clock, this.chrome, 'SIGTERM', this.shutdownTimeoutMs);
+    const chromeGone =
+      this.chrome === undefined || (await reapChrome(this.clock, this.chrome, 'SIGTERM', this.shutdownTimeoutMs));
     await this.relay?.close().catch(() => undefined);
     // An X server of its own lives exactly as long as its Chrome: nothing is drawing on it once Chrome is confirmed gone.
     if (chromeGone) await this.display?.close().catch(() => undefined);
@@ -461,8 +539,34 @@ class LeasedBrowser implements BrowserAutomation {
     // including this same session restarting, and no retry ever clears it. A later daemon re-derives
     // the verdict from the pids the record names and reclaims only once they are confirmed gone — a
     // Chrome that survived is refused across a restart too, which is the point rather than a defect.
-    if (workerGone && chromeGone) await this.lease.release().catch(() => undefined);
+    if (workerGone && chromeGone) await this.lease?.release().catch(() => undefined);
   }
+}
+
+/**
+ * A browser on a worker machine. The driving is the same; what a person's machine cannot do for it is refused in a sentence.
+ * Files a page downloads, PDFs it prints and files it is handed live on the worker's disk, not here, and carrying them over the
+ * link is not built, so these three say so rather than reach for a path that is not on this machine.
+ */
+class RemoteBrowser extends LeasedBrowser {
+  constructor(
+    private readonly machine: string,
+    worker: BrowserWorkerClient,
+    clock: Clock,
+    shutdownTimeoutMs: number | undefined,
+    proxy: BrowserProxyStatus | undefined,
+  ) {
+    super(worker, undefined, undefined, clock, shutdownTimeoutMs, undefined, proxy);
+  }
+  private files(): never {
+    throw new BrowserControlError(
+      'bad_request',
+      `This browser runs on the machine "${this.machine}". Downloads, PDFs and uploads are not carried over the link yet.`,
+    );
+  }
+  override upload: BrowserAutomation['upload'] = async () => this.files();
+  override download: BrowserAutomation['download'] = async () => this.files();
+  override pdf: BrowserAutomation['pdf'] = async () => this.files();
 }
 
 /**

@@ -66,7 +66,7 @@ import { loopbackFirewallDoctor } from './proxy/firewall/doctor.ts';
 import { BrowserProfileStore } from './worker/control/adapters/profile-store.ts';
 import { stealthLaunchFor } from './worker/control/policy.ts';
 import type { StartWorker } from './worker/client.ts';
-import { machineRefusal, NodeSessionBrowserLauncher, type MachineState } from './worker/launcher.ts';
+import { NodeSessionBrowserLauncher, signInRefusal, type MachineState } from './worker/launcher.ts';
 import { engineFor } from './worker/engine.ts';
 import { workerCommand } from './worker/program.ts';
 
@@ -167,8 +167,13 @@ export function buildBrowsers(
     await readProxySecrets(setting, kernelProxyReader(kernel.secrets), PROXY_SECRET_NAMES);
   // Where an identity's profile lives, and what is known of that machine: one read for the agent launch AND the sign-in window.
   const machineOf = (identity: string): string | undefined => config()?.identities?.[identity]?.machine;
-  // GAP (piece 30): the remotes registry is not reachable from this plugin yet, so every named machine is unknown.
-  const machineState = (_machine: string): MachineState => 'unknown';
+  // Remotes (optional): the worker machines linked right now. Off or unbound, every named machine is unknown.
+  const machineState = (machine: string): MachineState => ctx.uses.remotes.current()?.state(machine) ?? 'unknown';
+  const remote = async (machine: string, launch: string) =>
+    (await ctx.uses.remotes.current()?.open(machine, 'browser', launch)) ?? {
+      ok: false as const,
+      sentence: `The machine "${machine}" is not reachable: this daemon has no remote machines.`,
+    };
   const launcher =
     seams.launcher ??
     new NodeSessionBrowserLauncher(
@@ -189,6 +194,7 @@ export function buildBrowsers(
         },
         machine: machineOf,
         machineState,
+        remote,
         engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
         // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
         // opted out. Its zone and language come from where its proxy exits, and a direct launch keeps the machine's own.
@@ -349,7 +355,7 @@ export function buildBrowsers(
     // A remote identity's profile is never opened here: the same sentence a launch gives, before anything is closed or leased.
     machineRefusal: identity => {
       const machine = machineOf(identity);
-      return machineRefusal(identity, machine, machine === undefined ? 'unknown' : machineState(machine));
+      return signInRefusal(identity, machine, machine === undefined ? 'unknown' : machineState(machine));
     },
   });
 

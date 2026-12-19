@@ -308,3 +308,19 @@ browserFirewallFailure: warn # warn (default) | refuse
 
 With `refuse`, a browser start on a fixed port is declined, with one sentence naming the remedy, while your own
 user shows `failed`. A browser that is already running is not stopped. `unverified`, `missing` and `stale` only warn.
+
+## An identity on a worker machine
+
+`identities.<key>.machine: <worker name>` ([remotes.md](remotes.md)) puts that identity's profile and its Chrome on a worker machine. A
+profile lives on **exactly one** machine, and moving it is an explicit act: a launch for a machine that is not linked refuses with a
+sentence and **never falls back to this one** (that would make a second copy of the profile).
+
+- **The daemon decides, the worker machine carries out.** Mode, proxy (and its sign-in), stealth and the page-id prefix are decided here
+  from the same reads as a local launch and sent as one `launch` document (`RemoteBrowserLaunchSchema`). Chrome, its DevTools port and
+  the proxy sign-in relay all stay on the far machine; the DevTools port is never exposed over the link or the network.
+- **The proxy's sign-in does cross the link**, inside the end-to-end encrypted session to a worker the owner registered, in that one
+  document, and is not stored there: the relay that answers the proxy's challenge runs on the worker so Chrome never holds it.
+- **What is not carried yet:** downloads, PDFs and uploads (their files are on the worker's disk) refuse in a sentence naming the machine,
+  and the sign-in window does not open for a remote identity.
+- **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the
+  next launch refuses naming the machine.

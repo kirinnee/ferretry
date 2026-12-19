@@ -3,6 +3,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { LINK_CLOSES, RemotesAnswerSchema } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { acceptLink } from './lib/accept.ts';
+import { RemoteChannels } from './lib/channels.ts';
 import { WorkerRegistry } from './lib/registry.ts';
 
 /**
@@ -15,7 +16,9 @@ import { WorkerRegistry } from './lib/registry.ts';
 export default implementDaemon(manifest, {
   build({ kernel }) {
     const registry = new WorkerRegistry();
+    const remotes = new RemoteChannels(registry, kernel.clock, kernel.log.child('remotes'));
     return {
+      provides: { remotes },
       routes: {
         'GET /v1/remotes': async () => jsonResponse(RemotesAnswerSchema.parse({ workers: registry.list() })),
       },

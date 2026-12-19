@@ -50,6 +50,25 @@ drops a binary frame it is backed up on, so the link takes no more while more th
 says `onWritable` when there is room. The registry hands each new worker's `bytes` to its listeners synchronously, before the link
 reads another frame, so a listener sees the worker's first bytes.
 
+## Channels: what runs over a link
+
+A **channel** is one process the daemon asked a worker machine to run, carried as two streams of text, so the daemon drives it the way
+it drives a child it started itself. Today the one kind is `browser` (a remote identity's browser: [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine)).
+The bytes after the welcome are **length-prefixed JSON frames** the plugin owns (`contract/channel.ts`, `contract/frame-link.ts`), not
+the kernel's framed transport: a plugin does not import the kernel's engine.
+
+- Daemon → worker: `open` (channel number, kind, one `launch` text of at most 16 KiB), `data` (a chunk of at most 32 KiB), `close`.
+- Worker → daemon: `opened`, `refused` (one sentence), `data`, `ended` (exit code and, when there is one, why).
+- **Nothing the daemon can name runs a command.** An `open` names a kind the worker offered in its hello; the worker's own program
+  for that kind decides what to run. No path, command or environment is on the wire.
+- **Bounded at the edge.** A frame over 193 KiB, an empty or unreadable one, or a frame of the wrong direction ends the link with a
+  sentence (the worker's session is ended too); a reader that stops reading ends it at 8 MiB of unsent bytes; a worker carries at most 8
+  channels; an `open` not answered in 10 s is a refusal.
+- **A machine is named by what its worker calls itself**, which is display text, not an identity. Two live links with one name are
+  refused ("Two workers call themselves …"), never guessed between. The other plugins reach the machines through the `remotes` port
+  (`state` and `open`), which is optional for them: with Remotes off, every named machine is unknown.
+- **A drop ends every channel**, each with a sentence naming the machine ("The link to … ended: …"). Nothing is reopened or run elsewhere.
+
 ## The worker program: registering
 
 `fyw register <link>` (`packages/plugins/remotes/agent`, compiled per target beside `fyd`; its name is the `bin` key of the
@@ -147,7 +166,7 @@ emulator (a size-capped file the daemon sent, written to a private temporary fil
   the hello also offered, and is listed by `GET /v1/remotes`.
 - **Where the tools are:** `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) when set, otherwise `adb` and `emulator` on PATH.
 
-Not yet: nothing asks the driver to do anything, because nothing runs over the bus yet (see the gaps). The phone-screen surface that
+Not yet: nothing asks the Android driver to do anything (see the gaps). The phone-screen surface that
 calls it, and the VM runbook, are their own pieces. **Not exercised against a real adb**: the unit tests use a fake that records argv;
 a check on the EC2 Android VM is still to do.
 
@@ -161,8 +180,8 @@ a check on the EC2 Android VM is still to do.
   release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
-- **Nothing runs over the bus yet.** The registry exposes the bytes; `fyw run` ignores binary frames. The engine, grants and methods for a worker are
-  the pieces that need them (FT-4).
+- **`fyw run` ignores the channel frames yet.** The daemon half carries them and is proved against a scripted far end over a real session;
+  the worker's browser driver (it answers an `open` and runs Chrome beside it) is the next piece, so a `browser` offer is not yet honoured.
 - **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
   flapping worker would flood the bounded log.
 - **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`

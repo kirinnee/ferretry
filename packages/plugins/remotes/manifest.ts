@@ -1,6 +1,6 @@
 import { definePlugin, route, socket } from '@ferretry/kernel/manifest';
 import { DevicesChanged } from '@ferretry/plugin-access/contract';
-import { USE_FLEET } from './contract/index.ts';
+import { RemotesPort, USE_FLEET } from './contract/index.ts';
 
 /**
  * Remotes: the machines that DIAL IN to this one. A worker is a paired record of its own kind (`platform: 'worker'`,
@@ -45,6 +45,9 @@ export default definePlugin({
       }),
     ],
   },
+
+  // Who else may reach a worker machine: a plugin that runs something on one (a remote browser) asks this port, never the link.
+  provides: { remotes: RemotesPort },
 
   data: { subscribes: [DevicesChanged] },
 });
