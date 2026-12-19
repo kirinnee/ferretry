@@ -1,9 +1,16 @@
 import type { CallStanding, ConfigWriteJudgement } from '@ferretry/kernel/contract';
 import { actCovers, proofClaimed } from '../../../contract/claimed-standings.ts';
-import { CAPABILITIES, isFerretCall } from '../../../contract/index.ts';
+import { CAPABILITIES, isFerretCall, STEP_UP_ACTS } from '../../../contract/index.ts';
 
 /** The file whose own capability is `warden`; every other config file is the fleet's (today's `configFileCapability`). */
 const WARDEN_FILE = 'warden.yaml';
+
+/**
+ * The one file whose lines are a lasting choice made in the owner's name ("Use automatically"): an added or changed
+ * default takes effect only with a fresh passkey proof, from every caller (owner ruling 2026-12-17). The machine's admin
+ * token holds no passkey, so at the machine such a line is written HELD and confirmed from the app. Removing one asks nothing.
+ */
+export const ACCOUNT_DEFAULTS_FILE = 'accounts.yaml';
 
 /**
  * The proofs a loosening already spent, keyed by the standing AND its claim function: a second loosening on the same
@@ -39,7 +46,12 @@ export function claimLooseningProof(standing: CallStanding): boolean {
   if (actCovers(standing.claimFreshStepUp)) return true;
   if (spent.has(standing) || (standing.claimFreshStepUp !== undefined && spent.has(standing.claimFreshStepUp)))
     return false;
-  if (!proofClaimed(standing.claimFreshStepUp) && standing.claimFreshStepUp?.() !== true) return false;
+  // The proof is claimed by the act it is STAMPED with: `POST /v1/config/confirm` refuses naming `loosen-config`, so the
+  // app proves that act and an act-less claim would never take it (Access takes a stamped proof only for the act it
+  // names). An UNSTAMPED proof (the unlock's) still loosens a write directly, as before; a proof stamped for any other
+  // act (`register-worker`, …) is taken by neither.
+  const claim = standing.claimFreshStepUp;
+  if (!proofClaimed(claim) && claim?.(STEP_UP_ACTS.loosenConfig) !== true && claim?.() !== true) return false;
   spent.add(standing);
   if (standing.claimFreshStepUp !== undefined) spent.add(standing.claimFreshStepUp);
   return true;
@@ -64,6 +76,9 @@ export function judgeOwnerSecretAdd(input: ConfigWriteJudgement): 'apply' | 'hol
 }
 
 export function judgeLooseningWrite(input: ConfigWriteJudgement): 'apply' | 'hold' {
+  // An added or changed account default takes effect only on its own `approve-account-default` proof, claimed by the route
+  // before it writes (`claimEveryCallerProof`), whoever asks: the machine's admin token claims nothing, so it holds.
+  if (input.path === ACCOUNT_DEFAULTS_FILE && !proofClaimed(input.standing?.claimFreshStepUp)) return 'hold';
   return judgeConfirmingCaller(input, input.secretAdd === true);
 }
 

@@ -15,7 +15,7 @@ import {
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
 } from '../../../contract/index.ts';
-import { claimLooseningProof } from './config-judge.ts';
+import { ACCOUNT_DEFAULTS_FILE, claimLooseningProof } from './config-judge.ts';
 
 /** The file whose own capability is `warden`; browser edits additionally ask Browser configure below. */
 const WARDEN_FILE = 'warden.yaml';
@@ -112,6 +112,17 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
         grantRefusalCode(fleet.refusal),
       ),
     );
+  if (path === ACCOUNT_DEFAULTS_FILE && !governance.governed) {
+    // The host admin has no passkey to prove: it may write the file (a line it adds waits), never put a default into effect.
+    if (act === 'write') return { allowed: true, mayLoosen: false };
+    return refuse(
+      errorResponse(
+        403,
+        `a default account takes effect only with a passkey: confirm ${path} from the app on a paired device, not from this machine`,
+        'forbidden',
+      ),
+    );
+  }
   if (act === 'write')
     return governance.governed
       ? { allowed: true, mayLoosen: false, claimLoosening: () => claimLooseningProof(standing) }

@@ -29,6 +29,8 @@ export const AUDIT = {
   pushChanged: auditKind('push.changed'),
   securityChanged: auditKind('security.changed'),
   stepUpSucceeded: auditKind('step-up.succeeded'),
+  workerRegistered: auditKind('worker.registered'),
+  workerRevoked: auditKind('worker.revoked'),
 } as const;
 
 /** A read changes nothing, so it is not kept in the audit log (today's rule tables keep no read). */

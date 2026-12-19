@@ -101,7 +101,12 @@ export class FakeStepUpWitness implements StepUpWitness {
 
   held(subject: StepUpSubject): boolean {
     const settings = this.options.settings?.();
-    if (settings !== undefined && !asksStepUpPerAction(settings) && this.#unlocked(subject.deviceId)) return true;
+    if (
+      settings !== undefined &&
+      !asksStepUpPerAction(settings) &&
+      (!settings.unlockOnOpen || this.#unlocked(subject.deviceId))
+    )
+      return true;
     return this.#windowHeld(subject);
   }
 
@@ -138,6 +143,8 @@ export class FakeStepUpWitness implements StepUpWitness {
       return false;
     if (notAfterMs !== undefined && (proof === undefined || proof.provedAtMs > notAfterMs)) return false;
     if (act !== undefined && proof?.act !== act) return false;
+    // Like the real registry: an act-less claim takes only an UNSTAMPED proof, never one given for a named act.
+    if (act === undefined && proof?.act !== undefined) return false;
     this.#fresh.delete(key(subject));
     return true;
   }) as StepUpWitness['claimFresh'];
