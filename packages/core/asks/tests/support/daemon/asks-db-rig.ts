@@ -85,7 +85,12 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
       // The scope keeps the real Vault's 64 KiB rule on a synchronous text, and masks what `secrets` holds now.
       redaction: vaultLikeRedaction(secrets),
       lineage,
-      clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
+      clock: {
+        now,
+        nowMs: () => clock.nowMs(),
+        after: (ms, fn) => clock.after(milliseconds(ms), fn),
+        yieldToLoop: () => clock.sleep(milliseconds(0)),
+      },
       publish: {
         answered: payload => void published.answered.push(payload),
         changed: payload => void published.changed.push(payload),
