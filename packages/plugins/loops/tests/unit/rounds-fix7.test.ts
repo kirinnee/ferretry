@@ -18,7 +18,11 @@ const say = async (
 ) => {
   const svc = new RoundsService({
     store: r.rounds,
-    authority: new RoundAuthority({ roleOf: r.rounds.roleOf.bind(r.rounds), parentOf: async () => 'fy-lead' }),
+    authority: new RoundAuthority({
+      roleOf: r.rounds.roleOf.bind(r.rounds),
+      parentOf: async () => 'fy-lead',
+      issueOf: async () => undefined,
+    }),
   });
   try {
     await svc.submitVerdict({ kind: 'ferret', ferret: reviewer }, requestId, 'F12', {

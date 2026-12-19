@@ -244,7 +244,7 @@ export async function openHarness(
       if (queued.ok) ports.delivered?.(ferret);
       return queued;
     },
-    interrupt: async (): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
+    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -257,7 +257,17 @@ export async function openHarness(
       const whenIdle = record?.mode === 'interactive' && stop.safeWhenIdle;
       try {
         // As `deliver`: the runner acts on this pane for its one keystroke, so it is NOT wrapped in a second act here.
-        return ok(await stopTurn(handle, { key: stop.key, whenIdle }, ferret));
+        return ok(
+          await stopTurn(
+            handle,
+            {
+              key: stop.key,
+              whenIdle,
+              ...(options?.refuseOverPrompt === true ? { refuseOverPrompt: true as const } : {}),
+            },
+            ferret,
+          ),
+        );
       } catch (error) {
         const failure = runnerDeliveryFailure(error);
         if (failure?.kind === 'held') return err({ refused: failure.code });

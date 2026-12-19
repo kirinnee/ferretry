@@ -39,12 +39,11 @@ export interface RpcOverdue {
 
 export type RpcIdRefused = 'in-flight' | 'used';
 
-/** How long a request may wait for its reply unless the caller says otherwise. */
+/** How long a request may wait for its reply unless the caller says otherwise (the caller keeps the clock: see {@link CodexRpc.abandon}). */
 export const RPC_DEFAULT_TIMEOUT_MS = 30_000;
 
 interface InFlight {
   readonly method: string;
-  readonly deadline: number;
 }
 
 export class CodexRpc {
@@ -58,14 +57,9 @@ export class CodexRpc {
   }
 
   /** Ask with the next id. */
-  request(
-    method: string,
-    params: unknown,
-    now: number,
-    timeoutMs: number = RPC_DEFAULT_TIMEOUT_MS,
-  ): CodexRequestMessage {
+  request(method: string, params: unknown): CodexRequestMessage {
     const id = Math.max(this.#next, this.#highWater + 1);
-    return this.#open(id, method, params, now, timeoutMs);
+    return this.#open(id, method, params);
   }
 
   /**
@@ -76,20 +70,18 @@ export class CodexRpc {
     id: number,
     method: string,
     params: unknown,
-    now: number,
-    timeoutMs: number = RPC_DEFAULT_TIMEOUT_MS,
   ):
     | { readonly ok: true; readonly message: CodexRequestMessage }
     | { readonly ok: false; readonly reason: RpcIdRefused } {
     if (this.#inFlight.has(id)) return { ok: false, reason: 'in-flight' };
     if (id <= this.#highWater) return { ok: false, reason: 'used' };
-    return { ok: true, message: this.#open(id, method, params, now, timeoutMs) };
+    return { ok: true, message: this.#open(id, method, params) };
   }
 
-  #open(id: number, method: string, params: unknown, now: number, timeoutMs: number): CodexRequestMessage {
+  #open(id: number, method: string, params: unknown): CodexRequestMessage {
     this.#highWater = id;
     this.#next = id + 1;
-    this.#inFlight.set(id, { method, deadline: now + timeoutMs });
+    this.#inFlight.set(id, { method });
     return params === undefined ? { id, method } : { id, method, params };
   }
 
@@ -115,16 +107,15 @@ export class CodexRpc {
   }
 
   /**
-   * Take every request whose deadline has passed out of flight and say which they were, so the caller fails THOSE
-   * requests and no others. Their replies, if they ever come, are `late`.
+   * Take ONE request out of flight because ITS OWN timer fired, and say what it was: the caller fails that request and no
+   * other. Its reply, if it ever comes, is `late`. `undefined` when it is no longer in flight (it was answered, or the
+   * connection failed it first).
    */
-  expire(now: number): RpcOverdue[] {
-    const overdue: RpcOverdue[] = [];
-    for (const [id, asked] of this.#inFlight) {
-      if (now >= asked.deadline) overdue.push({ id, method: asked.method });
-    }
-    for (const { id } of overdue) this.#inFlight.delete(id);
-    return overdue;
+  abandon(id: number): RpcOverdue | undefined {
+    const asked = this.#inFlight.get(id);
+    if (asked === undefined) return undefined;
+    this.#inFlight.delete(id);
+    return { id, method: asked.method };
   }
 
   /** The connection is gone: every request in flight fails, oldest first. Their replies, if any, are `late`. */

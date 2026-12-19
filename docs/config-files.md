@@ -418,6 +418,29 @@ waiting for you is not paid for every sweep.
 layers off, `llm` is `layers.llm` alone, and `jev` is both on (Jev in front of an investigation). An explicit
 `layers:` wins over it field by field, and the next write leaves `triage` out.
 
+### The decision API
+
+`decisionApi` in `warden.yaml` is the one hosted yes/no model the Warden shares with Work's watches. Like `jev`, it is a
+file key and not a setting: a settings save never writes it. **Which line turns on what:** `jev.key` names the key (and lets the
+triage guard spend it); `decisionApi.enabled: true` lets the decision port spend it. The port needs both, and the block has no
+key of its own, so naming the key alone never switches the port on and switching the port on alone never names the key.
+
+| Key                 | Default                                | Meaning                                                               |
+| ------------------- | -------------------------------------- | --------------------------------------------------------------------- |
+| `enabled`           | `false`                                | the port may spend the key `jev.key` names; off: no asks              |
+| `provider`          | `jev`                                  | the only provider today                                               |
+| `endpoint`          | `https://api.typesafe.ai/v1/systemone` | `https:` only, and the kernel sends only to a host the manifest names |
+| `model`             | `jev-latest`                           | what `decide` asks                                                    |
+| `cheapModel`        | none                                   | what `decideCheap` asks; unset: the cheap model gives no answer       |
+| `handoffConfidence` | `0.8`                                  | `decide` answers below this are handed on (no answer); 0.8 to 1       |
+| `timeoutMs`         | `3000`                                 | one ask, 500 to 10000                                                 |
+| `callsPerHour`      | `60`                                   | every caller together; over it, no answer                             |
+
+The decision port answers a verdict (`wake` or `quiet`) with its confidence, or **no answer** (`null`) when it is not
+switched on or `jev.key` is not named, the key is not held, the hour's allowance is spent, the call failed, the reply was unreadable or the
+confidence was below the handoff. A caller reads no answer as doubt: a watch wakes its lead. Switching it on, a new
+address or model, a lower handoff and more asks an hour are each held for the owner.
+
 **Jev is the first responder, and it answers yes/no questions.** Instead of picking one act from seven
 with one confidence — which spread its confidence so thin it was rarely sure of any — Jev walks a short
 **decision tree** (`packages/daemon/src/lib/warden/jev-tree.ts`). The daemon answers every **fact**
@@ -714,6 +737,17 @@ ended, gets that browser closed — the browser only, never the ferret, and the 
 of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLeftovers` (default **on**);
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
+
+**A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
+life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses
+Escape through Mailbox and types "You looked stuck. Resume, or retry the last step.", writing `interruptedAt` to its
+state first, so a restart never presses it twice. Five minutes after that with still no strong life sign (the first minute
+is the interrupt's own echo and does not count; a restarted daemon counts five minutes it watched itself) the ferret is
+stopped as the Warden, with the reason "no answer after a nudge and an interrupt", and its lead is told once (the owner
+gets a quiet notice when it has none). A strong life sign at any point ends the ladder. It never enters a ferret the owner
+stopped, one waiting on its owner or on a declared wait, an interactive one, or one with something of the owner's open (an
+input, a prompt, a dialog): there Escape would be typing into their screen. The stop is `mayActAlone.kill` (default **on**;
+turning it back on from off is held for the owner); with it off the lead is only told, and the ferret keeps running.
 
 ### Moving a ferret that hit a limit
 
