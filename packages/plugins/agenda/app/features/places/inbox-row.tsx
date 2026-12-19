@@ -3,6 +3,9 @@
  * place, on its face, never behind a swipe. The tap on the row opens the ask's own page. The row holds no state: the place gives
  * the answer (once per tap) and says what the machine refused, because a row leaves the list the moment it is answered and a
  * refusal brings it back as a new row.
+ *
+ * An agenda on the owner's turn RESERVES its button's slot (a fixed size) before the round read arrives, so the button, or the
+ * chip beside it, never moves the rows below it on a phone.
  */
 
 import type { AskRow } from '../../../contract/index.ts';
@@ -19,12 +22,25 @@ export interface InboxRowProps {
   /** What the machine said when it refused the last answer to this row. */
   readonly refused: string | undefined;
   readonly held: boolean;
+  /** An agenda on the owner's turn: its answer button may arrive after the row is drawn, so its slot is held now. */
+  readonly reserve: boolean;
   readonly onOpen: (row: AskRow) => void;
   readonly onOpenTopic: (topic: AskRow) => void;
   readonly onAnswer: (row: AskRow) => void;
 }
 
-export function InboxRow({ row, from, topic, answer, refused, held, onOpen, onOpenTopic, onAnswer }: InboxRowProps) {
+export function InboxRow({
+  row,
+  from,
+  topic,
+  answer,
+  refused,
+  held,
+  reserve,
+  onOpen,
+  onOpenTopic,
+  onAnswer,
+}: InboxRowProps) {
   const acts = answer !== undefined && !held;
   return (
     <li
@@ -41,7 +57,7 @@ export function InboxRow({ row, from, topic, answer, refused, held, onOpen, onOp
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
         </span>
       </button>
-      {topic === undefined && !acts ? null : (
+      {topic === undefined && !acts && !reserve ? null : (
         <div className="fy-inbox-row__foot">
           {topic === undefined ? (
             <span />
@@ -55,15 +71,19 @@ export function InboxRow({ row, from, topic, answer, refused, held, onOpen, onOp
               {topic.title}
             </button>
           )}
-          {acts ? (
-            <button
-              className="kt-btn kt-btn--sm"
-              data-row-answer={answer.key}
-              onClick={() => onAnswer(row)}
-              type="button"
-            >
-              {answer.label}
-            </button>
+          {acts || reserve ? (
+            <span className="fy-inbox-row__slot" data-row-slot="">
+              {acts ? (
+                <button
+                  className="kt-btn kt-btn--sm"
+                  data-row-answer={answer.key}
+                  onClick={() => onAnswer(row)}
+                  type="button"
+                >
+                  {answer.label}
+                </button>
+              ) : null}
+            </span>
           ) : null}
         </div>
       )}

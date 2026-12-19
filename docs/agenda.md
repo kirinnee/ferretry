@@ -53,6 +53,7 @@ Nothing is stored twice: every place reads what the daemon already holds.
   a choice, the option "Use default" stands for). The tap reads the agenda again and, when it no longer says what was shown (the
   writer rewrote the round, changed the default or moved the etag), sends nothing and says "This changed. Open it to answer."
   The etag sent is the one of the draw, never one read in the tap, so the daemon also refuses a round rewritten in between.
+  An agenda on your turn holds its button's slot (a fixed size) before the read lands, so a phone's rows never move when it arrives.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
   "All done". The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
   say `n+` (and `99+` past 99), never an exact-looking number.

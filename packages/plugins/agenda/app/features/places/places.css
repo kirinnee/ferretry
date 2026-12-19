@@ -46,6 +46,15 @@
   gap: var(--gap-sm);
   padding: 0 var(--gap-md) var(--gap-sm);
 }
+/* The answer button's slot: the size of the button, held before the round read arrives, so the row never grows when it lands. */
+.fy-inbox-row__slot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  min-width: 7rem;
+  min-height: 2.75rem;
+}
 .kt-badge.fy-topic-chip {
   cursor: pointer;
   text-transform: none;

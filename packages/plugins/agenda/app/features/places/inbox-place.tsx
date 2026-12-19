@@ -138,6 +138,7 @@ export function InboxPlace({
             held={showing.list.held}
             key={row.id}
             onAnswer={answer}
+            reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
             onOpen={onOpen}
             onOpenTopic={onOpenTopic}
             refused={refusals.get(row.id)}

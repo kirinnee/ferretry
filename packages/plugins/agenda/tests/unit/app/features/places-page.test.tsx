@@ -605,6 +605,31 @@ describe('an agenda answered on its row', () => {
     expect(root.querySelector('[data-ask="A3"] [data-row-answer]')).toBeNull();
   });
 
+  it('holds the button’s slot on every agenda on the owner’s turn, drawn or not, so the row never grows when the read lands', async () => {
+    const { root } = await draw(
+      { open: [...AGENDAS, row(4, { type: 'agenda', title: 'On no topic' })], topics: [TOPIC] },
+      'inbox',
+      serve,
+    );
+    // A1 and A2 have their button inside the slot; A3 (a form) and A4 (no known topic, no round read) keep an empty slot.
+    expect(root.querySelector('[data-ask="A1"] [data-row-slot] [data-row-answer]')).not.toBeNull();
+    expect(root.querySelector('[data-ask="A3"] [data-row-slot]')).not.toBeNull();
+    expect(root.querySelector('[data-ask="A3"] [data-row-answer]')).toBeNull();
+    expect(root.querySelector('[data-ask="A4"] [data-row-slot]')).not.toBeNull();
+    expect(root.querySelector('[data-ask="A4"] [data-row-answer]')).toBeNull();
+  });
+
+  it('holds no slot on a Done row, where nothing can be answered', async () => {
+    const { root } = await draw(
+      { closed: [row(6, { type: 'agenda', title: 'Old', state: 'answered' })] },
+      'inbox',
+      serve,
+    );
+    await click(root, '[data-inbox-filter="done"]');
+    expect(titles(root, 'inbox')).toEqual(['Old']);
+    expect(root.querySelector('[data-ask="A6"] [data-row-slot]')).toBeNull();
+  });
+
   it('replies once on a tap, with the etag of the read that drew the button, and the row leaves', async () => {
     const lists = { open: [...AGENDAS] as AskRow[], topics: [TOPIC] };
     const { root, world } = await draw(lists, 'inbox', serve);
