@@ -14,6 +14,7 @@ import {
   gatherDerivation,
   rollupOf,
   shippedIn,
+  storedCategory,
   suggestedLaneOf,
   UNOBSERVED,
 } from '../../../daemon/lib/board/index.ts';
@@ -86,6 +87,31 @@ describe('a card category', () => {
     should(taskCategory(boardTask({ laneId: 'review' }), laneSets)).equal('review');
     should(taskCategory(boardTask({ projectId: 'unfiled' }), laneSets)).be.undefined();
     should(taskCategory(boardTask({ laneId: 'gone' }), laneSets)).be.undefined();
+  });
+});
+
+describe('the category a write stores', () => {
+  const never = async (): Promise<never> => {
+    throw new Error('the lane file of this project is damaged');
+  };
+
+  it('should come from the stage of a Work task and read NO lane set for it, even a damaged one', async () => {
+    // Act
+    const stalled = await storedCategory(workTask({ stage: 'stalled', resumeTo: 'work' }), never);
+    const failed = await storedCategory(workTask({ stage: 'failed' }), never);
+
+    // Assert
+    should(stalled).equal(taskCategory(workTask({ stage: 'stalled', resumeTo: 'work' }), new Map()));
+    should(failed).equal('closed');
+  });
+
+  it('should come from the lane of a task with no work block, looked up for that task only', async () => {
+    // Act / Assert
+    should(await storedCategory(boardTask({ laneId: 'review' }), async () => lanes(PROJECT))).equal('review');
+    should(await storedCategory(boardTask({ laneId: 'review' }), async () => null)).be.undefined();
+    await should(storedCategory(boardTask({ laneId: 'review' }), never)).be.rejectedWith(
+      'the lane file of this project is damaged',
+    );
   });
 });
 

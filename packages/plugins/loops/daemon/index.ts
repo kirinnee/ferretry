@@ -17,6 +17,8 @@ import { RoundsService } from './lib/rounds-service.ts';
 import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
+import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
+import { workDispatchTaker } from './lib/rounds/work-dispatch-taker.ts';
 import { roundRoutes } from './routes-rounds.ts';
 import { roundRunRoutes } from './routes-round-runs.ts';
 import { watchRoutes } from './routes-watch.ts';
@@ -122,6 +124,20 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           ...watchRoutes(watches.service),
         },
         provides: { loops: api },
+        hooks: {
+          'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(rounds) }],
+          'board.work-dispatch': () => [
+            {
+              id: 'loops',
+              item: workDispatchTaker({
+                get: async task => await runner.runs.get(task),
+                stopRun: async (run, reason) => await runner.runner.stopRun(run, reason),
+                pauseAfterRound: async run => await runner.runner.pauseAfterRound(run),
+                resumeRun: async run => await runner.runner.resumeRun(run),
+              }),
+            },
+          ],
+        },
         beforeListen: async () => {
           await opening;
           await reconciler.all();

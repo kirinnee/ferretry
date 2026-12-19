@@ -1,0 +1,57 @@
+import { expect, test } from 'bun:test';
+import {
+  leadFailedNote,
+  leadHandOver,
+  leadPauseNote,
+  resumeNote,
+  scheduledBrief,
+  scheduledTitle,
+  startKeyOf,
+} from '../../../daemon/lib/work/start-scheduled.ts';
+import { isWorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
+import { named } from '../../support/dispatch-rig.ts';
+
+const task = (...args: Parameters<typeof named>) => {
+  const built = named(...args);
+  if (!isWorkTask(built)) throw new Error('not a work task');
+  return built;
+};
+
+test('a start is named by its task and how many times it was handed over', () => {
+  expect(startKeyOf(task('F7'))).toBe('work:F7:0');
+  expect(startKeyOf(task('F7', { starts: 3 }))).toBe('work:F7:3');
+  expect(startKeyOf({ id: 'F7' })).toBe('work:F7:0');
+});
+
+test('the helper’s brief names the task and how to read it, and how it reports', () => {
+  const brief = scheduledBrief(task('F1'), 'fy');
+  expect(brief).toContain('task &F1');
+  expect(brief).toContain('`fy task show F1`');
+  expect(brief).toContain('`fy task note`');
+  expect(brief).toContain('`fy signal done`');
+  expect(scheduledTitle(task('F1'))).toBe('Work &F1');
+});
+
+test('the brief and the title are STABLE for a start key: nothing that changes with the task is in them', () => {
+  const before = task('F1');
+  const after = {
+    ...task('F1', { spec: { version: 2, bytes: 4, markdown: 'a new spec' } }),
+    title: 'Another title',
+    summary: 'a summary',
+    premise: 'because',
+    context: 'around it',
+    howToTest: 'run it',
+  };
+  expect(scheduledBrief(after, 'fy')).toBe(scheduledBrief(before, 'fy'));
+  expect(scheduledTitle(after)).toBe(scheduledTitle(before));
+  expect(scheduledBrief(before, 'fy')).not.toContain(before.title);
+});
+
+test('what a lead and a paused helper are told names the task and says the session is never stopped', () => {
+  const one = task('F2');
+  expect(leadHandOver(one)).toContain('&F2');
+  expect(leadPauseNote(one, 'F9')).toContain('emergency &F9');
+  expect(leadPauseNote(one, 'F9')).toContain('Your session is not stopped');
+  expect(leadFailedNote(one)).toContain('deadline passed');
+  expect(resumeNote(one)).toContain('carry on with &F2');
+});

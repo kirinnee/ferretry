@@ -9,7 +9,7 @@
  * and "blocked" from the blocks: none of them is stored twice.
  */
 import { z } from 'zod';
-import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
+import { BoardInstantSchema, AskRefSchema, CardIdSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
 import { WorkKindSchema } from './work/kinds.ts';
 import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
@@ -125,6 +125,17 @@ export const WorkBlockSchema = z
     milestones: WorkMilestonesSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
+    /**
+     * The task's work was PAUSED for an emergency (never its lead session): when, and the emergency task that took the slot. Its
+     * ferret was stopped politely and is still the assignee, so the next start of this task RESUMES that ferret; it clears when
+     * the work goes on. Only a task at `work` can be paused.
+     */
+    paused: z.strictObject({ at: BoardInstantSchema, for: CardIdSchema }).optional(),
+    /**
+     * How many times the scheduler has handed this task to a ferret. It names the next start (`work:<task>:<starts>`), so a start
+     * that crashed before it was recorded replays as the SAME start (one ferret), and a later start is a new one.
+     */
+    starts: NonNegativeIntegerSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')

@@ -6,6 +6,8 @@
  *
  *   ?theme=<family>-<mode>      the theme
  *   ?ferret=<id>                the reader is on that ferret's page ("Board for <ferret>" is offered)
+ *   ?work=<state>               what the fake daemon's work search answers: `building` (an index still being made, no rows),
+ *                               `partial` (one ready row and not whole), `refused` (not whole, then the new ask fails), `empty` (whole, nothing)
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -21,6 +23,32 @@ import { CommandBar } from '../../../src/ui/command-bar.tsx';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const ferret = params.get('ferret') ?? undefined;
+const work = params.get('work') ?? 'empty';
+let searches = 0;
+const CARD = {
+  kind: 'card',
+  id: 'F10',
+  project: '6f1c2f0e-3a4b-4c55-9d1e-0a7b8c9d1e2f',
+  ferret: 'zoe',
+  title: 'Relay handshake drops',
+  state: 'open',
+  standing: 'Doing',
+  updatedAt: '2026-11-12T10:00:00.000Z',
+  match: { field: 'brief', line: 'the relay handshake drops on a slow link' },
+  score: 3,
+};
+/** What the fake daemon's work search answers, by `?work=`. */
+const searched = async (): Promise<unknown> => {
+  searches += 1;
+  const base = { hits: [], total: 0, indexed: { cards: 0, asks: 0 } };
+  if (work === 'building') return { ...base, partial: true, building: true };
+  if (work === 'partial') return { ...base, hits: [CARD], total: 1, partial: true };
+  if (work === 'refused') {
+    if (searches > 1) throw new Error('offline');
+    return { ...base, hits: [CARD], total: 1, partial: true, building: true };
+  }
+  return base;
+};
 
 const views = viewsOf(generated.surfaces);
 const screens = [...new Set(views.screens.values())];
@@ -49,6 +77,7 @@ const FERRETS = [
 const client = {
   call: async (route: string) => {
     if (route === 'GET /v1/ferrets') return FERRETS;
+    if (route === 'GET /v1/search') return await searched();
     throw new Error(`no fake daemon answers ${route}`);
   },
   subscribe: () => () => undefined,

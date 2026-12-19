@@ -192,6 +192,82 @@ describe('the sweep returning an ended ferret’s card', () => {
     should(plan.returns).be.empty();
   });
 
+  // ── a Work task is the scheduler's: the sweep never closes it, hands it back or treats its gone helper as finished ──
+  const PAUSED = { kind: 'find-out', stage: 'work', paused: { at: NOW, for: 'F9' } } as const;
+  const UNPAUSED = { kind: 'find-out', stage: 'work' } as const;
+  const noPrs = { prs: [], branch: null, commits: [], docs: [] };
+
+  it.each([
+    ['paused for an emergency', PAUSED],
+    ['with a helper that stopped without a pause', UNPAUSED],
+  ])('should leave a Work task %s alone: not closed, not returned', (_name, work) => {
+    // Arrange
+    const helper = idle(helperWithPr({ assignee: 'grandchild', links: noPrs, work: work as never }));
+    const withPr = idle(helperWithPr({ assignee: 'grandchild', work: work as never }));
+    const topLevel = idle(helperWithPr({ parent: null, assignee: null, owner: 'grandchild', work: work as never }));
+
+    // Act
+    const plan = planSweep(EMPTY_SWEEP_MEMORY, board(helper, withPr, topLevel), rosterWithEnded('stopped'), NOW);
+
+    // Assert
+    should(plan.closes).be.empty();
+    should(plan.returns).be.empty();
+  });
+
+  it('should close the same helper when it is not a Work task (the rule is only lifted for Work)', () => {
+    // Arrange
+    const plain = idle(helperWithPr({ assignee: 'grandchild', links: noPrs }));
+
+    // Act / Assert
+    should(planSweep(EMPTY_SWEEP_MEMORY, board(plain), rosterWithEnded('stopped'), NOW).closes).eql(['F2']);
+  });
+
+  it.each(['spec', 'discovery', 'built'] as const)(
+    'should close a helper’s Work task at %s as before: the scheduler starts nothing there, so nobody else owns its holder',
+    stage => {
+      // Arrange
+      const helper = idle(
+        helperWithPr({ assignee: 'grandchild', links: noPrs, work: { kind: 'find-out', stage } as never }),
+      );
+
+      // Act / Assert
+      should(planSweep(EMPTY_SWEEP_MEMORY, board(helper), rosterWithEnded('stopped'), NOW).closes).eql(['F2']);
+    },
+  );
+
+  it('should leave a Work task that was handed back to its lead (stalled) alone as well', () => {
+    // Arrange
+    const handed = idle(
+      helperWithPr({
+        assignee: 'grandchild',
+        links: noPrs,
+        work: { kind: 'find-out', stage: 'stalled', resumeTo: 'spec' } as never,
+      }),
+    );
+
+    // Act
+    const plan = planSweep(EMPTY_SWEEP_MEMORY, board(handed), rosterWithEnded('stopped'), NOW);
+
+    // Assert
+    should(plan.closes).be.empty();
+    should(plan.returns).be.empty();
+  });
+
+  it('should refuse to close a Work task through the service, however long its helper has been gone', async () => {
+    // Arrange
+    const stored = helperWithPr({ assignee: 'grandchild', links: noPrs, work: PAUSED as never });
+    const ported = world({ store: new MemoryBoardStore([stored]) });
+
+    // Act
+    const closed = await new BoardService(ported).closeEndedHelper('F2');
+
+    // Assert
+    should(closed).be.false();
+    should(ported.store.writes).be.empty();
+    should(ported.store.cards.get('F2')?.laneId).equal(stored.laneId);
+    should(ported.store.cards.get('F2')?.work?.paused).not.be.undefined();
+  });
+
   it('should return nothing when no ancestor is alive, so the card is an orphan', () => {
     // Arrange
     const roster = rosterOf([

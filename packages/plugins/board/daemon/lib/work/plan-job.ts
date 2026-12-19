@@ -1,0 +1,89 @@
+/** The planning job: how often the board looks at what could run, and the name `kick` wakes it by. */
+export const WORK_PLAN_JOB = 'board-work-plan';
+/** Every 30 seconds (and soon after any board write, ferret start or stop): a deadline is noticed within one beat. */
+export const WORK_PLAN_INTERVAL_MS = 30_000;
+
+import type { TaskId } from '../../../contract/index.ts';
+import type { DeadlineSweep } from './deadline-sweep.ts';
+import type { DispatchReport, WorkDispatcher } from './dispatch.ts';
+import { type Effects, Recording } from './effects.ts';
+import type { WorkPlanReport, WorkPlanner } from './planner.ts';
+
+type JobReport = WorkPlanReport & { readonly failed: readonly TaskId[] };
+
+/** What a tick returns: the last pass's report, and what dispatch did across the tick's passes. */
+export type TickReport = JobReport & { readonly dispatch?: DispatchReport };
+
+/** A tick plans, acts and plans again at most this often: an emergency does not wait a beat behind a failed task, and a bug cannot loop. */
+const MAX_PASSES = 2;
+
+/**
+ * One pipeline: the independent deadline sweep runs to completion, then the planner plans the board as the sweep left it.
+ * `tick` runs it with the ports' own effects and then ACTS on the plan (the dispatcher: starts, pauses, stops). `preview` runs the
+ * SAME pipeline with ONE {@link Recording} for both steps: the sweep's fails and the planner's stalls and resumes are decided and
+ * kept, never written, and the planner reads the sweep's fails back, as it does after a real sweep. A preview is therefore the
+ * report a tick on this clock and roster would return, and it starts, pauses and stops nothing.
+ */
+export class WorkPlanJob {
+  constructor(
+    private readonly deadlines: DeadlineSweep,
+    private readonly planner: WorkPlanner,
+    private readonly dispatcher?: WorkDispatcher,
+  ) {}
+
+  preview(): Promise<JobReport> {
+    const recording = new Recording();
+    return this.run(recording, recording);
+  }
+
+  /**
+   * Plans, then dispatches. When dispatch stopped a ferret (a failed task's, or one paused for an emergency) the slot it held is
+   * free, so the plan is made again IN THE SAME TICK and dispatched once more; the second pass reads the roster afresh.
+   */
+  async tick(): Promise<TickReport> {
+    let report = await this.run(this.deadlines.live, this.planner.live);
+    if (this.dispatcher === undefined) return report;
+    let dispatch = await this.dispatcher.run(report, report.failed);
+    for (let pass = 1; dispatch.freed && pass < MAX_PASSES; pass += 1) {
+      const again = await this.run(this.deadlines.live, this.planner.live);
+      dispatch = merged(dispatch, await this.dispatcher.run(again, []));
+      report = followed(report, again);
+    }
+    return { ...report, dispatch };
+  }
+
+  private async run(sweeping: Effects, planning: Effects): Promise<JobReport> {
+    const sweep = await this.deadlines.run(sweeping);
+    const plan = await this.planner.run(planning);
+    const problems = [sweep.problem, plan.problem].filter(problem => problem !== undefined);
+    return {
+      ...plan,
+      ...(problems.length === 0 ? {} : { problem: problems.join('; ') }),
+      failed: sweep.failed,
+      refused: [...sweep.refused, ...plan.refused],
+    };
+  }
+}
+
+/** The report of a tick that planned twice: the second pass's plan and reading, with everything either pass failed, stalled or resumed. */
+const followed = (first: JobReport, second: JobReport): JobReport => ({
+  ...second,
+  failed: [...new Set([...first.failed, ...second.failed])],
+  stalled: [...new Set([...first.stalled, ...second.stalled])],
+  resumed: [...new Set([...first.resumed, ...second.resumed])],
+  refused: [...first.refused, ...second.refused],
+});
+
+/** The two passes of one tick as one report: what the first did and what the second did. */
+const merged = (first: DispatchReport, second: DispatchReport): DispatchReport => ({
+  ...(second.held === undefined ? (first.held === undefined ? {} : { held: first.held }) : { held: second.held }),
+  started: [...first.started, ...second.started],
+  resumed: [...first.resumed, ...second.resumed],
+  ordered: [...first.ordered, ...second.ordered],
+  paused: [...first.paused, ...second.paused],
+  stopped: [...first.stopped, ...second.stopped],
+  handedBack: [...first.handedBack, ...second.handedBack],
+  waiting: [...first.waiting, ...second.waiting],
+  refused: [...first.refused, ...second.refused],
+  freed: second.freed,
+});

@@ -17,7 +17,7 @@ import { type TaskContext, withEvent } from './task-actions.ts';
 import { nearestLiveLead, presenceOf, type FerretRoster } from './activity.ts';
 import { effectiveAssignee } from './authority.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
-import { HELPER_ENDED_GRACE_MS, isHandedHelper, isPrFreeHelper } from './sub-task-close.ts';
+import { HELPER_ENDED_GRACE_MS, isHandedHelper, isPrFreeHelper, ownedByScheduler } from './sub-task-close.ts';
 
 export { nearestLiveLead };
 
@@ -45,10 +45,13 @@ export const endedForGrace = (
  * sweep, because a returned task reads as bookkeeping once its lead owns it.
  */
 export const returnLead = (
-  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'parent' | 'links'>,
+  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'parent' | 'links'> & {
+    readonly work?: { readonly stage: string } | undefined;
+  },
   category: LaneCategory | undefined,
   roster: FerretRoster,
 ): string | null => {
+  if (ownedByScheduler(task)) return null;
   if (task.dropped !== null || category === undefined || !WORKING_CATEGORIES.includes(category)) return null;
   if (isSubTask(task) && (!isHandedHelper(task) || isPrFreeHelper(task))) return null;
   const ferret = effectiveAssignee(task);
@@ -58,6 +61,7 @@ export const returnLead = (
 /** {@link returnLead} for a ferret that has been gone for the grace (a session that blinks is not ended). */
 export const returnTarget = (
   task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'createdAt' | 'parent' | 'links'> & {
+    readonly work?: { readonly stage: string } | undefined;
     readonly lastTouchedAt?: string | null;
   },
   category: LaneCategory | undefined,

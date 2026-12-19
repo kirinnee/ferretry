@@ -147,7 +147,7 @@ const SIZES_PAGE = 500;
 /** Rows with no long text are read this many at a time (the biggest is under 200 bytes of JSON). */
 const SMALL_PAGE = 500;
 /** The most roles one ceiling check reads: a machine does not run more live loop ferrets than this. */
-const UNENDED_ROLES_MAX = 1000;
+export const UNENDED_ROLES_MAX = 1000;
 
 interface FindingRow {
   readonly seq: number;

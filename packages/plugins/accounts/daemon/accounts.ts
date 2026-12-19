@@ -270,6 +270,8 @@ export function buildAccounts(
     // The add-2fa-key stage store, for the `step-up.stages:add-2fa-key` provider (S90).
     seeds,
     masks: {
+      identity: async () => await store.identity(),
+      durableValues: async () => await vault.values(),
       values: async () =>
         new Map([
           ...(await vault.values()),

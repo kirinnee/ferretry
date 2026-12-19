@@ -96,6 +96,15 @@ describe('S11 a command bar answer that can say more', () => {
     expect(commandBarResults([scripted(() => [entry('b', { resting: true })]).source], '').pending).toBeUndefined();
   });
 
+  it('S11 an answer that is not whole says so in a notice, beside its entries: the first source’s line is the bar’s', () => {
+    const { source } = scripted(() => ({ entries: [entry('a', { resting: true })], notice: 'Still indexing' }));
+    const second = scripted(() => ({ entries: [], notice: 'Another line' })).source;
+    expect(commandBarResults([source, second], '').notice).toBe('Still indexing');
+    expect(commandBarResults([second, source], '').notice).toBe('Another line');
+    expect(commandBarResults([scripted(() => ({ entries: [] })).source], '').notice).toBeUndefined();
+    expect(commandBarResults([scripted(() => [entry('b', { resting: true })]).source], '').notice).toBeUndefined();
+  });
+
   it('S11 a source that throws costs only its own entries, an object source too', () => {
     const broken: CommandBarSource = {
       list: () => {
@@ -162,6 +171,31 @@ describe('S11 a command bar answer that can say more', () => {
     await typeInto(document.body, 'hello!');
     expect(document.body.querySelector('[data-command-bar-pending]')).toBeNull();
     expect(document.body.textContent).toContain('Nothing matches');
+    await view.unmount();
+  });
+
+  it('S11 a notice is drawn beside the entries, and instead of "Nothing matches" when none are listed; typing nothing draws none', async () => {
+    let notice: string | undefined = 'Still indexing';
+    let rows: CommandBarEntry[] = [entry('ready')];
+    const { source } = scripted(() => ({ entries: rows, ...(notice === undefined ? {} : { notice }) }));
+    const bar = (tick: number) => <CommandBar open focusSignal={tick} onClose={() => {}} sources={[{ ...source }]} />;
+    const view = await mount(bar(1));
+    await typeInto(document.body, 'ready');
+    expect(document.body.querySelector('[data-command-bar-notice]')?.textContent).toBe('Still indexing');
+    expect(document.body.querySelectorAll('[role="option"]')).toHaveLength(1);
+    rows = [];
+    await view.render(bar(2));
+    await typeInto(document.body, 'ready!');
+    expect(document.body.querySelector('[data-command-bar-notice]')?.textContent).toBe('Still indexing');
+    expect(document.body.textContent).not.toContain('Nothing matches');
+    notice = undefined;
+    await view.render(bar(3));
+    await typeInto(document.body, 'ready!!');
+    expect(document.body.querySelector('[data-command-bar-notice]')).toBeNull();
+    expect(document.body.textContent).toContain('Nothing matches');
+    notice = 'Still indexing';
+    await typeInto(document.body, '');
+    expect(document.body.querySelector('[data-command-bar-notice]')).toBeNull();
     await view.unmount();
   });
 

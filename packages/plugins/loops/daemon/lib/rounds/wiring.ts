@@ -38,6 +38,8 @@ const ROUNDS_JOB = 'loops-rounds';
 export interface RoundsWiring {
   readonly service: RunsService;
   readonly runner: RoundRunner;
+  /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
+  readonly runs: RunStore;
 }
 
 export function buildRounds(input: {
@@ -56,7 +58,7 @@ export function buildRounds(input: {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);
-  const runs = new RunStore(input.store, input.db);
+  const runs = new RunStore(input.store, input.db, () => kernel.clock.nowMs());
   const board = boardAdapter(input.board);
   const ferrets = ferretsAdapter(input.ferrets);
   const limits = limitsAdapter({
@@ -103,5 +105,5 @@ export function buildRounds(input: {
       await runner.tick();
     },
   });
-  return { service, runner };
+  return { service, runner, runs };
 }

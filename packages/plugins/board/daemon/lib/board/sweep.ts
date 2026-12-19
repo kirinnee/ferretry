@@ -59,7 +59,7 @@ import { effectiveAssignee } from './authority.ts';
 import { blockerDone, taskCategory, type LaneSets } from './graph.ts';
 import { noticeRecipient } from './notice-route.ts';
 import { endedForGrace, lineageThrough, returnTarget } from './return-to-lead.ts';
-import { isHandedHelper, isPrFreeHelper } from './sub-task-close.ts';
+import { isHandedHelper, isPrFreeHelper, ownedByScheduler } from './sub-task-close.ts';
 import type { BoardClock, BoardDiagnostics } from './ports.ts';
 
 /** How often the daemon sweeps the board. */
@@ -193,7 +193,12 @@ const unblockNudge = (
  * bookkeeping), with no PR to ship, whose session is gone and untouched for the grace.
  */
 const helperEnded = (view: TaskView, roster: FerretRoster, nowMs: number): boolean => {
-  return isHandedHelper(view) && isPrFreeHelper(view) && endedForGrace(view, roster, effectiveAssignee(view), nowMs);
+  return (
+    !ownedByScheduler(view) &&
+    isHandedHelper(view) &&
+    isPrFreeHelper(view) &&
+    endedForGrace(view, roster, effectiveAssignee(view), nowMs)
+  );
 };
 
 /**

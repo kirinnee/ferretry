@@ -33,8 +33,12 @@ export function defaultFreedBy(kind: string): string | null {
 /** The kinds that wait for the owner himself, and so appear in his ranked decision list. */
 const OWNER_DECISION_KINDS: readonly string[] = ['decision', 'approval'];
 
+export function isOwnerDecisionKind(kind: string): boolean {
+  return OWNER_DECISION_KINDS.includes(kind);
+}
+
 export function isOwnerDecision(block: SchedulerBlock): boolean {
-  return OWNER_DECISION_KINDS.includes(block.kind);
+  return isOwnerDecisionKind(block.kind);
 }
 
 /** A block that waits for another card (an edge in the dependency graph) rather than for the world. */

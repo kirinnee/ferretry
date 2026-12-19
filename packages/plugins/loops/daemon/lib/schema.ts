@@ -252,4 +252,13 @@ export const LOOPS_SCHEMA: readonly string[] = [
      send_id TEXT NOT NULL,
      message TEXT NOT NULL,
      PRIMARY KEY (task, tick_at)) WITHOUT ROWID`,
+  // A PAUSE (E6): the scheduler pauses a make task for an emergency. A run has NO row here while it goes on; `after-round` lets the
+  // round in progress finish and opens no next one, `held` is that round ended. The run stays `active` (a pause is not an ending).
+  // A NEW TABLE, appended: the list is append-only, so a file built before it opens and builds only this tail.
+  `CREATE TABLE round_run_pauses (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     pause TEXT NOT NULL CHECK (pause IN ('after-round','held')),
+     at INTEGER NOT NULL,
+     PRIMARY KEY (task, generation)) WITHOUT ROWID`,
 ];

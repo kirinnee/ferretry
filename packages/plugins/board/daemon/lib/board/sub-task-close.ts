@@ -28,6 +28,15 @@ const hasMergedPr = (task: Pick<Task, 'links'>): boolean => task.links.prs.some(
 /** Whether the task has no PR that is open or merged: a review or research helper, or work that shipped nothing. */
 export const isPrFreeHelper = (task: Pick<Task, 'links'>): boolean => !hasOpenPr(task) && !hasMergedPr(task);
 
+/**
+ * A Work task at a stage the SCHEDULER owns (`work`, and `stalled` on its way back or handed to its lead): it starts, pauses,
+ * resumes and replaces the holder, so a helper that is gone or paused never reads as "finished" and the sweep never closes it or
+ * hands it back. At every other stage (`spec`, `discovery`, `built`, ...) the scheduler starts nothing, so the sweep's return-to-lead
+ * and close rules apply as for any task. Only the task's own stage moves it.
+ */
+export const ownedByScheduler = (task: { readonly work?: { readonly stage: string } | undefined }): boolean =>
+  task.work?.stage === 'work' || task.work?.stage === 'stalled';
+
 /** A sub-card handed to another ferret: a helper's task, never the lead's own bookkeeping. */
 export const isHandedHelper = (task: Pick<Task, 'parent' | 'assignee' | 'owner'>): boolean =>
   isSubTask(task) && task.assignee !== null && task.assignee !== task.owner;
@@ -53,4 +62,4 @@ export const shippedCloseReason = (task: Task, laneSet: LaneSet): string | null 
  * else, and for a task with a PR open or merged, which the PR's own facts close.
  */
 export const helperCloseReason = (task: Task, laneSet: LaneSet): string | null =>
-  closable(task, laneSet) && isPrFreeHelper(task) ? SUB_TASK_HELPER_REASON : null;
+  !ownedByScheduler(task) && closable(task, laneSet) && isPrFreeHelper(task) ? SUB_TASK_HELPER_REASON : null;

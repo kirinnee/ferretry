@@ -90,6 +90,13 @@ export interface StartIntent {
 
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
 const RUN_ACTIVE = `EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)`;
+/** The run is not being paused: a round may open. Its two parameters: the task, the generation. */
+const NOT_PAUSING = `EXISTS (SELECT 1 FROM round_runs r WHERE r.task = ? AND r.generation = ? AND NOT EXISTS (SELECT 1 FROM round_run_pauses p WHERE p.task = r.task AND p.generation = r.generation))`;
+/** A pause that waited for the round to end is now held: the same transaction that closed the round says so. */
+const holdIfPausing = (run: { readonly task: string; readonly generation: number }): Statement => ({
+  sql: `UPDATE round_run_pauses SET pause = 'held' WHERE task = ? AND generation = ? AND pause = 'after-round'`,
+  params: [run.task, run.generation],
+});
 /** The round is open at exactly this identity. Its five parameters: task, n, generation, rev, spec digest. */
 const ROUND_AT = `task = ? AND n = ? AND generation = ? AND rev = ? AND spec_digest = ? AND state != 'closed'`;
 
@@ -148,7 +155,10 @@ export class Ledger {
 
   // ── rounds ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Opens round `n` for a run, under the spec digest it will be judged against. Only while the run is active. */
+  /**
+   * Opens round `n` for a run, under the spec digest it will be judged against. Only while the run is active, and never while it
+   * is paused after its round: that run is held instead (nothing opens, nothing runs, its slot is free).
+   */
   async open(
     run: { readonly task: string; readonly generation: number },
     n: number,
@@ -156,14 +166,17 @@ export class Ledger {
     spec: string,
   ): Promise<void> {
     await this.store.writeSelf(
-      `round-open:${run.task}:${String(run.generation)}:${String(n)}`,
+      // Its own request each time: a round that was not opened while the run was paused opens when it is resumed, and the open is
+      // idempotent by itself (`ON CONFLICT DO NOTHING`).
+      `round-open:${run.task}:${String(run.generation)}:${String(n)}:${crypto.randomUUID()}`,
       { task: run.task, generation: run.generation, n, spec },
       [
         {
           sql: `INSERT INTO rounds (task, n, state, started_at, generation, spec_digest)
-                  SELECT ?, ?, 'building', ?, ?, ? WHERE ${RUN_ACTIVE} ON CONFLICT (task, n) DO NOTHING`,
-          params: [run.task, n, startedAt, run.generation, spec, ...runActive(run)],
+                  SELECT ?, ?, 'building', ?, ?, ? WHERE ${RUN_ACTIVE} AND ${NOT_PAUSING} ON CONFLICT (task, n) DO NOTHING`,
+          params: [run.task, n, startedAt, run.generation, spec, ...runActive(run), ...runActive(run)],
         },
+        holdIfPausing(run),
       ],
       { entity: 'round', id: run.task },
     );
@@ -217,11 +230,13 @@ export class Ledger {
           params: [at, ...roundAt(epoch), ...runActive(epoch)],
           expectChanges: 1,
         },
+        // A pause asked for while this round ran opens no next one: the run is held in the same transaction.
         {
           sql: `INSERT INTO rounds (task, n, state, started_at, generation, spec_digest)
-                  VALUES (?, ?, 'building', ?, ?, ?) ON CONFLICT (task, n) DO NOTHING`,
-          params: [epoch.task, epoch.n + 1, at, epoch.generation, epoch.spec],
+                  SELECT ?, ?, 'building', ?, ?, ? WHERE ${NOT_PAUSING} ON CONFLICT (task, n) DO NOTHING`,
+          params: [epoch.task, epoch.n + 1, at, epoch.generation, epoch.spec, ...runActive(epoch)],
         },
+        holdIfPausing(epoch),
       ],
       { entity: 'round', id: epoch.task },
     );

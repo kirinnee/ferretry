@@ -345,3 +345,64 @@ describe('sealed documents: a document that is not what it was declared to be', 
     });
   });
 });
+
+describe('sealed documents: the durable identity of what a document holds', () => {
+  const login = (name: string): SealedName => name as SealedName;
+
+  test('is the same for the same sealed entries after a restart, and moves on ANY writer, an older binary included', async () => {
+    const w = world();
+    const own = w.plugin('accounts', LOGIN_SECRETS);
+    const handle = w.port.open(own, LOGIN_SECRETS);
+    const empty = await handle.identity?.();
+    await handle.put(login('sealed_one'), 'first-login-password-1');
+    const one = await handle.identity?.();
+    expect(one).not.toBe(empty);
+    expect(one).not.toContain('first-login-password-1');
+    await handle.put(login('sealed_two'), 'second-login-password-2');
+    const two = await handle.identity?.();
+    expect(two).not.toBe(one);
+    expect(await handle.delete(login('sealed_two'))).toBe(true);
+    expect(await handle.identity?.()).toBe(one);
+
+    // A restart (a new port over the same files) names the same set from a fresh load; a second handle shares what the first learned.
+    const restarted = new KernelSealedDocuments(w.key, CLOCK).open(own, LOGIN_SECRETS);
+    expect(await restarted.identity?.()).toBe(one);
+    expect(await w.port.open(own, LOGIN_SECRETS).identity?.()).toBe(one);
+
+    // An older binary, after a rollback, rewrites the document with one entry removed and another added (no field of ours kept).
+    const path = `${HOME}/state/accounts/login-secrets.json`;
+    const document = JSON.parse(w.fs.snapshot().get(path) ?? '{}') as { entries: Record<string, { iv: string }> };
+    const seed = document.entries.sealed_one;
+    delete document.entries.sealed_one;
+    document.entries.sealed_three = { ...(seed as object), iv: 'bmV3' } as { iv: string };
+    w.fs.seed(path, `${JSON.stringify(document)}\n`, 0o600);
+    const afterRollback = new KernelSealedDocuments(w.key, CLOCK).open(own, LOGIN_SECRETS);
+    expect(await afterRollback.identity?.()).not.toBe(one);
+    expect(await new KernelSealedDocuments(w.key, CLOCK).open(own, LOGIN_SECRETS).identity?.()).toBe(
+      await afterRollback.identity?.(),
+    );
+  });
+
+  test('a document that cannot be read has no identity (fail closed)', async () => {
+    const w = world();
+    const own = w.plugin('accounts', LOGIN_SECRETS);
+    await w.port.open(own, LOGIN_SECRETS).put(login('sealed_one'), 'first-login-password-1');
+    w.fs.seed(`${HOME}/state/accounts/login-secrets.json`, 'not json', 0o600);
+    const fresh = new KernelSealedDocuments(w.key, CLOCK).open(own, LOGIN_SECRETS);
+    await expect(fresh.identity?.()).rejects.toThrow(/not JSON/u);
+  });
+
+  test('a write that lands while the identity is being read is the one it keeps', async () => {
+    const w = world();
+    const own = w.plugin('accounts', LOGIN_SECRETS);
+    const handle = w.port.open(own, LOGIN_SECRETS);
+    await handle.put(login('sealed_one'), 'first-login-password-1');
+    const fresh = new KernelSealedDocuments(w.key, CLOCK).open(own, LOGIN_SECRETS);
+    const before = await handle.identity?.();
+    await Promise.all([fresh.identity?.(), fresh.put(login('sealed_two'), 'second-login-password-2')]);
+    // Whichever finished first, what it keeps is what the file holds now.
+    const settled = await fresh.identity?.();
+    expect(settled).not.toBe(before);
+    expect(await new KernelSealedDocuments(w.key, CLOCK).open(own, LOGIN_SECRETS).identity?.()).toBe(settled);
+  });
+});

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkIndex } from '../../../daemon/search/lib/work-index.ts';
+import type { WorkDocument } from '../../../daemon/search/lib/documents.ts';
+import { type DirectHit, ID_SCORE, WorkIndex } from '../../../daemon/search/lib/work-index.ts';
 import { askWork, taskWork, DAY_MS, doc, NOW_MS, query } from '../../support/work.ts';
 
 const indexOf = (...works: Parameters<typeof doc>[0][]) => {
@@ -133,5 +134,73 @@ describe('the line a hit shows', () => {
     const index = indexOf(taskWork({ id: 'F1', title: 'Board store' }));
     const hit = index.search(query('F1 F1'), NOW_MS).hits[0];
     expect(hit?.match).toEqual({ field: 'title', line: 'Board store' });
+  });
+});
+
+describe('documents a store’s index matched for this very search (ranked directly, never matched again, never indexed)', () => {
+  const hit = (document: WorkDocument, score: number, named = false): DirectHit => ({ document, score, named });
+
+  test('are not matched again here: the store’s index decided, so a document whose text this index would not match stays', () => {
+    const matched = doc(taskWork({ id: 'F1', title: 'Hangul 배포 only' }));
+    const found = new WorkIndex().search(query('quite different words'), NOW_MS, [hit(matched, 10)]);
+    expect(found.hits.map(row => row.id)).toEqual(['F1']);
+    expect(found.total).toBe(1);
+  });
+
+  test('are ranked by the score the store’s rank earned, then open and recent, in one order with what the index holds', () => {
+    const index = new WorkIndex();
+    index.put(doc(taskWork({ id: 'F1', title: 'Relay in the index' })));
+    const better = doc(askWork({ id: 'A1', title: 'Relay found directly' }));
+    const worse = doc(askWork({ id: 'A2', title: 'Relay found directly too' }));
+    const hits = index.search(query('relay'), NOW_MS, [hit(worse, 1), hit(better, 100)]).hits;
+    expect(hits.map(row => row.id)[0]).toBe('A1');
+    expect(hits.map(row => row.id).sort()).toEqual(['A1', 'A2', 'F1']);
+  });
+
+  test('an id puts its document first, whatever words it holds', () => {
+    const named = doc(taskWork({ id: 'F9', title: 'Something else' }));
+    const other = doc(taskWork({ id: 'F10', title: 'Relay F9 mentioned' }));
+    const hits = new WorkIndex().search(query('F9'), NOW_MS, [hit(other, 50), hit(named, ID_SCORE, true)]).hits;
+    expect(hits.map(row => row.id)).toEqual(['F9', 'F10']);
+    expect(hits[0]?.match.field).toBe('id');
+  });
+
+  test('the window and the filters still apply to a store’s answer', () => {
+    const old = doc(taskWork({ id: 'F2', title: 'Relay old', state: 'closed', updatedAtMs: NOW_MS - 90 * DAY_MS }));
+    const asked = new WorkIndex().search(query('relay'), NOW_MS, [hit(old, 5)]);
+    expect(asked.total).toBe(0);
+    expect(asked.olderHidden).toBe(1);
+    expect(new WorkIndex().search(query('relay', { all: true }), NOW_MS, [hit(old, 5)]).total).toBe(1);
+  });
+});
+
+// Indexed evidence is authoritative even when the JavaScript tokenizer disagrees with SQLite.
+describe('indexed field evidence', () => {
+  test('summary evidence keeps the SQLite final-sigma match and word', () => {
+    const document = doc(
+      taskWork({ id: 'F1', title: 'Quarterly plan', fields: { summary: 'The word μέσος is in this summary' } }),
+    );
+    const answer = new WorkIndex().search(query('μέσοσ'), NOW_MS, [
+      { document, score: 10, named: false, excerpted: ['summary'] },
+    ]);
+    expect(answer.hits[0]?.match).toEqual({ field: 'summary', line: 'The word μέσος is in this summary' });
+  });
+
+  test('indexed summary evidence wins before a title that only the JavaScript matcher finds', () => {
+    const document = doc(
+      taskWork({ id: 'F1', title: 'Quartz plan', fields: { summary: 'SQLite matched this summary' } }),
+    );
+    const answer = new WorkIndex().search(query('quartz'), NOW_MS, [
+      { document, score: 10, named: false, excerpted: ['summary'] },
+    ]);
+    expect(answer.hits[0]?.match.field).toBe('summary');
+  });
+
+  test('absent indexed evidence falls back to the legacy matcher', () => {
+    const document = doc(taskWork({ id: 'F1', title: 'Quarterly plan', fields: { summary: 'Quartz summary' } }));
+    const answer = new WorkIndex().search(query('quartz'), NOW_MS, [
+      { document, score: 10, named: false, excerpted: [] },
+    ]);
+    expect(answer.hits[0]?.match).toEqual({ field: 'summary', line: 'Quartz summary' });
   });
 });
