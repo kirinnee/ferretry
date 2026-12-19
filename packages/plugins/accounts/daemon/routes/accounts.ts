@@ -599,8 +599,13 @@ export function accountRoutes(deps: AccountRoutesDeps) {
             const { switch: value } = await parseBody(call.request, PutAccountSwitchRequestSchema);
             const now = await defaults.switches();
             // Already in effect (an account the owner marked "always use" before the switch existed): nothing changes, so no passkey.
-            if (value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
+            if (value === 'auto' && value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
             try {
+              // Ask first or Never that already reads so (a PAUSED rule reads Ask first) still ends the leftover rule.
+              if (value === now.switches[id]) {
+                await defaults.endRule(id);
+                return jsonResponse((await defaults.switches()) satisfies AccountSwitchesView);
+              }
               return jsonResponse((await defaults.setSwitch(id, value)) satisfies AccountSwitchesView);
             } catch (error) {
               if (error instanceof AccountSwitchUnknown) throw new ApiError(404, error.message, 'unknown_login');

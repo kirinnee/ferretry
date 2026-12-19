@@ -481,3 +481,81 @@ describe('the code join (switch path)', () => {
     ).equal('code-without-sign-in');
   });
 });
+
+describe('the commit settles the switch AFTER its proof (W1-12 fix round 1)', () => {
+  it('should settle the account only inside the switch rule’s own commit, never at the stage or for a hand-made rule', async () => {
+    const settled: string[] = [];
+    const w = await world({
+      listing: withHistory(),
+      switchProven: async each => void settled.push(each),
+    });
+    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT);
+    should(settled).eql([]);
+    w.service.drop(deviceOwner(), staged.stage);
+    await turnedOn(w);
+    should(settled).eql([ACCOUNT]);
+    const hand = await world({ listing: withHistory(), switchProven: async each => void settled.push(`hand:${each}`) });
+    await approved(hand, { signIn: GITHUB, fields: ['username', 'password'] });
+    should(settled).eql([ACCOUNT]);
+  });
+
+  it('should approve nothing when the settle step cannot run: no rule, the proof spent', async () => {
+    const w = await world({
+      listing: withHistory(),
+      switchProven: async () => Promise.reject(new Error('the file is held')),
+    });
+    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT);
+    const challenge = w.service.challengeOf(staged.stage, DEVICE);
+    if (challenge === undefined) throw new Error('no challenge');
+    const refused = await w.service
+      .commit(deviceOwner(), staged.stage, () => evidenceFor(challenge))
+      .catch((error: unknown) => error);
+    should(refused).be.instanceOf(SignInRuleError);
+    should(w.store.document?.rules ?? []).eql([]);
+    should(w.service.switchState(ACCOUNT)).be.undefined();
+  });
+
+  it('should keep the rule when its own end cannot be saved: the retire rejects and the record stays', async () => {
+    const w = await world({ listing: withHistory() });
+    await turnedOn(w);
+    w.store.failWrites = true;
+    should(await w.service.retireSwitch(ACCOUNT).catch((error: unknown) => error)).be.instanceOf(SignInRuleError);
+    w.store.failWrites = false;
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+  });
+});
+
+describe('the switch reads EVERY page record of the account (W1-12 fix round 1)', () => {
+  const OTHER = 'si_00000000000000b1' as typeof GITHUB;
+  /** The account's switch rule, then a second page sign-in (added after, so the stage still had exactly one) with a hand-made rule. */
+  const withHandMade = async () => {
+    const w = await world({ listing: withHistory() });
+    await turnedOn(w);
+    w.state.listing = {
+      ...w.state.listing,
+      signIns: [
+        ...w.state.listing.signIns,
+        signIn({
+          id: OTHER,
+          place: { kind: 'site', domains: ['gist.github.com'], match: [] },
+          observed: [tappedFact('gist.github.com', 2)],
+        } as never),
+      ],
+    };
+    const hand = await approved(w, { signIn: OTHER, fields: ['username', 'password'] });
+    return { w, hand };
+  };
+
+  it('should read a hand-made active rule alone as no switch, and the switch rule beside it as auto', async () => {
+    const { w } = await withHandMade();
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    await w.service.retireSwitch(ACCOUNT);
+    should(w.service.switchState(ACCOUNT)).be.undefined();
+  });
+
+  it('should pause the switch when ANY record of the account is paused, whichever comes first', async () => {
+    const { w, hand } = await withHandMade();
+    await w.service.suspend(hand.view.id, 'factor-changed');
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'paused', because: 'factor-changed' });
+  });
+});

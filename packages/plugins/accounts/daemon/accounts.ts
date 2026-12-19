@@ -74,8 +74,12 @@ export interface AccountsCore {
   readonly switchOf: (account: AccountId) => AccountSwitch;
   /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
   readonly bindSwitchRules: (rules: SwitchRulePort) => void;
-  /** Before a rule is staged for Use automatically: refuses Never, drops an Ask first entry that would shadow it. */
+  /** Before a rule is staged for Use automatically: refuses Never. Writes nothing. */
   readonly prepareAuto: (account: AccountId) => Promise<void>;
+  /** Inside the rule's commit, after its proof: drops an Ask first entry that would shadow the rule. */
+  readonly settleAuto: (account: AccountId) => Promise<void>;
+  /** Ends the page rule of every account the file in effect turns down (Ask first, Never): at boot and on every config change. */
+  readonly retireTurnedDown: () => Promise<void>;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -195,6 +199,16 @@ export function buildAccounts(
     },
   });
 
+  // The file is one door to the switch and `setSwitch` another: whenever the config in effect moves, a rule an entry turned
+  // down ends too, so no edit that removes the entry can bring it back (W1-12). Unbound until the rule service exists.
+  kernel.config.watch(configDef, () => {
+    void defaults.retireTurnedDown().catch((error: unknown) => {
+      kernel.log.warn('accounts: a turned-down account switch could not end its rule; it reads closed meanwhile', {
+        why: error instanceof Error ? error.message : String(error),
+      });
+    });
+  });
+
   const routes = accountRoutes({
     accounts,
     get recipes() {
@@ -296,6 +310,8 @@ export function buildAccounts(
     switchOf: account => defaults.switchOf(account),
     bindSwitchRules: rules => defaults.bindRules(rules),
     prepareAuto: async account => await defaults.prepareAuto(account),
+    settleAuto: async account => await defaults.settleAuto(account),
+    retireTurnedDown: async () => await defaults.retireTurnedDown(),
     ...(vault === undefined ? {} : { vault }),
   };
   return {

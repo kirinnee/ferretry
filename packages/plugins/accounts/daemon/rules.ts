@@ -171,6 +171,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     clock,
     warn: message => kernel.log.warn(`sign-in rules: ${message}`),
     terminalRules,
+    switchProven: core.settleAuto,
   });
   const suggestions = new SignInRuleSuggestions({
     accounts: { listing: async () => await accounts.keyedList() },
@@ -249,7 +250,19 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => pasteRules.load(),
   });
-  kernel.jobs.add({ id: 'accounts.sign-in-rules', schedule: { onceAfterStart: true }, run: async () => rules.load() });
+  kernel.jobs.add({
+    id: 'accounts.sign-in-rules',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      await rules.load();
+      // A rule left under an account the file already turns down ends now (an edit made while the daemon was off).
+      await core.retireTurnedDown().catch((error: unknown) => {
+        kernel.log.warn('accounts: a turned-down account switch could not end its rule', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      });
+    },
+  });
   // No approval survives a restart (I205): any card still presenting one is closed.
   kernel.jobs.add({
     id: 'accounts.phone-approvals-restore',

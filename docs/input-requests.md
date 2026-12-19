@@ -1761,15 +1761,22 @@ engine and every check below stays on it; its public create/edit surface goes in
   because the schema needs a bound; it pauses at 60 days unused instead). It needs the account's ONE password sign-in on a web page
   (none or several: refused; one through another account is that account's own switch) and the sign-in the owner has done by hand twice
   (kept until the picture request, W1-12c). Then the ordinary bind and commit take it: ONE `approve-sign-in-rule` passkey bound to the
-  staged bytes (the proof the daemon keeps and re-checks offline before every fill). **`PUT /v1/accounts/:id/switch` to `auto` is
+  staged bytes (the proof the daemon keeps and re-checks offline before every fill). The stage changes **nothing** (it only refuses Never);
+  an owner's Ask first entry that would shadow the rule is dropped **inside the commit, after the passkey proof and before the rule is
+  written** (and the commit fails, approving nothing, if it cannot be dropped). **`PUT /v1/accounts/:id/switch` to `auto` is
   refused** (`409 rule_required`): there is no bare write of Use automatically. A `Never` account is changed to Ask first first
   (`409 switch_is_never`). Turning Ask first or Never on **ends the account's page rule first, in one write, and writes nothing if that
-  fails**; the machine's admin token may do it, since it only narrows. A terminal rule (sudo, su, doas) is no switch's: it keeps its
+  fails** (a repeat of the same value still ends a paused rule left behind); the machine's admin token may do it, since it only narrows. A terminal rule (sudo, su, doas) is no switch's: it keeps its
   own 7-day cap and its own rows, untouched.
 - **What the switch reads.** The owner's `never` wins over everything; an owner's `ask-first` entry wins over a rule (a file edited by
-  hand fails closed); a rule in force reads `auto`; a **paused** rule reads `ask-first` and `GET /v1/accounts/switches` says why
+  hand fails closed); **`auto` is read only from an active, unpaused rule that is the switch's own** (signed for the switch's lifetime): a
+  bare `auto` entry with no rule (the upgrade, or a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs
+  the passkey; every page record of the account is considered (any paused one pauses the switch); a **paused** rule reads `ask-first` and `GET /v1/accounts/switches` says why
   (`paused: { <ACCOUNT>: "Paused: …" }`). A page rule **fills only while its account reads `auto`** (`RuleSignInGrants.switchAuto`, at
-  every look and at the last check before typing); the rule stays on disk when the switch is turned off by hand.
+  every look and at the last check before typing); **no rule stays on disk under an account the config in effect turns down**: when
+  `accounts.yaml` in effect reads Ask first or Never for an account (a hand edit, `fy config`, a `config_write`, a confirmed held
+  edit; and once at boot), the account's page rule ends in one write. An account turned down stays noted until its rule is gone, so an
+  edit that then removes the entry reads Ask first with no rule: it can never revive one.
 - **The kept checks, all on this path** (each has a test in `switch-path.test.ts`): the pins (account, the sign-in's **exact** hosts,
   every ferret or the sessions stamped with one project, codes made here only from the pinned key); the passkey bound to the exact
   bytes; frame origin equals page origin; no script the ferret ran on that host in any session; the rate caps (10 fills an hour per
@@ -1779,11 +1786,11 @@ engine and every check below stays on it; its public create/edit surface goes in
   switch back on (the next revision of the same rule).
 - **Dropped:** the 30–90 day cap, "one rule per sign-in" as a screen, and the rule sheet's ticks. **Kept for now, declared:** "sign in by
   hand twice first" (the first-fill picture is W1-12c), and the standing-rule routes and screens until W1-12b. **No data migration:** 0 standing rules are
-  in use on this machine; one that is on disk keeps working as the rule of its account until W1-12b names leftovers in the doctor note.
+  in use on this machine; a hand-made page rule (not signed for the switch's lifetime) no longer turns the switch on, and W1-12b names leftovers in the doctor note.
 - **A direct edit of `accounts.yaml` to `auto` is HELD** like any default line (`accountSwitchDifferences` compares the switch **in
   effect** before and after for every handle either side names, so removing an entry or moving a default line can never reach Use
-  automatically unseen). An `auto` entry written that way, or by the one-time upgrade below, has **no rule**: the just-in-time chain
-  reads it as automatic, but **no page fill happens without the account's rule**.
+  automatically unseen). An `auto` entry written that way, or by the one-time upgrade below, has **no rule**: it reads **Ask first**
+  (the just-in-time chain and the app both), and nothing is filled without the account's rule.
 - **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
 - **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
   it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit

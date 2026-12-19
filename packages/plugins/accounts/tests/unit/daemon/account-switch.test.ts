@@ -225,13 +225,16 @@ describe('the account switch routes', () => {
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
     state.passkey = false;
     await h.runJob('accounts.switch-upgrade');
-    // The upgrade wrote the owner's earlier proof as an entry of its own: nothing is asked and nothing is held.
-    should(await read()).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
+    // The upgrade wrote the owner's earlier proof as an entry of its own: nothing is asked and nothing is held. An entry
+    // with no rule behind it reads Ask first, and the app is told what turns it on (the passkey on the sign-in).
+    should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
+    const note = (await h.request('GET', '/v1/accounts/switches')).json<{ paused?: Record<string, string> }>().paused;
+    should(note?.['GITHUB']).containEql('needs your passkey');
     state.passkey = true;
     // It is one-time: a line added later is never turned into auto, even after another boot step.
     should((await line('gitlab.com', 'GITLAB')).status).equal(200);
     await h.runJob('accounts.switch-upgrade');
-    should(await read()).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
+    should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
     // Turning it down is free and stays down although the line still names it.
     state.passkey = false;
     should((await put('GITHUB', 'ask-first')).status).equal(200);

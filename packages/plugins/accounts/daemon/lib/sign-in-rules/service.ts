@@ -129,6 +129,12 @@ export interface SignInRulePorts {
    * Absent: it can't.
    */
   readonly terminalRules?: () => boolean;
+  /**
+   * The account switch's own rule is being committed: its passkey proof held, the rule not yet written. The daemon drops an
+   * Ask first entry that would shadow it here (W1-12), so a stage or a refused commit changes nothing. Rejects when it
+   * cannot, and then nothing is approved. Absent: nothing to settle.
+   */
+  readonly switchProven?: (account: AccountId) => Promise<void>;
 }
 
 /** A refusal with a next step of its own: the route answers `status` and `code` in these words. */
@@ -179,6 +185,8 @@ interface Stage {
       }
     | undefined;
   readonly account: AccountRef;
+  /** Staged by {@link SignInRuleService.stageForAccount}: the account switch's own rule, settled at its commit. */
+  readonly switch?: true;
   readonly username?: string | undefined;
   readonly place: Place;
   /** The label of the pinned 2FA key, when the rule types the code. */
@@ -209,6 +217,10 @@ function requireOwner(caller: PasteRuleCaller): Owner {
     throw new SignInRuleError(403, OWNER_ONLY_CODE, ownerOnlyWords('makes, changes or reads standing rules'));
   return caller;
 }
+
+/** The account switch's own rule: signed for the switch's lifetime, which the 90-day cap on a hand-made rule can never equal. */
+const isSwitchRule = (record: SignInRuleRecord): boolean =>
+  Date.parse(record.body.expiresAt) - Date.parse(record.body.createdAt) === SIGN_IN_SWITCH_LIFETIME_SECONDS * 1_000;
 
 const randomRuleId = (): SignInRuleId => `sr_${randomBytes(12).toString('hex')}`;
 const randomStageId = (): SignInRuleStageId => `srs_${randomBytes(12).toString('hex')}`;
@@ -513,6 +525,7 @@ export class SignInRuleService {
             },
           }),
       account: { id: snap.account.id, label: snap.account.label },
+      ...(lifetimeSeconds === SIGN_IN_SWITCH_LIFETIME_SECONDS ? { switch: true as const } : {}),
       ...(snap.account.username === undefined ? {} : { username: snap.account.username }),
       place: snap.signIn.place,
       ...(snap.codeKey === undefined ? {} : { codeKey: snap.codeKey }),
@@ -585,13 +598,16 @@ export class SignInRuleService {
     account: AccountId,
   ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined {
     if (this.#health !== 'ok') return undefined;
-    const record = this.#records.find(each => each.body.surface === 'page' && each.body.pins.account === account);
-    if (record === undefined) return undefined;
-    const effective = signInRuleEffective(record, this.ports.clock.now());
-    if (record.suspended !== undefined) return { kind: 'paused', because: record.suspended.because };
+    const now = this.ports.clock.now();
+    const pages = this.#records.filter(each => each.body.surface === 'page' && each.body.pins.account === account);
+    // EVERY page record of the account is looked at, not the first: any one paused pauses the switch, and only an active
+    // rule that is the switch's own (signed for its no-end lifetime, which a hand-made rule can't be) turns it on.
+    const suspended = pages.find(each => each.suspended !== undefined)?.suspended;
+    if (suspended !== undefined) return { kind: 'paused', because: suspended.because };
     // An ended rule (a hand-made one that reached its end) is no switch: it reads as none, with nothing to say.
-    if (effective.status !== 'active') return undefined;
-    return this.#idle(record) ? { kind: 'paused', because: 'unused' } : { kind: 'auto' };
+    const active = pages.filter(each => signInRuleEffective(each, now).status === 'active');
+    if (active.some(each => this.#idle(each))) return { kind: 'paused', because: 'unused' };
+    return active.some(isSwitchRule) ? { kind: 'auto' } : undefined;
   }
 
   /** Whether terminal rules are offered (`terminalRulesOffered`). Off unless the composition root says so. */
@@ -797,6 +813,16 @@ export class SignInRuleService {
             ? 'the passkey or device that approved this rule is gone; nothing was approved'
             : 'the passkey confirmation does not match this rule; nothing was approved',
         );
+      // The switch's own rule: an Ask first entry that would shadow it goes now (the proof held, the write next); a
+      // refusal here approves nothing, and an entry gone without a rule reads exactly as it did.
+      if (held.switch === true)
+        await this.ports.switchProven?.(body.pins.account).catch(() => {
+          throw new SignInRuleError(
+            503,
+            'unavailable',
+            'the account switch could not be changed; nothing was approved',
+          );
+        });
       await this.#write([...this.#records.filter(each => each.body.id !== body.id), record.data]).catch(() => {
         throw new SignInRuleError(503, 'unavailable', 'the standing rules could not be saved; nothing was approved');
       });

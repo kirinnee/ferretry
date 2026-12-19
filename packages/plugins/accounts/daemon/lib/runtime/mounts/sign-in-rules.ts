@@ -144,7 +144,7 @@ const proofDemand = (): ApiResponse =>
 export function signInRuleRoutes(
   rules: SignInRuleService,
   suggestions: SignInRuleSuggestions,
-  /** Before an account's rule is staged: refuses Never and drops an Ask first entry that would shadow it (W1-12). */
+  /** Before an account's rule is staged: refuses Never, changes nothing (the Ask first entry goes at the commit, after the proof, W1-12). */
   prepareAuto: (account: AccountId) => Promise<void>,
 ): readonly MountedRoute[] {
   return [
