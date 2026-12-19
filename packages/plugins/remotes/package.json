@@ -1,0 +1,31 @@
+{
+  "name": "@ferretry/plugin-remotes",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Remote machines: the link a registered worker dials, its hello and the registry of live workers (surfaces piece W3)",
+  "type": "module",
+  "ferretry": {
+    "id": "remotes",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-access": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3",
+    "@ferretry/app": "workspace:*",
+    "@ferretry/plugin-connections": "workspace:*"
+  },
+  "sideEffects": false,
+  "bin": {
+    "fyw": "./agent/main.ts"
+  }
+}

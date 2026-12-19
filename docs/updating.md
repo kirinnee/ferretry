@@ -185,7 +185,7 @@ and `brew upgrade`. In that remaining race, brew can still install the next majo
 Starting with the guarded v4 release, every **4.x release** generates and commits
 `Casks/ferretry@4.rb`, with that release's archive URLs and SHA-256 checksums. GoReleaser publishes
 this second cask only for major version 4; all v5 releases leave it untouched. Both casks declare
-mutual conflicts because each links `fy`, `fyd` and `fyd-browser-worker`; they cannot be installed together. The `homebrew-cask`
+mutual conflicts because each links `fy`, `fyd`, `fyd-browser-worker` and `fyw`; they cannot be installed together. The `homebrew-cask`
 validation contract checks the major gate and, once the generated file exists, that its version is 4.x.
 
 To replace an accidentally installed unversioned v5 cask with v4:
