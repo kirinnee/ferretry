@@ -73,9 +73,10 @@ import {
 import { queueHolds, settleClashes } from './clash-queue.ts';
 import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
-import { type BoardIndex, blockedBy, dependencyCycle, type LaneSets, parentLoop } from './graph.ts';
+import { type BoardIndex, blockedBy, type LaneSets, parentLoop } from './graph.ts';
 import {
   blockCycle,
+  cycleCheck,
   freeDependency,
   freeWorldBlock,
   putExternalWait,
@@ -83,6 +84,7 @@ import {
   requireEventPossible,
   waitsOnExternal,
 } from '../work/blocks-service.ts';
+import { holdersOf } from '../work/holds.ts';
 import { laneFromFacts } from './lane-facts.ts';
 import { closedLaneOf, shippedCloseReason, SUB_TASK_SHIPPED_REASON } from './sub-task-close.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
@@ -359,6 +361,14 @@ const reopen = (
       `only the owner reopens ${ref} past ${from.name}, where it was dropped; reopen it there or earlier`,
       ['owner-human'],
     );
+  }
+  // A dropped child holds nothing; reopening it brings back the holds recorded on its holders. The one cycle rule (`blockCycle`).
+  if (task.dropped !== null) {
+    const cycleOf = cycleCheck(context.index);
+    for (const holder of holdersOf(task, context.index)) {
+      const cycle = cycleOf(holder.id, { id: task.id });
+      if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
+    }
   }
   return reopenTo(task, action.to, action.reason, action.ask, context);
 };
@@ -639,11 +649,8 @@ const depend = (
     }
   }
   if (override === undefined) {
-    // A block kind (Work) is judged on the OPEN blocks (B's wouldCycle); the older
-    // `shipped`/`released` spelling keeps the walk over every dependency. Every write whose entry is open is judged.
-    const cycle = isStoredUntil(action.until)
-      ? dependencyCycle(context.index, boardTask.id, task)
-      : blockCycle(context.index, boardTask.id, task);
+    // The one cycle rule (`blockCycle` over `effectiveBlocks`): both spellings, recorded Work holds included.
+    const cycle = blockCycle(context.index, boardTask.id, task);
     if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
   }
   const kept = override ?? existing?.override;

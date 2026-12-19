@@ -236,6 +236,25 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // Work (E2): the triage record, and a move to another stage. The same grant, audit and keyed replay as any act on a task.
+      route('POST /v1/board/tasks/:taskId/triage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/stage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
       route('POST /v1/board/skip', {
         minimum: 'operator',
         caller: 'any',
@@ -508,6 +527,73 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--reason <why>', help: 'why it moved; required for a move back' },
+        ],
+      }),
+      verb('task triage', {
+        summary: 'write a task’s triage: its kind, size, risk and how clear it is',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '-f, --file <path>',
+            help: 'read the whole triage record from a YAML or JSON file (- reads standard input)',
+          },
+          { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
+          { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
+          { flag: '--risk <level>', help: 'one of low | medium | high; risk outranks size' },
+          {
+            flag: '--tag <tag>',
+            help: 'a risk tag: data | security | money | prod | contract | hard-to-undo | multi-repo (repeatable) (default: [])',
+          },
+          {
+            flag: '--no <question>',
+            help: 'a clarity question answered NO (every other one is yes): doneCheckable | placeKnown | approachKnown | inputsReachable | noBlockingUnknowns | easyToUndo (repeatable) (default: [])',
+          },
+          {
+            flag: '--goal-unclear',
+            help: 'the goal itself is unclear (with a no on doneCheckable or noBlockingUnknowns: vague)',
+          },
+          {
+            flag: '--assume <text>',
+            help: 'an assumption that does not block the work, at most 80 characters (repeatable) (default: [])',
+          },
+          {
+            flag: '--assume-blocking <text>',
+            help: 'an assumption the work cannot go on without, at most 80 characters (repeatable) (default: [])',
+          },
+          {
+            flag: '--discovery <inquiry>',
+            help: 'an inquiry discovery must run: investigation | survey | scoping | evaluation | spike | risk-review (repeatable) (default: [])',
+          },
+          { flag: '--emergency', help: 'prod is down, data is being lost or a secret leaked: mitigate first' },
+          {
+            flag: '--perf <parameter>',
+            help: 'a performance parameter, most important first (repeatable) (default: [])',
+          },
+          { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
+        ],
+      }),
+      verb('task stage', {
+        summary:
+          'move a task to another stage (triage, discovery, spec, plans, work, built, proven, done, parked, stalled)',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'stage', help: 'the stage to move to' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--reason <why>', help: 'why it moved; the history keeps this' },
+          { flag: '--clear', help: 'while in discovery: it ended clear (every blocking assumption settled)' },
+          {
+            flag: '--settle <assumption>',
+            help: 'while in discovery: an assumption settled, by its exact text (repeatable) (default: [])',
+          },
+          {
+            flag: '--discovery-file <path>',
+            help: 'while in discovery: what it found, as YAML or JSON: outcome (clear, inconclusive or fanned-out), settle and add',
+          },
         ],
       }),
       verb('task progress', {

@@ -305,6 +305,8 @@
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
+        "mdast-util-from-markdown": "2.1.0",
+        "mdast-util-to-string": "4.0.0",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
         "yaml": "2.9.0",
