@@ -100,6 +100,17 @@ describe('device codes: the reader', () => {
       should(readDeviceCode(`${url}\nEnter the code: QBTH-MWKR\n`)?.service).not.equal('aws');
   });
 
+  it('should skip an address that does not parse, and read the one beside it', () => {
+    should(readDeviceCode('Open https://[not-an-address now\nEnter the code: QBTH-MWKR\n')).be.undefined();
+    should(
+      readDeviceCode('Open https://[not-an-address or https://github.com/login/device\nEnter the code: 8F43-ABCD\n'),
+    ).match({
+      service: 'github',
+      host: 'github.com',
+      code: '8F43-ABCD',
+    });
+  });
+
   it('should read nothing without both an address and a code', () => {
     should(readDeviceCode('Enter the code: QBTH-MWKR\n')).be.undefined();
     should(readDeviceCode('Open https://device.sso.us-east-1.amazonaws.com/ now\n')).be.undefined();
