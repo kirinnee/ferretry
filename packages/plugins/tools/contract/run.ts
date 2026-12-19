@@ -139,8 +139,8 @@ export const isRunner = (program: string): boolean => {
 
 /**
  * Commands that print a credential the tool derived (an STS or SSO session, an access token): the Vault masks only values it
- * holds, so these would reach the ferret's output unmasked. Argv words, in order and next to each other, anywhere in the
- * arguments (so a global option before them does not hide them); `also` is an argument that must be there too. BEST EFFORT: a
+ * holds, so these would reach the ferret's output unmasked. Argv words, in order (each next word anywhere after the previous
+ * one, so a global option before or between them does not hide them: awscli and cobra take options anywhere); `also` is an argument that must be there too. BEST EFFORT: a
  * wrapper script, an alias or another spelling is not caught (design: "Known print commands are blocked").
  */
 const PRINTS: Readonly<Record<string, readonly { readonly words: readonly string[]; readonly also?: string }[]>> = {
@@ -148,9 +148,24 @@ const PRINTS: Readonly<Record<string, readonly { readonly words: readonly string
     { words: ['configure', 'export-credentials'] },
     { words: ['sts', 'get-session-token'] },
     { words: ['ecr', 'get-login-password'] },
+    { words: ['sts', 'assume-role'] },
+    { words: ['sts', 'get-federation-token'] },
+    { words: ['sso', 'get-role-credentials'] },
+    { words: ['eks', 'get-token'] },
+    { words: ['ecr', 'get-authorization-token'] },
   ],
-  gcloud: [{ words: ['auth', 'print-access-token'] }, { words: ['auth', 'print-identity-token'] }],
-  gh: [{ words: ['auth', 'token'] }],
+  gcloud: [
+    // More specific spellings first: the first match names the command in the refusal.
+    { words: ['auth', 'application-default', 'print-access-token'] },
+    { words: ['auth', 'print-access-token'] },
+    { words: ['auth', 'print-identity-token'] },
+    { words: ['config', 'config-helper'] },
+  ],
+  gh: [
+    { words: ['auth', 'token'] },
+    { words: ['auth', 'status'], also: '--show-token' },
+    { words: ['auth', 'status'], also: '-t' },
+  ],
   az: [{ words: ['account', 'get-access-token'] }],
   kubectl: [{ words: ['config', 'view'], also: '--raw' }],
 };
@@ -159,10 +174,12 @@ const PRINTS: Readonly<Record<string, readonly { readonly words: readonly string
 export function printCommand(program: string, args: readonly string[]): string | undefined {
   const name = program.slice(program.lastIndexOf('/') + 1).toLowerCase();
   for (const known of PRINTS[name] ?? []) {
-    const at = args.findIndex((_, index) => known.words.every((word, step) => args[index + step] === word));
+    let next = 0;
+    for (const arg of args) if (arg === known.words[next]) next += 1;
     const flagged =
       known.also === undefined || args.some(arg => arg === known.also || arg.startsWith(`${known.also}=`));
-    if (at >= 0 && flagged) return [name, ...known.words, ...(known.also === undefined ? [] : [known.also])].join(' ');
+    if (next === known.words.length && flagged)
+      return [name, ...known.words, ...(known.also === undefined ? [] : [known.also])].join(' ');
   }
   return undefined;
 }

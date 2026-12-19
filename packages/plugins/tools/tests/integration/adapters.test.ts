@@ -7,7 +7,7 @@ import type { ConfigWriteOutcome, StateFileDef } from '@ferretry/kernel/contract
 import { DiskPackageFolder } from '../../cli/adapters/disk-package-folder.ts';
 import { TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
 import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.ts';
-import { lockedReference, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
+import { lockedReference, MAX_CONCURRENT_BUILDS, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
 import { RootShimFolders } from '../../daemon/adapters/root-shims.ts';
 import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
@@ -378,6 +378,32 @@ describe('the nix programs: a pinned build in the background, remembered, never 
     expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/new/bin/aws' });
     programs.forget(FLAKE);
     expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+  });
+
+  test('at most three builds run at once: a fourth waits for a place, one build per flake still, and a waiting flake that was forgotten is never built', async () => {
+    const ok = (n: number) => ({ exitCode: 0, stdout: `/nix/store/p${n}\n`, stderr: '' });
+    const { calls, spawn, release } = spawnOf([ok(1), ok(2), ok(3), ok(4), ok(5)], true);
+    const programs = new NixPrograms(spawn as never);
+    const flakes = [1, 2, 3, 4, 5].map(n => ({ ref: `github:example/tool${n}`, lock: FLAKE.lock }));
+    for (const flake of flakes) programs.prepare(flake);
+    programs.prepare(flakes[3] as never);
+    expect(calls).toHaveLength(MAX_CONCURRENT_BUILDS);
+    expect(MAX_CONCURRENT_BUILDS).toBe(3);
+    // The waiting ones answer "building" like the running ones.
+    expect(programs.locate(flakes[3] as never, 'x')).toEqual({ ok: false, state: 'building' });
+    // The fifth is forgotten while it waits: it is never built.
+    programs.forget(flakes[4] as never);
+    release();
+    await settle();
+    expect(calls).toHaveLength(4);
+    expect(calls[3]?.args.join(' ')).toContain('tool4');
+    expect(programs.locate(flakes[0] as never, 'x')).toEqual({ ok: true, path: '/nix/store/p1/bin/x' });
+    release();
+    release();
+    release();
+    await settle();
+    expect(calls).toHaveLength(4);
+    expect(programs.locate(flakes[3] as never, 'x')).toEqual({ ok: true, path: '/nix/store/p4/bin/x' });
   });
 });
 

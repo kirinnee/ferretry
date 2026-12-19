@@ -292,6 +292,15 @@ describe('known print commands', () => {
     ['gh', ['auth', 'token']],
     ['az', ['account', 'get-access-token']],
     ['kubectl', ['config', 'view', '--raw']],
+    ['aws', ['sts', 'assume-role']],
+    ['aws', ['sts', 'get-federation-token']],
+    ['aws', ['sso', 'get-role-credentials']],
+    ['aws', ['eks', 'get-token']],
+    ['aws', ['ecr', 'get-authorization-token']],
+    ['gcloud', ['auth', 'application-default', 'print-access-token']],
+    ['gcloud', ['config', 'config-helper']],
+    ['gh', ['auth', 'status', '--show-token']],
+    ['gh', ['auth', 'status', '-t']],
   ];
 
   test.each(PRINTING)('%s %p is refused before anything starts, with or without secrets', (program, words) => {
@@ -300,6 +309,21 @@ describe('known print commands', () => {
       expect(runRefusal('x · y', program, words, slots)).toBe(
         `x · y: \`${said}\` prints a credential, and the Vault can mask only the secrets it holds, so Ferretry will not run it`,
       );
+  });
+
+  test.each([
+    ['aws', ['configure', '--profile', 'default', 'export-credentials'], 'aws configure export-credentials'],
+    ['aws', ['configure', '--region', 'us-east-1', 'export-credentials'], 'aws configure export-credentials'],
+    ['kubectl', ['config', '--kubeconfig=/fake/kube', 'view', '--raw'], 'kubectl config view --raw'],
+  ] as const)('an option BETWEEN the words does not hide them: %s %p', (program, args, said) => {
+    expect(runRefusal('l', program, args, {})).toContain(`\`${said}\``);
+  });
+
+  test('words that are not all there in order, and an unrelated command, still run', () => {
+    expect(runRefusal('l', 'aws', ['export-credentials', '--profile', 'p', 'configure'], {})).toBeUndefined();
+    expect(runRefusal('l', 'aws', ['configure', '--profile', 'default', 'list'], {})).toBeUndefined();
+    expect(runRefusal('l', 'kubectl', ['config', '--kubeconfig=/fake/kube', 'view'], {})).toBeUndefined();
+    expect(runRefusal('l', 'aws', ['--region', 'us-east-1', 's3', 'ls'], {})).toBeUndefined();
   });
 
   test('a global option before the words, a capitalised program and an = flag do not hide them; other commands of the same programs run', () => {

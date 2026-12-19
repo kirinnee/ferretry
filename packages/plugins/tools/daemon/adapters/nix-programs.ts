@@ -8,6 +8,8 @@ const BUILD_TIMEOUT_MS = 20 * 60_000;
 const OUT_PATH = /^\/[^\s\p{Cc}]+$/u;
 const NO_NIX = 'Tools need Nix on this machine, and `nix` could not be started: install Nix, then run it again';
 const MAX_NIX_SAYING = 300;
+/** At most this many `nix build`s run at once; the rest wait their turn (a box with many tools must not start them all at boot). */
+export const MAX_CONCURRENT_BUILDS = 3;
 
 /**
  * A flake reference pinned by its hash: `nix` refuses a flake whose content is not the one the package named, so an unlocked
@@ -29,12 +31,15 @@ interface Slot {
 
 /**
  * Builds a tool's flake with `nix build` (never `nix search`) and answers the path of a program in its `bin/`. Builds happen in the
- * BACKGROUND, one per locked flake however many installs name it ({@link prepare}, at an install and at boot); a run never waits for
+ * BACKGROUND, one per locked flake however many installs name it ({@link prepare}, at an install and at boot) and at most {@link MAX_CONCURRENT_BUILDS} at a time (the rest queue); a run never waits for
  * one (a request held past the listener's idle timeout is reset), so {@link locate} answers what is there now. A built path is
  * remembered for as long as the daemon runs; a failed build is told once and started again.
  */
 export class NixPrograms implements ToolPrograms {
   readonly #slots = new Map<string, Slot>();
+  /** Builds waiting for one of the {@link MAX_CONCURRENT_BUILDS} places, oldest first. */
+  readonly #waiting: (() => boolean)[] = [];
+  #running = 0;
 
   constructor(private readonly spawn: Pick<SpawnPort, 'run'>) {}
 
@@ -65,9 +70,27 @@ export class NixPrograms implements ToolPrograms {
   #start(flake: ToolFlake): void {
     const slot: Slot = {};
     this.#slots.set(keyOf(flake), slot);
-    void this.#build(lockedReference(flake.ref, flake.lock)).then(built => {
-      slot.result = built;
+    const key = keyOf(flake);
+    this.#waiting.push(() => {
+      // Forgotten or replaced while it waited: nobody holds this slot, so it is not built.
+      if (this.#slots.get(key) !== slot) return false;
+      void this.#build(lockedReference(flake.ref, flake.lock)).then(built => {
+        slot.result = built;
+        this.#running -= 1;
+        this.#drain();
+      });
+      return true;
     });
+    this.#drain();
+  }
+
+  /** Starts waiting builds while there is a place for them. */
+  #drain(): void {
+    while (this.#running < MAX_CONCURRENT_BUILDS) {
+      const begin = this.#waiting.shift();
+      if (begin === undefined) return;
+      if (begin()) this.#running += 1;
+    }
   }
 
   async #build(reference: string): Promise<Built> {
