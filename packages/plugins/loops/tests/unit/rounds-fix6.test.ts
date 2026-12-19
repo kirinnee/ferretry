@@ -22,7 +22,11 @@ const AT = { ...NEED, file: 'src/a.ts', line: 10 };
 const verbs = (r: Rig) =>
   new RoundsService({
     store: r.rounds,
-    authority: new RoundAuthority({ roleOf: r.rounds.roleOf.bind(r.rounds), parentOf: async () => 'fy-lead' }),
+    authority: new RoundAuthority({
+      roleOf: r.rounds.roleOf.bind(r.rounds),
+      parentOf: async () => 'fy-lead',
+      issueOf: async () => undefined,
+    }),
   });
 
 type Addresses = readonly { finding: string; outcome: 'resolved' | 'not-reproduced' }[];

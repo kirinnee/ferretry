@@ -223,6 +223,29 @@ any unlocked machine.
 Nothing to rotate: the relay never holds a key or code. Use the **direct** carrier if you can reach
 the machine, or [run your own relay](cloudflare-relay-self-hosting.md).
 
+## Host Antigravity sign-in
+
+Antigravity ferrets share the owner's terminal sign-in in place (`store: host`). Logins asks the kernel to link exactly
+one host token and, when present, agy's existing onboarding record into each Antigravity ferret's private HOME.
+It never invents or changes the owner's data-use consent: absent onboarding leaves agy's own consent screen intact.
+If that host record was removed after launch, revive refuses its stale private symlink until the owner removes it.
+The empty unified-session marker is created exclusively at its literal private HOME path without following links;
+an existing regular marker is retained and any other kind is refused. Antigravity credential placement is limited to one ferret's
+matching scope and uses descriptor paths for creation and cleanup. Hosts without descriptor paths, including macOS
+without them, are unsupported and fail closed. Codex retains its existing checked-path fallback. A failed placement
+atomically quarantines the destination before checking its identity and link text; only a matching credential symlink
+is deleted. A captured replacement stays quarantined and launch refuses. Proof never follows an unrelated destination link.
+The daemon never reads or copies either file's contents, and
+plugins cannot read through that link or use the capability for another receiver or destination. Other state stays in
+the ferret's private HOME. The source must be a regular file with one name; a missing host file means not signed in.
+
+The agy child and its shell tools run as the owner. They can read or rewrite the shared token and onboarding record,
+and a sign-out or account change affects the owner's terminal and every ferret sharing it. The kernel admits only the
+two named regular host files, proved only at placement, not for the link's lifetime. A later host-side symlink replacing
+either source makes a running child follow the new target, including another host file. A future mint refuses that
+source; an already running child keeps its pathname link. No copy of the host `.gemini` directory is made. It adds no OS isolation:
+see [the credential-link threat model](secrets.md#a-harness-sign-in-file-in-a-ferrets-home).
+
 ## What this does not protect
 
 Said plainly, because "zero trust" sounds like more than it is:

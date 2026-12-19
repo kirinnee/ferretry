@@ -69,6 +69,8 @@ import {
   type StoredProofStepUpAct,
   type TokenClass,
   UNLOCK_REQUIRED_CODE,
+  WORKER_NOT_ADMITTED_CODE,
+  WORKER_ONLY_CODE,
   type WardenRemedyAuthorizer,
   type WardenRemedyDecision,
   type WardenRemedyGrant,
@@ -131,7 +133,26 @@ export interface GateAdmissionDeps {
 
 /** Whether a route is served before authentication is attempted — the public shortcut (today's `servedPublicly`). */
 const servedPublicly = (route: ScopedRoute): boolean =>
-  route.minimum === 'none' && route.wardenRemedy === undefined && route.caller === 'any';
+  route.minimum === 'none' &&
+  route.wardenRemedy === undefined &&
+  route.caller === 'any' &&
+  route.principal === undefined;
+
+/** A worker machine on a route that is not a worker route: the one answer, whatever else the route would ask. */
+const workerNotAdmitted = (request: ApiRequest): AdmissionDecision<never> =>
+  refused(
+    errorResponse(
+      403,
+      `a worker machine may only use its own link, not ${request.method} ${request.path}`,
+      WORKER_NOT_ADMITTED_CODE,
+    ),
+  );
+
+/** Anyone but a registered worker machine on a worker route. */
+const workerOnly = (request: ApiRequest): AdmissionDecision<never> =>
+  refused(
+    errorResponse(403, `only a registered worker machine may use ${request.method} ${request.path}`, WORKER_ONLY_CODE),
+  );
 
 /** Today's `meetsMinimum`. */
 function meetsMinimum(tokenClass: TokenClass, minimum: ScopedRoute['minimum']): boolean {
@@ -411,7 +432,8 @@ export class GateAdmission implements Admission {
       case 'device': {
         const answer = this.#device(authentication.principal);
         const daemonWide = this.deps.policy()?.grants;
-        if (answer.kind !== 'device' || daemonWide === undefined) return { kind: 'none' };
+        if (answer.kind !== 'device' || daemonWide === undefined || answer.standing.platform === 'worker')
+          return { kind: 'none' };
         return { kind: 'device', grants: intersectGrants(daemonWide, answer.standing.grants) };
       }
     }
@@ -496,6 +518,11 @@ export class GateAdmission implements Admission {
     // A MEMBER IS REFUSED BY THE MAIN TABLE BEFORE ANYTHING ELSE, the public shortcut included.
     if (request.principal?.kind === 'member') return forbidden(request);
     if (request.arrival.kind !== 'delegated' && servedPublicly(descriptor)) {
+      // A WORKER'S SESSION IS REFUSED HERE TOO: its one door is its own route, so a public read is not another.
+      if (request.principal?.kind === 'device') {
+        const answer = this.#device(request.principal);
+        if (answer.kind === 'device' && answer.standing.platform === 'worker') return workerNotAdmitted(request);
+      }
       if (descriptor.privilegedOnly === true && !(request.arrival.kind === 'local' && request.arrival.privileged))
         return forbidden(request);
       return { outcome: 'admitted', standing: {}, actor: 'owner-viewer' };
@@ -567,6 +594,10 @@ export class GateAdmission implements Admission {
     )
       return forbidden(request, 'the presented credential may not use');
 
+    // A WORKER ROUTE IS A WORKER'S ALONE: no admin token, ferret, warden or connector reaches it (a device is judged below,
+    // once its record says what it is).
+    if (descriptor.principal === 'worker' && authentication.tokenClass !== 'device') return workerOnly(request);
+
     // THE PROVED DEVICE, as its provider answers for it now. A device whose record is gone is undetermined (G140).
     let device: DeviceHolderStanding | undefined;
     if (authentication.tokenClass === 'device') {
@@ -581,6 +612,12 @@ export class GateAdmission implements Admission {
           ),
         );
       device = answer.standing;
+      // THE WORKER GATE (fails closed): a worker is admitted ONLY where the route says so, and a worker route admits ONLY a
+      // worker. A route that declares nothing is not a worker route, so a worker is refused there, the other
+      // `unlockExempt` routes included.
+      const worker = device.platform === 'worker';
+      if (worker !== (descriptor.principal === 'worker'))
+        return worker ? workerNotAdmitted(request) : workerOnly(request);
     }
     const policy = this.deps.policy();
     const subject: StepUpSubject | undefined =
@@ -601,6 +638,8 @@ export class GateAdmission implements Admission {
       device !== undefined &&
       !onHost &&
       descriptor.unlockExempt !== true &&
+      // A worker holds no passkey and can never unlock: its own route is the one place it is served without.
+      descriptor.principal !== 'worker' &&
       subject !== undefined &&
       (((policy === undefined || policy.security.unlockOnOpen) && !unlocked) ||
         this.deps.stepUps.unlockRequired(subject))

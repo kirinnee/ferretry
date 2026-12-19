@@ -146,7 +146,7 @@ const sentenceList = (items: readonly string[]): string =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
 /** What an investigation's verdict may do alone. Closing a leftover is a rule, never a verdict. */
-const ACT_ALONE_WORDS: Readonly<Record<Exclude<keyof WardenMayActAlone, 'closeLeftovers'>, string>> = {
+const ACT_ALONE_WORDS: Readonly<Record<Exclude<keyof WardenMayActAlone, 'closeLeftovers' | 'kill'>, string>> = {
   nudge: 'nudge',
   resume: 'resume or revive',
   restart: 'restart a dead or frozen process',

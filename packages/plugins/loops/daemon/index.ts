@@ -57,6 +57,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         authority: new RoundAuthority({
           roleOf: (task, round, ferret) => rounds.roleOf(task, round, ferret),
           parentOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.parent,
+          issueOf: (task, finding) => rounds.findingIssue(task, finding),
         }),
       });
       const reconciler = new Reconciler(store, kernel.config, nowMs);
@@ -100,6 +101,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         ferrets: needs.ferrets,
         reconciler,
         board: () => uses.board.current(),
+        asks: () => uses.asks.current(),
         pulls: () => uses.pulls.current(),
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
@@ -113,6 +115,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
         started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
+        decisions: () => uses.decisions.current(),
       });
 
       const api = createLoopsApi(service, store, nowMs);

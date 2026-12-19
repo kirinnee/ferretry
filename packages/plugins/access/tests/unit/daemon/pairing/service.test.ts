@@ -27,6 +27,7 @@ import {
   FULL_DEVICE_GRANTS,
   invitationRedeemableByAnotherDevice,
   LIMITED_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   type PairingCode,
   type PairingId,
   pairingMintOutcome,
@@ -251,6 +252,8 @@ function fixture(
     /** How long a code lives, when a case proves the try-build lifetime (the production wiring never names one). */
     readonly codeTtlSeconds?: 120 | 7_200;
     readonly onGranted?: PairingGrantObserver;
+    /** Whether a device holds a live link, when a case is about a worker that stays connected. */
+    readonly linked?: (deviceId: string) => boolean;
   } = {},
 ) {
   const clock = new FakeClock();
@@ -284,6 +287,7 @@ function fixture(
     ...(options.audit === undefined ? {} : { audit: options.audit }),
     ...(options.codeTtlSeconds === undefined ? {} : { codeTtlSeconds: options.codeTtlSeconds }),
     ...(options.onGranted === undefined ? {} : { onGranted: options.onGranted }),
+    ...(options.linked === undefined ? {} : { linked: options.linked }),
   });
   const mint = () => service.mint();
   return { clock, cryptography, devices, credentials, service, mint };
@@ -313,6 +317,7 @@ describe('PairingService minting and status', () => {
       reach: 'any-device',
       // What a device redeeming it will hold: full access behind the unlock, unless minted `--limited`.
       grants: 'full',
+      kind: 'device',
     });
     should(service.status(PAIRING_ID)).deepEqual({
       pairingId: PAIRING_ID,
@@ -823,7 +828,13 @@ describe('PairingService redemption', () => {
 
     should(result.kind).equal('paired');
     should(grants).deepEqual([
-      { deviceId: FIRST_DEVICE_ID, deviceName: 'phone', carrier: 'relay', createdAt: '2026-08-03T12:00:00.000Z' },
+      {
+        deviceId: FIRST_DEVICE_ID,
+        deviceName: 'phone',
+        carrier: 'relay',
+        createdAt: '2026-08-03T12:00:00.000Z',
+        kind: 'device',
+      },
     ]);
     should(persistedWhenTold).deepEqual([1]);
     should(JSON.stringify(grants)).not.containEql(DEVICE_KEY);
@@ -2109,6 +2120,7 @@ describe('PushNewDeviceAlert (every other enrolled browser hears of a new device
     deviceId: FIRST_DEVICE_ID,
     deviceName: 'Secret Phone',
     carrier,
+    kind: 'device',
     createdAt: '2026-08-03T12:00:00.000Z',
   });
   const alertWith = (
@@ -2361,5 +2373,203 @@ describe('PairingService code lifetime (a try build lives two hours, every other
       await redeemDirect(service, { code: SECOND_CODE, deviceName: 'phone' }, 'lan-peer');
     }
     should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
+  });
+});
+
+describe('PairingService workers (W1: a machine that dials in, holding nothing)', () => {
+  const DAY_MS = 24 * 60 * 60 * 1_000;
+  const worker = async (options: Parameters<typeof fixture>[0] = {}) => {
+    const built = fixture(options);
+    const minted = built.service.mint('full', 'worker');
+    const redemption = await redeemDirect(built.service, { code: CODE, deviceName: 'build box' }, 'peer-one');
+    return { ...built, minted, redemption };
+  };
+
+  it('W7 mints a worker code that echoes the kind and says it grants nothing, whatever set was named', () => {
+    const { service } = fixture();
+
+    const minted = service.mint('full', 'worker');
+
+    should(minted.kind).equal('worker');
+    should(minted.grants).equal('none');
+    should(service.mint().kind).equal('device');
+  });
+
+  it('W8 records platform worker with EVERY grant off, and the observer is told it is a worker', async () => {
+    const seen: PairingGrant[] = [];
+    const { service, devices, redemption } = await worker({
+      onGranted: async grant => {
+        seen.push(grant);
+      },
+    });
+
+    should(redemption.kind).equal('paired');
+    should(devices.records[0]?.platform).equal('worker');
+    should(service.deviceGrants(FIRST_DEVICE_ID)).deepEqual(NO_DEVICE_GRANTS);
+    should(Object.values(NO_DEVICE_GRANTS).every(grant => !grant.use && !grant.configure)).be.true();
+    should(seen.map(grant => grant.kind)).deepEqual(['worker']);
+    should(service.isWorker(FIRST_DEVICE_ID)).be.true();
+  });
+
+  it('W9 a device redeemed from a device code is still a browser, and is not a worker', async () => {
+    const { service, devices } = fixture();
+    service.mint();
+    await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'peer-one');
+
+    should(devices.records[0]?.platform).equal('browser');
+    should(service.isWorker(FIRST_DEVICE_ID)).be.false();
+    should(service.isWorker(SECOND_DEVICE_ID)).be.false();
+  });
+
+  it('W10 lists a worker as a worker in the device list, with no grants', async () => {
+    const { service } = await worker();
+
+    const listed = await service.devices();
+
+    should(listed.map(entry => entry.platform)).deepEqual(['worker']);
+    should(listed[0]?.grants).deepEqual(NO_DEVICE_GRANTS);
+  });
+
+  it('W11 never idles out while its link is live, and counts its idle period from the day the link ended', async () => {
+    let linked = true;
+    const { service, clock } = await worker({ linked: () => linked });
+
+    clock.nowMs += 90 * DAY_MS;
+    const whileLinked = await service.deviceKey(FIRST_DEVICE_ID);
+    const listedWhileLinked = await service.devices();
+    // The link ends: it was last seen NOW, so thirty days run from here and not from the pairing.
+    linked = false;
+    service.linkEnded(FIRST_DEVICE_ID);
+    clock.nowMs += 29 * DAY_MS;
+    const afterTwentyNineDays = await service.deviceKey(FIRST_DEVICE_ID);
+    clock.nowMs += 2 * DAY_MS;
+    const afterThirtyOne = await service.deviceKey(FIRST_DEVICE_ID);
+
+    should(whileLinked).equal(DEVICE_KEY);
+    should(listedWhileLinked).have.length(1);
+    should(afterTwentyNineDays).equal(DEVICE_KEY);
+    should(afterThirtyOne).be.undefined();
+  });
+
+  it('W12 a worker with no link expires at thirty days like any device', async () => {
+    const { service, clock } = await worker({ linked: () => false });
+
+    clock.nowMs += 31 * DAY_MS;
+
+    should(await service.deviceKey(FIRST_DEVICE_ID)).be.undefined();
+  });
+
+  it('W13 a live link keeps only a WORKER alive: a browser tab that holds a link idles out as before', async () => {
+    const built = fixture({ linked: () => true });
+    built.service.mint();
+    await redeemDirect(built.service, { code: CODE, deviceName: 'phone' }, 'peer-one');
+
+    built.clock.nowMs += 31 * DAY_MS;
+
+    should(await built.service.deviceKey(FIRST_DEVICE_ID)).be.undefined();
+  });
+
+  it('W14 a link ending says nothing for a browser: only a worker is seen at the disconnect', async () => {
+    const built = fixture();
+    built.service.mint();
+    await redeemDirect(built.service, { code: CODE, deviceName: 'phone' }, 'peer-one');
+    built.clock.nowMs += 20 * DAY_MS;
+
+    built.service.linkEnded(FIRST_DEVICE_ID);
+    built.clock.nowMs += 11 * DAY_MS;
+
+    should(await built.service.deviceKey(FIRST_DEVICE_ID)).be.undefined();
+  });
+
+  it('W15 a worker still counts toward the device ceiling and the hourly grant limit', async () => {
+    const built = fixture();
+    for (let index = 0; index < PAIRING_MAX_DEVICES; index += 1)
+      built.credentials.add({
+        id: `fy_device_id_${String(index).padStart(22, 'x')}`,
+        daemonId: DAEMON_ID,
+        name: 'someone',
+        platform: 'browser',
+        createdAt: '2026-08-03T12:00:00.000Z',
+        lastSeenAt: '2026-08-03T12:00:00.000Z',
+        publicKey: DEVICE_KEY,
+        grants: FULL_DEVICE_GRANTS,
+      });
+    built.service.mint('full', 'worker');
+
+    should((await redeemDirect(built.service, { code: CODE, deviceName: 'build box' }, 'peer-one')).kind).equal(
+      'refused',
+    );
+  });
+});
+
+describe('AuditedPairingService workers (worker.registered / worker.revoked)', () => {
+  const build = () => {
+    const drafts: { event: string; subject?: string; detail?: Record<string, unknown> }[] = [];
+    const clock = new FakeClock();
+    const service = new AuditedPairingService(
+      {
+        daemonId: DAEMON_ID,
+        daemonName: 'workstation',
+        reach: () => ({
+          advertisement: { kind: 'address', url: 'https://workstation.example.test', origin: 'operator' },
+        }),
+        carriers: { current: () => CARRIERS },
+        clock,
+        cryptography: new FakeCryptography(),
+        devices: new RecordingDevices(),
+        credentials: new PairingDeviceRegistry(DAEMON_ID),
+      },
+      {
+        log: async draft => {
+          drafts.push(draft as never);
+        },
+        alert: { newDevicePaired: async () => undefined },
+        failures: () => undefined,
+      },
+    );
+    return { service, drafts, clock };
+  };
+
+  it('W16 writes worker.registered, with the worker id and never device.paired, when a worker is let in', async () => {
+    const { service, drafts } = build();
+    service.mint('full', 'worker');
+
+    await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer-one');
+
+    should(drafts.map(draft => draft.event)).deepEqual(['worker.registered']);
+    should(drafts[0]?.subject).equal(FIRST_DEVICE_ID);
+  });
+
+  it('W17 writes worker.revoked when an owner removes a worker, and device.revoked is not written for a worker by the service', async () => {
+    const { service, drafts } = build();
+    service.mint('full', 'worker');
+    await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer-one');
+    drafts.length = 0;
+
+    const removed = await service.revokeDevice(FIRST_DEVICE_ID, 'device:fy_device_id_owner');
+
+    should(removed).be.true();
+    should(drafts.map(draft => draft.event)).deepEqual(['worker.revoked']);
+    should(drafts[0]?.detail).deepEqual({ reason: 'revoked' });
+  });
+
+  it('W18 writes worker.revoked for an idle expiry too, and a browser is still device.paired then device.expired', async () => {
+    const { service, drafts, clock } = build();
+    service.mint('full', 'worker');
+    await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer-one');
+    clock.nowMs += 31 * 24 * 60 * 60 * 1_000;
+    await service.expireIdleDevices();
+    service.mint();
+    await redeemDirect(service, { code: SECOND_CODE, deviceName: 'phone' }, 'peer-two');
+    clock.nowMs += 31 * 24 * 60 * 60 * 1_000;
+    await service.expireIdleDevices();
+
+    should(drafts.map(draft => draft.event)).deepEqual([
+      'worker.registered',
+      'worker.revoked',
+      'device.paired',
+      'device.expired',
+    ]);
+    should(drafts[1]?.detail).deepEqual({ reason: 'idle-expiry' });
   });
 });

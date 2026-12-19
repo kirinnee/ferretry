@@ -139,6 +139,9 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
       );
       expect(db.inflight()).toBe(64);
       const settled = await Promise.all(answers);
+      // Let the tick that was due during the burst fire before stopping: it is the sample that shows whether the
+      // burst blocked the loop, and a fast runner settles all 10k answers before any 1 ms timer runs.
+      await new Promise(resolve => setTimeout(resolve, 2));
       const lags = probe.stop();
       expect(settled.filter(a => a.ok)).toHaveLength(64);
       expect(settled.filter(a => !a.ok && a.error.kind === 'busy')).toHaveLength(9_936);
