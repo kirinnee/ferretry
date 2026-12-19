@@ -220,6 +220,26 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
+  it('should tell a finished ferret the done check stopped to its live lead once, as a plain notice with no sender', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'stopped' }), view({ id: 'boss' })]);
+    const finished: LeadCause = { kind: 'finished', review: true, fact: 'its task is in Review' };
+
+    // Act
+    const first = await h.tell(request({ cause: finished, causeKey: 'finished:L1:F2:review' }));
+    const again = await h.tell(request({ cause: finished, causeKey: 'finished:L1:F2:review' }));
+
+    // Assert
+    should(first).equal('lead');
+    should(again).equal('already');
+    should(h.nudges).have.length(1);
+    should(h.nudges[0]?.message).containEql('The review from');
+    const record = Object.values(h.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_finished');
+    should(record?.unresolved).equal(false);
+    should(record).not.have.property('from');
+  });
+
   it('should tell the next lead up the line when the nearest one has finished', async () => {
     // Arrange
     const h = harness([

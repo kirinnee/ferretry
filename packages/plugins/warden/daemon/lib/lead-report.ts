@@ -105,9 +105,31 @@ export type LeadCause =
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+    }
+  | {
+      /** The done check: the ferret finished (its task says so) and idled; the Warden stopped it. `review`: a reviewer whose review is in. */
+      readonly kind: 'finished';
+      readonly review: boolean;
+      /** The task or PR fact that showed it done, as a clause ("its PR #12 is merged"). */
+      readonly fact: string;
     };
 
 export type LeadCauseKind = LeadCause['kind'];
+
+/** The part of a cause that tells one occurrence from another: what a cause key is made unique by. */
+export const causeDetail = (cause: LeadCause): unknown => {
+  switch (cause.kind) {
+    case 'died':
+      return cause.outcome;
+    case 'unanswered':
+      return cause.stopped;
+    case 'finished':
+      return cause.fact;
+    case 'move_rejected':
+    case 'cannot_move':
+      return cause.why;
+  }
+};
 
 /** One thing the lead may do: what it is, and the command(s) that do it (none: a wait or a decision). */
 interface LeadOption {
@@ -408,6 +430,29 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       };
 }
 
+/** The done check's message: a finished ferret was stopped (its work is saved), or a reviewer whose review is in. */
+function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'finished' }>): LeadReport {
+  const options = [
+    { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
+    { label: 'Nothing else is needed if its work is done', commands: [] },
+  ];
+  return cause.review
+    ? {
+        kind: 'finished',
+        ferret,
+        happened: `The review from ${ferret.name} is in; the Warden stopped it and its work is saved.`,
+        why: 'It sat idle at its prompt with its task in Review and the review linked. Its session and work folder are untouched.',
+        options,
+      }
+    : {
+        kind: 'finished',
+        ferret,
+        happened: `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
+        why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
+        options,
+      };
+}
+
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
@@ -419,6 +464,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return cannotMoveReport(ferret, cause);
     case 'unanswered':
       return unansweredReport(ferret, cause);
+    case 'finished':
+      return finishedReport(ferret, cause);
   }
 }
 

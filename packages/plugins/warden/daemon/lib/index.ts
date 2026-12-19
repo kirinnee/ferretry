@@ -9,6 +9,8 @@ export * from './concurrency.ts';
 export * from './config.ts';
 export * from './daily.ts';
 export * from './detect.ts';
+export * from './done-check.ts';
+export * from './done-check-service.ts';
 export * from './escalation.ts';
 export * from './failover.ts';
 export * from './feed.ts';

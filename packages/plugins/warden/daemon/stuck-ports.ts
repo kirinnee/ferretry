@@ -15,7 +15,7 @@ import type {
 const SEND_PAGES = 64;
 
 /** Every send one ferret was sent, the latest line of each. Throws when Conversation cannot be read. */
-async function readSends(conversation: ConversationApi, ferret: FerretId) {
+export async function readSends(conversation: ConversationApi, ferret: FerretId) {
   const sends = [];
   let cursor: string | undefined;
   for (let page = 0; page < SEND_PAGES; page++) {
