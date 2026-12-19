@@ -1,5 +1,5 @@
 import { ACTIONS_ROW_SLOT, FERRET_LIST_ROW_MARK_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
-import { cap } from '@ferretry/core-gate/contract';
+import { cap, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, route } from '@ferretry/kernel/manifest';
 import { MOVE_SOURCE_GIT_READS } from '@ferretry/kernel/contract';
 import { GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
@@ -14,7 +14,8 @@ import { MOVED_STATE, RECEIVED_STATE, RELOCATE_AUDIT } from './contract/index.ts
  * carries only ciphertext between the two. No daemon talks to another daemon, nothing is paired, no credential is made,
  * and no secret value, credential file or ignored file is in what is sealed (`contract/wire.ts` is the whole table).
  *
- * Every route is a person's and a fleet write (`fleet.configure`: a governed device steps up with its passkey); the
+ * Every route is a person's and a fleet write (`fleet.configure`: a governed device steps up with its passkey, and
+ * always proves a fresh `relocate-ferret` one on each machine before a move opens there, whatever the unlock says); the
  * handler also asks `filesystem.use`, because a move reads one working tree. A ferret can never move itself or another.
  * After a move the source keeps every file and becomes a read-only stub that says where the ferret went.
  */
@@ -59,7 +60,7 @@ export default definePlugin({
       route('POST /v1/relocate/:ferretId/preflight', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.relocateFerret }),
         noStore: true,
         audit: { skip: 'a read: it lists what would move and changes nothing' },
         guard: { none: 'names, counts, sizes and fixed sentences; no file content, secret or transcript text' },
@@ -67,7 +68,7 @@ export default definePlugin({
       route('POST /v1/relocate/:ferretId/export', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.relocateFerret }),
         noStore: true,
         audit: { record: RELOCATE_AUDIT.exported },
         guard: {
@@ -93,7 +94,7 @@ export default definePlugin({
       route('POST /v1/relocate/offers', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.relocateFerret }),
         noStore: true,
         audit: { skip: 'opens a one-time public key in memory: nothing is written, nothing is read' },
         guard: { none: 'a public key and an id, signed by this daemon; the private key never leaves memory' },

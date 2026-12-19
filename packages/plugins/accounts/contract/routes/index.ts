@@ -1,5 +1,6 @@
 /** Accounts' route bodies and words, shared by the daemon, app and CLI halves (today's `@ferretry/protocol` parts). */
 export * from './account-ids.ts';
+export * from './account-kinds.ts';
 export * from './accounts.ts';
 export * from './common.ts';
 export * from './foreign.ts';

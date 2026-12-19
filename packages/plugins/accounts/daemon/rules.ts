@@ -57,7 +57,10 @@ import {
   VaultCopyMasking,
   VaultCopyRunner,
 } from './adapters/secure-copy/index.ts';
+import { JustInTimeGrants } from './lib/just-in-time/service.ts';
+import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
 import {
+  JustInTimeGrantAsksAdapter,
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
@@ -82,6 +85,8 @@ export interface RulesHalf extends HalfB {
   readonly recipes: RecipeMasking;
   /** What the owner approved in advance (plan lines and standing rules), provided to the Vault as `input.saved`'s `grants`. */
   readonly grants: SignInGrantSource;
+  /** The just-in-time grant: one yes per ferret, profile and chain root (W1-8). Its owner route and the `sign_in` tool are W1-9 / W1-13. */
+  readonly justInTime: JustInTimeGrants;
 }
 
 const stateFile = (ctx: AccountsContext, name: string): StateFileDef => {
@@ -244,6 +249,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => phone.restore(),
   });
+  // A grant card left open before a restart can never be answered (grants are memory only): close it as source-gone.
+  kernel.jobs.add({
+    id: 'accounts.just-in-time-orphans',
+    schedule: { onceAfterStart: true },
+    run: async () => justInTime.closeOrphans(),
+  });
   kernel.jobs.add({
     id: 'accounts.sweep-stages',
     schedule: { every: SWEEP_EVERY },
@@ -252,10 +263,18 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       copies.purge();
       suggestions.sweep();
       rules.sweep();
+      justInTime.sweep();
       await rules.sweepRules().catch(() => undefined);
     },
   });
 
+  const justInTime = new JustInTimeGrants({
+    ledger: new JustInTimeLedger(),
+    asks: new JustInTimeGrantAsksAdapter(asks, ctx.needs.asks),
+    strength: core.signInApproval,
+    switchOf: core.switchOf,
+    nowMs: () => kernel.clock.nowMs(),
+  });
   const half = halfB({
     rules,
     suggestions,
@@ -268,6 +287,8 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     sessionEnded: ferret => {
       copies.drop(ferret);
       pageRecords.drop(ferret);
+      // Its just-in-time grants end with it (W1-8); a card that cannot be closed now is swept as source-gone later.
+      void justInTime.ferretEnded(ferret).catch(() => undefined);
     },
     pasteRules,
     pasteRuleStages,
@@ -280,6 +301,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     ...half,
     recipes,
     grants,
+    justInTime,
     ownerHold: ferret =>
       holdsOwner(
         {

@@ -37,6 +37,7 @@ const account = (over: Partial<AccountSummary> = {}): AccountSummary => ({
   id: 'GITHUB_WORK',
   label: 'work github',
   fields: { password: true },
+  kind: 'login',
   factors: [],
   signIns: [],
   createdAt: AT,

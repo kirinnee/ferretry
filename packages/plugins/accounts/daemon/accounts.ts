@@ -8,13 +8,21 @@ import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import { ApiError, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { type AccountsApi, type AccountsConfig, AccountsConfigSchema, type PlaceKey } from '../contract/index.ts';
+import {
+  type AccountId,
+  type AccountSwitch,
+  type AccountsApi,
+  type AccountsConfig,
+  AccountsConfigSchema,
+  type PlaceKey,
+} from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 import { accountHintSummary, placeHosts } from '../contract/routes/index.ts';
 import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
+import { StateSwitchUpgradeMarker } from './adapters/state-switch-upgrade-marker.ts';
 import {
   boardProjectOf,
   ownerFerretOf,
@@ -30,6 +38,7 @@ import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
+import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
@@ -59,6 +68,10 @@ export interface AccountsCore {
   readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
+  /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
+  readonly signInApproval: () => SignInApprovalStrength;
+  /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
+  readonly switchOf: (account: AccountId) => AccountSwitch;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -88,7 +101,7 @@ export function buildAccounts(
   const store: AccountSealedStore = vaultSealedStore(ctx.needs.sealed.open(kernel.state, LOGIN_SECRETS));
   const { sealed, cipher } = store;
   const lock = new LoginStoreLock();
-  const vault = new AccountVault(index, sealed, cipher);
+  const vault = new AccountVault(index, sealed, cipher, { lock, clock: kernel.clock });
   const narrowed = vault === undefined ? undefined : narrowAccountVault(vault);
   const declared = ctx.manifest.data.config[0];
   if (declared?.shape !== 'file') throw new Error('accounts declares accounts.yaml as its one config file');
@@ -160,6 +173,36 @@ export function buildAccounts(
     run: async () => {
       const boot = await logins.sweepUnreferenced();
       if (boot.damaged !== undefined) kernel.log.warn('accounts: the account store is damaged', { why: boot.damaged });
+    },
+  });
+
+  // The switch upgrade runs once (a marker in state/, out of a ferret's reach); until it has, every account reads Ask first.
+  kernel.jobs.add({
+    id: 'accounts.switch-upgrade',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      try {
+        await defaults.upgradeSwitches(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'switch-upgrade')));
+      } catch (error) {
+        kernel.log.warn('accounts: the switch upgrade did not run; it tries again at the next start', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  });
+
+  // The kinds upgrade runs once too (W3-1): a marker in state/, and a failure tries again at the next start.
+  kernel.jobs.add({
+    id: 'accounts.kinds-upgrade',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      try {
+        await accounts.upgradeKinds(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'kinds-upgrade')));
+      } catch (error) {
+        kernel.log.warn('accounts: the kinds upgrade did not run; it tries again at the next start', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
   });
 
@@ -260,6 +303,8 @@ export function buildAccounts(
     links,
     relink,
     identities,
+    signInApproval: () => signInApprovalStrength(inEffect()),
+    switchOf: account => defaults.switchOf(account),
     ...(vault === undefined ? {} : { vault }),
   };
   return {

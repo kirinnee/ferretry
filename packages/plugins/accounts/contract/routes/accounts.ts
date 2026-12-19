@@ -12,6 +12,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from './account-ids.ts';
+import { AccountSwitchSchema, AccountSwitchesSchema } from '../wire.ts';
 import { AgendaIdSchema, InstantSchema, PASSKEY_CHALLENGE_TTL_SECONDS, SecretStoreHealthSchema } from './foreign.ts';
 import { type IdentityAnswer, IdentityAnswerSchema, IdentityKeySchema } from './identity-links.ts';
 import {
@@ -55,6 +56,21 @@ import {
   recipeReferences,
 } from './login-recipes.ts';
 import { sha256Hex } from './sha256.ts';
+import {
+  AccountKindSchema,
+  DEFAULT_ACCOUNT_KIND,
+  ExtraFieldInputSchema,
+  ExtraFieldRecordSchema,
+  ExtraFieldSummarySchema,
+  MAX_EXTRA_FIELDS,
+  MAX_RECOVERY_CODES,
+  NoteInputSchema,
+  NoteRecordSchema,
+  NoteSummarySchema,
+  RecoveryCodeRecordSchema,
+  RecoveryCodesSummarySchema,
+  RecoveryCodeValueSchema,
+} from './account-kinds.ts';
 
 /**
  * ACCOUNTS AND SIGN-INS: the saved login split in two (docs/input-requests.md, "Accounts and sign-ins").
@@ -359,6 +375,13 @@ const AccountRecordSchema = z.strictObject({
    * The account's 2FA keys, in the owner's order. A seed's seal is the key's own commit point.
    */
   factors: z.array(TwoFactorKeyRecordSchema).max(MAX_FACTORS_PER_ACCOUNT).optional(),
+  /** What the account is. Absent on an account written before kinds existed: it reads as a login until the upgrade writes it down. */
+  kind: AccountKindSchema.optional(),
+  /** The owner's own labelled fields, plain or sealed. */
+  extras: z.array(ExtraFieldRecordSchema).max(MAX_EXTRA_FIELDS).optional(),
+  /** A recovery-code list: one seal each, crossed off (`usedAt`) when typed and never typed again. */
+  recoveryCodes: z.array(RecoveryCodeRecordSchema).max(MAX_RECOVERY_CODES).optional(),
+  note: NoteRecordSchema.optional(),
   /** Accounts the owner said are NOT one account ("these look like one account" → "Keep apart"), by key. */
   apartFrom: z.array(AccountKeySchema).max(MAX_LOGIN_ENTRIES).optional(),
   createdAt: z.string().min(1),
@@ -374,9 +397,14 @@ export type AccountRecord = z.infer<typeof AccountRecordSchema>;
  * from a walk of its own. A new field that holds a seal goes here AND in {@link accountIndexProblems}' `claim`; a
  * structural test in accounts.test.ts fails if either misses one.
  */
-export function sealedNamesOf(account: Pick<AccountRecord, 'seals' | 'factors'>): readonly string[] {
+export function sealedNamesOf(
+  account: Pick<AccountRecord, 'seals' | 'factors'> & Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note'>>,
+): readonly string[] {
   return [
     ...(account.seals.password === undefined ? [] : [account.seals.password]),
+    ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),
+    ...(account.recoveryCodes ?? []).map(code => code.seal),
+    ...(account.note?.seal === undefined ? [] : [account.note.seal]),
     ...(account.factors ?? []).flatMap(key => (key.kind === 'totp' && key.seal !== undefined ? [key.seal] : [])),
   ];
 }
@@ -422,6 +450,15 @@ export interface AccountIndexProblem {
   readonly message: string;
 }
 
+/** What each sealed field is called when a sentence says it is not its account's own. */
+const CLAIMED_WORDS = {
+  PASSWORD: 'password',
+  TOTP: '2FA key',
+  EXTRA: 'extra field',
+  CODE: 'recovery code',
+  NOTE: 'note',
+} as const;
+
 /**
  * THE STORE'S RULES, as problems: every sign-in's account exists; one account never has two sign-ins naming the same
  * key (so "this account's sign-in here" is one or none); `via` names another account that signs in on a site, and
@@ -448,12 +485,15 @@ export function accountIndexProblems(document: {
   const factorOwner = new Map<string, string>();
   // A seal is the account's own, for its own field, and nobody else's: a hand-edit cannot point one account (or a
   // 2FA key) at another's secret, or a 2FA key at a password. Every field {@link sealedNamesOf} lists is claimed here.
-  const claim = (seal: string, handle: string, key: string, field: 'PASSWORD' | 'TOTP', path: AccountIndexPath) => {
+  const claim = (
+    seal: string,
+    handle: string,
+    key: string,
+    field: 'PASSWORD' | 'TOTP' | 'EXTRA' | 'CODE' | 'NOTE',
+    path: AccountIndexPath,
+  ) => {
     if (!seal.startsWith(`${key}_${field}_`))
-      problems.push({
-        path,
-        message: `${handle}'s ${field === 'PASSWORD' ? 'password' : '2FA key'} is not its own seal`,
-      });
+      problems.push({ path, message: `${handle}'s ${CLAIMED_WORDS[field]} is not its own seal` });
     const holder = sealOwner.get(seal);
     if (holder !== undefined) problems.push({ path, message: `${handle} and ${holder} share one seal` });
     else sealOwner.set(seal, handle);
@@ -465,6 +505,13 @@ export function accountIndexProblems(document: {
     else handleOfKey.set(account.key, handle);
     if (account.seals.password !== undefined)
       claim(account.seals.password, handle, account.key, 'PASSWORD', ['accounts', handle, 'seals', 'password']);
+    for (const [index, field] of (account.extras ?? []).entries())
+      if (field.seal !== undefined)
+        claim(field.seal, handle, account.key, 'EXTRA', ['accounts', handle, 'extras', index]);
+    for (const [index, code] of (account.recoveryCodes ?? []).entries())
+      claim(code.seal, handle, account.key, 'CODE', ['accounts', handle, 'recoveryCodes', index]);
+    if (account.note?.seal !== undefined)
+      claim(account.note.seal, handle, account.key, 'NOTE', ['accounts', handle, 'note']);
     const labels = new Set<string>();
     let seeds = 0;
     (account.factors ?? []).forEach((factor, index) => {
@@ -601,6 +648,11 @@ export const AccountSummarySchema = z.strictObject({
   username: oneLine(LOGIN_USERNAME_MAX_LENGTH).optional(),
   /** OWNER VIEW ONLY: which secret fields exist. Never in a hint. A seed shows on its 2FA key (`automatic`). */
   fields: z.strictObject({ password: z.boolean() }),
+  /** What the account is, and the kind-specific parts: a sealed value is only ever said to exist. */
+  kind: AccountKindSchema.default(DEFAULT_ACCOUNT_KIND),
+  extras: z.array(ExtraFieldSummarySchema).max(MAX_EXTRA_FIELDS).readonly().optional(),
+  recoveryCodes: RecoveryCodesSummarySchema.optional(),
+  note: NoteSummarySchema.optional(),
   /** The account's 2FA keys, in the owner's order: kind, label and plain facts, and whether Ferretry makes the codes. */
   factors: z.array(TwoFactorKeySummarySchema).max(MAX_FACTORS_PER_ACCOUNT).readonly(),
   signIns: z.array(SignInIdSchema).max(MAX_SIGN_INS_PER_ACCOUNT).readonly(),
@@ -648,6 +700,13 @@ export const PutAccountRequestSchema = z.strictObject({
   label: oneLine(LOGIN_LABEL_MAX_LENGTH).optional(),
   username: oneLine(LOGIN_USERNAME_MAX_LENGTH).nullable().optional(),
   password: LoginPasswordSchema.nullable().optional(),
+  /** Changing the kind never touches what the account holds. */
+  kind: AccountKindSchema.optional(),
+  /** The list replaces the account's extra fields; `null` removes them all. */
+  extras: z.array(ExtraFieldInputSchema).max(MAX_EXTRA_FIELDS).nullable().optional(),
+  /** The list replaces ALL recovery codes (every one fresh, none crossed off); `null` removes them. Sealed on arrival. */
+  recoveryCodes: z.array(RecoveryCodeValueSchema).min(1).max(MAX_RECOVERY_CODES).nullable().optional(),
+  note: NoteInputSchema.nullable().optional(),
 });
 export type PutAccountRequest = z.infer<typeof PutAccountRequestSchema>;
 
@@ -895,6 +954,8 @@ const DefaultsMapSchema = z
  * is key → account handle, the key a login domain, a site's `match` host or a `tool@host`.
  */
 export const AccountDefaultsFileSchema = z.strictObject({
+  /** Each account's ferret switch (W1-10): see {@link AccountSwitchesSchema}. Kept through every defaults edit. */
+  switches: AccountSwitchesSchema.optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */
@@ -954,7 +1015,7 @@ export function accountDefaultScopeWords(line: Pick<AccountDefaultLine, 'scope' 
   return `${line.scope === 'projects' ? 'project' : 'folder'} ${line.within ?? ''}`;
 }
 
-/** The file after exactly these lines, with no empty map left behind. */
+/** The file after exactly these lines, with no empty map left behind. `switches` is not a line: the caller carries it over. */
 function fileOfLines(lines: readonly AccountDefaultLine[]): AccountDefaultsFile {
   const sites: Record<string, AccountId> = {};
   const projects: Record<string, Record<string, AccountId>> = {};
@@ -991,8 +1052,12 @@ export function withAccountDefault(
 ): AccountDefaultsFile {
   const address = lineAddress(at);
   const others = accountDefaultLines(file).filter(line => lineAddress(line) !== address);
-  return fileOfLines(account === null ? others : [...others, { ...at, account }]);
+  return withSwitchesOf(file, fileOfLines(account === null ? others : [...others, { ...at, account }]));
 }
+
+/** `edited` is a file rebuilt from the lines: it keeps the switches `file` held. */
+const withSwitchesOf = (file: AccountDefaultsFile, edited: AccountDefaultsFile): AccountDefaultsFile =>
+  file.switches === undefined ? edited : { ...edited, switches: file.switches };
 
 /** What happened to an account that its defaults lines must follow. */
 export type AccountDefaultsRepoint =
@@ -1031,7 +1096,7 @@ export function repointAccountDefaults(
       }
     }
   }
-  return fileOfLines(lines);
+  return withSwitchesOf(file, fileOfLines(lines));
 }
 
 /** `PUT /v1/accounts/defaults`: the owner writes ONE line, or removes it with `account: null`. */
@@ -1072,6 +1137,13 @@ export type PutAccountDefaultRequest = z.infer<typeof PutAccountDefaultRequestSc
 /** What the owner route answers: the file's lines in effect after the write. */
 export const PutAccountDefaultResultSchema = z.strictObject({ defaults: AccountDefaultsFileSchema });
 export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSchema>;
+
+/** `PUT /v1/accounts/:id/switch`: the owner sets what ferrets may do with this account (W1-10). */
+export const PutAccountSwitchRequestSchema = z.strictObject({ switch: AccountSwitchSchema });
+
+/** What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle. */
+export const AccountSwitchesViewSchema = z.strictObject({ switches: AccountSwitchesSchema });
+export type AccountSwitchesView = z.infer<typeof AccountSwitchesViewSchema>;
 
 // ── Which sign-in a card offers first ────────────────────────────────────────────────────────────
 

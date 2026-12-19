@@ -1,6 +1,8 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { accountSwitchDifferences } from './contract/account-switch.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
+import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
@@ -232,6 +234,23 @@ export default definePlugin({
           'an account signs in at a place once; a repeat is refused as already there and adds nothing',
       }),
       route('PUT /v1/accounts/defaults', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW_CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
+      }),
+      route('GET /v1/accounts/switches', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('PUT /v1/accounts/:id/switch', {
         minimum: 'operator',
         caller: 'person',
         capability: NARROW_CONFIGURE.secrets,
@@ -1162,6 +1181,10 @@ export default definePlugin({
       LOGIN_SECRETS.state,
       /** The account → browser-identity graph (W-124): keys, ids and times, never a value. */
       defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
+      /** Whether the one-time account-switch upgrade ran (W1-10): a marker only, kept out of `accounts.yaml`. */
+      defineState({ name: 'switch-upgrade', path: 'switch-upgrade.json', store: 'json', format: 1 }),
+      /** Whether the one-time account-kinds upgrade ran (W3-1): a marker only. */
+      defineState({ name: 'kinds-upgrade', path: 'kinds-upgrade.json', store: 'json', format: 1 }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-plans', path: 'copy-plans/*.json', store: 'json', format: 1 }),
@@ -1171,7 +1194,12 @@ export default definePlugin({
         file: 'accounts.yaml',
         schema: AccountsConfigSchema,
         axis: 'configure',
-        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after),
+        // Only an ADDED or CHANGED line is a lasting choice made in the owner's name; removing one never is.
+        loosens: (before, after) => [
+          ...accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
+          ...accountSwitchDifferences(before ?? {}, after),
+          ...signInApprovalDifferences(before ?? {}, after),
+        ],
       }) as ConfigDef,
     ],
     readModels: ['sign-ins'],

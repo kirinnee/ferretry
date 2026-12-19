@@ -286,7 +286,7 @@ describe('a move between two real daemons (SIT)', () => {
   });
 
   it('A says what a move would carry, and what the target must have', async () => {
-    const view = await call(a, 'POST', '/v1/relocate/f1/preflight', { to: b.daemonId });
+    const view = await call(a, 'POST', '/v1/relocate/f1/preflight', { offer });
     expect(view.status, JSON.stringify(view.json)).toBe(200);
     const parsed = PreflightResponseSchema.parse(view.json);
     expect(parsed.ok, parsed.refusals.join('; ')).toBe(true);
@@ -336,7 +336,7 @@ describe('a move between two real daemons (SIT)', () => {
     expect((await status('chunks')).json).toMatchObject({ have: Array.from({ length: total }, (_, index) => index) });
 
     const needs = PreflightResponseSchema.parse(
-      (await call(a, 'POST', '/v1/relocate/f1/preflight', { to: b.daemonId })).json,
+      (await call(a, 'POST', '/v1/relocate/f1/preflight', { offer })).json,
     ).needs;
     const looked = TargetPreflightResponseSchema.parse(
       (await call(b, 'POST', `/v1/relocate/offers/${offer.offerId}/preflight`, { needs })).json,

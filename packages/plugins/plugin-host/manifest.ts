@@ -51,7 +51,8 @@ const decision = {
  *
  * APPROVAL. A save raises one agenda ask (what changed, the hook points, the full diff). The owner's yes is
  * `POST /v1/plugins/added/:id/approve` with the hash they read: a person's act (`caller: 'person'`, so a ferret is refused
- * before any handler runs) behind `fleet.configure` and its passkey step-up — see `contract/policy.ts` for why not a new capability.
+ * before any handler runs) behind `fleet.configure`, and ALWAYS a fresh `approve-plugin` passkey bound to the plugin and the hash,
+ * asked of every caller whatever the unlock settings (owner ruling 2026-12-17) — see `contract/policy.ts`.
  *
  * THE LIST. `GET /v1/plugins/list` is one list for built-in and added plugins, signed by the daemon's identity. It is not
  * `GET /v1/plugins`: that is the kernel's own contract-hash inventory, which every client's guard reads.

@@ -175,6 +175,11 @@ export function ownerStanding(client: 'ui' | 'cli' = 'cli'): CallStanding {
   };
 }
 
+/** The owner at the machine, holding a fresh passkey proof for whatever a route claims (the stand-in answers every claim yes). */
+export function ownerStandingWithPasskey(client: 'ui' | 'cli' = 'cli'): CallStanding {
+  return { ...ownerStanding(client), claimFreshStepUp: (() => true) as CallStanding['claimFreshStepUp'] };
+}
+
 /** A ferret's own `fys_` token. */
 export function ferretStanding(ferret: FerretId): CallStanding {
   const actor = ferretActor(ferret);

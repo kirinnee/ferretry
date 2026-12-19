@@ -96,6 +96,7 @@ const account = {
   label: 'GitHub',
   username: 'kirinnee',
   fields: { password: true },
+  kind: 'login',
   factors: [],
   signIns: [GITHUB],
   createdAt: AT,
