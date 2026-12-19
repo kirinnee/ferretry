@@ -1298,6 +1298,10 @@ Across versions it fails closed both ways:
 
 This piece adds the grant only; the phone-screen routes that use it are a later piece.
 
+**A device paired before `device` existed reads `device` OFF, so it cannot mint a FULL pairing code until the owner grants
+it `device`.** A device only passes on what it holds (the same happened when `voice` arrived). The owner turns it on in
+the app (Settings › Devices) or at the machine with `fy device grant <device> device --use --configure`.
+
 ### Changing a device's grants
 
 `PATCH /v1/pair/devices/:deviceId/grants` with a partial `DeviceGrantsPatch`, answering the whole device
