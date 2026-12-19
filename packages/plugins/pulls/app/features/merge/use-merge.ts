@@ -14,7 +14,9 @@ export type MergePhase =
   | { readonly status: 'failed'; readonly message: string };
 
 /** What a tap does: merge now, or join the merge queue. */
-export type MergeAction = { readonly kind: 'merge'; readonly method: MergeMethod } | { readonly kind: 'queue' };
+export type MergeAction =
+  | { readonly kind: 'merge'; readonly method: MergeMethod; readonly anyway?: boolean }
+  | { readonly kind: 'queue'; readonly anyway?: boolean };
 
 function mintRequestId(): string {
   const uuid = globalThis.crypto?.randomUUID?.();
@@ -53,8 +55,19 @@ export function useMerge(
         const requestId = held.current.id;
         const answer =
           action.kind === 'queue'
-            ? await sendEnqueue(client, address, { requestId, sha, account })
-            : await sendMerge(client, address, { requestId, method: action.method, sha, account });
+            ? await sendEnqueue(client, address, {
+                requestId,
+                sha,
+                account,
+                ...(action.anyway === true ? { anyway: true } : {}),
+              })
+            : await sendMerge(client, address, {
+                requestId,
+                method: action.method,
+                sha,
+                account,
+                ...(action.anyway === true ? { anyway: true } : {}),
+              });
         if (answer.kind === 'merged') {
           held.current = undefined;
           setPhase({ status: 'merged' });
@@ -83,8 +96,11 @@ export function useMerge(
     },
     [client, address, account, onChanged, onAccountChanged],
   );
-  const merge = useCallback((method: MergeMethod, sha: string) => send({ kind: 'merge', method }, sha), [send]);
-  const enqueue = useCallback((sha: string) => send({ kind: 'queue' }, sha), [send]);
+  const merge = useCallback(
+    (method: MergeMethod, sha: string, anyway = false) => send({ kind: 'merge', method, anyway }, sha),
+    [send],
+  );
+  const enqueue = useCallback((sha: string, anyway = false) => send({ kind: 'queue', anyway }, sha), [send]);
   const clear = useCallback(() => setPhase({ status: 'idle' }), []);
   return { phase, merge, enqueue, clear };
 }

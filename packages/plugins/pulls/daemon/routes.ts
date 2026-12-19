@@ -11,6 +11,7 @@ import { filesRoutes } from './features/files/index.ts';
 import { type PostServices, postRoutes } from './features/post/index.ts';
 import { type FerretChoiceServices, ferretChoicesRoute } from './features/ferrets/index.ts';
 import { mergeRoutes } from './features/merge/index.ts';
+import type { MergeGateReader } from './features/merge/order.ts';
 import { rerunRoutes } from './features/rerun/index.ts';
 import { releasesRoutes } from './features/releases/index.ts';
 import { type IssuesDeps, issuesRoutes } from './features/issues/index.ts';
@@ -32,8 +33,8 @@ export interface PullsServices {
   readonly post: Pick<PostServices, 'record' | 'log' | 'poke'>;
   /** P5: the fleet, for choosing where a quote goes. */
   readonly ferrets: FerretChoiceServices['ferrets'];
-  /** P6: Board, where a card made from an issue goes (absent: issues are read, no card is made). */
-  readonly board: IssuesDeps['board'];
+  /** P6: Board, where a card made from an issue goes (absent: issues are read, no card is made); and its merge gate, for the repo order. */
+  readonly board: () => (ReturnType<IssuesDeps['board']> & MergeGateReader) | undefined;
 }
 
 /** Each unit adds ONE line here, naming its routes. */
@@ -58,7 +59,7 @@ export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof wa
     ...postRoutes(acting), // E7 and P5
     'GET /v1/pulls/:project/:repo/:number/ferrets': ferretChoicesRoute(services), // P5: where a quote can go
     ...issuesRoutes({ ...acting, nowMs: services.nowMs, board: services.board, ferrets: services.ferrets }), // P6: issues
-    ...mergeRoutes({ ...acting, nowIso }), // owner Q4: the person merges, or joins the merge queue
+    ...mergeRoutes({ ...acting, nowIso, board: services.board }), // owner Q4: the person merges, or joins the merge queue
     ...rerunRoutes(acting), // a person re-runs a run's failed jobs
   };
 };
