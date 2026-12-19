@@ -183,6 +183,8 @@ export function buildBrowsers(
           const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
           return setting === undefined ? undefined : resolveBrowserProxy(setting, await proxySecrets(setting));
         },
+        machine: identity => config()?.identities?.[identity]?.machine,
+        // GAP (piece 30): the remotes registry is not reachable from this plugin yet, so every named machine is unknown.
         engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
         // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
         // opted out. Its zone and language come from where its proxy exits, and a direct launch keeps the machine's own.
