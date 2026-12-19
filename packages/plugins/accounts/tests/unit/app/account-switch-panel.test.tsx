@@ -78,11 +78,13 @@ describe('the account switch on an account', () => {
     expect(shown.writes()).toEqual([]);
   });
 
-  it('says in one line that only Use automatically takes the passkey', async () => {
+  it('says in one line that only Use automatically takes the passkey, and that ferrets do not follow it yet', async () => {
     const shown = await draw();
     const note = must(shown.view.container.querySelector('[data-accounts-switch-note]'), 'note').textContent;
     expect(note).toContain('Use automatically asks for your passkey');
     expect(note).toContain('Ask first and Never never do');
+    // The switch is stored only: the screen must not promise a fill that does not happen yet.
+    expect(note).toContain('Saved now; ferrets start following it in a coming update');
   });
 
   const chooseAuto = async (shown: Awaited<ReturnType<typeof draw>>) => {

@@ -1780,15 +1780,25 @@ engine and every check below stays on it; its public create/edit surface goes in
 - **Dropped:** the 30–90 day cap, "one rule per sign-in" as a screen, and the rule sheet's ticks. **Kept for now, declared:** "sign in by
   hand twice first" (the first-fill picture is W1-12c), and the standing-rule routes and screens until W1-12b. **No data migration:** 0 standing rules are
   in use on this machine; one that is on disk keeps working as the rule of its account until W1-12b names leftovers in the doctor note.
-- **Upgrade step (nothing is written, nothing is asked again).** An account with no entry of its own reads as **Use automatically** when
-  a default line names it (an account the owner already marked "always use" has already been passed with its own `approve-account-default`
-  passkey) and as **Ask first** otherwise. The owner's own entry, set from the app, wins either way: Ask first on such an account
-  stays down even though the line still names it. A reading is never a write, so it can never be held.
-- **A rename, merge or removal never hands a switch to a different account.** A rename keeps Never and Ask first and **pauses** Use
-  automatically (back to Ask first); a merge keeps Never if either side had it and pauses the kept account's Use automatically; a
-  removed or newly made handle starts clean.
-- **Not here:** "Lock all" (a later piece), and the other fill paths (an input request's saved
-  login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
+- **A direct edit of `accounts.yaml` to `auto` is HELD** like any default line (`accountSwitchDifferences` compares the switch **in
+  effect** before and after for every handle either side names, so removing an entry or moving a default line can never reach Use
+  automatically unseen). An `auto` entry written that way, or by the one-time upgrade below, has **no rule**: the just-in-time chain
+  reads it as automatic, but **no page fill happens without the account's rule**.
+- **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
+- **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
+  it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
+  `auto` entry for each such account that has none (`accounts.switch-upgrade`, a boot job), guarded by a marker in
+  `state/accounts/switch-upgrade.json` — outside `accounts.yaml`, so no edit of the file can run it again. The marker is set only after the
+  write went in (a broken or held file tries again at the next start). Until it has run, every account reads Ask first. The write is
+  announced to the judge for its own accounts only, so it is not held and anything else in the same write still is.
+- **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
+  a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
+  automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
+- **GAP (W1-10, narrowed by W1-12a): which paths read the switch.** Use automatically now FILLS a page sign-in, through the account's rule
+  and the shared matcher. Never and Ask first stop that rule from filling, and Never refuses a chain in `JustInTimeGrants.need`, which has
+  no production caller until W1-13: a chain whose Never account is already signed in clears as signed-in, and the other fill paths (an input
+  request's saved login) still ask the owner's tap and do not yet read `never`. The app says "Saved now; ferrets start following it in a coming update".
+- **Not here:** "Lock all" (a later piece).
 
 ## Who reads the terminal
 
