@@ -21,6 +21,7 @@ export const CAPABILITY_NAMES = [
   'secrets',
   'sharing',
   'voice',
+  'device',
 ] as const;
 export type CapabilityName = (typeof CAPABILITY_NAMES)[number];
 
@@ -41,6 +42,7 @@ export const CAPABILITIES = {
   secrets: capability('secrets'),
   sharing: capability('sharing'),
   voice: capability('voice'),
+  device: capability('device'),
 } as const satisfies { readonly [K in CapabilityName]: CapabilityRef<K> };
 
 export const CapabilityNameSchema = z.enum(CAPABILITY_NAMES);
@@ -105,6 +107,7 @@ export const CAPABILITY_NOUNS: Readonly<Record<CapabilityName, string>> = {
   secrets: 'the secret store',
   sharing: 'catalog sharing',
   voice: 'speech and voice',
+  device: 'phone screens on workers',
 };
 
 /** The `use` capabilities that ask a step-up when governed (today's `STEP_UP_USE_CAPABILITIES`). */
@@ -114,6 +117,7 @@ export const STEP_UP_USE_CAPABILITIES: readonly CapabilityName[] = [
   'pairing',
   'secrets',
   'sharing',
+  'device',
 ];
 
 // ─── remedies and audit kinds ─────────────────────────────────────────────────────────────────────────────────────

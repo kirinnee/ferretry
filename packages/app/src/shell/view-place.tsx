@@ -27,6 +27,7 @@ export const CAPABILITY_NAMES = [
   'secrets',
   'sharing',
   'voice',
+  'device',
 ] as const;
 export type CapabilityName = (typeof CAPABILITY_NAMES)[number];
 export type Axis = 'use' | 'configure';

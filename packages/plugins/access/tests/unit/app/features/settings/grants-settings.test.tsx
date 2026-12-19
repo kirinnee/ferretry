@@ -579,10 +579,11 @@ describe('GrantsCard per-device grants', () => {
     const renderer = render(<GrantsCard connection={connection()} view={view()} onChange={() => {}} />);
 
     // Assert
-    expect(marked(renderer, 'data-grant-capability')).toHaveLength(9);
-    expect(marked(renderer, 'data-grant-capability').at(-3)?.props['data-grant-capability']).toBe('secrets');
-    expect(marked(renderer, 'data-grant-capability').at(-2)?.props['data-grant-capability']).toBe('sharing');
-    expect(marked(renderer, 'data-grant-capability').at(-1)?.props['data-grant-capability']).toBe('voice');
+    expect(marked(renderer, 'data-grant-capability')).toHaveLength(10);
+    expect(marked(renderer, 'data-grant-capability').at(-4)?.props['data-grant-capability']).toBe('secrets');
+    expect(marked(renderer, 'data-grant-capability').at(-3)?.props['data-grant-capability']).toBe('sharing');
+    expect(marked(renderer, 'data-grant-capability').at(-2)?.props['data-grant-capability']).toBe('voice');
+    expect(marked(renderer, 'data-grant-capability').at(-1)?.props['data-grant-capability']).toBe('device');
     expect(text(renderer)).toContain('Secrets');
     expect(axisSwitch(renderer, 'secrets.use')).toBeDefined();
   });

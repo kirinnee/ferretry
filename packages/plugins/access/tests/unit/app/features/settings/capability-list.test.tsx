@@ -274,7 +274,7 @@ describe('how much each capability hands over', () => {
 
     // Assert
     const rows = marked(renderer, 'data-capability-row');
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(10);
     expect(rows[6]?.props['data-capability-row']).toBe('secrets');
     expect(text(renderer)).toContain('Secrets');
     expect(text(renderer)).toContain('code on this machine');
@@ -286,6 +286,9 @@ describe('how much each capability hands over', () => {
     expect(rows[8]?.props['data-capability-row']).toBe('voice');
     expect(text(renderer)).toContain('Voice');
     expect(rowWeights(renderer)[8]).toBe('narrow');
+    expect(rows[9]?.props['data-capability-row']).toBe('device');
+    expect(text(renderer)).toContain('Phone screens');
+    expect(rowWeights(renderer)[9]).toBe('moderate');
   });
 
   it('says which axis THIS device’s own grant withholds, only on a row where that is true', () => {

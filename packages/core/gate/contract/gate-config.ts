@@ -172,6 +172,7 @@ const CAPABILITY_GRANT_FIELDS = {
   secrets: grantSchemaFor('secrets'),
   sharing: grantSchemaFor('sharing'),
   voice: grantSchemaFor('voice'),
+  device: grantSchemaFor('device'),
 } as const satisfies CapabilityGrantFields;
 
 /** The `grants` block of `gate.yaml` (today's `CapabilityGrantsDocumentSchema`): strict, unknown keys refused. */
