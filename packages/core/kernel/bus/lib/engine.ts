@@ -39,6 +39,7 @@ import type { Cancel, Clock } from '../../contract/ports/clock.ts';
 import { AnswerMemory, fail, fingerprint } from './answers.ts';
 import { BeatWatch, startBeating } from './beats.ts';
 import { Caps, Lanes } from './caps.ts';
+import { validForwardName } from '../../contract/bus/forward-id.ts';
 import { StreamFollower, StreamServer, type StreamSource } from './credit.ts';
 import { parseHostFrame, parseProcessFrame } from './parse.ts';
 
@@ -223,12 +224,20 @@ export class BusEngine {
   /**
    * How to reach the other side as `caller`. On the host `principal` is required and is stamped on every request; a
    * process's peer carries none (and the host refuses any other caller than the process's owner).
+   * `forwardName` is the trusted crossing to address when following a stream over a shared transport.
    */
-  peer<Remote extends SendableApi<Remote>>(who: { caller: PluginId; principal?: HostPrincipal }): BusPeer<Remote> {
+  peer<Remote extends SendableApi<Remote>>(who: {
+    caller: PluginId;
+    principal?: HostPrincipal;
+    forwardName?: string;
+  }): BusPeer<Remote> {
     if (this.side === 'host' && who.principal === undefined) {
       throw new TypeError('a host peer must name the principal it acts for');
     }
-    const { caller, principal } = who;
+    const { caller, principal, forwardName } = who;
+    if (forwardName !== undefined && !validForwardName(forwardName)) {
+      throw new RangeError('a forwarding name has no "/" and is 1 to 64 plain characters');
+    }
     const peer: BusPeer<BusApi> = {
       call: (id, method, body, ...rest) => this.call(caller, principal, id, method, body as BusPayload, rest[0]),
       cancel: id => {
@@ -243,6 +252,7 @@ export class BusEngine {
           topic,
           from as StreamFrom,
           listener as StreamListener<BusPayload, BusPayload>,
+          forwardName,
         ),
     };
     return peer as unknown as BusPeer<Remote>;
