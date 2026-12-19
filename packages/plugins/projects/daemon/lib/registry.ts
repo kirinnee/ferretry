@@ -27,7 +27,8 @@ import {
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
-import { parseGitRemote } from '../features/repos/remote.ts';
+import { describeRemoteVia, parseGitRemote } from '../features/repos/remote.ts';
+import { type HostOf, onceEach } from '../features/repos/ssh-alias.ts';
 import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
 
 /** A repository address as one comparable key (`host/owner/name`, lower case), or the trimmed text when it is not one git names. */
@@ -157,6 +158,8 @@ export interface RegistryDeps {
   readonly store: RegistryStore;
   readonly folders: ProjectFolders;
   readonly clock: RegistryClock;
+  /** Where an SSH nickname in a remote really goes; without it a nickname stays as written. */
+  readonly hostOf?: HostOf;
   readonly newId: () => string;
   /** Said after the write landed (§7.4). */
   readonly registered: (id: ProjectId) => void;
@@ -510,6 +513,7 @@ export class ProjectRegistry {
     if (isHomeOrAbove(named, home)) return err(homeRefusal(named));
     let root: string;
     let common: string;
+    let origin: Awaited<ReturnType<typeof describeRemoteVia>>;
     try {
       if (!(await folders.isDirectory(named))) return err(failure('That folder does not exist.'));
       if (!(await folders.mayName(named))) return err(failure('That folder is one Ferretry keeps for itself.'));
@@ -518,6 +522,11 @@ export class ProjectRegistry {
       if (found === undefined || !(await folders.isCheckout(root, found)))
         return err(failure(`${basename(root) || root} is not the top of a git repository.`));
       common = found;
+      // What the repository's origin names, read now so a push or a PR from it can be matched to the project later. An
+      // unreadable remote is no reason to refuse the folder: it is just a repository no remote matches.
+      const url = await folders.gitRemote(root).catch(() => undefined);
+      origin =
+        url === undefined ? undefined : await describeRemoteVia(url, onceEach(this.deps.hostOf ?? (async () => null)));
     } catch (error) {
       return err(refusal(error));
     }
@@ -560,8 +569,8 @@ export class ProjectRegistry {
       if (refused !== undefined) return current;
       const next: ProjectInfo = {
         ...project,
-        extraRepos: [...own, { path: root, commonDirectory: common, addedAt: this.deps.clock.now() }].sort((a, b) =>
-          a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+        extraRepos: [...own, { path: root, commonDirectory: common, addedAt: this.deps.clock.now(), ...origin }].sort(
+          (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
         ),
       };
       answer = next;

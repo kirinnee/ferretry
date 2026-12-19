@@ -20,6 +20,7 @@ import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
 import { reposRoutes } from './features/repos/index.ts';
+import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
@@ -53,6 +54,7 @@ export const implementProjects = (
         store: kernelStore(kernel.state),
         folders: machine,
         clock: kernel.clock,
+        hostOf: sshHostOf(kernel.spawn),
         newId: () => crypto.randomUUID(),
         registered: id => kernel.events.publish(ProjectRegistered, { id }),
         accountsChanged: id => kernel.events.publish(ProjectAccountsChanged, { id }),
