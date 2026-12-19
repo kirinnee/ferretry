@@ -15,7 +15,7 @@ import { inventoryOf } from '../client/fixtures.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 /**
- * SIMPLE MODE'S UI RULE (docs/simple-mode.md "What the chat shows"): a chat-set plugin that says `simpleModeUi: 'hidden'`
+ * SIMPLE MODE'S UI RULE (docs/simple-mode.md "What stays on"): a chat-set plugin that says `simpleModeUi: 'hidden'`
  * is offered nowhere on a machine that says it runs in simple mode (no settings tab, no panel, no finder entry), while
  * the plugin itself stays running: its standing, its client and its shell parts are what pairing and the carriers need.
  * Off simple mode, the same app draws all of it again.
@@ -45,6 +45,16 @@ const hidden = entryOf(
       }),
     }),
     {
+      commands: () => () => [
+        {
+          id: 'tunnel-limits-cmd',
+          group: 'Tunnels',
+          label: 'Tunnel limits',
+          description: 'Open the limits',
+          keywords: ['tunnel'],
+          run: () => {},
+        },
+      ],
       navPanels: { 'tunnel-note': (): ReactNode => <p data-testid="tunnel-note">Tunnel note</p> },
       deviceSettings: { 'tunnel-device': (): ReactNode => <p data-testid="tunnel-device">Tunnel device</p> },
     },
@@ -158,6 +168,15 @@ describe('a plugin that hides its UI in simple mode', () => {
     view = null;
     await boot('/d/d1/settings/keep', []);
     expect(document.querySelector('[data-testid="drawn"]')).not.toBeNull();
+  });
+
+  test('simple mode: the finder offers none of its commands either; off, it does', async () => {
+    await boot('/d/d1', ['d1']);
+    expect(await openBar('tunnel')).not.toContain('Tunnel limits');
+    await view?.unmount();
+    view = null;
+    await boot('/d/d1', []);
+    expect(await openBar('tunnel')).toContain('Tunnel limits');
   });
 
   test('a deep link to its tab in simple mode says there is no such tab, and draws none of it', async () => {

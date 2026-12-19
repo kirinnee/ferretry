@@ -2,7 +2,7 @@ import type { Inventory } from '../client/inventory.ts';
 import type { SurfaceEntry } from './registry.ts';
 
 /**
- * SIMPLE MODE'S UI RULE (docs/simple-mode.md "What the chat shows"): a chat-set plugin that says `simpleModeUi: 'hidden'`
+ * SIMPLE MODE'S UI RULE (docs/simple-mode.md "What stays on"): a chat-set plugin that says `simpleModeUi: 'hidden'`
  * draws none of its own UI on a machine that says it runs in simple mode. "Its own UI" is what its manifest's `ui` section
  * declares: screens, panels, settings tabs, renderers, layouts, themes. Everything else the plugin gives the app (the shell
  * parts a connection or a pairing walk needs, its client, its routes) is not UI of this kind and stays.

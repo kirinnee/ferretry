@@ -52,6 +52,8 @@ The trade-off said out loud: in simple mode the app no longer names the **live c
 screen, because that block is the Connection panel. The link-quality indicator and the machine stop screen stay. A person who wants the
 carrier choice turns simple mode off.
 
+Still there, on purpose: the composer's `%` menu lists a ferret's terminals, because it comes from the Terminals **daemon half's** reference catalog, which this change leaves alone. Hiding the `%` family in simple mode is a follow-up. A plugin that leaves its UI out also leaves out its command-bar entries (the finder's "Ferret limits", for one): they only open its own screens.
+
 **How the app does it.** The daemon says it booted in simple mode on the plugin list it already serves: `GET /v1/plugins` carries
 `simpleMode: true` (and no field otherwise). The app's one listing of what a person is offered (`ShellRuntime.listedSurfaces`) then
 lists a plugin that asks for it **without its `ui`**, so no slot, route, settings tab, nav entry, finder entry or renderer of it is
