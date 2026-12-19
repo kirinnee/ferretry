@@ -108,14 +108,8 @@ describe('a fetched plugin panel on the ferret page', () => {
           // Wide: the side pane is its own column behind the toggle. Phone: the panes are tabs of the page's chip row, and the
           // panel (the Queue's place in the Work group) is one of them.
           if (!viewport.phone) await tab.click('[data-side-toggle]');
-          if (viewport.phone) {
-            // A phone shows the first few panes as chips and the rest behind "More tabs".
-            await tab.click('[aria-label="More tabs"]');
-            await tab.getByRole('menuitem', { name: /queue/i }).click();
-          } else {
-            await tab.click('[data-tab-group="Work"]');
-            await tab.click('[data-phone-chip$="queue"]');
-          }
+          await tab.click('[data-phone-new-tab]');
+          await tab.getByRole('menuitem', { name: 'Queue', exact: true }).click();
           await tab.waitForSelector('[data-fetched-panel] iframe');
           const handle = await tab.$('[data-fetched-panel] iframe');
           const frame = await handle?.contentFrame();

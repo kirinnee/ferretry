@@ -3,10 +3,13 @@ import {
   type FerretRecord,
   type FerretWaiting,
   FerretWaitingSchema,
+  type FerretWorking,
+  FerretWorkingSchema,
 } from '../../../../contract/index.ts';
 import { DEFAULT_COMPLETION_SUMMARY } from '../../../lib/session/signal/policy.ts';
 import type {
   DeclaredWait,
+  DeclaredWork,
   SignalArtifacts,
   SignalRepository,
   SignalTarget,
@@ -26,6 +29,7 @@ import type { SessionStatus } from '../../../lib/protocol/session-base.ts';
 export interface FerretSignalHost {
   ready(): Promise<void>;
   record(ferret: FerretId): FerretRecord | undefined;
+  workingOf(ferret: FerretId): FerretWorking | undefined;
   /** The ferret an id or a name addresses (a live holder of a name wins; two on one footing name none). */
   resolve(reference: string): FerretId | undefined;
   waitingOf(ferret: FerretId): FerretWaiting | undefined;
@@ -33,6 +37,8 @@ export interface FerretSignalHost {
   creditOf(ferret: FerretId): Promise<number | undefined>;
   /** Writes (or, with no wait, ends) the declared wait and the credit, durably, then tells the registry. */
   saveWaiting(ferret: FerretId, waiting: FerretWaiting | undefined, creditSeconds: number | undefined): Promise<void>;
+  /** Writes (or, with none, ends) the long work the ferret declared with `signal working --for`, durably, then tells the registry. */
+  saveWorking(ferret: FerretId, working: FerretWorking | undefined): Promise<void>;
   /** Records that the ferret said `signal done`, at this instant. */
   saveFinished(ferret: FerretId, at: string): Promise<void>;
   /** The ferret's `summary.md`, as the ferret wrote it. */
@@ -54,6 +60,12 @@ function statusOf(record: FerretRecord, waiting: FerretWaiting | undefined): Ses
   return record.state === 'idle' ? 'awaiting_user' : 'running';
 }
 
+const declaredWork = (working: FerretWorking): DeclaredWork => ({
+  since: working.since,
+  until: working.until,
+  ...(working.why === undefined ? {} : { why: working.why }),
+});
+
 const declared = (waiting: FerretWaiting): DeclaredWait => ({
   since: waiting.since,
   ...(waiting.until === undefined ? {} : { until: waiting.until }),
@@ -71,6 +83,7 @@ export class FerretSignalRepository implements SignalRepository {
     const record = this.host.record(ferret);
     if (record === undefined) return undefined;
     const waiting = this.host.waitingOf(ferret);
+    const working = this.host.workingOf(ferret);
     const credit = await this.host.creditOf(ferret);
     return {
       id,
@@ -80,6 +93,7 @@ export class FerretSignalRepository implements SignalRepository {
       turn: 0,
       teammate: record.name,
       ...(waiting === undefined ? {} : { waiting: declared(waiting) }),
+      ...(working === undefined ? {} : { working: declaredWork(working) }),
       ...(credit === undefined ? {} : { waitingCreditSeconds: credit }),
     };
   }
@@ -103,6 +117,11 @@ export class FerretSignalRepository implements SignalRepository {
       await this.host.saveFinished(ferret, change.finishedAt);
     else if (change.event === 'session.waiting_cleared')
       await this.host.saveWaiting(ferret, undefined, change.waitingCreditSeconds ?? (await this.host.creditOf(ferret)));
+    if (change.working !== undefined)
+      await this.host.saveWorking(
+        ferret,
+        change.working === 'clear' ? undefined : FerretWorkingSchema.parse(change.working),
+      );
     if (change.event !== 'session.waiting_held')
       await this.host.history(ferret, change.event, {
         ...(change.reason === undefined ? {} : { reason: change.reason }),

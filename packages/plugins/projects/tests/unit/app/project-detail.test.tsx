@@ -636,6 +636,38 @@ describe('ProjectDetailPage: the folder was moved', () => {
       params: { id: PROJECT.id },
       body: { folder: moved.path },
     });
+    // The project had no linked worktrees: nothing is said about them.
+    expect(mounted.container.querySelector('[data-moved-note]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('says how many linked worktrees git repaired and how many it left, once the project is read at its new folder', async () => {
+    const listed: unknown[] = [[PROJECT], [{ ...PROJECT, path: '/work/moved/ferretry' }]];
+    let reads = 0;
+    const moved = { ...PROJECT, path: '/work/moved/ferretry', worktrees: { repaired: 2, left: 1 } };
+    const mounted = await mount(
+      detail(
+        client([], {
+          [LIST]: () => listed[Math.min(reads++, 1)],
+          [FOLDER]: () => ({ present: reads > 1 }),
+          [MOVE]: moved,
+          'GET /v1/projects/folders': {
+            path: moved.path,
+            crumbs: [{ name: 'ferretry', path: moved.path }],
+            entries: [],
+            truncated: false,
+          },
+        }),
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
+    await press(buttonSaying(mounted, 'Moved it? Point to the new folder'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(buttonSaying(mounted, 'Use this folder'));
+    await settled(mounted, c => c.querySelector('[data-moved-note]') !== null, 'the note');
+    expect(mounted.container.querySelector('[data-moved-note]')?.textContent).toBe(
+      'Moved. 2 linked worktrees repaired, 1 left (folder gone, or git could not fix it).',
+    );
     await mounted.unmount();
   });
 });

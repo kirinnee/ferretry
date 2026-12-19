@@ -221,7 +221,7 @@ const typeAndTap = async (page: Page, words: string): Promise<number> => {
 };
 
 /** 6a–6d on a link as it is. */
-const sendRuns = async (chat: Chat, out: Out): Promise<void> => {
+export const sendRuns = async (chat: Chat, out: Out): Promise<void> => {
   const { world, options } = chat;
   const cap = chatCapMs(world);
   const profileName = world.siteShaper.profile().name;
@@ -527,7 +527,7 @@ const seenAt = (page: Page, token: string): Promise<number | undefined> =>
   );
 
 /** Waits until a watched token is on screen; its epoch ms, or undefined at the cap. */
-const waitSeen = async (page: Page, token: string, capMs: number): Promise<number | undefined> => {
+export const waitSeen = async (page: Page, token: string, capMs: number): Promise<number | undefined> => {
   await page
     .waitForFunction(
       t => (window as unknown as { __fyRig: { seen(t: string): number | undefined } }).__fyRig.seen(t) !== undefined,
@@ -538,7 +538,7 @@ const waitSeen = async (page: Page, token: string, capMs: number): Promise<numbe
   return await seenAt(page, token);
 };
 
-const watch = (page: Page, token: string): Promise<void> =>
+export const watch = (page: Page, token: string): Promise<void> =>
   page.evaluate(t => (window as unknown as { __fyRig: { watch(t: string): void } }).__fyRig.watch(t), token);
 
 const REPLY_SIZES = [

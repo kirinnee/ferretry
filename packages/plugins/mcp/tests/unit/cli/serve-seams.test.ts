@@ -35,9 +35,10 @@ function doorTo(
  */
 function searchWorkStandIn(searched: Record<string, unknown>[]) {
   return async (input: Record<string, unknown>) => {
-    const keys = Object.keys(input).every(key => ['query', 'kind', 'open', 'all'].includes(key));
+    const keys = Object.keys(input).every(key => ['query', 'kind', 'open', 'state', 'all'].includes(key));
     const kind = input.kind === undefined || input.kind === 'card' || input.kind === 'ask';
-    if (typeof input.query !== 'string' || !keys || !kind)
+    const state = input.state === undefined || ['open', 'closed', 'all'].includes(String(input.state));
+    if (typeof input.query !== 'string' || !keys || !kind || !state)
       return { text: 'search_work needs a query of 1 to 200 characters', isError: true };
     searched.push(input);
     return { text: 'No matches.', data: { hits: [], total: 0 } };
@@ -88,6 +89,21 @@ describe('search_work.kind — the v4 words reach the Conversation tool', () => 
       all: true,
     });
     should(searched).eql([{ query: 'x', open: true, all: true }]);
+  });
+
+  it('should advertise the state filter beside the open alias, and carry a closed-only call to the tool', async () => {
+    const row = MCP_TOOLS.find(tool => tool.name === 'search_work');
+    const properties = (row as unknown as { inputSchema: { properties: Record<string, { enum?: string[] }> } })
+      .inputSchema.properties;
+    should(Object.keys(properties).sort()).eql(['all', 'kind', 'open', 'query', 'state']);
+    should(properties.state?.enum).eql(['open', 'closed', 'all']);
+    const searched: Record<string, unknown>[] = [];
+    const server = serverOver(doorTo({ search_work: searchWorkStandIn(searched) }));
+    const closed = await toolCall(server, 'search_work', { query: 'release', state: 'closed' });
+    should(closed.isError).equal(undefined);
+    should(searched).eql([{ query: 'release', state: 'closed' }]);
+    const bogus = await toolCall(server, 'search_work', { query: 'release', state: 'soon' });
+    should(bogus.isError).equal(true);
   });
 
   it('should pass a kind that is neither word on unchanged, so the tool’s own refusal names it', async () => {
