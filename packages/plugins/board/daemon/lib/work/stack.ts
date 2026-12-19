@@ -19,10 +19,10 @@
  * task's base moves as the stack merges (the top task of a three-task stack goes to what the middle one was retargeted to, not to
  * what the middle one named when this row was written).
  *
- * ONE PREDICATE decides "is this task stacked": {@link stackedOn}. The sweep's add, the sweep's remove and the MERGE GATE all call it
- * and nothing else decides it, so they cannot disagree. The gate reads it LIVE, when it answers, so a row that is missing (a
- * person's wait shadows it, a person just freed that wait, the sweep has not run yet) or stale never opens the gate early: the
- * stored row is the board's visible record and the retarget marker, and the sweep keeps it in line with the same answer.
+ * ONE PREDICATE decides "is this task stacked": {@link stackedOn}, and only the KEEPER calls it (add, remove). The merge gate does not: `BoardService.mergeGate`
+ * runs `StackKeeper.reconcile` for the PR's merge unit first and then reads STORED rows only, so every wait the gate holds is a row `blockedBy`
+ * shows and `undepend` waives. What the keeper refuses (a loop, a task that is not make work, a wait a person's own wait stands on) stores
+ * nothing and so holds nothing; a row that is missing (the sweep has not run, a wait was just freed by hand) is written before the gate answers.
  *
  * ONE wait per (task, target) is the board's rule (the schema, the `card_links` key and `depend` all say it), so the row cannot sit
  * BESIDE another wait on the same target. A claim-time wait (`factsOf(task).claimWaits`: the daemon's placeholder for the live clash
@@ -180,7 +180,7 @@ const NO_LANES: LaneSets = new Map();
  * The rows to add and take out, from {@link stackedOn}'s answer. A target is added unless its lead waived it on purpose
  * (`undepend` leaves `released` in the task's facts, and a waiver is never undone by an edit) or the task already holds a stack
  * wait on it. The daemon's claim-time wait on the target does not stop it: the row replaces that wait. A wait a person wrote that
- * is still holding is theirs: it stays, and the target is reported as shadowed (the gate holds the PR anyway, live). One whose
+ * is still holding is theirs: it stays, and the target is reported as shadowed (the row is written as soon as that wait is freed, and the gate reconciles before it answers). One whose
  * event already happened (`build-after` once `built`) is spent: it is freed and the row takes its place. A row goes only when
  * the spec no longer names a branch its lower task works on: a lower task that merged is the retarget note's, and its freed
  * row stays as history.

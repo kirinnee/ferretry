@@ -62,15 +62,23 @@ const open = async () => {
   const rig = await boardDbRig();
   rigs.push(rig);
   const warnings: string[] = [];
+  // The service reaches the keeper late, as the wiring does: the keeper writes through the service.
+  let keeper: StackKeeper | undefined;
   const service = new BoardService(
-    world({ store: rig.store as never, lanes: new FakeLanes(), serial: new KeyedSerial() }),
+    world({
+      store: rig.store as never,
+      lanes: new FakeLanes(),
+      serial: new KeyedSerial(),
+      stack: { reconcile: async (id, board) => await keeper?.reconcile(id, board) },
+    }),
   );
-  const keeper = new StackKeeper({
+  const kept = new StackKeeper({
     store: rig.store,
     machineId: () => MACHINE,
     act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
     diagnostics: { warn: message => warnings.push(message) },
   });
+  keeper = kept;
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   /** What a spec save does: stores the new spec text and brings the stack in line. */
   const saveSpec = async (id: string, repos: string, version: number) => {
@@ -81,7 +89,7 @@ const open = async () => {
         result: null,
       };
     });
-    return await keeper.reconcile(id as TaskId);
+    return await kept.reconcile(id as TaskId);
   };
   /** What the watcher does when a PR merges. */
   const merge = async (id: string, number: number, refs: Refs = {}) => {
@@ -112,7 +120,7 @@ const open = async () => {
   const view = async (id: string) => (await service.card(id as TaskId)).card as TaskView;
   const gate = async (number: number) =>
     (await service.mergeGate(url(number))).waits.map(wait => [wait.card.id, wait.on.id, wait.until]);
-  return { service, keeper, seed, saveSpec, merge, repoint, built, notes, view, gate, warnings };
+  return { service, keeper: kept, seed, saveSpec, merge, repoint, built, notes, view, gate, warnings };
 };
 
 describe('a spec that names another task’s branch', () => {
@@ -515,5 +523,113 @@ describe('the merge gate decides the stack live, whatever rows the sweep has wri
     should((await view('F2')).dependsOn.map(each => [each.until, each.freedAt === undefined])).eql([
       ['stack-after', true],
     ]);
+  });
+});
+
+describe('the merge gate holds only what the board stores: it reconciles the merge unit, then reads rows', () => {
+  const held = [['F2', 'F1', 'stack-after']];
+
+  it('should write the row before it answers, so undepend waives it and a dropped lower task leaves it dangling (P1)', async () => {
+    // Arrange: the spec was never swept, so no row exists yet
+    const first = await open();
+    await first.seed(made('F1', 'o/r', 'feature/a', 41));
+    await first.seed(made('F2', 'o/r into feature/a', 'feature/b', 42));
+    should((await first.view('F2')).dependsOn).eql([]);
+
+    // Act: the first read of the gate stores the row
+    const answer = await first.gate(42);
+
+    // Assert
+    should(answer).eql(held);
+    should((await first.view('F2')).blockedBy).eql([{ id: 'F1' }]);
+
+    // Act: undepend opens it, in the very next read
+    await first.service.act('F2', act({ action: 'undepend', task: { id: 'F1' }, reason: 'the base is stable' }), owner);
+
+    // Assert
+    should(await first.gate(42)).eql([]);
+
+    // Arrange: a second world; the lower task is dropped after the row was written
+    const second = await open();
+    await second.seed(made('F1', 'o/r', 'feature/a', 41));
+    await second.seed(made('F2', 'o/r into feature/a', 'feature/b', 42));
+    should(await second.gate(42)).eql(held);
+
+    // Act
+    await second.service.act('F1', act({ action: 'drop', reason: 'not needed' }), owner);
+
+    // Assert: dangling, never silently open
+    should((await second.view('F2')).blockedBy).eql([{ id: 'F1' }]);
+    should((await second.view('F2')).badges).containEql('dangling');
+    should(await second.gate(42)).eql(held);
+  });
+
+  it('should let undepend waive a stack the spec save just wrote, before any sweep tick (P1)', async () => {
+    // Arrange
+    const { service, seed, saveSpec, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act
+    await service.act('F2', act({ action: 'undepend', task: { id: 'F1' }, reason: 'the base is stable' }), owner);
+
+    // Assert
+    should(await gate(42)).eql([]);
+  });
+
+  it('should hold neither PR for a loop of stacks: the refused stack stores nothing, so it holds nothing (P2)', async () => {
+    // Arrange: F2 stacks on F1 first; F1 then names F2's branch, which would close a cycle
+    const { keeper, seed, saveSpec, view, gate, warnings } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act
+    const refused = await saveSpec('F1', 'o/r into feature/b', 2);
+    await keeper.tick();
+
+    // Assert: said once, stored nowhere; F1 can merge, so F2 follows it: no deadlock
+    should(refused.added).eql([]);
+    should(refused.problems).have.length(1);
+    should(refused.problems[0]).containEql('would close a cycle');
+    should((await view('F1')).dependsOn).eql([]);
+    should(await gate(41)).eql([]);
+    should(await gate(42)).eql(held);
+    should(warnings.filter(warning => warning.includes('would close a cycle'))).have.length(1);
+  });
+
+  it('should store the loop on the side that is read first and hold nothing on the other, whichever PR asks first (P2)', async () => {
+    // Arrange: both specs name each other's branch and nothing was swept
+    const { seed, view, gate } = await open();
+    await seed(made('F1', 'o/r into feature/b', 'feature/a', 41));
+    await seed(made('F2', 'o/r into feature/a', 'feature/b', 42));
+
+    // Act
+    const first = await gate(41);
+    const second = await gate(42);
+
+    // Assert: one row, one holder; the other PR is free, so the pair can still merge
+    should(first).eql([['F1', 'F2', 'stack-after']]);
+    should(second).eql([]);
+    should((await view('F1')).blockedBy).eql([{ id: 'F2' }]);
+    should((await view('F2')).blockedBy).eql([]);
+  });
+
+  it('should hold nothing for a lower task that is not make work: the keeper stores no row for it (P3)', async () => {
+    // Arrange: an act-kind task whose spec names the branch of the task below
+    const { seed, view, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(
+      workTask(
+        { kind: 'act', spec: spec('o/r into feature/a') },
+        { id: 'F2', links: { prs: [pr(42)], branch: 'feature/b', commits: [], docs: [] } },
+      ),
+    );
+
+    // Act / Assert
+    should(await gate(42)).eql([]);
+    should((await view('F2')).dependsOn).eql([]);
+    should((await view('F2')).blockedBy).eql([]);
   });
 });

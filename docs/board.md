@@ -1586,7 +1586,7 @@ Owner decision (17 Dec): **each task merges into the branch its spec names under
   base. **Never a base:** a shared branch (`main`, `master`, `trunk`, `develop`) and a task above this one in the tree (a child merging
   into its parent's epic branch is not stacked on the parent).
 - **One predicate decides it** (`stackedOn`, `daemon/lib/work/stack.ts`): the open lower tasks the base branches of the task's OWN spec
-  name. The sweep's add, the sweep's remove and the merge gate all call it and nothing else decides "is stacked", so they cannot
+  name. Only the keeper calls it (the sweep and the merge gate's reconcile, add and remove) and nothing else decides "is stacked", so they cannot
   disagree. A row is taken out only when no repo line names a branch its lower task works on any more (a lower task found by its PR head
   only is taken out the same way it was put in; a linked branch that differs from the PR head stays while either is named); one whose
   lower task merged is the retarget note's, not removed here.
@@ -1600,12 +1600,14 @@ Owner decision (17 Dec): **each task merges into the branch its spec names under
   (a `build-after` once the task below is `built`): the sweep frees it and writes the stack wait in its place. (A typed block of a kind replaces a claim-time wait on its
   target for anyone; `unblock` of one is still refused.) `blockedBy` shows it, `undepend` waives it (and a later save never writes a waived wait back), and a lower task that
   is dropped, superseded or failed leaves it **dangling**, never silently open.
-- **The merge gate decides the stack LIVE.** It holds a stacked task's PR while `stackedOn` names a lower task that has not merged,
-  computed when the gate answers, not only from the stored row: a person freeing a wait by hand, a `build-after` freed by `built`, a
-  flap or a row the sweep has not written yet can never open it early, so a stack of any depth merges only bottom up. (The list read of
-  the board carries no spec text, so the gate reads the text of the PR's merge unit by id before it asks.) The stored row stays the board's
-  visible record and the retarget marker, and the sweep keeps it in line with the same answer; `undepend` and an owner override of the
-  stack wait waive the live hold too. A row the spec stopped naming keeps holding until the sweep takes it out (the safe direction).
+- **The merge gate holds only what the board stores.** `BoardService.mergeGate` first runs `StackKeeper.reconcile` for every task of the PR's
+  merge unit (idempotent: the same `stackedOn` predicate, the keeper's filters, make work that is live, and the graph's cycle refusal), and
+  THEN derives every wait from STORED rows only, so a person freeing a wait by hand, a `build-after` freed by `built` or a row the sweep has
+  not written yet can never open a stacked PR early, and a stack of any depth merges only bottom up. What the keeper refuses stores nothing
+  and so holds nothing: a loop of stacks (the keeper's warning stays), or a lower task that is not make work. Every wait the gate holds is
+  a row `blockedBy` shows and `undepend` waives, and a dropped lower task leaves the row dangling (E4 rule), never silently open. A row the
+  spec stopped naming keeps holding until the next reconcile takes it out (the safe direction). The gate is therefore a write path for the
+  stack rows, and stays safe to repeat.
 - **When the lower task merges** the stacked task's lead gets one note on the task, `Retarget <PR> onto <base>: &F1 merged.`
   (once per merge, keyed by the merge). The base is decided **when the note is sent**, never kept in the row (the row's note is a
   marker): the merged PR's real base (`baseRefName`, which the watcher keeps on the PR link), else the base the lower task's

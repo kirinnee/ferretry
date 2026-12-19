@@ -8,7 +8,7 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardIndex, blockedBy, danglingBy, type LaneSets } from '../../../daemon/lib/board/index.ts';
-import { mergeGateOf, mergeGateReading } from '../../../daemon/lib/board/merge-gate.ts';
+import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import {
   INTEGRATION_BRANCH,
   STACK_KIND,
@@ -20,7 +20,7 @@ import {
   stackChange,
   stackedOn,
 } from '../../../daemon/lib/work/stack.ts';
-import { MACHINE, MemoryBoardStore, OTHER_PROJECT } from '../../support/board.ts';
+import { MACHINE, OTHER_PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 const NO_LANES: LaneSets = new Map();
@@ -346,23 +346,19 @@ describe('stackChange', () => {
   });
 });
 
-describe('stackedOn is the one answer: the sweep’s add, its remove and the merge gate agree', () => {
+describe('stackedOn is the one answer: the sweep’s add and its remove agree, and the gate reads only the rows they write', () => {
   const url = (n: number): string => `https://github.com/o/r/pull/${String(n)}`;
-  /** The gate's stack waits for the upper task's PR (number 2), and the sweep's add and remove, on one board. */
+  /** The sweep's add and remove, on one board. */
   const decide = (upper: Task, repos: string, board: readonly Task[]) => {
     const said = says(upper, repos);
     const all = index(said, ...board);
     const found = stackedOn(said, all);
     if (!found.ok) throw new Error(found.problem);
     const change = stackChange(said, found, all, []);
-    const gate = mergeGateOf(url(2), { index: all, laneSets: NO_LANES, unreadable: [] })?.waits.filter(
-      wait => wait.until === STACK_KIND,
-    );
     return {
       targets: found.targets.map(each => each.on.id),
       add: change.add.map(each => each.on.id),
       remove: change.remove.map(each => each.id),
-      gate: gate?.map(wait => wait.on.id),
     };
   };
   const above = (extra: Partial<Task> = {}): Task =>
@@ -378,72 +374,72 @@ describe('stackedOn is the one answer: the sweep’s add, its remove and the mer
         targets: ['F1'],
         add: ['F1'],
         remove: [],
-        gate: ['F1'],
       });
       expect(decide(above({ dependsOn: [row('F1')] }), 'o/r into b', [lower])).toEqual({
         targets: ['F1'],
         add: [],
         remove: [],
-        gate: ['F1'],
       });
     }
   });
 
-  test('a spec that stops naming the base: no target, the stored row goes (it holds the gate only until the sweep takes it out)', () => {
+  test('a spec that stops naming the base: no target, the stored row goes', () => {
     const lower = task('F1', { links: links(null, pr(1, 'open', { head: 'b' })) });
     expect(decide(above({ dependsOn: [row('F1')] }), 'o/r', [lower])).toEqual({
       targets: [],
       add: [],
       remove: ['F1'],
-      gate: ['F1'],
     });
-    expect(decide(above(), 'o/r', [lower])).toEqual({ targets: [], add: [], remove: [], gate: [] });
+    expect(decide(above(), 'o/r', [lower])).toEqual({ targets: [], add: [], remove: [] });
   });
 
-  test('a linked branch that differs from the PR head: either name stacks, and the gate holds on both', () => {
+  test('a linked branch that differs from the PR head: either name stacks', () => {
     const lower = task('F1', { links: links('feature/a', pr(1, 'open', { head: 'feature/a-2' })) });
     for (const base of ['feature/a', 'feature/a-2'])
       expect(decide(above({ dependsOn: [row('F1')] }), `o/r into ${base}`, [lower])).toEqual({
         targets: ['F1'],
         add: [],
         remove: [],
-        gate: ['F1'],
       });
   });
 
-  test('the gate holds with NO stored row, whatever stands in its place: a person’s freed wait, a spent build-after', () => {
-    const lower = workTask(
-      { milestones: { builtAt: '2026-12-01T00:00:00.000Z' } },
-      { id: 'F1', links: links('b', pr(1)) },
-    );
-    const freed = { task: { id: 'F1' }, until: 'conflict', freedAt: '2026-12-01T00:00:00.000Z' } as BoardDependency;
-    const spent = { task: { id: 'F1' }, until: 'build-after' } as BoardDependency;
-    for (const dependsOn of [[], [freed], [spent]])
-      expect(decide(above({ dependsOn }), 'o/r into b', [lower]).gate).toEqual(['F1']);
+  const gateWaits = (...board: Task[]) =>
+    mergeGateOf(url(2), { index: index(...board), laneSets: NO_LANES, unreadable: [] })?.waits.map(wait => [
+      wait.card.id,
+      wait.on.id,
+      wait.until,
+    ]);
+
+  test('the gate derives no stack of its own: with no stored row it holds nothing, whatever the spec says', () => {
+    const lower = task('F1', { links: links('b', pr(1)) });
+    expect(gateWaits(says(above(), 'o/r into b'), lower)).toEqual([]);
   });
 
-  test('a lower task that merged holds nothing; undepend and an owner override on the stack wait waive the live hold', () => {
-    const merged = task('F1', { links: links('b', pr(1, 'merged')) });
-    expect(decide(above(), 'o/r into b', [merged]).gate).toEqual([]);
+  test('the gate holds on the stored row, and not once the lower task merged, the row was overridden or the lower task rides the same PR', () => {
     const lower = task('F1', { links: links('b', pr(1)) });
-    expect(
-      decide(above({ facts: { ...NO_FACTS, released: [{ id: 'F1' as never }] } }), 'o/r into b', [lower]).gate,
-    ).toEqual([]);
+    expect(gateWaits(above({ dependsOn: [row('F1')] }), lower)).toEqual([['F2', 'F1', STACK_KIND]]);
+    expect(gateWaits(above({ dependsOn: [row('F1')] }), task('F1', { links: links('b', pr(1, 'merged')) }))).toEqual(
+      [],
+    );
     const overridden = row('F1', STACK_ROW_NOTE, {
       override: { by: 'owner', reason: 'go', at: '2026-12-01T00:00:00.000Z' },
     });
-    expect(decide(above({ dependsOn: [overridden] }), 'o/r into b', [lower]).gate).toEqual([]);
+    expect(gateWaits(above({ dependsOn: [overridden] }), lower)).toEqual([]);
+    expect(gateWaits(above({ dependsOn: [row('F1')] }), task('F1', { links: links('b', pr(2)) }))).toEqual([]);
   });
 
-  test('the same PR, and a lower task riding the same merge, are no stack hold', () => {
-    const lower = task('F1', { links: links('b', pr(2)) });
-    expect(decide(above(), 'o/r into b', [lower]).gate).toEqual([]);
+  test('a spec waived by undepend, or a lower task that merged, names no row to write', () => {
+    const lower = task('F1', { links: links('b', pr(1)) });
+    expect(
+      decide(above({ facts: { ...NO_FACTS, released: [{ id: 'F1' as never }] } }), 'o/r into b', [lower]).add,
+    ).toEqual([]);
+    expect(decide(above(), 'o/r into b', [task('F1', { links: links('b', pr(1, 'merged')) })]).add).toEqual([]);
   });
 
-  test('a Repos section that cannot be read, or an ambiguous base, names nothing for the gate (and says why to the sweep)', () => {
+  test('a Repos section that cannot be read, or an ambiguous base, stores nothing (and says why to the sweep)', () => {
     const bad = says(above(), 'o/r into');
     expect(stackedOn(bad, index(bad))).toMatchObject({ ok: false });
-    expect(mergeGateOf(url(2), { index: index(bad), laneSets: NO_LANES, unreadable: [] })?.waits).toEqual([]);
+    expect(gateWaits(bad)).toEqual([]);
     const lowers = [task('F1', { links: links('b') }), task('F3', { links: links('b') })];
     const ambiguous = says(above(), 'o/r into b');
     expect(stackedOn(ambiguous, index(ambiguous, ...lowers))).toMatchObject({ ok: false });
@@ -518,32 +514,5 @@ describe('mergeTargetBrief', () => {
         '- &F1 merges first; when it has, retarget your PR onto main.',
       ].join('\n'),
     );
-  });
-});
-
-describe('mergeGateReading: the gate reads the spec text of its merge unit', () => {
-  const url = (n: number): string => `https://github.com/o/r/pull/${String(n)}`;
-  /** A list read of a task: the spec summary only, never the text. */
-  const listed = (full: Task): Task => {
-    const { markdown: _text, ...summary } = full.work?.spec ?? { version: 1, markdown: '' };
-    return { ...full, work: { ...(full.work as NonNullable<Task['work']>), spec: summary as never } };
-  };
-  const lower = task('F1', { links: links('b', pr(1)) });
-  const upper = says(task('F2', { links: links(null, pr(2)) }), 'o/r into b');
-
-  test('holds the stacked PR although the board it was handed carries no spec text', async () => {
-    const store = new MemoryBoardStore([lower, upper]);
-    const board = index(lower, listed(upper));
-    expect(mergeGateOf(url(2), { index: board, laneSets: NO_LANES, unreadable: [] })?.waits).toEqual([]);
-    const answer = await mergeGateReading(url(2), { index: board, laneSets: NO_LANES, unreadable: [] }, store);
-    expect(answer?.waits).toEqual([{ card: { id: 'F2' }, on: { id: 'F1' }, until: STACK_KIND }]);
-  });
-
-  test('answers a board with no spec to read as it is, and a URL that is no PR with nothing', async () => {
-    const plain = task('F3', { links: links(null, pr(3)) });
-    const store = new MemoryBoardStore([lower, plain]);
-    const read = { index: index(lower, plain), laneSets: NO_LANES, unreadable: [] };
-    expect((await mergeGateReading(url(3), read, store))?.waits).toEqual([]);
-    expect(await mergeGateReading('https://example.com/x', read, store)).toBeNull();
   });
 });

@@ -5,7 +5,7 @@
  * A PR ships a MERGE UNIT: every task not dropped that links it, and every task not dropped that rides one of those
  * tasks' shipping units (`ShippingUnits`: a helper of a linking task, finished or not, and an umbrella lead above one).
  *
- * The PR waits on two things, both read from the board as it is NOW:
+ * The PR waits on these, all read from the board as it is NOW:
  *
  * - **The clash order, derived live.** Shipping units change after a claim lands (a task links its PR, a helper
  *   finishes, a task is reparented), so the depends-on the daemon wrote at claim time can be stale. The gate does not
@@ -18,10 +18,10 @@
  *   `fy task undepend`.
  * - **The project's repo order**, for a card that ships PRs in several repos: a PR of a later repo waits while an EARLIER
  *   repo's PR of the same card is still open, and the answer names that PR. A merged or closed one holds nothing.
- * - **The stack, decided LIVE** (`stackedOn`, `work/stack.ts`): a task whose spec merges into the branch another open task works on
- *   holds its PR until that task merged, whatever rows are stored. The stored `stack-after` row is the board's record of it and the
- *   sweep writes it a tick later; the gate does not wait for the sweep, so a person's wait freed by hand, a build-after freed by
- *   `built` or a row the sweep has not written yet can never open it early. A stack the lead waived (`undepend`) holds nothing.
+ * - **The stack** is a STORED wait like any other: the `stack-after` row of a stacked task (`work/stack-keeper.ts`), which the keeper
+ *   writes from the spec's `Repos`. `BoardService.mergeGate` brings it in line (`StackKeeper.reconcile` of the merge unit) just
+ *   BEFORE it asks; the gate itself derives nothing of it. A stack the keeper refuses (a loop, a task that is not make work)
+ *   stores nothing and so holds nothing, and every wait the gate holds is one `blockedBy` shows and `undepend` waives.
  * - **The dependencies a person added** (not the daemon's own claim-time ones), on a task outside the unit that is not
  *   done. A task inside the unit, or one linking the same PR, ships in the same merge and never holds it.
  */
@@ -37,13 +37,10 @@ import {
   type TaskRef,
   endedUnbuilt,
   isShipWait,
-  kindOfUntil,
 } from '../../../contract/index.ts';
-import { STACK_KIND, stackedOn } from '../work/stack.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
 import { BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
-import type { BoardStore } from './ports.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 
@@ -95,16 +92,6 @@ const waived = (unit: readonly Task[], target: string, index: BoardIndex): boole
           dependency.override !== undefined &&
           isShipWait(dependency.until),
       ),
-  );
-
-/** Whether the task's lead waived the stack on this task (`undepend`), or the owner overrode the stack wait itself. */
-const stackWaived = (task: Task, on: TaskRef, index: BoardIndex): boolean =>
-  factsOf(task).released.some(ref => sameRef(index, ref, on)) ||
-  task.dependsOn.some(
-    dependency =>
-      sameRef(index, dependency.task, on) &&
-      kindOfUntil(dependency.until) === STACK_KIND &&
-      dependency.override !== undefined,
   );
 
 /**
@@ -218,50 +205,12 @@ export const mergeGateOf = (
       return [{ card: { id: task.id }, on, until }];
     }),
   );
-  // The stack, read live: one wait per (task, lower task) the stored waits above do not already name.
-  const stacked = unit.flatMap(task => {
-    const found = stackedOn(task, board.index);
-    if (!found.ok) return [];
-    return found.targets.flatMap((target): BoardMergeWait[] => {
-      const lower = board.index.get(target.on);
-      if (lower === undefined || inUnit.has(lower.id) || linksPr(lower)) return [];
-      if (stackWaived(task, target.on, board.index)) return [];
-      if (added.some(wait => wait.card.id === task.id && wait.on.id === lower.id)) return [];
-      return [{ card: { id: task.id }, on: { id: lower.id }, until: STACK_KIND }];
-    });
-  });
   const clashes = unit.length === 0 ? [] : clashWaits(unit, keys, live, units, board);
   return {
     pr: url,
     unit: unit.map(task => ({ id: task.id })),
-    waits: [...added, ...stacked, ...clashes],
+    waits: [...added, ...clashes],
     repoWaits: [...repoWaitsOf(url, pr, linking, board.repoOrders ?? new Map())],
     unreadable: [...board.unreadable] as BoardMergeGateResponse['unreadable'],
   };
-};
-
-/**
- * {@link mergeGateOf} with the spec text of the merge unit read in. A list read of the board carries no spec text (the store keeps
- * it in its own table and adds it back only to a point read), and the stack is decided from the spec's `Repos` (`stackedOn`), so
- * the unit is found first, the text of each unit task that has a spec is read by id, and the gate is answered again on the board
- * that has it. Specs never move a unit, so the second answer's unit is the first's.
- */
-export const mergeGateReading = async (
-  url: string,
-  read: Parameters<typeof mergeGateOf>[1],
-  store: Pick<BoardStore, 'get'>,
-): Promise<BoardMergeGateResponse | null> => {
-  const first = mergeGateOf(url, read);
-  if (first === null) return first;
-  const texts = new Map<string, NonNullable<NonNullable<Task['work']>['spec']>>();
-  for (const { id } of first.unit) {
-    const spec = (await store.get(id))?.work?.spec;
-    if (spec !== undefined) texts.set(id, spec);
-  }
-  if (texts.size === 0) return first;
-  const cards = read.index.cards.map(task => {
-    const spec = texts.get(task.id);
-    return spec === undefined || task.work === undefined ? task : { ...task, work: { ...task.work, spec } };
-  });
-  return mergeGateOf(url, { ...read, index: new BoardIndex(cards, read.index.machineId) });
 };

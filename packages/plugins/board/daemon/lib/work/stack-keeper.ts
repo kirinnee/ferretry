@@ -5,9 +5,10 @@
  * the same checks a hand-written block does: the one-block-per-target rule, the cycle check, the history event).
  *
  * Two entries, both safe to repeat:
- * - {@link StackKeeper.reconcile}: one task. TODAY only the sweep calls it: no spec save path exists yet (E3 builds it and calls this),
- *   so a row is written, and an unreadable `Repos` line is warned about, within a minute of the spec being saved, and nothing is
- *   refused at the save. A spec whose `Repos` section cannot be read changes nothing and says why.
+ * - {@link StackKeeper.reconcile}: one task. The sweep calls it every tick and `BoardService.mergeGate` calls it for the PR's merge unit before it
+ *   answers (no spec save path exists yet: E3 builds it and calls this), so a row is written, and an unreadable `Repos` line is warned
+ *   about, no later than the next tick or gate read, and nothing is refused at the save. A spec whose `Repos` section cannot be read changes
+ *   nothing and says why.
  * - {@link StackKeeper.tick}: every open make task with a spec, then the retarget notes. Each failure is reported and the rest goes
  *   on, and a problem is warned about ONCE per (task, problem) until it changes, not on every tick it stands.
  */
