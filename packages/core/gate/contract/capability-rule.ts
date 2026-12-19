@@ -15,7 +15,7 @@ import {
 
 /**
  * The demands that need a passkey step-up from a governed caller even when the axis is granted: every `configure`,
- * and the `use` of terminal, browser, pairing, secrets and sharing — except a narrowing route's (today's
+ * and the `use` of terminal, browser, pairing, secrets, sharing and device — except a narrowing route's (today's
  * `demandNeedsStepUp`).
  */
 export function demandNeedsStepUp(demand: CapabilityDemand): boolean {

@@ -7,6 +7,7 @@ import { specDigest } from '../../daemon/lib/watch/approval.ts';
 import type { ProbeRun, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { WatchStore } from '../../daemon/lib/watch/store.ts';
 import { WatchTimer } from '../../daemon/lib/watch/timer.ts';
+import type { FilterInput, Verdicts } from '../../daemon/lib/watch/filters.ts';
 import type { WakeSender } from '../../daemon/lib/watch/wake.ts';
 import { memoryDb } from './memory-db.ts';
 
@@ -48,7 +49,12 @@ export const quiet = (clock: Clock, over: Partial<Observation> = {}): Observatio
 });
 
 export async function timerRig(
-  options: { settings?: { brokenAfter: number; maxProbes: number }; leadExists?: boolean } = {},
+  options: {
+    settings?: { brokenAfter: number; maxProbes: number };
+    leadExists?: boolean;
+    /** What the decision API and the cheap model say (E13); a function so a test can hold or fail it. */
+    filters?: (input: FilterInput) => Promise<Verdicts>;
+  } = {},
 ) {
   const time = virtualClock();
   const db = memoryDb(() => time.clock.nowMs());
@@ -82,11 +88,18 @@ export async function timerRig(
     },
   };
   const warnings: string[] = [];
+  const asked: FilterInput[] = [];
   const timer = new WatchTimer({
     store,
     runner,
     clock: time.clock,
     wake,
+    filters: {
+      ask: async input => {
+        asked.push(input);
+        return (await options.filters?.(input)) ?? {};
+      },
+    },
     leadExists: async () => options.leadExists ?? true,
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
@@ -110,6 +123,7 @@ export async function timerRig(
     ran,
     woke,
     warnings,
+    asked,
     start,
     script: (fn: () => ProbeRun) => (next = fn),
     failWake: () => (wakeOk = false),

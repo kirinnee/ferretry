@@ -10,6 +10,7 @@ import {
   waitedOnBy,
   wouldCycle,
 } from '../../../daemon/lib/work/index.ts';
+import { blockTargets, wouldCycleOver } from '../../../daemon/lib/work/graph.ts';
 import { card, input, waitsOn } from './support.ts';
 
 describe('block kinds', () => {
@@ -143,5 +144,31 @@ describe('transitiveDependents', () => {
   it('terminates on a cycle and never lists the card itself', () => {
     const cards = [card('a', { blocks: [waitsOn('b')] }), card('b', { blocks: [waitsOn('a')] })];
     should(transitiveDependents(waitedOnBy(cards), 'a')).eql(['b']);
+  });
+});
+
+describe('wouldCycleOver (a lazy graph)', () => {
+  it('reads only the cards the walk reaches, each as often as it is asked', () => {
+    // Arrange: a -> b -> c; every other card is one the walk never reaches.
+    const asked: string[] = [];
+    const waits: Record<string, readonly string[]> = { a: ['b'], b: ['c'], c: [] };
+    const waitsOf = (id: string): readonly string[] => {
+      asked.push(id);
+      return waits[id] ?? [];
+    };
+
+    // Act
+    const loop = wouldCycleOver(waitsOf, { card: 'c', on: 'a' });
+    const none = wouldCycleOver(waitsOf, { card: 'a', on: 'c' });
+
+    // Assert
+    should(loop).eql(['c', 'a', 'b', 'c']);
+    should(none).equal(null);
+    should(asked).eql(['a', 'b', 'c']);
+  });
+
+  it('reads the targets of one set of blocks: open card edges to cards that exist, once each, in id order', () => {
+    const blocks = [waitsOn('z'), waitsOn('b'), waitsOn('b'), waitsOn('gone'), waitsOn('f', 'build-after', false)];
+    should(blockTargets(blocks, id => id !== 'gone')).eql(['b', 'z']);
   });
 });
