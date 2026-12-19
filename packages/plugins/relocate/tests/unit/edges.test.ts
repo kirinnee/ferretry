@@ -42,7 +42,7 @@ describe('failures are sentences, and the ferret is never left stopped by a fail
   test('a machine that cannot read the ferret’s files for a move says so', async () => {
     const w = await world();
     Object.assign(w.ferrets.port, { relocationSource: async () => undefined });
-    expect((await refusal(w.relocation.preflight(FERRET, w.targetIdentity.daemonId)))?.code).toBe('unavailable');
+    expect((await refusal(w.relocation.preflight(FERRET, (await w.offer()).offer)))?.code).toBe('unavailable');
   });
 
   test('a source that fails while being looked at refuses the move with its sentence', async () => {
@@ -55,7 +55,7 @@ describe('failures are sentences, and the ferret is never left stopped by a fail
         },
       }),
     });
-    const failed = await refusal(w.relocation.preflight(FERRET, w.targetIdentity.daemonId));
+    const failed = await refusal(w.relocation.preflight(FERRET, (await w.offer()).offer));
     expect(failed?.code).toBe('move_refused');
     expect(failed?.message).toBe('the session folder could not be listed');
     Object.assign(w.ferrets.port, {
@@ -66,7 +66,7 @@ describe('failures are sentences, and the ferret is never left stopped by a fail
         },
       }),
     });
-    expect((await refusal(w.relocation.preflight(FERRET, w.targetIdentity.daemonId)))?.message).toBe(
+    expect((await refusal(w.relocation.preflight(FERRET, (await w.offer()).offer)))?.message).toBe(
       'the move could not be planned',
     );
   });

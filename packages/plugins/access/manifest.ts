@@ -98,6 +98,18 @@ export default definePlugin({
         audit: { record: AUDIT.grantsChanged },
         guard: GUARD_NONE,
       }),
+      // One device's unlock and form (owner ruling 2026-12-17). A narrowing at the boundary: turning the unlock ON is free;
+      // turning it OFF is judged inside and wants a passkey proved for `widen-device`.
+      route('PATCH /v1/pair/devices/:deviceId/unlock', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW.pairing,
+        noStore: true,
+        naturallyIdempotent:
+          'sets the device’s unlock and form to the values asked for: a repeat writes the same values',
+        audit: { record: AUDIT.grantsChanged },
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/pair/identity', {
         minimum: 'operator',
         caller: 'person',
@@ -237,7 +249,7 @@ export default definePlugin({
           { name: 'device', help: 'a device id, or a device name when exactly one device has that name' },
           {
             name: 'capability',
-            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets, sharing or voice',
+            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets, sharing, voice or device',
           },
         ],
         options: [

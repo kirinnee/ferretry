@@ -31,8 +31,11 @@ import {
   PutAccountDefaultRequestSchema,
   type PutAccountDefaultResult,
   PutAccountDefaultResultSchema,
+  type AccountSwitchesView,
+  AccountSwitchesViewSchema,
   type PutAccountRequest,
   PutAccountRequestSchema,
+  PutAccountSwitchRequestSchema,
   type PutSignInRequest,
   PutSignInRequestSchema,
   RemovedAccountSchema,
@@ -40,6 +43,8 @@ import {
   RemovedTwoFactorKeySchema,
   type SignInId,
   type SignInSummary,
+  type SignInTreesView,
+  SignInTreesViewSchema,
   SignInSummarySchema,
   type StageTwoFactorSeedRequest,
   StageTwoFactorSeedRequestSchema,
@@ -54,6 +59,7 @@ import {
   TwoFactorSeedStageViewSchema,
   type TwoFactorStageId,
 } from '../../../contract/routes/index.ts';
+import type { AccountSwitch } from '../../../contract/wire.ts';
 import { quietInit, type ReadMode } from '../../lib/step-up-refusal.ts';
 import type { AccountsClient } from '../../shell.tsx';
 
@@ -149,6 +155,11 @@ export async function readIdentityLinks(client: AccountsClient, read: ReadMode =
   return await ask(client, 'GET /v1/accounts/identity-links', IdentityLinksViewSchema, quietInit(read));
 }
 
+/** The sign-in tree of each browser profile (W1-7): Google → GitHub → another site. Ids, names, places and times only. */
+export async function readSignInTrees(client: AccountsClient, read: ReadMode = {}): Promise<SignInTreesView> {
+  return await ask(client, 'GET /v1/accounts/sign-in-trees', SignInTreesViewSchema, quietInit(read));
+}
+
 /** "Forget this link": the graph's edge only. The account, its sign-in and the login in the browser all stay. */
 export async function forgetIdentityLink(client: AccountsClient, signIn: SignInId, identity: string): Promise<void> {
   await ask(client, 'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', ForgottenIdentityLinkSchema, {
@@ -204,6 +215,23 @@ export async function putAccountDefault(
 ): Promise<PutAccountDefaultResult> {
   return await ask(client, 'PUT /v1/accounts/defaults', PutAccountDefaultResultSchema, {
     body: PutAccountDefaultRequestSchema.parse(body),
+  });
+}
+
+/** Every account's switch in effect (W1-10), by handle: the owner's entry, else the upgrade reading. */
+export async function readAccountSwitches(client: AccountsClient): Promise<AccountSwitchesView> {
+  return await ask(client, 'GET /v1/accounts/switches', AccountSwitchesViewSchema);
+}
+
+/** Sets what ferrets may do with one account. Use automatically takes the owner's passkey; the others never do. */
+export async function putAccountSwitch(
+  client: AccountsClient,
+  id: AccountId,
+  value: AccountSwitch,
+): Promise<AccountSwitchesView> {
+  return await ask(client, 'PUT /v1/accounts/:id/switch', AccountSwitchesViewSchema, {
+    params: { id },
+    body: PutAccountSwitchRequestSchema.parse({ switch: value }),
   });
 }
 

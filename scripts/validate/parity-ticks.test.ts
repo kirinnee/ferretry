@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type DescriptorRow, parity } from '../../packages/core/kernel/testing/parity.ts';
+import { type DescriptorRow, fieldDiffs, parity } from '../../packages/core/kernel/testing/parity.ts';
 import {
   type KeptRoute,
   KEPT_ROUTES,
@@ -860,5 +860,25 @@ describe('descriptor-parity: a route under its own /v1/<id>/ prefix is implicitl
       [{ pkg: A, rows: [todayRow('GET /v1/alpha/q')] }],
     );
     expect(movedPairs(today, [todayRow('GET /v1/alpha/q')], changes).broken.size).toBe(0);
+  });
+});
+
+describe('descriptor-parity: principal is a compared field (it decides who a route admits)', () => {
+  const was = todayRow('GET /v1/link');
+  const worker = { ...was, principal: 'worker' };
+
+  test('a route whose principal drifts between today and 5.0 is a finding, either way', () => {
+    expect(fieldDiffs(was, worker)).toEqual([{ field: 'principal', before: '∅', after: 'worker' }]);
+    expect(parity([was], [worker], new Map()).findings).toEqual([
+      expect.objectContaining({ where: 'route GET /v1/link', message: 'principal ∅ → worker' }),
+    ]);
+    expect(parity([worker], [was], new Map()).findings).toEqual([
+      expect.objectContaining({ message: 'principal worker → ∅' }),
+    ]);
+    expect(parity([worker], [worker], new Map()).findings).toEqual([]);
+  });
+
+  test('a recorded principal change is not a tightening, so a record cannot bless it', () => {
+    expect(isTightening({ field: 'principal', before: '∅', after: 'worker' }, was, worker)).toBe(false);
   });
 });
