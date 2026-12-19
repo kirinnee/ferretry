@@ -18,6 +18,7 @@ describe('Codex’s facts', () => {
         kind: 'app-server',
         streams: true,
         typedRoute: true,
+        defaultChannel: 'typed',
         evidence:
           'codex-cli 0.174.0, 2026-12-17: 628 item/agentMessage/delta over 16.6 s, the first 126 ms after turn/start',
       },

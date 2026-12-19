@@ -204,6 +204,11 @@ export interface HarnessStop {
 export interface RunnerStop {
   readonly key: HarnessStopKey;
   readonly whenIdle: boolean;
+  /**
+   * Press nothing when the pane the key would land on shows a blocking prompt or a startup wait, read INSIDE the act: a
+   * permission that came up beneath a still-drawn work line would take Escape as "no". What an unattended caller asks for.
+   */
+  readonly refuseOverPrompt?: true;
 }
 
 /**
