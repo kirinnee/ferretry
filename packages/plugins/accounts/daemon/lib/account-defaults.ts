@@ -11,7 +11,19 @@
  * (`ConfigPort.write`), behind the {@link AccountDefaultsWriter} injected here.
  */
 import {
+  accountCodesHereReading,
+  accountsToUpgrade,
+  accountSwitchesOf,
+  announceUpgradedSwitches,
+  repointAccountSwitches,
+  upgradedSwitches,
+  withAccountCodesHere,
+  withAccountSwitch,
+} from '../../contract/account-switch.ts';
+import type { AccountSwitch } from '../../contract/wire.ts';
+import {
   type AccountDefaultLine,
+  type AccountSwitchesView,
   type AccountDefaultsFile,
   type AccountDefaultsRepoint,
   type AccountId,
@@ -49,6 +61,29 @@ export class AccountDefaultsFileBroken extends Error {
   }
 }
 
+/** The switch is for an account that does not exist. */
+export class AccountSwitchUnknown extends Error {
+  constructor(readonly account: string) {
+    super(`there is no account ${account}`);
+    this.name = 'AccountSwitchUnknown';
+  }
+}
+
+/** "Codes made here" was asked for an account that cannot have it: no code seed saved, or Use automatically is not on. */
+export class AccountCodesHereRefused extends Error {
+  constructor(
+    readonly account: string,
+    readonly why: 'no-seed' | 'not-automatic',
+  ) {
+    super(
+      why === 'no-seed'
+        ? `${account} keeps no code seed, so there are no codes to make here; save one first`
+        : `${account} is not on Use automatically; turn that on before codes are made here`,
+    );
+    this.name = 'AccountCodesHereRefused';
+  }
+}
+
 /** The line cannot be written: the account does not exist, or has no sign-in on that key. */
 export class AccountDefaultNotUsable extends Error {
   constructor(
@@ -66,7 +101,18 @@ export class AccountDefaultNotUsable extends Error {
  * is `refuse` (raising {@link AccountDefaultsFileBroken}) and only the version in effect is corrected when `record`.
  */
 export interface AccountDefaultsWriter {
-  amend(edit: (file: AccountDefaultsFile) => AccountDefaultsFile, broken: 'refuse' | 'record'): Promise<void>;
+  /** `follows`: the edit only moves lines to follow an account act (rename, merge, delete), never a new choice of the owner's. */
+  amend(
+    edit: (file: AccountDefaultsFile) => AccountDefaultsFile,
+    broken: 'refuse' | 'record',
+    follows?: true,
+  ): Promise<void>;
+}
+
+/** Whether the one-time switch upgrade has run. Kept outside `accounts.yaml`, so no edit of the file can run it again. */
+export interface SwitchUpgradeMarker {
+  done(): Promise<boolean>;
+  mark(): Promise<void>;
 }
 
 export interface AccountDefaultsDeps {
@@ -101,6 +147,69 @@ export class AccountDefaults {
   }
 
   /**
+   * The owner sets what ferrets may do with `account` (W1-10). Answers every switch in effect AFTER the write, as the
+   * daemon now reads them. Turning it to Use automatically is the lasting act: the ROUTE claims the passkey first and
+   * Gate's judge holds the write without it; turning it down is never held.
+   */
+  async setSwitch(account: AccountId, value: AccountSwitch): Promise<AccountSwitchesView> {
+    if (!(await this.deps.listing()).accounts.some(each => each.id === account))
+      throw new AccountSwitchUnknown(account);
+    await this.deps.writer.amend(file => withAccountSwitch(file, account, value), 'refuse');
+    return await this.switches();
+  }
+
+  /**
+   * The owner turns "codes made here" on or off for `account` (W1-19). It exists only beside Use automatically and only
+   * for an account that keeps a code seed; turning it on is the loosening (the ROUTE claims the passkey, Gate's judge holds
+   * the write without it), turning it off never is.
+   */
+  async setCodesHere(account: AccountId, on: boolean): Promise<AccountSwitchesView> {
+    const held = (await this.deps.listing()).accounts.find(each => each.id === account);
+    if (held === undefined) throw new AccountSwitchUnknown(account);
+    if (on && !held.factors.some(key => key.automatic)) throw new AccountCodesHereRefused(account, 'no-seed');
+    if (on && this.switchOf(account) !== 'auto') throw new AccountCodesHereRefused(account, 'not-automatic');
+    await this.deps.writer.amend(file => withAccountCodesHere(file, account, on), 'refuse');
+    return await this.switches();
+  }
+
+  /**
+   * THE ONE-TIME UPGRADE (W1-10): an account an old default line names was already passed with the owner's passkey, so it
+   * is written an explicit Use automatically, ONCE; after that a default line grants nothing by itself. A file that does
+   * not check (or a held edit) leaves the marker unset, so the next boot tries again; nothing else ever re-runs it.
+   */
+  async upgradeSwitches(marker: SwitchUpgradeMarker): Promise<void> {
+    if (await marker.done()) return;
+    const handles = accountsToUpgrade(this.deps.inEffect() ?? {});
+    if (handles.length > 0) {
+      const release = announceUpgradedSwitches(handles);
+      try {
+        await this.deps.writer.amend(upgradedSwitches, 'refuse');
+      } finally {
+        release();
+      }
+    }
+    await marker.mark();
+  }
+
+  /** Every account's switch in effect (the owner's entry, else Ask first), by handle. */
+  async switches(): Promise<AccountSwitchesView> {
+    const handles = (await this.deps.listing()).accounts.map(each => each.id);
+    return {
+      switches: accountSwitchesOf(this.deps.inEffect(), handles),
+      codesHere: accountCodesHereReading(this.deps.inEffect(), handles),
+    };
+  }
+
+  /** The switch in effect for one account: what the just-in-time matcher consults. Total: an unreadable file is Ask first. */
+  switchOf(account: AccountId): AccountSwitch {
+    try {
+      return accountSwitchesOf(this.deps.inEffect(), [account])[account] ?? 'ask-first';
+    } catch {
+      return 'ask-first';
+    }
+  }
+
+  /**
    * The lines in effect, for the card's order ({@link chosenSignIn}): what the owner confirmed, never a ferret's
    * held suggestion. The file that cannot be read is no lines, so a card is never lost to it.
    */
@@ -118,7 +227,11 @@ export class AccountDefaults {
    */
   async repoint(changes: readonly AccountDefaultsRepoint[]): Promise<void> {
     try {
-      await this.deps.writer.amend(file => repointAccountDefaults(file, changes), 'record');
+      await this.deps.writer.amend(
+        file => repointAccountSwitches(repointAccountDefaults(file, changes), changes),
+        'record',
+        true,
+      );
       this.#failed = undefined;
     } catch (error) {
       // The account directory keeps the account change and swallows this; the owner reads it in the status instead.

@@ -12,6 +12,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from './account-ids.ts';
+import { AccountCodesHereSchema, AccountSwitchSchema, AccountSwitchesSchema } from '../wire.ts';
 import { AgendaIdSchema, InstantSchema, PASSKEY_CHALLENGE_TTL_SECONDS, SecretStoreHealthSchema } from './foreign.ts';
 import { type IdentityAnswer, IdentityAnswerSchema, IdentityKeySchema } from './identity-links.ts';
 import {
@@ -609,6 +610,13 @@ export const AccountSummarySchema = z.strictObject({
 });
 export type AccountSummary = z.infer<typeof AccountSummarySchema>;
 
+/**
+ * THE ONE-FACTOR TEST (W1-19; owner ruling 17 Dec): whether this machine holds the account's password AND a code seed, so
+ * a sign-in needs nothing else and whoever controls the machine has both factors. The card's red line shows exactly then.
+ */
+export const codesAreMadeHere = (account: Pick<AccountSummary, 'fields' | 'factors'>): boolean =>
+  account.fields.password && account.factors.some(key => key.automatic);
+
 /** A sign-in as the owner reads it. `method.via` is the provider account's handle. */
 export const SignInSummarySchema = z.strictObject({
   id: SignInIdSchema,
@@ -895,6 +903,10 @@ const DefaultsMapSchema = z
  * is key → account handle, the key a login domain, a site's `match` host or a `tool@host`.
  */
 export const AccountDefaultsFileSchema = z.strictObject({
+  /** Each account's ferret switch (W1-10): see {@link AccountSwitchesSchema}. Kept through every defaults edit. */
+  switches: AccountSwitchesSchema.optional(),
+  /** Each account whose Use automatically also has codes made here (W1-19): see {@link AccountCodesHereSchema}. Kept through every defaults edit. */
+  codesHere: AccountCodesHereSchema.optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */
@@ -954,7 +966,7 @@ export function accountDefaultScopeWords(line: Pick<AccountDefaultLine, 'scope' 
   return `${line.scope === 'projects' ? 'project' : 'folder'} ${line.within ?? ''}`;
 }
 
-/** The file after exactly these lines, with no empty map left behind. */
+/** The file after exactly these lines, with no empty map left behind. `switches` is not a line: the caller carries it over. */
 function fileOfLines(lines: readonly AccountDefaultLine[]): AccountDefaultsFile {
   const sites: Record<string, AccountId> = {};
   const projects: Record<string, Record<string, AccountId>> = {};
@@ -991,8 +1003,15 @@ export function withAccountDefault(
 ): AccountDefaultsFile {
   const address = lineAddress(at);
   const others = accountDefaultLines(file).filter(line => lineAddress(line) !== address);
-  return fileOfLines(account === null ? others : [...others, { ...at, account }]);
+  return withSwitchesOf(file, fileOfLines(account === null ? others : [...others, { ...at, account }]));
 }
+
+/** `edited` is a file rebuilt from the lines: it keeps the switches and the "codes made here" pins `file` held. */
+const withSwitchesOf = (file: AccountDefaultsFile, edited: AccountDefaultsFile): AccountDefaultsFile => ({
+  ...edited,
+  ...(file.switches === undefined ? {} : { switches: file.switches }),
+  ...(file.codesHere === undefined ? {} : { codesHere: file.codesHere }),
+});
 
 /** What happened to an account that its defaults lines must follow. */
 export type AccountDefaultsRepoint =
@@ -1031,7 +1050,7 @@ export function repointAccountDefaults(
       }
     }
   }
-  return fileOfLines(lines);
+  return withSwitchesOf(file, fileOfLines(lines));
 }
 
 /** `PUT /v1/accounts/defaults`: the owner writes ONE line, or removes it with `account: null`. */
@@ -1072,6 +1091,25 @@ export type PutAccountDefaultRequest = z.infer<typeof PutAccountDefaultRequestSc
 /** What the owner route answers: the file's lines in effect after the write. */
 export const PutAccountDefaultResultSchema = z.strictObject({ defaults: AccountDefaultsFileSchema });
 export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSchema>;
+
+/** `PUT /v1/accounts/:id/switch`: the owner sets what ferrets may do with this account (W1-10). */
+export const PutAccountSwitchRequestSchema = z
+  .strictObject({
+    switch: AccountSwitchSchema.optional(),
+    /** The pin "codes made here" (W1-19): on only beside Use automatically, and turning it on takes the passkey. */
+    codesHere: z.boolean().optional(),
+  })
+  .refine(body => body.switch !== undefined || body.codesHere !== undefined, 'say what to change');
+
+/**
+ * What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle, and the
+ * accounts whose Use automatically also has codes made here.
+ */
+export const AccountSwitchesViewSchema = z.strictObject({
+  switches: AccountSwitchesSchema,
+  codesHere: z.record(AccountIdSchema, z.boolean()),
+});
+export type AccountSwitchesView = z.infer<typeof AccountSwitchesViewSchema>;
 
 // ── Which sign-in a card offers first ────────────────────────────────────────────────────────────
 

@@ -1696,8 +1696,114 @@ so use another profile for this site). A sign-in held only in **another** profil
 `elsewhere` as information, and a provider that is not needed (the next node down is live) is not touched at all.
 
 **Honest limits.** "Signed in" is what Accounts last saw, not a live check of the browser, so a session that ended unseen shows as
-signed in until a page says otherwise. Nothing raises this ask yet: the just-in-time grant (W1-8) is what calls `chainAsk` and
-answers it.
+signed in until a page says otherwise. The chain's own ask (`sign-in-chain`) is not raised by anything: the just-in-time grant below
+reads the chain's root and nodes from `chainAsk` and raises its own request, which adds the ferret to the key.
+
+### The just-in-time grant
+
+Design: [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/) (owner ruling 17 Dec 2026). Before a ferret signs in through
+a chain in a browser profile it needs **one yes for that chain**. The yes is a plain yes or no in the Requests modal: **no passkey by
+default**, the unlocked phone is the check. (The modal's request view is a later piece; this is the daemon half, `daemon/lib/just-in-time/`.)
+
+- **One request per ferret, profile and chain root**, raised by the daemon under `accounts.sign-in-grant:<ferret>:<profile>:<root
+sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words name the sites, never an account). It is a
+  **standing** ask (a task): while it is open a second site on the same root is **merged** into the request, which is re-worded in
+  place to list every sign-in it covers, root first; once it closes, the next need raises a **new** request (so a root that expired,
+  or a no, asks again). Every raise of a standing request carries the episode it opened in, so a new request is never a replay of the old.
+- **A yes binds the request the owner saw.** The answer names the request and the sign-ins it listed; if the request was merged and
+  re-worded since, or closed and a new one opened, the answer is `changed`: nothing is granted and the request stays open to be
+  read again. Needs on one root are taken one at a time, so a merge always builds on the last raise. A request Asks shows as closed
+  (dismissed in the agenda, retired) is never granted on and the next need raises a new one; a request left open by a restart is
+  closed as `source-gone` at boot.
+- **An answer is taken in the same line as the needs, and it grants only when Asks says THIS call consumed the revision the owner saw.**
+  An answer waits its turn behind any need on the same root, so it never closes a request a need is re-wording. The owner's answer
+  carries the revision (Asks' `version`) they read, and Asks closes the request in **one step** only if it is open at exactly that
+  revision (`closeIfRevision`, the check and the close in one decision on the ask's own queue), answering whether THIS call did it. An
+  edit in the agenda since the owner read the request moves its revision, so the close is refused, nothing is granted and the request
+  stays open to be read again (`changed`); a request the owner dismissed meanwhile grants nothing either (the answer reads as gone).
+- **A stop or a revoke wins over everything that began before it.** A ferret's stop and a profile or chain revoke move a generation
+  (per ferret, per profile and per request) and drop EVERY affected request **before any close is awaited**; they close them after.
+  A need or an answer takes the generations when it is called and may publish a request or grant only while they still hold, checked
+  again after each wait on Asks: an answer on any root from before the stop (or arriving while the first close is still pending)
+  grants nothing, and a raise in flight across a stop closes the request it raised and publishes no answerable one.
+  **A request a stop or a revoke dropped is voided for good, and its replacement is a NEW request.** Its ask id goes on a voided list
+  (memory only) and is never registered or answered again, and the generation rides in the request's raise key, so while the old
+  one is still open in Asks (its close pending) a repeat need cannot be handed it back: it raises a new ask. If Asks still returns a
+  voided id, the need closes it, publishes nothing and answers `unavailable`; the ferret's next need raises fresh.
+- **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
+  8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
+  so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request; **a second yes on the same root never shortens an earlier one**: the sign-ins it already covered keep their original expiry, and only the newly approved ones get the new 8 hours. The owner
+  can take a grant back at any time (`revoke`: one chain's, or every grant of a ferret in a profile).
+- **The grant gates the PROFILE.** While it stands the ferret can use **every site already signed in there**, not only the ones the
+  request named. The owner accepted this on 17 Dec; the answer to wanting less is secure mode (a fresh, empty profile).
+- **Strength** is one line in `accounts.yaml`, `signInApproval`: `app` (the default, a plain yes), `passkey` (a yes, then the
+  owner's passkey: an answer without a verified proof grants nothing and leaves the request open) or `off` (no request; an **Ask first**
+  account is used with no ask). **Use automatically** accounts never ask and **Never** accounts never fill, whatever it says.
+  Turning it **up** is free; turning it **down** (`passkey`→`app`, anything→`off`, or removing a `passkey` line) is a loosening,
+  so it is in effect at once only for somebody at the machine or a device that proved a passkey for the act, and held for the owner
+  otherwise ([config-files.md](config-files.md)). The acts that **outlast one login** (Use automatically, a code seed, In every
+  terminal, reveal or export, a plugin install) always take a passkey, whatever this says.
+- **The account switch comes first**: see [The account switch](#the-account-switch).
+- **Asks approves nothing.** The owner's yes or no reaches `JustInTimeGrants.answer`, never Asks' generic answer; the route that calls
+  it (and checks the passkey proof at `passkey` strength) comes with the modal request.
+
+### The account switch
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
+(owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
+sign-in rules and task plans (their removal is the next two pieces; until then their checks stay).
+
+| Switch                    | What happens                                                                                                                          | Words in the app                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `auto`                    | the just-in-time grant asks **nothing** for this account's sign-in                                                                    | Use automatically: "Ferrets sign in with this account and never ask you." |
+| `ask-first` (the default) | the grant asks one yes in the modal, as above                                                                                         | Ask first: "A ferret asks for one yes from you before it signs in."       |
+| `never`                   | the matcher **refuses** the whole chain before any request is raised, whatever the strength says; the owner can still use the account | Never: "Ferrets never use this account. You still can."                   |
+
+- **Stored** as `switches: { <ACCOUNT>: auto | ask-first | never }` in `accounts.yaml` (the account's handle, one line each), read
+  by `GET /v1/accounts/switches` and set by `PUT /v1/accounts/:id/switch`. It is the owner's: a ferret is refused before the body.
+- **The matcher** (`JustInTimeGrants.need`) reads each account on the chain that must sign in, at the moment of the need (so a change
+  applies at once): any `never` → verdict `refused` (the words name the site, never an account); an `auto` account is left off
+  the request and, when every account on the chain is `auto`, the verdict is `clear` because `automatic`; the rest ask as before.
+  A grant the owner already gave does not outlive a later `never`.
+- **Use automatically always takes the owner's passkey; turning it down never does.** It is the SAME lasting act as a default
+  account line, the `approve-account-default` proof, bound to that one account (`ad_` + the digest of `switch`, the handle and
+  `auto`) and claimed by the route before it writes: asked of EVERY caller, so the machine's admin token is refused in words that say
+  to use the app. Ask first and Never only narrow, and are in effect at once for the owner. Setting an account to what it already is
+  changes nothing and asks nothing. `accountSwitchDifferences` is the file's loosening check: a direct edit of `accounts.yaml`
+  to `auto` is HELD like any default line. It compares the switch **in effect** before and after for every handle either side names,
+  so removing an entry (a ferret's `config_write` with no `switches`) or moving a default line can never reach Use automatically
+  unseen: an account that was not `auto` and now reads `auto` is held, whatever way it got there.
+- **Codes made here (W1-19; owner ruling 17 Dec: "two factors become one").** The switch has one pin beside Use automatically: whether
+  Ferretry also types the codes its saved seeds make, so a sign-in can finish alone. Stored as `codesHere: { <ACCOUNT>: true }` in
+  `accounts.yaml`, read through `GET /v1/accounts/switches` (`codesHere`, one boolean per account) and set by `PUT /v1/accounts/:id/switch`
+  with `{ codesHere: true|false }` (a body may carry the switch, the pin or both). It reads as on **only beside `auto`**
+  (`accountCodesHereOf`), so a pin left in the file never outlives its switch; turning the switch down, a rename, a merge or a removal
+  drops it, and Use automatically again does not bring it back: **every** change of the switch (up as well as down) drops the handle's pin, so Use automatically always starts with the pin off and its own passkey turns it on afterwards. Turning it **on** is a loosening with its OWN passkey: the same
+  `approve-account-default` act, bound to that account and to the pin (`switch`, the handle and `codes`), claimed by the route before
+  it writes and asked of every caller; `accountSwitchDifferences` holds a direct edit of the file the same way, and counts a RAW pin entry that appears as this loosening even while
+  the account is on Ask first (where it reads as off), so a pin an agent planted can never ride in on the switch's own passkey. Turning it off never asks
+  and always clears the raw entry, even where the pin already reads off, so an inert planted pin can be cleared from the app; an account that already reads on changes nothing when asked to stay on, and asks nothing. The daemon refuses it (409) for an account that keeps no
+  code seed (`no-seed`) or is not on Use automatically (`not-automatic`). Saving a seed itself is unchanged: a fresh passkey each time
+  (`add-2fa-key`). **GAP:** like the switch, the pin is stored and shown only; nothing types a code from it until W1-12a / W1-13.
+  The app draws it as a checkbox under the list (only beside a seed), the 2FA list says "Seed sealed on this machine" on every key
+  whose codes Ferretry makes (up to 8 keys, up to 4 seeds), and the account's page shows the red line **"Codes are made here: one
+  factor."** whenever the machine holds the password AND a code seed (`codesAreMadeHere`), whatever the switch says.
+- **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
+- **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
+  it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
+  `auto` entry for each such account that has none (`accounts.switch-upgrade`, a boot job), guarded by a marker in
+  `state/accounts/switch-upgrade.json` — outside `accounts.yaml`, so no edit of the file can run it again. The marker is set only after the
+  write went in (a broken or held file tries again at the next start). Until it has run, every account reads Ask first. The write is
+  announced to the judge for its own accounts only, so it is not held and anything else in the same write still is.
+- **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
+  a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
+  automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
+- **GAP: the switch is stored, and read by the matcher only.** `JustInTimeGrants.need` has no production caller yet, so **Use automatically does
+  not fill and Never does not refuse a real fill** until W1-12a / W1-13 wire it. The app says so under the list ("Saved now; ferrets start
+  following it in a coming update"). The passkey for `auto` stays. Never is checked on the sign-ins the chain must ask for (`ask.covers`),
+  so a chain whose Never account is already signed in clears as signed-in.
+- **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
+  login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
 
 ## Who reads the terminal
 

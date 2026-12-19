@@ -39,7 +39,7 @@ const automatic = (verified?: { worked: boolean; at: string }): TwoFactorKeySumm
 
 describe('how a 2FA key reads on the Accounts screen', () => {
   it('says who makes a TOTP key’s codes', () => {
-    expect(keyFacts(automatic())).toBe('Ferretry makes the codes');
+    expect(keyFacts(automatic())).toBe('Seed sealed on this machine · Ferretry makes the codes');
     expect(keyFacts(key({ kind: 'totp' }))).toBe('You type the codes yourself');
   });
 

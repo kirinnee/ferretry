@@ -37,7 +37,7 @@ for (const expireAt of ['receipt', 'import', 'fence', 'start'] as const)
         },
       });
       const source = machine(a.sourceIdentity.daemonId, 'A', async (route, { params, body }) => {
-        if (route.endsWith('/preflight')) return await a.relocation.preflight(FERRET, body.to);
+        if (route.endsWith('/preflight')) return await a.relocation.preflight(FERRET, body.offer);
         if (route.endsWith('/export')) return await a.relocation.export(FERRET, body.offer);
         if (route.includes('/chunks/')) return a.relocation.chunk(params.exportId, Number(params.index));
         if (route.endsWith('/complete')) {

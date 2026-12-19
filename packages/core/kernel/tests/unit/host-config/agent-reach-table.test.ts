@@ -758,7 +758,8 @@ const TODAY_HOLDS: readonly TodayHold[] = [
     door: [
       { path: 'accounts.yaml', base: 'sites: {}\n', text: 'sites:\n  github.com: HOME\n' },
       { path: 'accounts.yaml', base: 'sites:\n  github.com: HOME\n', text: 'sites:\n  github.com: WORK\n' },
-      { path: 'accounts.yaml', base: 'sites:\n  github.com: HOME\n', text: 'sites: {}\n' },
+      // A removal (`sites: {}`) is NOT here: owner ruling 2026-12-17 — only an ADDED or CHANGED default is a lasting act that needs
+      // the every-caller approve-account-default proof; taking a default away never loosens (see the test below).
     ],
   },
   // logins/<id>.yaml → logins/<id>.yaml
@@ -938,6 +939,22 @@ describe("T-0034 every loosening today's hold held, for every file in the agent'
         expect(inEffect(files, edit.path)).toEqual(before);
         expect(files.status().held.map(held => held.path)).toEqual([edit.path]);
       });
+});
+
+describe("T-0034 accounts.yaml: an agent's removal of a default is applied, not held (owner ruling 2026-12-17)", () => {
+  test('T-0034 removing a default line is no loosening: the write is in effect and nothing is held', async () => {
+    const { agent, files } = world();
+    await files.reload();
+    const { plugin, def } = owning('accounts.yaml');
+    const owner = await files.write(plugin, def, undefined, 'sites:\n  github.com: HOME\n', {
+      confirmedLoosening: true,
+    });
+    expect(owner.kind).toBe('applied');
+    await files.reload();
+    const answer = await agent.run(call({ tool: 'config.write', path: 'accounts.yaml', text: 'sites: {}\n' }), ferret);
+    expect(answer.summary).toBe('Wrote accounts.yaml; it is in effect.');
+    expect(files.status().held).toEqual([]);
+  });
 });
 
 describe('T-0034 every declared file outside the reach is refused on read, validate AND write', () => {

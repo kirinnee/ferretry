@@ -31,8 +31,11 @@ import {
   PutAccountDefaultRequestSchema,
   type PutAccountDefaultResult,
   PutAccountDefaultResultSchema,
+  type AccountSwitchesView,
+  AccountSwitchesViewSchema,
   type PutAccountRequest,
   PutAccountRequestSchema,
+  PutAccountSwitchRequestSchema,
   type PutSignInRequest,
   PutSignInRequestSchema,
   RemovedAccountSchema,
@@ -54,6 +57,7 @@ import {
   TwoFactorSeedStageViewSchema,
   type TwoFactorStageId,
 } from '../../../contract/routes/index.ts';
+import type { AccountSwitch } from '../../../contract/wire.ts';
 import { quietInit, type ReadMode } from '../../lib/step-up-refusal.ts';
 import type { AccountsClient } from '../../shell.tsx';
 
@@ -204,6 +208,35 @@ export async function putAccountDefault(
 ): Promise<PutAccountDefaultResult> {
   return await ask(client, 'PUT /v1/accounts/defaults', PutAccountDefaultResultSchema, {
     body: PutAccountDefaultRequestSchema.parse(body),
+  });
+}
+
+/** Every account's switch in effect (W1-10), by handle: the owner's entry, else the upgrade reading. */
+export async function readAccountSwitches(client: AccountsClient): Promise<AccountSwitchesView> {
+  return await ask(client, 'GET /v1/accounts/switches', AccountSwitchesViewSchema);
+}
+
+/** Sets what ferrets may do with one account. Use automatically takes the owner's passkey; the others never do. */
+export async function putAccountSwitch(
+  client: AccountsClient,
+  id: AccountId,
+  value: AccountSwitch,
+): Promise<AccountSwitchesView> {
+  return await ask(client, 'PUT /v1/accounts/:id/switch', AccountSwitchesViewSchema, {
+    params: { id },
+    body: PutAccountSwitchRequestSchema.parse({ switch: value }),
+  });
+}
+
+/** Turns "codes made here" on or off for one account (W1-19). On takes the owner's passkey, its own; off never does. */
+export async function putAccountCodesHere(
+  client: AccountsClient,
+  id: AccountId,
+  on: boolean,
+): Promise<AccountSwitchesView> {
+  return await ask(client, 'PUT /v1/accounts/:id/switch', AccountSwitchesViewSchema, {
+    params: { id },
+    body: PutAccountSwitchRequestSchema.parse({ codesHere: on }),
   });
 }
 
