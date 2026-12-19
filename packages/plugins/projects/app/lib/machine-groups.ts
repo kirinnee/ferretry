@@ -3,7 +3,8 @@
  *
  * Each machine keeps its own project record and its own board; nothing here makes a shared store. The app already
  * reads every paired machine, so the phone does the matching: two records are "the same project" when their repos
- * share an address (`repos[].remote`, which the daemon writes as `https://<host>/<owner>/<name>`, never as typed).
+ * are the same set, or one set sits inside the other (`repos[].remote`, which the daemon writes as
+ * `https://<host>/<owner>/<name>`, never as typed).
  *
  * THE RULES, ALL PURE:
  * - An address is `host/owner/name`, lower-cased, without `.git` or a trailing slash. A remote that is not an address
@@ -11,6 +12,9 @@
  * - A project with NO address is never grouped: it stays its own row. Matching such projects by name is the owner's
  *   choice to make later, and is not done here.
  * - A repo from elsewhere (`extraRepos`) carries a folder on its machine, not an address, so it takes no part.
+ * - A project joins a row only against the row's FIRST member: its address set and that member's are equal, or one is
+ *   inside the other. Never through a chain: a folder of many repos cannot bridge two projects that share nothing with
+ *   each other into one row by way of a third.
  * - A group holds at most one project per machine. A second project of one machine that shares an address (the daemon
  *   refuses that clash, but a list may still say it) stays its own row rather than hiding a project behind a chip.
  * - Groups are decided in daemon-id order, so every device reading the same machines draws the same rows. Only the
@@ -82,9 +86,16 @@ export const projectAddresses = (project: ProjectInfo): ReadonlySet<string> => {
 };
 
 interface Draft {
-  readonly addresses: Set<string>;
+  /** The first member's addresses, fixed when the row is made: what every later project is held against. */
+  readonly addresses: ReadonlySet<string>;
   readonly members: Member[];
 }
+
+/** Whether one address set is the other, or sits inside it. */
+const nested = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  return [...small].every(address => big.has(address));
+};
 
 interface Member {
   readonly chip: MachineChip;
@@ -131,13 +142,12 @@ export const groupProjects = (machines: readonly MachineProjects[], here: string
           ? undefined
           : drafts.find(
               draft =>
-                [...addresses].some(address => draft.addresses.has(address)) &&
+                nested(addresses, draft.addresses) &&
                 !draft.members.some(other => other.chip.daemon === member.chip.daemon),
             );
       if (joined === undefined) {
-        drafts.push({ addresses: new Set(addresses), members: [member] });
+        drafts.push({ addresses, members: [member] });
       } else {
-        for (const address of addresses) joined.addresses.add(address);
         joined.members.push(member);
       }
     }

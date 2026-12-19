@@ -1,0 +1,333 @@
+/**
+ * THE REQUESTS MODAL: when the app opens (or a Request is raised while it is open), the cards waiting on THIS machine
+ * show as a modal, one at a time, lowest rank first (a code) and the newest first. The shell mounts it once per paired
+ * machine at the frame root (`shell.background`, so it is there on every page, phone included), and it draws nothing
+ * while no card is waiting. Asks owns it; a plugin gives it cards through the shell's request seam
+ * (`useRegisterRequestKind`), and each card draws itself. Vault's code card is the first kind.
+ *
+ * - ONE MODAL AT A TIME, APP-WIDE. Every open dialog makes the rest of the page inert, so two machines' dialogs open
+ *   together would lock each other out. A host with a card waits for its seat (`modalSeat`) and draws when it holds it;
+ *   it keeps reading in the meantime. The Dialog stays MOUNTED while it waits and after it closes (`open` goes false
+ *   rather than the host returning nothing), so the focus goes back to where it was and never to the page body.
+ * - THE LIST is every registered kind's own, read on mount, whenever THAT kind says it changed, and every few seconds
+ *   while a card is on screen (the daemon re-observes a card's target on its own; Send comes back by itself). Each kind
+ *   has its own model (last good list, one read at most in flight, a dirty mark): a change during a read re-reads the
+ *   kind once when it finishes, so a finished read is never discarded for a newer one; a kind that is slow shows nothing
+ *   of its own yet and holds nobody else back; one that cannot be read keeps showing what it last listed. The queue is
+ *   published whenever any kind's list or the set of kinds changes, so a kind that leaves takes its cards and the seat
+ *   with it at once (down to no kinds at all).
+ * - A TAP names a card: `?ask=A3` on a notification's routed address opens exactly that card (`notificationOpened`),
+ *   and so does the shell's `openRequest` (any plugin's app half may call it); an app opened COLD by the tap has the
+ *   address instead, and the first host to mount reads it from there. The tap stays PENDING until a kind lists the card
+ *   or a deadline passes, and nothing else is opened in the meantime. A tap the app was opened with (cold, or made before
+ *   the modal mounted) cannot know the kinds are all registered (Vault registers a moment after Asks), so only
+ *   `TAP_WAIT.boot` (10 s) gives it up; a tap made while the app runs is also given up once every registered kind has
+ *   listed since it without the card, or after `TAP_WAIT.ms`.
+ * - A STALE CARD (older than the kind says) is observed by its kind the moment it opens, and then read again.
+ * - A LOCKED MACHINE says so on the card and points at the Unlock on that machine's page: its reads wait for the
+ *   unlock, and a card that quietly never refreshes is a failure nobody sees.
+ * - NOTHING SECRET is read or kept here: a card is facts and a drawing, and the value is typed into the card's own form,
+ *   which sends it and forgets it. While the modal is open `<html data-fy-input-modal="open">` says so.
+ *
+ * The one Dialog call is below; the full-screen variant is a one-line change there.
+ */
+import {
+  type BackgroundViewProps,
+  type RequestCard,
+  type RequestKind,
+  useLockedDaemons,
+  useRequestKinds,
+} from '@ferretry/app';
+import { Dialog } from '@ferretry/app/ui';
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { chooseCard, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
+import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
+
+const POLL_MS = 3_000;
+
+/** One kind's own read model: what it last listed, whether a read of it is out, and whether it changed meanwhile. */
+interface KindState {
+  cards: readonly RequestCard[] | undefined;
+  inFlight: boolean;
+  dirty: boolean;
+}
+
+export function RequestsHost({ daemon }: BackgroundViewProps) {
+  const kinds = useRequestKinds(daemon);
+  const [cards, setCards] = useState<readonly RequestCard[]>([]);
+  const [currentKey, setCurrentKey] = useState<string | undefined>();
+  // The card that has settled (sent, refused, cancelled), by ITS key: a late answer of a card the owner has already left
+  // must never settle the one now on screen.
+  const [settledKey, setSettledKey] = useState<string | undefined>();
+  // The tap (by its number) no read has confirmed yet: a locked machine never answers, and the owner is told why.
+  const [tappedWait, setTappedWait] = useState<number | undefined>();
+  const locked = useLockedDaemons().includes(daemon);
+  // What the choosing reads between renders. The card on screen is kept as last read: once it is sent the daemon stops
+  // listing it, and the card must still say what happened rather than vanish.
+  const live = useRef({
+    cards: [] as readonly RequestCard[],
+    currentKey: undefined as string | undefined,
+    settledKey: undefined as string | undefined,
+    dismissed: new Set<string>(),
+    pinnedAsk: undefined as string | undefined,
+    // A tap the app was opened with (cold, or made before the modal mounted): the registered kinds are not known to be
+    // complete, so only the deadline gives it up.
+    pinnedAtBoot: false,
+    tapGen: 0,
+    kept: undefined as RequestCard | undefined,
+    // Per kind (by the kind itself): its own model. A kind no longer registered has none.
+    states: new Map<RequestKind, KindState>(),
+    kinds: [] as readonly RequestKind[],
+    // The kinds that have finished a read begun since the tap.
+    reported: new Set<RequestKind>(),
+    alive: true,
+  });
+
+  const reselect = useCallback((list: readonly RequestCard[], read = true): void => {
+    const now = live.current;
+    // A tap is honoured once: by the card it named, or (a tap made while the app was running) by reads that find this
+    // machine has no such card (every registered kind has listed since the tap and none had it); until then it is held,
+    // and no other card is chosen. A tap the app was opened with waits for its card or the deadline.
+    if (read && now.pinnedAsk !== undefined) {
+      const found = orderCards(list).some(card => card.ask === now.pinnedAsk);
+      const asked = !now.pinnedAtBoot && now.kinds.length > 0 && now.kinds.every(kind => now.reported.has(kind));
+      if (found || asked) {
+        // A card that was found is chosen below by this very tap; one that was not lets the queue order take over.
+        if (!found) now.pinnedAsk = undefined;
+        setTappedWait(undefined);
+      }
+    }
+    const pinned = now.pinnedAsk;
+    const key = chooseCard({
+      cards: list,
+      currentKey: now.currentKey,
+      settled: now.settledKey !== undefined && now.settledKey === now.currentKey,
+      dismissed: now.dismissed,
+      pinnedAsk: pinned,
+    });
+    if (read && pinned !== undefined && list.some(card => card.key === key && card.ask === pinned))
+      now.pinnedAsk = undefined;
+    if (key !== now.currentKey) {
+      now.currentKey = key;
+      setCurrentKey(key);
+    }
+  }, []);
+
+  /** What every registered kind last listed, kind by kind: a kind no longer registered is left out. Run on every change. */
+  const publish = useCallback((): void => {
+    const now = live.current;
+    const open = now.kinds.flatMap(kind => now.states.get(kind)?.cards ?? []);
+    now.cards = open;
+    setCards(open);
+    reselect(open);
+  }, [reselect]);
+
+  /**
+   * Reads ONE kind. At most one read of a kind is out: a change (or poll) that comes while it is out marks the kind dirty,
+   * and it is read once more when that read finishes, so a finished read is always shown and never discarded for a newer
+   * one. A kind that cannot be read keeps what it last listed.
+   */
+  const read = useCallback(
+    function readKind(kind: RequestKind): void {
+      const now = live.current;
+      let state = now.states.get(kind);
+      if (state === undefined) {
+        state = { cards: undefined, inFlight: false, dirty: false };
+        now.states.set(kind, state);
+      }
+      if (state.inFlight) {
+        state.dirty = true;
+        return;
+      }
+      const own = state;
+      own.inFlight = true;
+      own.dirty = false;
+      const tap = now.tapGen;
+      void (async () => {
+        let list: readonly RequestCard[] | undefined;
+        try {
+          list = await kind.list();
+        } catch {
+          list = undefined;
+        }
+        own.inFlight = false;
+        // Gone with the modal, or the kind has left meanwhile: nothing of this read is shown.
+        if (!now.alive || now.states.get(kind) !== own) return;
+        if (list !== undefined) {
+          own.cards = list;
+          if (tap === now.tapGen) now.reported.add(kind);
+          publish();
+        }
+        if (own.dirty) readKind(kind);
+      })();
+    },
+    [publish],
+  );
+
+  const relist = useCallback((): void => {
+    for (const kind of live.current.kinds) read(kind);
+  }, [read]);
+
+  const openAsk = useCallback(
+    (ask: string, atBoot: boolean): void => {
+      const now = live.current;
+      now.pinnedAsk = ask;
+      now.pinnedAtBoot = atBoot;
+      now.tapGen += 1;
+      now.reported = new Set();
+      setTappedWait(now.tapGen);
+      // The card may already be in hand: show it now; the reads below confirm (or find the machine has no such card).
+      reselect(now.cards, false);
+      relist();
+    },
+    [reselect, relist],
+  );
+
+  // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
+  // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
+  useEffect(() => {
+    const now = live.current;
+    now.kinds = kinds;
+    for (const kind of [...now.states.keys()]) if (!kinds.includes(kind)) now.states.delete(kind);
+    publish();
+    const cancels = kinds.map(kind => kind.subscribe?.(() => read(kind)));
+    for (const kind of kinds) read(kind);
+    return () => {
+      for (const cancel of cancels) cancel?.();
+    };
+  }, [kinds, publish, read]);
+
+  useEffect(() => {
+    const now = live.current;
+    now.alive = true;
+    const first = tappedAsks.take(daemon) ?? takeColdAsk(daemon);
+    if (first !== undefined) openAsk(first, true);
+    const unsubscribe = tappedAsks.subscribe(who => {
+      if (who !== daemon) return;
+      const ask = tappedAsks.take(daemon);
+      if (ask !== undefined) openAsk(ask, false);
+    });
+    return () => {
+      now.alive = false;
+      unsubscribe();
+    };
+  }, [daemon, openAsk]);
+
+  // A tap is waited for a short while, and then given up (the queue order takes over). A locked machine's reads wait for the
+  // unlock, so its notice stays until the owner says "Not now".
+  useEffect(() => {
+    if (tappedWait === undefined || locked) return;
+    const timer = setTimeout(
+      () => {
+        const now = live.current;
+        if (now.pinnedAsk === undefined) return;
+        now.pinnedAsk = undefined;
+        setTappedWait(undefined);
+        reselect(now.cards, false);
+      },
+      live.current.pinnedAtBoot ? TAP_WAIT.boot : TAP_WAIT.ms,
+    );
+    return () => clearTimeout(timer);
+  }, [tappedWait, locked, reselect]);
+
+  const card =
+    cards.find(each => each.key === currentKey) ??
+    (currentKey !== undefined && settledKey === currentKey ? live.current.kept : undefined);
+  if (card !== undefined && card.key === currentKey) live.current.kept = card;
+  const settled = card !== undefined && settledKey === card.key;
+  // A tap on a locked machine has no card to show yet: the notice alone is drawn, so the tap is never met by nothing.
+  const noticeOnly = card === undefined && locked && tappedWait !== undefined;
+  const wants = card !== undefined || noticeOnly;
+
+  // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
+  // put the focus back before the next machine's modal opens).
+  useEffect(() => (wants ? modalSeat.join(daemon) : undefined), [wants, daemon]);
+  const seated = useSyncExternalStore(modalSeat.subscribe, () => modalSeat.holds(daemon));
+  const open = wants && seated;
+
+  // The one plain signal that a modal is up (read by the parts of the app that must not move the screen under it).
+  useEffect(() => (open ? holdModalSignal() : undefined), [open]);
+
+  // While a card is on screen: read again every few seconds.
+  useEffect(() => {
+    if (!open || currentKey === undefined || settled) return;
+    const timer = setInterval(relist, POLL_MS);
+    return () => clearInterval(timer);
+  }, [open, currentKey, settled, relist]);
+
+  // A stale card was last observed a while ago: its kind looks at the target again the moment it opens, and the cards
+  // are read again for what it saw.
+  const shownKey = open ? currentKey : undefined;
+  useEffect(() => {
+    const opened = live.current.cards.find(each => each.key === shownKey);
+    if (opened?.observe === undefined || live.current.settledKey === opened.key || !isStale(opened, Date.now())) return;
+    void opened
+      .observe()
+      .catch(() => undefined)
+      .then(() => relist());
+  }, [shownKey, relist]);
+
+  const waiting =
+    card === undefined
+      ? []
+      : orderCards(cards).filter(each => each.key !== card.key && !live.current.dismissed.has(each.key));
+  const next = (): void => {
+    const now = live.current;
+    if (card !== undefined) now.dismissed.add(card.key);
+    now.currentKey = undefined;
+    now.kept = undefined;
+    setCurrentKey(undefined);
+    reselect(now.cards);
+  };
+  const later = (): void => {
+    const now = live.current;
+    for (const each of now.cards) now.dismissed.add(each.key);
+    // A tap that was waiting on a locked machine is put off with the rest.
+    now.pinnedAsk = undefined;
+    setTappedWait(undefined);
+    next();
+  };
+  const settle = (key: string): void => {
+    live.current.settledKey = key;
+    setSettledKey(key);
+    relist();
+  };
+
+  return (
+    <Dialog
+      ariaLabel="A ferret needs you"
+      closeLabel="Not now"
+      footer={
+        card === undefined || (waiting.length === 0 && !settled) ? undefined : (
+          <div className="flex w-full items-center justify-between gap-3">
+            <p className="m-0 text-meta text-muted" data-requests-more="">
+              {waiting.length === 0 ? '' : `${waiting.length} more waiting`}
+            </p>
+            {settled ? (
+              <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
+                {waiting.length === 0 ? 'Close' : 'Next'}
+              </button>
+            ) : null}
+          </div>
+        )
+      }
+      onClose={later}
+      open={open}
+      title={card === undefined ? 'This machine is locked' : card.title}
+      width="34rem"
+    >
+      <div data-requests-modal="" data-requests-modal-card={card?.key}>
+        {locked ? (
+          <p className="m-0 mb-3 text-ui leading-base text-warn" data-requests-locked="" role="status">
+            This machine is locked, so what you see here may be out of date
+            {card === undefined ? ' and cannot be read yet' : ''}. Choose “Not now”, then press Unlock at the top of
+            this machine’s page.
+          </p>
+        ) : null}
+        {card === undefined ? null : (
+          <Fragment key={card.key}>{card.render({ onDone: () => settle(card.key), onRefresh: relist })}</Fragment>
+        )}
+      </div>
+    </Dialog>
+  );
+}

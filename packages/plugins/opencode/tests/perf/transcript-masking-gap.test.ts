@@ -10,7 +10,7 @@ import { sessionStore } from '../../daemon/adapters/session-store.ts';
 import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('a session with one 2 MiB message: p99 gap under 60 ms, and the sync text is never asked for it', async () => {
+test('a session with one 2 MiB message: p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const raw = JSON.parse(await readFile(new URL('../fixtures/spike/export-after.json', import.meta.url), 'utf8'));
   const gauge = { big: 0, sliced: 0 };
   const exported = JSON.stringify({

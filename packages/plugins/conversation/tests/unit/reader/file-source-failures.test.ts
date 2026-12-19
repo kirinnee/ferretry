@@ -5,6 +5,7 @@ import type {
   TranscriptFileInfo,
   TranscriptFileRuntime,
 } from '../../../daemon/reader/adapters/file-source.ts';
+import { BytesTranscriptSource } from '../../../daemon/reader/adapters/file-source.ts';
 import { newSource } from '../../support/memory-files.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
 import type { TranscriptBatch } from '../../../daemon/reader/lib/transcript/types.ts';
@@ -142,6 +143,99 @@ function issuesOf(batches: readonly TranscriptBatch[]): readonly { code: string;
 }
 
 describe('ReturnType<typeof newSource> read when the file misbehaves', () => {
+  for (const change of [
+    'append',
+    'bounded-append',
+    'replacement',
+    'shrink',
+    'not-file',
+    'missing',
+    'info-fault',
+  ] as const) {
+    it(`rechecks transcript completion after a parse yield: ${change}`, async () => {
+      const runtime = new MemoryRuntime();
+      runtime.set(`${userLine('first')}${userLine('second')}`);
+      const prefixBytes = runtime.content.byteLength;
+      let ticks = 0;
+      let yielded = false;
+      const subject = new BytesTranscriptSource(new ClaudeTranscriptParser(), runtime, {
+        ...clock,
+        pacing: {
+          now: () => (ticks += 13),
+          yieldToLoop: async () => {
+            if (yielded) return;
+            yielded = true;
+            if (change === 'append' || change === 'bounded-append') runtime.append('{"type":"assistant"');
+            else if (change === 'replacement') runtime.identity = 'file-b';
+            else if (change === 'shrink') runtime.set('');
+            else if (change === 'not-file') runtime.isFile = false;
+            else
+              runtime.onInfo = () => {
+                if (change === 'info-fault') throw failure();
+                return undefined;
+              };
+          },
+        },
+        sleep: async () => undefined,
+      });
+      const window = subject.window(FILE, {
+        sessionId: 's',
+        start: { at: 'beginning' },
+        ...(change === 'bounded-append' ? { end: prefixBytes } : {}),
+      });
+      const first = await window.next();
+      should(yielded).be.true();
+      if (change === 'append') {
+        should(first.more).be.true();
+        should(first.batch?.issues.map(issue => issue.code)).containEql('source-truncated');
+        const second = await window.next();
+        should(second.batch?.issues.map(issue => issue.code)).containEql('incomplete-line');
+      } else if (change === 'bounded-append') {
+        should(first.more).be.false();
+        should(first.batch?.issues).be.empty();
+        should(first.batch?.events).have.length(2);
+      } else {
+        should(first.batch?.events ?? []).be.empty();
+        should(first.batch?.issues.map(issue => issue.code)).containEql(
+          change === 'missing' ? 'source-missing' : 'source-read-failed',
+        );
+      }
+    });
+  }
+
+  it('owes another step when final metadata sees an append beyond the bytes read', async () => {
+    const runtime = new MemoryRuntime();
+    runtime.set(userLine('clean prefix'));
+    const prefixBytes = runtime.content.byteLength;
+    runtime.onInfo = call => {
+      if (call === 2) runtime.append('{"type":"assistant"');
+      return 'real';
+    };
+    const window = sourceOver(runtime).window(FILE, { sessionId: 's', start: { at: 'beginning' } });
+    const first = await window.next();
+    should(first.batch?.cursor.byteOffset).equal(prefixBytes);
+    should(first.more).be.true();
+    should(first.batch?.issues.map(issue => issue.code)).containEql('source-truncated');
+    const second = await window.next();
+    should(second.batch?.cursor.pendingBytes).be.greaterThan(0);
+    should(second.batch?.issues.map(issue => issue.code)).containEql('incomplete-line');
+  });
+
+  it('does not owe an append beyond an explicitly bounded window end', async () => {
+    const runtime = new MemoryRuntime();
+    runtime.set(userLine('bounded prefix'));
+    const end = runtime.content.byteLength;
+    runtime.onInfo = call => {
+      if (call === 2) runtime.append('{"type":"assistant"');
+      return 'real';
+    };
+    const first = await sourceOver(runtime)
+      .window(FILE, { sessionId: 's', start: { at: 'beginning' }, end })
+      .next();
+    should(first.more).be.false();
+    should(first.batch?.issues).be.empty();
+  });
+
   it('should say the file is gone when it vanishes between its metadata and its bytes', async () => {
     // Arrange
     const runtime = new MemoryRuntime();
@@ -280,7 +374,7 @@ describe('ReturnType<typeof newSource> follow when the file misbehaves', () => {
     };
 
     // Act
-    const actual = await followUntilStopped(sourceOver(runtime), runtime, { stopAtInfoCall: 4 });
+    const actual = await followUntilStopped(sourceOver(runtime), runtime, { stopAtInfoCall: 5 });
 
     // Assert
     should(actual).have.length(2);
@@ -328,12 +422,12 @@ describe('ReturnType<typeof newSource> follow when the file misbehaves', () => {
     runtime.onInfo = call => {
       // The tail keeps arriving with no terminator, then the record ends and a whole one follows.
       if (call === 3) runtime.append('y'.repeat(5));
-      if (call === 5) runtime.append(`zzz\n${userLine('after the skip')}`);
+      if (call === 6) runtime.append(`zzz\n${userLine('after the skip')}`);
       return 'real';
     };
 
     // Act
-    const actual = await followUntilStopped(sourceOver(runtime, 8), runtime, { startAt: 'end', stopAtInfoCall: 7 });
+    const actual = await followUntilStopped(sourceOver(runtime, 8), runtime, { startAt: 'end', stopAtInfoCall: 9 });
 
     // Assert
     const events = actual.flatMap(batch => batch.events);

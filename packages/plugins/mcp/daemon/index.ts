@@ -9,8 +9,10 @@ import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
+  MCP_EVENING_STATE,
   MCP_WRAPPER_CONFIG,
   mcpOAuthSecretNames,
+  parseMcpProjectSubject,
   McpWrapperAddressSchema,
   type McpOAuthConnection,
   McpServerAdded,
@@ -30,6 +32,8 @@ import { TransportMcpProbe } from './adapters/probe.ts';
 import { type FerretRoot, RootMcpProjectFiles } from './adapters/project-files.ts';
 import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
+import { gitRepoFacts } from './adapters/git-repo-facts.ts';
+import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
 import { McpCheckService, mcpCheckBaseEnvironment } from './lib/inventory/check.ts';
@@ -55,6 +59,7 @@ import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
 import { mcpComponentSource } from './lib/profile-component-source.ts';
 import { McpOAuthService } from './lib/oauth/service.ts';
+import { EveningSignIns } from './lib/evening.ts';
 import { runtimesLoginTarget } from './lib/session/login-target.ts';
 import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
@@ -254,6 +259,15 @@ export default implementDaemon(manifest, {
     // ── every launch: renew the sign-ins it uses, then name them (today's launch environment, `modules/mcp.ts`) ──
     const accounts = async (): Promise<readonly McpInventoryAccount[]> =>
       accountsOf((await runtimes.current()?.homes()) ?? []);
+    // A folder's real path (links resolved), through a root handle. Neither a folder that cannot be resolved nor one whose real
+    // path cannot be found is answered with the folder as named: the catalog refuses a Codex launch on a throw, and a worktree
+    // that cannot be resolved is none.
+    const realFolder = async (folder: string): Promise<string> => {
+      const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
+      const at = handle.resolve('');
+      if (!at.ok) throw new Error(`The folder ${folder} cannot be resolved.`);
+      return String(await handle.realPath(at.value));
+    };
     // ── the merged catalog: every repository of the ferret's project, merged with this machine's servers ──────────────
     const catalog = new McpCatalog({
       folders,
@@ -264,15 +278,12 @@ export default implementDaemon(manifest, {
       documents,
       mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
       store: new StateMcpCatalogStore(kernel.state),
+      // Which repository a folder is (git's common directory, origin and branch) and which organizations are trusted.
+      facts: gitRepoFacts(kernel.spawn, realFolder),
+      orgs: new ConfigTrustOrgs(kernel.config),
+      now: () => new Date(kernel.clock.nowMs()).toISOString(),
       // Codex keys its project trust by the physical folder (a folder's name only: no repository file is read this way).
-      physical: async folder => {
-        const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
-        const at = handle.resolve('');
-        // Neither a folder that cannot be resolved nor one whose real path cannot be found is answered with the folder as
-        // named: the catalog refuses a Codex launch on a throw.
-        if (!at.ok) throw new Error(`The folder ${folder} cannot be resolved.`);
-        return String(await handle.realPath(at.value));
-      },
+      physical: realFolder,
       items,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       ferrets: {
@@ -553,6 +564,33 @@ export default implementDaemon(manifest, {
       void wrappers.signInChanged(component).catch(() => undefined);
     };
 
+    const evening = new EveningSignIns({
+      nowMs: () => kernel.clock.nowMs(),
+      timeZone: async () => await ctx.uses.usage.current()?.reminderTimeZone(),
+      credentials: async () =>
+        (await connections()).map(connection => ({
+          id: connection.component,
+          name: `${parseMcpProjectSubject(connection.component)?.name ?? connection.component}${connection.origin.kind === 'repo' ? ` · ${connection.origin.name ?? 'repo'}` : ''}`,
+          expiresAt: connection.expiresAt,
+          renewable: connection.renewable,
+        })),
+      // W4's tool-install store is not on this base. It joins EveningPorts.tools with expiry metadata only.
+      read: async () => {
+        const read = await kernel.state.read(MCP_EVENING_STATE);
+        if (!read.ok) throw new Error('The evening sign-in ledger could not be read; no new ask was raised.');
+        return read.value ?? { format: 1, nights: [] };
+      },
+      write: async state => {
+        await kernel.state.write(MCP_EVENING_STATE, state);
+      },
+      asks: ctx.needs.asks,
+    });
+    kernel.jobs.add({
+      id: 'evening-sign-ins',
+      schedule: { every: milliseconds(60_000) },
+      run: async () => evening.tick(),
+    });
+
     return {
       resolvers: {
         'mcp-sign-in': (): readonly string[] => reach.hosts(),
@@ -564,7 +602,11 @@ export default implementDaemon(manifest, {
           ferret: id => inventory.ferret(id),
           check: (id, ferret) => check.check(id, ferret),
           approvePreview: (ferret, id) => approval.preview(ferret, id),
-          approve: (ferret, id, digest) => approval.approve(ferret, id, digest),
+          approve: (ferret, request) =>
+            approval.approve(ferret, request.id, request.digest, { scope: request.scope, rides: request.rides }),
+          trust: () => catalog.trust(),
+          revokeTrust: id => catalog.revoke(id),
+          narrowTrust: request => catalog.narrow(request.id, request.to),
           switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
         ...oauthRoutes({

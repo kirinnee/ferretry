@@ -101,6 +101,19 @@ private session is moved into its work folder. The existing `fence: 'none'` spel
 hardlinks; it does not disable this fence. Normal project files, diffs, workspaces and explicitly scoped session
 media/attachments remain available through their declared roots. See [the precise openings and limits](design/kernel-fence.md).
 
+**The fence fails closed where folder inode numbers are not persistent.** It pins a folder by device and inode. An
+overlay filesystem whose layers are on different filesystems with `xino` off gives a folder the overlay's own device and
+an inode number the kernel makes up, and gives the folder a new number when it drops and reloads it, so a pin can stop
+naming the folder and a bind mount of it is served. At boot the daemon checks the folders it pins (the home, its `state`
+and `config`, and every `-before-` folder): when one is on an overlay (`statfs`) and answers a different device from a
+regular file inside it, or the check cannot prove otherwise, the fence refuses any walk through a folder of that
+overlay. Every folder grant and file read **outside the home** that walks through a folder of that overlay (judged at every folder at or below the root's base) is refused as fenced; a workspace on another disk, including the disk under the overlay's upper layer, keeps working; the daemon's own
+internal roots inside the home keep working; a disk with persistent inode numbers (`xino=on`, one filesystem, any other
+filesystem) is never closed. The daemon starts, `fyd --check` prints a `fence` line starting with `!` and exits 1, and
+Settings › doctor shows one `kernel` fail line. The fix is to mount the overlay with `xino=on` or to set `FY_HOME` to a
+folder on another filesystem. The residuals are declared in [the kernel fence design](design/kernel-fence.md#folders-that-change-their-inode-number)
+and listed in [known gaps](security/known-gaps.md).
+
 Departed history has an integrity-checked checkpoint (`state/kernel/fence-departed.json`) and identity-bucket
 shards (`state/kernel/fence-departed/<device>-<inode-divided-by-64>.json`). Each shard has a SHA-256 checksum over
 its identities, relative paths and removal overrides. A malformed shard or checksum mismatch refuses
@@ -410,6 +423,12 @@ whole. A ferret's board `updatedAt` is the store's version of its board.
 (A1, A3) where another ferret's ask is not on it; it can never see that ask's source, target, words, cost or time.
 Declared limit: the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the plugin),
 held equal to it by a committed test.
+
+**Work search reads through the same projection.** `GET /v1/search` and the `search_work` tool pass the calling ferret to Asks' own
+search ([work-search.md](work-search.md)), which applies the visibility and the projection BEFORE it matches, counts, ranks or quotes
+a word: a ferret finds an ask only on a board it may read, reads a Warden notice it may know of as the three sentences (the
+investigator's words find nothing), and for every other Warden ask the answer, its count and its continuation are those of a word
+nobody wrote. The owner and a device read every ask whole. The related check offers a ferret only the asks it reads whole.
 
 **Updating the daemon is `fleet`.** Reading `GET /v1/daemon/update` is `use`; starting an update and
 changing automatic install are `configure`, and a governed device also gives a passkey step-up for that
@@ -914,14 +933,16 @@ returned is then held), even after a lock and an unlock. The admission instant a
 milliseconds, so a proof made in the very same millisecond as the admission, or after the system clock stepped back,
 is not told apart from an earlier one.
 **While a device is unlocked, its step-up is held** for every act below — the unlock IS the step-up — unless
-the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. A machine
-with the unlock turned off asks per act for every `configure` only: a plain `use` (a read included) asks a passkey
-only when the owner turned `stepUpOnActions` on, so a machine with BOTH switches off never greets a person with a
-passkey prompt for opening a page.
+the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. **Turning the unlock
+off is not "a passkey on every act"** (owner ruling 2026-12-17: the blanket machine unlock is going to phones, and a
+laptop that opts out must not start asking for everything): `asksStepUpPerAction` is `stepUpOnActions` and nothing
+else, so with the unlock off and `stepUpOnActions` off the step-up is held for the ordinary acts, a `configure`
+included, and a plain `use` asks a passkey only when `stepUpOnActions` is on. The **lasting acts** below ask
+a passkey whatever either switch says, so what the unlock no longer guards is still guarded.
 **The trade-off, stated plainly:** with `unlockOnOpen` AND `stepUpOnActions` both off, a paired remote device uses
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
-off). A `configure` still asks, and so do the acts that add access (minting a code, widening a device, agent control).
+off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
@@ -938,12 +959,15 @@ at admission, so one passkey buys one install. At the machine, nothing is asked 
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
-(act `allow-profile-targets`, secrev-1334 M2): those five are asked of EVERY caller, the admin token on loopback
-included, and each proof is bound to the one staged thing it commits (`subject`: the staged save `st_…`, the staged
-selection `tps_…`, the staged rule `srs_…`, or the staged paste change `prs_…`, which only the device it is bound to
-gets a challenge for; never another's), opens no step-up window, and is never the fresh proof another act takes; a
+(act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
+2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
+`approve-account-default`, owner ruling 2026-12-17): those seven are asked of EVERY caller, the admin token on loopback
+included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
+selection `tps_…`, the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
+gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
+default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
-[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). A standing rule's
+[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
 and the daemon keeps the assertion, claimed only through `ClaimStoredProof`, never as a fresh proof. Its options
 answer only the paired device the stage waits on; any other caller, or a stage that is not waiting, gets
@@ -952,6 +976,30 @@ confirming a selection demand `terminal.configure` (plus `browser.use` for a pag
 `secrets.configure` for a paste into the store), while reading plans, dropping a stage and revoking only narrow and
 demand `terminal.use`; revoking never asks for a passkey. Every one that answers a plan or a stage's summary also
 needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner's accounts.
+
+**The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
+[ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
+never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
+for an account** (`approve-account-default`, bound to that one line — or, for the account switch, to that one account:
+`PUT /v1/accounts/:id/switch` to `auto` claims the SAME act, never a second gate, and turning an account down asks nothing; see
+[input-requests.md](input-requests.md#the-account-switch); `PUT /v1/accounts/defaults` claims it before it
+writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
+which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
+`accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
+passkey from a device; removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating
+from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), **moving a ferret to
+another machine** (`relocate-ferret`, lead ruling 2026-12-18 on #3667: a cross-machine act whose own contract wants a
+passkey on each machine; Relocate's target `POST /v1/relocate/offers` and source `POST /v1/relocate/:ferretId/preflight`
+claim it before the move opens on that machine, so a governed device proves it once per machine, whatever the unlock and
+strength settings say; the source's `POST /v1/relocate/:ferretId/export` spends a one-use authorization its own preview minted
+(bound to that device, ferret and the target's signed offer, which the preview verifies) or proves a fresh proof, so it cannot skip the passkey; all three name the act in
+their capability demand, so the first challenge asks it; the machine's own owner is asked nothing, as for a catalog install), and
+the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
+list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
+`asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
+`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+local caller**: the `catalog-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
+the machine installs from a file, or moves a ferret, without one.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
@@ -1070,6 +1118,19 @@ request schemas are empty objects. That is a real weakening and it is stated rat
 - The remote risk in a sign-in is still **account substitution**, not disclosure: a caller who can start one
   and forward its code can bind this fleet to a provider account THEY control. That is a change to how the
   host behaves, so it sits on `fleet.configure` and the step-up is what stands in front of it.
+
+## A just-in-time grant is not a device grant
+
+A ferret's **just-in-time grant** ([input-requests.md](input-requests.md#the-just-in-time-grant)) is a different thing from every grant
+above. It does not widen what a caller may do on Gate's capabilities; it is the owner's yes that **one ferret may sign in through one
+chain in one browser profile**, for at most 8 hours or until the ferret stops. Three rules meet here:
+
+- **No passkey by default.** A governed device's unlock is the step-up, and where the unlock is on, the yes sits inside it. The yes
+  itself asks only that the phone is unlocked, unless the owner set `signInApproval: passkey` in `accounts.yaml`.
+- **Turning it down is a loosening.** Lowering that setting (towards `off`) takes a passkey like any loosening; raising it is free.
+- **The acts that outlast one login always take a passkey** (`stepUpOnActions` and the five lasting acts, W0-9), whatever the grant says.
+
+The grant gates the whole profile: the ferret can use every site signed in there. That is accepted, not prevented.
 
 ## Test builds ask no passkey
 
@@ -1590,3 +1651,15 @@ already owns that place. A route declares exactly one capability, so each scope 
   naming the session and the server, never its command, address or environment. The previews are not.
 - No secret value crosses either route: a project file may reference `${NAME}`, a login may reference
   `${secret:NAME}`, and a value that looks like a raw key is refused by both ends.
+
+## Owner device time-zone report
+
+`POST /v1/usage/time-zone` is a person-only `fleet.use` route. The normal device grant and machine unlock apply;
+there is no configure gate or extra passkey act. The handler also requires the kernel-stamped `device` principal,
+so a member, connector, ferret or host/admin API call cannot claim an owner device’s location. Its strictly parsed
+body contains only an IANA `timeZone`, kept in Usage's own runtime state (`state/usage/reminder-zone.json`): the route
+holds no config writer, so it never writes `usage.yaml` and can never be a background path to removing a budget key
+through Gate's loosening hold. The app reports only on foreground use (page visible and focused, or an input), never on a
+reconnect, from its background client, so a locked machine never prompts merely to save a reminder fact and an idle
+device does not move the prompt. A limited (`fleet.use`-only) device may report: only the prompt time moves. No
+budget reads this fact; the budget's separate `timeZone` keeps its loosening hold for every set, change or removal.

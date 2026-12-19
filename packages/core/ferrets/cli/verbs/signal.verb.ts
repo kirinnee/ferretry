@@ -9,11 +9,15 @@ export default defineVerbs(({ api, environment, verb, json }) => ({
     const until = text(invocation, 'until');
     const condition = text(invocation, 'on');
     const peer = text(invocation, 'peer');
+    const duration = text(invocation, 'for');
+    const why = text(invocation, 'why');
     await new SignalSessionController(api, presenter, environment).execute(kind, joined(parts), {
       ...(session === undefined ? {} : { session }),
       ...(until === undefined ? {} : { until }),
       ...(condition === undefined ? {} : { on: condition }),
       ...(peer === undefined ? {} : { peer }),
+      ...(duration === undefined ? {} : { for: duration }),
+      ...(why === undefined ? {} : { why }),
       ...json(invocation),
     });
   }),

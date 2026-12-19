@@ -11,7 +11,7 @@ import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
 const SESSION = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
 
-test('a session with one 8 MiB message: p99 gap under 60 ms, and the sync text is never asked for it', async () => {
+test('a session with one 8 MiB message: p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const gauge = { big: 0, sliced: 0 };
   const body = `${JSON.stringify({
     id: 'e1',

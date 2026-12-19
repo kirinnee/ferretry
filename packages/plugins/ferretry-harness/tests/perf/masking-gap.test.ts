@@ -16,7 +16,7 @@ import { appRoutes } from '../../daemon/routes.ts';
 import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('transcript: 8 tool outputs of 256 KiB, p99 gap under 60 ms, and the sync text is never asked for them', async () => {
+test('transcript: 8 tool outputs of 256 KiB, p90 gap under 60 ms, and the sync text is never asked for them', async () => {
   const gauge = { big: 0, sliced: 0 };
   const records = Array.from({ length: 8 }, (_, index) => ({
     v: 1,
@@ -45,7 +45,7 @@ test('transcript: 8 tool outputs of 256 KiB, p99 gap under 60 ms, and the sync t
   expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);
 
-test('app call: a 3 MiB result, p99 gap under 60 ms, and the sync text is never asked for it', async () => {
+test('app call: a 3 MiB result, p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const gauge = { big: 0, sliced: 0 };
   const html = '<!doctype html><title>chart</title>';
   const sha256 = createHash('sha256').update(html).digest('hex');

@@ -45,7 +45,7 @@ export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
 /** The list columns plus the head of `why` that a masked summary is built from. */
-const FIND_COLUMNS = `${ROW_COLUMNS}, substr(why, 1, ${WHY_HEAD}) AS why_head`;
+export const FIND_COLUMNS = `${ROW_COLUMNS}, substr(why, 1, ${WHY_HEAD}) AS why_head`;
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {

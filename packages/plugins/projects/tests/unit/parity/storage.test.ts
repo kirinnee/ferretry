@@ -6,10 +6,11 @@ import manifest from '../../../manifest.ts';
 import { fakeMachine } from '../daemon/support.ts';
 
 describe('storage parity', () => {
-  test('F-0286 the registry is a state file of this plugin, projects.json, format 1 first (suggestions.json is the second)', async () => {
+  test('F-0286 the registry is a state file of this plugin, projects.json, format 1 first (suggestions.json and settings-proposals.json follow)', async () => {
     expect(manifest.data.state.map(file => [file.name, file.path, file.store, file.format])).toEqual([
       ['projects', 'projects.json', 'json', 1],
       ['project-suggestions', 'suggestions.json', 'json', 1],
+      ['project-settings-proposals', 'settings-proposals.json', 'json', 1],
     ]);
     // The daemon half reads and writes through the contract's definition of that same declaration.
     const declared = manifest.data.state[0];

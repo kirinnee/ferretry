@@ -35,6 +35,11 @@ export interface LoaderSnapshot {
 }
 
 export interface DaemonLoaderPorts {
+  /**
+   * Whether the daemon may be asked for its list NOW. Read at the start of every run, the queued one included, because the
+   * daemon's standing can change while a read is in flight: one blocked whole since the refresh was asked is not asked.
+   */
+  readonly mayRead: () => boolean;
   readonly read: () => Promise<unknown>;
   readonly verify: (body: unknown) => Promise<ListVerdict>;
   readonly resolve: (list: VerifiedPluginList) => Promise<ReadonlyMap<string, Resolution>>;
@@ -87,6 +92,8 @@ export class DaemonLoader {
   }
 
   async #once(): Promise<void> {
+    // The one read boundary every run passes: a daemon that may not be asked now is not asked, and nothing held changes.
+    if (!this.ports.mayRead()) return;
     let body: unknown;
     try {
       body = await this.ports.read();
@@ -101,6 +108,8 @@ export class DaemonLoader {
     }
     const verdict = await this.ports.verify(body);
     if (this.#disposed) return;
+    // The daemon's standing can change while a run is in flight: one blocked whole since the read passed is asked no half.
+    if (!this.ports.mayRead()) return;
     if (!verdict.ok) {
       // A REFUSED list is a verdict: nothing from this daemon runs on its say-so.
       this.ports.running([]);
@@ -109,6 +118,8 @@ export class DaemonLoader {
     }
     const resolved = await this.ports.resolve(verdict.list);
     if (this.#disposed) return;
+    // ...and one blocked while its halves were being fetched runs none of them and changes nothing held.
+    if (!this.ports.mayRead()) return;
     const plugins = verdict.list.entries.map((entry): LoadedPlugin => {
       const resolution = resolved.get(entry.id) ?? { kind: 'failed', why: 'This plugin could not be resolved.' };
       const described =
