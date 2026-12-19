@@ -108,6 +108,7 @@ const USE_ACTS: Readonly<Record<CapabilityName, string>> = {
  */
 const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = {
   'add-device': 'add a device',
+  'register-worker': 'register a worker machine',
   'widen-device': 'give another device more access',
   'enable-agent-control': 'let agents control that again',
   'loosen-config': 'put a configuration change into effect',

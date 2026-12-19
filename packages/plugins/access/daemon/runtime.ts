@@ -286,6 +286,8 @@ export class AccessRuntime {
         // Accounts', which hears `access.devices-changed` (`revoked`) and suspends them.
         deviceState: [push, stepUp],
         connections: this.#connections,
+        // A worker dials out and stays: its live link is what keeps it from idling out (`PairingService.linked`).
+        linked: deviceId => this.#connections.isLive(deviceId),
         audit: grantAudit,
         idleExpiryDays: () => this.settings().idleExpiryDays,
       },
@@ -513,7 +515,11 @@ export class AccessRuntime {
           end: () => watch.lapsed(),
         },
       );
-      return release;
+      // The link's END is a worker's last sighting; a browser's is nothing (an open tab is not a person).
+      return () => {
+        release();
+        this.#current?.pairing.linkEnded(holder);
+      };
     },
     seen: holder => this.#current?.pairing.seen(holder),
     rotateBy: holder => {
