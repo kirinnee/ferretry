@@ -205,7 +205,7 @@ each name the resolved path AND the rule that produced it, and **nothing is ever
 out**. It is discovery only: a start still launches the absolute wrapper the manifest publishes.
 
 `packages/core/gate` also decides **what every caller but the owner may do**, per capability
-(the nine: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`; `CAPABILITY_NAMES` in
+(the ten: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`, `device`; `CAPABILITY_NAMES` in
 `packages/core/gate/contract/policy.ts`) and per axis (_use_ /
 _configure_), and **per device**: a governed device gets the daemon-wide grant AND its own record's, and a
 newly paired device holds every capability unless its code was minted `fy pair --limited` (`fleet.use` only). **Only

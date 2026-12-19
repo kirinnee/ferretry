@@ -20,8 +20,10 @@ import {
   type PairingCodeStatusResponse,
   type PairingGrantSet,
   type PairingId,
+  STEP_UP_ACTS,
 } from '../../../../daemon/lib/wire.ts';
 import manifest from '../../../../manifest.ts';
+import { fixture, passkeyStepUp, phone } from '../../../support/daemon/step-up-fixture.ts';
 import { type CallOverrides, call, jsonBody, oneFreshProof, respond } from '../../../support/daemon/call.ts';
 
 const daemonId = `fy_daemon_${'a'.repeat(43)}`;
@@ -72,9 +74,13 @@ class FakePairing implements PairingSubsystem {
   /** What each mint asked a redeeming device to hold. */
   readonly grantSets: PairingGrantSet[] = [];
 
-  mint(grants: PairingGrantSet): PairingCodeMintResponse {
+  /** What each mint registers: a device, or a worker. */
+  readonly kinds: string[] = [];
+
+  mint(grants: PairingGrantSet, kind: 'device' | 'worker' = 'device'): PairingCodeMintResponse {
     this.mints += 1;
     this.grantSets.push(grants);
+    this.kinds.push(kind);
     return minted;
   }
 
@@ -136,6 +142,7 @@ function mount(
     new DeviceGrantService({
       devices: {
         deviceGrants: id => devices.get(id),
+        isWorker: () => false,
         setDeviceGrants: async (id, next) => {
           if (!devices.has(id)) return false;
           devices.set(id, next);
@@ -480,7 +487,11 @@ describe('pairing routes', () => {
     const answer = await list.handle({
       ...proxied,
       actor: `device:${deviceOneId}`,
-      credential: { kind: 'authenticated', tokenClass: 'device', principal: proxied.request.principal! },
+      credential: {
+        kind: 'authenticated',
+        tokenClass: 'device',
+        principal: proxied.request.principal as NonNullable<typeof proxied.request.principal>,
+      },
     });
     const hostCli = await respond(routes, 'GET /v1/pair/devices', atHost);
 
@@ -843,5 +854,149 @@ describe('a pairing route reached without a presentation of its caller', () => {
       const { presentation: _absent, ...bare } = call({ method: route.method, path: route.path });
       await should(route.handle(bare)).be.rejectedWith({ status: 500, code: 'internal_error' });
     }
+  });
+});
+
+describe('worker registration (W1: one passkey, from the app, never from a command line)', () => {
+  const workerBody = JSON.stringify({ kind: 'worker' });
+  /** A device that proved ONLY `act`: every other claim fails, the way one confirmation buys one act. */
+  const provedOnly = (act: string): CallOverrides => ({
+    ...fromDevice(undefined, PASSKEY_CONFIRMED),
+    body: workerBody,
+    standing: { claimFreshStepUp: ((asked?: string) => (asked ?? 'add-device') === act) as never },
+  });
+
+  it('W1 refuses `fy pair --worker` from the host admin token with the sentence that names the app, minting nothing', async () => {
+    const subject = new FakePairing();
+
+    const refused = await respond(mount(subject), 'POST /v1/pair/code', { ...atHost, body: workerBody });
+
+    should(refused.status).equal(403);
+    should(jsonBody(refused).code).equal('worker_registration_from_app');
+    should(String(jsonBody(refused).error)).containEql('from the app');
+    should(String(jsonBody(refused).error)).containEql('passkey');
+    should(subject.mints).equal(0);
+  });
+
+  it('W2 holds a worker mint behind a passkey proved for registering a worker, naming that act', async () => {
+    const subject = new FakePairing();
+
+    const unconfirmed = await respond(mount(subject), 'POST /v1/pair/code', { ...fromDevice(), body: workerBody });
+
+    should(unconfirmed.status).equal(403);
+    should(jsonBody(unconfirmed).code).equal('grant_step_up_required');
+    should(jsonBody(unconfirmed).demand).deepEqual({ capability: 'pairing', axis: 'use', act: 'register-worker' });
+    should(subject.mints).equal(0);
+  });
+
+  it('W3 never accepts the add-a-device passkey for a worker: one confirmation, one act', async () => {
+    const subject = new FakePairing();
+
+    const wrongProof = await respond(mount(subject), 'POST /v1/pair/code', provedOnly('add-device'));
+    const rightProof = await respond(mount(subject), 'POST /v1/pair/code', provedOnly('register-worker'));
+
+    should(wrongProof.status).equal(403);
+    should(jsonBody(wrongProof).demand).containDeep({ act: 'register-worker' });
+    should(rightProof.status).equal(201);
+    should(subject.kinds).deepEqual(['worker']);
+  });
+
+  it('W4 a device mint is unchanged: no kind named is a device, and a worker proof cannot buy one', async () => {
+    const subject = new FakePairing();
+
+    const device = await respond(mount(subject), 'POST /v1/pair/code', {
+      ...fromDevice(undefined, PASSKEY_CONFIRMED),
+      standing: { claimFreshStepUp: ((asked?: string) => asked === 'register-worker') as never },
+    });
+    const plain = await respond(mount(subject), 'POST /v1/pair/code', fromDevice(undefined, PASSKEY_CONFIRMED));
+
+    should(device.status).equal(403);
+    should(plain.status).equal(201);
+    should(subject.kinds).deepEqual(['device']);
+  });
+
+  /** The caller's claim answered by the REAL step-up service, registry and verifier: nothing about act matching is faked. */
+  async function realProofs() {
+    const access = fixture();
+    const prove = await passkeyStepUp(access);
+    access.registry.forgetDevice(phone.deviceId);
+    const claim = ((asked?: never) => access.service.claimFresh(phone, asked)) as never;
+    const as = (body?: string): CallOverrides => ({
+      ...fromDevice(undefined, PASSKEY_CONFIRMED),
+      ...(body === undefined ? {} : { body }),
+      standing: { claimFreshStepUp: claim },
+    });
+    return { prove, as };
+  }
+
+  it('W7 a passkey proved for registering a worker never mints a full-access device code, and stays usable for the worker', async () => {
+    const { prove, as } = await realProofs();
+    const subject = new FakePairing();
+    await prove(STEP_UP_ACTS.registerWorker);
+
+    const asDevice = await respond(mount(subject), 'POST /v1/pair/code', as());
+    const asWorker = await respond(mount(subject), 'POST /v1/pair/code', as(workerBody));
+    const workerAgain = await respond(mount(subject), 'POST /v1/pair/code', as(workerBody));
+
+    should(asDevice.status).equal(403);
+    should(jsonBody(asDevice).demand).containDeep({ act: 'add-device' });
+    should(asWorker.status).equal(201);
+    should(workerAgain.status).equal(403);
+    should(subject.kinds).deepEqual(['worker']);
+  });
+
+  it('W8 a passkey proved for adding a device never mints a worker code, and is spent by exactly one device mint', async () => {
+    const { prove, as } = await realProofs();
+    const subject = new FakePairing();
+    await prove(STEP_UP_ACTS.addDevice);
+
+    const asWorker = await respond(mount(subject), 'POST /v1/pair/code', as(workerBody));
+    const asDevice = await respond(mount(subject), 'POST /v1/pair/code', as());
+    const deviceAgain = await respond(mount(subject), 'POST /v1/pair/code', as());
+
+    should(asWorker.status).equal(403);
+    should(jsonBody(asWorker).demand).containDeep({ act: 'register-worker' });
+    should(asDevice.status).equal(201);
+    should(deviceAgain.status).equal(403);
+    should(subject.kinds).deepEqual(['device']);
+  });
+
+  it('W5 refuses a worker mint that names a grant set (a worker holds none), before any proof is spent', async () => {
+    const subject = new FakePairing();
+
+    const refused = await respond(mount(subject), 'POST /v1/pair/code', {
+      ...provedOnly('register-worker'),
+      body: JSON.stringify({ kind: 'worker', grants: 'full' }),
+    });
+
+    should(refused.status).equal(400);
+    should(subject.mints).equal(0);
+  });
+
+  it('W6 a worker record cannot be given grants by anybody, the machine included', async () => {
+    const worker = new Map<string, CapabilityGrants>([[deviceTwoId, FULL_DEVICE_GRANTS]]);
+    const routes = pairingRoutes(
+      new FakePairing(),
+      new DeviceGrantService({
+        devices: { deviceGrants: id => worker.get(id), isWorker: () => true, setDeviceGrants: async () => true },
+        daemonWide: () => DEFAULT_CAPABILITY_GRANTS,
+        audit: {
+          record: async () => undefined,
+          recent: async () => ({ entries: [], unreadable: 0, truncated: false }),
+        },
+        clock: { nowMs: () => 1_700_000_000_000 },
+        clientName: 'fy',
+      }),
+    );
+
+    const refused = await respond(routes, 'PATCH /v1/pair/devices/:deviceId/grants', {
+      ...atHost,
+      params: { deviceId: deviceTwoId },
+      body: JSON.stringify({ fleet: { use: true } }),
+    });
+
+    should(refused.status).equal(403);
+    should(jsonBody(refused).code).equal('grant_forbidden');
+    should(String(jsonBody(refused).error)).containEql('worker');
   });
 });

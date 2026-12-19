@@ -23,6 +23,8 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'device.paired': 'A device was paired',
   'device.revoked': 'A device was removed',
   'device.expired': 'A device’s access expired',
+  'worker.registered': 'A worker machine was registered',
+  'worker.revoked': 'A worker machine was removed',
   'device.key-rotated': 'A device’s key was replaced',
   'pairing.code-minted': 'A pairing code was made',
   'pairing.code-revoked': 'A pairing code was withdrawn',
