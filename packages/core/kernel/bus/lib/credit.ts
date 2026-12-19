@@ -13,6 +13,7 @@ import type {
 } from '../../contract/bus/index.ts';
 import type { PluginId } from '../../contract/ids.ts';
 import type { Cancel } from '../../contract/ports/clock.ts';
+import { prefixed } from '../../contract/bus/forward-id.ts';
 import { fail } from './answers.ts';
 import type { Caps } from './caps.ts';
 
@@ -204,13 +205,20 @@ export class StreamFollower {
   ) {}
 
   /** Opens (or resumes, with `from`) one stream. The returned cancel sends `stream-close` and ends events for good. */
-  follow(caller: PluginId, topic: string, from: StreamFrom, listener: StreamListener<BusPayload, BusPayload>): Cancel {
+  follow(
+    caller: PluginId,
+    topic: string,
+    from: StreamFrom,
+    listener: StreamListener<BusPayload, BusPayload>,
+    forwardName?: string,
+  ): Cancel {
     if (!this.caps.take(caller)) {
       deliver(listener, { kind: 'end', error: fail('busy').error });
       return () => undefined;
     }
     this.next += 1;
-    const stream = `s${this.next}` as StreamId;
+    const raw = `s${this.next}`;
+    const stream = (forwardName === undefined ? raw : prefixed(forwardName, raw)) as StreamId;
     const window = this.limits.maxStreamWindow;
     this.open.set(stream, { caller, listener, window, last: from === 'none' ? null : from, spent: 0 });
     this.link.send({ t: 'stream-open', stream, caller, topic, from, window }, 'hold');
