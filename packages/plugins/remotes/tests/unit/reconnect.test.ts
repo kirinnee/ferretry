@@ -46,7 +46,7 @@ function loop(script: readonly (LinkEnd | Error)[], onSleep?: (stop: AbortContro
         throw new Error('script over');
       }
       if (step instanceof Error) throw step;
-      const link: RunningLink = { ended: Promise.resolve(step), leave: () => undefined };
+      const link: RunningLink = { ended: Promise.resolve(step), leave: () => undefined, send: () => undefined };
       return link;
     },
     sleep: async delay => {

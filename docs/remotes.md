@@ -72,6 +72,21 @@ the kernel's framed transport: a plugin does not import the kernel's engine.
   (`state` and `open`), which is optional for them: with Remotes off, every named machine is unknown.
 - **A drop ends every channel**, each with a sentence naming the machine ("The link to … ended: …"). Nothing is reopened or run elsewhere.
 
+## The browser driver (the worker's half)
+
+`agent/drivers/browser/` answers an `open` for a `browser` channel by running **one fixed program**, `fyd-browser-worker --host`, and
+carrying its lines. The daemon chooses nothing about the command: the `launch` text goes to the program's **stdin** (never an argument or
+an environment, where other users could read a proxy's sign-in), the program gets only an allowlist of this machine's environment, at most
+8 run at once, and a link that ends stops every one (SIGTERM, SIGKILL after 10 s).
+
+The program (`packages/plugins/browsers/daemon/worker/host.ts`) does what the daemon's own launcher does for a local browser, on this machine:
+it takes the identity's profile under the worker's own state (`$FYW_STATE`, else `~/.local/state/fyw` or `~/Library/Application Support/fyw`, `0700`,
+one running per identity), starts Chrome with DevTools on a loopback port, accepts the endpoint only when Chrome's own stderr announces it AND
+`/json/version` agrees, runs the proxy sign-in relay in its own memory, then runs itself as the browser worker against that Chrome.
+When the worker or the link ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed. The stop handling is installed before Chrome is started, Chrome runs as its own process group (a signal reaches every process it started), and a stop during the up-to-20 s startup cuts the wait short and reaps Chrome first, so a `close` or a link drop at that moment leaves no browser behind.
+
+**Declared gap: loopback on a worker.** On a worker the DevTools port and the proxy sign-in relay are random loopback ports, as in the daemon's own default, with no per-user firewall (`browserPorts` has no worker equivalent). Any process of the same user on that worker can reach them, and on a worker other people log in to, they can drive the identity's browser (CDP has no authentication) and send traffic through the proxy as the owner's sign-in; they still cannot read the credential. This is the same caveat as the proxy-credential GAP in [secrets.md](secrets.md) and the "Declared limits" of [multi-user-host.md](multi-user-host.md). The worker also has no orphan-Chrome sweep: a host killed with SIGKILL leaves its Chrome running.
+
 ## The worker program: registering
 
 `fyw register <link>` (`packages/plugins/remotes/agent`, compiled per target beside `fyd`; its name is the `bin` key of the
@@ -183,8 +198,11 @@ a check on the EC2 Android VM is still to do.
   release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
-- **`fyw run` ignores the channel frames yet.** The daemon half carries them and is proved against a scripted far end over a real session;
-  the worker's browser driver (it answers an `open` and runs Chrome beside it) is the next piece, so a `browser` offer is not yet honoured.
+- **The browser program must be installed on the worker.** `fyw` runs `fyd-browser-worker --host` (found by `FYW_BROWSER_PROGRAM`, beside
+  `fyw`, or on the PATH); a machine without it does not offer `browser` and says why in the log. The release channels that ship `fyw` do not
+  yet put the browser program beside it. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).
+- **A real window on Linux needs the user's own display.** The worker has no private X server: a `window` or stealth launch on a Linux
+  worker with no `DISPLAY` refuses in a sentence, and headless works anywhere.
 - **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
   flapping worker would flood the bounded log.
 - **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`

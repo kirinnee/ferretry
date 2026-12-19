@@ -119,10 +119,10 @@ export const FORWARDED_ENVIRONMENT = [
 ] as const;
 
 /** What tells a worker it drives a stealth identity's Chrome: it then connects through patchright-core (`worker/main.ts`). */
-const STEALTH_WORKER_ENVIRONMENT = { FY_BROWSER_WORKER_STEALTH: '1' } as const;
+export const STEALTH_WORKER_ENVIRONMENT = { FY_BROWSER_WORKER_STEALTH: '1' } as const;
 
 /** What gives a worker's page ids a prefix of its own, so two identities' Chromes can never mint the same id (`worker/main.ts`). */
-const PAGE_PREFIX_ENVIRONMENT = 'FY_BROWSER_PAGE_PREFIX';
+export const PAGE_PREFIX_ENVIRONMENT = 'FY_BROWSER_PAGE_PREFIX';
 
 /**
  * Starts the worker PROCESS with these arguments and exactly this environment: `kernel.spawn.start` of the worker
@@ -232,7 +232,7 @@ async function drain(stream: ReadableStream<Uint8Array>): Promise<void> {
   }
 }
 
-function workerEnvironment(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
+export function workerEnvironment(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const environment: Record<string, string> = {};
   for (const key of FORWARDED_ENVIRONMENT) {
     const value = source[key];

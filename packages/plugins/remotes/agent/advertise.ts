@@ -10,6 +10,8 @@ export interface AdvertisePorts {
   readonly requested: readonly RemoteCapability[];
   /** `android × N` from what adb sees now. */
   readonly androidCount: () => Promise<{ readonly count: number; readonly note?: string }>;
+  /** Why this machine cannot run a browser for the daemon, or `undefined` when it can. */
+  readonly browserRefusal?: () => string | undefined;
   readonly say: (line: string) => void;
 }
 
@@ -21,6 +23,12 @@ export async function advertise(ports: AdvertisePorts): Promise<Advertisement> {
   const counts: Partial<Record<RemoteCapability, number>> = {};
   const offers: RemoteCapability[] = [];
   for (const name of ports.requested) {
+    if (name === 'browser') {
+      const refusal = ports.browserRefusal?.();
+      if (refusal !== undefined) ports.say(`Not offering browser: ${refusal}`);
+      else offers.push(name);
+      continue;
+    }
     if (name !== 'android') {
       offers.push(name);
       continue;
