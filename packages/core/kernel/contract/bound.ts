@@ -294,6 +294,27 @@ export interface RedactionScope {
  */
 export interface Redaction {
   read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T>;
+  /**
+   * The same redaction over EVERY DURABLE saved value (the vault's secrets AND the logins' passwords and 2FA seeds a provider contributes; never a
+   * value typed into a ferret, which lives for a window), with one durable identity of those stores. What a store keeping a MASKED full-text index
+   * needs: a search matches by prefix, so a saved value written into an index raw could be read back a character at a time. It masks what it writes
+   * with {@link SavedRedaction.read} and keeps {@link SavedRedaction.version} beside it, so it is made again exactly when a sealed value is added,
+   * changed or deleted in either store, and never for a value that was typed or for a daemon that restarted. A declared store that cannot be opened
+   * rejects both (the caller indexes nothing and refuses: fail closed). Absent on a redactor that cannot say: nothing then names a set of values
+   * and an index is built once.
+   */
+  readonly saved?: SavedRedaction;
+}
+
+/** What a masked index keeps of the vault: the mask of every durable saved value, and the durable identity of the stores that mask was made from. */
+export interface SavedRedaction extends Pick<Redaction, 'read'> {
+  /**
+   * The durable identity of the saved values: a SHA-256 over the sorted sealed entries (names and ciphertext) of BOTH the vault and the Accounts
+   * logins, each computed once when its document is loaded or written. It moves whenever ANY writer (an older binary after a rollback included)
+   * adds, changes or deletes one in either store, and it is the same after a restart of the daemon. It is never a counter a file carries and never
+   * a digest of a value, so it may be written to a file. A read that fails rejects (the caller then refuses, fail closed).
+   */
+  version(): Promise<string>;
 }
 
 export const RedactionPort = defineBoundPort<Redaction>('redaction', 'vault');

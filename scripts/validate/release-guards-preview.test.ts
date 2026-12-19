@@ -188,6 +188,33 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
   });
 
+  test("int-after's preview job takes a train proof only with the gate sealed and the integration jobs skipped", () => {
+    refused(
+      directory =>
+        edit(
+          directory,
+          intAfter,
+          "needs.gate.outputs.proved == 'true' && needs.int.result == 'skipped'",
+          "needs.gate.outputs.proved == 'true'",
+        ),
+      'the preview job must call rolling-preview.yaml only on',
+    );
+    refused(
+      directory => edit(directory, intAfter, "always() && needs.gate.result == 'success' && ", 'always() && '),
+      'the preview job must call rolling-preview.yaml only on',
+    );
+    refused(
+      directory =>
+        edit(
+          directory,
+          intAfter,
+          "(needs.gate.outputs.run == 'true' && needs.int.result == 'success')",
+          "(needs.gate.outputs.run == 'true')",
+        ),
+      'the preview job must call rolling-preview.yaml only on',
+    );
+  });
+
   test("int-after's preview job must wait for a green Guard too, and be the gated call with publish: true", () => {
     refused(
       directory => edit(directory, intAfter, " && needs.guard.result == 'success'", ''),
