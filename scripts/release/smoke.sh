@@ -6,6 +6,7 @@ set -euo pipefail
 # loads on this platform, and answers `--version` with exit 0. The daemon's browser worker (the Browsers
 # package's bin, `fyd-browser-worker`) must be present beside them too, as today: it takes a CDP endpoint,
 # not `--version`, and `fyd --check` is what starts it.
+# The worker program (the Remotes package's bin, `fyw`) must be present too: it is a long-running program, not a probe.
 #
 # FERRETRY 5.0, DAY 1: the hosts are stubs (packages/cli/bin/fy.ts, packages/core/kernel/host/fyd.ts), so
 # this is the LAUNCH stage only — it proves the compiled bytes run on the target, which is what a broken
@@ -32,6 +33,7 @@ own_name() {
 name="$(own_name packages/cli/package.json)"
 own_name packages/core/kernel/package.json >/dev/null
 own_name packages/plugins/browsers/package.json >/dev/null
+own_name packages/plugins/remotes/package.json >/dev/null
 
 cli_base="$(basename "${bin}")"
 suffix="${cli_base#"${name}"}"
@@ -57,6 +59,6 @@ while IFS= read -r executable_name; do
   present "${executable_name}"
   echo "✅ present: ${executable}"
   count=$((count + 1))
-done < <(jq -r '.bin | keys_unsorted[]' packages/plugins/browsers/package.json)
+done < <(jq -r '.bin | keys_unsorted[]' packages/plugins/browsers/package.json packages/plugins/remotes/package.json)
 
 echo "✅ smoke (launch stage) passed for ${count} executable(s) of ${suffix#-}"

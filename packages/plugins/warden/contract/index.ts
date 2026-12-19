@@ -4,3 +4,5 @@ export * from './port.ts';
 export * from './wire.ts';
 export * from './state.ts';
 export * from './dialog-rules.ts';
+export * from './decision.ts';
+export * from './decision-config.ts';

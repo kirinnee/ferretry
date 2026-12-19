@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext, CallStanding, ConfigWriteJudgement } from '@ferretry/kernel/contract';
-import { STEP_UP_REQUIRED_CODE, type SecuritySettings } from '../../../../contract/index.ts';
+import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE, type SecuritySettings } from '../../../../contract/index.ts';
 import { judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
 import { gateRoutes } from '../../../../daemon/lib/routes.ts';
 import { SecuritySettingsService } from '../../../../daemon/lib/security/service.ts';
@@ -17,7 +17,8 @@ const subject = { deviceId: 'phone', appSession: 's-phone' };
 function setup() {
   const w = world();
   w.enrol('phone');
-  w.stepUps.grant(subject);
+  // The passkey the security raise claims is proved for `loosen-security` (its refusal names it).
+  w.stepUps.grant(subject, true, STEP_UP_ACTS.loosenSecurity);
   let taken = 0;
   const real = w.stepUps.claimFresh;
   Object.assign(w.stepUps, {
@@ -91,14 +92,14 @@ describe('G114 G115 PATCH /v1/security takes the proof it widens on, in the queu
     expect(taken()).toBe(1);
   });
 
-  test('G114 G115 G131 a security raise and a config loosening on one proof, the loosening judged first: exactly one applies', async () => {
+  test('G114 G115 G131 a loosen-security proof never confirms a config loosening, judged first or not: the raise still takes it', async () => {
     const { taken, writes, routes, callAs, standingOf } = setup();
     const widen = callAs({ unlockValidityHours: 12 });
     const config = standingOf();
     const loosening = judgeLooseningWrite(looseningOf(config));
     const status = await answered(routes['PATCH /v1/security'](widen.call));
-    expect([loosening, status]).toEqual(['apply', 403]);
-    expect(writes).toEqual([]);
+    expect([loosening, status]).toEqual(['hold', 200]);
+    expect(writes).toHaveLength(1);
     expect(taken()).toBe(1);
   });
 

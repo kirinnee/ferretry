@@ -121,6 +121,7 @@ import {
   terminalStreamAccept,
 } from './lib/runtime/mounts/terminals.ts';
 import { decideTerminalOpener } from './lib/terminal/ownership.ts';
+import { ClosedNotices } from './lib/terminal/closed-notice.ts';
 import type { TerminalRuntimePort } from './lib/terminal/contracts.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
 import { TerminalsReferenceMenu } from './lib/reference-menu.ts';
@@ -496,6 +497,18 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     ended: async (ferret: string, terminalId: string) => await service.ended(ferret, terminalId),
   };
 
+  /** "The owner closed your terminal": the one notice a ferret gets when the owner closes a terminal it opened (never revives a stopped one). */
+  const closedNotices = new ClosedNotices({
+    terminal: async (ferret, terminalId) => await service.get(ferret, terminalId),
+    live: async ferret => (await ferrets.get(ferret as FerretId))?.state !== 'stopped',
+    tell: async (ferret, sendId, message) => {
+      const sent = await ctx.uses.conversation
+        .current()
+        ?.send(ferret as FerretId, { kind: 'terminals' }, { message, sendId, label: 'fyi' });
+      if (sent?.ok === false) throw new Error(sent.error.message);
+    },
+  });
+
   const subsystem: TerminalSubsystem = {
     holders: async () => await service.holders().catch(translate),
     closeFinished: async trigger => await service.closeFinished(trigger).catch(translate),
@@ -513,7 +526,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         .catch(translate),
     get: async (ferret, terminalId) => await service.get(ferret, terminalId).catch(translate),
     rename: async (ferret, terminalId, title) => await service.rename(ferret, terminalId, title).catch(translate),
-    close: async (ferret, terminalId) => await service.close(ferret, terminalId).catch(translate),
+    close: async (ferret, terminalId, closedBy) =>
+      await closedNotices.closing(ferret, terminalId, closedBy, async () => {
+        await service.close(ferret, terminalId).catch(translate);
+      }),
     write: async (ferret, terminalId, bytes) => await service.write(ferret, terminalId, bytes).catch(translate),
     text: async (ferret, terminalId, lines) => await service.text(ferret, terminalId, lines).catch(translate),
     foreground: async (ferret, terminalId) => await service.foreground(ferret, terminalId).catch(translate),
