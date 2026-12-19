@@ -17,6 +17,7 @@ const built = halfB({
   secureCopyHook: {} as never,
   secureCopyTools: {} as never,
   proposalTools: {} as never,
+  signInTools: {} as never,
   sessionEnded: () => undefined,
 });
 
