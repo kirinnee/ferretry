@@ -1,6 +1,9 @@
 import { type AccountDefaultsFile, type AccountDefaultsRepoint, accountDefaultLines } from './routes/accounts.ts';
 import { type AccountId, type AccountSwitch } from './wire.ts';
 
+/** The one-factor warning, in the owner's words (design page "Code seeds: two factors become one"). */
+export const ONE_FACTOR_WARNING = 'Codes are made here: one factor.';
+
 /**
  * THE ACCOUNT SWITCH AS PURE FUNCTIONS (W1-10; owner ruling 17 Dec, docs/input-requests.md "The account switch").
  * Nothing here reads a store or a clock: the caller hands in the file and gets the file, or a sentence, back.
@@ -16,6 +19,20 @@ import { type AccountId, type AccountSwitch } from './wire.ts';
 export const accountSwitchOf = (file: AccountDefaultsFile | undefined, handle: AccountId): AccountSwitch =>
   file?.switches?.[handle] ?? 'ask-first';
 
+/**
+ * Whether Use automatically for `handle` also lets Ferretry type the codes its saved seeds make (W1-19). It reads as on
+ * only beside `auto`, so a pin left in the file by hand never outlives the switch it belongs to.
+ */
+export const accountCodesHereOf = (file: AccountDefaultsFile | undefined, handle: AccountId): boolean =>
+  accountSwitchOf(file, handle) === 'auto' && file?.codesHere?.[handle] === true;
+
+/** Every account's "codes made here" reading, by handle. */
+export const accountCodesHereReading = (
+  file: AccountDefaultsFile | undefined,
+  handles: readonly AccountId[],
+): Readonly<Record<AccountId, boolean>> =>
+  Object.fromEntries(handles.map(handle => [handle, accountCodesHereOf(file, handle)]));
+
 /** Every account's switch in effect, by handle. */
 export const accountSwitchesOf = (
   file: AccountDefaultsFile | undefined,
@@ -28,7 +45,20 @@ export const withAccountSwitch = (
   file: AccountDefaultsFile,
   handle: AccountId,
   value: AccountSwitch,
-): AccountDefaultsFile => ({ ...file, switches: { ...file.switches, [handle]: value } });
+): AccountDefaultsFile =>
+  withoutCodesHere({ ...file, switches: { ...file.switches, [handle]: value } }, value === 'auto' ? [] : [handle]);
+
+/** The file without the "codes made here" pin of each of `handles`, and no empty map left behind. */
+const withoutCodesHere = (file: AccountDefaultsFile, handles: readonly AccountId[]): AccountDefaultsFile => {
+  if (file.codesHere === undefined || handles.every(handle => file.codesHere?.[handle] === undefined)) return file;
+  const kept = Object.fromEntries(Object.entries(file.codesHere).filter(([handle]) => !handles.includes(handle)));
+  const { codesHere: _was, ...rest } = file;
+  return Object.keys(kept).length === 0 ? rest : { ...rest, codesHere: kept as Record<string, true> };
+};
+
+/** The file after the owner turns "codes made here" on or off for `handle`. */
+export const withAccountCodesHere = (file: AccountDefaultsFile, handle: AccountId, on: boolean): AccountDefaultsFile =>
+  on ? { ...file, codesHere: { ...file.codesHere, [handle]: true } } : withoutCodesHere(file, [handle]);
 
 /**
  * The accounts a default line names that have no entry of their own: what the one-time upgrade turns to Use
@@ -102,7 +132,14 @@ export function repointAccountSwitches(
       }
     }
   }
-  const { switches: _was, ...rest } = file;
+  const { switches: _was, ...rest } = withoutCodesHere(
+    file,
+    changes.flatMap(change =>
+      change.kind === 'merge' || change.kind === 'rename'
+        ? [change.from, change.kind === 'merge' ? change.keep : change.to]
+        : [change.handle],
+    ),
+  );
   return Object.keys(kept).length === 0 ? rest : { ...rest, switches: kept };
 }
 
@@ -115,13 +152,20 @@ export function accountSwitchDifferences(
   before: AccountDefaultsFile,
   after: AccountDefaultsFile | undefined,
 ): readonly string[] {
-  const handles = new Set([...Object.keys(before.switches ?? {}), ...Object.keys(after?.switches ?? {})]);
-  return [...handles]
-    .filter(
-      handle =>
-        accountSwitchOf(before, handle) !== 'auto' &&
-        accountSwitchOf(after, handle) === 'auto' &&
-        !upgrading.includes(handle),
-    )
-    .map(handle => `lets ferrets use ${handle} with no ask`);
+  const handles = new Set([
+    ...Object.keys(before.switches ?? {}),
+    ...Object.keys(after?.switches ?? {}),
+    ...Object.keys(before.codesHere ?? {}),
+    ...Object.keys(after?.codesHere ?? {}),
+  ]);
+  return [...handles].flatMap(handle => [
+    ...(accountSwitchOf(before, handle) !== 'auto' &&
+    accountSwitchOf(after, handle) === 'auto' &&
+    !upgrading.includes(handle)
+      ? [`lets ferrets use ${handle} with no ask`]
+      : []),
+    ...(!accountCodesHereOf(before, handle) && accountCodesHereOf(after, handle)
+      ? [`lets ferrets finish a sign-in to ${handle} with codes made here`]
+      : []),
+  ]);
 }

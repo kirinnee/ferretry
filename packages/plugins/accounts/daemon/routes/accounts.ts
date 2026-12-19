@@ -78,6 +78,7 @@ import {
   AccountDefaultNotUsable,
   type AccountDefaults,
   AccountDefaultsFileBroken,
+  AccountCodesHereRefused,
   AccountSwitchUnknown,
 } from '../lib/account-defaults.ts';
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
@@ -355,6 +356,9 @@ function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}`
 /** Turning ONE account to Use automatically is the same lasting act (one gate, never a second): its proof is bound to that account. */
 const accountSwitchSubject = (account: AccountId): `ad_${string}` => subjectOf(['switch', account, 'auto']);
 
+/** Turning on "codes made here" is its own lasting choice: its proof is bound to that account and to the pin, so the switch's proof never covers it. */
+const accountCodesHereSubject = (account: AccountId): `ad_${string}` => subjectOf(['switch', account, 'codes']);
+
 function subjectOf(parts: readonly unknown[]): `ad_${string}` {
   return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
 }
@@ -597,20 +601,32 @@ export function accountRoutes(deps: AccountRoutesDeps) {
         : ((async (call: Call) => {
             if (isFerretCall(call)) throw new ApiError(403, ACCOUNT_SWITCH_OWNER_ONLY, OWNER_ONLY_CODE);
             const id = pathAccountId(call);
-            const { switch: value } = await parseBody(call.request, PutAccountSwitchRequestSchema);
-            const now = await defaults.switches();
-            // Already in effect (an account the owner marked "always use" before the switch existed): nothing changes, so no passkey.
-            if (value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
-            const refused =
-              value === 'auto'
-                ? (widenRefusal(call.governance) ??
-                  proofRefusal(call, accountSwitchSubject(id), 'using an account automatically'))
-                : undefined;
-            if (refused !== undefined) return refused;
+            const { switch: value, codesHere } = await parseBody(call.request, PutAccountSwitchRequestSchema);
+            let view = await defaults.switches();
             try {
-              return jsonResponse((await defaults.setSwitch(id, value)) satisfies AccountSwitchesView);
+              // Already in effect (an account the owner marked "always use" before the switch existed): nothing changes, so no passkey.
+              if (value !== undefined && value !== view.switches[id]) {
+                const refused =
+                  value === 'auto'
+                    ? (widenRefusal(call.governance) ??
+                      proofRefusal(call, accountSwitchSubject(id), 'using an account automatically'))
+                    : undefined;
+                if (refused !== undefined) return refused;
+                view = await defaults.setSwitch(id, value);
+              }
+              // The pin comes AFTER the switch, so one request can turn both on; each loosening claims its own passkey.
+              if (codesHere !== undefined && codesHere !== view.codesHere[id]) {
+                const refused = codesHere
+                  ? (widenRefusal(call.governance) ??
+                    proofRefusal(call, accountCodesHereSubject(id), 'making codes here for an account'))
+                  : undefined;
+                if (refused !== undefined) return refused;
+                view = await defaults.setCodesHere(id, codesHere);
+              }
+              return jsonResponse(view satisfies AccountSwitchesView);
             } catch (error) {
               if (error instanceof AccountSwitchUnknown) throw new ApiError(404, error.message, 'unknown_login');
+              if (error instanceof AccountCodesHereRefused) throw new ApiError(409, error.message, error.why);
               if (error instanceof AccountDefaultsFileBroken)
                 throw new ApiError(409, error.message, 'defaults_file_invalid');
               if (error instanceof AccountDefaultsNotWritten)

@@ -5,16 +5,19 @@ import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/te
 import { ferret, testHost } from '@ferretry/kernel/testing';
 import should from 'should';
 import {
+  accountCodesHereOf,
   accountsToUpgrade,
   accountSwitchDifferences,
   accountSwitchOf,
   announceUpgradedSwitches,
   repointAccountSwitches,
   upgradedSwitches,
+  withAccountCodesHere,
   withAccountSwitch,
 } from '../../../contract/account-switch.ts';
-import { withAccountDefault } from '../../../contract/routes/index.ts';
+import { codesAreMadeHere, TotpParametersSchema, withAccountDefault } from '../../../contract/routes/index.ts';
 import accounts from '../../../daemon/index.ts';
+import manifest from '../../../manifest.ts';
 
 /**
  * THE ACCOUNT SWITCH (W1-10, owner ruling 17 Dec): Use automatically / Ask first / Never per account. Pure rules first
@@ -135,6 +138,60 @@ describe('the account switch rules', () => {
   });
 });
 
+describe('the "codes made here" pin', () => {
+  it('should read as on only beside Use automatically, so a pin left in the file never outlives its switch', () => {
+    const on = withAccountCodesHere(withAccountSwitch({}, 'GITHUB', 'auto'), 'GITHUB', true);
+    should(accountCodesHereOf(on, 'GITHUB')).be.true();
+    should(accountCodesHereOf({ codesHere: { GITHUB: true } }, 'GITHUB')).be.false();
+    should(accountCodesHereOf({ switches: { GITHUB: 'never' }, codesHere: { GITHUB: true } }, 'GITHUB')).be.false();
+    should(accountCodesHereOf(undefined, 'GITHUB')).be.false();
+  });
+
+  it('should drop the pin when the switch is turned down, and leave no empty map behind', () => {
+    const on = withAccountCodesHere(withAccountSwitch({}, 'GITHUB', 'auto'), 'GITHUB', true);
+    should(withAccountSwitch(on, 'GITHUB', 'ask-first').codesHere).be.undefined();
+    should(withAccountCodesHere(on, 'GITHUB', false).codesHere).be.undefined();
+    should(withAccountSwitch(on, 'GITHUB', 'auto').codesHere).eql({ GITHUB: true });
+  });
+
+  it('should count turning the pin on as a loosening, and nothing that narrows or leaves it as it was', () => {
+    const auto = { switches: { GITHUB: 'auto' } } as const;
+    const on = { ...auto, codesHere: { GITHUB: true } } as const;
+    should(accountSwitchDifferences(auto, on)).eql(['lets ferrets finish a sign-in to GITHUB with codes made here']);
+    should(accountSwitchDifferences(on, on)).eql([]);
+    should(accountSwitchDifferences(on, auto)).eql([]);
+    // A pin written by hand beside a switch that is not auto reads as off, so it loosens nothing.
+    should(accountSwitchDifferences({}, { codesHere: { GITHUB: true } })).eql([]);
+    // Both at once are two loosenings, each named.
+    should(accountSwitchDifferences({}, on)).have.length(2);
+  });
+
+  it('should never hand the pin to another handle: a rename or a merge drops it, and a defaults edit keeps it', () => {
+    const file = { switches: { A: 'auto', B: 'auto' }, codesHere: { A: true, B: true } } as const;
+    should(repointAccountSwitches(file, [{ kind: 'rename', from: 'A', to: 'A2' }]).codesHere).eql({ B: true });
+    should(repointAccountSwitches(file, [{ kind: 'merge', keep: 'A', from: 'B' }]).codesHere).be.undefined();
+    should(repointAccountSwitches(file, [{ kind: 'remove', handle: 'B' }]).codesHere).eql({ A: true });
+    should(withAccountDefault(file, { scope: 'sites', key: 'github.com' }, 'A').codesHere).eql({ A: true, B: true });
+  });
+
+  it('should say the one-factor warning exactly when the machine holds the password AND a code seed', () => {
+    const key = (automatic: boolean) =>
+      ({
+        id: 'tf_0123456789ab',
+        kind: 'totp',
+        label: 'Authenticator app',
+        addedAt: '2026-01-01T00:00:00.000Z',
+        addedBy: 'owner',
+        automatic,
+        ...(automatic ? { params: TotpParametersSchema.parse({}) } : {}),
+      }) as const;
+    should(codesAreMadeHere({ fields: { password: true }, factors: [key(true)] })).be.true();
+    should(codesAreMadeHere({ fields: { password: true }, factors: [key(false)] })).be.false();
+    should(codesAreMadeHere({ fields: { password: false }, factors: [key(true)] })).be.false();
+    should(codesAreMadeHere({ fields: { password: true }, factors: [] })).be.false();
+  });
+});
+
 describe('the account switch routes', () => {
   /** `passkey`: whether the owner in this call holds a passkey. The judge applies only a passkey-backed write, as Gate's rule does. */
   const world = async () => {
@@ -166,9 +223,36 @@ describe('the account switch routes', () => {
     }
     const read = async () =>
       (await h.request('GET', '/v1/accounts/switches')).json<{ switches: Record<string, string> }>().switches;
+    const readCodes = async () =>
+      (await h.request('GET', '/v1/accounts/switches')).json<{ codesHere: Record<string, boolean> }>().codesHere;
+    const putCodes = async (id: string, on: boolean) =>
+      await h.request('PUT', `/v1/accounts/${id}/switch`, { body: { codesHere: on } });
+    /** Gives GITHUB a code seed the way the index holds one (the sealed value itself is not needed to read the pin). */
+    const keepSeed = (id: string) => {
+      const files = h.state('accounts');
+      const def = manifest.data.state.find(each => each.name === 'accounts');
+      if (def === undefined) throw new Error('Accounts declares no index');
+      const index = JSON.parse(files.raw(def) ?? '{}') as {
+        accounts: Record<string, { key: string; factors?: unknown[] }>;
+      };
+      const account = index.accounts[id];
+      if (account === undefined) throw new Error(`no account ${id}`);
+      account.factors = [
+        {
+          id: 'tf_0123456789ab',
+          kind: 'totp',
+          label: 'Authenticator app',
+          seal: `${account.key}_TOTP_00000000`,
+          params: TotpParametersSchema.parse({}),
+          addedAt: '2026-01-01T00:00:00.000Z',
+          addedBy: 'owner',
+        },
+      ];
+      files.plant(def, JSON.stringify(index));
+    };
     const put = async (id: string, value: string) =>
       await h.request('PUT', `/v1/accounts/${id}/switch`, { body: { switch: value } });
-    return { h, state, read, put };
+    return { h, state, read, put, readCodes, putCodes, keepSeed };
   };
 
   it('should start every account on Ask first', async () => {
@@ -278,5 +362,60 @@ describe('the account switch routes', () => {
     should((await h.request('POST', '/v1/accounts/GITLAB/rename', { body: { to: 'GITLAB_HOME' } })).status).equal(200);
     should(await read()).eql({ GITHUB_HOME: 'never', GITLAB_HOME: 'ask-first' });
     should((await put('NOPE', 'never')).status).equal(404);
+  });
+
+  it('should start every account with codes not made here', async () => {
+    const { readCodes } = await world();
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+  });
+
+  it('should refuse codes made here for an account with no code seed, and for one that is not on Use automatically', async () => {
+    const { put, putCodes, readCodes, keepSeed } = await world();
+    await put('GITLAB', 'auto');
+    const noSeed = await putCodes('GITLAB', true);
+    should(noSeed.status).equal(409);
+    should(noSeed.json<{ code: string }>().code).equal('no-seed');
+    keepSeed('GITHUB');
+    const notAuto = await putCodes('GITHUB', true);
+    should(notAuto.status).equal(409);
+    should(notAuto.json<{ code: string }>().code).equal('not-automatic');
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+    should((await putCodes('NOPE', true)).status).equal(404);
+  });
+
+  it('should turn codes made here on only with the owner’s passkey, in its own proof, and off without one', async () => {
+    const { put, putCodes, readCodes, keepSeed, state } = await world();
+    keepSeed('GITHUB');
+    should((await put('GITHUB', 'auto')).status).equal(200);
+    state.passkey = false;
+    const refused = await putCodes('GITHUB', true);
+    should(refused.status).equal(403);
+    should(refused.json<{ error: string }>().error).containEql('making codes here for an account needs a passkey');
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+    state.passkey = true;
+    const set = await putCodes('GITHUB', true);
+    should(set.status).equal(200);
+    should(set.json<{ codesHere: unknown }>().codesHere).eql({ GITHUB: true, GITLAB: false });
+    // Already on: nothing changes, so nothing is asked. Turning it off never asks.
+    state.passkey = false;
+    should((await putCodes('GITHUB', true)).status).equal(200);
+    should((await putCodes('GITHUB', false)).status).equal(200);
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+  });
+
+  it('should drop codes made here when the account is turned down, and not bring it back with Use automatically', async () => {
+    const { put, putCodes, readCodes, keepSeed } = await world();
+    keepSeed('GITHUB');
+    await put('GITHUB', 'auto');
+    await putCodes('GITHUB', true);
+    should((await put('GITHUB', 'ask-first')).status).equal(200);
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+    await put('GITHUB', 'auto');
+    should(await readCodes()).eql({ GITHUB: false, GITLAB: false });
+  });
+
+  it('should refuse a body that changes nothing', async () => {
+    const { h } = await world();
+    should((await h.request('PUT', '/v1/accounts/GITHUB/switch', { body: {} })).status).equal(400);
   });
 });

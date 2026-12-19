@@ -28,7 +28,7 @@ const issuesOf = (outcome: Extract<ConfigWriteOutcome, { kind: 'refused' }>): re
     message: issue.message,
   }));
 
-const SECTIONS = ['sites', 'projects', 'folders', 'switches'] as const;
+const SECTIONS = ['sites', 'projects', 'folders', 'switches', 'codesHere'] as const;
 
 /**
  * Only the lines `after` changes from `before`, as a patch that merges each section into the file's own mapping
@@ -98,6 +98,9 @@ export class KernelAccountDefaultsWriter implements AccountDefaultsWriter {
                 ...(JSON.stringify(before.switches) === JSON.stringify(after.switches)
                   ? {}
                   : { switches: after.switches }),
+                ...(JSON.stringify(before.codesHere) === JSON.stringify(after.codesHere)
+                  ? {}
+                  : { codesHere: after.codesHere }),
               },
             },
       )

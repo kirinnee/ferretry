@@ -7,6 +7,7 @@
  *   ask-first  the default: three rows, Ask first ticked
  *   auto       Use automatically chosen: it is ticked after the write
  *   refused    a refused write (a cancelled passkey): the old row stays ticked and one fixed sentence says so
+ *   codes      the account keeps a code seed: the red one-factor line shows, and the "codes made here" pin is ticked beside Use automatically
  *
  * Set `FY_ACCOUNT_SWITCH_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<state>.png` (they are not committed).
  */
@@ -85,7 +86,7 @@ for (const look of LOOKS)
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
       describe(`the account switch: ${look.name} ${viewport.name} ${scheme}`, () => {
-        for (const state of ['ask-first', 'auto', 'refused'] as const)
+        for (const state of ['ask-first', 'auto', 'refused', 'codes'] as const)
           it(state, async () => {
             const context = await browser.newContext({
               viewport: { width: viewport.width, height: viewport.height },
@@ -101,7 +102,9 @@ for (const look of LOOKS)
                 new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
               );
               const page = await context.newPage();
-              await page.goto(`${origin}/?theme=${look.palette}-${scheme}${state === 'refused' ? '&refuse=1' : ''}`);
+              await page.goto(
+                `${origin}/?theme=${look.palette}-${scheme}${state === 'refused' ? '&refuse=1' : ''}${state === 'codes' ? '&seeds=1&start=auto' : ''}`,
+              );
               await page.evaluate(
                 ({ style, highest, tokens }) => {
                   document.documentElement.setAttribute('data-style', style);
@@ -115,8 +118,15 @@ for (const look of LOOKS)
               await page.evaluate(async () => await document.fonts.ready);
               expect(await page.locator('[data-choice]').count()).toBe(3);
               const rowOf = (id: 'auto' | 'ask-first' | 'never') => page.locator(`[data-choice="${id}"]`);
-              expect(await rowOf('ask-first').locator('input').isChecked()).toBe(true);
-              if (state !== 'ask-first') {
+              if (state === 'codes') {
+                expect(await page.locator('[data-accounts-one-factor]').textContent()).toBe(
+                  'Codes are made here: one factor.',
+                );
+                await page.locator('[data-accounts-codes-here-box]').click();
+                await page.waitForTimeout(150);
+                expect(await page.locator('[data-accounts-codes-here-box]').isChecked()).toBe(true);
+              } else expect(await rowOf('ask-first').locator('input').isChecked()).toBe(true);
+              if (state === 'auto' || state === 'refused') {
                 await rowOf(state === 'auto' ? 'auto' : 'never').click();
                 await page.waitForTimeout(150);
               }

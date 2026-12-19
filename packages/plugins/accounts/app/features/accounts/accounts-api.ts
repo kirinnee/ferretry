@@ -228,6 +228,18 @@ export async function putAccountSwitch(
   });
 }
 
+/** Turns "codes made here" on or off for one account (W1-19). On takes the owner's passkey, its own; off never does. */
+export async function putAccountCodesHere(
+  client: AccountsClient,
+  id: AccountId,
+  on: boolean,
+): Promise<AccountSwitchesView> {
+  return await ask(client, 'PUT /v1/accounts/:id/switch', AccountSwitchesViewSchema, {
+    params: { id },
+    body: PutAccountSwitchRequestSchema.parse({ codesHere: on }),
+  });
+}
+
 /** Seals a pasted key in the daemon's memory until a passkey commits it (S89); the value goes in once, never back. */
 export async function stageSeed(
   client: AccountsClient,

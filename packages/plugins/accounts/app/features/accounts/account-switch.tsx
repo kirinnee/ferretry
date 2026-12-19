@@ -8,22 +8,39 @@
  */
 import { ChoiceList } from '@ferretry/app';
 import { type ReactNode, useEffect, useState } from 'react';
+import { ONE_FACTOR_WARNING } from '../../../contract/account-switch.ts';
 import type { AccountId, AccountSwitch } from '../../../contract/wire.ts';
 import {
+  CODES_HERE_NEEDS_AUTO,
+  CODES_HERE_PASSKEY_NOTE,
+  CODES_HERE_TITLE,
+  CODES_HERE_VALUE,
   SWITCH_OPTIONS,
   SWITCH_PASSKEY_NOTE,
   SWITCH_SAVED_NOTE,
   switchFailureWords,
 } from '../../lib/account-switch.ts';
-import { type AccountsClient, putAccountSwitch, readAccountSwitches } from './accounts-api.ts';
+import { type AccountsClient, putAccountCodesHere, putAccountSwitch, readAccountSwitches } from './accounts-api.ts';
 
 export interface AccountSwitchPanelProps {
   readonly account: AccountId;
   readonly client: AccountsClient;
+  /** How many code seeds this account keeps: the "codes made here" pin is offered only beside one. */
+  readonly seeds?: number;
 }
 
-export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps): ReactNode {
+/** The red line on an account card whenever the machine holds both its password and a code seed (W1-19): one factor. */
+export function OneFactorLine(): ReactNode {
+  return (
+    <p className="m-0 text-cell font-medium text-err" data-accounts-one-factor="" role="note">
+      {ONE_FACTOR_WARNING}
+    </p>
+  );
+}
+
+export function AccountSwitchPanel({ account, client, seeds = 0 }: AccountSwitchPanelProps): ReactNode {
   const [current, setCurrent] = useState<AccountSwitch | null>(null);
+  const [codesHere, setCodesHere] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -33,7 +50,9 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
     setLoading(true);
     readAccountSwitches(client)
       .then(view => {
-        if (live) setCurrent(view.switches[account] ?? 'ask-first');
+        if (!live) return;
+        setCurrent(view.switches[account] ?? 'ask-first');
+        setCodesHere(view.codesHere[account] === true);
       })
       .catch((cause: unknown) => {
         if (live) setFailure(switchFailureWords(cause));
@@ -54,6 +73,21 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
     try {
       const view = await putAccountSwitch(client, account, next);
       setCurrent(view.switches[account] ?? next);
+      setCodesHere(view.codesHere[account] === true);
+    } catch (cause) {
+      setFailure(switchFailureWords(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const chooseCodes = async (on: boolean): Promise<void> => {
+    if (saving) return;
+    setSaving(true);
+    setFailure(null);
+    try {
+      const view = await putAccountCodesHere(client, account, on);
+      setCodesHere(view.codesHere[account] === true);
     } catch (cause) {
       setFailure(switchFailureWords(cause));
     } finally {
@@ -83,6 +117,25 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
         state={loading ? 'loading' : 'ready'}
         value={current}
       />
+      {seeds === 0 ? null : (
+        <label className="flex min-h-[44px] items-start gap-2 text-cell text-fg" data-accounts-codes-here="">
+          <input
+            checked={codesHere}
+            className="mt-1"
+            data-accounts-codes-here-box=""
+            disabled={saving || current !== 'auto'}
+            onChange={event => void chooseCodes(event.target.checked)}
+            type="checkbox"
+          />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="font-medium">{CODES_HERE_TITLE}</span>
+            <span className="text-meta text-muted">{CODES_HERE_VALUE}</span>
+            <span className="text-meta text-muted" data-accounts-codes-here-note="">
+              {current === 'auto' ? CODES_HERE_PASSKEY_NOTE : CODES_HERE_NEEDS_AUTO}
+            </span>
+          </span>
+        </label>
+      )}
       <p className="m-0 text-meta text-muted" data-accounts-switch-note="">
         {SWITCH_PASSKEY_NOTE} {SWITCH_SAVED_NOTE}
       </p>

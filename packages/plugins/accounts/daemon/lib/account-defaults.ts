@@ -11,11 +11,13 @@
  * (`ConfigPort.write`), behind the {@link AccountDefaultsWriter} injected here.
  */
 import {
+  accountCodesHereReading,
   accountsToUpgrade,
   accountSwitchesOf,
   announceUpgradedSwitches,
   repointAccountSwitches,
   upgradedSwitches,
+  withAccountCodesHere,
   withAccountSwitch,
 } from '../../contract/account-switch.ts';
 import type { AccountSwitch } from '../../contract/wire.ts';
@@ -64,6 +66,21 @@ export class AccountSwitchUnknown extends Error {
   constructor(readonly account: string) {
     super(`there is no account ${account}`);
     this.name = 'AccountSwitchUnknown';
+  }
+}
+
+/** "Codes made here" was asked for an account that cannot have it: no code seed saved, or Use automatically is not on. */
+export class AccountCodesHereRefused extends Error {
+  constructor(
+    readonly account: string,
+    readonly why: 'no-seed' | 'not-automatic',
+  ) {
+    super(
+      why === 'no-seed'
+        ? `${account} keeps no code seed, so there are no codes to make here; save one first`
+        : `${account} is not on Use automatically; turn that on before codes are made here`,
+    );
+    this.name = 'AccountCodesHereRefused';
   }
 }
 
@@ -142,6 +159,20 @@ export class AccountDefaults {
   }
 
   /**
+   * The owner turns "codes made here" on or off for `account` (W1-19). It exists only beside Use automatically and only
+   * for an account that keeps a code seed; turning it on is the loosening (the ROUTE claims the passkey, Gate's judge holds
+   * the write without it), turning it off never is.
+   */
+  async setCodesHere(account: AccountId, on: boolean): Promise<AccountSwitchesView> {
+    const held = (await this.deps.listing()).accounts.find(each => each.id === account);
+    if (held === undefined) throw new AccountSwitchUnknown(account);
+    if (on && !held.factors.some(key => key.automatic)) throw new AccountCodesHereRefused(account, 'no-seed');
+    if (on && this.switchOf(account) !== 'auto') throw new AccountCodesHereRefused(account, 'not-automatic');
+    await this.deps.writer.amend(file => withAccountCodesHere(file, account, on), 'refuse');
+    return await this.switches();
+  }
+
+  /**
    * THE ONE-TIME UPGRADE (W1-10): an account an old default line names was already passed with the owner's passkey, so it
    * is written an explicit Use automatically, ONCE; after that a default line grants nothing by itself. A file that does
    * not check (or a held edit) leaves the marker unset, so the next boot tries again; nothing else ever re-runs it.
@@ -162,12 +193,10 @@ export class AccountDefaults {
 
   /** Every account's switch in effect (the owner's entry, else Ask first), by handle. */
   async switches(): Promise<AccountSwitchesView> {
-    const listing = await this.deps.listing();
+    const handles = (await this.deps.listing()).accounts.map(each => each.id);
     return {
-      switches: accountSwitchesOf(
-        this.deps.inEffect(),
-        listing.accounts.map(each => each.id),
-      ),
+      switches: accountSwitchesOf(this.deps.inEffect(), handles),
+      codesHere: accountCodesHereReading(this.deps.inEffect(), handles),
     };
   }
 

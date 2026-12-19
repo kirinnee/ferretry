@@ -198,6 +198,14 @@ export const AccountSwitchesSchema = z
   .record(AccountIdSchema, AccountSwitchSchema)
   .refine(map => Object.keys(map).length <= MAX_LOGIN_ENTRIES, `at most ${String(MAX_LOGIN_ENTRIES)} accounts`);
 
+/**
+ * THE "CODES MADE HERE" PIN (W1-19; owner ruling 17 Dec): the accounts whose Use automatically also lets Ferretry type the
+ * codes its saved seeds make, so a sign-in can finish alone. It exists only beside `auto` ({@link accountCodesHereOf}).
+ */
+export const AccountCodesHereSchema = z
+  .record(AccountIdSchema, z.literal(true))
+  .refine(map => Object.keys(map).length <= MAX_LOGIN_ENTRIES, `at most ${String(MAX_LOGIN_ENTRIES)} accounts`);
+
 const DefaultsMapSchema = z
   .record(LoginMatchSchema, AccountIdSchema)
   .refine(map => Object.keys(map).length <= MAX_LOGIN_ENTRIES, `at most ${String(MAX_LOGIN_ENTRIES)} lines`);
@@ -211,6 +219,8 @@ export const AccountsConfigSchema = z.strictObject({
   signInApproval: z.enum(['app', 'passkey', 'off']).optional(),
   /** Each account's ferret switch (W1-10). Setting one to `auto` is a loosening ({@link accountSwitchDifferences}). */
   switches: AccountSwitchesSchema.optional(),
+  /** Each account whose Use automatically also has codes made here (W1-19). Turning one on is a loosening ({@link accountSwitchDifferences}). */
+  codesHere: AccountCodesHereSchema.optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */

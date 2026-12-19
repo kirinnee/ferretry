@@ -1762,6 +1762,20 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
   to `auto` is HELD like any default line. It compares the switch **in effect** before and after for every handle either side names,
   so removing an entry (a ferret's `config_write` with no `switches`) or moving a default line can never reach Use automatically
   unseen: an account that was not `auto` and now reads `auto` is held, whatever way it got there.
+- **Codes made here (W1-19; owner ruling 17 Dec: "two factors become one").** The switch has one pin beside Use automatically: whether
+  Ferretry also types the codes its saved seeds make, so a sign-in can finish alone. Stored as `codesHere: { <ACCOUNT>: true }` in
+  `accounts.yaml`, read through `GET /v1/accounts/switches` (`codesHere`, one boolean per account) and set by `PUT /v1/accounts/:id/switch`
+  with `{ codesHere: true|false }` (a body may carry the switch, the pin or both). It reads as on **only beside `auto`**
+  (`accountCodesHereOf`), so a pin left in the file never outlives its switch; turning the switch down, a rename, a merge or a removal
+  drops it, and Use automatically again does not bring it back. Turning it **on** is a loosening with its OWN passkey: the same
+  `approve-account-default` act, bound to that account and to the pin (`switch`, the handle and `codes`), claimed by the route before
+  it writes and asked of every caller; `accountSwitchDifferences` holds a direct edit of the file the same way. Turning it off never asks,
+  and an account that already reads on changes nothing and asks nothing. The daemon refuses it (409) for an account that keeps no
+  code seed (`no-seed`) or is not on Use automatically (`not-automatic`). Saving a seed itself is unchanged: a fresh passkey each time
+  (`add-2fa-key`). **GAP:** like the switch, the pin is stored and shown only; nothing types a code from it until W1-12a / W1-13.
+  The app draws it as a checkbox under the list (only beside a seed), the 2FA list says "Seed sealed on this machine" on every key
+  whose codes Ferretry makes (up to 8 keys, up to 4 seeds), and the account's page shows the red line **"Codes are made here: one
+  factor."** whenever the machine holds the password AND a code seed (`codesAreMadeHere`), whatever the switch says.
 - **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
 - **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
   it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit

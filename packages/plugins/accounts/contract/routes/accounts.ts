@@ -12,7 +12,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from './account-ids.ts';
-import { AccountSwitchSchema, AccountSwitchesSchema } from '../wire.ts';
+import { AccountCodesHereSchema, AccountSwitchSchema, AccountSwitchesSchema } from '../wire.ts';
 import { AgendaIdSchema, InstantSchema, PASSKEY_CHALLENGE_TTL_SECONDS, SecretStoreHealthSchema } from './foreign.ts';
 import { type IdentityAnswer, IdentityAnswerSchema, IdentityKeySchema } from './identity-links.ts';
 import {
@@ -610,6 +610,13 @@ export const AccountSummarySchema = z.strictObject({
 });
 export type AccountSummary = z.infer<typeof AccountSummarySchema>;
 
+/**
+ * THE ONE-FACTOR TEST (W1-19; owner ruling 17 Dec): whether this machine holds the account's password AND a code seed, so
+ * a sign-in needs nothing else and whoever controls the machine has both factors. The card's red line shows exactly then.
+ */
+export const codesAreMadeHere = (account: Pick<AccountSummary, 'fields' | 'factors'>): boolean =>
+  account.fields.password && account.factors.some(key => key.automatic);
+
 /** A sign-in as the owner reads it. `method.via` is the provider account's handle. */
 export const SignInSummarySchema = z.strictObject({
   id: SignInIdSchema,
@@ -898,6 +905,8 @@ const DefaultsMapSchema = z
 export const AccountDefaultsFileSchema = z.strictObject({
   /** Each account's ferret switch (W1-10): see {@link AccountSwitchesSchema}. Kept through every defaults edit. */
   switches: AccountSwitchesSchema.optional(),
+  /** Each account whose Use automatically also has codes made here (W1-19): see {@link AccountCodesHereSchema}. Kept through every defaults edit. */
+  codesHere: AccountCodesHereSchema.optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */
@@ -997,9 +1006,12 @@ export function withAccountDefault(
   return withSwitchesOf(file, fileOfLines(account === null ? others : [...others, { ...at, account }]));
 }
 
-/** `edited` is a file rebuilt from the lines: it keeps the switches `file` held. */
-const withSwitchesOf = (file: AccountDefaultsFile, edited: AccountDefaultsFile): AccountDefaultsFile =>
-  file.switches === undefined ? edited : { ...edited, switches: file.switches };
+/** `edited` is a file rebuilt from the lines: it keeps the switches and the "codes made here" pins `file` held. */
+const withSwitchesOf = (file: AccountDefaultsFile, edited: AccountDefaultsFile): AccountDefaultsFile => ({
+  ...edited,
+  ...(file.switches === undefined ? {} : { switches: file.switches }),
+  ...(file.codesHere === undefined ? {} : { codesHere: file.codesHere }),
+});
 
 /** What happened to an account that its defaults lines must follow. */
 export type AccountDefaultsRepoint =
@@ -1081,10 +1093,22 @@ export const PutAccountDefaultResultSchema = z.strictObject({ defaults: AccountD
 export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSchema>;
 
 /** `PUT /v1/accounts/:id/switch`: the owner sets what ferrets may do with this account (W1-10). */
-export const PutAccountSwitchRequestSchema = z.strictObject({ switch: AccountSwitchSchema });
+export const PutAccountSwitchRequestSchema = z
+  .strictObject({
+    switch: AccountSwitchSchema.optional(),
+    /** The pin "codes made here" (W1-19): on only beside Use automatically, and turning it on takes the passkey. */
+    codesHere: z.boolean().optional(),
+  })
+  .refine(body => body.switch !== undefined || body.codesHere !== undefined, 'say what to change');
 
-/** What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle. */
-export const AccountSwitchesViewSchema = z.strictObject({ switches: AccountSwitchesSchema });
+/**
+ * What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle, and the
+ * accounts whose Use automatically also has codes made here.
+ */
+export const AccountSwitchesViewSchema = z.strictObject({
+  switches: AccountSwitchesSchema,
+  codesHere: z.record(AccountIdSchema, z.boolean()),
+});
 export type AccountSwitchesView = z.infer<typeof AccountSwitchesViewSchema>;
 
 // ── Which sign-in a card offers first ────────────────────────────────────────────────────────────
