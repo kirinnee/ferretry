@@ -25,6 +25,7 @@ import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
+import { workRoutes } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
@@ -130,6 +131,7 @@ export default implementDaemon(manifest, {
       heldBy: world.heldBy,
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.lanes.projectOf(ferret),
+      mergeGate: async pr => await service.mergeGate(pr),
     };
 
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
@@ -192,6 +194,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
+        ...workRoutes(world.work),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),

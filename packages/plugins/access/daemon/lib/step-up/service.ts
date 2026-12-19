@@ -86,6 +86,12 @@ export interface StepUpServiceDeps {
    * Absent means nobody is asked to unlock on opening and no key is ever due for rotation.
    */
   readonly settings?: () => SecuritySettings;
+  /**
+   * Whether the machine asks THIS device to unlock on opening (owner ruling 2026-12-17: the unlock is a per-device
+   * setting — off for a phone, on for a laptop). Read at every question. Absent asks every device, which is what a
+   * machine without the setting always did; the machine-wide `unlockOnOpen` stays the master switch above it.
+   */
+  readonly unlockOn?: (deviceId: string) => boolean;
   /** Replacing a device's key inside a passkey ceremony. Absent means no rotation is ever asked for. */
   readonly rotation?: DeviceKeyRotationPort;
   /**
@@ -227,8 +233,13 @@ export class StepUpService {
    */
   unlockRequired(subject: StepUpSubject): boolean {
     const settings = this.deps.settings?.();
-    if (settings?.unlockOnOpen !== true) return false;
+    if (settings?.unlockOnOpen !== true || !this.#unlockAsked(subject.deviceId)) return false;
     return this.#unlockedUntil(subject.deviceId, settings) <= this.deps.clock.nowMs();
+  }
+
+  /** Whether the machine asks this device to unlock at all (per-device setting; unset asks). */
+  #unlockAsked(deviceId: string): boolean {
+    return this.deps.unlockOn?.(deviceId) ?? true;
   }
 
   /**
@@ -286,7 +297,9 @@ export class StepUpService {
     if (
       settings !== undefined &&
       !asksStepUpPerAction(settings) &&
-      (!settings.unlockOnOpen || this.#unlockedUntil(subject.deviceId, settings) > now)
+      (!settings.unlockOnOpen ||
+        !this.#unlockAsked(subject.deviceId) ||
+        this.#unlockedUntil(subject.deviceId, settings) > now)
     )
       return true;
     return this.deps.registry.held(subject, now);

@@ -8,7 +8,13 @@ import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { StoredCapabilityGrantsSchema } from '@ferretry/core-gate/contract';
-import { DaemonIdSchema, PairedDeviceIdSchema, PairingDeviceNameSchema } from './pairing.ts';
+import {
+  DaemonIdSchema,
+  DeviceFormSchema,
+  DevicePlatformSchema,
+  PairedDeviceIdSchema,
+  PairingDeviceNameSchema,
+} from './pairing.ts';
 import { AppOriginSchema } from './step-up.ts';
 import { BrowserPushSubscriptionSchema, PushDeviceViewSchema, RegisterPushDeviceRequestSchema } from './push.ts';
 
@@ -25,13 +31,17 @@ export const DeviceRecordSchema = z.strictObject({
   id: PairedDeviceIdSchema,
   daemonId: DaemonIdSchema,
   name: PairingDeviceNameSchema,
-  platform: z.literal('browser'),
+  platform: DevicePlatformSchema,
   createdAt: InstantSchema,
   lastSeenAt: InstantSchema,
   pairedOver: z.enum(['direct', 'relay']).optional(),
   /** The device's non-extractable signing key, public half (SPKI, base64url). Never on the wire. */
   publicKey: Base64Url.min(1).max(512),
   grants: StoredCapabilityGrantsSchema,
+  /** What the minter said this device is. Absent on a record from before it was kept: read as `laptop`. */
+  form: DeviceFormSchema.optional(),
+  /** Whether the machine asks this device to unlock with a passkey (owner ruling 2026-12-17). ABSENT READS AS ON: the safe reading of an older record. */
+  unlock: z.boolean().optional(),
   /** When `publicKey` last replaced an earlier one. Absent until a first rotation. */
   keyRotatedAt: InstantSchema.optional(),
 });

@@ -1115,6 +1115,11 @@ export class FakeFerrets implements FerretsApi {
   async managedWorktrees(): Promise<readonly ManagedWorktreeSummary[]> {
     return this.#worktrees;
   }
+  /** TEST ONLY: every `relocateWorktrees(from, to)` asked, in order. */
+  readonly relocations: { readonly from: string; readonly to: string }[] = [];
+  async relocateWorktrees(from: string, to: string): Promise<void> {
+    this.relocations.push({ from, to });
+  }
   readonly #prompts = new Map<FerretId, FerretPrompt>();
   /** TEST ONLY: what a ferret's pane is asking, as the real service serves it (already masked). */
   setPrompt(ferret: FerretId, prompt: FerretPrompt): void {
