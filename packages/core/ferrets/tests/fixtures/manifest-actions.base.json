@@ -1016,6 +1016,14 @@
           "help": "park until this teammate sends a reply"
         },
         {
+          "flag": "--for <duration>",
+          "help": "working: honest long work (45m, 2h; at most 4h) — it does not park you, and the Warden will not nudge you until then"
+        },
+        {
+          "flag": "--why <text>",
+          "help": "working: a short reason for the long work, shown on your summary"
+        },
+        {
           "flag": "--json",
           "help": "print the resulting session as JSON"
         }
