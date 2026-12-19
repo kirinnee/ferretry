@@ -1,5 +1,4 @@
-import type { TailFeed } from '@ferretry/core-ferrets/contract';
-import type { Clock, SocketDownstream, SocketEnded, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
+import type { SocketEnded, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   PAUSE_STYLES,
@@ -8,8 +7,6 @@ import {
   STREAM_CLOSES,
   STREAM_MAX_MS,
   StreamProtocolError,
-  type ReplySpeakerApi,
-  type SpeakerEmbedder,
   type StreamSnapshot,
   type StreamStart,
   StreamStartSchema,
@@ -22,73 +19,33 @@ import {
   backlogLimitBytesOf,
   uplinkUnitBytesOf,
   WORDS_MAX_CHARS,
-  type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
   decodeSpeakerFrame,
   decodeUplinkUnit,
 } from '../../../contract/index.ts';
-import { Announcer, type AnnouncedPart } from './announce.ts';
-import { type KeywordPort, type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
+import { Announcer } from './announce.ts';
+import { type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
 import { onClaimFrame } from './claim.ts';
-import { Deliverer, type SendMessage, type TurnMarks } from './deliver.ts';
+import { Deliverer, type TurnMarks } from './deliver.ts';
 import { decodeWithin } from './decode-within.ts';
 import { dictationDone, isDictation } from './dictate.ts';
-import { applyGlossary } from './glossary.ts';
-import { type KeptEntry, KeptOffer } from './kept.ts';
+import { Corrector } from './correct.ts';
+import { KeptOffer } from './kept.ts';
 import { logStreamEnd } from './end-log.ts';
 import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SpeakerGate } from './speaker-gate.ts';
 import { HeldWords, TURN_MAX_SAMPLES, startsAfter } from './turn-end.ts';
 import { startTailSpeak } from './tail-speak.ts';
-import type { CodecPort, StreamCodec } from './opus.ts';
+import type { StreamCodec } from './opus.ts';
+import type { StreamParts } from './parts.ts';
 import { CaptureClock, saidOverReply } from './capture.ts';
 import { LEAD_IN, SampleBuffer, SECOND } from './samples.ts';
 import { Uplink } from './uplink.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
 
-/** What the stream needs from the rest of the daemon. Everything outside the audio is a port, so each is faked in tests. */
-export interface StreamParts {
-  /** The sound codec of a stream (Opus, in the voice host): opened at the start record, closed when the stream ends. */
-  readonly codecs: CodecPort;
-  /** The engine's PUBLIC API only: it loads on first use and unloads itself when idle. */
-  readonly engine: Pick<VoiceEngineApi, 'openTurn' | 'detectSpeech'>;
-  readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
-  readonly downstream: SocketDownstream;
-  /** Names this stream inside every send id (`<streamId>:<turn>`). */
-  readonly streamId: string;
-  /** 16 lowercase hex characters, unguessable. */
-  readonly nonce: () => string;
-  /** `undefined` when Conversation is not loaded: a chat stream is then refused. */
-  readonly send: SendMessage | undefined;
-  /** Live `fleet.use`: checked at start, each grant generation, each tick and before every send. */
-  readonly mayChat: () => boolean;
-  /** The ferret a name or an id means (the same rule a typed send's path uses); `undefined` when none or several do. */
-  readonly resolveFerret: (reference: string) => Promise<string | undefined>;
-  /** Writes the audit record a typed send leaves, once per message handed over. */
-  readonly recordSent: (ferretId: string) => void;
-  /** This device's kept words (V-5): keep a cancelled turn's, and read what is kept for a ferret. Without it (a suite) nothing is kept. */
-  readonly kept?: {
-    readonly keep: (ferretId: string, kept: Pick<KeptEntry, 'streamId' | 'turn' | 'words' | 'session'>) => boolean;
-    readonly peek: (ferretId: string) => KeptEntry | undefined;
-  };
-  /** Takes the one voice chat a ferret may have; `undefined` when another stream holds it. Returns the release. */
-  readonly claimFerret: (ferretId: string) => (() => void) | undefined;
-  /** Which session each ferret was last told voice mode is on in. Without it (a suite) a reconnect carries the marker again. */
-  readonly announced?: AnnouncedPart;
-  /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it. */
-  readonly reply?: ReplySpeakerApi | undefined;
-  /** The ferrets' Tail records (V-3): a machine-voice chat stream speaks its ferret's lines from them; `undefined` until Ferrets provides the feed. */
-  readonly tail?: TailFeed | undefined;
-  /** The machine's speaker embedder (speaker lock); absent in a suite and on a machine without one. */
-  readonly speaker?: SpeakerEmbedder;
-  /** Opens this stream's keyword spotter (`undefined`: off, or this machine has none). Absent in a suite. */
-  readonly spotter?: () => Promise<KeywordPort | undefined>;
-  /** Called once when the stream is over, whatever ended it. */
-  readonly onEnd: () => void;
-  readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
-}
+export type { StreamParts } from './parts.ts';
 
 /** Audio the engine may owe a stream before it must say "too busy" (design §3.1). */
 const BEHIND = 2 * SECOND;
@@ -132,6 +89,7 @@ export class VoiceStream implements SocketHandler {
   private readonly replyOut: ReplyOut;
   private readonly announcer: Announcer;
   private readonly speaker: SpeakerGate;
+  private readonly fixer = new Corrector({ parts: () => this.parts, ferretId: () => this.ferretId });
 
   private start: StreamStart | undefined;
   private releaseFerret: (() => void) | undefined;
@@ -489,7 +447,7 @@ export class VoiceStream implements SocketHandler {
     this.speaker.heard(heard, stream.decoded);
     this.pushedTo = upTo;
     if (this.phase === 'hearing' && heard !== undefined)
-      this.setWords(this.keywords?.withKeyword(heard) ?? heard, false);
+      this.setWords(this.fixer.fix(this.keywords?.withKeyword(heard) ?? heard), false);
   }
 
   /** This turn's stream, opened at the first audio (it may wait for another chat's turn to end: the engine holds one at a time). */
@@ -538,13 +496,13 @@ export class VoiceStream implements SocketHandler {
     if (this.ended) return;
     // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
     const mine = this.speaker.mine(heard).trim();
-    const text = applyGlossary(this.keywords?.withKeyword(mine, true) ?? mine).slice(0, WORDS_MAX_CHARS);
+    const text = this.fixer.final(this.keywords?.withKeyword(mine, true) ?? mine, turn).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Over the reply, "mm-hm", a bare "Stop." (the cut itself) and the reply's own words coming back are no message; once it is over, sent.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
     const drop = this.replyOut.dropOver(
       { text, purpose: this.start?.purpose, over: this.overReply, onset, turn },
-      applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
+      this.fixer.fix(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
     if (drop === 'stop_word') this.deliverer.bareStopped(turn, this.speaker.callersStop() && !this.replyOut.sameStop);
@@ -662,7 +620,8 @@ export class VoiceStream implements SocketHandler {
   }
 
   private setWords(text: string, final: boolean): void {
-    this.words = newWords(this.words, this.turn, applyGlossary(text), final);
+    // Final and held words are already repaired; display exactly what is sent.
+    this.words = newWords(this.words, this.turn, text, final);
   }
 
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */
