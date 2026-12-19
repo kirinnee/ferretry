@@ -1,6 +1,7 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
 import type { SurfaceOwnership } from '@ferretry/app';
+import { TERMINAL_ENDED_CLOSE_CODE } from '../../../contract/index.ts';
 import {
   describeCoControl,
   shouldReopenTerminalStream,
@@ -27,6 +28,12 @@ describe('shouldReopenTerminalStream', () => {
     // Assert
     should(shouldReopenTerminalStream(1008)).be.false();
     should(shouldReopenTerminalStream(1009)).be.false();
+  });
+
+  test('should not reopen a terminal whose shell is gone', () => {
+    // The daemon's own "ended" code: there is nothing left to reconnect to.
+    // Assert
+    should(shouldReopenTerminalStream(TERMINAL_ENDED_CLOSE_CODE)).be.false();
   });
 
   test('should reopen after a transport failure neither side chose', () => {

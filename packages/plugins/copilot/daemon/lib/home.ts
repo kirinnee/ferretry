@@ -2,6 +2,7 @@ import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/ke
 import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { isolatedEnvironment } from './environment.ts';
+import { COPILOT_PROTOCOL } from './acp.ts';
 
 export const COPILOT_FACTS = {
   displayName: 'GitHub Copilot',
@@ -10,6 +11,7 @@ export const COPILOT_FACTS = {
   mcp: { format: 'json' as const, file: 'mcp-config.json' },
   transcriptFormat: 'copilot-events',
   catalogHalf: 'copilot',
+  protocol: COPILOT_PROTOCOL,
 };
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

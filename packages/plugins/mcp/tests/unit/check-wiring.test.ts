@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 /**
  * A check through MCP's REAL daemon half, with the production spawn guard (`restrictSpawn`) around its own spawn port,
  * the Vault's contract fake and fake servers only (in memory, no network, no process). A signed-in server is reached with
@@ -186,7 +187,7 @@ async function world(options: {
     // What the kernel's redaction masks: the sign-in's token, as the real Vault's redaction knows every value it holds.
     secrets: [FAKE_TOKEN],
     plugins: [guarded],
-    fakes: { ferrets, vault: fakeVault, sealed: new FakeSealedDocuments() },
+    fakes: { asks: new StubAsksV2(), ferrets, vault: fakeVault, sealed: new FakeSealedDocuments() },
     uses: { runtimes },
     config: options.config,
     fetch: async (url, init) => {

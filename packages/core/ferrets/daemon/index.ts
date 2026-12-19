@@ -41,6 +41,7 @@ import {
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
+  MachineCredentials,
   type LoginKind,
   LaunchParts,
   OPENING_ATTACHMENTS_KEY,
@@ -751,6 +752,19 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         };
       }
     },
+    machineCredential: async harness => {
+      const unavailable = {
+        kind: 'unavailable' as const,
+        sentence: `the machine sign-in for ${harness} could not be checked, so the ferret was not started`,
+      };
+      const source = hooks.provider(MachineCredentials, harness);
+      if (source === 'unavailable') return unavailable;
+      try {
+        return await source.credential();
+      } catch {
+        return unavailable;
+      }
+    },
     openingAttachments: () => {
       const found = hooks.provider(OpeningAttachments, OPENING_ATTACHMENTS_KEY);
       return found === 'unavailable' ? undefined : found;
@@ -800,12 +814,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
-    // A stopped ferret holds no declared wait; the credit it banked stays.
+    // A stopped ferret holds no declared wait and no declared long work; the credit it banked stays.
     endWait: async ferret => {
-      if (registry.waitingOf(ferret) === undefined) return;
-      const { waiting: _ended, ...kept } = await parkedFile(ferret);
+      if (registry.waitingOf(ferret) === undefined && registry.workingOf(ferret) === undefined) return;
+      const { waiting: _ended, working: _over, ...kept } = await parkedFile(ferret);
       await kernel.state.write(FerretWaitFiles, kept, ferret);
       registry.putWaiting(ferret, undefined);
+      registry.putWorking(ferret, undefined);
     },
     history: appendHistory,
     limits: () => kernel.config.file(LimitsConfigFile),
@@ -832,6 +847,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // The registry the worktrees module keeps (built below); read only, through its own lifecycle chain.
     managedWorktrees: async () => await lateOf(late.worktrees, 'worktrees').service.records(),
+    relocateWorktrees: async (from, to) => await lateOf(late.worktrees, 'worktrees').service.relocate(from, to),
     // Bound below, once the moves are built (the moves resume through this very service).
     move: async (ferret, runtime, options) =>
       await lateOf(late.moves, 'moves').move.move(ferret, {
@@ -839,6 +855,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.model === undefined ? {} : { model: options.model }),
         allowContextDowngrade: options.allowContextDowngrade ?? false,
         forceInflight: options.forceInflight ?? false,
+        ...(options.expectedAgent === undefined ? {} : { expectedAgent: options.expectedAgent }),
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),
