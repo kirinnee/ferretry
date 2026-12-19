@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import type { FerretId, StateFileDef } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import { type AccountId, type AccountKey, AccountKeySchema } from '../contract/routes/index.ts';
+import { type AccountId, type AccountKey, AccountKeySchema, recipeBinding } from '../contract/routes/index.ts';
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../contract/sign-in-tool.ts';
 import type manifest from '../manifest.ts';
 import { FilePasteRuleStore, FileSignInRuleStore, kernelStateDocument } from './adapters/index.ts';
@@ -292,14 +292,23 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     // The machine's own window in the profile (W1-14): Browsers opens it, runs the sign-in there and closes it.
     machine: async ask => {
       const browser = ctx.uses.browsers.current()?.signIn;
-      return browser === undefined
-        ? { status: 'stopped', why: 'Browsers is not available, so the machine cannot open a window to sign in.' }
-        : await browser.run({
-            ferret: ask.ferret as FerretId,
-            profile: ask.profile,
-            host: ask.host,
-            cleared: { signIn: ask.chain.target, nodes: ask.chain.nodes.map(node => node.signIn) },
-          });
+      if (browser === undefined)
+        return { status: 'stopped', why: 'Browsers is not available, so the machine cannot open a window to sign in.' };
+      // Each cleared node's recipe is bound to exact hosts (W1-15); one that needs approval is bound to none, so it runs nothing.
+      const listed = (await accounts.list()).signIns;
+      const hosts = Object.fromEntries(
+        ask.chain.nodes.map(({ signIn }) => {
+          const found = listed.find(each => each.id === signIn);
+          const binding = found === undefined ? undefined : recipeBinding(found);
+          return [signIn, binding?.kind === 'bound' ? binding.hosts : []];
+        }),
+      );
+      return await browser.run({
+        ferret: ask.ferret as FerretId,
+        profile: ask.profile,
+        host: ask.host,
+        cleared: { signIn: ask.chain.target, nodes: ask.chain.nodes.map(node => node.signIn), hosts },
+      });
     },
   });
   const half = halfB({

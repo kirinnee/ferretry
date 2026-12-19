@@ -312,6 +312,13 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
       {
         signIn: { type: 'string', description: 'Its id from account_hint, like si_3f2a….' },
         recipe: { type: 'string', maxLength: LOGIN_RECIPE_MAX_LENGTH, description: 'The whole new recipe.' },
+        hosts: {
+          type: 'array',
+          maxItems: 8,
+          items: { type: 'string', maxLength: 300 },
+          description:
+            'The exact origins (scheme, host, port, like https://accounts.google.com) the recipe may run on. A host the recipe is not bound to yet waits for the owner; it is never applied at once.',
+        },
         preapprove: { type: 'boolean', description: 'Also suggest a standing rule.' },
         identity: {
           type: 'string',

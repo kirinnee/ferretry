@@ -51,6 +51,7 @@ import {
   LoginRecipeProposeRequestSchema,
   LoginRecipeSchema,
   observedWords,
+  RecipeHostsSchema,
   RECIPE_FENCE_CLOSE,
   RECIPE_FENCE_OPEN,
   recipeReferences,
@@ -407,6 +408,8 @@ const SignInRecordSchema = z.strictObject({
   recipeVersion: z.number().int().min(1).optional(),
   recipeBy: z.literal('ferret').optional(),
   autoApplyRecipe: z.literal(true).optional(),
+  /** The exact origins the recipe's steps may run on, as the owner approved them. Absent: read off the place (recipe-hosts.ts). */
+  recipeHosts: RecipeHostsSchema.optional(),
   /** What the daemon saw while typing this sign-in. Written only by the input service. */
   observed: z.array(LoginObservedSchema).max(LOGIN_OBSERVED_MAX).optional(),
   proposals: z.array(LoginRecipeProposalSchema).max(LOGIN_RECIPE_PROPOSALS_MAX).optional(),
@@ -621,6 +624,10 @@ export const SignInSummarySchema = z.strictObject({
   recipeVersion: z.number().int().min(1).optional(),
   recipeBy: LoginRecipeAuthorSchema.optional(),
   autoApplyRecipe: z.boolean().optional(),
+  /** The exact origins the recipe may run on: approved, or read off the place of a recipe that predates them. */
+  recipeHosts: RecipeHostsSchema.optional(),
+  /** No hosts can be told for this recipe: its steps stop until the owner binds it to hosts. Never widened to fit. */
+  recipeNeedsApproval: z.literal(true).optional(),
   observed: z.array(LoginObservedSchema).max(LOGIN_OBSERVED_MAX).readonly().optional(),
   proposals: z.array(LoginRecipeProposalSchema).max(LOGIN_RECIPE_PROPOSALS_MAX).readonly().optional(),
   createdAt: InstantSchema,
@@ -668,6 +675,8 @@ export const AddSignInRequestSchema = z.strictObject({
   method: LoginMethodChangeSchema.optional(),
   recipe: LoginRecipeSchema.optional(),
   autoApplyRecipe: z.boolean().optional(),
+  /** The hosts the recipe is bound to; left out, the place's own. The owner's own write is their approval. */
+  recipeHosts: RecipeHostsSchema.optional(),
 });
 export type AddSignInRequest = z.infer<typeof AddSignInRequestSchema>;
 
@@ -677,6 +686,8 @@ export const PutSignInRequestSchema = z.strictObject({
   method: LoginMethodChangeSchema.optional(),
   recipe: LoginRecipeSchema.nullable().optional(),
   autoApplyRecipe: z.boolean().optional(),
+  /** Binds the recipe to exactly these hosts. The owner's own write is their approval. */
+  recipeHosts: RecipeHostsSchema.optional(),
 });
 export type PutSignInRequest = z.infer<typeof PutSignInRequestSchema>;
 
@@ -1449,6 +1460,8 @@ export const AccountProposeCallSchema = z
     signIn: SignInIdSchema,
     /** The recipe to suggest. Optional only when the call suggests a standing rule instead (`preapprove`). */
     recipe: LoginRecipeSchema.optional(),
+    /** The exact origins the recipe would be bound to. Held for the owner like the recipe: a host not bound now is never auto-applied. */
+    hosts: RecipeHostsSchema.optional(),
     /**
      * Also suggest a STANDING RULE for this sign-in (sign-in-rules.ts): the daemon raises a card whose only action
      * opens the owner's create sheet with nothing ticked. It creates, stages and widens nothing by itself.

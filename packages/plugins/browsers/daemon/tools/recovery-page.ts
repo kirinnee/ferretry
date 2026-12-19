@@ -10,6 +10,8 @@ export interface RecoverySnapshot {
   readonly facts: BrowserLoginFacts;
   readonly document: string;
   readonly names: readonly string[];
+  /** The page's top-level origin as the browser said it in the same read (W1-15); absent when it could not say. */
+  readonly top?: string;
 }
 export interface RecoveryControl {
   readonly lifetime: PageLifetime | undefined;
@@ -53,11 +55,13 @@ export class RecoveryPage {
     const answer = await this.act(pageTarget(this.ask.page), 'read', async () => {
       let document: string | undefined;
       let facts: BrowserLoginFacts | undefined;
+      let top: string | undefined;
       await this.browser.actOnPage(this.ask.sessionId, this.ask.page, { action: 'read' }, async page => {
         const after = await this.guard(page);
         document = await page.document();
         if (document === undefined) throw new Error('Sign-in recovery cannot verify the live document.');
         facts = await page.login?.(names);
+        top = await page.origin?.();
         return async now => {
           await after?.(now);
           await this.live();
@@ -65,7 +69,8 @@ export class RecoveryPage {
             throw new Error('Sign-in recovery document changed during its read.');
         };
       });
-      if (facts !== undefined && document !== undefined) snapshot = { facts, document, names };
+      if (facts !== undefined && document !== undefined)
+        snapshot = { facts, document, names, ...(top === undefined ? {} : { top }) };
       return { kind: 'content' };
     });
     acted(answer);

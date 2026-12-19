@@ -1024,18 +1024,18 @@ All under the `secrets` capability (`use` to read, `configure` to change); every
 `secrets.changed` record, by handle or sign-in id only. **Every write is the owner's**: a ferret is refused before
 its body is read, exactly as for the vault (honest-client until a ferret has its own credential).
 
-| Route                                                     | Does                                                                   |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so     |
-| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to       |
-| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password     |
-| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                 |
-| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it) |
-| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe? }`          |
-| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                           |
-| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`   |
-| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                    |
-| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                    |
+| Route                                                     | Does                                                                        |
+| --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so          |
+| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to            |
+| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password          |
+| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                      |
+| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it)      |
+| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe?, recipeHosts? }` |
+| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
+| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
+| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
+| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
 

@@ -382,7 +382,9 @@ the site signed in. Anything it cannot do is `stopped` at `run`; a tool (`sudo`)
 > `account_propose` is not declared by the Accounts plugin, so a ferret cannot call it today; the owner makes standing
 > rules from the app or `fy`. This section is the design it will be built to.
 
-`account_propose` takes `preapprove: true` (and `recipe` is then optional) to ask the owner to consider a
+`account_propose` takes `hosts` (exact origins like `https://accounts.google.com`) to bind the recipe to the hosts its steps may
+run on; a host the recipe is not bound to is held for the owner even where the sign-in applies recipes at once
+([recipe hosts](input-requests.md#login-recipes-how-it-signs-in-and-what-the-daemon-saw)). It also takes `preapprove: true` (and `recipe` is then optional) to ask the owner to consider a
 [standing sign-in rule](secrets.md#standing-sign-in-rules) for one sign-in. It is a **suggestion and nothing more**:
 
 - **It holds no rule, stage or proof.** The suggestion is a line in the daemon's memory and an input on the owner's

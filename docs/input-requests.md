@@ -782,6 +782,20 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   `recipeVersion`; the same text written again, or clearing no recipe, does not. The counter is kept while there is
   no recipe (nothing shows it then), so a recipe set after a clear never reuses a version: (sign-in, version) names
   one text, ever.
+- **A recipe is bound to its exact hosts** (W1-15). Every sign-in keeps `recipeHosts`: the exact origins (scheme, host,
+  port; no path, wildcard or parent domain) its recipe's steps may run on, pinned when the sign-in is saved
+  (`contract/routes/recipe-hosts.ts`). The machine's own window (W1-14) runs a step only where the page's top-level
+  origin AND the document the step acts in are each one of the hosts of the sign-in the step is for (a raise: that
+  sign-in's; a press: the cleared chain's), compared as the same string. A redirect to a look-alike, a subdomain not
+  listed, another port or scheme, or an origin the browser could not tell stops it with `unexpected host <host>`
+  (the sign_in tool says `stopped`, step `run`), before anything is pressed, typed or raised. A moved place never
+  widens the hosts. A recipe saved before hosts existed reads them off its place (`placeHosts`, over https); a place
+  that is a terminal, or holds a host that is not a plain web host, binds nothing and the summary says
+  `recipeNeedsApproval`: its steps stop until hosts are approved. **Adding a host is a loosening**: the owner's own
+  write (`recipeHosts` on `PUT`/`POST` of a sign-in) is their approval; a ferret names hosts only on `account_propose`
+  (`hosts`), the proposal's pin covers them, the ask shows them, and **auto-apply never applies a proposal that adds a
+  host** — it waits for the owner like any other proposal. Declared GAP: no app or `fy` editor sets hosts yet, so a
+  recipe that needs approval is bound by approving a ferret's proposal that names them, or over the route.
 - **Page text never writes a recipe.** The daemon never reads a recipe off a page, and nothing a page says becomes a
   fact. A recipe changes only by the owner's edit, the owner's approval, or the owner's per-login auto-apply.
 - **GAPs and limits.**

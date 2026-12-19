@@ -87,6 +87,8 @@ export interface BrowserGuardPage {
   login?(names: readonly string[]): Promise<BrowserLoginFacts | undefined>;
   /** The host the page is on now, read from the live page inside its queue; `undefined` when it can't be read. */
   host?(): Promise<string | undefined>;
+  /** The top-level origin the page is on now, read from the live page inside its queue; `undefined` when it can't be read. */
+  origin?(): Promise<string | undefined>;
   /** The host of the page AND of every frame in it (`undefined` when any cannot be told), read inside its queue. */
   hosts?(): Promise<readonly (string | undefined)[] | undefined>;
   /** What a read of the page and its frames could show now (visible text, accessibility tree, markup), read inside its queue; `undefined` when it can't be read. */
@@ -1295,6 +1297,11 @@ export class BrowserSessionService implements BrowserSubsystem {
         await run.driver
           .inputDocument(pageId)
           .then(found => found.host)
+          .catch(() => undefined),
+      origin: async () =>
+        await run.driver
+          .inputDocument(pageId)
+          .then(found => found.origin)
           .catch(() => undefined),
       hosts: async () =>
         await run.driver
