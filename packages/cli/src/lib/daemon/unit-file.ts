@@ -252,6 +252,9 @@ KillMode=process
 #   sudo systemctl set-property user@UID.service MemoryLow=4G      (docs/ferret-limits.md)
 CPUWeight=${String(DAEMON_CPU_WEIGHT)}
 MemoryLow=${DAEMON_MEMORY_LOW}
+# No core file, ever: the daemon holds secrets in memory (docs/secrets.md). fyd also closes core dumps itself at every
+# start; the unit says it as well, so the limit holds from the first instruction and systemd-coredump has nothing to take.
+LimitCORE=0
 Environment=${systemdQuote(`FY_HOME=${spec.stateHome}`)}
 Environment=${systemdQuote(`HOME=${spec.userHome}`)}
 Environment=${systemdQuote(`PATH=${spec.searchPath}`)}
@@ -290,6 +293,8 @@ export function renderLaunchAgentPlist(spec: LaunchAgentSpec): string {
 <key>ThrottleInterval</key><integer>10</integer>
 <key>AbandonProcessGroup</key><true/>
 <key>ProcessType</key><string>${LAUNCHD_PROCESS_TYPE}</string>
+<key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+<key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
 <key>StandardOutPath</key><string>${log}</string>
 <key>StandardErrorPath</key><string>${log}</string>
 <key>EnvironmentVariables</key><dict><key>FY_HOME</key><string>${xmlText(spec.stateHome, 'the state home')}</string><key>HOME</key><string>${xmlText(spec.userHome, 'the user home')}</string><key>PATH</key><string>${xmlText(spec.searchPath, 'PATH')}</string>${plistEnvironment(spec.locale)}${plistEnvironment(spec.runtime)}</dict>

@@ -101,6 +101,26 @@ describe('the sweep asking the model about a quiet ferret', () => {
     should(subject.guarded[0]?.paneTail).equal('password ••• accepted');
   });
 
+  it('should send nothing and say unsure when the screen cannot be scrubbed', async () => {
+    // Arrange
+    const subject = harness({
+      config: withJev(),
+      fleet: [session({ id: 's1' })],
+      guard: [{ otherwise: yes(0.95) }],
+      redact: () => {
+        throw new Error('scrubber down');
+      },
+    });
+
+    // Act
+    const asked = await new WardenStuckAsker(subject.ports).ask(look());
+
+    // Assert
+    should(asked).deepEqual({ verdict: 'unsure' });
+    should(subject.judged).be.empty();
+    should(journalTypes(subject)).containEql('fleet.warden_guard_unredacted');
+  });
+
   it('should not call the model with the Jev layer off, and say unavailable', async () => {
     // Arrange
     const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })] });

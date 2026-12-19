@@ -840,6 +840,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.model === undefined ? {} : { model: options.model }),
         allowContextDowngrade: options.allowContextDowngrade ?? false,
         forceInflight: options.forceInflight ?? false,
+        ...(options.expectedAgent === undefined ? {} : { expectedAgent: options.expectedAgent }),
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),

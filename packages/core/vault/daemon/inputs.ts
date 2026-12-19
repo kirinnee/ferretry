@@ -34,7 +34,6 @@ import { MachineScripts } from './lib/inputs/machine-scripts.ts';
 import type { EphemeralValues } from './lib/inputs/ephemeral-values.ts';
 import { type LoginFactSink, LoginObserver } from './lib/inputs/login-observer.ts';
 import type { InputChoicePort, InputLoginPort, InputPasteRules, InputSealedPort } from './lib/inputs/ports.ts';
-import type { QuarantineRegistry } from './lib/inputs/quarantine.ts';
 import { type SecretStoreDirectory, SecretStoreTarget } from './lib/inputs/secret-store-target.ts';
 import { InputRequestService } from './lib/inputs/service.ts';
 import type { AgendaId } from './lib/inputs/wire.ts';
@@ -58,8 +57,6 @@ import { inputTools } from './lib/runtime/tools/input-wait.ts';
 export interface InputsDeps {
   /** The redaction window: the one retained copy of a typed value (I9), shared with the output redactor. */
   readonly values: EphemeralValues;
-  /** The live holds (`InputHolds`): the same registry the kernel-bound hold decision reads. */
-  readonly quarantine: QuarantineRegistry;
   /** Masks every known secret in a line before the card shows it. */
   readonly redact: (text: string) => Promise<string>;
   /** Where a paste "as the secret NAME" is kept; absent: such a paste is unsupported. */
@@ -140,7 +137,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
   };
   ctx.needs.asks.registerSource(INPUT_SOURCE);
   const cardOf = async (requestId: string) => (await openInputCard(ctx.needs.asks, requestId)) as string | undefined;
-  const journal = new InputStateJournal(state, cardOf, () => clock.now());
+  const journal = new InputStateJournal(state, cardOf);
   // Who a page is signing in, as the ferret typed it: plain text it held already, for the owner's card only.
   const identities = new TypedIdentities(() => clock.nowMs());
   // Secure copies and the owner's paste rules are Accounts', provided as `input.secure-copy`: looked up on every call, so an
@@ -184,7 +181,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     new ScriptRecordOnState(state),
     sentence => log.warn(sentence),
   );
-  const acts = new HeardActs(observer, () => [...service.openSessions(), ...deps.quarantine.sessions()]);
+  const acts = new HeardActs(observer, () => service.openSessions());
   const service: InputRequestService = new InputRequestService({
     observer: acts.view(observer),
     scripts,
@@ -208,7 +205,6 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       all: async () => [...new Set(await ferretsWithRequests(state))],
     },
     values: deps.values,
-    quarantine: deps.quarantine,
     redact: deps.redact,
     ...(accounts.logins === undefined ? {} : { logins: accounts.logins }),
     ...(accounts.choice === undefined ? {} : { choice: accounts.choice }),
@@ -271,7 +267,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     tools: inputTools(service, phone),
     phone,
     phoneReach: new PhoneApprovalReach(provider, observer, phone),
-    holds: new InputHoldsOverService(service, deps.quarantine, () => clock.nowMs(), acts),
+    holds: new InputHoldsOverService(service, acts),
     drainAnswers,
   };
 }

@@ -4,6 +4,7 @@ import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/proto
 import type { AgentJob, FleetCredentialView } from '../../daemon/lib/foreign.ts';
 import {
   type AutoMoveMemory,
+  type AutoMoveSessionMemory,
   EMPTY_AUTO_MOVE_MEMORY,
   endKey,
   type LoginEndRecord,
@@ -91,11 +92,20 @@ interface Options {
   readonly hold?: string;
   readonly noLead?: boolean;
   readonly agentOf?: (sessionId: string) => string | undefined;
+  /** The owner already holds an open approval ("A1") for claude-a: what an approved move is answering. */
+  readonly approved?: boolean;
+  /** What Asks answers about the approvals on claude-a, instead of the ones this rig raised. */
+  readonly approvals?: () => { readonly open: number; readonly rejected: boolean; readonly approval?: ApprovalRow };
 }
+type ApprovalRow = NonNullable<AutoMoveSessionMemory['proposed']>;
 
 function rig(options: Options = {}) {
   const told: LeadRequest[] = [];
   const proposed: MoveProposal[] = [];
+  const raised: NonNullable<AutoMoveSessionMemory['proposed']>[] =
+    options.approved === true
+      ? [{ askId: 'A1', at: new Date(NOW - HOUR).toISOString(), from: 'claude-a-wrapper', trigger: 'rate_limited' }]
+      : [];
   const notices: string[] = [];
   const agents = new Map([['s1', 'claude-a-wrapper']]);
   let ledger: unknown = options.ledger;
@@ -111,7 +121,20 @@ function rig(options: Options = {}) {
     },
     propose: async proposal => {
       proposed.push(proposal);
-      return options.propose?.() ?? 'raised';
+      const outcome = options.propose?.() ?? 'raised';
+      if (outcome === 'raised' && !raised.some(row => row.from === proposal.from && row.trigger === proposal.trigger))
+        raised.push({
+          askId: 'A' + (raised.length + 1),
+          at: new Date(NOW).toISOString(),
+          from: proposal.from,
+          trigger: proposal.trigger,
+        });
+      return outcome;
+    },
+    approvals: async (_sessionId, from, _sinceMs, askId) => {
+      if (options.approvals !== undefined) return options.approvals();
+      const rows = raised.filter(row => row.from === from && (askId === undefined || row.askId === askId));
+      return { open: rows.length, rejected: false, ...(rows[0] === undefined ? {} : { approval: rows[0] }) };
     },
     resume: async () => {
       await options.resume?.();
@@ -142,7 +165,7 @@ function rig(options: Options = {}) {
   });
   const run = async (fleet: readonly WardenSessionView[], settings = config(), nowMs = NOW) =>
     await service.run({ fleet, config: settings, nowMs });
-  return { service, told, proposed, notices, agents, run, ledger: () => ledger as AutoMoveMemory };
+  return { service, told, proposed, notices, agents, raised, run, ledger: () => ledger as AutoMoveMemory };
 }
 
 const why = (request: LeadRequest | undefined) =>
@@ -154,6 +177,8 @@ describe('a move that was only proposed: the lead hears why', () => {
     const r = rig({ facts: async () => current });
     await r.run([limited(NOW + HOUR)]);
     await r.run([{ ...limited(), state: { status: 'running' } }]);
+    // The owner's approval was answered and closed meanwhile (a standing one is never asked twice).
+    r.raised.length = 0;
     current = unmarkedPair;
     await r.run([limited(NOW + 2 * HOUR)]);
     should(r.told).have.length(2);
@@ -278,18 +303,19 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
 
   it('should report one structured refusal when an approved move fails', async () => {
     const r = rig({
+      approved: true,
       move: async () => {
         throw new Error('pane refused');
       },
     });
-    await r.service.approve(proposal, config(), NOW);
+    await r.service.approve(proposal, config(), NOW, 'A1');
     should(r.told).have.length(1);
     should(why(r.told[0])).eql({ code: 'move_refused', to: proposal.to, reason: 'pane refused' });
   });
 
   it('should report jobs from an approved move once', async () => {
-    const r = rig({ jobs: [job] });
-    await r.service.approve(proposal, config(), NOW);
+    const r = rig({ approved: true, jobs: [job] });
+    await r.service.approve(proposal, config(), NOW, 'A1');
     should(r.told).have.length(1);
     should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)' });
   });
@@ -320,12 +346,12 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
 
   it('should hear why an approved move was refused, and nothing when it was made', async () => {
     // Arrange: the ferret has since moved off claude-a.
-    const gone = rig({ agentOf: () => 'claude-c-wrapper' });
-    const moved = rig();
+    const gone = rig({ approved: true, agentOf: () => 'claude-c-wrapper' });
+    const moved = rig({ approved: true });
 
     // Act
-    const refused = await gone.service.approve(proposal, config(), NOW);
-    const done = await moved.service.approve(proposal, config(), NOW);
+    const refused = await gone.service.approve(proposal, config(), NOW, 'A1');
+    const done = await moved.service.approve(proposal, config(), NOW, 'A1');
 
     // Assert
     should(refused).eql({ refused: 'it is no longer on claude-a-wrapper, so it was not moved' });
@@ -438,6 +464,61 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     // Assert
     should(why(r.told[0])).eql({ code: 'survivors', jobs: 'pid 4242 (bun)' });
     should(r.notices).have.length(1);
+  });
+
+  it('should hear that the live gate stopped a scheduled move, once', async () => {
+    // Arrange: the owner's approval is open on this login at the last look, so nothing is moved.
+    const row: ApprovalRow = {
+      askId: 'A9',
+      at: new Date(NOW).toISOString(),
+      from: 'claude-a-wrapper',
+      trigger: 'rate_limited',
+    };
+    // It is raised in the moment between choosing the move and the last look: Asks answers nothing until the facts are re-read.
+    let facts = 0;
+    const r = rig({
+      facts: async () => {
+        facts += 1;
+        return markedPair;
+      },
+      approvals: () => (facts >= 2 ? { open: 1, rejected: false, approval: row } : { open: 0, rejected: false }),
+    });
+
+    // Act
+    const first = await r.run([limited()]);
+    await r.run([limited()], config(), NOW + MINUTE);
+
+    // Assert
+    should(r.agents.get('s1')).equal('claude-a-wrapper');
+    should(first.actions.map(action => action.outcome)).eql(['held']);
+    should(r.told).have.length(1);
+    should(why(r.told[0])).eql({ code: 'refused', reason: 'the move approval is still unanswered.' });
+  });
+
+  it('should leave the one report of an approved move the gate stopped to its answer', async () => {
+    // Arrange: the answering approval is not the only open one.
+    const row: ApprovalRow = {
+      askId: 'A1',
+      at: new Date(NOW - HOUR).toISOString(),
+      from: 'claude-a-wrapper',
+      trigger: 'rate_limited',
+    };
+    const r = rig({ approvals: () => ({ open: 2, rejected: false, approval: row }) });
+    const proposal: MoveProposal = {
+      sessionId: 's1',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      trigger: 'rate_limited',
+      episode: 'r1',
+    };
+
+    // Act
+    const answered = await r.service.approve(proposal, config(), NOW, 'A1');
+
+    // Assert
+    should(answered).have.property('refused').containEql('does not belong to the current stay');
+    should(r.told).have.length(1);
+    should(why(r.told[0])).containEql({ code: 'refused' });
   });
 
   it('should hear that the move itself was refused, in Ferrets’ own words', async () => {

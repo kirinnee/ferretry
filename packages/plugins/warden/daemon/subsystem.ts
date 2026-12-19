@@ -495,8 +495,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       ),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
-    movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
     lead: async request => await leadTeller.tell(request),
+    approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),
     ownerHold: ownerHeld,
     // Ferrets reads no background job and its move refuses one in flight (never forced), so the mover sees none: a
@@ -511,6 +511,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         actor: 'warden',
         movedBy: 'warden',
         note: request.note,
+        expectedAgent: request.from,
       });
       if (!moved.ok) throw new Error(moved.error.reason);
     },
@@ -561,7 +562,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       // No commits immediately. Its report is recovered from the durable answer feed by the separate drain.
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
-      const moved = await autoMove.approve(proposal, config, nowMs());
+      const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
       return moved === 'moved' ? 'applied' : moved;
     },
   });

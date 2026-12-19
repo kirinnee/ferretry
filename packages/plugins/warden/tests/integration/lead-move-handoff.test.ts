@@ -63,6 +63,7 @@ it('hands a sticky refused move to the next lead once without attempting the mov
     resume: async () => undefined,
     agentOf: async () => 'claude-a-wrapper',
     propose: async () => 'raised',
+    approvals: async () => ({ open: 0, rejected: false }),
     notifyOwner: async () => undefined,
     emit: async () => undefined,
     journal: { record: () => undefined },
