@@ -5,7 +5,7 @@ import { USE_FLEET } from './contract/index.ts';
 /**
  * Remotes: the machines that DIAL IN to this one. A worker is a paired record of its own kind (`platform: 'worker'`,
  * every grant off, registered once with the owner's passkey); it opens `GET /v1/remotes/link` as a stream session through
- * the relay and stays. The link carries a hello (what the worker can run: android, ios, watchos, browser, proxy) and then
+ * the relay and stays. The link carries a hello (what the worker can run: android, ios, ipados, watchos, browser, proxy) and then
  * the process bus's bytes. This plugin owns the link and the registry of live workers; what runs over a link (a phone
  * screen, a remote browser, a proxy switch) belongs to the pieces that use it.
  */
