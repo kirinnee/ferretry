@@ -125,7 +125,7 @@ describe('raising a Request', () => {
     expect((await r.send('POST', '/v1/agendas', agentIn('f-1'), agendaBody)).status).toBe(403);
   });
 
-  test('a ferret’s raise lands in the Inbox, with no default applied until it is promoted', async () => {
+  test('a ferret’s raise lands in the Inbox, and never in the Requests until its lead promotes it (it does expire, with its own default)', async () => {
     const topic = bodyOf(
       await r.send('POST', '/v1/topics', agentIn('f-2'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
     ) as { id: string };
@@ -205,20 +205,85 @@ describe('one per problem', () => {
     r.at -= minutes(11);
   });
 
-  test('a fixed part joining a ferret’s Inbox raise lifts it to the Requests', async () => {
+  test('a fixed part never joins a ferret’s Inbox raise: it raises its OWN Request, and the owner’s yes to the ferret’s question never covers it', async () => {
     const topic = bodyOf(
       await r.send('POST', '/v1/topics', agentIn('f-3'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
     ) as { id: string };
     const inbox = bodyOf(
       await r.send('POST', '/v1/agendas', agentIn('f-3'), {
-        agenda: { title: 'Same login', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
-        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'k-lift', yes: ['allow'] },
+        agenda: { title: 'Read the build log?', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'warden:npm-publish', yes: ['allow'] },
       }),
     ) as { id: string; etag: string };
-    const lifted = await raise({ key: 'k-lift' });
-    expect(lifted).toMatchObject({ id: inbox.id, joined: true });
-    expect(lifted.etag).not.toBe(inbox.etag);
-    expect((await agenda(inbox.id)).request.place).toBe('request');
+    const warden = await raise({ key: 'warden:npm-publish' });
+    // two agendas, never one lifted: the Warden's is its own, the ferret's stays in the Inbox with its own words
+    expect(warden).toMatchObject({ joined: false, covered: false });
+    expect(warden.id).not.toBe(inbox.id);
+    expect((await agenda(inbox.id)).request.place).toBe('inbox');
+    expect((await agenda(inbox.id)).agenda.title).toBe('Read the build log?');
+    // the stack holds only the Warden's
+    expect((await r.requests.list()).map(row => row.id)).toEqual(expect.arrayContaining([warden.id]));
+    expect((await r.requests.list()).map(row => row.id)).not.toContain(inbox.id);
+    // the owner says yes to the ferret's question; the Warden's raise is NOT covered by it
+    const yes = await r.send('POST', `/v1/agendas/${inbox.id}/answer`, human, {
+      etag: inbox.etag,
+      reply: { type: 'choice', choice: 'allow' },
+    });
+    expect(yes.status).toBe(200);
+    const again = await raise({ key: 'warden:npm-publish', waiting: 'api-fix' });
+    expect(again).toMatchObject({ id: warden.id, joined: true, covered: false });
+  });
+
+  test('a sign-in key a ferret raises never holds against the logins part: no swallowed sign-in, no squatted key (a year-long answered row included)', async () => {
+    const stranger = async (key: string, expiresAt: string) => {
+      const topic = bodyOf(
+        await r.send('POST', '/v1/topics', agentIn('f-squat'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
+      ) as { id: string };
+      return bodyOf(
+        await r.send('POST', '/v1/agendas', agentIn('f-squat'), {
+          agenda: { title: 'Can I read the log?', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+          request: { expiresAt, default: 'park', problemKey: key, yes: ['allow'] },
+        }),
+      ) as { id: string; etag: string };
+    };
+    const signIn = (key: string) =>
+      r.requests.raise(
+        'logins',
+        {
+          title: 'Sign in to GitHub',
+          premise: 'The login code expires soon.',
+          round: CHOICE,
+          request: {
+            expiresAt: r.iso(minutes(10)),
+            default: 'wait-for-reset',
+            problemKey: key,
+            cause: 'code',
+            yes: ['allow'],
+          },
+        },
+        { requestId: rid() },
+      );
+    // S1: the ferret's item is not swallowed into the owner's Requests; the sign-in has its own clock and cause
+    const seeded = await stranger('signin:github:owner', r.iso(minutes(60)));
+    const mine = await signIn('signin:github:owner');
+    expect(mine).toMatchObject({ joined: false, covered: false });
+    expect(mine.id).not.toBe(seeded.id);
+    const row = (await r.requests.list()).find(each => each.id === mine.id);
+    expect(row).toMatchObject({ title: 'Sign in to GitHub', cause: 'code', expiresAt: r.iso(minutes(10)) });
+    expect((await r.requests.list()).map(each => each.id)).not.toContain(seeded.id);
+    // S2: a year of squatting is not possible (the expiry is kept at a day), and an answered squat never covers or swallows the part
+    const year = await stranger('signin:linear:owner', r.iso(minutes(60 * 24 * 365)));
+    expect((await agenda(year.id)).request.expiresAt).toBe(r.iso(minutes(60 * 24)));
+    const refused = await r.send('POST', `/v1/agendas/${year.id}/answer`, human, {
+      etag: year.etag,
+      reply: { type: 'choice', choice: 'deny' },
+    });
+    expect(refused.status).toBe(200);
+    const linear = await signIn('signin:linear:owner');
+    expect(linear).toMatchObject({ joined: false, covered: false });
+    expect((await r.requests.list()).map(each => each.id)).toContain(linear.id);
+    // and a second sign-in for the same account still joins the part's own Request, whatever ferrets wrote the key meanwhile
+    expect(await signIn('signin:linear:owner')).toMatchObject({ id: linear.id, joined: true });
   });
 });
 
@@ -469,6 +534,22 @@ describe('what a race or a retry leaves alone', () => {
       'changed while you joined',
     );
     expect(first.id).toMatch(/^A/u);
+  });
+
+  test('ending an answered Request that somebody else moved first is refused, not half ended', async () => {
+    const first = await raise({ key: 'k-race-end' });
+    expect(
+      (
+        await r.send('POST', `/v1/agendas/${first.id}/answer`, human, {
+          etag: first.etag,
+          reply: { type: 'choice', choice: 'allow' },
+        })
+      ).status,
+    ).toBe(200);
+    const service = await racing(async id => void (await moved(id)));
+    expect(await sentence(service.end('warden', first.id, 'reset', { requestId: rid() }))).toContain(
+      'changed while it was ended',
+    );
   });
 
   test('a promotion that somebody else moved first is refused; a retry of the one that landed is the same promotion', async () => {

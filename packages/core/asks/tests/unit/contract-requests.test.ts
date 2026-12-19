@@ -8,8 +8,12 @@ import {
   REQUEST_RAISERS,
   RequestInputSchema,
   type StoredRequest,
+  FERRET_EXPIRY_MS,
   LEAD_CANNOT_ANSWER,
+  LEAD_CANNOT_CLOSE,
+  daemonMayJoin,
   expiryAnswer,
+  ferretExpiry,
   isYes,
   matchProblem,
   ownerOnly,
@@ -144,6 +148,29 @@ describe('what the fields must fit', () => {
     expect(LEAD_CANNOT_ANSWER).toContain('A lead cannot answer a Request');
     expect(sharedProblemKey('signin:github.com:ana')).toBe(true);
     expect(sharedProblemKey('disk:/')).toBe(false);
+    expect(LEAD_CANNOT_CLOSE).toContain('A lead cannot close a Request');
+  });
+
+  test('a daemon part joins only what a part raised or a lead promoted, never a ferret’s own raise', () => {
+    expect(daemonMayJoin(null, {})).toBe(true);
+    expect(daemonMayJoin('f-1', { promotedBy: 'f-lead' })).toBe(true);
+    expect(daemonMayJoin('f-1', {})).toBe(false);
+  });
+
+  test('a ferret’s expiry is kept at a day: a shorter one as it is, a longer one at the bound', () => {
+    const now = '2026-12-18T12:00:00.000Z';
+    const bound = new Date(Date.parse(now) + FERRET_EXPIRY_MS).toISOString();
+    expect(bound).toBe('2026-12-19T12:00:00.000Z');
+    const at = (iso: string) => iso as Instant;
+    expect(String(ferretExpiry(at('2026-12-18T13:00:00.000Z'), now))).toBe('2026-12-18T13:00:00.000Z');
+    expect(String(ferretExpiry(at(bound), now))).toBe(bound);
+    expect(String(ferretExpiry(at('2027-12-18T12:00:00.000Z'), now))).toBe(bound);
+  });
+
+  test('a stored Request reads back when it ended', () => {
+    const ended = { at: '2026-12-18T12:00:00.000Z' as Instant, reason: 'reset' };
+    expect(readOfRequest({ ...stored(), ended }).ended).toEqual(ended);
+    expect('ended' in readOfRequest(stored())).toBe(false);
   });
 });
 

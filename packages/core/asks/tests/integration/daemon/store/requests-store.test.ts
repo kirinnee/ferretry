@@ -24,12 +24,14 @@ const scans = (plan: readonly string[]): string[] =>
 test('the Requests’ reads and the sweep walk only their indexes', async () => {
   const shapes = [
     planKeyed('k', '2999-01-01T00:00:00.000Z'),
+    planKeyed('k', '2999-01-01T00:00:00.000Z', true),
     planOpenRequests(200),
     planDueRequests('2999-01-01T00:00:00.000Z', 200),
     planLastPush('k'),
   ];
   for (const shape of shapes) expect(scans(await planOf(shape.sql, shape.params as unknown[]))).toEqual([]);
   expect((await planOf(planKeyed('k', 'x').sql, ['k', 'x'])).join('\n')).toContain('ask_requests_problem');
+  expect((await planOf(planKeyed('k', 'x', true).sql, ['k', 'x'])).join('\n')).toContain('ask_requests_problem');
   expect((await planOf(planOpenRequests(1).sql, [1])).join('\n')).toContain('ask_requests_stack');
   expect((await planOf(planDueRequests('x', 1).sql, ['x', 1])).join('\n')).toContain('ask_requests_expiry');
 });

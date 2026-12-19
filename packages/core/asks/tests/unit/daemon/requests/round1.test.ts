@@ -316,12 +316,12 @@ describe('who may join an open Request by its key (class: a stranger does not re
 });
 
 describe('ending a Request', () => {
-  test('answers that nothing ended when it was already answered; only its raiser or the owner may end it', async () => {
+  test('an answered one stops covering (round 2) and a closed one says nothing was ended; only its raiser or the owner may end it', async () => {
     const made = await raise({ key: 'k-end-1' });
     expect((await answer(made.id, made.etag, { type: 'choice', choice: 'deny' })).status).toBe(200);
     const done = await r.send('POST', `/v1/requests/${made.id}/end`, human, { reason: 'reset' });
     expect(done.status).toBe(200);
-    expect(bodyOf(done) as unknown).toEqual({ ended: false, reason: expect.stringContaining('already answered') });
+    expect(bodyOf(done) as unknown).toEqual({ ended: true });
     const open = await raise({ key: 'k-end-2' });
     await expect(r.requests.end('f-nobody', open.id, 'reset', { requestId: rid() })).rejects.toThrow();
     expect(bodyOf(await r.send('POST', `/v1/requests/${open.id}/end`, human, { reason: 'reset' })) as unknown).toEqual({

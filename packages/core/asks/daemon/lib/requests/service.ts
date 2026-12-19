@@ -13,6 +13,7 @@ import {
   type EndReason,
   EndReasonSchema,
   MAX_WAITING,
+  daemonMayJoin,
   type Promote,
   PromoteSchema,
   type RequestMeta,
@@ -21,12 +22,11 @@ import {
   type RequestRaised,
   RequestRaiseSchema,
   type RequestRaiseInput,
-  REQUEST_PLACES,
-  type RequestPlace,
   type RequestEnded,
   type RequestSummary,
   type StoredRequest,
   StoredRequestSchema,
+  ferretExpiry,
   actorOf,
   digestOf,
   expiryAnswer,
@@ -60,7 +60,7 @@ export interface RequestsServiceDeps {
   readonly store: AsksStorePort;
   readonly topics: Pick<TopicsService, 'createTopic' | 'createAgenda'>;
   /** The asks service's own queue (one act at a time per ask) and its `close`: the exactly-once path a Request ends by. */
-  readonly asks: Pick<AsksService, 'exclusive' | 'close'>;
+  readonly asks: Pick<AsksService, 'exclusive' | 'close' | 'settleOverdue'>;
   readonly lineage: AskLineage;
   readonly clock: { now(): string };
   readonly publish: {
@@ -190,24 +190,32 @@ export class RequestsService {
       const made = await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey, waiter);
       return { ...made, joined: false, covered: false };
     }
-    return await this.#join(by, requestId, digest, found, waiter ?? by, request.place);
+    return await this.#join(by, requestId, digest, found, waiter ?? by);
   }
 
   /**
    * The Request a raise of this problem would join: the OLDEST live agenda that holds the key (open or answered, default not applied, not
-   * past its expiry) that the joiner may join. A ferret may join only a Request it is party to (its raiser, a waiting ferret, or in the
-   * lineage of one) or a key shared by design (a sign-in); any other ferret's raise is a new Inbox item. A daemon part and a promoting
-   * lead name no joiner.
+   * ended, not past its expiry) that the joiner may join; a row it may not join is SKIPPED, never the end of the search.
+   * - A ferret joins only a Request it is party to (its raiser, a waiting ferret, or in the lineage of one) or a key shared by design (a sign-in).
+   * - A daemon part (and a promoting lead, who names no `who`) joins only what a daemon part raised or a lead promoted: a ferret's own
+   *   Inbox raise never holds a key against it, so a part never lifts a ferret's question into the Requests nor counts the owner's yes
+   *   to it as its own (`daemonMayJoin`). The query itself keeps only those rows, so older ferret rows cannot crowd a part's own out.
    */
   async #joinable(problemKey: string, who?: ReturnType<typeof whoOf>): Promise<KeyedDb | undefined> {
-    const rows = await this.deps.store.rows<KeyedDb>(planKeyed(problemKey, this.deps.clock.now()));
-    for (const row of rows)
-      if (row.request_json !== null && (who === undefined || (await this.#mayJoin(who, problemKey, row)))) return row;
+    const ferret = who?.raisedBy === 'agent';
+    const rows = await this.deps.store.rows<KeyedDb>(planKeyed(problemKey, this.deps.clock.now(), !ferret));
+    for (const row of rows) {
+      if (row.request_json === null) continue;
+      if (
+        !ferret ? daemonMayJoin(row.from_ferret, storedOf(row.request_json)) : await this.#mayJoin(who, problemKey, row)
+      )
+        return row;
+    }
     return undefined;
   }
 
   async #mayJoin(who: ReturnType<typeof whoOf>, problemKey: string, row: KeyedDb): Promise<boolean> {
-    if (who.raisedBy !== 'agent' || sharedProblemKey(problemKey)) return true;
+    if (sharedProblemKey(problemKey)) return true;
     const ferret = who.from ?? '';
     const parties = [row.from_ferret, ...storedOf(row.request_json as string).waiting].filter(
       (party): party is string => party !== null,
@@ -222,24 +230,16 @@ export class RequestsService {
     return false;
   }
 
-  async #join(
-    by: string,
-    requestId: string,
-    digest: string,
-    found: KeyedDb,
-    waiter: string,
-    place: RequestPlace,
-  ): Promise<RequestRaised> {
+  async #join(by: string, requestId: string, digest: string, found: KeyedDb, waiter: string): Promise<RequestRaised> {
     const stored = storedOf(found.request_json as string);
     const waiting =
       stored.waiting.includes(waiter) || stored.waiting.length >= MAX_WAITING
         ? stored.waiting
         : [...stored.waiting, waiter];
-    // A joiner that outranks the place the Request holds (a fixed daemon part joining a ferret's Inbox raise) lifts it there, and the etag moves.
-    const lifted = REQUEST_PLACES.indexOf(place) < REQUEST_PLACES.indexOf(stored.place);
+    // A join never changes where the Request is (a part never joins a ferret's Inbox raise, so there is nothing to lift).
     const result: RequestRaised = {
       id: idText(found.ask_id),
-      etag: `${idText(found.ask_id)}.v${found.version + (lifted ? 1 : 0)}`,
+      etag: `${idText(found.ask_id)}.v${found.version}`,
       joined: true,
       // Only the owner's yes covers a late joiner: an answer that refused, got-it, a form or any other option does not.
       covered:
@@ -248,18 +248,7 @@ export class RequestsService {
     };
     const done = await this.deps.store.commit({
       request: { caller: by, requestId, digest, result: JSON.stringify(result) },
-      statements: [
-        setRequest(found.ask_id, found.request_json as string, { ...stored, waiting, ...(lifted ? { place } : {}) }),
-        ...(lifted
-          ? [
-              {
-                sql: 'UPDATE asks SET version = version + 1 WHERE id = ? AND version = ?',
-                params: [found.ask_id, found.version],
-                expectChanges: 1 as const,
-              },
-            ]
-          : []),
-      ],
+      statements: [setRequest(found.ask_id, found.request_json as string, { ...stored, waiting })],
       changes: [mark(found.ask_id)],
     });
     // Somebody moved the Request between the read and the write (an expiry, a promotion): the raise is read again, never lost.
@@ -306,9 +295,11 @@ export class RequestsService {
           );
         const action = (JSON.parse(object.body_json) as { rounds: readonly { action: never }[] }).rounds.at(-1)
           ?.action as never;
-        const fields = { ...parsed.request, place: 'request' as const };
-        const problem = requestProblem(fields, action, this.deps.clock.now());
+        const asked = { ...parsed.request, place: 'request' as const };
+        const problem = requestProblem(asked, action, this.deps.clock.now());
         if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+        // A lead is a ferret: what it promotes waits no longer than a ferret's own raise may.
+        const fields = { ...asked, expiresAt: ferretExpiry(asked.expiresAt, this.deps.clock.now()) };
         const next: StoredRequest = {
           ...fields,
           waiting: before?.waiting ?? [row.from_ferret as string],
@@ -342,9 +333,30 @@ export class RequestsService {
     if (object?.request_json == null) throw new AskRefusedError(`${ref} is not a Request`, 'invalid');
     const row = (await this.deps.store.ask(idNumber(ref))) as NonNullable<Awaited<ReturnType<AsksStorePort['ask']>>>;
     requireOwnerOrRaiser(actorOf(caller, meta.by, 'close'), row.raiser);
-    // An answered, closed or archived Request has nothing to end: say so, never a silent success.
+    // An ANSWERED one is not open, but its yes still covers a late joiner until it expires: its cause ended, so it stops covering (and joining).
+    if (row.state === 'answered') return await this.#endCover(ref, object.request_json, why);
+    // A closed or archived Request has nothing to end: say so, never a silent success.
     if (row.state !== 'open') return { ended: false, reason: `${ref} is already ${row.state}: nothing was ended` };
     await this.deps.asks.close(caller, ref, { reason: 'source-gone', note: `ended: ${why}` }, meta);
+    return { ended: true };
+  }
+
+  /** Marks an answered Request ended: no raise joins it from now on, so a new cause with the same key makes its own and is never `covered` by the old yes. */
+  async #endCover(ref: AskRef, json: string, why: EndReason): Promise<RequestEnded> {
+    const stored = storedOf(json);
+    if (stored.ended !== undefined)
+      return { ended: false, reason: `${ref} was already ended (${stored.ended.reason})` };
+    const done = await this.deps.store.commit({
+      request: { caller: SELF, requestId: `end:${ref}`, digest: digestOf('request.end', ref), result: '{}' },
+      statements: [
+        setRequest(idNumber(ref), json, { ...stored, ended: { at: this.deps.clock.now() as Instant, reason: why } }),
+      ],
+      changes: [mark(idNumber(ref))],
+    });
+    // Somebody moved it between the read and the write (an expiry): it is read again by the next call, never half ended.
+    if (!done.ok && done.error.kind === 'stale')
+      throw new AskRefusedError(`${ref} changed while it was ended: try again`, 'stale');
+    if (!unwrap(done).replayed) this.deps.publish.changed({ ask: ref });
     return { ended: true };
   }
 
@@ -388,8 +400,13 @@ export class RequestsService {
     const at = clock.now();
     if (row === undefined || row.state !== 'open' || object?.request_json == null || object.expired_at !== null)
       return false;
-    // The owner's answer is still being applied by the raiser: the default must not follow a yes. The next sweep looks again.
-    if (object.answering !== null) return false;
+    // The owner's answer is still being applied by the raiser: the default must not follow a yes. One that has been out longer than the
+    // apply deadline plus a margin is settled with the raiser now (as a restart would), so the default is never stuck behind it; a round
+    // that is still answering after that is looked at again by the next sweep.
+    if (object.answering !== null) {
+      if (!(await this.deps.asks.settleOverdue(idText(id)))) return false;
+      return await this.#expire(id);
+    }
     const stored = storedOf(object.request_json);
     if (stored.expiresAt > at) return false;
     const ref = idText(id);

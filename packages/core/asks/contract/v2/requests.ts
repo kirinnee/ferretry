@@ -1,4 +1,4 @@
-import { InstantSchema } from '@ferretry/std';
+import { type Instant, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { storableText, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 import { MAX_TITLE } from './input.ts';
@@ -100,6 +100,8 @@ export const StoredRequestSchema = RequestInputSchema.extend({
   promotedBy: z.string().min(1).max(256).optional(),
   /** Set once, when the expiry applied the default. */
   expired: z.strictObject({ at: InstantSchema, default: RequestDefaultSchema }).optional(),
+  /** Set once, when its cause ended after the owner had answered it: it no longer joins a raise or covers a late joiner. */
+  ended: z.strictObject({ at: InstantSchema, reason: z.string().min(1).max(64) }).optional(),
 });
 export type StoredRequest = z.infer<typeof StoredRequestSchema>;
 
@@ -121,6 +123,7 @@ export interface RequestRead {
   readonly waiting: readonly string[];
   readonly promotedBy?: string;
   readonly expired?: { readonly at: string; readonly default: RequestDefault };
+  readonly ended?: { readonly at: string; readonly reason: string };
 }
 
 /** One row of the stack: soonest expiry first. */
@@ -164,6 +167,7 @@ export const readOfRequest = (stored: StoredRequest): RequestRead => ({
   waiting: stored.waiting,
   ...(stored.promotedBy === undefined ? {} : { promotedBy: stored.promotedBy }),
   ...(stored.expired === undefined ? {} : { expired: stored.expired }),
+  ...(stored.ended === undefined ? {} : { ended: stored.ended }),
 });
 
 /** The key of a sign-in Request: one per place and account, whatever the number of ferrets waiting. */
@@ -236,6 +240,27 @@ export const LEAD_CANNOT_ANSWER = 'A lead cannot answer a Request: only the owne
 
 /** The problem keys several ferrets raise for one cause by design (a sign-in is one per place and account): any ferret may join them. */
 export const sharedProblemKey = (key: string): boolean => key.startsWith('signin:');
+
+/**
+ * Whether a DAEMON part (or the owner) raising a problem may join the agenda that holds its key: only one a daemon part raised or a lead
+ * promoted. A ferret's own Inbox raise never holds a key against a daemon part (problem keys are free text a ferret chooses, and a sign-in
+ * key is predictable): the part raises its OWN Request, and the owner's yes to the ferret's question never covers it.
+ */
+export const daemonMayJoin = (raisedByFerret: string | null, stored: Pick<StoredRequest, 'promotedBy'>): boolean =>
+  raisedByFerret === null || stored.promotedBy !== undefined;
+
+/** The longest a ferret's own raise may wait for its expiry (24 hours): a stale row of its own cannot hold a key for months. */
+export const FERRET_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+/** The expiry a ferret's raise (or a lead's promotion) is kept at: what it asked, or {@link FERRET_EXPIRY_MS} from now when that is further out. */
+export const ferretExpiry = (expiresAt: Instant, now: string): Instant => {
+  const bound = new Date(Date.parse(now) + FERRET_EXPIRY_MS).toISOString() as Instant;
+  return expiresAt > bound ? bound : expiresAt;
+};
+
+/** What a lead is told when it closes a Request. */
+export const LEAD_CANNOT_CLOSE = 'A lead cannot close a Request: only the owner can';
+
 /** Why a reply is refused for want of the match, or `undefined`. The match is typed in full, never approximated. */
 export function matchProblem(
   request: StoredRequest | undefined,

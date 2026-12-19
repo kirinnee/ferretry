@@ -19,11 +19,18 @@ export interface KeyedDb {
 /** The most agendas one key lists (the oldest first: the Request that was there before anyone shadowed its key). */
 const KEYED_LIMIT = 20;
 
-/** The LIVE agendas that hold a problem key (open or answered, default not applied, not past its expiry), oldest first (`ask_requests_problem`, joined to its ask and its object by primary key). */
-export const planKeyed = (problemKey: string, now: string): Plan => ({
+/**
+ * The LIVE agendas that hold a problem key (open or answered, default not applied, not ended, not past its expiry), oldest first
+ * (`ask_requests_problem`, joined to its ask and its object by primary key). `daemonOnly` keeps only the rows a daemon part may join (see
+ * `daemonMayJoin`: raised by a part or promoted by a lead) IN THE QUERY, so ferret rows older than a part's own Request cannot push it past the limit.
+ */
+export const planKeyed = (problemKey: string, now: string, daemonOnly = false): Plan => ({
   sql: `SELECT r.ask_id, o.topic_id, a.state, a.version, r.request_json, r.expires_at, r.expired_at, a.from_ferret, a.answer_json
         FROM ask_requests r INDEXED BY ask_requests_problem JOIN asks a ON a.id = r.ask_id JOIN ask_objects o ON o.ask_id = r.ask_id
         WHERE r.problem_key = ? AND a.state IN ('open', 'answered') AND r.expired_at IS NULL AND r.expires_at > ?
+          AND json_extract(r.request_json, '$.ended') IS NULL${
+            daemonOnly ? " AND (a.from_ferret IS NULL OR json_extract(r.request_json, '$.promotedBy') IS NOT NULL)" : ''
+          }
         ORDER BY r.ask_id ASC LIMIT ${KEYED_LIMIT}`,
   params: [problemKey, now],
 });

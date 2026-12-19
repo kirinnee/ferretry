@@ -56,6 +56,7 @@ import {
   RequestMetaSchema,
   type SnoozeInput,
   SnoozeInputSchema,
+  type StoredRequest,
   FIND_DEFAULT_LIMIT,
   FIND_MAX_LIMIT,
   InMemoryReceipts,
@@ -63,8 +64,11 @@ import {
   answerCursor,
   checkRaiseAuthority,
   digestOf,
+  isOwner,
   isOwnerOrLead,
+  LEAD_CANNOT_CLOSE,
   oneOffProducerKey,
+  ownerOnly,
   parseAnswerCursor,
   requireOwner,
   requireOwnerOrLead,
@@ -143,6 +147,8 @@ export interface AsksServiceDeps {
 
 /** A raiser that has not answered `apply` by then is stuck: the ask is freed, the answer stays owed (M6). */
 const APPLY_DEADLINE_MS = 30_000;
+/** How much longer than the apply deadline a round may be answering before an expiry settles it with its raiser itself. */
+const SETTLE_MARGIN_MS = 30_000;
 
 /** What a decision wants committed: the statements, the marks and effects that ride in the same transaction, and what to publish afterwards. */
 interface Decision {
@@ -508,8 +514,12 @@ export class AsksService {
     const by = actorOf(caller, meta.by, 'close');
     await this.#act(by, requestId, 'close', ref, closing, {
       authorize: async row => {
-        // A lead may also dismiss its sub-ferret's ask; every other reason is the owner's or the raiser's.
-        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) return;
+        // A lead may also dismiss its sub-ferret's ask (never a Request the owner is asked, or one whose default ran: that is the owner's to
+        // answer or close, its raiser ends it with `end`); every other reason is the owner's or the raiser's.
+        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
+          if (!isOwner(by) && (await this.#ownerHolds(row))) throw new AskForbiddenError(LEAD_CANNOT_CLOSE);
+          return;
+        }
         requireOwnerOrRaiser(by, row.raiser);
       },
       decide: async row => {
@@ -1024,6 +1034,38 @@ export class AsksService {
         statements: [clearAnswering(id, attempt)],
       }),
     );
+  }
+
+  /** Whether the ask is a Request only the owner answers or closes: one in the Requests, or one whose default already ran. */
+  async #ownerHolds(row: AskDb): Promise<boolean> {
+    if (row.kind !== 'agenda') return false;
+    const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+    return (
+      object?.request_json != null && ownerOnly(JSON.parse(object.request_json) as StoredRequest, object.expired_at)
+    );
+  }
+
+  /**
+   * Called INSIDE the ask's queue (an expiry): a round whose answer has been out for longer than the apply deadline plus a margin is
+   * settled with its raiser now, exactly as a restart settles a left-over one (the raiser applies it at most once by its answer id), so an
+   * `apply` that never came back cannot keep the round answering for ever. `true` when the round is no longer answering; `false` when it
+   * is still (young, or the raiser still has not answered: the next call asks again).
+   */
+  async settleOverdue(ref: AskRef): Promise<boolean> {
+    const row = await this.#deps.store.ask(askNumber(ref));
+    if (row === undefined) return false;
+    const pending = await this.#pendingAnswer(row.id);
+    if (pending === undefined) return true;
+    const waited = Date.parse(this.#deps.clock.now()) - Date.parse(pending.at);
+    if (waited <= (this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS) + SETTLE_MARGIN_MS) return false;
+    // This process has been "landing" the attempt all that time: it is as good as left over, and is applied again by the same answer id.
+    this.#owned.delete(row.id);
+    try {
+      await this.#settle(row);
+    } catch {
+      return false;
+    }
+    return (await this.#pendingAnswer(row.id)) === undefined;
   }
 
   /** The answer a round of this agenda is applying, if any. */

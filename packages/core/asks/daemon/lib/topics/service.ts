@@ -49,6 +49,7 @@ import {
   raiserProblem,
   readOfRequest,
   replyProblem,
+  ferretExpiry,
   requestProblem,
   requireOwnerOrRaiser,
   roundProblem,
@@ -907,7 +908,10 @@ export class TopicsService {
     if (refused !== undefined) throw new AskForbiddenError(refused);
     const problem = requestProblem(fields, action, this.deps.clock.now());
     if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
-    return { ...fields, waiting: [waiting] };
+    // A ferret's own raise waits no longer than a day: a stale row of its own cannot hold a key for months.
+    const expiresAt =
+      who.raisedBy === 'agent' ? ferretExpiry(fields.expiresAt, this.deps.clock.now()) : fields.expiresAt;
+    return { ...fields, expiresAt, waiting: [waiting] };
   }
 
   async #object(id: number): Promise<ObjectDb> {
