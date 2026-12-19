@@ -1,4 +1,4 @@
-import { type HeardWord, hasStopWord, wordsOf } from '../../../contract/index.ts';
+import { type HeardWord, hasStopWord, isStopOnly, isStopWordOnly, wordsOf } from '../../../contract/index.ts';
 import type { ScoredWindow } from './reading.ts';
 
 /**
@@ -11,6 +11,8 @@ import type { ScoredWindow } from './reading.ts';
 export interface StopSpan {
   readonly startMs: number;
   readonly endMs: number;
+  /** The stop word (or phrase) as the engine wrote it, so a rule can ask what the same words would mean said alone. */
+  readonly text: string;
 }
 
 /** How much of a stop word a window of the caller must cover (or all of it, when it is shorter): a word she said, not a brush with its edge. */
@@ -40,6 +42,10 @@ export function stopSpansOf(words: readonly HeardWord[]): readonly StopSpan[] {
   return stopRuns(words.map(word => word.text)).map(([first, last]) => ({
     startMs: words[first]?.startMs ?? 0,
     endMs: words[last]?.endMs ?? 0,
+    text: words
+      .slice(first, last + 1)
+      .map(word => word.text)
+      .join(' '),
   }));
 }
 
@@ -53,4 +59,31 @@ export function tiedToCaller(windows: readonly ScoredWindow[], stops: readonly S
         return shared >= Math.min(TIE_OVERLAP_MS, stop.endMs - stop.startMs);
       }),
   );
+}
+
+/** How far an engine's word time may miss a window's edge and still be held by it (word times jitter by a frame or two). */
+const HELD_SLACK_MS = 50;
+
+/**
+ * Whether a window of the caller (`me`) holds a stop word WHOLE by the engine's own word times: the proof for stopping the WORK, which
+ * is stricter than {@link tiedToCaller} (a brush with a stop word's edge cuts only the reply's audio). Pass only stops that came from
+ * engine word times: a decode's span is not a word's time. At this grain a stop word wholly inside her window with some other
+ * voice's saying it is not told apart (a declared gap); one that only brushes her window is never taken.
+ */
+export function heldByCaller(windows: readonly ScoredWindow[], stops: readonly StopSpan[]): boolean {
+  return windows.some(
+    window =>
+      window.label === 'me' &&
+      stops.some(stop => stop.startMs >= window.startMs - HELD_SLACK_MS && stop.endMs <= window.endMs + HELD_SLACK_MS),
+  );
+}
+
+/**
+ * The stop words that would have stopped the WORK had the caller said them with no other voice in the room: the same word set and the
+ * same over-the-reply condition as the plain path. Over the reply that is a bare stop word ("stop", "wait", "pause", "cancel", "hold
+ * on", "shut up"; never "no", which is an answer); with the reply not playing (just after its sound) only the literal "stop". Another
+ * voice in the room must not change what the caller's own words mean.
+ */
+export function workStops(stops: readonly StopSpan[], overReply: boolean): readonly StopSpan[] {
+  return stops.filter(stop => (overReply ? isStopWordOnly(stop.text) : isStopOnly(stop.text)));
 }

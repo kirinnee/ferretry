@@ -508,7 +508,7 @@ export class VoiceStream implements SocketHandler {
     if (drop === 'stop_word') this.deliverer.bareStopped(turn, this.speaker.callersStop() && !this.replyOut.sameStop);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, and it is never sent, kept or joined to held words.
-    const other = this.speaker.judge(speechEndMs, text);
+    const other = this.speaker.judge(speechEndMs, text, () => this.deliverer.bareStopped(turn, true));
     if (other !== undefined) {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });

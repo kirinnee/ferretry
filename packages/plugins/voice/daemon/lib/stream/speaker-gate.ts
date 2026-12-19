@@ -20,7 +20,7 @@ import {
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
-import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
+import { heldByCaller, type StopSpan, stopCount, stopSpansOf, tiedToCaller, workStops } from '../speaker/stop-spans.ts';
 import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
@@ -100,6 +100,8 @@ export class SpeakerGate {
   private stops: StopSpan[] = [];
   private stopsHeard = 0;
   private heardAtMs = 0;
+  /** The stop words of the turn that is ending, by the engine's own word times (none when it gave none: WebAssembly, Google). */
+  private timedStops: readonly StopSpan[] = [];
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
   private reading: TurnReading | undefined;
   /** The open turn's audio (stage 2 cuts the caller's stretch from it), and that stretch once `embedRest` has made it. */
@@ -179,6 +181,7 @@ export class SpeakerGate {
     this.fedMs = 0;
     this.stops = [];
     this.stopsHeard = 0;
+    this.timedStops = [];
     this.heardAtMs = 0;
     this.audio.clear();
     this.stretch = undefined;
@@ -208,7 +211,8 @@ export class SpeakerGate {
     const found = stopCount(text);
     if (decoded?.words !== undefined) this.stops = [...stopSpansOf(decoded.words)];
     else if (found > this.stopsHeard)
-      this.stops.push({ startMs: decoded?.fromMs ?? this.heardAtMs, endMs: decoded?.toMs ?? this.fedMs });
+      // a span of audio, not a word's time: it ties the AUDIO cut only (`tie`), never the work (`timedStops`), so it carries no text
+      this.stops.push({ startMs: decoded?.fromMs ?? this.heardAtMs, endMs: decoded?.toMs ?? this.fedMs, text: '' });
     this.stopsHeard = found;
     this.heardAtMs = this.fedMs;
     this.tie();
@@ -333,6 +337,7 @@ export class SpeakerGate {
    */
   mine(heard: { readonly text: string; readonly words?: readonly HeardWord[] | undefined }): string {
     this.reading = undefined;
+    this.timedStops = heard.words === undefined ? [] : [...stopSpansOf(heard.words)];
     if (this.mode !== 'active' || this.windows.length === 0) return heard.text;
     this.reading = readTurn(this.windows, this.audioMs, heard.words);
     const kept = this.reading.kept;
@@ -345,7 +350,7 @@ export class SpeakerGate {
    * The drop code of the turn that just ended (at `atMs` on the stream clock, with these final words) when the lock does not let
    * it through; `undefined` lets it through.
    */
-  judge(atMs: number, words: string): SpeakerDropCode | undefined {
+  judge(atMs: number, words: string, callerStopped: () => void = () => undefined): SpeakerDropCode | undefined {
     const lock = this.lock;
     const reading = this.reading;
     this.reading = undefined;
@@ -393,6 +398,23 @@ export class SpeakerGate {
       else if (!callers && code === undefined) code = SPEAKER_DROP_CODES.unsure;
       this.logStop(judgement.verdict, best, code === undefined);
       if (code === undefined) return undefined;
+    }
+    // A turn dropped as another voice's that holds the caller's stop word (a window of hers holds it whole by the engine's word times): she stopped the
+    // ferret, once, through the same path as a bare stop. The turn's words stay unsent; the window tie alone (`tie`) never gets here.
+    // Only over or just after the reply, and only for words that would stop the work said alone (`workStops`): a TV in the room never changes what her words mean.
+    const nearOrOver = this.overReply || this.nearReply;
+    if (
+      code !== undefined &&
+      wasLocked &&
+      nearOrOver &&
+      !isStopWordOnly(words) &&
+      heldByCaller(this.windows, workStops(this.timedStops, this.overReply))
+    ) {
+      this.parts.log.info(
+        'voice.stream.bare_stop',
+        bareStopFields(this.parts.streamId, this.turn, 'in_other_turn', best, true),
+      );
+      callerStopped();
     }
     if (code !== undefined) {
       // A mixed turn (the person's windows, then another voice's, and the page shows only the person's words) teaches the print the
