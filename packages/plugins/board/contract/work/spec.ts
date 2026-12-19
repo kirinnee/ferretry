@@ -60,7 +60,11 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
       conditional: 'performance',
     },
     { name: 'Risk', from: 'standard', hint: 'What can go wrong and how far it reaches.' },
-    { name: 'Repos', from: 'full', hint: 'Every repository this touches.' },
+    {
+      name: 'Repos',
+      from: 'full',
+      hint: 'Every repository this touches, one per line: `<repo> into <branch>` when it merges into a branch other than the integration branch (a stacked task names the branch of the task below it), else just `<repo>`.',
+    },
     { name: 'Built check', from: 'standard', hint: 'The command or check that says it is built.' },
     {
       name: 'Proven check',

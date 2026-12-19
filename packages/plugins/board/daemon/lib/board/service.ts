@@ -189,6 +189,11 @@ export interface BoardServiceDependencies {
   readonly moved?: (input: Omit<TaskMoveInput, 'by'>) => void;
   /** Which boards are archived, so read-only (`archived.ts`). */
   readonly archived?: ArchivedBoards;
+  /**
+   * Brings a task's stored `stack-after` rows in line with its spec (`StackKeeper.reconcile`): the merge gate asks it for every task of a
+   * PR's merge unit before it answers, so it reads stored rows only. Absent, the gate answers from the rows the sweep has written.
+   */
+  readonly stack?: { reconcile(id: TaskId, board?: BoardIndex): Promise<unknown> };
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
@@ -551,6 +556,18 @@ export class BoardService {
    * the board: the tasks it could not read are named, since any of them might link the PR.
    */
   async mergeGate(pr: string): Promise<BoardMergeGateResponse> {
+    const first = await this.gateAnswer(pr);
+    const stack = this.ports.stack;
+    if (stack === undefined || first.answer.unit.length === 0) return first.answer;
+    // The stack is a stored row, so the unit's rows are brought in line with their specs BEFORE the gate answers (idempotent, and the
+    // keeper's own rules: a stack it refuses is stored nowhere and so held nowhere). The gate then reads stored rows only, and a
+    // row the sweep has not written yet, or a wait just freed by hand, can never open a stacked PR early.
+    for (const { id } of first.answer.unit) await stack.reconcile(id, first.index);
+    return (await this.gateAnswer(pr)).answer;
+  }
+
+  /** One read of the open board, and the gate answered on it. */
+  private async gateAnswer(pr: string) {
     // The open board and what it reaches: a task that shipped holds nothing, and a dropped one never held a merge.
     const snapshot = await openWorking(this.ports.store);
     const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
@@ -559,7 +576,7 @@ export class BoardService {
     const repoOrders = await repoOrdersOf(snapshot.cards, async project => await this.ports.lanes.repoOrder(project));
     const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
     if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
-    return answer;
+    return { answer, index };
   }
 
   /** One task, in full, with its board's lanes. */

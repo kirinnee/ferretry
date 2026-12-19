@@ -5,7 +5,7 @@
  * A PR ships a MERGE UNIT: every task not dropped that links it, and every task not dropped that rides one of those
  * tasks' shipping units (`ShippingUnits`: a helper of a linking task, finished or not, and an umbrella lead above one).
  *
- * The PR waits on two things, both read from the board as it is NOW:
+ * The PR waits on these, all read from the board as it is NOW:
  *
  * - **The clash order, derived live.** Shipping units change after a claim lands (a task links its PR, a helper
  *   finishes, a task is reparented), so the depends-on the daemon wrote at claim time can be stale. The gate does not
@@ -18,6 +18,10 @@
  *   `fy task undepend`.
  * - **The project's repo order**, for a card that ships PRs in several repos: a PR of a later repo waits while an EARLIER
  *   repo's PR of the same card is still open, and the answer names that PR. A merged or closed one holds nothing.
+ * - **The stack** is a STORED wait like any other: the `stack-after` row of a stacked task (`work/stack-keeper.ts`), which the keeper
+ *   writes from the spec's `Repos`. `BoardService.mergeGate` brings it in line (`StackKeeper.reconcile` of the merge unit) just
+ *   BEFORE it asks; the gate itself derives nothing of it. A stack the keeper refuses (a loop, a task that is not make work)
+ *   stores nothing and so holds nothing, and every wait the gate holds is one `blockedBy` shows and `undepend` waives.
  * - **The dependencies a person added** (not the daemon's own claim-time ones), on a task outside the unit that is not
  *   done. A task inside the unit, or one linking the same PR, ships in the same merge and never holds it.
  */
@@ -36,7 +40,7 @@ import {
 } from '../../../contract/index.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
-import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
+import { BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 

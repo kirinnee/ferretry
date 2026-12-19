@@ -110,6 +110,7 @@ import {
 } from './lib/board/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { StackKeeper } from './lib/work/index.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -342,6 +343,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   // gates are told after every committed write of a task; bound late for the same reason as the lanes.
   let gateItems: GateItems | undefined;
+  // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
+  let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const service = new BoardService({
@@ -377,6 +380,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moved: needs.moved,
     // An archived project's board is read-only (Projects, "Archived"): the project record says so.
     archived,
+    stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
   });
   board = service;
 
@@ -450,9 +454,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   gateItems = gates;
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
+  const stack = new StackKeeper({
+    store,
+    machineId: () => machineId() ?? '',
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    diagnostics,
+  });
+  stackKeeper = stack;
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
       return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
@@ -575,6 +587,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     board: service,
     sessions: liveness,
     guard: liveness,
+    stack,
     memory: sweepMemory,
     nudges: {
       send: async (ferret, message) => {

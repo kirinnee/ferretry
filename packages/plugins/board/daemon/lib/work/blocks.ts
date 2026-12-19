@@ -17,6 +17,8 @@ export const BUILT_IN_BLOCK_KINDS: Readonly<Record<string, string>> = {
   'done-after': 'done',
   'release-after': 'released',
   conflict: 'merged',
+  // A task stacked on another's branch (its spec's Repos names that branch): it merges only after the one below (stack.ts).
+  'stack-after': 'merged',
   decision: 'owner-decision',
   'owner-action': 'owner-done',
   'someone-else': 'outside-reply',
