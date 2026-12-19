@@ -1,0 +1,4 @@
+# Descriptor-parity changes for packages/plugins/proxies. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/proxies	added	new in 5.0 (Surfaces X2, proxies): the pool and the machine switch; addresses and secret names only, never a value

@@ -29,6 +29,9 @@ const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const agendaOn = params.get('agenda') !== 'off';
 const asks = Number(params.get('asks') ?? '1');
+const instances = params.getAll('instances').at(-1);
+const closedTerminals = new Set<string>();
+let pageOpen = instances !== 'none';
 
 const AT = '2026-11-18T09:00:00.000Z';
 const surfaces = generated.surfaces;
@@ -127,6 +130,7 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
   if (path === '/v1/plugins') return json(inventoryOf(surfaces));
   if (path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
   if (path === '/v1/grants') return json(grants);
+  if (path === '/v1/warden/verdicts') return json([]);
   if (path === '/v1/ferrets/zoe') return json(summary);
   if (path === '/v1/ferrets') return json([summary]);
   if (path === '/v1/ferrets/zoe/agenda-mode')
@@ -138,20 +142,53 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
   if (path === '/v1/agenda/asks') return json(askPage);
   if (path === '/v1/ferrets/zoe/snapshot') return json(consolePane);
   if (path === '/v1/ferrets/zoe/processes') return json(processes);
-  if (path === '/v1/ferrets/zoe/terminals')
+  if (request.method === 'DELETE' && path.startsWith('/v1/ferrets/zoe/terminals/')) {
+    const id = path.split('/').at(-1) ?? '';
+    closedTerminals.add(id);
+    return json({ closed: true, id });
+  }
+  if (path === '/v1/ferrets/zoe/terminals') {
+    const terminals =
+      instances === undefined || instances === 'none'
+        ? []
+        : ['dev', 'logs']
+            .map((title, index) => ({
+              id: String(index + 1).padStart(12, '0'),
+              sessionId: 'zoe',
+              title,
+              state: 'running',
+              cols: 80,
+              rows: 24,
+              viewers: 1,
+              createdAt: AT,
+              lastActivityAt: AT,
+            }))
+            .filter(terminal => !closedTerminals.has(terminal.id));
     return json({
       sessionId: 'zoe',
-      terminals: [],
-      limits: { perSession: 4, global: 12, runningGlobal: 0, idleTimeoutSeconds: 1_800, scrollbackLines: 5_000 },
+      terminals,
+      limits: {
+        perSession: 4,
+        global: 12,
+        runningGlobal: terminals.length,
+        idleTimeoutSeconds: 1800,
+        scrollbackLines: 5000,
+      },
     });
-  // The ferret's Browser panel reads this: one running page, so the revealed panel shows a page rather than an error.
-  if (path === '/v1/ferrets/zoe/browser' && request.method === 'GET')
-    return json({
+  }
+  if (path === '/v1/ferrets/zoe/fs/changes') return json({ repo: true, branch: 'main', changes: [] });
+  if (path === '/v1/ferrets/zoe/fs')
+    return json({ root: '/work/project', path: '', entries: [{ name: 'main.ts', type: 'file', size: 25 }] });
+  if (path === '/v1/ferrets/zoe/fs/file') return json({ path: 'main.ts', content: 'console.log("hello");', size: 21 });
+  if (path === '/v1/ferrets/zoe/fs/diff') return { status: 200, body: '', headers: { 'content-type': 'text/plain' } };
+  if (path === '/v1/ferrets/zoe/browser') {
+    if (request.method === 'POST' && (request.body as { action?: string })?.action === 'close-page') pageOpen = false;
+    const status = {
       sessionId: 'zoe',
-      state: 'running',
+      state: pageOpen ? 'running' : 'stopped',
       url: 'https://example.invalid/invoices/88',
       title: 'Invoice 88',
-      pages: [{ id: 'p2', url: 'https://example.invalid/invoices/88', title: 'Invoice 88' }],
+      pages: pageOpen ? [{ id: 'p2', url: 'https://example.invalid/invoices/88', title: 'Invoice 88' }] : [],
       activePageId: 'p2',
       canGoBack: false,
       canGoForward: false,
@@ -161,7 +198,9 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
       persistentProfile: true,
       idleTimeoutSeconds: 900,
       capacity: { running: 1, maximum: 3 },
-    });
+    };
+    return json(request.method === 'POST' ? { status } : status);
+  }
   if (path === '/v1/browser/login' && request.method === 'GET') return json({ state: 'closed', profilePrimed: true });
   if (path === '/v1/ferrets/zoe/log-page')
     return json({ v: 2, ferret: 'zoe', log: '', start: 0, end: 0, file: 'zoe.jsonl', offsets: [] });

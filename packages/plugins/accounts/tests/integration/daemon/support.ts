@@ -35,6 +35,7 @@ export class NamedSealedDocuments {
   readonly values = new Map<string, string>();
   readonly calls: string[] = [];
   failPut = false;
+  failIdentity = false;
   open(_own: unknown, _document: unknown) {
     return {
       put: async (name: string, value: string | Uint8Array) => {
@@ -55,6 +56,10 @@ export class NamedSealedDocuments {
         return this.values.delete(name);
       },
       names: async () => [...this.values.keys()],
+      identity: async () => {
+        if (this.failIdentity) throw new Error('the Vault could not read the document');
+        return `names:${[...this.values.keys()].sort().join(', ')}`;
+      },
     };
   }
 }

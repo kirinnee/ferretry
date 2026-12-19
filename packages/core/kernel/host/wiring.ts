@@ -133,6 +133,7 @@ export function stateOpener(
         return port.damaged();
       },
       checkPage: (cursor, limit) => port.checkPage(cursor, limit),
+      revalidateIoDamage: () => port.revalidateIoDamage(),
       countMembers: () => port.countMembers(),
       onDamageChanged: listener => {
         listeners.add(listener);

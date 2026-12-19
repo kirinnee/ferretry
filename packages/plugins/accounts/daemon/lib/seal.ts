@@ -59,6 +59,11 @@ export interface SecretCipherPort {
 export interface AccountSealedStore {
   readonly sealed: SecretDocumentStore;
   readonly cipher: SecretCipherPort;
+  /**
+   * The durable identity of the sealed login values (a digest of their ids and ciphertext, never a value): the same after a restart, different
+   * after ANY writer's add, change or delete. Rejects when the Vault cannot name it, so the caller refuses.
+   */
+  identity(): Promise<string>;
 }
 
 /** A source of values to mask (today's `RedactionValueSource`): what the Vault's redactor asks Accounts for. */

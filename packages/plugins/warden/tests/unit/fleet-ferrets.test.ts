@@ -207,3 +207,32 @@ describe('the reflex is timed by each ferret’s own times and spares one that d
     should(reflexSettingsFor(target ?? {}, 30)).match({ nudgeAfterSeconds: 300, frozenAfterSeconds: 900 });
   });
 });
+
+describe('long work a ferret declared (`fy signal working --for`) reaches the reflex without parking it', () => {
+  it('should hand the reflex the expected-until and leave the ferret unparked', () => {
+    // Arrange
+    const UNTIL = '2026-08-01T12:30:00.000Z';
+    const working = session(ferret({ id: ferretId('w'), working: { since: T0, until: UNTIL as never } }));
+    const plain = session(ferret({ id: ferretId('p') }));
+
+    // Act
+    const [w, p] = livenessTargets([working, plain]);
+
+    // Assert
+    should(w).match({ workingUntil: UNTIL, waiting: false });
+    should(p).not.have.property('workingUntil');
+  });
+
+  it('should drop the declaration once the ferret has stopped', () => {
+    // Arrange
+    const stopped = session(
+      ferret({ state: 'stopped', working: { since: T0, until: '2026-08-01T12:30:00.000Z' as never } }),
+    );
+
+    // Act
+    const [target] = livenessTargets([stopped]);
+
+    // Assert
+    should(target).not.have.property('workingUntil');
+  });
+});
