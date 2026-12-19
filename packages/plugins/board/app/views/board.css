@@ -1491,7 +1491,7 @@
   gap: var(--gap-xs);
   min-width: 0;
   padding: var(--gap-sm);
-  padding-left: calc(var(--gap-sm) + var(--gap-md) * var(--depth, 0));
+  margin-left: calc(var(--gap-md) * var(--depth, 0));
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-control);
   background: var(--surface);

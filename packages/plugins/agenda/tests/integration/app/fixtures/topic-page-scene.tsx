@@ -6,7 +6,8 @@
  *
  *   ?theme=<family>-<mode>   ?tab=now|tasks|decisions|watches|log
  */
-import { RouterProvider, WithSlotPanels } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
+import { WithSlotPanels } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';

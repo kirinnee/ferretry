@@ -4,7 +4,7 @@
  *
  *   ?theme=<family>-<mode>
  */
-import { RouterProvider } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createRoot } from 'react-dom/client';
 import type { TopicTask } from '../../../../contract/index.ts';

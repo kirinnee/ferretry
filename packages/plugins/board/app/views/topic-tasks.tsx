@@ -117,7 +117,7 @@ export const topicHealthLine = (runtime: BoardRuntime): AppComponent<PanelProps>
           {health.label}
         </span>
         {health.why === '' ? null : <span>{health.why}</span>}
-        <span>
+        <span className="fy-board-topic__muted">
           {open} of {total} open
         </span>
       </span>
