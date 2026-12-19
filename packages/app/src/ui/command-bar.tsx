@@ -158,6 +158,8 @@ export function CommandBar({
   const trimmed = query.trim();
   // v4 drew the chips while searching, and the "Searching…" line only while nothing was listed yet.
   const pending = trimmed !== '' && found.results.length === 0 ? found.pending : undefined;
+  // An answer that is not whole says so beside whatever is listed, and an empty list of one is never "Nothing matches".
+  const notice = trimmed !== '' ? found.notice : undefined;
 
   // AT THE DOCUMENT ROOT, NOT IN THE FRAME. The frame is `position: fixed`, so it is a stacking context and a z-50 drawn inside it
   // is only z-50 among the frame's own children: an item menu portalled to `document.body` (z-45, `--z-popover`) painted above
@@ -261,12 +263,17 @@ export function CommandBar({
               {pending}
             </p>
           )}
+          {notice !== undefined && (
+            <p className="m-0 px-cell-x py-row-y text-cell text-muted" data-command-bar-notice="">
+              {notice}
+            </p>
+          )}
           {trimmed === '' && found.results.length === 0 && (
             <p className="m-0 px-cell-x py-row-y text-cell text-muted" data-command-bar-resting="">
               Nothing to jump to yet. Type to search places and commands.
             </p>
           )}
-          {trimmed !== '' && found.results.length === 0 && pending === undefined && (
+          {trimmed !== '' && found.results.length === 0 && pending === undefined && notice === undefined && (
             <p className="m-0 px-cell-x py-row-y text-cell text-muted">
               Nothing matches <span className="mono text-fg-soft">{trimmed}</span>.
             </p>

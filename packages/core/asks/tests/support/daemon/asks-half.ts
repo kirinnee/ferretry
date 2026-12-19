@@ -170,6 +170,10 @@ export async function asksHalf(
   return {
     home,
     clock,
+    /** The jobs the half registered with the kernel, as the kernel would run them. */
+    jobs: jobs as readonly JobSpec[],
+    /** The one sqlite file the half's store opens, for a test that looks at it from outside. */
+    databasePath: () => stored.sqliteGrant(AsksDbFile).path,
     asksV2For,
     restart: async () => {
       for (const stop of stops) await stop();

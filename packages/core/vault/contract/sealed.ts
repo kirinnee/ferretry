@@ -91,6 +91,13 @@ export interface SealedDocumentHandle {
   getBytes(name: SealedName): Promise<Uint8Array | undefined>;
   /** Forgets `name`. Answers whether there was one. */
   delete(name: SealedName): Promise<boolean>;
+  /**
+   * The durable identity of what this document holds: SHA-256 over its sorted entries' names, nonces and ciphertext (never a value, so it may
+   * be written to a file). Computed when the document is loaded or written and kept; the same after a restart, and different after ANY
+   * writer's add, change or delete. What an index of masked text keys on, so it is made again exactly when a sealed value moves. The vault's
+   * own handle always has it; a handle that cannot name one leaves it out and the caller refuses (fail closed).
+   */
+  identity?(): Promise<string>;
 }
 
 /**

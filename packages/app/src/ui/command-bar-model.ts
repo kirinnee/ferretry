@@ -40,6 +40,11 @@ export interface CommandBarFilter {
 export interface CommandBarAnswer {
   readonly entries: readonly CommandBarEntry[];
   readonly pending?: string;
+  /**
+   * A status line shown BESIDE the entries (and in place of "Nothing matches"): the answer is not whole, so what is listed is what was
+   * ready and an empty list is not a finished search. Unlike `pending`, it is drawn whether or not any entry is listed.
+   */
+  readonly notice?: string;
 }
 
 /**
@@ -102,6 +107,8 @@ export interface CommandBarResults {
   readonly results: readonly CommandBarEntry[];
   /** The first source's line while it is still searching, or `undefined`. */
   readonly pending?: string;
+  /** The first source's status line about an answer that is not whole, or `undefined`. Shown beside the results, and an empty list is then not "Nothing matches". */
+  readonly notice?: string;
 }
 
 /** Longest list a group shows while searching; the bar is for jumping, not browsing. At rest a group shows what its sources rest. */
@@ -127,6 +134,7 @@ export function commandBarResults(
   const searching = query.trim() !== '';
   const choices = resolveChoices(commandBarFilters(sources), chosen);
   let pending: string | undefined;
+  let notice: string | undefined;
   type Item = { entry: CommandBarEntry; score: number; order: number };
   const byGroup = new Map<string, Item[]>();
   // An id is one place: when two sources offer it (the shell's plain nav entry and the owning plugin's, which says
@@ -142,6 +150,7 @@ export function commandBarResults(
         const full = answer as CommandBarAnswer;
         entries = full.entries;
         pending ??= full.pending;
+        notice ??= full.notice;
       }
     } catch {
       entries = [];
@@ -181,7 +190,12 @@ export function commandBarResults(
     groups.push({ heading, entries: ranked, offset: results.length });
     results.push(...ranked);
   }
-  return { groups, results, ...(pending === undefined ? {} : { pending }) };
+  return {
+    groups,
+    results,
+    ...(pending === undefined ? {} : { pending }),
+    ...(notice === undefined ? {} : { notice }),
+  };
 }
 
 /** The option id for one entry. */

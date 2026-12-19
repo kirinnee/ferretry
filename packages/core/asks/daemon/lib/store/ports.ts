@@ -41,4 +41,6 @@ export interface AsksStorePort {
   rows<Row>(plan: Plan): Promise<readonly Row[]>;
   one<Row>(plan: Plan): Promise<Row | undefined>;
   commit(mutation: Mutation): Promise<DbResult<MutationAnswer>>;
+  /** One short transaction of the search index's job (statements only, no request ledger entry worth keeping); a failure throws `unavailable`. */
+  writeIndex(statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[]): Promise<void>;
 }

@@ -62,8 +62,9 @@ import {
   requireOwnerOrRaiser,
   WARDEN_RAISER,
 } from '../../contract/v2/index.ts';
-import { FindReader } from '../find/index.ts';
+import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
+import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
 import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
@@ -89,8 +90,16 @@ export interface AsksServiceDeps {
   /** The vault's read-scoped redaction: every title, summary and child text a Find read serves leaves it masked. */
   readonly redaction: Pick<Redaction, 'read'>;
   readonly lineage: AskLineage;
+  /** Who is in whose lineage and who the Warden started: what a ferret's SEARCH is judged by (the per-ferret board reads' rule). Absent: a ferret's search finds nothing. */
+  readonly reach?: FerretReach;
   /** `after` is the kernel clock's timer (a cancel is returned): the apply deadline never reads a global timer. */
-  readonly clock: { now(): string; nowMs(): number; after(delayMs: number, fn: () => void): () => void };
+  readonly clock: {
+    now(): string;
+    nowMs(): number;
+    after(delayMs: number, fn: () => void): () => void;
+    /** One turn of the event loop between index batches (the kernel clock's `sleep(0)`), lent to the search index job. */
+    yieldToLoop?(): Promise<void>;
+  };
   readonly publish: {
     answered(payload: { readonly ask: AskId; readonly answerId: AnswerId; readonly raiser: string }): void;
     changed(payload: { readonly ask: AskId }): void;
@@ -159,10 +168,43 @@ export class AsksService {
   readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
 
   readonly #reader: FindReader;
+  readonly #search: AskSearch;
 
   constructor(deps: AsksServiceDeps) {
-    this.#deps = deps;
+    // A change that landed marks its ask for the search index; the index job (never waited for) masks and writes it now.
+    this.#deps = {
+      ...deps,
+      publish: {
+        ...deps.publish,
+        changed: payload => {
+          deps.publish.changed(payload);
+          this.#search.kick();
+        },
+      },
+    };
     this.#reader = new FindReader({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
+    this.#search = new AskSearch({
+      store: deps.store,
+      clock: deps.clock,
+      redaction: deps.redaction,
+      ...(deps.reach === undefined ? {} : { reach: deps.reach }),
+      ...(deps.warn === undefined ? {} : { warn: deps.warn }),
+    });
+  }
+
+  /** Starts the search index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
+  kickSearchIndex(): void {
+    this.#search.kick();
+  }
+
+  /** Stops the search index job (its retry timer) and waits for the one in flight, on shutdown. */
+  async closeSearchIndex(): Promise<void> {
+    await this.#search.close();
+  }
+
+  /** Waits for this service's index job before shutdown or a fixture starts measuring ready searches. */
+  async settled(): Promise<void> {
+    await this.#search.settled();
   }
 
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
@@ -178,6 +220,8 @@ export class AsksService {
       close: (ref, input, meta) => this.close(caller, ref, input, meta),
       snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
       find: query => this.find(caller, query),
+      // read-scoped: none — AskSearch opens the vault's read scope itself and answers masked text only
+      search: (query, options) => this.#search.search(query, options),
       show: ref => this.show(ref),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],
